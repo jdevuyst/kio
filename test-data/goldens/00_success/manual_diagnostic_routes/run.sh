@@ -16,7 +16,7 @@ check_route() {
 }
 check_route build
 check_route build .
-check_route cache path
+check_route cache path pkg
 check_route doc check
 check_route doc check .
 printf '%s\n' 'mod main;' 'fn misapply[A][B](x: A[B]) -> A[B] { x }' >"$work/main.kio"

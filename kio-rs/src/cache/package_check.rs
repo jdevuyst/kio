@@ -46,15 +46,9 @@ enum Backend {
 
 impl PackageCheckCache {
     pub fn open(cache_root: PathBuf) -> std::io::Result<Self> {
-        let root = cache_root.join("package-check");
+        let root =
+            crate::cache::open_family(&cache_root, crate::cache::gc::CacheFamily::PackageCheck)?;
         let may_have_entries = cache_tree_has_entries(&root);
-        fs::create_dir_all(&root)?;
-        write_gitignore_if_absent(&cache_root)?;
-        crate::package_collection::mark_generated_dir(&cache_root);
-        crate::cache::gc::record_cache_open(
-            &cache_root,
-            crate::cache::gc::CacheFamily::PackageCheck,
-        );
         Ok(Self {
             inner: Backend::Active {
                 cache_root,
@@ -153,7 +147,7 @@ fn cache_tree_has_entries(root: &Path) -> bool {
         };
         let path = entry.path();
         if path.is_file() {
-            return true;
+            return entry.file_name() != super::metadata::FILE;
         }
         path.is_dir()
             && fs::read_dir(path)
@@ -438,23 +432,6 @@ fn expect_field(
 fn write_framed(h: &mut Hasher, bytes: &[u8]) {
     h.update(&(bytes.len() as u64).to_le_bytes());
     h.update(bytes);
-}
-
-fn write_gitignore_if_absent(cache_root: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(cache_root)?;
-    let path = cache_root.join(".gitignore");
-    if path.exists() {
-        return Ok(());
-    }
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-    {
-        Ok(mut f) => f.write_all(b"*\n!.gitignore\n"),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(e),
-    }
 }
 
 #[cfg(test)]

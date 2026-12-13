@@ -234,10 +234,6 @@ fn warm_and_cold_builds_emit_byte_identical_output() {
 
 #[test]
 fn cache_directory_has_gitignore_after_first_write() {
-    // Mirrors the rlib-cache convention: on first write to a
-    // cache root, drop a `.gitignore` containing `*` so the
-    // contents stay out of `git status` regardless of where the
-    // user placed the directory.
     let pkg = TempPkg::new();
     scaffold_with_cache(&pkg);
 
@@ -250,12 +246,18 @@ fn cache_directory_has_gitignore_after_first_write() {
         "expected {} to exist after first write",
         gitignore.display()
     );
-    let text = fs::read_to_string(&gitignore).unwrap();
-    assert!(text.contains("*"), "gitignore should ignore everything");
-    assert!(
-        text.contains("!.gitignore"),
-        "gitignore should preserve itself"
-    );
+    assert_eq!(fs::read(&gitignore).unwrap(), b"*\n");
+
+    let custom = b"# local policy\n*\n!.gitignore\n";
+    fs::write(&gitignore, custom).unwrap();
+    let (code, log) = kio_build(pkg.path());
+    assert_eq!(code, 0, "build with edited rules: {log}");
+    assert_eq!(fs::read(&gitignore).unwrap(), custom);
+
+    fs::remove_file(&gitignore).unwrap();
+    let (code, log) = kio_build(pkg.path());
+    assert_eq!(code, 0, "build after removing the rules: {log}");
+    assert!(!gitignore.try_exists().unwrap());
 }
 
 #[test]

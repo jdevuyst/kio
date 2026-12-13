@@ -83,13 +83,9 @@ enum Backend {
 impl DocCache {
     /// Open a doc cache rooted under `cache_root` — typically the
     /// `<cache>` directory the build block's `cache "<path>";`
-    /// declared. Materializes the doc-cache subdirectory and
-    /// writes the cache root's `.gitignore` if absent.
+    /// declared. Creates the doc-cache subdirectory.
     pub fn open(cache_root: PathBuf) -> std::io::Result<Self> {
-        let doc_dir = cache_root.join("doc");
-        fs::create_dir_all(&doc_dir)?;
-        write_gitignore_if_absent(&cache_root)?;
-        crate::cache::gc::record_cache_open(&cache_root, crate::cache::gc::CacheFamily::Doc);
+        let doc_dir = crate::cache::open_family(&cache_root, crate::cache::gc::CacheFamily::Doc)?;
         Ok(DocCache {
             inner: Backend::Active {
                 cache_root,
@@ -427,29 +423,6 @@ fn decode_entry(text: &str, expected: &DocCacheKey) -> Result<CachedResult, Stri
     Ok(CachedResult { check_exit_code })
 }
 
-/// On first write to a cache root, drop a `.gitignore` containing
-/// `*\n!.gitignore` so the cache contents stay out of `git status`
-/// regardless of where the user placed the directory. Mirrors the
-/// same convention `kio-rs`'s other on-disk caches use.
-fn write_gitignore_if_absent(cache_root: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(cache_root)?;
-    let path = cache_root.join(".gitignore");
-    if path.exists() {
-        return Ok(());
-    }
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-    {
-        Ok(mut f) => f.write_all(b"*\n!.gitignore\n"),
-        // A racing process won the create-new; the existing file
-        // is fine.
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(e),
-    }
-}
-
 // =========================================================================
 // Package-file driven cache-directory resolution
 // =========================================================================
@@ -612,15 +585,21 @@ mod tests {
     }
 
     #[test]
-    fn open_writes_gitignore() {
-        let dir = tempdir();
-        let _c = DocCache::open(dir.clone()).unwrap();
-        let gitignore = dir.join(".gitignore");
-        assert!(gitignore.is_file());
-        let text = fs::read_to_string(&gitignore).unwrap();
-        assert!(text.contains("*"));
-        assert!(text.contains("!.gitignore"));
-        let _ = fs::remove_dir_all(&dir);
+    fn only_fresh_roots_ignore_their_contents() {
+        let existing = tempdir();
+        DocCache::open(existing.clone()).unwrap();
+        assert!(!existing.join(".gitignore").exists());
+        let dir = existing.join("nested").join("cache");
+        let ignore = dir.join(".gitignore");
+        DocCache::open(dir.clone()).unwrap();
+        assert_eq!(fs::read(&ignore).unwrap(), b"*\n");
+        fs::remove_file(&ignore).unwrap();
+        DocCache::open(dir.clone()).unwrap();
+        assert!(!ignore.exists());
+        fs::write(&ignore, "custom").unwrap();
+        DocCache::open(dir).unwrap();
+        assert_eq!(fs::read(&ignore).unwrap(), b"custom");
+        fs::remove_dir_all(existing).unwrap();
     }
 
     #[test]

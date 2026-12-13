@@ -8,13 +8,13 @@ use std::sync::{
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const RETENTION_SECS: u64 = 3 * 24 * 60 * 60;
+pub(crate) const RETENTION_SECS: u64 = 3 * 24 * 60 * 60;
 const AUTO_GC_INTERVAL_SECS: u64 = 24 * 60 * 60;
-const TEMP_ENTRY_GRACE_SECS: u64 = 24 * 60 * 60;
+pub(crate) const TEMP_ENTRY_GRACE_SECS: u64 = 24 * 60 * 60;
 const GC_DIR: &str = ".gc";
 const ACCESS_DIR: &str = "access";
 const STATE_FILE: &str = "state.json";
-const RETIRED_CACHE_FAMILIES: &[&str] = &["user-macro"];
+pub(crate) const RETIRED_CACHE_FAMILIES: &[&str] = &["user-macro"];
 
 static PENDING: OnceLock<Mutex<BTreeMap<PathBuf, BTreeSet<CacheFamily>>>> = OnceLock::new();
 static STATE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -47,7 +47,7 @@ impl CacheFamily {
         self.name()
     }
 
-    fn all() -> &'static [CacheFamily] {
+    pub(crate) fn all() -> &'static [CacheFamily] {
         &[
             CacheFamily::PackageCheck,
             CacheFamily::Typed,
@@ -80,7 +80,7 @@ impl GcSummary {
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
-struct GcState {
+pub(crate) struct GcState {
     last_gc_attempt: Option<u64>,
     last_gc_success: Option<u64>,
     families: BTreeMap<String, FamilyState>,
@@ -209,14 +209,65 @@ fn run_gc_with_state(
     Ok(summary)
 }
 
+/// An old family name alone may belong to another application. Only
+/// recognize an unmarked retired directory if its files still have
+/// matching Kio access records.
+pub(crate) fn retired_cache(root: &Path, name: &str) -> std::io::Result<bool> {
+    if !RETIRED_CACHE_FAMILIES.contains(&name) {
+        return Ok(false);
+    }
+    let dir = root.join(name);
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Ok(false);
+    }
+    if super::metadata::Marker::read(&dir)?.is_some() {
+        return Ok(true);
+    }
+    let access = root.join(GC_DIR).join(ACCESS_DIR).join(name);
+    if !safe_directory_chain(root, &access) {
+        return Ok(false);
+    }
+    let mut found = false;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file()
+            || !entry.path().extension().is_some_and(|ext| ext == "bin")
+        {
+            return Ok(false);
+        }
+        let record = access.join(entry.file_name());
+        if ![
+            record.with_extension("stamp"),
+            record.with_extension("bin.stamp"),
+        ]
+        .iter()
+        .any(|stamp| {
+            stamp
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() <= 32)
+                && fs::read_to_string(stamp).is_ok_and(|v| v.trim().parse::<u64>().is_ok())
+        }) {
+            return Ok(false);
+        }
+        found = true;
+    }
+    Ok(found)
+}
+
 fn sweep_retired_cache_family(
     cache_root: &Path,
     state: &mut GcState,
     family: &str,
 ) -> Result<GcSummary, String> {
     let family_root = cache_root.join(family);
+    if !retired_cache(cache_root, family).map_err(|e| e.to_string())? {
+        return Ok(GcSummary::default());
+    }
     let removed = remove_retired_cache_dir(&family_root)?;
-    remove_retired_cache_dir(&cache_root.join(GC_DIR).join(ACCESS_DIR).join(family))?;
+    let access = cache_root.join(GC_DIR).join(ACCESS_DIR).join(family);
+    if safe_directory_chain(cache_root, &access) {
+        remove_retired_cache_dir(&access)?;
+    }
     state.families.remove(family);
     Ok(GcSummary {
         removed_entries: usize::from(removed),
@@ -242,6 +293,17 @@ fn sweep_family(
     cutoff: u64,
     now: u64,
 ) -> Result<GcSummary, String> {
+    let dir = cache_root.join(family.dir_name());
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Ok(GcSummary::default());
+    }
+    let marker = super::metadata::Marker::read(&dir).map_err(|e| e.to_string())?;
+    if marker
+        .as_ref()
+        .is_some_and(|marker| !marker.supports(family))
+    {
+        return Ok(GcSummary::default());
+    }
     let mut summary = match family {
         CacheFamily::Artifacts => sweep_artifacts(cache_root, family, cutoff, now)?,
         _ => sweep_file_family(cache_root, family, cutoff, now)?,
@@ -272,7 +334,7 @@ fn sweep_file_family(
         now,
         &mut summary,
     )?;
-    remove_empty_dirs(&family_root, &family_root)?;
+
     Ok(summary)
 }
 
@@ -295,6 +357,7 @@ fn sweep_file_dir(
             ));
         }
     };
+    let marked = family_root.join(super::metadata::FILE).is_file();
     for entry in entries {
         let entry =
             entry.map_err(|e| format!("read {}: {e}", crate::path_display::DisplayPath(dir)))?;
@@ -304,12 +367,15 @@ fn sweep_file_dir(
             .map_err(|e| format!("stat {}: {e}", crate::path_display::DisplayPath(&path)))?;
         if file_type.is_dir() && !file_type.is_symlink() {
             sweep_file_dir(cache_root, family, family_root, &path, cutoff, now, summary)?;
-            if path != family_root {
+            if marked && path != family_root {
                 let _ = fs::remove_dir(&path);
             }
             continue;
         }
-        if !file_type.is_file() {
+        if !file_type.is_file()
+            || (dir == family_root && entry.file_name() == super::metadata::FILE)
+            || (!marked && !super::metadata::legacy(&path, family).map_err(|e| e.to_string())?)
+        {
             continue;
         }
         if is_temp_path(&path) {
@@ -348,6 +414,7 @@ fn sweep_artifacts(
         return Ok(GcSummary::default());
     }
     let mut summary = GcSummary::default();
+    let marked = family_root.join(super::metadata::FILE).is_file();
     let targets = fs::read_dir(&family_root).map_err(|e| {
         format!(
             "read {}: {e}",
@@ -388,16 +455,20 @@ fn sweep_artifacts(
             let file_type = entry
                 .file_type()
                 .map_err(|e| format!("stat {}: {e}", crate::path_display::DisplayPath(&path)))?;
-            if file_type.is_dir() && !file_type.is_symlink() && is_temp_path(&path) {
+            if !file_type.is_dir()
+                || (!marked
+                    && !super::metadata::legacy(&path.join("manifest.txt"), family)
+                        .map_err(|e| e.to_string())?)
+            {
+                continue;
+            }
+            if is_temp_path(&path) {
                 if is_older_than(&path, now, TEMP_ENTRY_GRACE_SECS) {
                     fs::remove_dir_all(&path).map_err(|e| {
                         format!("remove {}: {e}", crate::path_display::DisplayPath(&path))
                     })?;
                     summary.removed_temp_entries += 1;
                 }
-                continue;
-            }
-            if !file_type.is_dir() || file_type.is_symlink() {
                 continue;
             }
             let Ok(rel) = path.strip_prefix(&family_root) else {
@@ -416,9 +487,13 @@ fn sweep_artifacts(
                 summary.removed_entries += 1;
             }
         }
-        let _ = fs::remove_dir(&target_path);
+        if marked {
+            let _ = fs::remove_dir(&target_path);
+        }
     }
-    let _ = fs::remove_dir(&family_root);
+    if marked {
+        let _ = fs::remove_dir(&family_root);
+    }
     Ok(summary)
 }
 
@@ -452,7 +527,30 @@ fn write_access_marker(
     fs::write(path, format!("{now}\n"))
 }
 
-fn access_marker_path(cache_root: &Path, family: CacheFamily, rel_path: &Path) -> Option<PathBuf> {
+fn safe_directory_chain(root: &Path, dir: &Path) -> bool {
+    let Ok(rel) = dir.strip_prefix(root) else {
+        return false;
+    };
+    let mut current = root.to_owned();
+    for part in rel.components() {
+        let Component::Normal(part) = part else {
+            return false;
+        };
+        current.push(part);
+        match current.symlink_metadata() {
+            Ok(m) if m.is_dir() => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            _ => return false,
+        }
+    }
+    true
+}
+
+pub(crate) fn access_marker_path(
+    cache_root: &Path,
+    family: CacheFamily,
+    rel_path: &Path,
+) -> Option<PathBuf> {
     let mut path = cache_root.join(GC_DIR).join(ACCESS_DIR).join(family.name());
     for component in rel_path.components() {
         match component {
@@ -462,11 +560,50 @@ fn access_marker_path(cache_root: &Path, family: CacheFamily, rel_path: &Path) -
     }
     let file_name = path.file_name()?.to_string_lossy();
     path.set_file_name(format!("{file_name}.stamp"));
+    if !safe_directory_chain(cache_root, path.parent()?)
+        || path.symlink_metadata().is_ok_and(|m| !m.is_file())
+    {
+        return None;
+    }
     Some(path)
+}
+
+impl GcState {
+    pub(crate) fn last(&self, name: &str) -> Option<u64> {
+        self.families.get(name).and_then(|f| f.last_successful_use)
+    }
+    pub(crate) fn previous(&self) -> Option<u64> {
+        self.last_gc_success
+    }
+    pub(crate) fn next(&self) -> Option<u64> {
+        self.last_gc_success
+            .map(|last| last.saturating_add(AUTO_GC_INTERVAL_SECS))
+    }
+}
+
+pub(crate) fn history(root: &Path) -> Result<GcState, String> {
+    read_state(root)
+}
+
+pub(crate) fn collected(root: &Path) -> Result<(), String> {
+    let now = now_secs();
+    write_state(
+        root,
+        &GcState {
+            last_gc_attempt: Some(now),
+            last_gc_success: Some(now),
+            ..GcState::default()
+        },
+    )
 }
 
 fn read_state(cache_root: &Path) -> Result<GcState, String> {
     let path = state_path(cache_root);
+    if !safe_directory_chain(cache_root, &cache_root.join(GC_DIR))
+        || path.symlink_metadata().is_ok_and(|m| !m.is_file())
+    {
+        return Err("invalid cache state path".to_owned());
+    }
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(GcState::default()),
@@ -481,10 +618,45 @@ fn read_state(cache_root: &Path) -> Result<GcState, String> {
         .map_err(|e| format!("parse {}: {e}", crate::path_display::DisplayPath(&path)))
 }
 
+/// Merge successful uses under a short exclusive lock. Sweeping can be
+/// expensive, so no lock covers compilation, directory walks or removals.
 fn write_state(cache_root: &Path, state: &GcState) -> Result<(), String> {
     let dir = cache_root.join(GC_DIR);
     fs::create_dir_all(&dir)
-        .map_err(|e| format!("mkdir {}: {e}", crate::path_display::DisplayPath(&dir)))?;
+        .map_err(|e| format!("open {}: {e}", crate::path_display::DisplayPath(&dir)))?;
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err("invalid cache bookkeeping directory".to_owned());
+    }
+    let lock_path = dir.join("state.lock");
+    if lock_path
+        .symlink_metadata()
+        .is_ok_and(|meta| !meta.is_file())
+    {
+        return Err("invalid cache state lock".to_owned());
+    }
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| format!("open cache state lock: {e}"))?;
+    lock.lock().map_err(|e| format!("lock cache state: {e}"))?;
+    let mut current = read_state(cache_root)?;
+    current.last_gc_attempt = current.last_gc_attempt.max(state.last_gc_attempt);
+    current.last_gc_success = current.last_gc_success.max(state.last_gc_success);
+    for (name, family) in &state.families {
+        let last = &mut current
+            .families
+            .entry(name.clone())
+            .or_default()
+            .last_successful_use;
+        *last = (*last).max(family.last_successful_use);
+    }
+    for name in RETIRED_CACHE_FAMILIES {
+        current.families.remove(*name);
+    }
+    let state = &current;
     let final_path = state_path(cache_root);
     let n = STATE_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp_path = dir.join(format!("state.json.tmp.{}.{}", std::process::id(), n));
@@ -521,35 +693,7 @@ fn state_path(cache_root: &Path) -> PathBuf {
     cache_root.join(GC_DIR).join(STATE_FILE)
 }
 
-fn remove_empty_dirs(root: &Path, dir: &Path) -> Result<(), String> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => {
-            return Err(format!(
-                "read {}: {e}",
-                crate::path_display::DisplayPath(dir)
-            ));
-        }
-    };
-    for entry in entries {
-        let entry =
-            entry.map_err(|e| format!("read {}: {e}", crate::path_display::DisplayPath(dir)))?;
-        let path = entry.path();
-        let file_type = entry
-            .file_type()
-            .map_err(|e| format!("stat {}: {e}", crate::path_display::DisplayPath(&path)))?;
-        if file_type.is_dir() && !file_type.is_symlink() {
-            remove_empty_dirs(root, &path)?;
-            if path != root {
-                let _ = fs::remove_dir(&path);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn is_temp_path(path: &Path) -> bool {
+pub(crate) fn is_temp_path(path: &Path) -> bool {
     path.file_name()
         .and_then(|s| s.to_str())
         .is_some_and(|name| name.contains(".tmp."))
@@ -561,7 +705,7 @@ fn is_older_than(path: &Path, now: u64, age_secs: u64) -> bool {
         .unwrap_or(false)
 }
 
-fn modified_secs(path: &Path) -> Option<u64> {
+pub(crate) fn modified_secs(path: &Path) -> Option<u64> {
     fs::metadata(path)
         .ok()?
         .modified()
@@ -571,7 +715,7 @@ fn modified_secs(path: &Path) -> Option<u64> {
         .map(|d| d.as_secs())
 }
 
-fn now_secs() -> u64 {
+pub(crate) fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -606,8 +750,32 @@ mod tests {
     }
 
     #[test]
+    fn publishing_a_sweep_preserves_newer_cache_use() {
+        let root = TempRoot(temp_root("concurrent"));
+        let mut sweep = read_state(&root.0).unwrap();
+        let mut compiler = read_state(&root.0).unwrap();
+        compiler
+            .families
+            .entry("typed".to_owned())
+            .or_default()
+            .last_successful_use = Some(200);
+        write_state(&root.0, &compiler).unwrap();
+        sweep.last_gc_success = Some(180);
+        sweep
+            .families
+            .entry("typed".to_owned())
+            .or_default()
+            .last_successful_use = Some(100);
+        write_state(&root.0, &sweep).unwrap();
+        let state = read_state(&root.0).unwrap();
+        assert_eq!(state.families["typed"].last_successful_use, Some(200));
+        assert_eq!(state.last_gc_success, Some(180));
+    }
+
+    #[test]
     fn explicit_gc_removes_old_file_entries_and_keeps_recent_entries() {
         let root = TempRoot(temp_root("file"));
+        super::super::metadata::open(&root.0.join("typed"), CacheFamily::Typed).unwrap();
         let typed = root.0.join("typed").join("pkg");
         fs::create_dir_all(&typed).unwrap();
         fs::write(typed.join("old.full.bin"), b"old").unwrap();
@@ -628,6 +796,7 @@ mod tests {
     #[test]
     fn explicit_gc_handles_flat_typed_entries() {
         let root = TempRoot(temp_root("flat-typed"));
+        super::super::metadata::open(&root.0.join("typed"), CacheFamily::Typed).unwrap();
         let typed = root.0.join("typed");
         fs::create_dir_all(&typed).unwrap();
         fs::write(typed.join("old.bin"), b"old").unwrap();
@@ -648,6 +817,7 @@ mod tests {
     #[test]
     fn auto_gc_uses_recorded_family_last_use() {
         let root = TempRoot(temp_root("auto"));
+        super::super::metadata::open(&root.0.join("doc"), CacheFamily::Doc).unwrap();
         let doc = root.0.join("doc");
         fs::create_dir_all(&doc).unwrap();
         fs::write(doc.join("old.bin"), b"old").unwrap();

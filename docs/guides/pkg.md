@@ -755,10 +755,15 @@ bridge {
 For the full key list, see
 [`specs/package.md` § Build target files](../../specs/package.md#build-target-files).
 
-From the package directory, `kio cache path` prints the configured cache location,
-`kio cache clear` clears its semantic caches, and `kio cache gc` removes stale
-entries. If the package file is malformed, each command reports the source error
-and exits with code 11 without changing the cache.
+Run `kio cache` to see where space goes. Use `kio cache info pkg` to find
+the largest compiler caches and `kio cache path pkg` for their root.
+To reclaim space, try `kio cache gc pkg` or clear just the generated
+output cache with `kio cache clear pkg/artifacts`.
+
+Shared Git downloads have their own name, `dep`. For example,
+`kio cache gc pkg dep --max-size 1GiB --dry-run` previews a single
+budget across both stores. Removing downloads may affect offline work
+in other projects. See the [cache commands](../../specs/cli.md#kio-cache-subcommand).
 
 `kio fmt` preserves written settings without adding omitted optional fields
 or blocks, except for a host target's generation `baseline`. For example,

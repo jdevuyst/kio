@@ -116,10 +116,10 @@ pub(super) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "cache",
         group: Group::Package,
-        summary: "Inspect and maintain the package cache",
+        summary: "Inspect package caches and shared Git downloads",
         prime: true,
         flags: &[],
-        subs: &["clear", "path", "gc"],
+        subs: &["info", "path", "gc", "clear"],
     },
     Subcommand {
         name: "dep",

@@ -5,8 +5,7 @@
 //!
 //! - Removes the contents of the `build { cache "<path>"; }`
 //!   directory in the package's package file.
-//! - Preserves the `rlib/` subdirectory (content-addressed by
-//!   rustc inputs, not gated by `--no-cache`).
+//! - Leaves unrelated files alone, including old runner caches.
 //! - Preserves the cache root's `.gitignore`.
 //! - Exits 0 with `no cache configured` when the build block declares
 //!   `cache ();`.
@@ -28,6 +27,182 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use support::test_binary;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn cache_cli(pkg: &TempPkg, args: &[&str], expected: i32) -> (String, String) {
+    let result = Command::new(test_binary!("kio"))
+        .arg("cache")
+        .args(args)
+        .env("KIO_CACHE_HOME", pkg.path().join("shared"))
+        .current_dir(pkg.path())
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(expected), "{args:?}: {result:?}");
+    (
+        String::from_utf8(result.stdout).unwrap(),
+        String::from_utf8(result.stderr).unwrap(),
+    )
+}
+
+fn sample() -> (TempPkg, PathBuf) {
+    let pkg = TempPkg::new();
+    write_pkg(pkg.path(), "  cache \".cache/\";\n");
+    let root = pkg.path().join(".cache");
+    fs::create_dir_all(root.join("typed")).unwrap();
+    mark(&root.join("typed"));
+    fs::write(root.join("typed/recent"), [1; 1024]).unwrap();
+    (pkg, root)
+}
+
+#[test]
+fn validate_every_selector_and_budget_before_mutation() {
+    let (pkg, root) = sample();
+    for args in [
+        &["clear"][..],
+        &["gc"],
+        &["path"],
+        &["info"],
+        &["clear", "pkg", "depp"],
+        &["clear", "pkg", "dep/invalid"],
+        &["clear", "pkg/typed", "pkg"],
+        &["gc", "pkg", "pkg"],
+        &["gc", "pkg", "--max-size=1"],
+        &["gc", "pkg", "--max-age=3600d", "--max-age", "1m"],
+        &["gc", "pkg", "--max-size=18446744073709551615TiB"],
+        &["clear", "pkg/typed", "dep/repo/../../typed"],
+    ] {
+        cache_cli(&pkg, args, 2);
+        assert!(root.join("typed/recent").is_file());
+    }
+    let (paths, err) = cache_cli(&pkg, &["path", "dep", "pkg/typed"], 0);
+    assert!(err.is_empty());
+    let here = pkg.path().canonicalize().unwrap();
+    assert_eq!(
+        paths,
+        format!(
+            "{}\n{}\n",
+            pkg.path().join("shared/git-deps").display(),
+            here.join(".cache/typed").display()
+        )
+    );
+}
+
+#[test]
+fn collection_reports_the_exact_requested_age_and_size() {
+    let (pkg, root) = sample();
+    let now = unix_now_secs();
+    write_access_stamp(&root, "typed", "recent", now - 30 * 3600);
+    for (age, expected) in [("36h", "no eligible entries"), ("90m", "would remove 1")] {
+        let args = [
+            "gc",
+            "pkg",
+            "dep",
+            "--dry-run",
+            "--max-age",
+            age,
+            "--max-size=1025B",
+        ];
+        let (text, _) = cache_cli(&pkg, &args, 0);
+        let rule = format!("{age} since last use");
+        assert_eq!(text.matches(&rule).count(), 2, "{text}");
+        assert!(text.contains("1025 B") && text.contains(expected), "{text}");
+    }
+}
+
+#[test]
+fn size_limit_is_shared_and_a_preview_does_not_change_last_use() {
+    let (pkg, root) = sample();
+    fs::write(root.join("typed/old"), [1; 512]).unwrap();
+    write_access_stamp(&root, "typed", "old", 1);
+    let now = unix_now_secs();
+    write_access_stamp(&root, "typed", "recent", now - 60);
+    let id = format!("maps-{}", "a".repeat(64));
+    let checkout = pkg
+        .path()
+        .join("shared/git-deps")
+        .join(&id)
+        .join("c".repeat(40));
+    fs::create_dir_all(&checkout).unwrap();
+    fs::write(checkout.join("file"), [1; 1024]).unwrap();
+    let stamp = checkout.join(".kio-checkout-complete");
+    fs::File::create(&stamp)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(now - 120))
+        .unwrap();
+    let before = stamp.metadata().unwrap().modified().unwrap();
+    let args = ["gc", "dep", "pkg", "--max-size", "1KiB", "--dry-run"];
+    let (preview, _) = cache_cli(&pkg, &args, 0);
+    assert!(
+        preview.contains("would remove 2") && preview.contains("30d") && preview.contains("3d"),
+        "{preview}"
+    );
+    assert!(root.join("typed/old").is_file());
+    assert_eq!(before, stamp.metadata().unwrap().modified().unwrap());
+    let (out, _) = cache_cli(&pkg, &args[..5], 0);
+    assert!(
+        out.contains("dep/checkout/maps-aaaaaaaa/ccccccc") && out.contains("remaining 1.0 KiB"),
+        "{out}"
+    );
+    assert!(!checkout.exists());
+    assert!(!root.join("typed/old").exists());
+    assert!(root.join("typed/recent").is_file());
+    cache_cli(&pkg, &["gc", "pkg/typed", "--max-age=1s"], 0);
+    assert!(!root.join("typed/recent").exists());
+}
+
+#[test]
+fn unknown_layout_is_clearable_but_not_collectible_and_other_files_are_preserved() {
+    let (pkg, root) = sample();
+    fs::create_dir(root.join("index")).unwrap();
+    mark(&root.join("index"));
+    fs::write(root.join("index/blob"), [0; 1024]).unwrap();
+    let other = root.join("personal");
+    fs::File::create(&other)
+        .unwrap()
+        .set_len((1 << 20) - 1)
+        .unwrap();
+    let (report, warn) = cache_cli(&pkg, &["info", "pkg"], 0);
+    assert!(report.contains("pkg/index") && report.contains("temporary entries"));
+    assert!(warn.is_empty());
+    fs::File::create(&other).unwrap().set_len(1 << 20).unwrap();
+    let (_, warn) = cache_cli(&pkg, &[], 0);
+    assert!(warn.contains("warning:") && warn.contains("1.0 MiB"));
+    cache_cli(&pkg, &["gc", "pkg", "--max-size", "0B"], 1);
+    assert!(root.join("index/blob").is_file());
+    cache_cli(&pkg, &["clear", "pkg"], 0);
+    assert!(!root.join("index").exists());
+    assert!(other.is_file());
+}
+
+#[test]
+fn an_old_directory_name_is_not_proof_of_ownership() {
+    let (pkg, root) = sample();
+    for name in ["user-macro", "doc"] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(root.join(name).join("notes"), b"unrelated").unwrap();
+    }
+    for operation in ["gc", "clear"] {
+        cache_cli(&pkg, &[operation, "pkg"], 0);
+        for name in ["user-macro", "doc"] {
+            assert!(
+                root.join(name).join("notes").is_file(),
+                "{operation} {name}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_does_not_follow_a_link_to_an_unrelated_stamp() {
+    let (pkg, root) = sample();
+    let private = pkg.path().join("private");
+    fs::create_dir_all(&private).unwrap();
+    fs::write(private.join("recent.stamp"), b"1\n").unwrap();
+    fs::create_dir_all(root.join(".gc/access")).unwrap();
+    std::os::unix::fs::symlink(&private, root.join(".gc/access/typed")).unwrap();
+    cache_cli(&pkg, &["clear", "pkg/typed"], 0);
+    assert!(private.join("recent.stamp").is_file());
+}
 
 /// A uniquely-named temp directory that drops itself.
 struct TempPkg(PathBuf);
@@ -58,6 +233,7 @@ fn kio_cache_clear(dir: &Path) -> (i32, String, String) {
     let out = Command::new(test_binary!("kio"))
         .arg("cache")
         .arg("clear")
+        .arg("pkg")
         .current_dir(dir)
         .output()
         .expect("run `kio cache clear`");
@@ -71,6 +247,7 @@ fn kio_cache_gc(dir: &Path) -> (i32, String, String) {
     let out = Command::new(test_binary!("kio"))
         .arg("cache")
         .arg("gc")
+        .arg("pkg")
         .current_dir(dir)
         .output()
         .expect("run `kio cache gc`");
@@ -85,6 +262,75 @@ fn kio_cache_gc(dir: &Path) -> (i32, String, String) {
 fn write_pkg(dir: &Path, build_body: &str) {
     let src = format!("pkg pkg;\n\nbuild {{\n{build_body}}}\n");
     fs::write(dir.join("pkg.pkg.kio"), src).expect("write package file");
+}
+
+fn mark(dir: &Path) {
+    fs::write(dir.join(".kio-cache.json"), r#"{"format":"kio-disposable-cache-v1","layout":"files-v1","description":"temporary entries"}"#).unwrap();
+}
+
+#[test]
+fn cache_info_distinguishes_manual_collection_from_an_unrecorded_history() {
+    let (pkg, root) = sample();
+    let (report, _) = cache_cli(&pkg, &["info", "pkg"], 0);
+    assert!(
+        report.contains("Last successful collection  none recorded"),
+        "{report}"
+    );
+    cache_cli(&pkg, &["gc", "pkg/typed"], 0);
+    cache_cli(&pkg, &["gc", "pkg", "--dry-run"], 0);
+    let history = root.join(".gc/state.json");
+    assert!(!history.exists());
+    cache_cli(&pkg, &["gc", "pkg"], 0);
+    let before = fs::read(&history).unwrap();
+    let (report, _) = cache_cli(&pkg, &["info", "pkg"], 0);
+    assert!(
+        !report.contains("none recorded")
+            && report.contains("Last successful collection")
+            && report.contains("Next automatic collection"),
+        "{report}"
+    );
+    assert_eq!(fs::read(&history).unwrap(), before);
+    fs::remove_file(&history).unwrap();
+    let (report, _) = cache_cli(&pkg, &["info", "pkg"], 0);
+    assert!(report.contains("on the next successful use"), "{report}");
+    assert!(!history.exists());
+}
+
+#[test]
+fn shortened_repository_ids_select_one_download_and_cannot_be_repeated() {
+    let (pkg, root) = sample();
+    let url = "https://example.invalid/maps.git";
+    let digest = blake3::hash(url.as_bytes()).to_hex().to_string();
+    let id = format!("maps-{digest}");
+    let store = pkg.path().join("shared/git-deps").join(&id);
+    let repo = store.join("repo.git");
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(
+        repo.join("config"),
+        format!("[remote \"origin\"]\nurl = {url}\n"),
+    )
+    .unwrap();
+    fs::write(repo.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
+    let usage = repo.join(".kio-last-use");
+    fs::File::create(&usage)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000))
+        .unwrap();
+    let stamp = usage.metadata().unwrap().modified().unwrap();
+    let short = format!("dep/repo/maps-{}", &digest[..8]);
+    let full = format!("dep/repo/{id}");
+    let (detail, _) = cache_cli(&pkg, &["info", "dep"], 0);
+    assert!(detail.contains(&short), "{detail}");
+    assert_eq!(
+        cache_cli(&pkg, &["path", &short], 0).0.trim_end(),
+        repo.to_str().unwrap()
+    );
+    cache_cli(&pkg, &["clear", "pkg", &short, &full], 2);
+    assert!(root.join("typed/recent").is_file());
+    assert_eq!(usage.metadata().unwrap().modified().unwrap(), stamp);
+    let (out, _) = cache_cli(&pkg, &["gc", &short], 0);
+    assert!(out.contains("30d") && out.contains(&short), "{out}");
+    assert!(!repo.exists());
 }
 
 fn unix_now_secs() -> u64 {
@@ -126,6 +372,9 @@ fn clear_removes_kio_semantic_caches_and_preserves_rlib() {
     fs::write(cache.join("rlib/v1/keep.bin"), b"keepme").unwrap();
     fs::write(cache.join(".gitignore"), "*\n!.gitignore\n").unwrap();
 
+    for family in ["enriched-ir", "doc", "package-check"] {
+        mark(&cache.join(family));
+    }
     let (code, stdout, stderr) = kio_cache_clear(pkg.path());
     assert_eq!(code, 0, "stdout={stdout} stderr={stderr}");
     assert!(
@@ -215,6 +464,7 @@ fn gc_prunes_old_semantic_entries_and_preserves_recent_and_rlib() {
     let cache = pkg.path().join(".cache");
     let doc = cache.join("doc");
     fs::create_dir_all(&doc).unwrap();
+    mark(&doc);
     fs::write(doc.join("old.bin"), b"old").unwrap();
     fs::write(doc.join("recent.bin"), b"recent").unwrap();
     fs::create_dir_all(cache.join("rlib/v1")).unwrap();
@@ -265,16 +515,17 @@ fn no_package_file_exits_usage() {
     );
 }
 
-/// `kio cache` with no subcommand exits with the usage code.
 #[test]
-fn cache_without_subcommand_exits_usage() {
+fn cache_without_subcommand_shows_an_overview() {
     let pkg = TempPkg::new();
     let out = Command::new(test_binary!("kio"))
         .arg("cache")
+        .env("KIO_CACHE_HOME", pkg.path().join("downloads"))
         .current_dir(pkg.path())
         .output()
         .expect("run `kio cache`");
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("outside a package"));
 }
 
 /// `kio cache --help` and child help surfaces succeed.

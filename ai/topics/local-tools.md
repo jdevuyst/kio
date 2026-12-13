@@ -271,7 +271,7 @@ Because the location is shared, **clearing it is machine-wide** — it affects e
 
 The debug-only `KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER` is not another cache or toolchain wrapper: it observes actual native compile invocations for all five compiled runners and remains active when the artifact cache is disabled. Its usage and exact scope live in [`local-performance.md`](local-performance.md#debug-probes).
 
-This is the test-runner artifact cache only. The kio BUILD cache (`out/.kio-cache/`, cleared by `kio cache clear`) is a separate, worktree-local cache — see [`local-ci.md`](local-ci.md) § Kio-semantic caches.
+This is the test-runner artifact cache only. The kio BUILD cache (`out/.kio-cache/`, cleared by `kio cache clear pkg`) is a separate, worktree-local cache — see [`local-ci.md`](local-ci.md) § Kio-semantic caches.
 
 ### sccache compiler wrapper
 

@@ -67,7 +67,16 @@ cd "$scratch/case/workdir" || {
 # harness shares typed-module entries across ordinary units in one run; this
 # cache-specific check deliberately shadows that root so its first check stays
 # genuinely cold.
-KIO_DEBUG_TYPED_CACHE_ROOT='' "$KIO_BIN" cache clear >/dev/null 2>&1 || true
+# As in the harness, probe before choosing the package selector. Older
+# compilers clear only the package cache and accept no selector.
+set -- cache clear
+if "$KIO_BIN" cache info --help >/dev/null 2>&1; then
+  set -- "$@" pkg
+fi
+if ! KIO_DEBUG_TYPED_CACHE_ROOT='' "$KIO_BIN" "$@" >/dev/null; then
+  printf 'warm-recheck-stable: could not clear the copied package cache\n' >&2
+  exit 1
+fi
 
 set +e
 KIO_DEBUG_TYPED_CACHE_ROOT='' "$KIO_BIN" check >"$scratch/out1" 2>"$scratch/err1"

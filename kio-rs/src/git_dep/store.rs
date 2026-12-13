@@ -37,7 +37,7 @@ pub(crate) fn mirror(base: &Path, url: &str) -> PathBuf {
     base.join(key(url)).join("repo.git")
 }
 
-fn keys(base: &Path) -> io::Result<Vec<String>> {
+pub(crate) fn keys(base: &Path) -> io::Result<Vec<String>> {
     let entries = match fs::read_dir(base) {
         Ok(entries) => entries,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -65,11 +65,15 @@ fn keys(base: &Path) -> io::Result<Vec<String>> {
 pub(crate) fn selector(base: &Path, url: &str) -> io::Result<String> {
     let id = key(url);
     let others = keys(base)?;
+    Ok(format!("dep/repo/{}", abbreviate(&id, &others)))
+}
+
+pub(crate) fn abbreviate<'a>(id: &'a str, others: &[String]) -> &'a str {
     let mut end = id.len() - 56;
-    while end < id.len() && others.iter().any(|k| k != &id && k.starts_with(&id[..end])) {
+    while end < id.len() && others.iter().any(|k| k != id && k.starts_with(&id[..end])) {
         end += 1;
     }
-    Ok(format!("dep/repo/{}", &id[..end]))
+    &id[..end]
 }
 
 /// Resolve only directories from the inventory. Never join user input onto
@@ -94,6 +98,10 @@ pub(crate) fn resolve(base: &Path, prefix: &str) -> io::Result<PathBuf> {
             "ambiguous repository name"
         }));
     };
+    verify(base, id)
+}
+
+pub(crate) fn verify(base: &Path, id: &str) -> io::Result<PathBuf> {
     let dir = base.join(id).join("repo.git");
     if !dir.symlink_metadata()?.is_dir() || !dir.join("config").symlink_metadata()?.is_file() {
         return Err(io::Error::other("expected a cached Git repository"));
@@ -103,7 +111,7 @@ pub(crate) fn resolve(base: &Path, prefix: &str) -> io::Result<PathBuf> {
         ["config", "--file", "config", "--get", "remote.origin.url"],
     )
     .map_err(|_| io::Error::other("cannot identify the cached Git repository"))?;
-    if key(url.trim_end()) != *id || !dir.join("HEAD").symlink_metadata()?.is_file() {
+    if key(url.trim_end()) != id || !dir.join("HEAD").symlink_metadata()?.is_file() {
         return Err(io::Error::other("cached Git repository identity mismatch"));
     }
     Ok(dir)

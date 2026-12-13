@@ -270,6 +270,35 @@ if [ -e "$sentinel" ]; then
   record_failure 'missing Preflight fence reached the Run sentinel'
 fi
 
+# Check the documented targets without letting the examples remove files.
+shared_fence=$(extract_shell_fence '## Shared test-runner artifact cache' "$SKILL")
+mkdir -p "$scratch/project/test-data/goldens" "$scratch/project/test-data/poc" \
+  "$scratch/cache root/kio/git-deps" "$scratch/cache root/kio/goldens"
+cat >"$scratch/sentinel-bin/git" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$PWD"
+EOF
+cat >"$scratch/sentinel-bin/rm" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" >>"${CLEAR_CACHES_SELFTEST_SENTINEL:?}"
+EOF
+chmod +x "$scratch/sentinel-bin/git" "$scratch/sentinel-bin/rm"
+example() (
+  cd "$scratch/project" || exit 1
+  CLEAR_CACHES_SELFTEST_SENTINEL=$sentinel XDG_CACHE_HOME="$scratch/cache root" \
+    PATH="$scratch/sentinel-bin:$ORIGINAL_PATH" "$SH_BIN" -eu -c "$1"
+)
+if ! example "$run_fence" >"$scratch/run.stdout" ||
+    ! grep -Eq 'clear-caches: .*[-0-9]+ bytes' "$scratch/run.stdout"; then
+  record_failure 'worktree example did not report the change in available bytes'
+fi
+printf '%s\n' -rf "$scratch/cache root/kio/goldens" >"$scratch/expected"
+: >"$sentinel"
+if ! example "$shared_fence" >"$scratch/shared.stdout" ||
+    ! cmp -s "$scratch/expected" "$sentinel"; then
+  record_failure 'shared example must target only the selected runner suite'
+fi
+
 if [ "$failures" -ne 0 ]; then
   printf 'clear-caches-preflight-selftest: %s failure(s)\n' "$failures" >&2
   exit 1

@@ -1,436 +1,720 @@
-//! Implementation of `kio cache <subcommand>`.
-//!
-//! `kio cache` is a subcommand container for Kio-semantic on-disk
-//! cache management. Three children today:
-//!
-//! - `kio cache clear` — clear the contents of the cache directory
-//!   declared by the package's `build { cache "<path>"; }` block in
-//!   the package file. The intent is to give CI (and developers) a
-//!   single, name-it-by command for restoring a fresh cache state
-//!   without `rm -rf`'ing into implementation-specific paths.
-//! - `kio cache path` — print the absolute path of the cache directory
-//!   to stdout. Useful when external tooling (a CI step, an editor
-//!   integration, a profiler) needs to read or measure cache contents
-//!   without re-deriving the resolution rule.
-//! - `kio cache gc` — garbage-collect stale Kio-semantic cache entries
-//!   according to the cache root's recorded access metadata.
-//!
-//! The cache directory holds every Kio-semantic on-disk cache `kio`
-//! ships (package-check, typed-module, enriched-IR,
-//! emit/artifact, equiv, and Kiodoc snippet results). The rlib cache lives at
-//! `<cache>/rlib/` under the same directory but is content-addressed
-//! by `rustc` inputs — it is *not* gated by `--no-cache` and is
-//! intentionally preserved by `kio cache clear` (it can be the
-//! biggest by far, and re-populating it is expensive). The
-//! per-user git-clone fetch cache at `$KIO_CACHE_HOME` is a
-//! separate store selected explicitly by a repository name.
-
+//! Package caches and shared Git downloads. Resolve all selectors before
+//! removing anything and give previews the same plan as an actual command.
+use crate::ast::{BuildBlock, BuildBlockCache};
+use crate::cache::gc;
+use crate::diagnostic::{ColorMode, style_pass};
+use crate::exit_code::ExitCode;
+use crate::pass::parser::parse_package_file;
+use crate::path_display::report_path;
+use inventory::{Inventory, Row};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::ast::{BuildBlock, BuildBlockCache};
-use crate::exit_code::ExitCode;
-use crate::pass::parser::parse_package_file;
-use crate::path_display::{DisplayPath, report_path};
+mod inventory;
 
-const HELP_CACHE_TEMPLATE: &str = "\
-Usage: kio cache <subcommand>
+const HELP: &str = "Usage: kio cache [<subcommand>]
 
-Manage package caches and shared Git downloads.
+Show cache locations, usage, cleanup estimates and next steps.
 
 Subcommands:
-  clear         Clear a package cache or a named shared Git repository.
-  path          Print the absolute path to the selected directory.
-  gc            Collect stale package cache entries.
+  info NAME...   Show entries and their last use.
+  path NAME...   Print selected absolute paths, one per line.
+  gc NAME...     Collect stale entries or set one-time limits.
+  clear NAME...  Remove the selected disposable caches.
 
-Options:
-  -h, --help    Show this help and exit.
+Select pkg for this package or dep for shared Git downloads. Combine
+disjoint names, for example `kio cache info pkg dep`. Use the names in
+the report to narrow the selection, such as pkg/typed or dep/checkout.";
 
-Exit codes (per {base}/specs/exit-codes.md): 0 on success; 2 on CLI
-usage error (missing / unknown subcommand).
+const NAMES: &str = "Names:
+  pkg             Package caches, or one directory such as pkg/typed.
+  dep             Shared Git repositories and extracted revisions.
+  dep/repo        All local Git repositories, or dep/repo/<id>.
+  dep/checkout    All checkouts, or dep/checkout/<id>[/<commit>].
+
+Run `kio cache info pkg dep` to find exact names. Requests may combine
+disjoint names. Removing downloads may require a network connection on
+the next fetch and affects every project that shares the cache.";
+
+const FOOTER: &str = "Options:
+  -h, --help      Show this help and exit.
+
+Exit codes (per {base}/specs/exit-codes.md): 0 on success, 2 for usage,
+40 for an unavailable package path, 1 for I/O errors or an unmet limit.
+Package parsing errors keep their normal status.
 
 See {base}/specs/cli.md#kio-cache-subcommand for full command behavior.";
 
-const HELP_CLEAR_TEMPLATE: &str = "Usage: kio cache clear [dep/repo/<id>]
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+enum Action {
+    Overview,
+    Info,
+    Path,
+    Gc,
+    Clear,
+}
 
-Clear the current package cache or a named shared Git repository.
+impl Action {
+    fn help(self, prime: bool) {
+        let page = match self {
+            Self::Overview => HELP.to_owned(),
+            Self::Info => format!(
+                "Usage: kio cache info NAME...\n\nShow size, last use, cleanup estimates and commands.\n\n{NAMES}"
+            ),
+            Self::Path => format!(
+                "Usage: kio cache path NAME...\n\nPrint each selected directory on a separate line, in request order.\n\n{NAMES}"
+            ),
+            Self::Clear => format!(
+                "Usage: kio cache clear NAME... [--dry-run]\n\nRemove disposable data, including marked caches from other versions.\n  --dry-run       Preview without deleting files.\n\n{NAMES}"
+            ),
+            Self::Gc => format!(
+                "Usage: kio cache gc NAME... [--dry-run] [--max-age AGE] [--max-size SIZE]\n\nCollect old entries, then evict least recently used entries if necessary.\n  --dry-run       Preview without deleting files.\n  --max-age AGE   Override retention, for example 12h or 30d.\n  --max-size SIZE Set one combined budget, for example 100MiB.\n\n{NAMES}"
+            ),
+        };
+        crate::help::print(&format!("{page}\n\n{FOOTER}"), prime);
+    }
 
-With dep/repo/<id>, remove only that shared Git repository. Existing
-checkouts remain. A future download may need the network. This works
-outside a package. Use the name and digest shown by the catalog.
+    fn writes(self) -> bool {
+        matches!(self, Self::Clear | Self::Gc)
+    }
+}
 
-Without a selector, read the package file in the current directory.
-Clear its configured cache, preserving rlib/ and the root .gitignore.
-A package with caching disabled has nothing to clear.
+struct Request {
+    action: Action,
+    names: Vec<String>,
+    dry: bool,
+    age: Option<Limit>,
+    budget: Option<Limit>,
+}
 
-Options:
-  -h, --help    Show this help and exit.
+// Keep the requested unit for the report. The rounded estimates used
+// for elapsed time and disk usage can misstate an eviction threshold.
+struct Limit {
+    value: u64,
+    label: String,
+}
 
-Exit codes (per {base}/specs/exit-codes.md): 0 on success / no-op /
-disabled cache; 2 on CLI usage error (missing package, invalid
-selector or flag); 11 on a malformed package file;
-1 on internal error (unreadable package file,
-filesystem failure).
+fn quantity(value: &str, age: bool) -> Result<Limit, String> {
+    let digits = value.bytes().take_while(u8::is_ascii_digit).count();
+    let (amount, unit) = value.split_at(digits);
+    let scale = match (age, unit) {
+        (true, "s") | (false, "B") => 1,
+        (true, "m") => 60,
+        (true, "h") => 3600,
+        (true, "d") => 86400,
+        (false, "KiB") => 1 << 10,
+        (false, "MiB") => 1 << 20,
+        (false, "GiB") => 1 << 30,
+        (false, "TiB") => 1 << 40,
+        _ => {
+            return Err(if age {
+                "expected an age such as 30d (s, m, h, d)"
+            } else {
+                "expected a size such as 100MiB (B, KiB, MiB, GiB, TiB)"
+            }
+            .to_owned());
+        }
+    };
+    let n = amount
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(scale))
+        .ok_or_else(|| format!("invalid limit {:?}", value))?;
+    let space = if age { "" } else { " " };
+    Ok(Limit {
+        value: n,
+        label: format!("{amount}{space}{unit}"),
+    })
+}
 
-See {base}/specs/cli.md#kio-cache-clear for full command behavior.";
+fn parse(args: &[String]) -> Result<Request, String> {
+    let action = match args.first().map(String::as_str) {
+        None | Some("-h" | "--help") => Action::Overview,
+        Some("info") => Action::Info,
+        Some("path") => Action::Path,
+        Some("clear") => Action::Clear,
+        Some("gc") => Action::Gc,
+        Some(other) => return Err(format!("unknown cache operation {other:?}")),
+    };
+    let mut request = Request {
+        action,
+        names: vec![],
+        dry: false,
+        age: None,
+        budget: None,
+    };
+    if args.iter().any(|s| matches!(s.as_str(), "-h" | "--help")) {
+        return Ok(request);
+    }
+    if action == Action::Overview {
+        request.names = vec!["pkg".to_owned(), "dep".to_owned()];
+        return Ok(request);
+    }
+    let mut args = args.iter().skip(1);
+    while let Some(arg) = args.next() {
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(f, v)| (f, Some(v)));
+        match flag {
+            "--dry-run" if action.writes() && inline.is_none() && !request.dry => {
+                request.dry = true
+            }
+            "--max-age" | "--max-size" if action == Action::Gc => {
+                let value = inline
+                    .or_else(|| args.next().map(String::as_str))
+                    .ok_or_else(|| format!("{flag} needs a value"))?;
+                let is_age = flag == "--max-age";
+                let slot = if is_age {
+                    &mut request.age
+                } else {
+                    &mut request.budget
+                };
+                if slot.replace(quantity(value, is_age)?).is_some() {
+                    return Err(format!("repeated {flag}"));
+                }
+            }
+            _ if matches!(arg.split('/').next(), Some("pkg" | "dep"))
+                && arg.split('/').all(|s| !s.is_empty()) =>
+            {
+                if request.names.iter().any(|other| overlap(other, arg)) {
+                    return Err(format!("repeated or overlapping cache name {arg:?}"));
+                }
+                request.names.push(arg.clone());
+            }
+            _ => return Err(format!("unknown cache name or option {arg:?}")),
+        }
+    }
+    if request.names.is_empty() {
+        return Err("specify a cache name such as pkg or dep".to_owned());
+    }
+    Ok(request)
+}
 
-const HELP_PATH_TEMPLATE: &str = "Usage: kio cache path [dep/repo/<id>]
+fn overlap(a: &str, b: &str) -> bool {
+    let (a, b) = (Path::new(a), Path::new(b));
+    a.starts_with(b) || b.starts_with(a)
+}
 
-Print the absolute path to a cache directory.
-
-With dep/repo/<id>, print the location of that shared Git repository.
-This works outside a package.
-
-Without a selector, use the package file in the current directory.
-Print the configured cache path even when the directory does not
-exist yet. A package with caching disabled has no path to report.
-
-Options:
-  -h, --help    Show this help and exit.
-
-Exit codes (per {base}/specs/exit-codes.md): 0 on success; 40 (build
-error) when no `<name>.pkg.kio` is at the package root, the
-package file has no `build { ... }` block, or the block declares
-`cache ()`; 2 on CLI usage error (invalid selector or flag);
-11 on a malformed package file; 1 on internal error.
-
-See {base}/specs/cli.md#kio-cache-path for full command behavior.";
-
-const HELP_GC_TEMPLATE: &str = "Usage: kio cache gc
-
-Garbage-collect stale Kio-semantic cache entries for the current
-package.
-
-Reads `<name>.pkg.kio` at the current directory, resolves the
-`build { cache \"<path>\"; }` directive, and removes semantic cache
-entries whose recorded access time is outside the retained window for
-their cache family. Preserves the rlib cache subdirectory and the
-cache root's `.gitignore`. A build block that declares `cache ();`
-(no cache), or a package file with no `build { ... }` block, exits 0
-with `no cache configured`.
-
-Must be run from a package root (one `<name>.pkg.kio` at the
-current directory).
-
-Options:
-  -h, --help    Show this help and exit.
-
-Exit codes (per {base}/specs/exit-codes.md): 0 on success / no-op /
-disabled cache; 2 on CLI usage error (missing package, invalid
-selector or flag); 11 on a malformed package file;
-1 on internal error (unreadable package file,
-filesystem failure).
-
-See {base}/specs/cli.md#kio-cache-gc for full command behavior.";
-
-/// Dispatch for `kio cache <subcommand>`. The container alone is a
-/// usage error — same shape as `kio doc` with no subcommand.
 pub fn run(args: &[String]) -> ExitCode {
-    run_in_mode(args, cfg!(not(feature = "surface")))
+    run_in_mode(args, false)
 }
 
 pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
-    if let Some(first) = args.first() {
-        match first.as_str() {
-            "-h" | "--help" => {
-                crate::help::print(HELP_CACHE_TEMPLATE, prime_only);
-                return ExitCode::Success;
-            }
-            "clear" => return run_clear(prime_only, &args[1..]),
-            "path" => return run_path(prime_only, &args[1..]),
-            "gc" => return run_gc(prime_only, &args[1..]),
-            other => {
-                eprintln!("error: unknown subcommand: kio cache {other}");
-                eprintln!();
-                eprintln!(
-                    "{}",
-                    crate::help::render(
-                        HELP_CACHE_TEMPLATE,
-                        prime_only,
-                        crate::diagnostic::ColorMode::for_stderr()
-                    )
-                );
-                return ExitCode::Usage;
-            }
-        }
-    }
-    eprintln!("error: `kio cache` requires a subcommand");
-    eprintln!();
-    eprintln!(
-        "{}",
-        crate::help::render(
-            HELP_CACHE_TEMPLATE,
-            prime_only,
-            crate::diagnostic::ColorMode::for_stderr()
-        )
-    );
-    ExitCode::Usage
-}
-
-/// `kio cache path`. Reads the package's package file, resolves the
-/// `build { cache "<path>"; }` directive, and prints the directory
-/// path to stdout. A build block declaring `cache ();` (or a
-/// package file with no build block) exits at the build-error tier
-/// rather than printing nothing — external consumers (CI scripts,
-/// profilers) want a loud signal that the package opted out, not an
-/// empty string they might misinterpret as the cwd.
-fn run_path(prime_only: bool, args: &[String]) -> ExitCode {
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        crate::help::print(HELP_PATH_TEMPLATE, prime_only);
-        return ExitCode::Success;
-    }
-    if let [name] = args
-        && let Some(id) = name.strip_prefix("dep/repo/")
-    {
-        return repository(id, false);
-    }
-    if !args.is_empty() {
-        eprintln!("error: `kio cache path` does not accept arguments");
-        return ExitCode::Usage;
-    }
-    let cwd = match std::env::current_dir() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("error: cannot read current directory: {e}");
-            return ExitCode::Internal;
-        }
-    };
-    path_at(&cwd)
-}
-
-/// Print the cache directory for the package rooted at
-/// `package_root`. Pulled out so tests can drive the command against
-/// a temp package without changing the process `cwd`.
-pub fn path_at(package_root: &Path) -> ExitCode {
-    // Locate + parse the package file and read its build block.
-    // Missing-block / missing-file surface at the build-error tier
-    // (40), matching `kio build`'s shape.
-    let (build_path, build_block) = match load_build_block(package_root) {
-        Ok(parts) => parts,
-        Err(e) => return e.report_build(package_root),
-    };
-    let build_block = match build_block {
-        Some(b) => b,
-        None => {
+    let request = match parse(args) {
+        Ok(request) => request,
+        Err(message) => {
             eprintln!(
-                "error: {} has no `build {{ … }}` block — no cache directory configured",
-                DisplayPath(&build_path)
+                "error: {message}. Run `{} cache --help`.",
+                if prime_only { "kio-prime" } else { "kio" }
             );
-            return ExitCode::Build;
-        }
-    };
-    match &build_block.cache {
-        None | Some(BuildBlockCache::Disabled { .. }) => {
-            eprintln!(
-                "error: {} has caching disabled — no cache directory configured",
-                DisplayPath(&build_path)
-            );
-            ExitCode::Build
-        }
-        Some(BuildBlockCache::Path { path, .. }) => {
-            let resolved = absolutize(package_root, path);
-            println!("{}", DisplayPath(&resolved));
-            ExitCode::Success
-        }
-    }
-}
-
-/// `kio cache clear`. Reads the package's package file, resolves the
-/// `build { cache "<path>"; }` directive, and clears the directory's
-/// contents (preserving the rlib subdirectory and the cache root's
-/// `.gitignore`).
-fn run_clear(prime_only: bool, args: &[String]) -> ExitCode {
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        crate::help::print(HELP_CLEAR_TEMPLATE, prime_only);
-        return ExitCode::Success;
-    }
-    if let [name] = args
-        && let Some(id) = name.strip_prefix("dep/repo/")
-    {
-        return repository(id, true);
-    }
-    if !args.is_empty() {
-        eprintln!("error: `kio cache clear` does not accept arguments");
-        return ExitCode::Usage;
-    }
-    let cwd = match std::env::current_dir() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("error: cannot read current directory: {e}");
-            return ExitCode::Internal;
-        }
-    };
-    clear_at(&cwd)
-}
-
-fn repository(id: &str, clear: bool) -> ExitCode {
-    use crate::git_dep::store;
-    let dir = match store::root().and_then(|base| store::resolve(&base, id)) {
-        Ok(path) => path,
-        Err(error) => {
-            eprintln!("error: cannot select shared repository: {error}");
             return ExitCode::Usage;
         }
     };
-    if !clear {
-        println!("{}", DisplayPath(dir));
-    } else if let Err(error) = fs::remove_dir_all(&dir) {
-        eprintln!("error: cannot clear {}: {error}", DisplayPath(dir));
-        return ExitCode::Internal;
-    } else {
-        println!("Cleared dep/repo/{id}. A future download may need the network.");
+    if request.names.is_empty() {
+        request.action.help(prime_only);
+        return ExitCode::Success;
+    }
+    match std::env::current_dir() {
+        Ok(cwd) => execute(&cwd, request),
+        Err(e) => {
+            eprintln!("error: cannot read current directory: {e}");
+            ExitCode::Internal
+        }
+    }
+}
+
+fn package_only(root: &Path, action: Action) -> ExitCode {
+    execute(
+        root,
+        Request {
+            action,
+            names: vec!["pkg".to_string()],
+            dry: false,
+            age: None,
+            budget: None,
+        },
+    )
+}
+
+pub fn clear_at(root: &Path) -> ExitCode {
+    package_only(root, Action::Clear)
+}
+pub fn path_at(root: &Path) -> ExitCode {
+    package_only(root, Action::Path)
+}
+pub fn gc_at(root: &Path) -> ExitCode {
+    package_only(root, Action::Gc)
+}
+
+struct Store {
+    name: &'static str,
+    root: PathBuf,
+    data: Inventory,
+}
+
+fn execute(cwd: &Path, request: Request) -> ExitCode {
+    let want = |name: &str| {
+        request
+            .names
+            .iter()
+            .any(|s| s.split('/').next() == Some(name))
+    };
+    let mut roots = Vec::new();
+    let mut notes = Vec::new();
+    if want("pkg") {
+        match load_build_block(cwd) {
+            Err(LocateError::Missing) if request.action == Action::Overview => {
+                notes.push("pkg    outside a package")
+            }
+            Err(e) if request.action == Action::Path => return e.report_build(cwd),
+            Err(e) => return e.report_usage(cwd),
+            Ok((_, block)) => match block.as_ref().and_then(|b| b.cache.as_ref()) {
+                Some(BuildBlockCache::Path { path, .. }) => {
+                    roots.push(("pkg", absolutize(cwd, path)))
+                }
+                _ if request.action == Action::Path => {
+                    eprintln!("error: package caching is disabled");
+                    return ExitCode::Build;
+                }
+                _ => notes.push("pkg    no cache configured"),
+            },
+        }
+    }
+    if want("dep") {
+        match crate::git_dep::store::root() {
+            Ok(root) => roots.push(("dep", root)),
+            Err(_) if request.action == Action::Overview => {
+                notes.push("dep    cache location unavailable")
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::Internal;
+            }
+        }
+    }
+    roots.sort_by_key(|(name, _)| {
+        request
+            .names
+            .iter()
+            .position(|s| s.split('/').next() == Some(*name))
+    });
+    let now = gc::now_secs();
+    let inventory = super::progress::during("Inspecting caches", || {
+        roots
+            .into_iter()
+            .map(|(name, root)| {
+                // Root paths are usable even before a first build or download.
+                let data = if request.action == Action::Path
+                    && !request
+                        .names
+                        .iter()
+                        .any(|s| s.starts_with(&format!("{name}/")))
+                {
+                    Inventory::default()
+                } else if name == "pkg" {
+                    Inventory::package(
+                        &root,
+                        now,
+                        request.age.as_ref().map(|age| age.value),
+                        &request.names,
+                        request.action == Action::Path,
+                    )?
+                } else {
+                    Inventory::downloads(
+                        &root,
+                        now,
+                        request.age.as_ref().map(|age| age.value),
+                        &request.names,
+                        request.action == Action::Path,
+                    )?
+                };
+                Ok(Store { name, root, data })
+            })
+            .collect::<std::io::Result<Vec<_>>>()
+    });
+    let stores = match inventory {
+        Ok(stores) => stores,
+        Err(e) => {
+            eprintln!("error: cannot inspect cache: {e}");
+            return ExitCode::Internal;
+        }
+    };
+    let mut selected = Vec::new();
+    let mut paths = Vec::new();
+    for selector in &request.names {
+        let Some(store) = stores
+            .iter()
+            .find(|s| selector.split('/').next() == Some(s.name))
+        else {
+            if selector.contains('/') {
+                eprintln!("error: cache {selector:?} is unavailable");
+                return ExitCode::Usage;
+            }
+            continue;
+        };
+        let whole = *selector == store.name;
+        if whole {
+            paths.push(&store.root);
+        }
+        let mut found = whole || matches!(selector.as_str(), "dep/repo" | "dep/checkout");
+        for row in &store.data.rows {
+            if !matches_row(selector, row) {
+                continue;
+            }
+            found = true;
+            if selected.iter().any(|other: &&Row| other.dir == row.dir) {
+                eprintln!("error: overlapping cache selections include {}", row.name);
+                return ExitCode::Usage;
+            }
+            selected.push(row);
+            if !whole {
+                paths.push(&row.dir);
+            }
+        }
+        if !found {
+            eprintln!(
+                "error: unknown or ambiguous cache {selector:?}. Run `kio cache info {}` for names.",
+                store.name
+            );
+            return ExitCode::Usage;
+        }
+    }
+    if request.action == Action::Path {
+        for path in paths {
+            println!("{}", path.display());
+        }
+        return ExitCode::Success;
+    }
+    for note in notes {
+        println!("{note}");
+    }
+    if stores.is_empty() {
+        return ExitCode::Success;
+    }
+    if request.action.writes() {
+        return match cleanup(&request, &stores, &selected) {
+            Ok(true) => ExitCode::Success,
+            Ok(false) => ExitCode::Internal,
+            Err(e) => {
+                eprintln!("error: cannot remove cache data: {e}");
+                ExitCode::Internal
+            }
+        };
+    }
+    for store in &stores {
+        let rows = selected
+            .iter()
+            .copied()
+            .filter(|r| r.name.starts_with(store.name))
+            .collect::<Vec<_>>();
+        report(store, &rows, request.action == Action::Info, now);
     }
     ExitCode::Success
 }
 
-fn run_gc(prime_only: bool, args: &[String]) -> ExitCode {
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        crate::help::print(HELP_GC_TEMPLATE, prime_only);
-        return ExitCode::Success;
-    }
-    if !args.is_empty() {
-        eprintln!("error: `kio cache gc` does not accept arguments");
-        return ExitCode::Usage;
-    }
-    let cwd = match std::env::current_dir() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("error: cannot read current directory: {e}");
-            return ExitCode::Internal;
+fn matches_row(selector: &str, row: &Row) -> bool {
+    // Accept a longer unambiguous prefix, including the full on-disk ID.
+    let mut short = row.name.split('/');
+    let mut full = row.full.split('/');
+    for part in selector.split('/') {
+        let (Some(min), Some(max)) = (short.next(), full.next()) else {
+            return false;
+        };
+        if !part.starts_with(min) || !max.starts_with(part) {
+            return false;
         }
-    };
-    gc_at(&cwd)
+    }
+    true
 }
 
-pub fn gc_at(package_root: &Path) -> ExitCode {
-    let (_build_path, build_block) = match load_build_block(package_root) {
-        Ok(parts) => parts,
-        Err(e) => return e.report_usage(package_root),
-    };
-
-    let cache_path = match build_block.as_ref().and_then(|b| b.cache.as_ref()) {
-        None | Some(BuildBlockCache::Disabled { .. }) => {
-            println!("no cache configured");
-            return ExitCode::Success;
+fn bytes(n: u64) -> String {
+    for (scale, unit) in [
+        (1 << 40, "TiB"),
+        (1 << 30, "GiB"),
+        (1 << 20, "MiB"),
+        (1024, "KiB"),
+    ] {
+        if n >= scale {
+            return format!("{:.1} {unit}", n as f64 / scale as f64);
         }
-        Some(BuildBlockCache::Path { path, .. }) => absolutize(package_root, path),
-    };
-
-    if !cache_path.exists() {
-        println!("cache at {} was already clean", DisplayPath(&cache_path));
-        return ExitCode::Success;
     }
+    format!("{n} B")
+}
 
-    match crate::cache::gc::run_explicit(&cache_path) {
-        Ok(summary) if summary.total_removed() == 0 => {
-            println!("cache at {} was already clean", DisplayPath(&cache_path));
-            ExitCode::Success
-        }
-        Ok(summary) => {
+fn interval(n: u64) -> String {
+    if n >= 86400 {
+        format!("{}d", n / 86400)
+    } else if n >= 3600 {
+        format!("{}h", n / 3600)
+    } else if n >= 60 {
+        format!("{}m", n / 60)
+    } else {
+        format!("{n}s")
+    }
+}
+
+fn policy(name: &str) -> &'static str {
+    if name == "pkg" {
+        "3d before each cache’s last successful use"
+    } else {
+        "30d since last use by any project"
+    }
+}
+
+fn report(store: &Store, rows: &[&Row], detail: bool, now: u64) {
+    let color = ColorMode::for_stdout();
+    let name = store.name;
+    let total = rows.iter().map(|row| row.bytes()).sum();
+    let stale = rows.iter().map(|row| row.reclaimable()).sum();
+    println!(
+        "{}  {}    {}",
+        style_pass(name, color),
+        bytes(total),
+        report_path(&store.root)
+    );
+    if detail {
+        for row in rows {
+            let used = row
+                .last
+                .or_else(|| row.entries.iter().map(|e| e.last).max())
+                .map_or_else(
+                    || "no recorded use".to_owned(),
+                    |last| format!("used {} ago", interval(now.saturating_sub(last))),
+                );
             println!(
-                "garbage-collected {} entries from {}",
-                summary.total_removed(),
-                DisplayPath(&cache_path)
+                "  {}  {}    {}    {}",
+                style_pass(&row.name, color),
+                bytes(row.bytes()),
+                row.description,
+                used
             );
-            ExitCode::Success
+            if row.entries.iter().any(|e| !e.eligible) && row.marked {
+                println!("    GC leaves entries with an unknown layout or an active write alone.");
+            }
+            if row.reclaimable() > 0 {
+                println!("    {} collectible", bytes(row.reclaimable()));
+            }
         }
-        Err(e) => {
+    }
+    if !store.data.other.is_empty() {
+        let other = store.data.other.iter().map(|(_, size)| size).sum();
+        println!(
+            "  Other  {}    {} unrelated paths, left untouched",
+            bytes(other),
+            store.data.other.len()
+        );
+        if detail {
+            for (path, size) in &store.data.other {
+                println!("    {}  {}", bytes(*size), report_path(path));
+            }
+        }
+        if other >= 1 << 20 {
             eprintln!(
-                "error: garbage-collecting {}: {e}",
-                DisplayPath(&cache_path)
+                "warning: {name} contains {} of unrelated files",
+                bytes(other)
             );
-            ExitCode::Internal
         }
     }
-}
-
-/// Clear the cache for the package rooted at `package_root`. Pulled
-/// out so tests can drive the command against a temp package without
-/// changing the process `cwd`.
-pub fn clear_at(package_root: &Path) -> ExitCode {
-    let (_build_path, build_block) = match load_build_block(package_root) {
-        Ok(parts) => parts,
-        Err(e) => return e.report_usage(package_root),
+    println!("  GC  {} collectible · {}", bytes(stale), policy(name));
+    if name == "dep" {
+        println!("  No automatic collection. Removing downloads can require network access later.");
+    } else {
+        if detail {
+            let previous = store.data.previous.map_or_else(
+                || "none recorded".to_owned(),
+                |t| format!("{} ago", interval(now.saturating_sub(t))),
+            );
+            println!("  Last successful collection  {previous}");
+        }
+        let when = match store.data.next {
+            Some(t) if t > now => format!(
+                "on the first successful use in {} or later",
+                interval(t - now)
+            ),
+            _ => "on the next successful use".to_owned(),
+        };
+        println!("  Next automatic collection  {when}");
+    }
+    let target = if detail && !rows.is_empty() {
+        rows.iter()
+            .filter(|r| r.reclaimable() > 0)
+            .map(|r| r.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        name.to_owned()
     };
-
-    // A package file with no build block, or one whose build block
-    // declares `cache ();`, has no cache directory — a no-op success.
-    let cache_path = match build_block.as_ref().and_then(|b| b.cache.as_ref()) {
-        None | Some(BuildBlockCache::Disabled { .. }) => {
-            println!("no cache configured");
-            return ExitCode::Success;
-        }
-        Some(BuildBlockCache::Path { path, .. }) => absolutize(package_root, path),
-    };
-
-    // The cache directory may not exist yet — first run on a fresh
-    // checkout, or a package that's never been built. Treat that as
-    // "already empty" rather than an error.
-    if !cache_path.exists() {
-        println!("cache at {} was already empty", DisplayPath(&cache_path));
-        return ExitCode::Success;
+    if !detail {
+        println!("  kio cache info {name}");
     }
-
-    match clear_cache_contents(&cache_path) {
-        Ok(0) => {
-            println!("cache at {} was already empty", DisplayPath(&cache_path));
-            ExitCode::Success
-        }
-        Ok(n) => {
-            println!("cleared {n} entries from {}", DisplayPath(&cache_path));
-            ExitCode::Success
-        }
-        Err(e) => {
-            eprintln!("error: clearing {}: {e}", DisplayPath(&cache_path));
-            ExitCode::Internal
-        }
+    if stale > 0 {
+        println!("  kio cache gc {target}");
     }
+    if detail
+        && let Some(largest) = rows
+            .iter()
+            .filter(|r| r.bytes() > 0)
+            .max_by_key(|r| r.bytes())
+    {
+        println!("  kio cache clear {}", largest.name);
+    }
+    println!();
 }
 
-/// Walk one level of `<cache>` and remove every entry except the
-/// rlib cache (`rlib/`) and the cache root's `.gitignore`. Returns
-/// the count of removed entries.
-///
-/// We deliberately do **not** `remove_dir_all` the cache root
-/// itself: the operator may have set it up with specific
-/// permissions, ACLs, or as a symlink; the on-first-write
-/// `.gitignore` would have to be regenerated; and the rlib cache
-/// (which is *not* a Kio-semantic cache and is unaffected by
-/// `--no-cache`) sits under the same root and must survive.
-fn clear_cache_contents(cache_root: &Path) -> std::io::Result<usize> {
-    let mut removed = 0usize;
-    for entry in fs::read_dir(cache_root)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        // Preserve:
-        // - `rlib/` — content-addressed by rustc inputs, expensive
-        //   to rebuild, *not* gated by `--no-cache`.
-        // - `.gitignore` — written on first cache-root creation so
-        //   the cache contents stay out of `git status`. Surviving
-        //   the clear means we don't have to recreate it on next
-        //   write; idempotent.
-        if name_str == "rlib" || name_str == ".gitignore" {
-            continue;
+fn cleanup(request: &Request, stores: &[Store], rows: &[&Row]) -> std::io::Result<bool> {
+    let clear = request.action == Action::Clear;
+    let budget = request.budget.as_ref().map(|limit| limit.value);
+    let mut entries = rows
+        .iter()
+        .flat_map(|row| row.entries.iter().map(move |e| (*row, e)))
+        .collect::<Vec<_>>();
+    entries.sort_by(|(_, a), (_, b)| {
+        b.stale
+            .cmp(&a.stale)
+            .then(a.last.cmp(&b.last))
+            .then(a.path.cmp(&b.path))
+    });
+    let before: u64 = entries.iter().map(|(_, e)| e.bytes).sum();
+    let mut left = before;
+    let mut age_bytes = 0;
+    let mut plan = Vec::new();
+    for (row, entry) in entries {
+        if clear || entry.stale || (entry.eligible && budget.is_some_and(|limit| left > limit)) {
+            left -= entry.bytes;
+            if entry.stale {
+                age_bytes += entry.bytes;
+            }
+            plan.push((row, entry));
         }
-        let path = entry.path();
-        let file_type = entry.file_type()?;
-        if file_type.is_dir() && !file_type.is_symlink() {
-            fs::remove_dir_all(&path)?;
-        } else {
-            // Files, symlinks (including symlinks to directories) —
-            // `remove_file` unlinks the link itself rather than
-            // following it.
-            fs::remove_file(&path)?;
-        }
-        removed += 1;
     }
-    Ok(removed)
+    if !request.dry {
+        super::progress::during("Removing cache entries", || -> std::io::Result<()> {
+            for row in rows {
+                if clear && row.marked {
+                    if crate::cache::metadata::Marker::read(&row.dir)?.is_none() {
+                        return Err(std::io::Error::other("cache marker disappeared"));
+                    }
+                    fs::remove_dir_all(&row.dir)?;
+                }
+            }
+            for (row, entry) in &plan {
+                if !(clear && row.marked) {
+                    if entry.path.symlink_metadata()?.is_dir() {
+                        fs::remove_dir_all(&entry.path)?;
+                    } else {
+                        fs::remove_file(&entry.path)?;
+                    }
+                }
+                if let Some(stamp) = &entry.stamp {
+                    let _ = fs::remove_file(stamp);
+                }
+            }
+            if request.action == Action::Gc
+                && request.names.iter().any(|n| n == "pkg")
+                && let Some(store) = stores.iter().find(|s| s.name == "pkg" && s.root.is_dir())
+            {
+                gc::collected(&store.root).map_err(std::io::Error::other)?;
+            }
+            Ok(())
+        })?;
+    }
+    let command = if clear { "clear" } else { "gc" };
+    let title = if request.dry { "Preview" } else { "Cache" };
+    println!("{}  {command}", style_pass(title, ColorMode::for_stdout()));
+    for store in stores {
+        let includes = |row: &Row| row.name.split('/').next() == Some(store.name);
+        let size = rows
+            .iter()
+            .filter(|r| includes(r))
+            .map(|r| r.bytes())
+            .sum::<u64>();
+        let removed = plan
+            .iter()
+            .filter(|(r, _)| includes(r))
+            .map(|(_, e)| e.bytes)
+            .sum::<u64>();
+        if !clear {
+            let age = request.age.as_ref().map_or_else(
+                || policy(store.name).to_string(),
+                |age| format!("{} since last use", age.label),
+            );
+            println!("  {}  {age}", store.name);
+        }
+        if removed > 0 {
+            let by_age: u64 = plan
+                .iter()
+                .filter(|(r, e)| includes(r) && e.stale)
+                .map(|(_, e)| e.bytes)
+                .sum();
+            let reason = if !clear && request.budget.is_some() {
+                format!(
+                    "  ({} by age, {} for size)",
+                    bytes(by_age),
+                    bytes(removed - by_age)
+                )
+            } else {
+                String::new()
+            };
+            println!(
+                "  {}  {} → {}{reason}",
+                style_pass(store.name, ColorMode::for_stdout()),
+                bytes(size),
+                bytes(size - removed)
+            );
+        }
+        if store.name == "dep" {
+            for (r, _) in plan.iter().filter(|(r, _)| includes(r)) {
+                println!("    {}", r.name);
+            }
+            if removed > 0 {
+                println!("  Shared downloads may need network access again.");
+            }
+        }
+    }
+    if plan.is_empty() {
+        println!(
+            "  {}",
+            if before == 0 {
+                "already empty"
+            } else {
+                "no eligible entries"
+            }
+        );
+    } else {
+        let operation = match (request.dry, clear) {
+            (true, _) => "would remove",
+            (false, true) => "cleared",
+            (false, false) => "garbage-collected",
+        };
+        println!(
+            "  {operation} {} entries · {}",
+            plan.len(),
+            bytes(before - left)
+        );
+        if !clear && request.budget.is_some() {
+            println!(
+                "  Age {} · additional for size {}",
+                bytes(age_bytes),
+                bytes(before - left - age_bytes)
+            );
+        }
+    }
+    if let Some(limit) = &request.budget {
+        println!(
+            "  Combined limit {} · remaining {}",
+            limit.label,
+            bytes(left)
+        );
+        if left > limit.value {
+            eprintln!(
+                "error: {} over the limit. Unknown layouts and recent temporary writes cannot be collected.",
+                bytes(left - limit.value)
+            );
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
-
-// =========================================================================
-// Package-file discovery + build-block extraction
-// =========================================================================
 
 /// Discovery failures depend on the command; parser and I/O categories do not.
 enum LocateError {
@@ -445,13 +729,13 @@ impl LocateError {
     /// Print a diagnostic and return the exit code for callers that
     /// treat missing or ambiguous package discovery as a build error.
     fn report_build(&self, package_root: &Path) -> ExitCode {
-        self.report(package_root, ExitCode::Build, "`kio cache path` requires")
+        self.report(package_root, ExitCode::Build, "this operation requires")
     }
 
     /// Print a diagnostic and return the exit code for callers that
     /// treat missing or ambiguous package discovery as a usage error.
     fn report_usage(&self, package_root: &Path) -> ExitCode {
-        self.report(package_root, ExitCode::Usage, "run `kio cache clear` from")
+        self.report(package_root, ExitCode::Usage, "selecting `pkg` requires")
     }
 
     fn report(&self, package_root: &Path, missing_tier: ExitCode, missing_hint: &str) -> ExitCode {
@@ -469,7 +753,7 @@ impl LocateError {
                     "error: multiple `*.pkg.kio` files at the package root; expected exactly one"
                 );
                 for p in paths {
-                    eprintln!("  {}", DisplayPath(p));
+                    eprintln!("  {}", report_path(p));
                 }
                 missing_tier
             }
@@ -635,6 +919,13 @@ mod tests {
         fs::write(cache.join("rlib/v1/keep.bin"), b"keepme").unwrap();
         fs::write(cache.join(".gitignore"), "*\n!.gitignore\n").unwrap();
 
+        for family in ["enriched-ir", "doc"] {
+            fs::write(
+                cache.join(family).join(".kio-cache.json"),
+                r#"{"format":"kio-disposable-cache-v1","layout":"files-v1","description":"test"}"#,
+            )
+            .unwrap();
+        }
         assert_eq!(clear_at(&root.0), ExitCode::Success);
 
         assert!(
@@ -676,11 +967,11 @@ mod tests {
         }
     }
 
-    /// `kio cache` with no child subcommand exits with the usage
-    /// code.
     #[test]
-    fn cache_with_no_subcommand_exits_usage() {
-        assert_eq!(run(&[]), ExitCode::Usage);
+    fn cache_edits_need_a_name() {
+        for op in ["info", "path", "clear", "gc"] {
+            assert_eq!(run(&[op.to_owned()]), ExitCode::Usage);
+        }
     }
 
     /// `kio cache <unknown>` exits with the usage code.
@@ -700,15 +991,21 @@ mod tests {
     /// before the no-arguments check.
     #[test]
     fn cache_clear_help_succeeds() {
-        assert_eq!(run_clear(false, &["--help".to_owned()]), ExitCode::Success);
-        assert_eq!(run_clear(false, &["-h".to_owned()]), ExitCode::Success);
+        assert_eq!(
+            run(&["clear".to_owned(), "--help".to_owned()]),
+            ExitCode::Success
+        );
+        assert_eq!(
+            run(&["clear".to_owned(), "-h".to_owned()]),
+            ExitCode::Success
+        );
     }
 
     /// `kio cache clear <extra-arg>` exits with the usage code.
     #[test]
     fn cache_clear_with_positional_args_exits_usage() {
         assert_eq!(
-            run_clear(false, &["unexpected".to_owned()]),
+            run(&["clear".to_owned(), "unexpected".to_owned()]),
             ExitCode::Usage
         );
     }
@@ -759,13 +1056,22 @@ mod tests {
     /// `kio cache path --help` and `-h` both succeed.
     #[test]
     fn cache_path_help_succeeds() {
-        assert_eq!(run_path(false, &["--help".to_owned()]), ExitCode::Success);
-        assert_eq!(run_path(false, &["-h".to_owned()]), ExitCode::Success);
+        assert_eq!(
+            run(&["path".to_owned(), "--help".to_owned()]),
+            ExitCode::Success
+        );
+        assert_eq!(
+            run(&["path".to_owned(), "-h".to_owned()]),
+            ExitCode::Success
+        );
     }
 
     /// `kio cache path <extra-arg>` exits with the usage code.
     #[test]
     fn cache_path_with_positional_args_exits_usage() {
-        assert_eq!(run_path(false, &["unexpected".to_owned()]), ExitCode::Usage);
+        assert_eq!(
+            run(&["path".to_owned(), "unexpected".to_owned()]),
+            ExitCode::Usage
+        );
     }
 }

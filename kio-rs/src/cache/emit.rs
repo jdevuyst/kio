@@ -35,11 +35,7 @@ enum Backend {
 
 impl EmitCache {
     pub fn open(cache_root: PathBuf) -> std::io::Result<Self> {
-        let root = cache_root.join("emit");
-        fs::create_dir_all(&root)?;
-        write_gitignore_if_absent(&cache_root)?;
-        crate::package_collection::mark_generated_dir(&cache_root);
-        crate::cache::gc::record_cache_open(&cache_root, crate::cache::gc::CacheFamily::Emit);
+        let root = crate::cache::open_family(&cache_root, crate::cache::gc::CacheFamily::Emit)?;
         Ok(Self {
             inner: Backend::Active { cache_root, root },
         })
@@ -288,15 +284,6 @@ fn absolutize(workspace_root: &Path, path: &str) -> PathBuf {
     } else {
         workspace_root.join(p)
     }
-}
-
-fn write_gitignore_if_absent(cache_root: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(cache_root)?;
-    let path = cache_root.join(".gitignore");
-    if path.exists() {
-        return Ok(());
-    }
-    fs::write(path, "*\n!.gitignore\n")
 }
 
 fn write_framed(h: &mut blake3::Hasher, bytes: &[u8]) {

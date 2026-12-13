@@ -1096,74 +1096,99 @@ loaded providers.
 
 ## `kio cache <subcommand>`
 
-`kio cache` manages package caches and shared Git repositories. The global `--no-cache` flag applies to compiler results. It leaves downloaded Git data available for offline work.
+Run `kio cache` for an overview of disk use, cleanup estimates and useful
+commands. The package cache can be disabled or unavailable outside a
+package. Shared downloads are still available there.
 
-Kio records cache-entry access metadata under the configured cache root. A successful cache-using command may run a throttled garbage-collection pass for that root; failed commands do not trigger automatic GC. Retention is cache-family relative: for a cache family such as `typed`, `emit`, `doc`, or `equiv`, entries not accessed within the three days before that family's latest successful use may be removed. Host-toolchain caches outside the `--no-cache` contract are not pruned by this policy.
+| Command | Effect |
+| --- | --- |
+| `kio cache info NAME...` | Show each selected cache, its size and last use, and the amount eligible for collection. |
+| `kio cache path NAME...` | Print absolute paths in the requested order. |
+| `kio cache gc NAME... [--max-age AGE] [--max-size SIZE] [--dry-run]` | Collect stale entries and optionally reduce total size. |
+| `kio cache clear NAME... [--dry-run]` | Remove selected disposable data regardless of age. |
 
-### `kio cache clear`
+Each operation requires one or more names. Kio validates the full selection
+before removing anything. Repeated, overlapping, unknown or ambiguous
+names are usage errors. For example, `pkg/typed dep` is valid and
+`pkg pkg/typed` overlaps. Run `kio cache info pkg dep` to see exact names.
 
-Clears the contents of the cache directory declared by the package's `build { cache "<path>"; }` block. Useful when a developer (or CI) wants to guarantee a fresh cache state without `rm -rf`'ing into implementation-specific paths.
+| Name | Contents |
+| --- | --- |
+| `pkg` | The directory configured by `build { cache "<path>"; }` in the current package. Several packages can share it. |
+| `pkg/<directory>` | One cache, such as `pkg/typed`, `pkg/emit` or `pkg/artifacts`. Other compiler caches include `package-check`, `enriched-ir`, `equiv` and `doc`. |
+| `dep` | Shared Git downloads, including the license catalog. |
+| `dep/repo`, `dep/repo/<id>` | All local Git repositories or one repository. |
+| `dep/checkout`, `dep/checkout/<id>`, `dep/checkout/<id>/<commit>` | All extracted revisions, those of one repository, or one revision. |
 
-**Behavior:**
+Repository names include a readable prefix and a digest of the URL.
+Kio lengthens the displayed digest and commit prefixes to disambiguate
+them. Longer matching prefixes are also valid. Deleting a repository or
+checkout may require network access later, even in another project.
+Neither operation removes the package's materialized dependencies or
+lock files. See [`kio dep clean`](#kio-dep-clean).
 
-1. Read `<name>.pkg.kio` from the current directory (the same package marker `kio build` uses) and parse its `build { ... }` block.
-2. Resolve the `cache` field. If `cache ();`, or the package file has no build block, print `no cache configured` to stdout and exit `0` — the package has no cache directory to clear.
-3. Otherwise, resolve `cache "<path>";` to a directory (relative paths are joined to the package root; absolute paths pass through). If the directory does not exist, print `cache at <path> was already empty` and exit `0` — a fresh checkout or a never-built package is a valid state.
-4. Otherwise, remove every top-level entry in the cache directory except for the `rlib/` subdirectory (which is content-addressed by host-toolchain inputs and falls outside the `--no-cache` contract) and the cache root's `.gitignore` (the on-first-write marker that keeps the cache out of `git status`). Print `cleared <N> entries from <path>` to stdout, where `<N>` is the count of removed top-level entries.
+### `kio cache info`
 
-An explicit `dep/repo/<id>` argument selects one shared Git repository
-instead of the package directory. No package is needed for this form.
-The identifier includes the repository name and a unique prefix of its URL
-digest of at least eight hexadecimal digits. Verify the complete identity
-against the stored origin before removing the mirror. Keep extracted
-checkouts. Subsequent requests can require another download.
-
-**Exit codes.** Per [`exit-codes.md`](exit-codes.md):
-
-- `0` — the cache was cleared, was already empty, or the build block declares no cache (or there is no build block).
-- `2` — invalid selector or flag, or a missing package when clearing the package cache.
-- `11` — malformed package file; report the parser's source diagnostic without changing the cache.
-- `1` — internal error: the package file couldn't be read, or a filesystem operation against the cache directory failed (e.g., permission denied).
+Sizes count file bytes. Collection estimates use the default retention
+rules. The report lists unrelated data separately under **Other** and
+warns when it totals at least 1 MiB in a store. Cache commands leave
+those files alone. The overview shows when automatic collection can
+next run. `info pkg` also shows the last successful collection, if recorded.
+Only a full package collection resets that interval. The global `--no-cache` flag bypasses compiler results and
+leaves Git downloads available for offline use.
 
 ### `kio cache path`
 
-Prints the absolute path of the package's cache directory to stdout. The path is the same one [`kio cache clear`](#kio-cache-clear) operates on — resolved from the package's `build { cache "<path>"; }` block — so external tooling (CI scripts, profilers, editor integrations) can read or measure the cache contents without re-deriving the resolution rule.
-
-**Behavior:**
-
-1. Read `<name>.pkg.kio` from the current directory (the same package marker `kio build` uses) and parse its `build { ... }` block.
-2. Resolve the `cache` field. If `cache ();`, or the package file has no build block, exit `40` (build error) with a diagnostic naming the package file — printing nothing would be ambiguous, and a script reading stdout deserves a loud signal that the package opted out.
-3. Otherwise, resolve `cache "<path>";` to a directory (relative paths are joined to the package root; absolute paths pass through). Print the resolved path to stdout. The directory need not exist yet (a fresh checkout or a never-built package has a well-defined would-be path).
-
-With `dep/repo/<id>`, print the path of the selected shared Git repository instead, using the same selection rules as `clear`.
-
-**Exit codes.** Per [`exit-codes.md`](exit-codes.md):
-
-- `0` — the path was printed.
-- `40` — no `<name>.pkg.kio` at the package root, or the build block declares `cache ();` / there is no build block.
-- `2` — invalid selector or flag.
-- `11` — malformed package file. Report the parser's source diagnostic.
-- `1` — the package file couldn't be read.
+Each selected directory occupies one line of standard output, with no
+styling or explanatory text. `pkg` and `dep` work before the first
+build or download. Relative package cache paths resolve from the package
+root. `dep` uses the `git-deps` directory under `KIO_CACHE_HOME`, then
+`XDG_CACHE_HOME/kio`, then `HOME/.cache/kio`. Only absolute settings
+are used.
 
 ### `kio cache gc`
 
-Garbage-collects stale Kio-semantic entries in the cache directory declared by the package's `build { cache "<path>"; }` block. The command applies the same retention policy used by automatic GC, but always performs the sweep instead of waiting for the throttled background trigger.
+Package caches keep entries used in the three days leading up to each
+cache's most recent successful use. Explicit collection uses the present
+time if that history is missing. Kio records use under `.gc/` and falls
+back to modification times for entries with no access record. Successful
+commands that use a package cache can trigger automatic collection at
+most once per day. Failed commands do not trigger it.
 
-**Behavior:**
+Shared downloads have a 30-day retention period since last use by any
+project. Using a checkout also counts as using its repository. There is
+no automatic collection of shared downloads. Selecting both stores keeps
+each store's policy. The report gives the age used for each.
 
-1. Read `<name>.pkg.kio` from the current directory (the same package marker `kio build` uses) and parse its `build { ... }` block.
-2. Resolve the `cache` field. If `cache ();`, or the package file has no build block, print `no cache configured` to stdout and exit `0` — the package has no cache directory to collect.
-3. Otherwise, resolve `cache "<path>";` to a directory (relative paths are joined to the package root; absolute paths pass through). If the directory does not exist, print `cache at <path> was already clean` and exit `0`.
-4. Otherwise, prune known Kio-semantic cache families under that directory. Preserve `rlib/`, `.gitignore`, and unknown top-level entries. Print `garbage-collected <N> entries from <path>` when entries were removed, or `cache at <path> was already clean` when no entry was removed.
+- `--max-age 12h` overrides both policies for this invocation, measured
+  from now. Use a whole number followed by `s`, `m`, `h` or `d`.
+- `--max-size 100MiB` sets one budget across **all** selected entries.
+  Kio collects stale entries first, even when already below the budget.
+  It then removes whole eligible entries in order of least recent use
+  until the total is at or below the limit. It reports an unmet limit
+  and exits unsuccessfully. Use `B`, `KiB`, `MiB`, `GiB` or `TiB`.
+- `--dry-run` shows the same plan without removing data or recording
+  a collection. Neither limit changes automatic collection.
 
-`kio cache gc` takes no positional arguments and no flags (only `-h` / `--help`).
+### `kio cache clear`
 
-**Exit codes.** Per [`exit-codes.md`](exit-codes.md):
+When creating a package cache root Kio writes `*\n` to its internal
+`.gitignore`. Reopening the root leaves that file alone, even if removed.
+Files generated outside the cache remain visible to Git.
 
-- `0` — garbage collection completed, the cache was already clean, or the build block declares no cache (or there is no build block).
-- `2` — CLI usage error (positional arguments, unknown flag, or no `<name>.pkg.kio` at the current directory — `kio cache gc` must be run from a package root).
-- `11` — malformed package file; report the parser's source diagnostic without changing the cache.
-- `1` — internal error: the package file couldn't be read, or a filesystem operation against the cache directory failed (e.g., permission denied).
+New disposable directories carry a `.kio-cache.json` marker with their
+description and layout. Explicit clearing includes marked directories
+even when this compiler cannot collect individual entries in their layout.
+For older, unmarked directories Kio requires evidence of cache ownership.
+Both collection and clearing remove recognized retired caches.
+`--dry-run` previews removal. Filesystem errors may interrupt removal
+after some entries have already been deleted.
+
+The commands return `0` on success, `2` for invalid usage and `1` for
+I/O failures or an unmet size budget. An explicit `pkg` request requires
+a package root. An unavailable package path gives `path` status `40`.
+Other operations report disabled caching as a successful no-op. Package
+syntax errors retain status `11` and leave the cache unchanged.
 
 ## `kio dep <subcommand>`
 

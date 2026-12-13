@@ -1210,7 +1210,7 @@ fn is_git_dir(dir: &Path) -> bool {
 /// partial extraction. Named under the same `.kio-checkout-`
 /// prefix as the throwaway index, and — like it — not a `*.kio` module, so
 /// re-rooting never picks it up.
-const CHECKOUT_COMPLETE_SENTINEL: &str = ".kio-checkout-complete";
+pub(crate) const CHECKOUT_COMPLETE_SENTINEL: &str = ".kio-checkout-complete";
 
 /// True when `checkout_dir` holds a **complete** extracted tree: the
 /// completeness sentinel [`CHECKOUT_COMPLETE_SENTINEL`], written by

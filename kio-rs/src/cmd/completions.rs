@@ -133,6 +133,15 @@ fn warning_keywords() -> String {
         .join(" ")
 }
 
+fn cache_names() -> String {
+    let mut names = "pkg dep dep/repo dep/checkout".to_owned();
+    for family in crate::cache::gc::CacheFamily::all() {
+        names.push_str(" pkg/");
+        names.push_str(family.name());
+    }
+    names
+}
+
 /// Render the bash completion script.
 ///
 /// The function name (`_kio`) is the conventional `_<prog>` form
@@ -173,6 +182,25 @@ fn render_bash() -> String {
     out.push_str("    fi\n\n");
     out.push_str("    case \"$sub\" in\n");
     for s in grammar::COMMANDS {
+        if s.name == "cache" {
+            out.push_str(&format!(
+                r#"        cache)
+            local choices='{} -h --help'
+            if (( cword > i + 1 )); then
+                choices='{} -h --help'
+                case "${{words[i+1]}}" in
+                    gc) choices="$choices --dry-run --max-size --max-age" ;;
+                    clear) choices="$choices --dry-run" ;;
+                esac
+            fi
+            COMPREPLY=( $(compgen -W "$choices" -- "$cur") )
+            ;;
+"#,
+                s.subs.join(" "),
+                cache_names()
+            ));
+            continue;
+        }
         if s.name == "manual" {
             out.push_str("        manual)\n");
             out.push_str("            if (( cword == i + 1 )); then\n");
@@ -282,6 +310,25 @@ fn render_zsh() -> String {
     out.push_str("            case $line[1] in\n");
     for s in grammar::COMMANDS {
         out.push_str(&format!("                {})\n", s.name));
+        if s.name == "cache" {
+            out.push_str(&format!(
+                r#"                    local ci=${{original_words[(i)cache]}}
+                    if (( original_current == ci + 1 )); then
+                        compadd -- {} -h --help
+                    else
+                        compadd -- {} -h --help
+                        case "$original_words[ci+1]" in
+                            gc) compadd -- --dry-run --max-size --max-age ;;
+                            clear) compadd -- --dry-run ;;
+                        esac
+                    fi
+                    ;;
+"#,
+                s.subs.join(" "),
+                cache_names()
+            ));
+            continue;
+        }
         if s.name == "manual" {
             out.push_str("                    local manual_index=${original_words[(i)manual]}\n");
             out.push_str(
@@ -403,6 +450,16 @@ fn render_fish() -> String {
         if s.name == "dep" {
             out.push_str(&format!("complete -c kio -n '__fish_seen_subcommand_from dep; and __fish_seen_subcommand_from update' -l ignore-warning -r -f -a '{}'\n", warning_keywords()));
         }
+        if s.name == "cache" {
+            let operations = s.subs.join(" ");
+            out.push_str(&format!("complete -c kio -n '__fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from {operations}' -f -a '{operations}'\n"));
+            out.push_str(&format!("complete -c kio -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from {operations}' -f -a '{}'\n",cache_names()));
+            out.push_str("complete -c kio -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from gc clear' -l dry-run\n");
+            for flag in ["max-size", "max-age"] {
+                out.push_str(&format!("complete -c kio -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from gc' -l {flag} -r -f\n"));
+            }
+            continue;
+        }
         for w in s.subs {
             out.push_str(&format!(
                 "complete -c kio -n '__fish_seen_subcommand_from {}' -a '{}'\n",
@@ -451,6 +508,25 @@ fn render_fish() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cache_selectors_and_limits_are_discoverable_in_each_shell() {
+        for script in [
+            super::render_bash(),
+            super::render_zsh(),
+            super::render_fish(),
+        ] {
+            for word in [
+                "pkg/typed",
+                "pkg/artifacts",
+                "dep/checkout",
+                "max-size",
+                "max-age",
+                "dry-run",
+            ] {
+                assert!(script.contains(word), "{word}");
+            }
+        }
+    }
     use super::*;
 
     fn argv(args: &[&str]) -> Vec<String> {

@@ -14,6 +14,8 @@ if [ -z "${KIO_CI_SCHEDULER_BIN:-}" ]; then
 fi
 
 scratch=$(mktemp -d)
+# Child processes can resolve a symlinked temporary root in their cwd.
+scratch=$(CDPATH='' cd "$scratch" && pwd -P)
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 
 mkdir -p "$scratch/bin" "$scratch/cases/bucket" "$scratch/tmp" "$scratch/cache"
@@ -30,6 +32,7 @@ if [ -n "${KIO_TEST_DYNAMIC_CACHE_TRACE:-}" ]; then
 fi
 case "$*" in
   'cache --help') exit 0 ;;
+  'cache info --help') exit 2 ;;
   'cache clear')
     [ "${KIO_TEST_FAST_CACHE:-0}" = 1 ] || sleep 2
     exit 0
@@ -139,11 +142,14 @@ run_harness() {
 }
 
 set +e
+# Isolate the failing wrapper even on shells that retain function assignments.
+(
 RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' \
   CARGO_BUILD_RUSTC_WRAPPER='' CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER='' \
   KIO_TEST_RUNNER_COMPILER_WRAPPER="$scratch/bin/sccache" \
   KIO_TEST_KIO_MARKER="$scratch/kio-ran" \
   run_harness "$scratch/sccache-failure.log" --sample-cases=1 --case-seed=fixed
+)
 sccache_status=$?
 set -e
 if [ "$sccache_status" -ne 2 ] ||
@@ -155,9 +161,9 @@ if [ "$sccache_status" -ne 2 ] ||
   exit 1
 fi
 
-if ! KIO_TEST_RUN_SH_DELAY_SECONDS=5 \
+if ! ( KIO_TEST_RUN_SH_DELAY_SECONDS=5 \
   run_harness "$scratch/sample.log" --keep-cache \
-    --sample-cases=1 --case-seed=fixed; then
+    --sample-cases=1 --case-seed=fixed ); then
   cat "$scratch/sample.log" >&2
   printf 'run-tests-progress-selftest: sampled fixture failed\n' >&2
   exit 1
@@ -180,10 +186,10 @@ if ! grep -Eq 'progress: [0-9]+/4 units done,' "$scratch/all.log"; then
   exit 1
 fi
 
-if ! KIO_TEST_FAST_CACHE=1 \
+if ! ( KIO_TEST_FAST_CACHE=1 \
   KIO_TEST_TYPED_ROOT_MARKER="$scratch/harness-typed-root" \
   KIO_TEST_RUN_SH_TYPED_ROOT_MARKER="$scratch/run-sh-typed-roots" \
-  run_harness "$scratch/typed-root.log" --sample-cases=all; then
+  run_harness "$scratch/typed-root.log" --sample-cases=all ); then
   cat "$scratch/typed-root.log" >&2
   printf 'run-tests-progress-selftest: run-shared typed-cache root fixture failed\n' >&2
   exit 1
@@ -274,10 +280,10 @@ build {
 }
 EOF
 printf 'outside\n' >"$scratch/castles-selected"
-if ! KIO_TEST_FAST_CACHE=1 KIO_TEST_RUN_TESTS_SH=$cohort_run_tests \
+if ! ( KIO_TEST_FAST_CACHE=1 KIO_TEST_RUN_TESTS_SH=$cohort_run_tests \
   KIO_TEST_CASES_DIR=$castle_cases KIO_TEST_WARNING_COMMANDS=$scratch/castle-warning-commands \
   run_harness "$scratch/castle-checks-only.log" \
-    --impl-case-set-file="$scratch/castles-selected" -- '^checked-only$' ||
+    --impl-case-set-file="$scratch/castles-selected" -- '^checked-only$' ) ||
    ! grep -Fxq 'PASS [warnings@kio] checked-only' "$scratch/castle-checks-only.log" ||
    ! grep -Fxq '  fixture: 0 passed, 0 failed' "$scratch/castle-checks-only.log" ||
    [ "$(cat "$scratch/castle-warning-commands")" != check ]; then
@@ -287,9 +293,9 @@ if ! KIO_TEST_FAST_CACHE=1 KIO_TEST_RUN_TESTS_SH=$cohort_run_tests \
 fi
 
 run_cohort_harness() {
-  KIO_TEST_RUN_TESTS_SH=$cohort_run_tests \
+  ( KIO_TEST_RUN_TESTS_SH=$cohort_run_tests \
     KIO_TEST_CASES_DIR=$cohort_cases \
-    run_harness "$@"
+    run_harness "$@" )
 }
 
 # The four fixture scripts have identical bytes, so listing only one/two also
@@ -300,10 +306,10 @@ fixture_run_oid=$(git -C "$REPO_ROOT" hash-object --no-filters \
 printf 'bucket/one/run.sh\t%s\nbucket/two/run.sh\t%s\n' \
   "$fixture_run_oid" "$fixture_run_oid" >"$cohort_manifest"
 cp "$cohort_manifest" "$scratch/custom-typed-cache-cohort.good.tsv"
-if ! KIO_TEST_FAST_CACHE=1 \
+if ! ( KIO_TEST_FAST_CACHE=1 \
   KIO_TEST_RUN_SH_TYPED_ROOT_MARKER="$scratch/cohort-typed-roots" \
   run_cohort_harness "$scratch/cohort.log" --sample-cases=all \
-    --custom-typed-cache-cohort=exec-dyn-load-goldens-v1; then
+    --custom-typed-cache-cohort=exec-dyn-load-goldens-v1 ); then
   cat "$scratch/cohort.log" >&2
   printf 'run-tests-progress-selftest: authenticated custom-cache cohort fixture failed\n' >&2
   exit 1
@@ -354,13 +360,13 @@ done
 # two's source file in a serial run, while two still executes its already-
 # authenticated master snapshot with the original case cwd.
 cp "$cohort_cases/bucket/two/run.sh" "$scratch/two.run.sh.original"
-if ! KIO_TEST_JOBS=1 KIO_TEST_FAST_CACHE=1 \
+if ! ( KIO_TEST_JOBS=1 KIO_TEST_FAST_CACHE=1 \
   KIO_TEST_RUN_SH_TYPED_ROOT_MARKER="$scratch/cohort-source-mutation-roots" \
   KIO_TEST_MUTATE_FROM_CASE="$cohort_cases/bucket/one" \
   KIO_TEST_MUTATE_RUN_SH="$cohort_cases/bucket/two/run.sh" \
   run_cohort_harness "$scratch/cohort-source-mutation.log" \
     --custom-typed-cache-cohort=exec-dyn-load-goldens-v1 \
-    '^bucket/one$' '^bucket/two$'; then
+    '^bucket/one$' '^bucket/two$' ); then
   cat "$scratch/cohort-source-mutation.log" >&2
   printf 'run-tests-progress-selftest: source mutation escaped the authenticated snapshot\n' >&2
   exit 1
@@ -378,13 +384,13 @@ chmod +x "$cohort_cases/bucket/two/run.sh"
 # A mutation of the authenticated master itself is caught by the per-impl
 # launch copy/hash check before the affected script executes.
 set +e
-  KIO_TEST_JOBS=1 KIO_TEST_FAST_CACHE=1 \
+  ( KIO_TEST_JOBS=1 KIO_TEST_FAST_CACHE=1 \
   KIO_TEST_RUN_SH_TYPED_ROOT_MARKER="$scratch/cohort-master-mutation-roots" \
   KIO_TEST_MUTATE_FROM_CASE="$cohort_cases/bucket/one" \
   KIO_TEST_MUTATE_AUTHENTICATED_SNAPSHOT='bucket/two/run.sh' \
   run_cohort_harness "$scratch/cohort-master-mutation.log" \
     --custom-typed-cache-cohort=exec-dyn-load-goldens-v1 \
-    '^bucket/one$' '^bucket/two$'
+    '^bucket/one$' '^bucket/two$' )
 master_mutation_status=$?
 set -e
 master_mutation_rows=$(wc -l <"$scratch/cohort-master-mutation-roots" | tr -d ' ')
@@ -402,9 +408,9 @@ assert_bad_custom_cohort() {
   shift 2
   rm -f "$scratch/bad-cohort-ran"
   set +e
-  KIO_TEST_FAST_CACHE=1 \
+  ( KIO_TEST_FAST_CACHE=1 \
     KIO_TEST_RUN_SH_TYPED_ROOT_MARKER="$scratch/bad-cohort-ran" \
-    run_cohort_harness "$scratch/bad-cohort-$abcc_label.log" "$@"
+    run_cohort_harness "$scratch/bad-cohort-$abcc_label.log" "$@" )
   abcc_status=$?
   set -e
   if [ "$abcc_status" -ne 2 ] || [ -e "$scratch/bad-cohort-ran" ] ||
@@ -452,10 +458,10 @@ assert_bad_custom_cohort unknown-id 'unknown --custom-typed-cache-cohort' \
 # passthrough attempts from contrib/POC/castle orchestrators.
 rm -f "$scratch/noncanonical-cohort-ran"
 set +e
-KIO_TEST_FAST_CACHE=1 \
+( KIO_TEST_FAST_CACHE=1 \
   KIO_TEST_RUN_SH_TYPED_ROOT_MARKER="$scratch/noncanonical-cohort-ran" \
   run_harness "$scratch/noncanonical-cohort.log" \
-    --custom-typed-cache-cohort=exec-dyn-load-goldens-v1
+    --custom-typed-cache-cohort=exec-dyn-load-goldens-v1 )
 noncanonical_status=$?
 set -e
 if [ "$noncanonical_status" -ne 2 ] ||
@@ -476,9 +482,9 @@ for mode in ordinary show-output update-expected; do
   esac
   requested_jobs=4
   [ "$mode" != ordinary ] || requested_jobs=1
-  if ! KIO_TEST_JOBS=$requested_jobs KIO_TEST_EXPECT_JOBS=1 \
+  if ! ( KIO_TEST_JOBS=$requested_jobs KIO_TEST_EXPECT_JOBS=1 \
     KIO_TEST_REQUIRE_WORK=1 KIO_TEST_FAST_CACHE=1 \
-    run_harness "$scratch/serial-$mode.log" "$@"; then
+    run_harness "$scratch/serial-$mode.log" "$@" ); then
     cat "$scratch/serial-$mode.log" >&2
     printf 'run-tests-progress-selftest: serial %s worker bypassed scheduling or failed\n' \
       "$mode" >&2
@@ -486,9 +492,9 @@ for mode in ordinary show-output update-expected; do
   fi
 done
 
-if ! KIO_TEST_JOBS=8 KIO_TEST_EXPECT_JOBS=8 \
+if ! ( KIO_TEST_JOBS=8 KIO_TEST_EXPECT_JOBS=8 \
   KIO_TEST_REQUIRE_WORK=1 KIO_TEST_FAST_CACHE=1 \
-  run_harness "$scratch/single-unit-capacity.log" '^bucket/one$'; then
+  run_harness "$scratch/single-unit-capacity.log" '^bucket/one$' ); then
   cat "$scratch/single-unit-capacity.log" >&2
   printf 'run-tests-progress-selftest: one selected unit lowered the shared capacity\n' >&2
   exit 1
@@ -501,40 +507,40 @@ if grep -q '^jobs: ' "$scratch/single-unit-capacity.log" ||
   exit 1
 fi
 
-if ! KIO_TEST_OMIT_JOBS=1 KIO_TEST_SCHEDULE_JOBS=2 \
+if ! ( KIO_TEST_OMIT_JOBS=1 KIO_TEST_SCHEDULE_JOBS=2 \
   KIO_TEST_EXPECT_JOBS=2 KIO_TEST_REQUIRE_WORK=1 KIO_TEST_FAST_CACHE=1 \
-  run_harness "$scratch/inherited-single-unit.log" '^bucket/one$'; then
+  run_harness "$scratch/inherited-single-unit.log" '^bucket/one$' ); then
   cat "$scratch/inherited-single-unit.log" >&2
   printf 'run-tests-progress-selftest: one selected unit replaced inherited capacity\n' >&2
   exit 1
 fi
 
-if ! KIO_TEST_JOBS=2 KIO_TEST_EXPECT_JOBS=2 KIO_TEST_REQUIRE_WORK=1 \
-  KIO_TEST_FAST_CACHE=1 run_harness "$scratch/two-jobs.log" --sample-cases=all; then
+if ! ( KIO_TEST_JOBS=2 KIO_TEST_EXPECT_JOBS=2 KIO_TEST_REQUIRE_WORK=1 \
+  KIO_TEST_FAST_CACHE=1 run_harness "$scratch/two-jobs.log" --sample-cases=all ); then
   cat "$scratch/two-jobs.log" >&2
   printf 'run-tests-progress-selftest: resolved parallel capacity was not published\n' >&2
   exit 1
 fi
 
-if ! KIO_TEST_OMIT_JOBS=1 KIO_TEST_SCHEDULE_JOBS=2 \
+if ! ( KIO_TEST_OMIT_JOBS=1 KIO_TEST_SCHEDULE_JOBS=2 \
   KIO_TEST_EXPECT_JOBS=2 KIO_TEST_REQUIRE_WORK=1 KIO_TEST_FAST_CACHE=1 \
-  run_harness "$scratch/inherited-jobs.log" --sample-cases=all; then
+  run_harness "$scratch/inherited-jobs.log" --sample-cases=all ); then
   cat "$scratch/inherited-jobs.log" >&2
   printf 'run-tests-progress-selftest: omitted local --jobs replaced the inherited capacity\n' >&2
   exit 1
 fi
 
-if ! KIO_TEST_OMIT_JOBS=1 KIO_TEST_SCHEDULE_JOBS=2 \
+if ! ( KIO_TEST_OMIT_JOBS=1 KIO_TEST_SCHEDULE_JOBS=2 \
   KIO_TEST_EXPECT_JOBS=2 KIO_TEST_REQUIRE_WORK=1 KIO_TEST_FAST_CACHE=1 \
   run_harness "$scratch/inherited-serial.log" --sample-cases=1 \
-    --case-seed=fixed --show-output; then
+    --case-seed=fixed --show-output ); then
   cat "$scratch/inherited-serial.log" >&2
   printf 'run-tests-progress-selftest: serial mode replaced the inherited capacity\n' >&2
   exit 1
 fi
 
-if ! KIO_CI_SCHEDULE=DISABLE KIO_TEST_JOBS=1 KIO_TEST_FAST_CACHE=1 \
-  run_harness "$scratch/disabled.log" --sample-cases=1 --case-seed=fixed; then
+if ! ( KIO_CI_SCHEDULE=DISABLE KIO_TEST_JOBS=1 KIO_TEST_FAST_CACHE=1 \
+  run_harness "$scratch/disabled.log" --sample-cases=1 --case-seed=fixed ); then
   cat "$scratch/disabled.log" >&2
   printf 'run-tests-progress-selftest: disabled scheduler worker recursed or failed\n' >&2
   exit 1
@@ -563,11 +569,11 @@ cat >"$cohort_cases/dynamic/explicit/expected.warnings.json" <<'EOF'
 EOF
 printf 'dynamic/selected\n' >"$scratch/dynamic-selected"
 
-if ! KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/dynamic-warning-commands \
+if ! ( KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/dynamic-warning-commands \
   KIO_TEST_DYNAMIC_CACHE_TRACE=$scratch/dynamic-cache-trace \
   KIO_TEST_GOLDEN_AUTHORED_CACHE=dynamic \
   run_cohort_harness "$scratch/dynamic-cache.log" --dyn-load-prime-only \
-    --impl-case-set-file="$scratch/dynamic-selected" -- '^dynamic/'; then
+    --impl-case-set-file="$scratch/dynamic-selected" -- '^dynamic/' ); then
   cat "$scratch/dynamic-cache.log" >&2
   printf 'run-tests-progress-selftest: dynamic cache policy failed\n' >&2
   exit 1
@@ -588,10 +594,10 @@ for name in selected explicit custom; do
   grep -Fxq "$cohort_cases/dynamic/$name/workdir${tab}--no-cache check" "$scratch/dynamic-cache-trace"
 done
 
-if ! KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/dynamic-direct-warning-commands \
+if ! ( KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/dynamic-direct-warning-commands \
   KIO_TEST_DYNAMIC_CACHE_TRACE=$scratch/dynamic-direct-cache-trace \
   run_cohort_harness "$scratch/dynamic-direct-cache.log" --dyn-load-prime-only \
-    --impl-case-set-file="$scratch/dynamic-selected" -- '^dynamic/sampled$'; then
+    --impl-case-set-file="$scratch/dynamic-selected" -- '^dynamic/sampled$' ); then
   cat "$scratch/dynamic-direct-cache.log" >&2
   printf 'run-tests-progress-selftest: direct dynamic check failed\n' >&2
   exit 1
@@ -606,10 +612,10 @@ rm "$cohort_cases/dynamic/no-marker/DYN_LOAD_PRIME"
 cp -R "$cohort_cases/dynamic/no-marker" "$cohort_cases/dynamic/test-only"
 rm "$cohort_cases/dynamic/test-only/run.args"
 : >"$cohort_cases/dynamic/test-only/run.test-only"
-if ! KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/regular-warning-commands \
+if ! ( KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/regular-warning-commands \
   KIO_TEST_DYNAMIC_CACHE_TRACE=$scratch/regular-cache-trace \
   KIO_TEST_GOLDEN_AUTHORED_CACHE=regular \
-  run_cohort_harness "$scratch/regular-cache.log" -- '^dynamic/'; then
+  run_cohort_harness "$scratch/regular-cache.log" -- '^dynamic/' ); then
   cat "$scratch/regular-cache.log" >&2
   printf 'run-tests-progress-selftest: regular cache policy failed\n' >&2
   exit 1
@@ -652,8 +658,8 @@ cd workdir || exit
 echo kio test >/dev/null
 EOF
 equiv_status=0
-KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/equiv-warning-commands \
-  run_cohort_harness "$scratch/equiv.log" -- '^equiv/' || equiv_status=$?
+( KIO_TEST_FAST_CACHE=1 KIO_TEST_WARNING_COMMANDS=$scratch/equiv-warning-commands \
+  run_cohort_harness "$scratch/equiv.log" -- '^equiv/' ) || equiv_status=$?
 if [ "$equiv_status" != 1 ] ||
    ! grep -Fxq '  fixture: 1 passed, 1 failed' "$scratch/equiv.log" ||
    ! grep -Fq '[fixture/equiv/echoed] run.sh needs a completed kio test' "$scratch/equiv.log"; then

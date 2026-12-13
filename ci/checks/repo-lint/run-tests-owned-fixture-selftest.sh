@@ -37,9 +37,9 @@ fixture=$scratch/cases/marked
 
 cat >"$scratch/bin/kio-a" <<'EOF'
 #!/bin/sh
-case "${1:-} ${2:-}" in
-  'cache --help') exit 0 ;;
-  'cache clear')
+case "$*" in
+  'cache --help'|'cache info --help') exit 0 ;;
+  'cache clear pkg')
     printf '%s\n' "$PWD" >>"$FIXTURE_EVENTS/$FIXTURE_RUN.clear"
     : >cache-cleared
     exit 0 ;;
@@ -209,4 +209,39 @@ if ! wait "$right_pid"; then cat "$scratch/right.log" >&2; fail 'second independ
 pids=
 assert_preserved
 assert_cleaned "$scratch/events/right.js.path"
+
+# The cold/warm check has its own scratch copy and can run with either
+# generation of the cache CLI. A failed clear cannot count as a cold run.
+mkdir -p "$scratch/recheck/workdir"
+: >"$scratch/recheck/WARM_REBUILD_STABLE"
+: >"$scratch/recheck/workdir/cached"
+cat >"$scratch/bin/recheck" <<'EOF'
+#!/bin/sh
+case "$*" in
+  'cache info --help') [ "$CLI" != legacy ] ;;
+  'cache clear pkg') [ "$CLI" = current ] && rm cached ;;
+  'cache clear') [ "$CLI" = legacy ] && rm cached ;;
+  check)
+    if [ -e cached ]; then echo warm; else echo cold; fi >>"$RUNS"
+    : >cached ;;
+  *) exit 97 ;;
+esac
+EOF
+chmod +x "$scratch/bin/recheck"
+(
+  cd "$scratch/recheck"
+  export KIO_BIN="$scratch/bin/recheck" RUNS="$scratch/runs" CLI
+  for CLI in current legacy; do
+    : >"$RUNS"
+    sh "$REPO_ROOT/ci/checks/per-case/warm-recheck-stable.sh"
+    [ "$(cat "$RUNS")" = "$(printf 'cold\nwarm')" ] || fail "$CLI skipped cold check"
+    [ -f workdir/cached ] || fail 'cold check cleared the original fixture'
+  done
+  CLI=broken
+  : >"$RUNS"
+  if sh "$REPO_ROOT/ci/checks/per-case/warm-recheck-stable.sh" 2>"$scratch/error"; then
+    fail 'accepted an unsuccessful cache clear'
+  fi
+  [ ! -s "$RUNS" ] || fail 'checked a package after a failed clear'
+)
 printf 'run-tests-owned-fixture-selftest: ok\n'

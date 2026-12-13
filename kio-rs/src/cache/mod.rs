@@ -33,6 +33,29 @@ use std::path::Path;
 
 use crate::path_display::DisplayPath;
 
+/// Only the process that creates the configured root owns its initial
+/// ignore file. Opening a second cache must respect a deliberate deletion.
+pub(crate) fn open_family(
+    root: &Path,
+    family: gc::CacheFamily,
+) -> std::io::Result<std::path::PathBuf> {
+    use std::io::{ErrorKind, Write};
+    if let Some(parent) = root.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    match fs::create_dir(root) {
+        Ok(()) => fs::File::create_new(root.join(".gitignore"))?.write_all(b"*\n")?,
+        Err(error) if error.kind() == ErrorKind::AlreadyExists && root.is_dir() => {}
+        Err(error) => return Err(error),
+    }
+    let dir = root.join(family.name());
+    metadata::open(&dir, family)?;
+    // Discovery only tests presence. Never truncate an existing marker.
+    let _ = fs::File::create_new(root.join(crate::package_collection::DISCOVERY_SKIP_MARKER));
+    gc::record_cache_open(root, family);
+    Ok(dir)
+}
+
 pub mod artifact;
 pub mod emit;
 pub mod enriched;
@@ -41,6 +64,7 @@ pub mod equiv;
 pub mod gc;
 pub mod identity;
 pub mod keys;
+pub(crate) mod metadata;
 #[cfg(feature = "cli")]
 pub mod package_check;
 pub mod policy;

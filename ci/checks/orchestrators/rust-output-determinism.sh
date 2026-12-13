@@ -93,7 +93,7 @@ build_pass() {
     rm -rf "$workdir/out/rust"
     (
       cd "$workdir"
-      "$KIO_BIN" cache clear >/dev/null 2>&1 || true
+      "$KIO_BIN" cache clear pkg >/dev/null 2>&1 || true
       sh "$REPO_ROOT/ci/schedule.sh" --resource compiler -- \
         "$KIO_BIN" build rust
     )

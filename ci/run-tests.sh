@@ -119,7 +119,7 @@
 # and a distinct compiler binary across the case's applicable impls,
 # the harness:
 #
-#   1. Runs `<binary> cache clear` once with cwd = the case's package
+#   1. Runs `<binary> cache clear pkg` once with cwd = the case's package
 #      root (where the package file lives). This wipes the package-local
 #      Kio-semantic cache entries the build block's `cache ...`
 #      directive points at. Typed modules with identical semantic keys may
@@ -441,7 +441,7 @@ own verdicts. Neither frontend body receives KIO_TARGET or KIO_RUNNER.
 
 Execution is (case, binary)-major: impls sharing a binary on the
 same case serialize so they share a warm package-local Kio-semantic cache,
-with \`<binary> cache clear\` run once at the start of each unit. Harness-owned
+with \`<binary> cache clear pkg\` run once at the start of each unit. Harness-owned
 paths additionally share one run-scoped typed-module root. Each custom run.sh
 uses its own per-case, per-implementation scratch root unless a trusted caller
 binds its exact path and content into a separate shared root with
@@ -502,7 +502,7 @@ Flags:
                          Kio commands, and actual native compiler commands
                          across worktrees. Omission uses the conservative hard
                          cap of 2; a numeric value is a fixed cap.
-  --keep-cache           skip the per-unit \`<binary> cache clear\`, reusing
+  --keep-cache           skip the per-unit \`<binary> cache clear pkg\`, reusing
                          warm caches across units. For large compile-only
                          sweeps; cache correctness is covered by the
                          exec_rlib_cache_* goldens.
@@ -1400,6 +1400,14 @@ rebase_baseline_copy_links() (
     ' sh "$rbcl_source" "$rbcl_destination" {} +
 )
 
+# Probe once per binary. Older compilers only have a package cache.
+clear_package_cache() {
+  case $1 in
+    pkg"$TAB"*) "${1#*"$TAB"}" cache clear pkg ;;
+    *) "$1" cache clear ;;
+  esac
+}
+
 # run_one_case impl_name impl_kio impl_runner impl_target impl_prime_kio impl_runner_cache_kind case_dir name
 #              scratch update_flag show_output_flag results_file checks_file package_name clear_binary
 # Runs one case, diffs against goldens, prints the pass/FAIL line (and
@@ -1730,7 +1738,7 @@ run_one_case() {
       (
         cd "$rc_execution_dir" || exit 1
         if [ -d workdir ]; then cd workdir || exit 1; fi
-        "$rc_clear_binary" cache clear
+        clear_package_cache "$rc_clear_binary"
       ) >"$rc_scratch/cache-clear.log" 2>&1 || :
     fi
   fi
@@ -1942,7 +1950,7 @@ run_one_case() {
 # rejected at impl-parse time if present in any field.
 #
 # Sequence for the unit:
-#   1. Run `<binary> cache clear` with cwd = case_dir/workdir if the case
+#   1. Run `<binary> cache clear pkg` with cwd = case_dir/workdir if the case
 #      has a workdir/ dir (package files live there), else cwd =
 #      case_dir. Cases without a package file (or whose package
 #      file has no build block) are no-ops for the cache (the `cache`
@@ -2018,7 +2026,7 @@ EOF
   # fallback binary registered for it at startup. Both binaries
   # resolve the same `cache ...` directive in the case's build
   # file, so either correctly wipes the unit's cache.
-  rou_clear_binary=$(awk -F"$TAB" -v b="$rou_binary_kio" '$1==b {print $2; exit}' \
+  rou_clear_binary=$(awk -F"$TAB" -v b="$rou_binary_kio" '$1==b {print substr($0, length($1)+2); exit}' \
     "$CLEAR_BINARY_FILE")
   if [ -z "$rou_clear_binary" ]; then
     rou_clear_binary=$rou_binary_kio
@@ -2061,7 +2069,7 @@ EOF
      { [ ! -f "$rou_case_dir/run.sh" ] || [ ! -e "$rou_case_dir/SKIP_DEP_MATERIALIZED" ]; }; then
     (
       cd "$rou_clear_cwd" || exit 1
-      "$rou_clear_binary" cache clear
+      clear_package_cache "$rou_clear_binary"
     ) >"$rou_clear_log" 2>&1
     rou_clear_status=$?
   fi
@@ -2440,7 +2448,8 @@ case "${1:-}" in
     unset KIO_RUN_TESTS_SUPERVISED_TMP
     shift
     ;;
-  *) TMPDIR_RUN=$(mktemp -d) ;;
+  *) run_parent=${TMPDIR:-/tmp}
+     TMPDIR_RUN=$(mktemp -d "${run_parent%/}/kio-run-tests.XXXXXXXX") || exit 1 ;;
 esac
 export KIO_DEBUG_TYPED_CACHE_ROOT="$TMPDIR_RUN/shared-typed-cache"
 # Reap the progress ticker before the temp tree goes: it holds the
@@ -3482,9 +3491,13 @@ cache_clear_fallback=
 while IFS= read -r bin; do
   [ -n "$bin" ] || continue
   if "$bin" cache --help >/dev/null 2>&1; then
-    printf '%s\t%s\n' "$bin" "$bin" >>"$clear_binary_file"
+    clear_command=$bin
+    if "$bin" cache info --help >/dev/null 2>&1; then
+      clear_command="pkg$TAB$bin"
+    fi
+    printf '%s\t%s\n' "$bin" "$clear_command" >>"$clear_binary_file"
     if [ -z "$cache_clear_fallback" ]; then
-      cache_clear_fallback=$bin
+      cache_clear_fallback=$clear_command
     fi
   fi
 done <"$distinct_binaries_file"

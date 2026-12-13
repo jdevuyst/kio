@@ -365,8 +365,8 @@ The main Kio-owned caches that build up as you work are:
 
 - **Kio semantic build caches** live in `out/.kio-cache/` under each
   package workdir and keep warm `kio check` / `build` / `test` / `doc`
-  fast. `kio cache path` prints the location, `kio cache clear` empties
-  it, `kio cache gc` sweeps stale entries, and `--no-cache` bypasses the
+  fast. `kio cache path pkg` prints the location, `kio cache clear pkg` empties
+  it, `kio cache gc pkg` sweeps stale entries, and `--no-cache` bypasses the
   cache for one run. The contract is [`specs/cli.md`](specs/cli.md) §
   `kio cache <subcommand>`.
 - The **test-runner artifact cache** holds compiled per-golden binaries and Java class files,

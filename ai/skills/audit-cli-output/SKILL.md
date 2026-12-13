@@ -201,6 +201,13 @@ inspecting its renderer.
   Compare the preview and resulting files. Try closed stdin and redirected
   streams. Verify that absent input and cancellation leave the project intact.
 
+In an isolated package and Git store, compare the cache overview and
+`info` with an independent size and age inventory. Replay the suggested
+commands. Check `path` in a pipe, a joint size limit, the reported
+shortfall for protected data, and identical selections in preview and
+actual cleanup. Confirm a bad second selector causes no deletion and
+that unrelated files and other projects' materialized sources survive.
+
 Check `init` with and without targets, including a package inside a Git
 repository. Compare the README action in the preview, wizard and actual run.
 Exercise `--no-readme` and an existing README with another case or extension.

@@ -238,11 +238,7 @@ impl EvalPrimitiveKeyInputs {
 
 impl EquivCache {
     pub fn open(cache_root: PathBuf) -> std::io::Result<Self> {
-        let dir = cache_root.join("equiv");
-        fs::create_dir_all(&dir)?;
-        write_gitignore_if_absent(&cache_root)?;
-        crate::package_collection::mark_generated_dir(&cache_root);
-        crate::cache::gc::record_cache_open(&cache_root, crate::cache::gc::CacheFamily::Equiv);
+        let dir = crate::cache::open_family(&cache_root, crate::cache::gc::CacheFamily::Equiv)?;
         Ok(EquivCache {
             inner: Backend::Active {
                 cache_root,
@@ -1181,23 +1177,6 @@ fn require_field(
         ));
     }
     Ok(())
-}
-
-fn write_gitignore_if_absent(cache_root: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(cache_root)?;
-    let path = cache_root.join(".gitignore");
-    if path.exists() {
-        return Ok(());
-    }
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-    {
-        Ok(mut f) => f.write_all(b"*\n!.gitignore\n"),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(e),
-    }
 }
 
 fn log_probe(kind: &str, key: &EquivCacheKey, module_path: &str, equiv_name: &str, reason: &str) {

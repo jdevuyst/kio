@@ -130,6 +130,39 @@ fn invalid_setup_inputs_cannot_style_the_error_message() {
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
+#[cfg(unix)]
+#[test]
+fn report_paths_escape_terminal_controls_but_cache_path_preserves_them() {
+    let dir = TempPkg::new();
+    let root = dir.path().join("project\x1b[92m");
+    fs::create_dir(&root).unwrap();
+    success(&root, &["init", "example", "--no-git", "--no-skill"]);
+    success(&root, &["build"]);
+    let extra = "extra\x1b[92m.txt";
+    fs::write(root.join("out/js").join(extra), "user file").unwrap();
+    let (code, differences, stderr) = kio(&root, &["build", "--check"]);
+    assert_eq!(code, 41, "{stderr}");
+    let (code, path, stderr) = kio(&root, &["cache", "path", "pkg"]);
+    assert_eq!(code, 0, "{stderr}");
+    let cache = Path::new(path.strip_suffix('\n').unwrap());
+    assert!(cache.ends_with("project\x1b[92m/out/.kio-cache"));
+    fs::write(root.join("out/.kio-cache").join(extra), "user file").unwrap();
+    let status = success(&root, &["setup"]);
+    let info = success(&root, &["cache", "info", "pkg"]);
+    for (report, label) in [
+        (&status, "project"),
+        (&info, "project"),
+        (&info, "extra"),
+        (&differences, "extra"),
+    ] {
+        assert!(
+            report.contains(&format!("{label}\\u{{1b}}[92m")),
+            "{report:?}"
+        );
+        assert!(!report.contains('\x1b'));
+    }
+}
+
 #[test]
 fn preview_and_conflicts_leave_the_directory_empty() {
     let dir = TempPkg::new();

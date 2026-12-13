@@ -16,7 +16,13 @@ Emission cases deliberately create their build tree and `--cache-base` under the
 
 Four storage scopes have different blast radii:
 
-- **Worktree-local** — `kio-rs/target/` and the other Cargo `target/` dirs, the kio **build** cache (`out/.kio-cache/` inside each workdir, cleared per-package by `kio cache clear`), the golden / POC `out/` trees, and `node_modules` / tree-sitter build. These belong to this working tree alone; wiping them disrupts nothing else. This is what the default run below clears.
+Use `kio cache info pkg` to identify the configured package caches and
+`kio cache gc pkg --dry-run` to preview collection. Confirm scope when
+packages share a cache root. Exclude `dep` from worktree cleanup. Explicit
+shared-download cleanup needs permission to lose offline copies. Preview
+only the requested selectors with `kio cache clear NAME... --dry-run`.
+
+- **Worktree-local** — `kio-rs/target/` and the other Cargo `target/` dirs, the kio **build** cache (`out/.kio-cache/` inside each workdir, cleared per-package by `kio cache clear pkg`), the golden / POC `out/` trees, and `node_modules` / tree-sitter build. These belong to this working tree alone; wiping them disrupts nothing else. This is what the default run below clears.
 - **Shared, machine-wide** — the test-runner **artifact** cache (`KIO_TEST_RUNNER_BUILD_CACHE_DIR`), which the orchestrators default to `$XDG_CACHE_HOME/kio/<suite>/` (else `~/.cache/kio/<suite>/`) so sibling worktrees reuse one cache. Clearing it affects **every** parallel worktree, exactly like clearing `~/.cache/sccache`. It is content-addressed (a stale entry is never *wrong*, only disk) and self-bounding (size-LRU), so manual clearing is rarely warranted — disk pressure only. The default run **does not touch it**; see § Shared test-runner artifact cache below for the deliberate, separate step.
 - **Shared within this repository** — immutable CI-scheduler binaries and their keyed Cargo targets live below the Git common directory, so sibling worktrees reuse the exact helper build. The default run **does not touch them**; see § Shared scheduler bootstrap cache below.
 - **Docker daemon state** — local devcontainer images and BuildKit layer cache live under the Docker daemon's storage root, outside the checkout, and are shared by every Docker build using that daemon. The default run **does not touch Docker**; see § Docker / BuildKit cache below for the deliberate, separate step.
@@ -129,55 +135,38 @@ esac
 
 ## Run
 
-Print disk free before. Sum the sizes of each target. Wipe. Print disk free after. Report freed bytes.
+Report each target’s size and the change in available space on the checkout filesystem.
 
 Keep the listed paths without trailing slashes and do not resolve cache symlinks: a linked cache is removed as a link, never by deleting its shared target.
 
 ```sh
-REPO_ROOT=$(git rev-parse --show-toplevel)
-cd "$REPO_ROOT"
+REPO_ROOT=$(git rev-parse --show-toplevel) || exit 1
+cd "$REPO_ROOT" || exit 1
 
-before_avail=$(df --output=avail -B1 . | tail -1)
+available_kib() {
+  LC_ALL=C df -Pk . | awk 'NR == 2 && $4 ~ /^[0-9]+$/ { print $4; ok = 1 }
+                          END { if (!ok) exit 1 }'
+}
+before_avail=$(available_kib) || exit 1
 
-# Sum sizes of what's about to go (silently skip absent paths).
-du -shc \
+# Measure each target, including workdirs with spaces in their paths.
+set -- \
   kio-rs/target kio-rs/fuzz/target kio-repl-wasm/target \
-  ci/infra/kio-ci-scheduler-rs/target \
-  ci/infra/kio-gen-rs/target \
-  ci/infra/kio-prime-check-rs/target \
-  ci/infra/kio-test-runner-rs/target \
-  .kio-cache \
-  ci/infra/highlight-agreement-js/node_modules website/node_modules \
-  tools/vscode-kio/node_modules \
-  tools/tree-sitter-kio/node_modules tools/tree-sitter-kio/build \
-  2>/dev/null | tail -1
+  ci/infra/kio-ci-scheduler-rs/target ci/infra/kio-gen-rs/target \
+  ci/infra/kio-prime-check-rs/target ci/infra/kio-test-runner-rs/target \
+  .kio-cache ci/infra/highlight-agreement-js/node_modules website/node_modules \
+  tools/vscode-kio/node_modules tools/tree-sitter-kio/node_modules tools/tree-sitter-kio/build
+for target do
+  if [ -e "$target" ] || [ -L "$target" ]; then du -sh "$target"; fi
+done
+find test-data/goldens test-data/poc -type d -name out -prune -exec du -sh {} +
 
-# Per-golden + per-POC out/ dirs (variable count; use find so the argv stays bounded).
-find test-data/goldens -type d -name out -prune -print0 2>/dev/null \
-  | xargs -0 -r du -shc 2>/dev/null | tail -1
-find test-data/poc -type d -name out -prune -print0 2>/dev/null \
-  | xargs -0 -r du -shc 2>/dev/null | tail -1
+rm -rf "$@"
+find test-data/goldens test-data/poc -type d -name out -prune -exec rm -rf {} +
 
-# Wipe.
-rm -rf \
-  kio-rs/target kio-rs/fuzz/target kio-repl-wasm/target \
-  ci/infra/kio-ci-scheduler-rs/target \
-  ci/infra/kio-gen-rs/target \
-  ci/infra/kio-prime-check-rs/target \
-  ci/infra/kio-test-runner-rs/target \
-  .kio-cache \
-  ci/infra/highlight-agreement-js/node_modules website/node_modules \
-  tools/vscode-kio/node_modules \
-  tools/tree-sitter-kio/node_modules tools/tree-sitter-kio/build
-
-find test-data/goldens -type d -name out -prune -exec rm -rf {} +
-find test-data/poc -type d -name out -prune -exec rm -rf {} +
-
-after_avail=$(df --output=avail -B1 . | tail -1)
-freed=$(( after_avail - before_avail ))
-printf 'clear-caches: freed %s on %s\n' \
-  "$(numfmt --to=iec --suffix=B "$freed")" \
-  "$(df --output=source . | tail -1)"
+after_avail=$(available_kib) || exit 1
+printf 'clear-caches: available space changed by %s bytes\n' "$(( (after_avail - before_avail) * 1024 ))"
+df -Pk .
 ```
 
 ## Shared test-runner artifact cache
@@ -187,14 +176,16 @@ The orchestrators back the test-runner artifact cache (`KIO_TEST_RUNNER_BUILD_CA
 - Location: `$XDG_CACHE_HOME/kio/` when `XDG_CACHE_HOME` is set, else `~/.cache/kio/`, with a `<suite>/<target>/` subtree per corpus + impl-target.
 - Knobs: `KIO_TEST_RUNNER_BUILD_CACHE_SIZE` (the size-LRU byte budget the orchestrators default; lower it to evict harder under disk pressure) and `KIO_TEST_RUNNER_BUILD_CACHE_DIR` (the root itself). See [`ai/topics/local-tools.md`](../../topics/local-tools.md) § Compiler cache.
 
-Clearing it is **machine-wide** — it drops warm entries every parallel worktree shares, like `sccache --stop-server && rm -rf ~/.cache/sccache`. Because it is content-addressed (a stale entry is never *wrong*, only disk) and self-bounding (the size-LRU caps it), manual clearing is rarely needed: reach for it only under genuine disk pressure, never as routine hygiene. Confirm with the user before wiping a shared cache other worktrees may be reading. The same mid-run refusal applies — do not wipe it while any `ci/all.sh` / runner is active. When you do clear it, target the kio subtree only, not the sibling `sccache` cache:
+Clearing it is **machine-wide** and drops warm entries every parallel worktree shares. Because it is content-addressed (a stale entry is never *wrong*, only disk) and self-bounding (the size-LRU caps it), manual clearing is rarely needed: reach for it only under genuine disk pressure, never as routine hygiene. Confirm with the user before wiping a shared cache other worktrees may be reading. The same mid-run refusal applies — do not wipe it while any `ci/all.sh` / runner is active.
+
+Select one runner suite at a time. The parent also holds `git-deps`, which
+can contain the only offline copy of a dependency or license catalog.
+Never remove the parent. This example clears only the golden runner cache.
 
 ```sh
-# Machine-wide. Run only under disk pressure, with no active run, after
-# confirming no sibling worktree is mid-suite.
 shared_root="${XDG_CACHE_HOME:-$HOME/.cache}/kio"
-du -shc "$shared_root" 2>/dev/null | tail -1
-rm -rf "$shared_root"
+du -sh "$shared_root/goldens"
+rm -rf "$shared_root/goldens"
 ```
 
 ## Shared scheduler bootstrap cache

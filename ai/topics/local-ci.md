@@ -893,9 +893,9 @@ Renaming or removing a flag without sweeping these is the failure this rule exis
 
 The package-check, typed-module, enriched-IR, emit/artifact, equiv, and Kiodoc snippet caches are keyed by inputs that include the build-time compiler cache identity. That identity folds in the package version, enabled feature set, Cargo manifests, and Rust source files, so a workspace-local compiler edit followed by a rebuild retires stale semantic entries automatically.
 
-Long-lived package cache roots also carry access metadata for `kio cache gc`. A successful cache-using command may run a throttled GC pass for roots it touched; explicit `kio cache gc` runs the sweep immediately. The GC policy is not a CI isolation mechanism.
+Long-lived package cache roots also carry access metadata for `kio cache gc pkg`. A successful cache-using command may run a throttled GC pass for roots it touched; explicit `kio cache gc pkg` runs the sweep immediately. The GC policy is not a CI isolation mechanism.
 
-The corpus harness runs `<binary> cache clear` once per `(case, binary)`
+The corpus harness runs `<binary> cache clear pkg` once per `(case, binary)`
 sequence before that pair's impls run, so its package-local entries start empty
 and the within-unit warm hits stay coherent. Marked custom cases instead clear
 each private execution copy after source checks; `--keep-cache` skips either
