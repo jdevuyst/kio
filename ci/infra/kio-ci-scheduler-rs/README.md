@@ -204,9 +204,11 @@ spare capacity inside a smaller reported CPU domain, so a scope mismatch uses
 the fallback rather than extrapolating.
 
 Linux reads bounded aggregate CPU/memory counters and exposed local cgroup
-memory limits, with optional memory PSI. macOS uses native CPU counters and
-free pages, excluding estimated inactive-page reclamation. Windows uses native
-CPU, physical-memory and commit-headroom counters; its group-limited CPU API
+memory limits, with optional memory PSI. macOS uses native CPU counters,
+the kernel's available-memory percentage (`kern.memorystatus_level`) and
+its pressure signal (`kern.memorystatus_vm_pressure_level`). Only normal
+pressure permits growth. A missing reading limits admission to one compiler.
+Windows uses native CPU, physical-memory and commit-headroom counters. Its group-limited CPU API
 falls back above one processor group. These observations are not complete
 accounting of hidden resource domains or future allocation bursts. Even one
 arbitrary compiler command can exhaust memory; this policy makes no universal

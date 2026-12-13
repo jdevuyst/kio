@@ -114,71 +114,74 @@ fn native() -> Option<Sample> {
         ) -> libc::kern_return_t;
     }
 
+    fn kernel_level(name: &std::ffi::CStr) -> Option<u32> {
+        let mut level = 0_u32;
+        let mut length = std::mem::size_of_val(&level);
+        // Both read-only sysctls return one 32-bit integer.
+        let status = unsafe {
+            libc::sysctlbyname(
+                name.as_ptr(),
+                (&mut level as *mut u32).cast(),
+                &mut length,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        (status == 0 && length == std::mem::size_of_val(&level)).then_some(level)
+    }
+
     let mut cpu = std::mem::MaybeUninit::<libc::host_cpu_load_info_data_t>::zeroed();
-    let mut vm = std::mem::MaybeUninit::<libc::vm_statistics64_data_t>::zeroed();
-    let mut cpu_count = libc::HOST_CPU_LOAD_INFO_COUNT;
-    let mut vm_count = libc::HOST_VM_INFO64_COUNT;
-    // The buffers/counts have the native ABI sizes; read them only after successful calls.
-    let (cpu, vm, page, cpus) = unsafe {
+    let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
+    // The count is in native integer units. Read the buffer only on a complete result.
+    let (cpu, cpus) = unsafe {
         let host = mach_host_self();
-        let cpu_status = libc::host_statistics(
+        let status = libc::host_statistics(
             host,
             libc::HOST_CPU_LOAD_INFO,
             cpu.as_mut_ptr().cast(),
-            &mut cpu_count,
-        );
-        let vm_status = libc::host_statistics64(
-            host,
-            libc::HOST_VM_INFO64,
-            vm.as_mut_ptr().cast(),
-            &mut vm_count,
+            &mut count,
         );
         mach_port_deallocate(mach_task_self_, host);
-        if cpu_status != libc::KERN_SUCCESS
-            || vm_status != libc::KERN_SUCCESS
-            || cpu_count != libc::HOST_CPU_LOAD_INFO_COUNT
-            || vm_count != libc::HOST_VM_INFO64_COUNT
-        {
+        if status != libc::KERN_SUCCESS || count != libc::HOST_CPU_LOAD_INFO_COUNT {
             return None;
         }
-        (
-            cpu.assume_init(),
-            vm.assume_init(),
-            libc::sysconf(libc::_SC_PAGESIZE),
-            libc::sysconf(libc::_SC_NPROCESSORS_ONLN),
-        )
+        (cpu.assume_init(), libc::sysconf(libc::_SC_NPROCESSORS_ONLN))
     };
-    let page = u64::try_from(page).ok().filter(|page| *page > 0)?;
-    let cpus = u64::try_from(cpus).ok().filter(|cpus| *cpus > 0)?;
-    let mut memory = 0_u64;
-    let mut length = std::mem::size_of_val(&memory);
-    if unsafe {
-        libc::sysctlbyname(
-            c"hw.memsize".as_ptr(),
-            (&mut memory as *mut u64).cast(),
-            &mut length,
-            std::ptr::null_mut(),
-            0,
-        )
-    } != 0
-        || length != std::mem::size_of_val(&memory)
-    {
-        return None;
-    }
     let total = cpu
         .cpu_ticks
         .iter()
         .map(|tick| u64::from(*tick))
         .sum::<u64>();
-    // Free already includes speculative pages; reclaimable pages are not free headroom.
-    let available = u64::from(vm.free_count).checked_mul(page)?.min(memory);
+    macos_sample(
+        total,
+        u64::from(cpu.cpu_ticks[libc::CPU_STATE_IDLE as usize]),
+        u64::try_from(cpus).ok().filter(|cpus| *cpus > 0)?,
+        kernel_level(c"kern.memorystatus_level")?,
+        kernel_level(c"kern.memorystatus_vm_pressure_level")?,
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_sample(
+    total: u64,
+    idle: u64,
+    cpus: u64,
+    available_percent: u32,
+    pressure: u32,
+) -> Option<Sample> {
+    // XNU computes the available percentage in vm_pressure_response. Unused
+    // pages alone can stay scarce even when the kernel reports ample headroom.
+    if available_percent > 100 {
+        return None;
+    }
     Some(Sample {
         total,
-        busy: total.checked_sub(u64::from(cpu.cpu_ticks[libc::CPU_STATE_IDLE as usize]))?,
-        available,
-        memory,
+        busy: total.checked_sub(idle)?,
         cpus,
-        pressure: false,
+        available: u64::from(available_percent),
+        memory: 100,
+        // Only DISPATCH_MEMORYPRESSURE_NORMAL permits growth.
+        pressure: pressure != 1,
     })
 }
 
@@ -249,6 +252,19 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn macos_uses_kernel_headroom_and_honors_pressure_independently() {
+        let sample = macos_sample(100, 65, 8, 45, 1).unwrap();
+        assert_eq!((sample.available, sample.memory), (45, 100));
+        assert_eq!((sample.busy, sample.total), (35, 100));
+        assert!(!sample.pressure);
+        for level in [2, 4, 0, u32::MAX] {
+            assert!(macos_sample(100, 65, 8, 45, level).unwrap().pressure);
+        }
+        assert!(macos_sample(100, 65, 8, 101, 1).is_none());
+        assert!(macos_sample(100, 101, 8, 45, 1).is_none());
     }
 
     #[test]
