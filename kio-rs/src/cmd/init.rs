@@ -1,9 +1,10 @@
 //! Package creation and project integrations use the same edit plan.
 
 mod files;
+mod hooks;
 mod license;
 pub(super) mod options;
-mod project;
+pub(crate) mod project;
 mod starter;
 
 use std::io::{self, IsTerminal, Write};
@@ -49,6 +50,12 @@ pub fn run(args: &[String]) -> ExitCode {
 }
 
 pub(crate) fn setup(args: &[String]) -> ExitCode {
+    #[cfg(feature = "surface")]
+    if let [flag, prefix] = args
+        && let Some(checks) = flag.strip_prefix("--run-git-hooks=")
+    {
+        return hooks::run(checks, prefix);
+    }
     dispatch(Command::Setup, args)
 }
 
@@ -130,6 +137,7 @@ fn execute(command: Command, args: &[String]) -> Result<()> {
     }
     if command == Command::Init {
         println!();
+        plan.host_hints();
         hint("Run `kio setup` to see what’s installed, or `kio setup -i` to make changes.");
     }
     Ok(())

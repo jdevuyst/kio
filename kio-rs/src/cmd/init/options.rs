@@ -23,6 +23,7 @@ project_flags!(
     "--skill",
     "--no-skill",
     "--agents-md",
+    "--git-hooks",
     "--license",
     "--copyright-holder"
 );
@@ -49,6 +50,7 @@ Examples:
   kio init hello --target rust      Use Rust instead
   kio init -i                       Choose a name, targets and integrations
   kio setup --remove --skill        Remove the installed skill later
+  kio setup --remove --git-hooks    Uninstall Kio’s pre-commit checks
 
 Package options:
   --target <name>   Select a target. Repeat to select several.
@@ -68,10 +70,12 @@ Examples:
   kio setup --defaults --dry-run      Preview the same defaults as init
   kio setup --skill --agents-md       Install both agent integrations
   kio setup --remove --agents-md      Remove only Kio's instructions
+  kio setup --git-hooks=fmt,test      Check staged formatting and tests
+  kio setup --remove --git-hooks=test Keep other pre-commit checks
 
 Setup options:
   --defaults        Apply the defaults used by kio init.
-  --remove          Remove Kio's skill or section in AGENTS.md.",
+  --remove          Remove the selected Kio integrations. Git and LICENSE stay.",
                 "kio-setup",
             ),
         };
@@ -88,6 +92,20 @@ Integration options:
   --skill           Install the skill printed by `kio manual skill`.
   --no-skill        Skip skill installation.
   --agents-md       Add a Kio section to AGENTS.md.
+  --git-hooks       Check staged Kio formatting before commit.
+  --git-hooks=LIST  Add comma-separated checks. Keep existing Kio checks.
+
+Pre-commit checks:
+  fmt, doc-fmt        Check staged Kio or documentation formatting.
+  check, test, sig    Check the package, run tests or check signatures.
+  git-artifacts       Verify generated code and docs under staged Git rules.
+  build               Verify all generated targets, including ignored files.
+  doc-check           Validate documentation.
+  doc-build-html, doc-build-md
+                      Verify the selected site, including ignored files.
+
+Use `kio setup --remove --git-hooks` for all Kio checks or specify a list.
+Existing custom hooks are left alone.
 
 License options:
   --license          List the available licenses. No project changes.
@@ -134,6 +152,8 @@ pub(super) struct Request {
     pub git: Action,
     pub skill: Action,
     pub agents: Action,
+    pub hooks: Option<super::hooks::Change>,
+    pub remove: bool,
 }
 
 #[derive(Debug)]
@@ -148,6 +168,7 @@ pub(super) struct Options {
     git: Option<Action>,
     skill: Option<Action>,
     agents: Option<Action>,
+    hooks: Option<super::hooks::Change>,
     pub license: Option<Choice>,
     pub holder: Option<String>,
     pub interactive: bool,
@@ -195,6 +216,7 @@ impl Options {
             git: None,
             skill: None,
             agents: None,
+            hooks: None,
             license: None,
             holder: None,
             interactive: false,
@@ -212,6 +234,17 @@ impl Options {
                 "--git" | "--no-git" => set(&mut opts.git, arg == "--git", "--git")?,
                 "--skill" | "--no-skill" => set(&mut opts.skill, arg == "--skill", "--skill")?,
                 "--agents-md" => opts.agents = Some(Action::Install),
+                _ if arg == "--git-hooks" || arg.starts_with("--git-hooks=") => {
+                    if opts
+                        .hooks
+                        .replace(super::hooks::Change::parse(arg)?)
+                        .is_some()
+                    {
+                        return Err(Error::usage(
+                            "use one --git-hooks option with a comma-separated list",
+                        ));
+                    }
+                }
                 _ if arg == "--license" || arg.starts_with("--license=") => {
                     if opts.license.is_some() {
                         return Err(Error::usage("choose one license"));
@@ -287,10 +320,10 @@ impl Options {
                 || opts.license.is_some()
                 || opts.defaults
                 || opts.skill == Some(Action::Keep)
-                || opts.skill.is_none() && opts.agents.is_none())
+                || opts.skill.is_none() && opts.agents.is_none() && opts.hooks.is_none())
         {
             return Err(Error::usage(
-                "use --remove with --skill or --agents-md, without defaults or Git initialization",
+                "use --remove with --skill, --agents-md or --git-hooks, without defaults or Git initialization",
             ));
         }
         Ok(opts)
@@ -372,6 +405,11 @@ impl Options {
                 *choice = guided_choice(self.command, item, label, default)?;
             }
         }
+        if self.hooks.is_none()
+            && (project.git == Git::Existing || self.git == Some(Action::Install))
+        {
+            self.hooks = project.hooks.guide()?;
+        }
         if self.license.is_none()
             && !project.license_present
             && confirm("Choose a license from GitHub?", false)?
@@ -417,6 +455,8 @@ impl Options {
             git: choice(self.git, self.defaults),
             skill: choice(self.skill, self.defaults),
             agents: choice(self.agents, false),
+            hooks: self.hooks.clone(),
+            remove: self.remove,
         })
     }
 }

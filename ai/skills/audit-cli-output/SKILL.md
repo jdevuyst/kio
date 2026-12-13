@@ -201,6 +201,17 @@ inspecting its renderer.
   Compare the preview and resulting files. Try closed stdin and redirected
   streams. Verify that absent input and cancellation leave the project intact.
 
+Isolate Git discovery even when the temporary directory is inside a
+checkout. Verify that the fixture owns its Git directory before
+installing hooks. Run the actual pre-commit hook in the disposable
+repository. Give a partially staged file opposite formatting verdicts in the
+index and working copy, then reverse them. Check generated outputs with
+only the staged repository ignore files in effect. Cover tracked ignored
+files, a missing output tree and an explicit documentation format combined
+with `git-artifacts`. Verify Git's index, working files and caches stay
+unchanged. Exercise removal of one check, all checks and a conflict with
+an edited hook. Compare guided changes, previews and the final status.
+
 In an isolated package and Git store, compare the cache overview and
 `info` with an independent size and age inventory. Replay the suggested
 commands. Check `path` in a pipe, a joint size limit, the reported

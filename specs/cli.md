@@ -207,7 +207,8 @@ access. Apply the exact files shown for review without fetching again.
 
 Apply the same defaults as [`kio setup --defaults`](#kio-setup) and accept
 the integration options below. `-i` also asks for the package name and targets
-when omitted. After creating the package, point to `kio setup` for status and
+when omitted. After creating the package, point to the selected host guides,
+`kio setup` for status and
 `kio setup -i` for changes. Omit the success hint on preview, cancellation
 or error. An existing destination, including a dangling link, blocks creation.
 
@@ -224,6 +225,7 @@ the same integrations as `kio init`, with any explicit overrides.
 | `--git` | Initialize Git unless already in a working tree. | Yes, when available. Report a missing Git executable and skip this step unless explicitly requested. |
 | `--skill` | Install the exact output of `kio manual skill` at `.agents/skills/kio/SKILL.md`. | Yes |
 | `--agents-md` | Append a marked Kio section to `AGENTS.md` or create the file. Preserve existing instructions and avoid duplicate pointers. | No |
+| `--git-hooks[=LIST]` | Add [pre-commit checks](#pre-commit-checks). The default selection is `fmt`. | No |
 | `--license=<ID>` | Create a `LICENSE` file from a selected template. | No |
 
 Use `--no-git` or `--no-skill` to skip a default. Skipping leaves existing
@@ -231,8 +233,8 @@ integrations in place. Conflicting requests fail regardless of option order.
 Neither command adds package-level Git ignore rules.
 
 `kio setup --remove` requires one or more removable integrations. Select
-`--skill` or `--agents-md`, or both. Removal only affects the unchanged
-skill or Kio section. Preserve the rest of `AGENTS.md`. An edited installation
+`--skill`, `--agents-md`, `--git-hooks` or a combination. Removal only affects
+the unchanged skill, Kio section or selected checks. Preserve the rest of `AGENTS.md`. An edited installation
 requires review. Default installation skips a conflicting skill and reports it.
 An explicit installation or removal conflict prevents the whole request.
 Removal cannot delete a repository or license or be combined with `--defaults`.
@@ -250,6 +252,53 @@ installing or removing project files. Recheck file contents before applying
 edits. If a later operation fails, attempt to restore earlier edits that still
 match what Kio wrote and report any remaining changes. This does not guarantee
 atomicity across files or protect against concurrent filesystem changes.
+
+### Pre-commit checks
+
+`kio init --git-hooks` and `kio setup --git-hooks` install a Git
+pre-commit hook for `fmt`. Use `--git-hooks=LIST` to add a comma-separated
+selection. Repeated checks run once. The hook runs the `kio` on Git's
+`PATH` in the context of the package that installed it.
+
+| Name | Checks |
+| --- | --- |
+| `fmt` | Formatting of added or modified Kio files staged under the package, using each file's actual name and kind. |
+| `doc-fmt` | Formatting of Kio examples in the staged documentation tree. |
+| `check` | Typechecking of the staged package. |
+| `test` | Package tests, including typechecking. With both `check` and `test`, run `test` once. |
+| `sig` | Signature status as reported by `kio sig status`. |
+| `git-artifacts` | Generated code for all configured targets and both documentation formats when a `docs` block exists, subject to staged Git ignore rules. |
+| `build` | Generated code for every configured target, including ignored paths. |
+| `doc-check` | Documentation validation. A documentation build includes this step. |
+| `doc-build-html` | The generated HTML site, including ignored paths. |
+| `doc-build-md` | The generated Markdown site, including ignored paths. |
+
+Formatting runs first. A check reads the contents Git is about to commit,
+including any unchanged inputs it needs. A partially staged file contributes
+its staged version. Checks leave the index, working files, caches and output
+directories alone. Unresolved conflicts and unsupported inputs such as
+symbolic links or Git submodules in the snapshot cause an error.
+Paths used for comparison must stay inside the staged working tree. A sibling
+output inside that tree can participate even if it is outside the package.
+
+The [code](#kio-build) and [documentation](#kio-doc-build---md---html) comparisons
+report missing, changed and extra files. The hook validates documentation
+once when both formats are requested. `git-artifacts` always checks tracked
+files. It skips a missing expected file only if the staged repository's
+`.gitignore` rules exclude it. This also applies when a complete directory
+is missing. Personal Git excludes, `.git/info/exclude` and unstaged edits
+to ignore files have no effect. Explicit checks override these exclusions
+for the requested outputs. The hook reports the number checked and skipped
+and identifies absent configurations.
+
+The hook is opt-in. Git must already be set up or be initialized by the
+same request. Kio only manages its own unchanged pre-commit script. It
+leaves a custom hook or `core.hooksPath` configuration in place and
+reports the conflict. Repeating installation adds only the requested
+checks. Use `kio setup --remove --git-hooks=LIST` to remove selected checks
+or `kio setup --remove --git-hooks` for all of them. Guided setup starts
+with the installed list. Edit the list or enter `none`, review the plan
+and confirm.
 
 ### Choosing a license
 

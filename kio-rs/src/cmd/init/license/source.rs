@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -171,25 +171,9 @@ fn inspect(dir: &Path, reference: &str, now: u64) -> Result<Catalog> {
     )
 }
 
-struct Stage(PathBuf);
+use super::super::files::Stage;
 
 impl Stage {
-    fn new(parent: &Path) -> Result<Self> {
-        fs::create_dir_all(parent)?;
-        for index in 0..1000 {
-            let path = parent.join(format!(".kio-catalog-{}-{index}", std::process::id()));
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-            match builder.create(&path) {
-                Ok(()) => return Ok(Self(path)),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Err(Error::io("cannot allocate temporary license directory"))
-    }
-
     fn clone_and_read(&self, url: &str, now: u64) -> Result<Catalog> {
         transfer(git(&self.0).args([
             "clone",
@@ -200,14 +184,6 @@ impl Stage {
             "repo.git",
         ]))?;
         inspect(&self.0.join("repo.git"), "HEAD", now)
-    }
-}
-
-impl Drop for Stage {
-    fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.0) {
-            eprintln!("warning: cannot remove temporary license directory: {error}");
-        }
     }
 }
 
@@ -281,7 +257,7 @@ fn load_at(base: &Path, url: &str, now: u64, dry_run: bool) -> Result<Catalog> {
     if cached.is_none() || stale {
         let refresh = || -> Result<Catalog> {
             if dry_run {
-                return Stage::new(&std::env::temp_dir())?.clone_and_read(url, now);
+                return Stage::new(&std::env::temp_dir(), "catalog")?.clone_and_read(url, now);
             }
             if stale {
                 transfer(git(&repo).args([
@@ -308,7 +284,7 @@ fn load_at(base: &Path, url: &str, now: u64, dry_run: bool) -> Result<Catalog> {
                 save(&repo, &next)?;
                 Ok(next)
             } else {
-                let stage = Stage::new(parent)?;
+                let stage = Stage::new(parent, "catalog")?;
                 let next = stage.clone_and_read(url, now)?;
                 let staged = stage.0.join("repo.git");
                 save(&staged, &next)?;

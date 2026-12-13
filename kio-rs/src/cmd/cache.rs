@@ -717,7 +717,7 @@ fn cleanup(request: &Request, stores: &[Store], rows: &[&Row]) -> std::io::Resul
 }
 
 /// Discovery failures depend on the command; parser and I/O categories do not.
-enum LocateError {
+pub(crate) enum LocateError {
     Missing,
     Multiple(Vec<PathBuf>),
     Io(std::io::Error),
@@ -728,7 +728,7 @@ enum LocateError {
 impl LocateError {
     /// Print a diagnostic and return the exit code for callers that
     /// treat missing or ambiguous package discovery as a build error.
-    fn report_build(&self, package_root: &Path) -> ExitCode {
+    pub(crate) fn report_build(&self, package_root: &Path) -> ExitCode {
         self.report(package_root, ExitCode::Build, "this operation requires")
     }
 
@@ -782,7 +782,9 @@ impl LocateError {
 /// `kio cache` parses the package file standalone rather than
 /// running the full build pipeline: it only needs the build block's
 /// `cache` field, not a typecheck.
-fn load_build_block(package_root: &Path) -> Result<(PathBuf, Option<BuildBlock>), LocateError> {
+pub(crate) fn load_build_block(
+    package_root: &Path,
+) -> Result<(PathBuf, Option<BuildBlock>), LocateError> {
     let mut hits = Vec::new();
     for entry in fs::read_dir(package_root).map_err(LocateError::Io)? {
         let entry = entry.map_err(LocateError::Io)?;

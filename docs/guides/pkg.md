@@ -15,6 +15,40 @@ the host boundary.
 The authoritative contract is [`specs/package.md`](../../specs/package.md);
 this guide is the narrative companion.
 
+## Starting a project
+
+Run `kio init` in a new directory to create a JavaScript package. To pick
+a different host, pass `--target rust` or use `kio init -i` for guided
+setup. Kio installs its coding skill and initializes Git if available
+outside a working tree. Use `--no-skill` or `--no-git` to skip either.
+
+For an existing project, run `kio setup` to see what's installed. Use
+`kio setup -i` to make changes. To preview a particular change, add
+`--dry-run` to either command.
+
+```sh
+kio setup --defaults --dry-run
+kio setup --git-hooks=fmt,git-artifacts
+kio setup --remove --git-hooks=git-artifacts
+```
+
+The second command checks staged Kio formatting and verifies generated
+files before each commit. The third leaves formatting enabled. Neither
+command reformats files or stages edits. For a package with one ignored
+generated file and no documentation, the hook might report
+
+```text
+  Check    fmt  2 staged Kio files
+  Check    build  All configured targets
+  out/js/  0 checked, 1 skipped by staged .gitignore
+  Skip     doc build  No docs block
+```
+
+If your project commits generated files, the hook can catch a missing
+directory as well as a stale file. It always checks tracked output, even
+if a later ignore rule covers it. See the [complete list of checks](../../specs/cli.md#pre-commit-checks)
+and the [setup options](../../specs/cli.md#kio-setup).
+
 ## The package file
 
 A package file begins with `pkg <name>;`, where `<name>` matches

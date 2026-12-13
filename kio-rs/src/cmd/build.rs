@@ -151,6 +151,7 @@ struct BuildOptions {
     warnings: WarningPolicy,
     skip_unsupported: bool,
     check: bool,
+    index: Option<super::output_check::Index>,
     targets: Vec<String>,
     packages: Vec<String>,
 }
@@ -227,8 +228,6 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         // A package may put the cache inside a selected output.
         crate::cache::policy::disable_for_process();
     }
-    let target_ids = &options.targets;
-
     let cwd = match std::env::current_dir() {
         Ok(c) => c,
         Err(e) => {
@@ -242,6 +241,30 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         Err(code) => return code,
     };
 
+    run_packages(package_dirs, options, prime_only, build_total_start)
+}
+
+#[cfg(feature = "surface")]
+pub(crate) fn check_staged(package: &Path, index: super::output_check::Index) -> ExitCode {
+    run_packages(
+        vec![package.to_path_buf()],
+        BuildOptions {
+            check: true,
+            index: Some(index),
+            ..Default::default()
+        },
+        false,
+        Instant::now(),
+    )
+}
+
+fn run_packages(
+    package_dirs: Vec<PathBuf>,
+    options: BuildOptions,
+    prime_only: bool,
+    build_total_start: Instant,
+) -> ExitCode {
+    let target_ids = &options.targets;
     // Every output must be checked before any package starts emission. Only
     // paths and manifests cross this barrier; scheduled source parsing stays lazy.
     let plans: std::collections::BTreeMap<_, _> = crate::maybe_par_iter!(&package_dirs)
@@ -709,6 +732,7 @@ fn build_one_package(
             } else {
                 "kio build"
             },
+            options.index.as_ref(),
         );
     }
     status
@@ -938,10 +962,12 @@ pub(crate) fn target_naming_advisories(target: &TargetBlock) -> Vec<(NativeNamin
 #[derive(Clone, Copy)]
 enum TargetIo<'a> {
     Disk,
+    #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
     Collect(&'a MemoryOutput<'a>),
     Compare(&'a super::output_check::Generated),
 }
 
+#[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
 #[derive(Default)]
 struct MemoryOutput<'a> {
     signature: Option<&'a str>,
@@ -950,6 +976,7 @@ struct MemoryOutput<'a> {
 
 impl TargetIo<'_> {
     fn read_signature(self, cwd: &Path, package: &str) -> Result<Option<String>, BackendError> {
+        #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
         if let Self::Collect(output) = self {
             return Ok(output.signature.map(str::to_owned));
         }
@@ -966,6 +993,7 @@ impl TargetIo<'_> {
                     b"",
                 );
             }
+            #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
             Self::Collect(_) => {}
         }
         Ok(())
@@ -990,6 +1018,7 @@ impl TargetIo<'_> {
             generated.write(root, path, content.as_ref());
             return Ok(());
         }
+        #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
         if let Self::Collect(output) = self {
             let relative = path
                 .strip_prefix(root)

@@ -297,7 +297,7 @@ fn resolve_docs_config_at(
         None => {
             if require_docs {
                 eprintln!(
-                    "error: kio doc: package's package file ({}) declares no `docs` field in its `build {{ … }}` block — add `build {{ cache (); docs {{ md \"<path>\"; }}; }}` (see {})",
+                    "error: kio doc: package file {} declares no `docs` field in its `build {{ … }}` block — add `docs {{ md \"<path>\"; }}` to the build block (see {})",
                     DisplayPath(&package_path),
                     crate::documentation_help("{base}/specs/package.md#build-target-files")
                 );
@@ -520,7 +520,7 @@ fn run_build(args: &[String]) -> ExitCode {
     crate::cmd::package_fanout::run(
         &dirs,
         "kio doc build",
-        |dir, cap| doc_build_one_package(dir, want_html, want_md, check, cap),
+        |dir, cap| doc_build_one_package(dir, want_html, want_md, check, None, cap),
         crate::cmd::output_check::combine,
     )
 }
@@ -528,11 +528,12 @@ fn run_build(args: &[String]) -> ExitCode {
 /// Build the doc site for one package rooted at `package_root`. A
 /// package with no `docs` field is skipped (returns `Success`); the
 /// multi-package fan-out treats a docs-less package as a no-op.
-fn doc_build_one_package(
+pub(crate) fn doc_build_one_package(
     package_root: &Path,
     want_html: bool,
     want_md: bool,
     check: bool,
+    index: Option<&crate::cmd::output_check::Index>,
     cap: &mut CapturedOutput,
 ) -> ExitCode {
     let config = match resolve_docs_config_at(package_root, false) {
@@ -570,7 +571,7 @@ fn doc_build_one_package(
     ) {
         Ok(()) => {
             if let Some(outputs) = expected {
-                return outputs.compare(package_root, cap, "kio doc build");
+                return outputs.compare(package_root, cap, "kio doc build", index);
             }
             // Report the output directories package-relative — a
             // machine-independent message that golden tests can pin.

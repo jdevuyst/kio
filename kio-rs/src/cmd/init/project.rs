@@ -161,7 +161,7 @@ pub(super) enum Git {
     Blocked,
 }
 
-pub(super) fn git(root: &Path) -> Process {
+pub(crate) fn git(root: &Path) -> Process {
     let mut command = Process::new("git");
     command.current_dir(root).stdin(Stdio::null());
     for key in [
@@ -216,8 +216,9 @@ impl Git {
 
 pub(super) struct Project {
     pub git: Git,
-    pub readme_present: bool,
+    pub hooks: super::hooks::Hook,
     pub license_present: bool,
+    pub readme_present: bool,
     pub skill: Integration,
     pub agents: Integration,
 }
@@ -256,8 +257,11 @@ fn inspect_destinations(root: &Path) -> Result<bool> {
 impl Project {
     pub fn inspect(root: &Path, command: Command) -> Result<Self> {
         let readme_present = command == Command::Init && inspect_destinations(root)?;
+        let git = Git::inspect(root)?;
         Ok(Self {
-            git: Git::inspect(root)?,
+            git,
+            hooks: super::hooks::Hook::inspect(root, git)
+                .unwrap_or_else(|e| super::hooks::Hook::Custom(e.message)),
             readme_present,
             license_present: super::license::present(root)?,
             skill: Integration::inspect(root, SKILL_PATH),
@@ -285,6 +289,7 @@ impl Project {
             };
             row(label, &item.description());
         }
+        self.hooks.status();
         if self.license_present {
             row("Keep", "Existing license file");
         } else {
@@ -339,6 +344,14 @@ impl Project {
             (_, Action::Default) => plan.notes.push(("Skip", self.git.describe().into())),
             _ => return Err(Error::usage(self.git.describe())),
         }
+        if let Some(change) = request.hooks {
+            plan.hooks = self.hooks.plan(
+                &change,
+                request.remove,
+                self.git == Git::Existing || plan.init_git,
+                &mut plan.notes,
+            )?;
+        }
         self.skill.plan(request.skill, &mut plan)?;
         self.agents.plan(request.agents, &mut plan)?;
         if let Some(package) = &plan.package
@@ -358,6 +371,7 @@ impl Project {
 pub(super) struct Plan {
     package: Option<Package>,
     init_git: bool,
+    hooks: Option<super::hooks::Edit>,
     license: Option<(String, String)>,
     edits: Vec<Edit>,
     notes: Vec<(&'static str, String)>,
@@ -370,7 +384,21 @@ impl Plan {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.edits.is_empty() && !self.init_git
+        self.edits.is_empty() && !self.init_git && self.hooks.is_none()
+    }
+
+    pub fn host_hints(&self) {
+        if let Some(package) = &self.package {
+            for target in &package.targets {
+                if target.id() != "kio-prime" {
+                    hint(&format!(
+                        "See the {} host guide with `kio manual cat docs/hosts/{}.md`.",
+                        target.id(),
+                        target.id()
+                    ));
+                }
+            }
+        }
     }
 
     pub fn show(&self, title: &str, applied: bool) {
@@ -459,6 +487,9 @@ impl Plan {
                         String::from_utf8_lossy(&output.stderr)
                     )));
                 }
+            }
+            if let Some(hook) = &self.hooks {
+                hook.apply(root)?;
             }
             Ok(())
         })
