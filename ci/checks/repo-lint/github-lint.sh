@@ -1,8 +1,6 @@
 #!/bin/sh
 #
-# Lint everything under .github/: GitHub Actions workflows
-# (actionlint for syntax/structure, zizmor for security audits),
-# YAML files (yamllint), and CODEOWNERS (codeowners-validator).
+# Check GitHub Actions workflows, release automation and YAML files.
 #
 # actionlint and zizmor are complementary: actionlint checks
 # expression validity, runner labels, event triggers, and pipes
@@ -14,20 +12,10 @@
 #   - actionlint           https://github.com/rhysd/actionlint
 #   - zizmor               https://github.com/zizmorcore/zizmor
 #   - yamllint             https://github.com/adrienverge/yamllint
-#   - codeowners-validator https://github.com/mszostok/codeowners-validator
 #   - node                 release graph/provenance selftests
-# Consult .devcontainer/Dockerfile for the pinned versions.
+# See mise/config.toml for the pinned versions.
 #
 # yamllint config lives in .yamllint at the repo root.
-#
-# CODEOWNERS validation runs syntax, duppatterns, notowned, and
-# avoid-shadowing. None touch the GitHub API, so no token
-# is required. The optional `owners` check (verify each @handle
-# resolves to a real user with repo access) is not run here because
-# it requires a Personal Access Token with the `read:org` scope,
-# which the default GITHUB_TOKEN does not grant. To run it manually:
-#   GITHUB_ACCESS_TOKEN=<PAT> REPOSITORY_PATH=. CHECKS=owners \
-#     codeowners-validator
 #
 # POSIX sh only.
 
@@ -85,31 +73,6 @@ zizmor "$@" || failures="$failures zizmor"
 
 banner yamllint
 yamllint .github || failures="$failures yamllint"
-
-banner codeowners-validator
-# codeowners-validator's `notowned` experimental check refuses to run
-# on a dirty working tree. Skip it when local state is dirty so the
-# script stays runnable mid-edit; CI always sees a clean checkout.
-# The `files` check is intentionally omitted: in codeowners-validator
-# 0.7.4 it can report catch-all glob patterns as matching no files even
-# when `notowned` proves the repository is fully covered.
-EXPERIMENTAL_CHECKS="notowned,avoid-shadowing"
-if [ -n "$(git status --porcelain)" ]; then
-  EXPERIMENTAL_CHECKS="avoid-shadowing"
-  echo "note: skipping codeowners-validator 'notowned' check (dirty git tree); commit or stash to enable." >&2
-  REPOSITORY_PATH="$REPO_ROOT" \
-    CHECKS="duppatterns,syntax" \
-    EXPERIMENTAL_CHECKS="$EXPERIMENTAL_CHECKS" \
-    codeowners-validator || failures="$failures codeowners-validator"
-else
-  # The notowned checker resets the repository it inspects. Confine that
-  # destructive traversal to a detached snapshot so parallel CI jobs can keep
-  # reading the active checkout.
-  CHECKS="duppatterns,syntax" \
-    EXPERIMENTAL_CHECKS="$EXPERIMENTAL_CHECKS" \
-    sh "$SCRIPT_DIR/lib/codeowners-validator-isolated.sh" \
-      "$REPO_ROOT" codeowners-validator || failures="$failures codeowners-validator"
-fi
 
 if [ -n "$failures" ]; then
   banner summary

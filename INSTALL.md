@@ -58,8 +58,7 @@ The pinned inventory includes:
   and `ghcup` for GHC;
 - repo and workflow tools: `tree-sitter`, `actionlint`, `zizmor`,
   `sccache`, `shellcheck`, `ripgrep`, pipx-backed `yamllint`,
-  npm-backed TypeScript, `pyright`, and `markdownlint-cli2`, and
-  `codeowners-validator`;
+  npm-backed TypeScript, `pyright`, and `markdownlint-cli2`;
 - optional report/audit CLIs: `cargo-fuzz`, `cargo-mutants`,
   `cargo-llvm-cov`, and `cargo-audit` through mise's `cargo:`
   backend;

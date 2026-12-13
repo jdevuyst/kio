@@ -90,45 +90,6 @@ url = "https://downloads.haskell.org/~ghcup/0.2.6.2/x86_64-apple-darwin-ghcup-0.
 checksum = "sha256:94da902a2853b1de1df509d04da900a05258480759efdb4f654e66956b6f30db"
 url = "https://downloads.haskell.org/~ghcup/0.2.6.2/x86_64-mingw64-ghcup-0.2.6.2.exe"
 
-[[tools."github:mszostok/codeowners-validator"]]
-version = "0.7.4"
-backend = "github:mszostok/codeowners-validator"
-
-[tools."github:mszostok/codeowners-validator"."platforms.linux-arm64"]
-checksum = "sha256:d2399b8eee6cb8e82635cd21eb8989fb9fcd3c29b25c78edbc810b7cea16ead0"
-url = "https://github.com/mszostok/codeowners-validator/releases/download/v0.7.4/codeowners-validator_0.7.4_Linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/mszostok/codeowners-validator/releases/assets/62757008"
-
-[tools."github:mszostok/codeowners-validator"."platforms.linux-arm64-musl"]
-checksum = "sha256:d2399b8eee6cb8e82635cd21eb8989fb9fcd3c29b25c78edbc810b7cea16ead0"
-url = "https://github.com/mszostok/codeowners-validator/releases/download/v0.7.4/codeowners-validator_0.7.4_Linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/mszostok/codeowners-validator/releases/assets/62757008"
-
-[tools."github:mszostok/codeowners-validator"."platforms.linux-x64"]
-checksum = "sha256:334a74bf2b21ba498d90fcb7b0dced8df33ebc2467b4eaa360db0ba8bfc76338"
-url = "https://github.com/mszostok/codeowners-validator/releases/download/v0.7.4/codeowners-validator_0.7.4_Linux_x86_64.tar.gz"
-url_api = "https://api.github.com/repos/mszostok/codeowners-validator/releases/assets/62757004"
-
-[tools."github:mszostok/codeowners-validator"."platforms.linux-x64-musl"]
-checksum = "sha256:334a74bf2b21ba498d90fcb7b0dced8df33ebc2467b4eaa360db0ba8bfc76338"
-url = "https://github.com/mszostok/codeowners-validator/releases/download/v0.7.4/codeowners-validator_0.7.4_Linux_x86_64.tar.gz"
-url_api = "https://api.github.com/repos/mszostok/codeowners-validator/releases/assets/62757004"
-
-[tools."github:mszostok/codeowners-validator"."platforms.macos-arm64"]
-checksum = "sha256:589295a9c012e2325dbf237730709bedae2237b7c46d7eaf1e13095c1bb84c26"
-url = "https://github.com/mszostok/codeowners-validator/releases/download/v0.7.4/codeowners-validator_0.7.4_Darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/mszostok/codeowners-validator/releases/assets/62757005"
-
-[tools."github:mszostok/codeowners-validator"."platforms.macos-x64"]
-checksum = "sha256:9170d4bcea3d638a02e198bda01be2faa549ceeafe4deaec94f90ea901bc7b68"
-url = "https://github.com/mszostok/codeowners-validator/releases/download/v0.7.4/codeowners-validator_0.7.4_Darwin_x86_64.tar.gz"
-url_api = "https://api.github.com/repos/mszostok/codeowners-validator/releases/assets/62757007"
-
-[tools."github:mszostok/codeowners-validator"."platforms.windows-x64"]
-checksum = "sha256:fd8b443f4cca0c056bdedfda3296afb3669cee54a1813f6ae192450942914a37"
-url = "https://github.com/mszostok/codeowners-validator/releases/download/v0.7.4/codeowners-validator_0.7.4_Windows_x86_64.zip"
-url_api = "https://api.github.com/repos/mszostok/codeowners-validator/releases/assets/62757010"
-
 [[tools.go]]
 version = "1.27.4"
 backend = "core:go"

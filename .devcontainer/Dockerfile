@@ -25,10 +25,8 @@ FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04 AS core
 # workspace mounted at `/__w/kio/kio` is owned by the runner host UID,
 # not root. Modern git refuses to operate on a repo whose top-level
 # dir is owned by a different user with "dubious ownership in
-# repository". `safe.directory '*'` tells git to trust any directory
-# at the system-config level — safe enough inside a build container,
-# and unblocks tools like `codeowners-validator` that call git
-# directly without actions/checkout's `--safe-directory` plumbing.
+# repository". Allow tools running in this container to use the mounted
+# checkout even when they invoke Git outside actions/checkout.
 
 RUN git config --system --add safe.directory '*'
 

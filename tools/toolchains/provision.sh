@@ -405,7 +405,6 @@ toolchain_verify_helpers() {
         (http:kio-firefox) tc_exe=firefox ;;
         (aqua:axodotdev/cargo-dist) tc_exe=dist ;;
         (npm:@devcontainers/cli) tc_exe=devcontainer ;;
-        (github:mszostok/codeowners-validator*) tc_exe=codeowners-validator ;;
         (*) tc_exe=${tc_tool##*:}; tc_exe=${tc_exe##*/} ;;
       esac
       tc_executable=$("$TC_MISE" which "$tc_exe" --tool "$tc_tool@$tc_version") || toolchain_fail "missing helper executable $tc_exe"

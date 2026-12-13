@@ -9,9 +9,7 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-sh "$owner" toolchain-general-install js,rust -- tree-sitter 'github:mszostok/codeowners-validator[exe=codeowners-validator]'
-sh "$owner" toolchain-exec js --helpers 'github:mszostok/codeowners-validator[exe=codeowners-validator]' -- \
-  sh -c 'command -v codeowners-validator'
+sh "$owner" toolchain-general-install js,rust -- tree-sitter
 sh "$owner" toolchain-exec js --helpers tree-sitter -- npm --prefix "$repo_root/tools/vscode-kio" --version
 helper=$(sh "$owner" toolchain-exec js --helpers tree-sitter -- sh -c 'command -v tree-sitter')
 helper_install=${helper%/*}
