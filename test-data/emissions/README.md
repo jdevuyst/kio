@@ -87,14 +87,14 @@ Kio' is different: it is a specified backend-neutral phase artifact. Goldens may
 The direct orchestrator runs all cases by default:
 
 ```sh
-sh ci/checks/orchestrators/emissions-tests.sh --impls=FULL_IMPL_MATRIX
+sh ci/checks/orchestrators/emissions-tests.sh --all-impls
 ```
 
 Filters match `<backend>/<case>` and follow `--`:
 
 ```sh
 sh ci/checks/orchestrators/emissions-tests.sh \
-  --impls=FULL_IMPL_MATRIX -- '^rust/public_facade$'
+  --all-impls -- '^rust/public_facade$'
 ```
 
 `--sample-cases` uses a default cap of one case per available backend. `--case-count=<N>` changes that per-backend cap for the direct orchestrator, `--case-seed=<S>` reproduces the draw, and `--all-cases` restores the full corpus. At the top level use `--case-coverage=emissions:<policy>`. Local broad runs leave emissions at their default of all cases.

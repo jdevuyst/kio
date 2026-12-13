@@ -59,11 +59,11 @@ omitted. A run with a numeric `--jobs` or `--compiler-jobs` value is a useful
 controlled diagnostic, but it cannot establish the performance of the default
 scheduler path.
 
-`SAMPLE_IMPL` normally chooses a fresh random applicable implementation for
+`--sample-impls` normally chooses a fresh random applicable implementation for
 each case. When a same-tree or A/B performance comparison needs that
 implementation assignment held constant, set
 `KIO_DEBUG_SAMPLE_IMPL_SEED=<0..4294967295>` on every compared invocation of
-`sh ci/all.sh SAMPLE_IMPL`. Use canonical unsigned decimal (for example `0`,
+`sh ci/all.sh --sample-impls`. Use canonical unsigned decimal (for example `0`,
 not `00`). The seed keys each choice by corpus, regular/direct-Prime/dynamic-
 Prime phase, and relative case name; every selected mapping is printed as a
 `sample-impl-map:` line in the owning task log. With `--keep-logs`, compare
@@ -73,7 +73,7 @@ only the implementation assignment. Every arm must also use the same explicit
 retain and compare the printed selected-case blocks and the `kio-gen:`
 seed/count/Prime-mode record to prove the executed workload matches. The
 variable is an internal performance-replay probe, not ordinary coverage
-policy: it is rejected outside `SAMPLE_IMPL` and is mutually exclusive with the
+policy: it is rejected outside `--sample-impls` and is mutually exclusive with the
 ordinary `--impl-seed` replay flag. Compare `baseline-impl-map:` rows and tool
 identity records as well as backend maps: matched backends alone do not prove
 the same baseline and endpoint executed. It does not justify a numeric
@@ -197,7 +197,7 @@ the tools installed to consume it.
 Cache and memo probes are deliberately opt-in because they write extra stderr:
 
 - `KIO_DEBUG_SAMPLE_IMPL_SEED=<0..4294967295>` — deterministically replay the
-  per-case implementation assignments of `SAMPLE_IMPL` for matched performance
+  per-case implementation assignments of `--sample-impls` for matched performance
   comparisons; see § Machine shape and contention for mapping verification.
 - `KIO_DEBUG_PACKAGE_CHECK_CACHE=1` — package-check cache hit/write status.
 - `KIO_DEBUG_TYPED_CACHE=1` — typed-module cache hit/miss status.
@@ -306,7 +306,7 @@ builds can still exhaust memory in a constrained local environment. Options:
 - Let one cold `kio-rs` build finish before starting another.
 - Use `sccache` so cacheable rustc work shared across worktrees becomes fast reads.
 - Prefer the default shared compiler cap before serializing whole Cargo invocations; it bounds admitted Cargo/native-compiler work while runner-cache hits and non-compiler work continue.
-- Prefer one broad `ci/all.sh SAMPLE_IMPL` gate at a time when broad runs contend on more than compiler memory; its scheduler leaves useful non-Cargo work parallel.
+- Prefer one broad `ci/all.sh --sample-impls` gate at a time when broad runs contend on more than compiler memory; its scheduler leaves useful non-Cargo work parallel.
 - Set `KIO_CI_SERIALIZE_CARGO=1` as described in [`local-tools.md`](local-tools.md) § Scheduler-native Cargo serialization when multiple launched commands or sibling worktrees should serialize whole Cargo invocations.
 - Set `CARGO_BUILD_JOBS=1` when a single heavy build's internal parallelism strains the machine. This caps one build; it does not coordinate across separate cargo processes.
 

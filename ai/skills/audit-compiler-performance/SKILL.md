@@ -432,14 +432,14 @@ Findings:
 End-to-end performance evidence must exercise the invocation agents are
 actually instructed to use, resolved from `AGENTS.md` and
 [`ai/topics/local-ci.md`](../../topics/local-ci.md) at measurement time. For the
-ordinary broad gate, run `ci/all.sh SAMPLE_IMPL` with neither `--jobs` nor
+ordinary broad gate, run `ci/all.sh --sample-impls` with neither `--jobs` nor
 `--compiler-jobs`; agent log-retention and supervision requirements still
 apply. Fixed numeric overrides are useful for controlled attribution or a
 deliberate constraint, but they earn no credit for default-path performance and
 must not become a magic number in routine agent guidance. The production
 default is responsible for selecting capacity automatically.
 
-For a same-tree repeat or A/B comparison of a `SAMPLE_IMPL` broad gate, use one
+For a same-tree repeat or A/B comparison of a `--sample-impls` broad gate, use one
 canonical `KIO_DEBUG_SAMPLE_IMPL_SEED` value across every arm and retain the
 logs. Require byte-identical `sample-impl-map:` lines for each matching corpus
 and regular/direct-Prime/dynamic-Prime phase before attributing a timing

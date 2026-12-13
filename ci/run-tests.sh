@@ -163,7 +163,7 @@
 #     --cache-base=<dir> \
 #     --impl-def=name=<n>,kio=<bin>,runner=<bin> \
 #     [--impl-def=name=<n>,kio=<bin>,runner=<bin> ...] \
-#     [-u|--update-expected] [--show-output] [--impls=SAMPLE_IMPL] \
+#     [-u|--update-expected] [--show-output] [--sample-impls] \
 #     [--jobs=<N>|auto] [--compiler-jobs=<N>] [<filter>...]
 #
 # Each --impl-def= value is a comma-separated key=value list with three
@@ -292,7 +292,7 @@
 #                          (e.g. the kio-rs `kio-prime` binary) to
 #                          assert the marked cases really are Kio'.
 #                          Non-marked cases are silently skipped.
-#   --impls=SAMPLE_IMPL    for each case, pick exactly one of the
+#   --sample-impls         for each case, pick exactly one of the
 #                          impls applicable to that case (target-gated
 #                          per build block) and run only that impl —
 #                          random per run, per case. The candidate
@@ -303,15 +303,16 @@
 #                          targeted full-matrix or explicit
 #                          impl runs when backend divergence matters.
 #                          A case applicable to only one configured
-#                          impl retains that backend; baseline/environment
-#                          sampling still applies when enabled. See TESTING.md
+#                          impl retains that backend; version
+#                          selection still applies when enabled. See TESTING.md
 #                          § Local iteration for the full interaction.
 #                          Performance comparisons may set the internal
 #                          KIO_DEBUG_SAMPLE_IMPL_SEED documented in
 #                          ai/topics/local-performance.md. Ordinary replay
 #                          uses --impl-seed=<S>.
 #   --baseline-environments expand applicable generation baselines and select
-#                          exact provisioning environments; see --help.
+#                          tooling independently of backend sampling.
+#   --impl-version=<policy> any (default), sample, lower, upper or both.
 #   --impl-seed=<S>        replay implementation/baseline/environment choices.
 #   --toolchain-environment=<ID> select a bounded witness's exact environment.
 #   --sample-cases=<N>|all how many CASES per top-level bucket run their
@@ -323,7 +324,7 @@
 #                          corpus-wide check would catch can hide in the
 #                          unsampled tail. Ranking is a seeded hash of the
 #                          case name, so a draw reproduces from its seed.
-#                          Do not confuse with --impls=SAMPLE_IMPL, which
+#                          Do not confuse with --sample-impls, which
 #                          samples IMPLS per case; the two compose.
 #   --case-seed=<S>        seed the --sample-cases draw. Default: the
 #                          GitHub Actions run context when present, else
@@ -403,7 +404,8 @@ Usage: sh $0 \\
          --impl-def=name=<n>,kio=<bin>,runner=<bin> \\
          [--impl-def=...] \\
          [-u|--update-expected] [--show-output] [--prime-only] \\
-         [--impls=SAMPLE_IMPL] [--jobs=<N>|auto] [--compiler-jobs=<N>] \\
+         [--sample-impls] [--impl-seed=<S>] [--baseline-environments] \\
+         [--impl-version=<policy>] [--jobs=<N>|auto] [--compiler-jobs=<N>] \\
          [--sample-cases=<N>|all] [--case-seed=<S>] \\
          [--custom-typed-cache-cohort=<id>] \\
          [--exclude=<regex>...] [--check=<path>...] \\
@@ -524,7 +526,10 @@ Flags:
                          dyn_load_prime runner visits only the cases that
                          opt in. Marker coverage is enforced by
                          ci/checks/repo-lint/dyn-load-prime-coverage.sh.
-  --impls=SAMPLE_IMPL    for each case, run exactly one applicable
+  --all-impls            require the full declared pool, including both pins
+                         when sampling versions. Pair with --sample-impls to
+                         select one applicable backend per case.
+  --sample-impls         for each case, run exactly one applicable
                          impl, picked at random per run. Add
                          targeted full-matrix or explicit impl runs
                          when backend divergence matters. The
@@ -532,13 +537,16 @@ Flags:
                          the wrappers expose --impls=<name> to narrow
                          it. See TESTING.md § Local iteration.
   --baseline-environments
-                         expand ordinary fixture rows over applicable concrete
-                         generation baselines. SAMPLE_IMPL chooses one baseline
-                         and one distinct execution environment; full coverage
-                         uses each baseline at its current-tested endpoint.
-                         Custom/error/FIXED_BASELINE fixtures preserve source.
-  --impl-seed=<S>        replay SAMPLE_IMPL backend, baseline, and environment
-                         choices (canonical decimal 0..4294967295). Separate
+                         Run each applicable generation baseline for ordinary
+                         cases. Custom/error/FIXED_BASELINE cases keep their source.
+  --impl-version=any|sample|lower|upper|both
+                         With --baseline-environments, draw an installed compatible
+                         version from PATH or mise (any, default), draw a pinned
+                         endpoint (sample), or test one or both pinned endpoints.
+                         Lower tests the floor. Upper tests the ceiling if bounded,
+                         otherwise the implementation's latest pin.
+  --impl-seed=<S>        Replay backend and version draws with the same inventory
+                         (canonical decimal 0..4294967295). Separate
                          from case sampling; mutually exclusive with the
                          internal KIO_DEBUG_SAMPLE_IMPL_SEED probe.
   --toolchain-environment=<ID>
@@ -550,7 +558,7 @@ Flags:
                          is the default. Sampled-out cases still run their
                          \`# ROUTING: case-binary\` checks, so corpus-wide
                          invariants stay gated on every case. Distinct
-                         from --impls=SAMPLE_IMPL, which samples impls per
+                         from --sample-impls, which samples impls per
                          case; the two compose.
   --case-seed=<S>        seed the --sample-cases draw so it reproduces.
                          Default: the GitHub Actions run context, else UTC
@@ -2351,7 +2359,9 @@ else
 fi
 PRIME_ONLY=0
 DYN_LOAD_PRIME_ONLY=0
-SAMPLE_IMPL=0
+SAMPLE_ONE=0
+REQUIRE_FULL_POOL=0
+IMPL_VERSION=
 BASELINE_ENVIRONMENTS=0
 TOOLCHAIN_ENVIRONMENT=
 IMPL_SEED=
@@ -2418,9 +2428,9 @@ run_tests_help_requested() {
       -h|--help) return 0 ;;
       --) return 1 ;;
       -u|--update-expected|--show-output|--prime-only|--dyn-load-prime-only|--keep-cache|--baseline-environments) ;;
-      --impls=SAMPLE_IMPL|--impls=FULL_IMPL_MATRIX) ;;
+      --sample-impls|--all-impls|--impl-version=*) ;;
       --cases-dir=*|--cache-base=*|--impl-def=*|--jobs=*|--compiler-jobs=*|--sample-cases=*|--impl-case-set-file=*|--custom-typed-cache-cohort=*|--case-seed=*|--impl-seed=*|--toolchain-environment=*|--exclude=*|--check=*) ;;
-      --impls|--cases-dir|--cache-base|--impl-def|--jobs|--compiler-jobs|--sample-cases|--impl-case-set-file|--custom-typed-cache-cohort|--case-seed|--impl-seed|--exclude|--check)
+      --cases-dir|--cache-base|--impl-def|--jobs|--compiler-jobs|--sample-cases|--impl-case-set-file|--custom-typed-cache-cohort|--case-seed|--impl-seed|--exclude|--check)
         shift
         [ "$#" -gt 0 ] || return 1
         ;;
@@ -2571,6 +2581,13 @@ while [ $# -gt 0 ]; do
     --prime-only)         PRIME_ONLY=1 ;;
     --dyn-load-prime-only) DYN_LOAD_PRIME_ONLY=1 ;;
     --baseline-environments) BASELINE_ENVIRONMENTS=1 ;;
+    --impl-version=*)
+      [ -z "$IMPL_VERSION" ] || { printf 'error: specify --impl-version once\n' >&2; exit 2; }
+      IMPL_VERSION=${1#--impl-version=}
+      case "$IMPL_VERSION" in
+        any|sample|lower|upper|both) ;;
+        *) printf 'error: expected --impl-version=any|sample|lower|upper|both\n' >&2; exit 2 ;;
+      esac ;;
     --toolchain-environment=*)
       TOOLCHAIN_ENVIRONMENT=${1#--toolchain-environment=}
       case "$TOOLCHAIN_ENVIRONMENT" in ''|*[!a-zA-Z0-9_-]*) printf 'error: invalid --toolchain-environment ID\n' >&2; exit 2 ;; esac
@@ -2582,21 +2599,11 @@ while [ $# -gt 0 ]; do
       IMPL_SEED=$1
       IMPL_SEED_SET=1
       ;;
-    --impls=SAMPLE_IMPL)  SAMPLE_IMPL=1 ;;
-    --impls=FULL_IMPL_MATRIX) SAMPLE_IMPL=0 ;;
-    --impls=*)
-      printf 'error: ci/run-tests.sh only accepts --impls=SAMPLE_IMPL or --impls=FULL_IMPL_MATRIX (got %s)\n' "${1#--impls=}" >&2
-      exit 2
-      ;;
-    --impls)
-      shift
-      [ $# -gt 0 ] || { printf 'error: --impls requires SAMPLE_IMPL or FULL_IMPL_MATRIX\n' >&2; exit 2; }
-      case "$1" in
-        SAMPLE_IMPL) SAMPLE_IMPL=1 ;;
-        FULL_IMPL_MATRIX) SAMPLE_IMPL=0 ;;
-        *) printf 'error: ci/run-tests.sh only accepts --impls=SAMPLE_IMPL or --impls=FULL_IMPL_MATRIX (got %s)\n' "$1" >&2; exit 2 ;;
-      esac
-      ;;
+    --sample-impls) SAMPLE_ONE=1 ;;
+    --all-impls) REQUIRE_FULL_POOL=1 ;;
+    --impls|--impls=*)
+      printf 'error: use --impl-def for the pool and --sample-impls to sample it\n' >&2
+      exit 2 ;;
     --cases-dir=*)        CASES_DIR=${1#--cases-dir=} ;;
     --cases-dir)
       shift
@@ -2762,18 +2769,26 @@ if [ "${KIO_DEBUG_SAMPLE_IMPL_SEED+x}" = x ]; then
     printf 'error: KIO_DEBUG_SAMPLE_IMPL_SEED must be canonical decimal in 0..4294967295\n' >&2
     exit 2
   }
-  [ "$SAMPLE_IMPL" -eq 1 ] || {
-    printf 'error: KIO_DEBUG_SAMPLE_IMPL_SEED requires --impls=SAMPLE_IMPL\n' >&2
+  [ "$SAMPLE_ONE" -eq 1 ] || {
+    printf 'error: KIO_DEBUG_SAMPLE_IMPL_SEED requires --sample-impls\n' >&2
     exit 2
   }
 fi
 
+if [ -n "$IMPL_VERSION" ] && { [ "$BASELINE_ENVIRONMENTS" = 0 ] || [ -n "$TOOLCHAIN_ENVIRONMENT" ]; }; then
+  printf 'error: --impl-version requires --baseline-environments and conflicts with --toolchain-environment\n' >&2
+  exit 2
+fi
+if [ -z "$IMPL_VERSION" ]; then
+  IMPL_VERSION=upper
+  if [ "$BASELINE_ENVIRONMENTS" = 1 ] && [ -z "$TOOLCHAIN_ENVIRONMENT" ]; then IMPL_VERSION=any; fi
+fi
 if [ "$IMPL_SEED_SET" -eq 1 ]; then
   validate_debug_sample_impl_seed "$IMPL_SEED" || {
     printf 'error: --impl-seed must be canonical decimal in 0..4294967295\n' >&2
     exit 2
   }
-  [ "$SAMPLE_IMPL" -eq 1 ] || { printf 'error: --impl-seed requires --impls=SAMPLE_IMPL\n' >&2; exit 2; }
+  [ "$SAMPLE_ONE" -eq 1 ] || [ "$IMPL_VERSION" = sample ] || [ "$IMPL_VERSION" = any ] || { printf 'error: --impl-seed requires --sample-impls, --impl-version=sample or --impl-version=any\n' >&2; exit 2; }
 fi
 if [ -n "$TOOLCHAIN_ENVIRONMENT" ] && [ "$BASELINE_ENVIRONMENTS" -ne 1 ]; then
   printf 'error: --toolchain-environment requires --baseline-environments\n' >&2
@@ -3083,6 +3098,36 @@ while IFS=$TAB read -r impl_name impl_kio impl_runner impl_target impl_runner_ca
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$impl_name" "$resolved_kio" "$resolved_runner" "$impl_target" "$resolved_cache_field" "$resolved_prime_field" \
     >>"$resolved_impls_file"
 done <"$impls_file"
+
+# Validate all declared host tools before sampling. The aggregate launcher
+# shares its inventory. Fixed Prime verification has an independent pool.
+if [ "$BASELINE_ENVIRONMENTS" = 1 ]; then
+  baseline_current_only=0
+  case "${KIO_DEBUG_SAMPLE_IMPL_SCOPE:-}:$CASES_DIR" in
+    checks/orchestrators/contrib-tests:*|*:*/contrib) baseline_current_only=1 ;;
+  esac
+  baseline_mode=$IMPL_VERSION
+  if [ "$baseline_current_only" = 1 ]; then baseline_mode=upper; fi
+  probe_file=${KIO_CI_TOOLCHAIN_PROBE:-}
+  if [ "$PRIME_ONLY" = 1 ] && [ -n "$probe_file" ] &&
+     ! awk -F "$TAB" '$1 == "js" { found = 1 } END { exit !found }' "$probe_file"; then
+    probe_file=
+  fi
+  if [ -z "$probe_file" ] && [ -z "$TOOLCHAIN_ENVIRONMENT" ]; then
+    selector=$RUN_TESTS_CI_DIR/infra/baseline-environments.sh
+    sh "$selector" catalog >"$TMPDIR_RUN/baseline-table" || exit 2
+    draw_languages=$(awk -F "$TAB" '
+      NR == FNR { split($0, fields, / +/); known[fields[1]] = 1; next }
+      $4 in known && !seen[$4]++ { printf "%s%s", sep, $4; sep = "," }
+    ' "$TMPDIR_RUN/baseline-table" "$resolved_impls_file") || exit 2
+    if [ -n "$draw_languages" ]; then
+      probe_file=$TMPDIR_RUN/verified-environments.tsv
+      pool=list
+      if [ "$REQUIRE_FULL_POOL" = 1 ]; then pool=full; fi
+      sh "$selector" select "$draw_languages" "$baseline_mode" "$pool" "$probe_file" >/dev/null || exit 2
+    fi
+  fi
+fi
 
 # Print configured impls.
 printf 'configured implementations:\n'
@@ -3739,7 +3784,7 @@ LC_ALL=C awk -F"$TAB" \
     exit 2
   }
 
-# --impls=SAMPLE_IMPL: for each case, pick exactly one applicable impl at
+# --sample-impls: for each case, pick exactly one applicable impl at
 # random for an ordinary run. The worklist build below uses this pick to trim
 # each case's canonical applicability rows down to the selected implementation.
 #
@@ -3748,18 +3793,27 @@ LC_ALL=C awk -F"$TAB" \
 sample_impl_file="$TMPDIR_RUN/sample_impl.tsv"
 : >"$sample_impl_file"
 sample_draw_seed=${KIO_DEBUG_SAMPLE_IMPL_SEED:-$IMPL_SEED}
-if [ "$SAMPLE_IMPL" = 1 ] && { [ "$BASELINE_ENVIRONMENTS" = 1 ] || [ "$IMPL_SEED_SET" = 1 ]; }; then
+sample_impl_phase=regular
+[ "$PRIME_ONLY" -eq 0 ] || sample_impl_phase=direct-prime
+[ "$DYN_LOAD_PRIME_ONLY" -eq 0 ] || sample_impl_phase=dyn-load-prime
+sample_impl_scope=${KIO_DEBUG_SAMPLE_IMPL_SCOPE:-direct}
+if [ "$IMPL_VERSION" = sample ] || [ "$IMPL_VERSION" = any ] || { [ "$SAMPLE_ONE" = 1 ] && { [ "$BASELINE_ENVIRONMENTS" = 1 ] || [ "$IMPL_SEED_SET" = 1 ]; }; }; then
   if [ -z "$sample_draw_seed" ]; then
     sample_draw_seed=$(od -An -N4 -tu4 /dev/urandom 2>/dev/null | tr -d ' \n')
     : "${sample_draw_seed:=$$}"
   fi
-  printf 'sample-impl: seed = %s; reproduce with --impls=SAMPLE_IMPL --impl-seed=%s\n' "$sample_draw_seed" "$sample_draw_seed"
+  replay_flags=
+  [ "$SAMPLE_ONE" = 0 ] || replay_flags='--sample-impls '
+  if [ "$BASELINE_ENVIRONMENTS" = 1 ] && [ -z "$TOOLCHAIN_ENVIRONMENT" ]; then
+    replay_flags="${replay_flags}--impl-version=$IMPL_VERSION "
+  fi
+  printf 'sample-impl: seed = %s; reproduce with %s--impl-seed=%s\n' "$sample_draw_seed" "$replay_flags" "$sample_draw_seed"
 fi
-if [ "$SAMPLE_IMPL" = 1 ]; then
+if [ "$SAMPLE_ONE" = 1 ]; then
   if [ -n "$sample_draw_seed" ]; then
-    printf 'impls=SAMPLE_IMPL mode: deterministically picking one applicable impl per case\n'
+    printf 'sample-impls: deterministically picking one applicable impl per case\n'
   else
-    printf 'impls=SAMPLE_IMPL mode: picking one applicable impl per case at random\n'
+    printf 'sample-impls: picking one applicable impl per case at random\n'
   fi
   applicability_file="$TMPDIR_RUN/applicability.tsv"
   awk -F"$TAB" '
@@ -3776,15 +3830,11 @@ if [ "$SAMPLE_IMPL" = 1 ]; then
     }
     END { flush() }
   ' "$applicability_rows_file" >"$applicability_file" || {
-    printf 'error: cannot construct SAMPLE_IMPL candidate pool\n' >&2
+    printf 'error: cannot construct --sample-impls candidate pool\n' >&2
     exit 2
   }
 
   if [ -n "$sample_draw_seed" ]; then
-    sample_impl_phase=regular
-    [ "$PRIME_ONLY" -eq 0 ] || sample_impl_phase=direct-prime
-    [ "$DYN_LOAD_PRIME_ONLY" -eq 0 ] || sample_impl_phase=dyn-load-prime
-    sample_impl_scope=${KIO_DEBUG_SAMPLE_IMPL_SCOPE:-direct}
     case "$sample_impl_scope" in
       checks/orchestrators/golden-tests) sample_impl_corpus=goldens ;;
       checks/orchestrators/emissions-tests) sample_impl_corpus=emissions ;;
@@ -3797,7 +3847,7 @@ if [ "$SAMPLE_IMPL" = 1 ]; then
         sample_impl_corpus=${sample_impl_corpus##*/}
         ;;
       *)
-        printf 'error: invalid internal SAMPLE_IMPL scope: %s\n' \
+        printf 'error: invalid internal --sample-impls scope: %s\n' \
           "$sample_impl_scope" >&2
         exit 2
         ;;
@@ -3825,7 +3875,7 @@ if [ "$SAMPLE_IMPL" = 1 ]; then
           if (n > 0) print $1 "\t" impls[(h % n) + 1]
         }
       ' "$applicability_file" >"$sample_impl_file" || {
-        printf 'error: cannot select seeded SAMPLE_IMPL candidates\n' >&2
+        printf 'error: cannot select seeded --sample-impls candidates\n' >&2
         exit 2
       }
 
@@ -3850,7 +3900,7 @@ if [ "$SAMPLE_IMPL" = 1 ]; then
           print $1 "\t" impls[idx]
         }
       }' "$applicability_file" >"$sample_impl_file" || {
-        printf 'error: cannot select SAMPLE_IMPL candidates\n' >&2
+        printf 'error: cannot select --sample-impls candidates\n' >&2
         exit 2
       }
   fi
@@ -3858,9 +3908,9 @@ fi
 
 # Apply the implementation pick in one join. Keeping the untrimmed canonical
 # rows above is important: their case-major, configured-implementation order
-# is the input contract for SAMPLE_IMPL's random draw.
+# is the input contract for --sample-impls's random draw.
 selected_applicability_rows_file="$TMPDIR_RUN/applicability-selected.tsv"
-if [ "$SAMPLE_IMPL" = 1 ]; then
+if [ "$SAMPLE_ONE" = 1 ]; then
   awk -F"$TAB" -v picks_file="$sample_impl_file" '
     FILENAME == picks_file {
       pick[$1] = $2
@@ -3869,7 +3919,7 @@ if [ "$SAMPLE_IMPL" = 1 ]; then
     ($3 in pick) && $4 == pick[$3] { print }
   ' "$sample_impl_file" "$applicability_rows_file" \
     >"$selected_applicability_rows_file" || {
-      printf 'error: cannot apply SAMPLE_IMPL selection\n' >&2
+      printf 'error: cannot apply --sample-impls selection\n' >&2
       exit 2
     }
 else
@@ -3881,10 +3931,6 @@ else
 fi
 
 if [ "$BASELINE_ENVIRONMENTS" = 1 ]; then
-  baseline_current_only=0
-  case "${KIO_DEBUG_SAMPLE_IMPL_SCOPE:-}:$CASES_DIR" in
-    checks/orchestrators/contrib-tests:*|*:*/contrib) baseline_current_only=1 ;;
-  esac
   baseline_policy_file="$TMPDIR_RUN/baseline-policies.tsv"
   # Join the existing package and execution inventories once. Only ordinary
   # successful cases with one exact package may vary their written selectors.
@@ -3908,12 +3954,10 @@ if [ "$BASELINE_ENVIRONMENTS" = 1 ]; then
     }
   ' "$case_targets_file" "$case_modes_file" >"$baseline_policy_file" || exit 2
   baseline_rows_file="$TMPDIR_RUN/applicability-baselines.tsv"
-  baseline_mode=full
-  [ "$SAMPLE_IMPL" = 0 ] || baseline_mode=sample
   sh "$RUN_TESTS_CI_DIR/infra/baseline-environments.sh" expand \
     "$selected_applicability_rows_file" "$baseline_policy_file" "$baseline_mode" \
-    "${sample_draw_seed:-0}" "${sample_impl_scope:-direct}/${sample_impl_phase:-regular}" \
-    "$CASES_DIR" "$baseline_rows_file" || exit 2
+    "${sample_draw_seed:-0}" "$sample_impl_scope/$sample_impl_phase" \
+    "$CASES_DIR" "$baseline_rows_file" "$probe_file" || exit 2
   if [ -n "$TOOLCHAIN_ENVIRONMENT" ]; then
     awk -F "$TAB" -v OFS="$TAB" -v environment="$TOOLCHAIN_ENVIRONMENT" \
         -v current_only="$baseline_current_only" '
@@ -3925,14 +3969,13 @@ if [ "$BASELINE_ENVIRONMENTS" = 1 ]; then
         print
       }
     ' "$baseline_rows_file" >"$baseline_rows_file.selected" || {
-      printf 'error: contribution cases require their current-tested environments\n' >&2
+      printf 'error: contribution cases require their upper test environments\n' >&2
       exit 2
     }
     mv "$baseline_rows_file.selected" "$baseline_rows_file"
   fi
 
-  # Resolve each selected tool environment once. Workers source these private
-  # immutable snapshots before capturing any native compiler executable.
+  # Resolve each selected environment once before capturing native compilers.
   baseline_environments_dir="$TMPDIR_RUN/baseline-environments"
   mkdir "$baseline_environments_dir"
   awk -F "$TAB" -v sampled="$sampled_names_file" -v cases_dir="$CASES_DIR" \
@@ -3946,15 +3989,8 @@ if [ "$BASELINE_ENVIRONMENTS" = 1 ]; then
   while IFS="$TAB" read -r baseline_backend baseline_environment; do
     [ -n "$baseline_backend" ] || continue
     baseline_fragment="$baseline_environments_dir/$baseline_backend.$baseline_environment.sh"
-    if ! sh "$RUN_TESTS_CI_DIR/impl-toolchain.sh" toolchain-env "$baseline_backend" \
-        --environment "$baseline_environment" >"$baseline_fragment"; then
-      printf 'error: selected baseline tool environment is unavailable: %s/%s\n' \
-        "$baseline_backend" "$baseline_environment" >&2
-      exit 2
-    fi
-    chmod 0444 "$baseline_fragment"
-    sh "$RUN_TESTS_CI_DIR/impl-toolchain.sh" toolchain-plan "$baseline_backend" \
-      --environment "$baseline_environment" || exit 2
+    sh "$RUN_TESTS_CI_DIR/infra/baseline-environments.sh" prepare \
+      "$baseline_backend" "$baseline_environment" "$probe_file" "$baseline_fragment" || exit 2
   done <"$baseline_environments_dir/selected.tsv"
   awk -F "$TAB" -v OFS="$TAB" -v fragments="$baseline_environments_dir" '
     { print $0, ($12 == "none" ? "" : fragments "/" $7 "." $12 ".sh") }
@@ -3978,7 +4014,7 @@ fi
 # reshape the payload.
 #
 # A case's applicable impls (target-gated; further trimmed by
-# --impls=SAMPLE_IMPL if active) are partitioned by their kio_binary_path.
+# --sample-impls if active) are partitioned by their kio_binary_path.
 # Each distinct binary on the case becomes one unit row; the impls
 # on that binary form its impls_blob.
 units_file="$TMPDIR_RUN/units.tsv"

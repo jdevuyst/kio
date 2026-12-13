@@ -19,9 +19,17 @@ FILENAME == table {
   backend = fields[1]
   index_ = ++count[backend]
   baselines[backend, index_] = fields[2]
-  minimum[backend, index_] = fields[3]
-  current[backend, index_] = fields[4]
+  lower[backend, index_] = fields[3]
+  upper[backend, index_] = fields[4]
   role[backend] = fields[5]
+  next
+}
+FILENAME == probe {
+  if ($4 == "missing") missing[$1, $2] = 1
+  if ($4 == "ready" && $5 != "") {
+    slot = ++choices[$1, $5]
+    available[$1, $5, slot] = $2
+  }
   next
 }
 FILENAME == policies { policy[$1] = $2; next }
@@ -30,25 +38,47 @@ FILENAME == policies { policy[$1] = $2; next }
   # Kio' is a phase artifact, and preserved fixtures may deliberately have no
   # valid baseline. Their written selectors remain their own test subject.
   if (!(backend in count)) { emit($0, "phase-artifact", "none", 0); next }
+  if (mode == "any" && policy[$3] != "current-only") {
+    for (i = 1; i <= count[backend]; i++) {
+      baseline = baselines[backend, i]
+      if (!choices[backend, baseline]) {
+        print "error: no compatible local tool for " backend "/" baseline | "cat >&2"
+        exit 2
+      }
+    }
+  }
   if (policy[$3] != "parametric" && policy[$3] != "current-only") {
-    emit($0, "source-preserved", current[backend, 1], 0)
+    # Preserve the written selector and run once using the newest baseline.
+    last = count[backend]
+    source_env = upper[backend, last]
+    if (mode == "any") {
+      baseline = baselines[backend, last]
+      source_env = available[backend, baseline, choices[backend, baseline]]
+    }
+    emit($0, "source-preserved", source_env, 0)
     next
   }
   name = substr($3, length(cases_dir) + 2)
   key = scope SUBSEP seed SUBSEP name SUBSEP backend
-  first = 1
-  last = count[backend]
-  if (mode == "sample") first = last = (hash(key SUBSEP "baseline") % last) + 1
-  for (index_ = first; index_ <= last; index_++) {
-    environment = current[backend, index_]
-    # JS's fixed runner embeds Cargo-locked QuickJS. Node installations do not
-    # supply ordinary JS runtime evidence. Historical runtime selection is
-    # restricted to trusted ordinary fixtures; custom and contrib stay current.
-    if (mode == "sample" && policy[$3] == "parametric" &&
-        role[backend] != "locked-quickjs" &&
-        minimum[backend, index_] != environment &&
-        hash(key SUBSEP baselines[backend, index_] SUBSEP "environment") % 2 == 0)
-      environment = minimum[backend, index_]
-    emit($0, baselines[backend, index_], environment, 1)
+  for (index_ = 1; index_ <= count[backend]; index_++) {
+    baseline = baselines[backend, index_]
+    low = lower[backend, index_]
+    high = upper[backend, index_]
+    # JS embeds locked QuickJS. Only the separate Node witnesses use Node
+    # as the host. Contributions always use the pinned upper environment.
+    if (mode == "any" && policy[$3] != "current-only") {
+      slot = 1 + hash(key SUBSEP baseline SUBSEP "environment") % choices[backend, baseline]
+      emit($0, baseline, available[backend, baseline, slot], 1)
+    } else if (policy[$3] == "current-only" || role[backend] == "locked-quickjs" || low == high) {
+      emit($0, baseline, high, 1)
+    } else if (mode == "sample") {
+      draw = hash(key SUBSEP baseline SUBSEP "environment") % 2
+      if ((backend, low) in missing) draw = 1
+      if ((backend, high) in missing) draw = 0
+      emit($0, baseline, (draw == 0 ? low : high), 1)
+    } else {
+      if (mode != "upper") emit($0, baseline, low, 1)
+      if (mode != "lower") emit($0, baseline, high, 1)
+    }
   }
 }

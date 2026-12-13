@@ -65,7 +65,34 @@ mkdir -p \
   "$scratch/tmp"
 cp "$ALL_SH" "$fixture/ci/all.sh"
 cp "$CPU_SUM" "$fixture/ci/infra/ci-time-cpu-sum.sh"
-cp "$REPO_ROOT/ci/checks/orchestrators/lib/coverage-policy.sh" "$REPO_ROOT/ci/checks/orchestrators/lib/common.sh" \
+cp "$REPO_ROOT/ci/infra/"baseline-* "$REPO_ROOT/ci/infra/python.sh" "$fixture/ci/infra/"
+cat >"$fixture/ci/infra/baseline-local.py" <<'PY'
+import os
+import sys
+
+missing = os.environ.get("KIO_TEST_MISSING", "").split(",")
+for row in sys.stdin:
+    language, baseline, _, upper, *_ = row.split()
+    if language in sys.argv[1].split(","):
+        state = "missing" if "all" in missing or language + "/" + upper in missing else "ready"
+        print(language, "local-test", "local", state, baseline, "/test", "/test", sep="\t")
+PY
+sh "$REPO_ROOT/ci/impl-toolchain.sh" impls >"$fixture/ci/hosts"
+cat >"$fixture/ci/impl-toolchain.sh" <<'EOF'
+#!/bin/sh
+set -eu
+case "$1" in
+  impls) cat "$(dirname "$0")/hosts" ;;
+  toolchain-verify)
+    [ "$3" = --environment ] || exit 97
+    case ",${KIO_TEST_MISSING:-}," in
+      *,all,*|*,"$2/$4",*) exit 2 ;;
+    esac ;;
+  *) exit 97 ;;
+esac
+EOF
+cp "$REPO_ROOT/ci/checks/orchestrators/lib/common.sh" \
+  "$REPO_ROOT/ci/checks/orchestrators/lib/coverage-policy.sh" \
   "$REPO_ROOT/ci/checks/orchestrators/lib/orchestrator-registry.tsv" \
   "$REPO_ROOT/ci/checks/orchestrators/lib/verification-scopes.tsv" \
   "$REPO_ROOT/ci/checks/orchestrators/lib/named-sets.tsv" \
@@ -99,6 +126,9 @@ if [ "$name" = golden-tests ]; then
   init_orchestrator_tmp golden-tests
   touch "$ORCHESTRATOR_TMP/unfinished"
   printf '%s\n' "$ORCHESTRATOR_TMP" >"$KIO_TEST_ARG_DIR/fixture-path"
+fi
+if [ -n "${KIO_CI_TOOLCHAIN_PROBE:-}" ]; then
+  cat "$KIO_CI_TOOLCHAIN_PROBE" >"$KIO_TEST_ARG_DIR/$name.probe"
 fi
 : >"$KIO_TEST_ARG_DIR/$name.args"
 for job_arg in "$@"; do
@@ -212,6 +242,14 @@ run_all() {
   ra_time=$2
   ra_tasks=$3
   shift 3
+  ra_version=any
+  ra_sample=0
+  for ra_arg in "$@"; do
+    case "$ra_arg" in
+      --impl-version=*) ra_version=${ra_arg#*=} ;;
+      --sample-impls) ra_sample=1 ;;
+    esac
+  done
   ra_capability=non-gnu
   if "$ra_time" -f '' true >/dev/null 2>&1; then
     ra_capability=gnu
@@ -297,10 +335,12 @@ assert_args() {
   for aa_arg in "$@"; do
     printf '%s\n' "$aa_arg" >>"$aa_expected"
   done
-  case "$aa_file:${1:-}" in
-    "$LAST_ARG_DIR/"*:--impls=SAMPLE_IMPL)
-      aa_impl_seed=$(sed -n 's/^sample-impl: seed = \([0-9]*\);.*/\1/p' "$ra_log")
-      if [ -n "$aa_impl_seed" ]; then
+  case "$aa_file" in
+    "$LAST_ARG_DIR/"*-tests.args)
+      printf '%s\n' "--impl-version=$ra_version" >>"$aa_expected"
+      if { [ "$ra_sample" = 1 ] || [ "$ra_version" = sample ] || [ "$ra_version" = any ]; } && [ -z "${KIO_TEST_ALL_DEBUG_SAMPLE_IMPL_SEED:-}" ]; then
+        aa_impl_seed=$(sed -n 's/^sample-impl: seed = \([0-9]*\);.*/\1/p' "$ra_log")
+        [ -n "$aa_impl_seed" ] || { printf 'missing version or backend replay seed\n' >&2; exit 1; }
         printf '%s\n' -- "--impl-seed=$aa_impl_seed" >>"$aa_expected"
       fi
       ;;
@@ -326,16 +366,19 @@ workflow_run_body 'Run CI suite with selected coverage' \
   >"$scratch/actual.workflow-coverage"
 cat >"$scratch/expected.workflow-coverage" <<'EOF'
 set -eu
-set --
+set -- --all-impls --impl-version=sample
+if [ "$IMPLS" = sampled ]; then
+  set -- "$@" --sample-impls
+fi
 if [ -n "$CASE_SEED" ]; then
-  set -- "--case-seed=$CASE_SEED"
+  set -- "$@" "--case-seed=$CASE_SEED"
 fi
 if [ "$CASE_COVERAGE" = full ]; then
-  sh ci/all.sh "$IMPLS" --all-cases "$@"
+  sh ci/all.sh "$@" --all-cases
 else
-  sh ci/all.sh "$IMPLS" --sample-cases \
+  sh ci/all.sh "$@" --sample-cases \
     --impl-verification=dyn-load-prime \
-    --case-coverage=dyn-load-prime:10 "$@"
+    --case-coverage=dyn-load-prime:10
 fi
 EOF
 if ! diff -u "$scratch/expected.workflow-coverage" \
@@ -381,8 +424,7 @@ for workflow_impl_policy in "$workflow_default" full; do
   )
   workflow_impls=$(sed -n 's/^impls=//p' "$scratch/workflow.outputs")
   workflow_tools=$(sed -n 's/^tool_impls=//p' "$scratch/workflow.outputs")
-  expected_impls=SAMPLE_IMPL
-  [ "$workflow_impl_policy" != full ] || expected_impls=FULL_IMPL_MATRIX
+  expected_impls=$workflow_impl_policy
   if [ "$workflow_impls" != "$expected_impls" ] ||
      [ "$workflow_tools" != "$(sh "$REPO_ROOT/ci/impl-toolchain.sh" impls)" ]; then
     cat "$scratch/workflow.outputs" >&2
@@ -403,15 +445,16 @@ for workflow_impl_policy in "$workflow_default" full; do
       --jobs=1 --compiler-jobs=1 --no-live
     case_flag=--sample-cases
     [ "$workflow_case_policy" != full ] || case_flag=--all-cases
+    set -- --all-impls
+    [ "$workflow_impl_policy" = full ] || set -- "$@" --sample-impls
+    assert_args "$LAST_ARG_DIR/generative-tests.args" "$@"
+    set -- "$@" "$case_flag" --case-seed=fixed
     for owner in emissions poc castle contrib; do
-      assert_args "$LAST_ARG_DIR/$owner-tests.args" \
-        "--impls=$expected_impls" "$case_flag" --case-seed=fixed
+      assert_args "$LAST_ARG_DIR/$owner-tests.args" "$@"
     done
-    set -- "--impls=$expected_impls" "$case_flag" --case-seed=fixed
     [ "$workflow_case_policy" != sampled ] ||
       set -- "$@" --case-coverage=dyn-load-prime:10
     assert_args "$LAST_ARG_DIR/golden-tests.args" "$@"
-    assert_args "$LAST_ARG_DIR/generative-tests.args" "--impls=$expected_impls"
   done
 done
 
@@ -524,14 +567,17 @@ for workflow_seed in '' 'replay seed *; $(exit 97)'; do
   for replay_policy in sampled full; do
     (
       cd "$workflow_fixture"
-      IMPLS=SAMPLE_IMPL CASE_COVERAGE="$replay_policy" CASE_SEED="$workflow_seed" \
+      IMPLS=sampled CASE_COVERAGE="$replay_policy" CASE_SEED="$workflow_seed" \
         KIO_TEST_WORKFLOW_ARGS="$scratch/replay-linux.args" \
         sh -eu "$scratch/actual.workflow-coverage"
     )
-    set -- SAMPLE_IMPL --sample-cases --impl-verification=dyn-load-prime \
-      --case-coverage=dyn-load-prime:10
-    [ "$replay_policy" != full ] || set -- SAMPLE_IMPL --all-cases
+    set -- --all-impls --impl-version=sample --sample-impls
     [ -z "$workflow_seed" ] || set -- "$@" "--case-seed=$workflow_seed"
+    if [ "$replay_policy" = full ]; then
+      set -- "$@" --all-cases
+    else
+      set -- "$@" --sample-cases --impl-verification=dyn-load-prime --case-coverage=dyn-load-prime:10
+    fi
     assert_args "$scratch/replay-linux.args" "$@"
     (
       cd "$workflow_fixture"
@@ -557,13 +603,13 @@ for workflow_seed in '' 'replay seed *; $(exit 97)'; do
     CASE_SEED="$workflow_seed" KIO_TEST_WORKFLOW_ARGS="$scratch/replay-castles.args" \
       sh -eu "$scratch/workflow-castles.sh"
   )
-  set -- --impls=kio@js,kio@ts,kio@rust,kio@swift --case-count=5
+  set -- --impls=kio@js,kio@ts,kio@rust,kio@swift --impl-version=upper --case-count=5
   [ -z "$workflow_seed" ] || set -- "$@" "--case-seed=$workflow_seed"
   assert_args "$scratch/replay-castles.args" "$@"
 done
 
 run_all github-sampled "$fixture/bin/gnu-time" "$registered_tasks" \
-  kio@js --sample-cases --impl-verification=dyn-load-prime \
+  --impls=kio@js --sample-cases --impl-verification=dyn-load-prime \
   --case-coverage=dyn-load-prime:10 --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
@@ -591,9 +637,9 @@ if ! (
     KIO_TEST_ARG_DIR="$arbitrary_arg_dir" \
     KIO_TEST_TIME="$fixture/bin/gnu-time" \
     sh "$fixture/ci/all-controlled-time.sh" \
-      kio@js --sample-cases --case-seed=fixed \
+      --impls=kio@js --sample-cases --case-seed=fixed \
       --jobs=1 --compiler-jobs=1 --no-live \
-      "--keep-logs=$arbitrary_logs"
+      --impl-version=upper "--keep-logs=$arbitrary_logs"
 ) >"$arbitrary_log" 2>&1; then
   cat "$arbitrary_log" >&2
   printf 'ci-all-case-forwarding-selftest: arbitrary-CWD fixture failed\n' >&2
@@ -606,7 +652,7 @@ if ! grep -Eq ': DONE pass( |$)' "$arbitrary_log" ||
   exit 1
 fi
 assert_args "$arbitrary_arg_dir/golden-tests.args" \
-  --impls=kio@js --sample-cases --case-seed=fixed
+  --impls=kio@js --sample-cases --case-seed=fixed --impl-version=upper
 
 # Mutate the copied aggregate helper to read only the first CPU record. The
 # broad wrapper still completes, but the expected aggregate over all jobs
@@ -624,7 +670,7 @@ if ! PATH="$fixture/bin:$PATH" \
   KIO_TEST_ARG_DIR="$mutant_arg_dir" \
   KIO_TEST_TIME="$fixture/bin/gnu-time" \
   sh "$fixture/ci/all-controlled-time.sh" \
-    kio@js --sample-cases --case-seed=fixed \
+    --impls=kio@js --sample-cases --case-seed=fixed \
     --jobs=1 --compiler-jobs=1 --no-live >"$mutant_log" 2>&1; then
   cat "$mutant_log" >&2
   printf 'ci-all-case-forwarding-selftest: CPU aggregate mutant failed to run\n' >&2
@@ -642,40 +688,40 @@ if ! cmp -s "$cpu_sum_canonical" "$fixture/ci/infra/ci-time-cpu-sum.sh"; then
   exit 1
 fi
 run_all cpu-aggregate-restored "$fixture/bin/gnu-time" "$registered_tasks" \
-  kio@js --sample-cases --case-seed=fixed \
+  --impls=kio@js --sample-cases --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 
 # The same ci/all.sh probe selects the portable no-CPU summary when GNU time
 # formatting is unavailable. Case forwarding remains identical.
 run_all non-gnu-time "$fixture/bin/non-gnu-time" "$registered_tasks" \
-  kio@js --sample-cases --case-seed=fixed \
+  --impls=kio@js --sample-cases --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/emissions-tests.args" \
   --impls=kio@js --sample-cases --case-seed=fixed
 
 # A per-corpus numeric override wins over the global all-cases choice.
 run_all all-with-emissions-sample "$fixture/bin/gnu-time" "$registered_tasks" \
-  FULL_IMPL_MATRIX --all-cases --case-coverage=emissions:1 --case-seed=fixed \
+  --all-impls --all-cases --case-coverage=emissions:1 --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
-  --impls=FULL_IMPL_MATRIX --all-cases --case-seed=fixed
+  --all-impls --all-cases --case-seed=fixed
 assert_args "$LAST_ARG_DIR/emissions-tests.args" \
-  --impls=FULL_IMPL_MATRIX --case-count=1 --case-seed=fixed
+  --all-impls --case-count=1 --case-seed=fixed
 
 # The inverse override is equally important: emissions remain exhaustive when
 # every other corpus is sampled.
 run_all sample-with-all-emissions "$fixture/bin/gnu-time" "$registered_tasks" \
-  SAMPLE_IMPL --sample-cases --case-coverage=emissions:all --case-seed=fixed \
+  --sample-impls --sample-cases --case-coverage=emissions:all --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
-  --impls=SAMPLE_IMPL --sample-cases --case-seed=fixed
+  --all-impls --sample-impls --sample-cases --case-seed=fixed
 assert_args "$LAST_ARG_DIR/emissions-tests.args" \
-  --impls=SAMPLE_IMPL --all-cases --case-seed=fixed
+  --all-impls --sample-impls --all-cases --case-seed=fixed
 
 # Explicit regular implementations remain byte-for-byte the same set for all
 # matrix owners when no fixed verifier is requested.
 run_all explicit-baseline "$fixture/bin/gnu-time" "$registered_tasks" \
-  kio@js,kio@rust --sample-cases --case-seed=fixed \
+  --impls=kio@js,kio@rust --sample-cases --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 for owner in golden emissions generative poc castle contrib; do
   case $owner in
@@ -691,7 +737,7 @@ done
 # Preserve caller order as well as membership; a registry union must not sort
 # or otherwise rewrite an unrelated explicit implementation list.
 run_all explicit-reverse-order "$fixture/bin/gnu-time" "$registered_tasks" \
-  kio@rust,kio@js --sample-cases --case-seed=fixed \
+  --impls=kio@rust,kio@js --sample-cases --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 for owner in golden emissions generative poc castle contrib; do
   case $owner in
@@ -707,7 +753,7 @@ done
 # Ordinary duplicates are caller-owned bytes, not fixed-verifier duplicates;
 # every matrix owner must receive them unchanged.
 run_all explicit-duplicate "$fixture/bin/gnu-time" "$registered_tasks" \
-  kio@js,kio@js,kio@rust --sample-cases --case-seed=fixed \
+  --impls=kio@js,kio@js,kio@rust --sample-cases --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 for owner in golden emissions generative poc castle contrib; do
   case $owner in
@@ -723,7 +769,7 @@ done
 # Augmentation preserves the same duplicate regular list while adding one
 # owner-private fixed row exactly once.
 run_all explicit-duplicate-augment "$fixture/bin/gnu-time" "$registered_tasks" \
-  kio@js,kio@js,kio@rust --sample-cases \
+  --impls=kio@js,kio@js,kio@rust --sample-cases \
   --impl-verification=dyn-load-prime --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
@@ -751,7 +797,7 @@ for augment_label in explicit-augment repeat-augment; do
   esac
   # shellcheck disable=SC2086 # fixture deliberately expands one or two args.
   run_all "$augment_label" "$fixture/bin/gnu-time" "$registered_tasks" \
-    kio@rust,kio@js --sample-cases $augment_args --case-seed=fixed \
+    --impls=kio@rust,kio@js --sample-cases $augment_args --case-seed=fixed \
     --jobs=1 --compiler-jobs=1 --no-live
   assert_args "$LAST_ARG_DIR/golden-tests.args" \
     --impls=kio@rust,kio@js,dyn-load-prime@kio-prime --sample-cases \
@@ -770,7 +816,7 @@ done
 
 # Repeated activation and an already-selected fixed name both deduplicate.
 run_all repeat-fixed "$fixture/bin/gnu-time" "$registered_tasks" \
-  kio@js,dyn-load-prime@kio-prime --sample-cases \
+  --impls=kio@js,dyn-load-prime@kio-prime --sample-cases \
   --impl-verification=dyn-load-prime \
   --impl-verification=dyn-load-prime --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
@@ -787,48 +833,48 @@ for owner in emissions generative poc castle contrib; do
   esac
 done
 
-# SAMPLE_IMPL already retains every fixed verification group; requesting one
+# --sample-impls already retains every fixed verification group; requesting one
 # cannot add a second copy or perturb any owner's ordinary sample mode.
 run_all sample-dedupe "$fixture/bin/gnu-time" "$registered_tasks" \
-  SAMPLE_IMPL --impl-verification=dyn-load-prime --sample-cases \
+  --sample-impls --impl-verification=dyn-load-prime --sample-cases \
   --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
 for owner in golden emissions generative poc castle contrib; do
   case $owner in
     generative)
-      assert_args "$LAST_ARG_DIR/$owner-tests.args" --impls=SAMPLE_IMPL ;;
+      assert_args "$LAST_ARG_DIR/$owner-tests.args" --all-impls --sample-impls ;;
     *)
       assert_args "$LAST_ARG_DIR/$owner-tests.args" \
-        --impls=SAMPLE_IMPL --sample-cases --case-seed=fixed ;;
+        --all-impls --sample-impls --sample-cases --case-seed=fixed ;;
   esac
 done
 
 # The debug replay seed is validated once by ci/all.sh and reaches only every
 run_all public-impl-seed "$fixture/bin/gnu-time" "$registered_tasks" \
-  SAMPLE_IMPL --impl-seed=17 --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
+  --sample-impls --impl-seed=17 --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
 grep -Fq 'sample-impl: seed = 17;' "$ra_log" || {
   printf 'ci-all-case-forwarding-selftest: explicit implementation seed was not retained\n' >&2
   exit 1
 }
 for owner in golden emissions generative poc castle contrib; do
   if [ "$owner" = generative ]; then
-    assert_args "$LAST_ARG_DIR/$owner-tests.args" --impls=SAMPLE_IMPL
+    assert_args "$LAST_ARG_DIR/$owner-tests.args" --all-impls --sample-impls
   else
-    assert_args "$LAST_ARG_DIR/$owner-tests.args" --impls=SAMPLE_IMPL --case-seed=fixed
+    assert_args "$LAST_ARG_DIR/$owner-tests.args" --all-impls --sample-impls --case-seed=fixed
   fi
 done
 
-# SAMPLE_IMPL corpus task with an exact task scope. Selection-domain behavior
+# --sample-impls corpus task with an exact task scope. Selection-domain behavior
 # is covered by run-tests-predispatch-selftest; this fixture proves forwarding.
 KIO_TEST_ALL_DEBUG_SAMPLE_IMPL_SEED=4294967295 \
   run_all sample-debug-seed "$fixture/bin/gnu-time" "$registered_tasks" \
-    SAMPLE_IMPL --sample-cases --case-seed=fixed \
+    --sample-impls --sample-cases --case-seed=fixed \
     --jobs=1 --compiler-jobs=1 --no-live
 unset KIO_TEST_ALL_DEBUG_SAMPLE_IMPL_SEED
 for owner in golden emissions generative poc castle contrib; do
   if [ "$(cat "$LAST_ARG_DIR/$owner-tests.impl-seed")" != 4294967295 ] ||
      [ "$(cat "$LAST_ARG_DIR/$owner-tests.impl-scope")" != \
        "checks/orchestrators/$owner-tests" ]; then
-    printf 'ci-all-case-forwarding-selftest: debug SAMPLE_IMPL seed/scope did not reach %s exactly\n' \
+    printf 'ci-all-case-forwarding-selftest: debug --sample-impls seed/scope did not reach %s exactly\n' \
       "$owner" >&2
     exit 1
   fi
@@ -836,7 +882,7 @@ done
 seeded_task_count=$(find "$LAST_ARG_DIR" -name '*.impl-seed' -type f | wc -l | tr -d ' ')
 if [ "$seeded_task_count" -ne 6 ]; then
   find "$LAST_ARG_DIR" -name '*.impl-seed' -type f -print >&2
-  printf 'ci-all-case-forwarding-selftest: debug SAMPLE_IMPL seed leaked beyond the six corpus owners\n' >&2
+  printf 'ci-all-case-forwarding-selftest: debug --sample-impls seed leaked beyond the six corpus owners\n' >&2
   exit 1
 fi
 
@@ -851,7 +897,7 @@ PATH="$fixture/bin:$PATH" \
   KIO_TEST_SCHEDULER_BIN="$fixture/bin/fake-scheduler" \
   KIO_TEST_SCHEDULE_DIR="$fixture/git-common/kio-ci-schedule" \
   KIO_TEST_TIME="$fixture/bin/gnu-time" \
-  sh "$fixture/ci/all-controlled-time.sh" SAMPLE_IMPL --no-live \
+  sh "$fixture/ci/all-controlled-time.sh" --sample-impls --no-live \
     >"$invalid_seed_log" 2>&1
 invalid_seed_status=$?
 set -e
@@ -860,7 +906,7 @@ if [ "$invalid_seed_status" -ne 2 ] ||
    ! grep -Fq 'KIO_DEBUG_SAMPLE_IMPL_SEED must be canonical decimal in 0..4294967295' \
      "$invalid_seed_log"; then
   cat "$invalid_seed_log" >&2
-  printf 'ci-all-case-forwarding-selftest: invalid debug SAMPLE_IMPL seed did not fail before task dispatch\n' >&2
+  printf 'ci-all-case-forwarding-selftest: invalid debug --sample-impls seed did not fail before task dispatch\n' >&2
   exit 1
 fi
 
@@ -875,16 +921,16 @@ PATH="$fixture/bin:$PATH" \
   KIO_TEST_SCHEDULER_BIN="$fixture/bin/fake-scheduler" \
   KIO_TEST_SCHEDULE_DIR="$fixture/git-common/kio-ci-schedule" \
   KIO_TEST_TIME="$fixture/bin/gnu-time" \
-  sh "$fixture/ci/all-controlled-time.sh" FULL_IMPL_MATRIX --no-live \
+  sh "$fixture/ci/all-controlled-time.sh" --all-impls --no-live \
     >"$wrong_mode_seed_log" 2>&1
 wrong_mode_seed_status=$?
 set -e
 if [ "$wrong_mode_seed_status" -ne 2 ] ||
    directory_has_entry "$wrong_mode_seed_args" ||
-   ! grep -Fq 'KIO_DEBUG_SAMPLE_IMPL_SEED requires SAMPLE_IMPL coverage' \
+   ! grep -Fq 'KIO_DEBUG_SAMPLE_IMPL_SEED requires --sample-impls coverage' \
      "$wrong_mode_seed_log"; then
   cat "$wrong_mode_seed_log" >&2
-  printf 'ci-all-case-forwarding-selftest: debug implementation seed without SAMPLE_IMPL did not fail before task dispatch\n' >&2
+  printf 'ci-all-case-forwarding-selftest: debug implementation seed without --sample-impls did not fail before task dispatch\n' >&2
   exit 1
 fi
 
@@ -892,7 +938,7 @@ fi
 # implementation-matrix jobs receive an empty set and do not launch; null-root
 # checks remain part of the aggregate gate.
 run_all fixed-owner-only "$fixture/bin/gnu-time" "$fixed_only_tasks" \
-  dyn-load-prime@kio-prime --case-seed=fixed \
+  --impls=dyn-load-prime@kio-prime --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
   --impls=dyn-load-prime@kio-prime --case-seed=fixed
@@ -906,7 +952,7 @@ done
 
 # Root policy maps to the owner's direct spelling; leaf policy stays scoped.
 run_all root-sample "$fixture/bin/gnu-time" "$registered_tasks" \
-  kio@js --all-cases --case-coverage goldens:sample \
+  --impls=kio@js --all-cases --case-coverage goldens:sample \
   --impl-verification dyn-load-prime \
   --case-coverage=dyn-load-prime:smoke --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
@@ -915,15 +961,15 @@ assert_args "$LAST_ARG_DIR/golden-tests.args" \
   --case-seed=fixed --case-coverage=dyn-load-prime:smoke
 
 run_all root-numeric "$fixture/bin/gnu-time" "$registered_tasks" \
-  kio@js --sample-cases --case-coverage=goldens:7 --case-seed=fixed \
+  --impls=kio@js --sample-cases --case-coverage=goldens:7 --case-seed=fixed \
   --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
   --impls=kio@js --case-count=7 --case-seed=fixed
 
 run_all local-default "$fixture/bin/gnu-time" "$registered_tasks" \
-  SAMPLE_IMPL --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
+  --sample-impls --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
-  --impls=SAMPLE_IMPL --case-seed=fixed
+  --all-impls --sample-impls --case-seed=fixed
 
 for full_order in first last; do
   case $full_order in
@@ -931,23 +977,23 @@ for full_order in first last; do
     last) set -- --sample-cases --case-coverage=dyn-load-prime:all ;;
   esac
   run_all "leaf-full-$full_order" "$fixture/bin/gnu-time" "$registered_tasks" \
-    SAMPLE_IMPL "$@" --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
+    --sample-impls "$@" --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
   assert_args "$LAST_ARG_DIR/golden-tests.args" \
-    --impls=SAMPLE_IMPL --sample-cases --case-seed=fixed \
+    --all-impls --sample-impls --sample-cases --case-seed=fixed \
     --case-coverage=dyn-load-prime:all
 done
 
 run_all root-full "$fixture/bin/gnu-time" "$registered_tasks" \
-  SAMPLE_IMPL --sample-cases --case-coverage=goldens:all \
+  --sample-impls --sample-cases --case-coverage=goldens:all \
   --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
-  --impls=SAMPLE_IMPL --all-cases --case-seed=fixed
+  --all-impls --sample-impls --all-cases --case-seed=fixed
 
 run_all full-dedupe "$fixture/bin/gnu-time" "$registered_tasks" \
-  FULL_IMPL_MATRIX --impl-verification=dyn-load-prime --all-cases \
+  --all-impls --impl-verification=dyn-load-prime --all-cases \
   --case-seed=fixed --jobs=1 --compiler-jobs=1 --no-live
 assert_args "$LAST_ARG_DIR/golden-tests.args" \
-  --impls=FULL_IMPL_MATRIX --all-cases --case-seed=fixed
+  --all-impls --all-cases --case-seed=fixed
 
 run_all_rejected() {
   rar_label=$1
@@ -973,25 +1019,71 @@ run_all_rejected() {
   fi
 }
 
+run_all_rejected wrong-version 'expected --impl-version' --impl-version=other
+run_all_rejected repeated-version 'specify --impl-version once' --impl-version=lower --impl-version=upper
+run_all_rejected unused-seed 'requires --sample-impls, --impl-version=sample or --impl-version=any' --impl-version=both --impl-seed=4
+export KIO_TEST_MISSING=swift/swift6_3
+run_all_rejected missing-floor 'required test version unavailable' --impl-version=lower --impls=kio@swift
+run_all_rejected missing-both 'required test version unavailable' --impl-version=both --all-impls
+complete=$(sed 's/,kio@swift//' "$fixture/ci/hosts")
+for version in lower both; do
+  run_all "skip-incomplete-$version" "$fixture/bin/gnu-time" "$registered_tasks" --impl-version="$version" --case-seed=fixed --jobs=1 --no-live
+  grep -Fxq 'skipping kio@swift (missing swift6_3)' "$ra_log"
+  grep -Fxq "host implementations: $complete" "$ra_log"
+  assert_args "$LAST_ARG_DIR/generative-tests.args" "--impls=$complete"
+done
+run_all named-upper "$fixture/bin/gnu-time" "$registered_tasks" --impls=kio@swift --impl-version=upper --case-seed=fixed --jobs=1 --no-live
+assert_args "$LAST_ARG_DIR/generative-tests.args" --impls=kio@swift
+run_all_rejected missing-full 'required test version unavailable' --all-impls --impl-version=sample
+run_all partial-version "$fixture/bin/gnu-time" "$registered_tasks" --impl-version=sample --impl-seed=12 --case-seed=fixed --jobs=1 --no-live
+grep -Fq 'unavailable: swift/swift6_3' "$ra_log"
+grep -Fq 'sample-impl: seed = 12;' "$ra_log"
+assert_args "$LAST_ARG_DIR/golden-tests.args" --all-impls --case-seed=fixed
+grep -q 'swift.*swift6_3.*lower.*missing' "$LAST_ARG_DIR/golden-tests.probe"
+unset KIO_TEST_MISSING
+for version in lower upper both; do
+  run_all "version-$version" "$fixture/bin/gnu-time" "$registered_tasks" \
+    --impls=kio@ts --impl-version="$version" --case-seed=fixed --jobs=1 --no-live
+  assert_args "$LAST_ARG_DIR/golden-tests.args" --impls=kio@ts --case-seed=fixed
+  assert_args "$LAST_ARG_DIR/generative-tests.args" --impls=kio@ts
+done
+run_all_rejected positional 'replace positional selectors' kio@js
+run_all_rejected conflicting-pools 'choose --all-impls' --all-impls --impls=kio@js
+run_all_rejected empty-pool 'expected --impls' --impls=
+run_all_rejected unknown-host 'unknown implementation' --impls=kio@bogus
+export KIO_TEST_MISSING=all
+run_all_rejected unavailable 'no available host implementations' --sample-impls
+export KIO_TEST_MISSING=haskell/development
+run_all_rejected incomplete 'required implementation unavailable: kio@haskell' --all-impls
+run_all_rejected sampled-missing 'required implementation unavailable: kio@haskell' --sample-impls --impls=kio@js,kio@haskell
+run_all automatic "$fixture/bin/gnu-time" "$registered_tasks" --case-seed=fixed --jobs=1 --no-live
+available=$(sed 's/,kio@haskell//' "$fixture/ci/hosts")
+grep -Fxq "host implementations: $available" "$ra_log"
+assert_args "$LAST_ARG_DIR/generative-tests.args" "--impls=$available"
+assert_args "$LAST_ARG_DIR/golden-tests.args" "--impls=$available,kio-prime@js,dyn-load-prime@kio-prime" --case-seed=fixed
+unset KIO_TEST_MISSING
+run_all named-sample "$fixture/bin/gnu-time" "$registered_tasks" --sample-impls --impls=kio@js,kio@rust --impl-seed=17 --case-seed=fixed --jobs=1 --no-live
+assert_args "$LAST_ARG_DIR/golden-tests.args" --impls=kio@js,kio@rust --sample-impls --case-seed=fixed
+
 run_all_rejected unknown-verification 'unknown implementation-verification scope' \
-  kio@js --impl-verification=does-not-exist
+  --impls=kio@js --impl-verification=does-not-exist
 run_all_rejected root-as-verification 'requires a fixed-verification scope' \
-  kio@js --impl-verification=goldens
+  --impls=kio@js --impl-verification=goldens
 run_all_rejected inactive-leaf 'targets inactive verification scope dyn-load-prime' \
-  kio@js --case-coverage=dyn-load-prime:smoke
+  --impls=kio@js --case-coverage=dyn-load-prime:smoke
 run_all_rejected unknown-named 'unknown named case policy no-such-set' \
-  kio@js --impl-verification=dyn-load-prime \
+  --impls=kio@js --impl-verification=dyn-load-prime \
   --case-coverage=dyn-load-prime:no-such-set
 run_all_rejected zero-policy 'invalid case-coverage policy: 0' \
-  kio@js --case-coverage=goldens:0
+  --impls=kio@js --case-coverage=goldens:0
 run_all_rejected padded-zero-policy 'invalid case-coverage policy: 00' \
-  kio@js --case-coverage=goldens:00
+  --impls=kio@js --case-coverage=goldens:00
 run_all_rejected empty-verification '--impl-verification requires a value' \
-  kio@js --impl-verification=
+  --impls=kio@js --impl-verification=
 run_all_rejected empty-coverage '--case-coverage requires a value' \
-  kio@js --case-coverage=
+  --impls=kio@js --case-coverage=
 run_all_rejected old-migration \
-  'use --case-coverage=emissions:1' kio@js --emissions=1
+  'use --case-coverage=emissions:1' --impls=kio@js --emissions=1
 
 printf 'ci-all-case-forwarding-selftest: ok (registry routing; exact CPU sum for %s jobs; single-file 1.5s mutant rejected and restored)\n' \
   "$registered_tasks"

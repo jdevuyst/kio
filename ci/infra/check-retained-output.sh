@@ -39,7 +39,7 @@ language=$1 baseline=$2 runner=$3
 shift 3
 plan=0
 case "$#:${1:-}" in 0:) ;; 1:--plan) plan=1 ;; *) printf 'error: unknown retained-output arguments\n' >&2; exit 2 ;; esac
-environment=$(sh "$script_dir/baseline-environments.sh" resolve "$language" "$baseline" current-tested)
+environment=$(sh "$script_dir/baseline-environments.sh" resolve "$language" "$baseline" upper)
 fixture=$script_dir/backend-compatibility/retained/0.2.2
 [ -d "$fixture/artifacts/$language" ] || { printf 'error: no retained output for %s\n' "$language" >&2; exit 2; }
 printf 'retained-output: producer=0.2.2 backend=%s baseline=%s environment=%s\n' "$language" "$baseline" "$environment"

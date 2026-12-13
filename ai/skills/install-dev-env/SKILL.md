@@ -17,7 +17,7 @@ Inspect existing tools and the requested checks before installing. Linux/macOS
 core setup provides Node.js, TypeScript, Python, and Rust plus general helper
 CLIs; it does not implicitly install every target language. Windows core setup
 provides the supported Rust/compiler development route. Select only the additional
-languages the task needs. Full Linux `ci/all.sh SAMPLE_IMPL` needs all eight
+languages the task needs. Full Linux `ci/all.sh --all-impls --impl-version=sample --sample-impls` needs all eight
 languages even though each case executes one implementation. Do not choose an
 installed subset to evade requested coverage.
 
@@ -55,7 +55,7 @@ sh ci/install-target-language-toolchains.sh swift haskell
 The second command illustrates explicitly requested extras, not a standing
 instruction to install them. For a full Linux environment use
 `sh ci/install-target-language-toolchains.sh --supported-set --for-tests` after
-core setup. `--for-tests` explicitly prepares the shared minimum/current-tested
+core setup. `--for-tests` explicitly prepares the shared lower and upper
 sampling pool; ordinary language/set installation remains development-only.
 Use `--for-tests --plan` to inspect it without installing target-language tools.
 Linux system libraries route through mise bootstrap and may need administrative
@@ -75,7 +75,7 @@ configuration/credentials, and configured compiler caches.
 
 For a named exact environment, pass the same `--environment ID` to installation
 and execution; `toolchain-environments` lists IDs. Generation baselines and
-minimum/current-tested endpoint mapping have a separate owner; consume that
+lower and upper endpoint mapping have a separate owner; consume that
 mapping rather than copying versions into setup instructions.
 
 Optional Cargo-backed report/audit tools remain opt-in:
@@ -106,7 +106,7 @@ coverage through [local-ci.md](../../topics/local-ci.md); after full Linux setup
 the baseline is:
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-exec js,ts,python,rust,go,java,swift,haskell --core -- sh ci/all.sh SAMPLE_IMPL
+sh ci/impl-toolchain.sh toolchain-exec js,ts,python,rust,go,java,swift,haskell --core -- sh ci/all.sh --all-impls --impl-version=sample --sample-impls
 ```
 
 Execution verifies exact versions/origins and does not install missing tools.

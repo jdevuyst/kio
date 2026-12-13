@@ -35,15 +35,15 @@
 #
 # Usage:
 #   sh ci/checks/orchestrators/golden-tests.sh \
-#     [--impls=FULL_IMPL_MATRIX|SAMPLE_IMPL|<name>[,<name>...]] [--jobs=<N>] \
+#     [--sample-impls] [--impl-version=<policy>] [--all-impls|--impls=<name>[,<name>...]] [--jobs=<N>] \
 #     [--compiler-jobs=<N>] \
 #     [--impl-verification=<scope>] [--case-coverage=<scope>:<policy>] \
 #     [--all-cases | --sample-cases | --case-count=<N>] [--case-seed=<S>] \
 #     [-- <run-tests args>...]
 #
-# --impls=FULL_IMPL_MATRIX
-#                 run all configured impls (default).
-# --impls=SAMPLE_IMPL
+# --all-impls
+#                 require the full pool and both pins for version sampling.
+# --sample-impls
 #                 for each case, run exactly one applicable impl,
 #                 picked at random per run.
 # --impls=<list>  restrict run-tests to the named comma-separated impls.
@@ -162,12 +162,18 @@ else
   COMPILER_JOBS=adaptive
   COMPILER_JOBS_EXPLICIT=0
 fi
-SAMPLE_IMPL=0
+# shellcheck disable=SC2034 # Read by apply_impls_spec.
+pool_set=0
+SAMPLE_ONE=0
+IMPL_VERSION=
 IMPL_VERIFICATION_SCOPES=
 SCOPED_CASE_POLICIES=
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --sample-impls) SAMPLE_ONE=1 ;;
+    --impl-version=*) apply_impl_version "${1#--impl-version=}" ;;
+    --all-impls) apply_impls_spec ;;
     --impls=*) apply_impls_spec "${1#--impls=}" ;;
     --impls)
       shift
@@ -232,7 +238,7 @@ while [ $# -gt 0 ]; do
       prime=$(printf '%s\n' "$ALL_PRIME_IMPLS" | awk -F"$TAB" 'NF>0 {printf "%s ", $1}')
       dyn_load_prime=$(printf '%s\n' "$ALL_DYN_LOAD_PRIME_IMPLS" | awk -F"$TAB" 'NF>0 {printf "%s ", $1}')
       cat <<EOF
-Usage: sh $0 [--impls=FULL_IMPL_MATRIX|SAMPLE_IMPL|<name>[,<name>...]] [--impl-verification=<scope>] [--case-coverage=<scope>:<policy>] [--jobs=<N>] [--compiler-jobs=<N>] [--all-cases | --sample-cases | --case-count=<N>] [--case-seed=<S>] [-- <run-tests args>...]
+Usage: sh $0 [--sample-impls] [--impl-version=<policy>] [--all-impls|--impls=<name>[,<name>...]] [--impl-verification=<scope>] [--case-coverage=<scope>:<policy>] [--jobs=<N>] [--compiler-jobs=<N>] [--all-cases | --sample-cases | --case-count=<N>] [--case-seed=<S>] [-- <run-tests args>...]
 
 Build the configured Kio implementations + the Kio' verifier, then
 run ci/run-tests.sh over test-data/goldens with per-case checks
@@ -247,16 +253,18 @@ dyn_load_prime loads each case's Kio' image, then follows the shared
 protocol's exact execution mode: load-only, construct-only, an exact
 module-qualified main, or a supported export-surface script.
 
---impls=FULL_IMPL_MATRIX runs all configured impls (default).
---impls=SAMPLE_IMPL forwards to run-tests so each case runs on one
+--impl-version=any|sample|lower|upper|both chooses versions per baseline (default any).
+--all-impls uses the full configured pool (the default here) and requires
+both pins when using --impl-version=sample.
+--sample-impls forwards to run-tests so each case runs on one
 applicable impl, picked at random per run. Use for local iteration.
 --impls=<list> restricts to the named impls (comma-separated).
 The impl groups are invoked as separate run-tests.sh runs, each with
 its own summary. See TESTING.md § Local iteration.
 
 --impl-verification=<scope> augments an explicit list with a registered
-fixed verifier owned by this orchestrator. SAMPLE_IMPL and FULL_IMPL_MATRIX
-already include fixed verifiers, so repeated requests deduplicate.
+fixed verifier owned by this orchestrator. The default pool includes fixed
+verifiers even with --sample-impls. Repeated requests deduplicate.
 --case-coverage=<scope>:<all|sample|N|named-set> overrides the goldens root
 or one registered verification leaf. A leaf policy wins over its inherited
 root policy, which wins over global flags; defaults apply only below those
@@ -272,7 +280,7 @@ omission uses paced, best-effort CPU/memory feedback; a numeric value is a fixed
 Case coverage (which GOLDENS run their impls): regular and direct Prime
 run whole by default; dynamic Prime samples $DYN_CASE_COUNT per exit-code bucket.
 --all-cases     every filtered golden runs, unless an explicit root/leaf
-                policy overrides it. FULL_IMPL_MATRIX alone does not do this.
+                policy overrides it. --all-impls alone does not do this.
 --sample-cases  cap regular/direct Prime impl runs at $DEFAULT_CASE_COUNT per bucket
                 and dynamic Prime at $DYN_CASE_COUNT. Scoped :sample uses the same
                 budget for each active group. Explicit leaf policies win.
@@ -654,8 +662,8 @@ run_tests() {
   if [ "$rt_mode" = dyn-load-prime ]; then
     set -- "$@" "--dyn-load-prime-only"
   fi
-  if [ "$SAMPLE_IMPL" = 1 ]; then
-    set -- "$@" "--impls=SAMPLE_IMPL"
+  if [ "$SAMPLE_ONE" = 1 ]; then
+    set -- "$@" "--sample-impls"
   fi
   # Each impl group is its own run-tests invocation over its own case set
   # (regular = the whole corpus; prime / dyn-load-prime = their marked
@@ -691,7 +699,7 @@ run_tests() {
   printf '\n========== run-tests (%s) ==========\n' "$rt_mode"
   KIO_DEBUG_SAMPLE_IMPL_SCOPE=checks/orchestrators/golden-tests \
     KIO_TEST_GOLDEN_AUTHORED_CACHE="$rt_authored_cache" \
-    sh ci/run-tests.sh --baseline-environments "$@"
+    run_corpus_tests "$@"
 }
 
 TMPDIR_RT_ARGS="$TMP_ROOT/run-tests.args"

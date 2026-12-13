@@ -109,7 +109,8 @@ separate and consolidate it only under an approved `prepare-commits` plan.
 
 Review the candidate changes and run the required local gates under the
 repository's [`local-ci.md`](../../topics/local-ci.md) rules. The broad baseline
-is `ci/all.sh SAMPLE_IMPL`; changed behavioral goldens need exact anchored
+is `ci/all.sh --all-impls --impl-version=sample --sample-impls`. Confirm the
+whole pinned pool is available. Changed behavioral goldens need exact anchored
 full-matrix coverage. A release alone does not justify a repository-wide full
 implementation matrix. Run the version and license checks as well.
 

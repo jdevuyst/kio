@@ -54,7 +54,7 @@ Each class below is context that belongs to the session/machine/user, not to the
 
 AGENTS.md § Universal rules — "Tooling friction feeds back into the instructions" requires every proposed instruction update to pass this filter; it is also the day-to-day test for anything written into the agent-guidance layer:
 
-1. **Fresh-clone litmus** — the sentence must be true and useful on a fresh clone on any machine. "`ci/all.sh`'s baseline broad selector is spelled `SAMPLE_IMPL`" passes: a repo fact, verifiable from the tree. "mise isn't on PATH, so export the shims directory first" fails: a diagnosis of one machine's shell setup.
+1. **Fresh-clone litmus** — the sentence must be true and useful on a fresh clone on any machine. "`ci/all.sh`'s baseline broad selector is spelled `--sample-impls`" passes: a repo fact, verifiable from the tree. "mise isn't on PATH, so export the shims directory first" fails: a diagnosis of one machine's shell setup.
 2. **Symptom-conditional phrasing** — portable environment guidance is keyed on symptoms, not setups: "if X fails with Y, check Z", never an imperative that assumes a particular machine's state.
 3. **Route the rest** — what fails the filter still gets recorded, just not here: surface it in the session report for the maintainer, or keep it in untracked local notes. When a whole class of environment issue recurs, its generic symptom-conditional form can land in `INSTALL.md` or [`local-tools.md`](local-tools.md); [`audit-install`](../skills/audit-install/SKILL.md) and [`audit-no-leak`](../skills/audit-no-leak/SKILL.md) keep those honest.
 

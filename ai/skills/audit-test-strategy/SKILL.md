@@ -288,13 +288,13 @@ evidence gap, not permission to launch every suite. Before any execution, read
 scope, and identify the smallest check that can answer the concrete question.
 
 - Use anchored exact case selectors for focused golden runs. New or
-  behaviorally edited goldens require `FULL_IMPL_MATRIX --all-cases` for those
+  behaviorally edited goldens require `--all-impls --all-cases` for those
   exact cases unless inherently single-implementation; selecting all
   implementations does not authorize selecting all cases.
 - Scope emissions and generator probes to the specific evidence gap using the
   harness's documented controls. A bounded run supports only its measured
   scope; it does not prove corpus-wide absence or completeness.
-- When broad integration is authorized, use `ci/all.sh SAMPLE_IMPL` as the
+- When broad integration is authorized, use `ci/all.sh --sample-impls` as the
   baseline gate. Retain its normal dynamic-Prime sampling unless the concrete
   shared-execution risk requires full dynamic coverage under the local-CI
   policy. Neither this audit nor `--all-cases` is a blanket requirement to run
@@ -311,12 +311,19 @@ checks. Never describe an inspected test or planned run as passing evidence.
 
 For generation baselines, check the logical backend/baseline identities and the
 shared named-environment mapping without duplicating exact provisioning pins.
-Inspect the sampler's actual backend, baseline and distinct applicable
-environment choices and replay log: additional baselines must not overweight a
-backend, and ordinary samples still execute one native configuration per case.
+Verify one latest environment per implementation, a lower pin at each floor,
+and an upper pin at each explicit ceiling or the shared latest otherwise.
+Inspect actual commands and replay logs. Backend selection must be independent
+of version count. Each chosen backend exercises every applicable baseline.
+Test `any` with both PATH and mise candidates, including out-of-range tools,
+`sample` with a missing pin and a strict pool, and `both` with identical pins.
+Check the executed version against the logged choice. Exercise a broken
+helper ahead of a working installation and a conflicting inherited environment.
+Verify the worker uses the selected tools on both routes without another probe.
+Treat spaces, quotes and shell syntax in discovered paths as literal data.
 Selector-subject cases retain their source; fixture rewriting cannot repair an
 invalid selector or replace a fixed-baseline regression. Verify separate bounded
-minimum-line/current-tested, retained-output, and unchanged-host evidence.
+lower and upper endpoint, retained-output, and unchanged-host evidence.
 Check that relocated baseline inputs retain file-link contents and non-file-link
 resolution, leave source targets untouched, and do not traverse directory links.
 QuickJS runner execution is not Node endpoint evidence, and a TypeScript checker

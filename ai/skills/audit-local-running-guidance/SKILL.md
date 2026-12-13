@@ -179,7 +179,7 @@ Findings:
 Each file owns a distinct kind of information:
 
 - `local-tools.md` explains third-party tooling and local entry-point mechanics. It may show how to configure `sccache`, inspect wrapper state, or enable the scheduler-native Cargo resource; it should not advise when a workflow should use those tools beyond brief cross-links.
-- `local-ci.md` explains check infrastructure mechanics. It may say `ci/all.sh FULL_IMPL_MATRIX` is heavier than `SAMPLE_IMPL` and explain selector semantics; it should not carry broader local performance strategy.
+- `local-ci.md` explains check infrastructure mechanics. It may say `ci/all.sh --all-impls` is heavier than `--sample-impls` and explain selector semantics; it should not carry broader local performance strategy.
 - `local-performance.md` carries the local strategy and coordination advice. It should link back to the tools and CI mechanics rather than restating setup or selector details at length.
 
 Detection — surface likely ownership drift:
@@ -304,6 +304,18 @@ done
 ```
 
 Report a hit either way. Then read the prose around each surviving reference: a mechanical check confirms a flag *exists*, never that the sentence describing it is still true (a corpus whose default flipped from whole to sampled keeps every flag name valid while every claim about its coverage goes stale).
+
+Check [host language reporting](../../topics/local-ci.md#reporting-host-languages)
+against a sampled run. Compare the available toolchains, selected implementations
+and per-backend results. For example, a run that selects JavaScript but exercises
+only `run.check-only` cases earns no JavaScript runtime coverage. Check that the
+guidance asks agents to report available languages at least once per session
+when running gates, flag changes and explain gaps.
+
+Check [local gate coverage](../../topics/local-ci.md#local-gate-coverage) with
+a Swift change whose regression case ran only on Rust. Even if other cases
+passed on Swift, the guidance must require the regression on Swift and keep
+the gap visible until that run passes.
 
 ## 7. Check the shared launcher on its supported platforms
 

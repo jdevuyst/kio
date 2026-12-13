@@ -27,7 +27,7 @@ coverage_policy_validate_registry "$REPO_ROOT/ci/checks/orchestrators"
 
 scratch_parent=${TMPDIR:-"$REPO_ROOT/target"}
 mkdir -p "$scratch_parent"
-scratch=$(mktemp -d "$scratch_parent/coverage-policy-selftest.XXXXXX") || exit 2
+scratch=$(mktemp -d "${scratch_parent%/}/coverage-policy-selftest.XXXXXX") || exit 2
 trap 'rm -rf "$scratch"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -621,7 +621,7 @@ assert_direct_impl dyn-load-prime dyn-load-prime@kio-prime 1 \
 # The stubbed runners own execution. Keeping the corpus out of reach here
 # catches accidental pre-build enumeration when no named policy consumes it.
 mv "$direct_cases" "$scratch/unused-cases"
-run_direct_golden sample-fixed-dedupe 0 --impls=SAMPLE_IMPL \
+run_direct_golden sample-fixed-dedupe 0 --sample-impls \
   --impl-verification=dyn-load-prime
 mv "$scratch/unused-cases" "$direct_cases"
 assert_direct_calls 1 1 1 sample-fixed-dedupe
@@ -635,11 +635,11 @@ assert_eq 0 \
 assert_eq 0 \
   "$(direct_arg_prefix_count dyn-load-prime --custom-typed-cache-cohort=)" \
   'sample dyn custom typed-cache cohort exclusion'
-assert_eq 1 "$(direct_arg_count regular --impls=SAMPLE_IMPL)" \
+assert_eq 1 "$(direct_arg_count regular --sample-impls)" \
   'sample regular selector'
-assert_eq 1 "$(direct_arg_count prime --impls=SAMPLE_IMPL)" \
+assert_eq 1 "$(direct_arg_count prime --sample-impls)" \
   'sample prime selector'
-assert_eq 1 "$(direct_arg_count dyn-load-prime --impls=SAMPLE_IMPL)" \
+assert_eq 1 "$(direct_arg_count dyn-load-prime --sample-impls)" \
   'sample dyn selector'
 assert_direct_impl prime kio-prime@js 1 sample-fixed-dedupe
 assert_direct_impl dyn-load-prime dyn-load-prime@kio-prime 1 \
@@ -661,8 +661,9 @@ phase dyn-load-prime' \
   "$(grep -E '^(phase |driver$)' "$direct_build_log")" \
   'dynamic driver is prepared only at its consuming phase'
 
-KIO_TEST_DIRECT_DRIVER_STATUS=17 run_direct_golden deferred-driver-failure 17 \
-  --impls=kio@js,kio-prime@js,dyn-load-prime@kio-prime
+# Keep each injected failure local even when sh retains assignments to functions.
+(KIO_TEST_DIRECT_DRIVER_STATUS=17 run_direct_golden deferred-driver-failure 17 \
+  --impls=kio@js,kio-prime@js,dyn-load-prime@kio-prime)
 assert_direct_calls 1 1 0 deferred-driver-failure
 assert_eq 'phase regular
 phase prime
@@ -670,28 +671,28 @@ driver' \
   "$(grep -E '^(phase |driver$)' "$direct_build_log")" \
   'driver failure retains completed earlier phases and prevents dynamic execution'
 
-KIO_TEST_DIRECT_FAIL_MODE=regular run_direct_golden earlier-phase-failure 29 \
-  --impls=kio@js,kio-prime@js,dyn-load-prime@kio-prime
+(KIO_TEST_DIRECT_FAIL_MODE=regular run_direct_golden earlier-phase-failure 29 \
+  --impls=kio@js,kio-prime@js,dyn-load-prime@kio-prime)
 assert_direct_calls 1 1 1 earlier-phase-failure
 
 for sample_policy in --sample-cases --case-coverage=goldens:sample; do
-  run_direct_golden explicit-sample 0 --impls=FULL_IMPL_MATRIX \
+  run_direct_golden explicit-sample 0 --all-impls \
     "$sample_policy" --case-seed=fixed
   assert_eq 1 "$(direct_arg_count regular --sample-cases=100)" 'regular sample budget'
   assert_eq 1 "$(direct_arg_count prime --sample-cases=100)" 'prime sample budget'
   assert_eq 1 "$(direct_arg_count dyn-load-prime --sample-cases=50)" 'dynamic sample budget'
 done
-run_direct_golden explicit-leaf-sample 0 --impls=FULL_IMPL_MATRIX \
+run_direct_golden explicit-leaf-sample 0 --all-impls \
   --all-cases --case-coverage=dyn-load-prime:sample --case-seed=fixed
 assert_eq 1 "$(direct_arg_count dyn-load-prime --sample-cases=50)" 'leaf sample budget'
 
 for all_policy in --all-cases --case-coverage=goldens:all \
   --case-coverage=dyn-load-prime:all; do
-  run_direct_golden explicit-all 0 --impls=FULL_IMPL_MATRIX "$all_policy"
+  run_direct_golden explicit-all 0 --all-impls "$all_policy"
   assert_eq 0 "$(direct_arg_prefix_count dyn-load-prime --sample-cases=)" \
     'explicit all defeats default'
 done
-run_direct_golden explicit-numeric 0 --impls=FULL_IMPL_MATRIX --case-count=100
+run_direct_golden explicit-numeric 0 --all-impls --case-count=100
 for numeric_mode in regular prime dyn-load-prime; do
   assert_eq 1 "$(direct_arg_count "$numeric_mode" --sample-cases=100)" \
     'explicit numeric is not default sample'
@@ -701,27 +702,27 @@ for all_order in first last; do
     first) set -- --all-cases --sample-cases ;;
     last) set -- --sample-cases --all-cases ;;
   esac
-  run_direct_golden global-last-wins 0 --impls=FULL_IMPL_MATRIX "$@"
+  run_direct_golden global-last-wins 0 --all-impls "$@"
   expected_sample=0
   [ "$all_order" != first ] || expected_sample=1
   assert_eq "$expected_sample" "$(direct_arg_count dyn-load-prime --sample-cases=50)" \
     'last global mode wins'
-  run_direct_golden leaf-all-wins 0 --impls=FULL_IMPL_MATRIX \
+  run_direct_golden leaf-all-wins 0 --all-impls \
     --case-coverage=dyn-load-prime:all "$@"
   assert_eq 0 "$(direct_arg_prefix_count dyn-load-prime --sample-cases=)" \
     'leaf all defeats later global sample'
 done
-run_direct_golden root-all-wins 0 --impls=FULL_IMPL_MATRIX \
+run_direct_golden root-all-wins 0 --all-impls \
   --case-coverage=goldens:all --sample-cases
 assert_eq 0 "$(direct_arg_prefix_count dyn-load-prime --sample-cases=)" \
   'root all defeats later global sample'
-run_direct_golden leaf-all-last 0 --impls=FULL_IMPL_MATRIX \
+run_direct_golden leaf-all-last 0 --all-impls \
   --case-count=7 --case-coverage=dyn-load-prime:sample \
   --case-coverage=dyn-load-prime:all
 assert_eq 0 "$(direct_arg_prefix_count dyn-load-prime --sample-cases=)" \
   'last leaf all defeats root numeric and earlier leaf sample'
 
-run_direct_golden full-workflow 0 --impls=FULL_IMPL_MATRIX --all-cases
+run_direct_golden full-workflow 0 --all-impls --all-cases
 assert_direct_calls 1 1 1 full-workflow
 assert_direct_impl_totals 8 1 1 full-workflow
 assert_direct_impl prime kio-prime@js 1 full-workflow
@@ -863,7 +864,7 @@ done
 run_execution_fixture() {
   ref_label=$1 ref_expected=$2
   shift 2
-  run_direct_golden "$ref_label" 0 --impls=FULL_IMPL_MATRIX \
+  run_direct_golden "$ref_label" 0 --all-impls \
     --case-seed=fixed "$@"
   awk -F '\t' '$1 == "ARG" && $2 == "dyn-load-prime" &&
     ($3 ~ /^--sample-cases=/ || $3 ~ /^--case-seed=/ || $3 ~ /^\^/) { print $3 }' \

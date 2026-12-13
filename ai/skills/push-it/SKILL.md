@@ -23,7 +23,7 @@ before sign-off; a pre-existing DCO trailer does not waive this gate.
 
 ## 2. Run the project check suite
 
-`sh ci/all.sh SAMPLE_IMPL` — the baseline broad local gate (AGENTS.md § Universal rules); escalate per [`ai/topics/local-ci.md`](../../topics/local-ci.md) § Local gate coverage when the pushed range warrants it (backend-sensitive codegen changes, golden changes). Abort on failure — do not push broken code.
+`sh ci/all.sh --sample-impls` — the baseline broad local gate (AGENTS.md § Universal rules); escalate per [`ai/topics/local-ci.md`](../../topics/local-ci.md) § Local gate coverage when the pushed range warrants it (backend-sensitive codegen changes, golden changes). Abort on failure — do not push broken code.
 
 ## 3. Run review-commits
 

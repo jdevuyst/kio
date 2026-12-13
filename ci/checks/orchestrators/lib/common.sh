@@ -12,8 +12,8 @@
 #
 # The impl-list helpers (filter_impls, validate_impls_against_list) read
 # $TAB and $ONLY from the sourcing orchestrator's scope; apply_impls_spec
-# sets that orchestrator's $ONLY and $SAMPLE_IMPL. Every orchestrator
-# that uses these initializes TAB, ONLY, and SAMPLE_IMPL before calling
+# sets the pool independently of sampling. Every orchestrator
+# that uses these initializes TAB, ONLY, and pool_set before calling
 # them.
 #
 # NB: multi-line strings are passed to awk via env vars and read with
@@ -220,34 +220,32 @@ resolve_compiler_jobs() {
   sh "$REPO_ROOT/ci/schedule.sh" --readiness -- sh || exit $?
 }
 
-# Interpret an --impls=<spec> value: FULL_IMPL_MATRIX, SAMPLE_IMPL, or a
-# comma-separated impl list. Sets the sourcing orchestrator's $ONLY and
-# $SAMPLE_IMPL; rejects the renamed ANY / ALL / ONLY: selectors.
-# SAMPLE_IMPL is read by the caller, not here — hence SC2034 is silenced.
-# shellcheck disable=SC2034
+# The pool and the per-case draw are independent in either argument order.
 apply_impls_spec() {
-  spec=$1
-  [ -n "$spec" ] || { printf 'error: --impls requires FULL_IMPL_MATRIX, SAMPLE_IMPL, or a comma-separated impl list\n' >&2; exit 2; }
-  case "$spec" in
-    FULL_IMPL_MATRIX) ONLY=; SAMPLE_IMPL=0 ;;
-    SAMPLE_IMPL) ONLY=; SAMPLE_IMPL=1 ;;
-    *,ANY,*|ANY,*|*,ANY|ANY)
-      printf 'error: selector ANY was renamed to SAMPLE_IMPL\n' >&2
-      exit 2
-      ;;
-    *,ALL,*|ALL,*|*,ALL|ALL)
-      printf 'error: selector ALL was renamed to FULL_IMPL_MATRIX\n' >&2
-      exit 2
-      ;;
-    ONLY:*)
-      printf 'error: ONLY: selectors are no longer supported; pass explicit impl names directly\n' >&2
-      exit 2
-      ;;
-    *)
-      ONLY=$spec
-      SAMPLE_IMPL=0
-      ;;
+  [ "$pool_set" = 0 ] || { printf 'error: choose --all-impls or one --impls list\n' >&2; exit 2; }
+  pool_set=1
+  if [ "$#" = 0 ]; then ONLY=; return; fi
+  case "$1" in
+    ''|,*|*,|*,,*) printf 'error: expected --impls=name[,name...]\n' >&2; exit 2 ;;
+    *) ONLY=$1 ;;
   esac
+}
+
+# Preserve an omitted version option for explicit compatibility witnesses.
+apply_impl_version() {
+  [ -z "$IMPL_VERSION" ] || { printf 'error: specify --impl-version once\n' >&2; exit 2; }
+  case "$1" in
+    any|sample|lower|upper|both) IMPL_VERSION=$1 ;;
+    *) printf 'error: expected --impl-version=any|sample|lower|upper|both\n' >&2; exit 2 ;;
+  esac
+}
+
+# Carry an explicit complete pool into the direct harness so a pinned
+# sample cannot silently narrow its versions outside the aggregate launcher.
+run_corpus_tests() {
+  if [ "$pool_set" = 1 ] && [ -z "$ONLY" ]; then set -- --all-impls "$@"; fi
+  if [ -n "$IMPL_VERSION" ]; then set -- "--impl-version=$IMPL_VERSION" "$@"; fi
+  sh ci/run-tests.sh --baseline-environments "$@"
 }
 
 # Filter an impl list (multi-line, tab-separated records) by the
@@ -322,7 +320,7 @@ expected_exit_is_zero() {
 # ---------------------------------------------------------------------
 # Case sampling — how many CASES of a corpus run their impls this pass.
 #
-# Vocabulary: `--impls` / SAMPLE_IMPL / FULL_IMPL_MATRIX select
+# Vocabulary: `--impls` / --sample-impls / --all-impls select
 # IMPLEMENTATIONS; every flag naming `case` selects CASES. The two
 # compose and are never spelled as a bare "sample", so a reader of any
 # invocation can tell which axis is being cut. See TESTING.md

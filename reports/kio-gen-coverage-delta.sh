@@ -22,20 +22,23 @@ REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 
 COUNT=500
 SEED=
-IMPLS=FULL_IMPL_MATRIX
+ONLY=
+pool_set=0
+SAMPLE_ONE=0
 JOBS=auto
 KEEP_WORK=0
 COMPLETE=0
 
 usage() {
   cat <<EOF
-Usage: sh $0 [--count=<n>] [--seed=<n>] [--impls=FULL_IMPL_MATRIX|SAMPLE_IMPL|kio@js[,kio@rust]] [--jobs=<n>|auto] [--keep-work]
+Usage: sh $0 [--count=<n>] [--seed=<n>] [--sample-impls] [--all-impls|--impls=kio@js[,kio@rust]] [--jobs=<n>|auto] [--keep-work]
 
 Run a cargo-llvm-cov coverage-delta report for kio-gen.
 
 --count controls generated case count (default 500).
 --seed makes the generated batch reproducible. Default uses current time.
---impls chooses regular implementations for the goldens and generated batch.
+--impls selects regular implementations. --all-impls selects both (default).
+--sample-impls draws one applicable implementation per case from that pool.
 --jobs is forwarded to ci/run-tests.sh (default auto).
 --keep-work preserves target/reports/kio-gen-coverage-delta/<run>/.
 EOF
@@ -55,11 +58,13 @@ while [ $# -gt 0 ]; do
       [ $# -gt 0 ] || { printf 'error: --seed requires a value\n' >&2; exit 2; }
       SEED=$1
       ;;
-    --impls=*) IMPLS=${1#--impls=} ;;
+    --sample-impls) SAMPLE_ONE=1 ;;
+    --all-impls) apply_impls_spec ;;
+    --impls=*) apply_impls_spec "${1#--impls=}" ;;
     --impls)
       shift
       [ $# -gt 0 ] || { printf 'error: --impls requires a value\n' >&2; exit 2; }
-      IMPLS=$1
+      apply_impls_spec "$1"
       ;;
     --jobs=*) JOBS=${1#--jobs=} ;;
     --jobs)
@@ -132,43 +137,10 @@ TAB=$(printf '\t')
 ALL_IMPLS="kio@js${TAB}${RUN_DIR}/bin/kio${TAB}${ORCHESTRATOR_TMP}/bin/kio-test-runner-js${TAB}js
 kio@rust${TAB}${RUN_DIR}/bin/kio${TAB}${ORCHESTRATOR_TMP}/bin/kio-test-runner-rust${TAB}rust"
 
-SELECTED_IMPLS=
-SAMPLE_IMPL_MODE=0
-case "$IMPLS" in
-  FULL_IMPL_MATRIX)
-    SELECTED_IMPLS=$ALL_IMPLS
-    ;;
-  SAMPLE_IMPL)
-    SELECTED_IMPLS=$ALL_IMPLS
-    SAMPLE_IMPL_MODE=1
-    ;;
-  ALL)
-    printf 'error: selector ALL was renamed to FULL_IMPL_MATRIX\n' >&2
-    exit 2
-    ;;
-  ANY)
-    printf 'error: selector ANY was renamed to SAMPLE_IMPL\n' >&2
-    exit 2
-    ;;
-  *)
-    old_ifs=$IFS
-    IFS=,
-    for impl in $IMPLS; do
-      case "$impl" in
-        kio@js)
-          SELECTED_IMPLS="${SELECTED_IMPLS:+$SELECTED_IMPLS
-}kio@js${TAB}${RUN_DIR}/bin/kio${TAB}${ORCHESTRATOR_TMP}/bin/kio-test-runner-js${TAB}js"
-          ;;
-        kio@rust)
-          SELECTED_IMPLS="${SELECTED_IMPLS:+$SELECTED_IMPLS
-}kio@rust${TAB}${RUN_DIR}/bin/kio${TAB}${ORCHESTRATOR_TMP}/bin/kio-test-runner-rust${TAB}rust"
-          ;;
-        *) printf 'error: unknown impl in --impls: %s\n' "$impl" >&2; exit 2 ;;
-      esac
-    done
-    IFS=$old_ifs
-    ;;
-esac
+validate_impls_against_list "$ALL_IMPLS"
+SELECTED_IMPLS=$(filter_impls "$ALL_IMPLS")
+IMPLS=$(printf '%s\n' "$SELECTED_IMPLS" | cut -f1 | paste -sd, -)
+[ "$SAMPLE_ONE" = 0 ] || IMPLS="$IMPLS (sampled)"
 
 if [ -z "$SELECTED_IMPLS" ]; then
   printf 'error: --impls selected no implementations\n' >&2
@@ -258,8 +230,8 @@ run_tests_for_cases() {
       "--check=$REPO_ROOT/ci/checks/per-case/fmt-canonical.sh" \
       "--check=$REPO_ROOT/ci/checks/per-case/kio-prime-roundtrip.sh"
   fi
-  if [ "$SAMPLE_IMPL_MODE" = 1 ]; then
-    set -- "$@" "--impls=SAMPLE_IMPL"
+  if [ "$SAMPLE_ONE" = 1 ]; then
+    set -- "$@" "--sample-impls"
   fi
   if [ -n "$JOBS" ]; then
     set -- "$@" "--jobs=$JOBS"

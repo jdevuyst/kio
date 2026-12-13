@@ -407,9 +407,12 @@ and record only evidence-backed conditions for reconsidering the design in
 [`evidence/backend-decisions.md` § Host-language constraints and reconsideration](../../../evidence/backend-decisions.md#host-language-constraints-and-reconsideration).
 
 Choose a concrete generation baseline deliberately, independently of the exact
-development compiler pin. Map its minimum/current-tested endpoints to named
-provisioning environments by ID, leaving exact versions in their native mise
-or delegated manifests. Distinguish a checker/compiler setting from the runtime
+development compiler pin. Register one latest environment per implementation
+in `ci/infra/baseline-implementations.tsv`. In `ci/infra/baseline-environments.tsv`
+give each baseline a floor and a lower test environment. Add a ceiling and
+its test environment only for a documented compatibility limit. Keep exact
+pins in native mise or delegated manifests. Cover detection of the native tools
+and any companion commands in `ci/infra/baseline-local.py` and its self-test. Distinguish a checker/compiler setting from the runtime
 actually executing an artifact. Record evidence for current output on the floor,
 retained prior output on newer tools, and unchanged host source after regeneration;
 regeneration alone cannot stand in for retained output. The maintenance entry
@@ -915,7 +918,7 @@ the native dependency, install, or loading mechanism the host guide teaches,
 import its public entry point, supply any host capabilities, create the
 package, and invoke an export with an observable result. Use the same
 `HOST_INTERFACE` case when it fits, or add a distinct case for the native
-integration. Run the exact case with `FULL_IMPL_MATRIX --all-cases` and record
+integration. Run the exact case with `--all-impls --all-cases` and record
 the case path, native load/import and factory call, and result. The emissions
 corpus lint checks the spec roster and the presence of a host case. Review
 its source and exact execution to verify that it actually uses the public
@@ -986,7 +989,7 @@ When authoring or editing a golden, read
 editing a `.kio` file). Goldens demonstrate what a user would naturally write
 — never reshape the source to dodge an emitter gap (§ Before the first
 emitter line). Run the affected cases against the new backend with
-`--impls=FULL_IMPL_MATRIX` or an explicit list per [`ai/topics/local-ci.md`](../../topics/local-ci.md)
+`--all-impls` or an explicit list per [`ai/topics/local-ci.md`](../../topics/local-ci.md)
 § Local gate coverage.
 
 When authoring an emission, read the same topic plus

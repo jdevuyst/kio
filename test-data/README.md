@@ -266,7 +266,7 @@ The orchestrator runs all emission cases by default. Explicit sampling uses the 
 
 ```sh
 sh ci/checks/orchestrators/emissions-tests.sh \
-  --impls=FULL_IMPL_MATRIX -- '^rust/public_facade$'
+  --all-impls -- '^rust/public_facade$'
 ```
 
 Emission evidence never satisfies a runtime backend-completeness cell. Keep the corresponding cross-backend runtime behavior in goldens and use emissions only for the generated-host boundary itself.

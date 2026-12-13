@@ -14,7 +14,7 @@ fail() { printf 'baseline-environments-selftest: %s\n' "$*" >&2; exit 1; }
 mkdir -p "$scratch/ci/infra" "$scratch/bin" "$scratch/tmp" "$scratch/cases/ordinary/workdir/out" \
   "$scratch/cases/fixed/workdir" "$scratch/cases/custom/workdir" "$scratch/cache"
 cp "${RUN_TESTS_SH:-$repo_root/ci/run-tests.sh}" "$scratch/ci/run-tests.sh"
-cp "$repo_root/ci/infra/"baseline-* "$repo_root/ci/infra/kio-compiler-proxy.sh" \
+cp "$repo_root/ci/infra/"baseline-* "$repo_root/ci/infra/python.sh" "$repo_root/ci/infra/kio-compiler-proxy.sh" \
   "$repo_root/ci/infra/native-compiler-proxy.sh" "$repo_root/ci/infra/test-runner-identity-proxy.sh" \
   "$scratch/ci/infra/"
 cp "$repo_root/ci/install-target-language-toolchains.sh" "$scratch/ci/"
@@ -60,6 +60,8 @@ case "$1" in supported-languages) printf 'js\nts\n'; exit ;; esac
 operation=$1 language=$2 environment=$4
 printf '%s %s %s\n' "$operation" "$language" "$environment" >>"$FIXTURE_ROOT/provision.calls"
 case "$operation" in
+  toolchain-verify)
+    [ "${FIXTURE_MISSING:-}" != "$environment" ] || exit 2 ;;
   toolchain-env)
     [ "${FIXTURE_MISSING:-}" != "$environment" ] || exit 2
     printf "export PATH='%s/tools/%s/bin:%s'\n" "$FIXTURE_ROOT" "$environment" "$PATH"
@@ -159,9 +161,19 @@ mkdir "$scratch/cases/ordinary/workdir/$newline_directory"
 ln -s ../../../../shared.kio "$scratch/cases/ordinary/workdir/$newline_directory/leaf.kio"
 export FIXTURE_ROOT="$scratch" KIO_CI_SCHEDULE=DISABLE KIO_CI_SCHEDULER_BIN="$scratch/bin/runner"
 export TMPDIR="$scratch/tmp"
-unset KIO_DEBUG_SAMPLE_IMPL_SEED KIO_DEBUG_SAMPLE_IMPL_SCOPE
+unset KIO_DEBUG_SAMPLE_IMPL_SEED KIO_DEBUG_SAMPLE_IMPL_SCOPE KIO_CI_TOOLCHAIN_PROBE
+# A local probe must keep the current compiler when only the older
+# endpoint is absent. Probe only once per pair, without installing tools.
+FIXTURE_MISSING=typescript5_0 sh "$scratch/ci/infra/baseline-environments.sh" \
+  probe ts,js sample >"$scratch/status.tsv" 2>"$scratch/probe.log" || fail 'local probe failed'
+printf 'js\tdevelopment\tupper\tready\nts\ttypescript5_0\tlower\tmissing\nts\tdevelopment\tupper\tready\n' >"$scratch/expected.tsv"
+diff -u "$scratch/expected.tsv" "$scratch/status.tsv" || fail 'wrong available versions'
+[ "$(wc -l <"$scratch/provision.calls" | tr -d ' ')" = 3 ] || fail 'wrong probe count'
+grep -q 'ts/typescript5_0' "$scratch/probe.log" || fail 'missing environment not reported'
+: >"$scratch/provision.calls"
 run_fixture() {
-  sh "$scratch/ci/run-tests.sh" --baseline-environments --impls=SAMPLE_IMPL --impl-seed=7 \
+  case " $* " in *" --impl-version="*|*" --toolchain-environment="*) ;; *) set -- --impl-version=sample "$@" ;; esac
+  sh "$scratch/ci/run-tests.sh" --baseline-environments --sample-impls --impl-seed=7 \
     --cases-dir="$scratch/cases" --cache-base="$scratch/cache" --jobs=1 \
     "--impl-def=name=kio@ts,kio=$scratch/bin/kio,runner=$scratch/bin/runner,target=ts" \
     "--check=$scratch/check.sh" "$@"
@@ -185,27 +197,27 @@ cmp "$scratch/first.map" "$scratch/replay.map" || fail 'seed did not replay choi
 for environment in development typescript5_0; do
   [ "$(grep -c "^toolchain-env ts $environment$" "$scratch/provision.calls" || :)" -le 2 ] || fail 'environment resolved per case'
 done
-if ! KIO_DEBUG_SAMPLE_IMPL_SCOPE=checks/orchestrators/contrib-tests \
-    run_fixture --impl-seed=0 >"$scratch/contrib.log" 2>&1; then
+if ! (KIO_DEBUG_SAMPLE_IMPL_SCOPE=checks/orchestrators/contrib-tests \
+    run_fixture --impl-seed=0) >"$scratch/contrib.log" 2>&1; then
   cat "$scratch/contrib.log" >&2; fail 'contrib fixture execution failed'
 fi
 awk -F '\t' '/^baseline-impl-map:/ && $6 != "development" { exit 1 }' "$scratch/contrib.log" || \
   fail 'untrusted contribution scope selected historical endpoint'
-if KIO_DEBUG_SAMPLE_IMPL_SCOPE=checks/orchestrators/contrib-tests \
-    run_fixture --toolchain-environment=typescript5_0 >"$scratch/contrib-override.log" 2>&1; then
+if (KIO_DEBUG_SAMPLE_IMPL_SCOPE=checks/orchestrators/contrib-tests \
+    run_fixture --toolchain-environment=typescript5_0) >"$scratch/contrib-override.log" 2>&1; then
   fail 'historical environment override bypassed contribution scope'
 fi
-grep -q 'contribution cases require their current-tested environments' "$scratch/contrib-override.log" || \
+grep -q 'contribution cases require their upper test environments' "$scratch/contrib-override.log" || \
   fail 'historical contribution override was not diagnosed'
-if FIXTURE_MISSING=development run_fixture >"$scratch/missing.log" 2>&1; then fail 'missing selected environment passed'; fi
-grep -q 'selected baseline tool environment is unavailable' "$scratch/missing.log" || fail 'missing endpoint was not diagnosed'
+if (FIXTURE_MISSING=development run_fixture) >"$scratch/missing.log" 2>&1; then fail 'missing selected environment passed'; fi
+grep -q 'required implementation unavailable: kio@ts' "$scratch/missing.log" || fail 'missing endpoint was not diagnosed'
 if run_fixture --impl-seed=00 >"$scratch/invalid.log" 2>&1; then fail 'noncanonical seed passed'; fi
 for backend in java haskell; do
   baseline=v21; [ "$backend" != haskell ] || baseline=ghc9_10
   environments=$(sh "$scratch/ci/infra/baseline-environments.sh" resolve "$backend" "$baseline" both)
   [ "$environments" = development ] || fail 'identical endpoint IDs were not deduplicated'
 done
-if sh "$scratch/ci/infra/baseline-environments.sh" resolve ts v99 minimum >/dev/null 2>&1; then fail 'unknown baseline passed'; fi
+if sh "$scratch/ci/infra/baseline-environments.sh" resolve ts v99 lower >/dev/null 2>&1; then fail 'unknown baseline passed'; fi
 sh "$scratch/ci/install-target-language-toolchains.sh" ts --baseline v5_0 --endpoint both --plan >"$scratch/installer.log"
 grep -q 'fixture tool ts/typescript5_0' "$scratch/installer.log" || fail 'installer omitted minimum'
 grep -q 'fixture tool ts/development' "$scratch/installer.log" || fail 'installer omitted current endpoint'
@@ -252,34 +264,199 @@ if sh "$scratch/ci/infra/check-retained-output.sh" js es2020 "$scratch/bin/retai
 fi
 grep -q 'frozen file inventory differs' "$scratch/inventory.log" || fail 'unrecorded artifact was not diagnosed'
 
-# Two baselines produce two FULL rows, not four endpoint rows. SAMPLE keeps
-# one row and gives both baselines/endpoints a deterministic reachable draw.
-printf 'ts v5_1 typescript5_1 development checker-and-locked-quickjs\n' >>"$scratch/ci/infra/baseline-environments.tsv"
-printf '1\t1\t/cases/example\tkio@ts\t/compiler\t/runner\tts\t\t\texample\n' >"$scratch/rows.tsv"
+# Four different output contracts. The first one is supported through v3.
+printf 'example tool4 compiler\n' >>"$scratch/ci/infra/baseline-implementations.tsv"
+cat >>"$scratch/ci/infra/baseline-environments.tsv" <<'EOF'
+example v1 1 3 tool1 tool3
+example v2 2 - tool2 -
+example v3 3 - tool3 -
+example v4 4 - tool4 -
+EOF
+resolver=$scratch/ci/infra/baseline-environments.sh
+[ "$(sh "$resolver" resolve example v1 upper)" = tool3 ] || fail 'ceiling ignored'
+[ "$(sh "$resolver" resolve example v2 upper)" = tool4 ] || fail 'latest ignored'
+[ "$(sh "$resolver" resolve example v4 both)" = tool4 ] || fail 'identical pins repeated'
+sed 's/example tool4 /example tool5 /' "$scratch/ci/infra/baseline-implementations.tsv" >"$scratch/new"
+mv "$scratch/ci/infra/baseline-implementations.tsv" "$scratch/old"
+mv "$scratch/new" "$scratch/ci/infra/baseline-implementations.tsv"
+[ "$(sh "$resolver" resolve example v1 upper)" = tool3 ] || fail 'upgrade crossed a ceiling'
+[ "$(sh "$resolver" resolve example v2 upper)" = tool5 ] || fail 'uncapped baseline did not advance'
+[ "$(sh "$resolver" resolve example v2 lower)" = tool2 ] || fail 'upgrade changed the floor'
+mv "$scratch/old" "$scratch/ci/infra/baseline-implementations.tsv"
+printf '1\t1\t/cases/example\tkio@example\t/compiler\t/runner\texample\t\t\texample\n' >"$scratch/rows.tsv"
 printf '/cases/example\tparametric\n' >"$scratch/policies.tsv"
-sh "$scratch/ci/infra/baseline-environments.sh" expand "$scratch/rows.tsv" "$scratch/policies.tsv" \
-  full 0 fixture /cases "$scratch/full.tsv"
-[ "$(wc -l <"$scratch/full.tsv" | tr -d ' ')" = 2 ] || fail 'FULL multiplied endpoint count'
-awk -F '\t' '$12 != "development" { exit 1 }' "$scratch/full.tsv" || fail 'FULL did not use current endpoint'
-: >"$scratch/draws.tsv"
+expand_example() {
+  sh "$scratch/ci/infra/baseline-environments.sh" expand "$scratch/rows.tsv" "$scratch/policies.tsv" \
+    "$1" "$2" fixture /cases "$scratch/plan.tsv"
+  cut -f 11,12 "$scratch/plan.tsv" | tr '\t' ' ' >"$scratch/pairs"
+}
+printf '%s\n' 'v1 tool1' 'v2 tool2' 'v3 tool3' 'v4 tool4' >"$scratch/lower"
+printf '%s\n' 'v1 tool3' 'v2 tool4' 'v3 tool4' 'v4 tool4' >"$scratch/upper"
+cat "$scratch/lower" "$scratch/upper" | LC_ALL=C sort -u >"$scratch/both"
+for choice in lower upper both; do
+  expand_example "$choice" 0
+  diff -u "$scratch/$choice" "$scratch/pairs" || fail "wrong version pairs for $choice"
+done
+: >"$scratch/draws"
 seed=0
 while [ "$seed" -lt 64 ]; do
-  sh "$scratch/ci/infra/baseline-environments.sh" expand "$scratch/rows.tsv" "$scratch/policies.tsv" \
-    sample "$seed" fixture /cases "$scratch/draw.tsv"
-  [ "$(wc -l <"$scratch/draw.tsv" | tr -d ' ')" = 1 ] || fail 'SAMPLE multiplied execution count'
-  cut -f 11,12 "$scratch/draw.tsv" >>"$scratch/draws.tsv"
+  expand_example sample "$seed"
+  [ "$(cut -d ' ' -f 1 "$scratch/pairs" | paste -sd , -)" = v1,v2,v3,v4 ] ||
+    fail 'version draw did not cover each baseline exactly once'
+  cat "$scratch/pairs" >>"$scratch/draws"
   seed=$((seed + 1))
 done
-for selection in 'v5_0 typescript5_0' 'v5_0 development' 'v5_1 typescript5_1' 'v5_1 development'; do
-  selection_baseline=${selection%% *}
-  selection_environment=${selection#* }
-  awk -F '\t' -v baseline="$selection_baseline" -v environment="$selection_environment" '$1 == baseline && $2 == environment { found = 1 } END { exit !found }' \
-    "$scratch/draws.tsv" || fail "unreachable alternative $selection"
-done
+LC_ALL=C sort -u "$scratch/draws" >"$scratch/observed"
+diff -u "$scratch/both" "$scratch/observed" || fail 'version draws did not cover exactly the eligible pairs'
 printf '/cases/example\tcurrent-only\n' >"$scratch/policies.tsv"
-sh "$scratch/ci/infra/baseline-environments.sh" expand "$scratch/rows.tsv" "$scratch/policies.tsv" \
-  sample 0 fixture /cases "$scratch/current.tsv"
-awk -F '\t' '$12 != "development" { exit 1 }' "$scratch/current.tsv" || fail 'contribution policy selected historical tool'
+expand_example both 0
+diff -u "$scratch/upper" "$scratch/pairs" || fail 'contribution policy selected historical tool'
+
+# The local inventory is independent of the developer's installed tools.
+# Include a user mise install, an owned install, a duplicate and a bad tool.
+local_root="$scratch/local tools"
+fake_checker() {
+  mkdir -p "$1"
+  printf '#!/bin/sh\nnode --version >/dev/null || exit 1\nprintf "Version %s\\n"\n' "$2" >"$1/tsc"
+  chmod +x "$1/tsc"
+}
+fake_checker "$local_root/path" 5.0.2
+fake_checker "$local_root/user/installs/npm-typescript/a/node_modules/.bin" 5.0.2
+fake_checker "$local_root/user/installs/npm-typescript/b/node_modules/.bin" 5.7.0
+fake_checker "$local_root/general/installs/npm-typescript/c/node_modules/.bin" 5.8.1-beta
+fake_checker "$local_root/private/mise/data/installs/npm-typescript/d/node_modules/.bin" 6.1.0
+fake_checker "$local_root/private/mise/data/installs/npm-typescript/e/node_modules/.bin" 4.9.9
+printf '#!/bin/sh\nprintf "v24.0.0\\n"\n' >"$local_root/path/node"
+chmod +x "$local_root/path/node"
+# shellcheck disable=SC1091
+. "$repo_root/ci/infra/python.sh"
+python=$(command -v "$CI_PYTHON")
+( OS=Windows_NT MSYSTEM=""; . "$scratch/ci/infra/python.sh"; test "$CI_PYTHON" = python )
+( OS="" MSYSTEM=MINGW64; . "$scratch/ci/infra/python.sh"; test "$CI_PYTHON" = python )
+( OS="" MSYSTEM=""; . "$scratch/ci/infra/python.sh"; test "$CI_PYTHON" = python3 )
+local_inventory() {
+  # Simulate Windows text output. The shell reads the last field literally.
+  PATH="$local_root/path" HOME="$local_root" MISE_DATA_DIR="$local_root/user" \
+    KIO_GENERAL_MISE_DATA_DIR="$local_root/general" KIO_TOOLCHAINS_ROOT="$local_root/private" \
+    "$python" -c '
+import runpy, sys
+sys.stdout.reconfigure(newline="\r\n")
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+' "$scratch/ci/infra/baseline-local.py" ts <<'EOF'
+ts v5_0 lower upper checker 5.0 5
+ts later lower upper checker 5.7 -
+ts future lower upper checker 7 -
+EOF
+}
+printf '%s\n' 'v5_0 5.0.2' 'v5_0 5.7.0' 'later 5.7.0' 'later 6.1.0' 'future missing' >"$scratch/expected"
+check_local_checker() {
+  local_inventory >"$scratch/inventory.tsv" 2>"$scratch/local.log" || { cat "$scratch/local.log" >&2; fail 'local discovery'; }
+  awk -F '\t' '$4 == "ready" { split($2, id, "-"); print $5, id[2] }
+               $4 == "missing" { print $2, "missing" }' "$scratch/inventory.tsv" >"$scratch/observed"
+  diff -u "$scratch/expected" "$scratch/observed" || fail 'wrong installed versions, bounds or duplicates'
+  # Force a non-default checker and inspect the actual worker.
+  awk -F '\t' '$5 == "v5_0" && $2 ~ /^local-5[.]7[.]0-/' "$scratch/inventory.tsv" >"$scratch/one.tsv"
+  : >"$scratch/checker.calls"
+  (PATH="$local_root/path:$PATH" KIO_CI_TOOLCHAIN_PROBE="$scratch/one.tsv" \
+      run_fixture --impl-version=any '^ordinary$') >"$scratch/local-run.log" 2>&1 || {
+    cat "$scratch/local-run.log" >&2; fail 'local checker execution failed'
+  }
+  [ "$(cat "$scratch/checker.calls")" = 'Version 5.7.0' ] || fail 'did not run selected local checker'
+}
+check_local_checker
+# A failing helper earlier on PATH must not mask a working installed one.
+# The activation path must also survive shell quoting literally.
+fallback="$local_root/user/installs/node/it's \$(false) [ok]/bin"
+mkdir -p "$fallback"
+mv "$local_root/path/node" "$fallback/node"
+printf '#!/bin/sh\nexit 1\n' >"$local_root/path/node"
+chmod +x "$local_root/path/node"
+check_local_checker
+# A successful exit from a different program named node is insufficient.
+printf '#!/bin/sh\necho unrelated\n' >"$local_root/path/node"
+check_local_checker
+grep -Fq "it's " "$scratch/one.tsv" || fail 'accepted invalid Node version output'
+mv "$fallback/node" "$local_root/path/node"
+
+# The Java runner checks JAVA_HOME against javac before caching a JAR.
+# Expose the JDK through a directory of links, as with system alternatives.
+jdk="$local_root/selected jdk"
+mkdir -p "$jdk/bin" "$jdk/lib" "$local_root/links" "$scratch/java-cases/installed/workdir"
+: >"$jdk/release"
+: >"$jdk/lib/modules"
+for tool in javac java jar; do
+  printf '#!/bin/sh\nprintf "%%s\\n" "%s 21.0.1"\n' "$tool" >"$jdk/bin/$tool"
+  chmod +x "$jdk/bin/$tool"
+  ln -s "$jdk/bin/$tool" "$local_root/links/$tool"
+done
+cat >"$local_root/path/mvn" <<'EOF'
+#!/bin/sh
+set -eu
+test -x "$JAVA_HOME/bin/javac"
+printf 'Maven 3\n'
+EOF
+chmod +x "$local_root/path/mvn"
+PATH="$local_root/links:$local_root/path" HOME="$local_root" MISE_DATA_DIR="$local_root/user" \
+    KIO_GENERAL_MISE_DATA_DIR="$local_root/general" KIO_TOOLCHAINS_ROOT="$local_root/private" \
+    "$python" "$scratch/ci/infra/baseline-local.py" java >"$scratch/jdk.tsv" <<'EOF'
+java v21 lower upper compiler 21 -
+EOF
+printf 'pkg example;\nbuild {\n  target java {\n    out "out/java";\n    baseline v21;\n  };\n}\n' >"$scratch/java-cases/installed/workdir/example.pkg.kio"
+cat >"$scratch/java-cases/installed/run.sh" <<'EOF'
+#!/bin/sh
+set -eu
+cd "${JAVA_HOME:?missing selected JDK}"
+pwd -P
+EOF
+(cd "$jdk" && pwd -P) >"$scratch/java-cases/installed/expected.stdout"
+printf '0\n' >"$scratch/java-cases/installed/expected.exit"
+: >"$scratch/java-cases/installed/expected.stderr.ignore"
+JAVA_HOME="$scratch/unrelated" KIO_CI_TOOLCHAIN_PROBE="$scratch/jdk.tsv" \
+  sh "$scratch/ci/run-tests.sh" --baseline-environments --impl-version=any \
+    --cases-dir="$scratch/java-cases" --cache-base="$scratch/cache" --jobs=1 \
+    "--impl-def=name=kio@java,kio=$scratch/bin/kio,runner=$scratch/bin/runner,target=java" >"$scratch/jdk.log" 2>&1 || {
+  cat "$scratch/jdk.log" >&2; fail 'worker did not select the discovered JDK'
+}
+# The owned GHCup installation isolates each Cabal version. It does not
+# put a global cabal executable next to ghc.
+ghc_bin=$local_root/private/ghcup/.ghcup/ghc/9.10.3/bin
+cabal_bin=$local_root/private/ghcup/cabal/3.16.1.0
+mkdir -p "$ghc_bin" "$cabal_bin"
+for command in "$ghc_bin/ghc" "$ghc_bin/ghc-pkg" "$cabal_bin/cabal"; do
+  printf '#!/bin/sh\nprintf "9.10.3\\n"\n' >"$command"
+  chmod +x "$command"
+done
+PATH="$local_root/path" HOME="$local_root" KIO_TOOLCHAINS_ROOT="$local_root/private" \
+    "$python" "$scratch/ci/infra/baseline-local.py" haskell >"$scratch/ghcup.tsv" <<'EOF'
+haskell ghc9_10 lower upper compiler 9.10 -
+EOF
+grep -q 'local-9[.]10[.]3-.*ready' "$scratch/ghcup.tsv" || fail 'owned Cabal absent from local GHC environment'
+
+# Observe actual executions as well as the plan. Each checker must run once.
+: >"$scratch/checker.calls"
+run_fixture --impl-version=both '^ordinary$' >"$scratch/both.log" 2>&1 || {
+  cat "$scratch/both.log" >&2; fail 'both checker versions failed'
+}
+printf '%s\n' development typescript5_0 >"$scratch/expected-checkers"
+LC_ALL=C sort "$scratch/checker.calls" >"$scratch/executed-checkers"
+diff -u "$scratch/expected-checkers" "$scratch/executed-checkers" || fail 'wrong checker executions'
+if run_fixture --impl-version=both --toolchain-environment=development >"$scratch/conflict.log" 2>&1; then
+  fail 'accepted conflicting version policy and exact witness'
+fi
+: >"$scratch/checker.calls"
+(FIXTURE_MISSING=typescript5_0 run_fixture --impl-version=sample '^ordinary$') >"$scratch/partial.log" 2>&1 || {
+  cat "$scratch/partial.log" >&2; fail 'partial version draw failed'
+}
+[ "$(cat "$scratch/checker.calls")" = development ] || fail 'available checker was not used'
+grep -q 'ts/typescript5_0' "$scratch/partial.log" || fail 'missing version was not reported'
+if (FIXTURE_MISSING=typescript5_0 run_fixture --all-impls --impl-version=sample '^ordinary$') >"$scratch/strict-sample.log" 2>&1; then
+  fail 'direct strict sample accepted an incomplete pinned pool'
+fi
+grep -q 'required test version unavailable' "$scratch/strict-sample.log" || fail 'strict sample did not diagnose missing pin'
+if (FIXTURE_MISSING=typescript5_0 run_fixture --impl-version=lower '^ordinary$') >"$scratch/strict.log" 2>&1; then
+  fail 'missing minimum silently replaced'
+fi
 mkdir -p "$scratch/cases/workdir-link" "$scratch/root-source"
 cp "$scratch/cases/ordinary/workdir/example.pkg.kio" "$scratch/root-source/example.pkg.kio"
 cp "$scratch/cases/ordinary/workdir/materialized.kio" "$scratch/root-source/materialized.kio"

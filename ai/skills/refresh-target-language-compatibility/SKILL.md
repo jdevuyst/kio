@@ -13,10 +13,12 @@ the native provisioning configuration before changing an endpoint.
 
 ## Review and choose
 
-- Inventory every supported baseline and its minimum/current-tested environment
-  IDs. Exact pins belong to the provisioning configuration and delegated
-  toolchain manifests, never to a second version map in this skill or a test
-  script. Resolve and report actual executable identities and required modes.
+- Inspect `sh ci/infra/baseline-environments.sh catalog`. Account for one
+  latest environment per implementation and the floor and optional ceiling
+  of every supported baseline. Check the lower pin against the floor and
+  the upper pin against the ceiling, or against the shared latest environment
+  for an open-ended baseline. Verify actual executable versions and modes.
+  Keep exact pins in provisioning and delegated manifests.
 - Check authoritative upstream stable releases, support policies, compatibility
   notes, and security advisories. A newer stable release can justify a separate
   compatibility endpoint even without an ordinary dependency-upgrade reason;
@@ -52,8 +54,7 @@ the native provisioning configuration before changing an endpoint.
 Use the shared provisioning entry point and the bounded compatibility harness.
 Keep these three claims separate for each affected backend/baseline:
 
-1. Fresh output works on the selected minimum-line environment and the
-   current-tested environment, with the documented edition, pragmas and modes.
+1. Fresh output works on both the lower and upper test environments, with the documented edition, pragmas and modes.
 2. Genuinely retained output from an identified earlier compiler still works
    under newer supported host tools. Regenerating both sides is not this test.
 3. The same independently authored host source still works after regeneration
@@ -64,8 +65,7 @@ Choose representative existing public-interface witnesses, not the entire
 corpus multiplied by every endpoint. Preserve normal corpus sampling. Record
 the exact native environment, artifact and host identities, the commands and
 outcomes, and any missing directions. An endpoint patch proves that patch, not
-every earlier patch in its release line. A tested current endpoint is not a
-maximum support version.
+every earlier patch in its release line. Only an explicit compatibility ceiling limits the supported range.
 
 JavaScript and TypeScript ordinary runners use the Cargo-locked QuickJS engine;
 changing Node does not vary that runtime evidence. Vary TypeScript only where

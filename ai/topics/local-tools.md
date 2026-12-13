@@ -112,8 +112,8 @@ Prune Docker state only under disk pressure, with no active `docker build` / `do
 ## Toolchain provisioning policy
 
 Linux CI installs all eight backend toolchains for both per-case sampling and
-explicit full-matrix execution. `SAMPLE_IMPL` chooses from every configured
-implementation, so omitting a toolchain would leave an invalid sampling pool.
+explicit full-matrix execution. Hosted Linux requires `--all-impls` even with
+`--sample-impls`. Local discovery checks pinned tools before sampling.
 `ci/impl-toolchain.sh tooling-impls` closes requested tool lists over ambient
 host compilers used by availability-driven checks. An ambient system compiler
 or executable shim is not a substitute for installation from the project mise
@@ -417,7 +417,7 @@ commands that should serialize whole Cargo invocations:
 
 ```sh
 KIO_CI_SERIALIZE_CARGO=1 sh ci/watch-builds.sh
-KIO_CI_SERIALIZE_CARGO=1 sh ci/all.sh SAMPLE_IMPL
+KIO_CI_SERIALIZE_CARGO=1 sh ci/all.sh --sample-impls
 ```
 
 This resource changes scheduling only; Cargo still runs and its fingerprints

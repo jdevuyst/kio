@@ -19,13 +19,13 @@
 #
 # Usage:
 #   sh ci/checks/orchestrators/generative-tests.sh \
-#     [--impls=FULL_IMPL_MATRIX|SAMPLE_IMPL|<name>[,<name>...]] [--count=<N>] [--seed=<N>] \
+#     [--sample-impls] [--impl-version=<policy>] [--all-impls|--impls=<name>[,<name>...]] [--count=<N>] [--seed=<N>] \
 #     [--compiler-jobs=<N>] \
 #     [-- <run-tests args>...]
 #
-# --impls=FULL_IMPL_MATRIX
-#                run all configured impls (default).
-# --impls=SAMPLE_IMPL
+# --all-impls
+#                require the full pool and both pins for version sampling.
+# --sample-impls
 #                for each case, run exactly one applicable impl,
 #                 picked at random per run.
 # --impls=<list>  restrict run-tests to the named comma-separated impls.
@@ -117,10 +117,16 @@ else
   COMPILER_JOBS=adaptive
   COMPILER_JOBS_EXPLICIT=0
 fi
-SAMPLE_IMPL=0
+# shellcheck disable=SC2034 # Read by apply_impls_spec.
+pool_set=0
+SAMPLE_ONE=0
+IMPL_VERSION=
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --sample-impls) SAMPLE_ONE=1 ;;
+    --impl-version=*) apply_impl_version "${1#--impl-version=}" ;;
+    --all-impls) apply_impls_spec ;;
     --impls=*) apply_impls_spec "${1#--impls=}" ;;
     --impls)
       shift
@@ -152,13 +158,15 @@ while [ $# -gt 0 ]; do
     -h|--help)
       configured=$(printf '%s\n' "$ALL_IMPLS" | awk -F"$TAB" 'NF>0 {printf "%s ", $1}')
       cat <<EOF
-Usage: sh $0 [--impls=FULL_IMPL_MATRIX|SAMPLE_IMPL|<name>[,<name>...]] [--count=<N>] [--seed=<N>] [--compiler-jobs=<N>] [-- <run-tests args>...]
+Usage: sh $0 [--sample-impls] [--impl-version=<policy>] [--all-impls|--impls=<name>[,<name>...]] [--count=<N>] [--seed=<N>] [--compiler-jobs=<N>] [-- <run-tests args>...]
 
 Generate a batch of Kio test cases (via kio-gen) and run
 them through the configured Kio implementations via ci/run-tests.sh.
 
---impls=FULL_IMPL_MATRIX runs all configured impls (default).
---impls=SAMPLE_IMPL forwards to run-tests so each case runs on one
+--impl-version=any|sample|lower|upper|both chooses versions per baseline (default any).
+--all-impls uses the full configured pool (the default here) and requires
+both pins when using --impl-version=sample.
+--sample-impls forwards to run-tests so each case runs on one
 applicable impl, picked at random per run. Use for local iteration.
 --impls=<list> restricts to the named impls (comma-separated).
 See TESTING.md § Local iteration.
@@ -346,8 +354,8 @@ set -- "$@" "--check=$REPO_ROOT/ci/checks/per-case/pyright-strict.sh"
 if [ "$COMPILER_JOBS" != adaptive ]; then
   set -- "$@" "--compiler-jobs=$COMPILER_JOBS"
 fi
-if [ "$SAMPLE_IMPL" = 1 ]; then
-  set -- "$@" "--impls=SAMPLE_IMPL"
+if [ "$SAMPLE_ONE" = 1 ]; then
+  set -- "$@" "--sample-impls"
 fi
 
 i=0
@@ -363,4 +371,4 @@ export KIO_PRIME_CHECK_BIN
 
 cd "$REPO_ROOT"
 KIO_DEBUG_SAMPLE_IMPL_SCOPE=checks/orchestrators/generative-tests \
-  sh ci/run-tests.sh --baseline-environments "$@"
+  run_corpus_tests "$@"

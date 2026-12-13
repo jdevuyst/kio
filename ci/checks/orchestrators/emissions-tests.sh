@@ -50,10 +50,16 @@ else
   COMPILER_JOBS=adaptive
   COMPILER_JOBS_EXPLICIT=0
 fi
-SAMPLE_IMPL=0
+# shellcheck disable=SC2034 # Read by apply_impls_spec.
+pool_set=0
+SAMPLE_ONE=0
+IMPL_VERSION=
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --sample-impls) SAMPLE_ONE=1 ;;
+    --impl-version=*) apply_impl_version "${1#--impl-version=}" ;;
+    --all-impls) apply_impls_spec ;;
     --impls=*) apply_impls_spec "${1#--impls=}" ;;
     --impls)
       shift
@@ -93,14 +99,16 @@ while [ $# -gt 0 ]; do
     -h|--help)
       regular=$(printf '%s\n' "$ALL_IMPLS" | awk -F"$TAB" 'NF > 0 {printf "%s ", $1}')
       cat <<EOF
-Usage: sh $0 [--impls=FULL_IMPL_MATRIX|SAMPLE_IMPL|<name>[,<name>...]] [--jobs=<N>] [--compiler-jobs=<N>] [--all-cases | --sample-cases | --case-count=<N>] [--case-seed=<S>] [-- <filter>...]
+Usage: sh $0 [--sample-impls] [--impl-version=<policy>] [--all-impls|--impls=<name>[,<name>...]] [--jobs=<N>] [--compiler-jobs=<N>] [--all-cases | --sample-cases | --case-count=<N>] [--case-seed=<S>] [-- <filter>...]
 
 Validate test-data/emissions and run its success-only custom run.sh cases.
 Each case belongs to one backend bucket and declares exactly that build target.
 
 Implementation coverage:
-  --impls=FULL_IMPL_MATRIX  all backend records (default)
-  --impls=SAMPLE_IMPL       one applicable impl per case
+  --impl-version=any|sample|lower|upper|both  choose versions per baseline (default any)
+  --all-impls  use the full configured pool (the default here) and require
+               both pins when using --impl-version=sample
+  --sample-impls       one applicable impl per case
   --impls=<list>            named comma-separated impl cohort
 
 Case coverage:
@@ -189,7 +197,7 @@ done <"$IMPL_ARGS"
 set -- "$@" "--check=$REPO_ROOT/ci/checks/per-case/fmt-canonical.sh"
 [ -z "$JOBS" ] || set -- "$@" "--jobs=$JOBS"
 [ "$COMPILER_JOBS" = adaptive ] || set -- "$@" "--compiler-jobs=$COMPILER_JOBS"
-[ "$SAMPLE_IMPL" = 0 ] || set -- "$@" --impls=SAMPLE_IMPL
+[ "$SAMPLE_ONE" = 0 ] || set -- "$@" --sample-impls
 
 while IFS= read -r emta_arg; do
   [ -n "$emta_arg" ] || continue
@@ -219,4 +227,4 @@ done <"$PASSTHROUGH_FILE"
 
 printf '\n========== run-tests (emissions) ==========\n'
 KIO_DEBUG_SAMPLE_IMPL_SCOPE=checks/orchestrators/emissions-tests \
-  sh ci/run-tests.sh --baseline-environments "$@"
+  run_corpus_tests "$@"

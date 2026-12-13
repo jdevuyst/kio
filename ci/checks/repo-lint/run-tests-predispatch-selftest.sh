@@ -798,7 +798,7 @@ run_frontend_harness() {
       "--check=$frontend_check" "$@"
 }
 for frontend_mode in full sample; do
-  if [ "$frontend_mode" = full ]; then set --; else set -- --impls=SAMPLE_IMPL --impl-seed=7; fi
+  if [ "$frontend_mode" = full ]; then set --; else set -- --sample-impls --impl-seed=7; fi
   run_frontend_harness "$@" --baseline-environments || { cat "$scratch/frontend.log" >&2; exit 1; }
   if [ "$(wc -l <"$scratch/frontend.calls")" -ne 6 ] ||
      [ "$(sort -u "$scratch/frontend.calls" | wc -l)" -ne 6 ] ||
@@ -1364,7 +1364,7 @@ fi
 
 : >"$unknown_target_dir/case/UNKNOWN_BUILD_TARGET"
 if ! run_package_shape_harness unknown-target "$scratch/bin/runner" \
-    --impls=FULL_IMPL_MATRIX \
+    --all-impls \
     --impl-def="name=rust,kio=$scratch/bin/kio-a,runner=$scratch/bin/runner,target=rust" \
     --impl-def="name=skip,kio=$scratch/bin/kio-a,runner=SKIP,target=js"; then
   cat "$unknown_target_dir/harness.log" >&2
@@ -1383,7 +1383,7 @@ fi
 for unknown_target_seed in 0 1; do
   : >"$unknown_target_dir/runner.log"
   run_package_shape_harness unknown-target "$scratch/bin/runner" \
-      --impls=SAMPLE_IMPL --impl-seed="$unknown_target_seed" \
+      --sample-impls --impl-seed="$unknown_target_seed" \
       --impl-def="name=rust,kio=$scratch/bin/kio-a,runner=$scratch/bin/runner,target=rust" \
       --impl-def="name=skip,kio=$scratch/bin/kio-a,runner=SKIP,target=js"
   [ "$(wc -l <"$unknown_target_dir/runner.log" | tr -d ' ')" -eq 1 ]
@@ -1590,7 +1590,7 @@ assert_test_only_execution only
 : >"$scratch/test-only-selections"
 for test_only_seed in 0 1; do
   run_package_shape_harness test-only-multiple "$scratch/bin/runner" \
-      --impls=SAMPLE_IMPL --impl-seed="$test_only_seed" \
+      --sample-impls --impl-seed="$test_only_seed" \
       --impl-def="name=skip,kio=$scratch/bin/kio-a,runner=SKIP,target=js" \
       --impl-def="name=wrong-target,kio=$scratch/bin/kio-a,runner=SKIP,target=rust"
   test_only_selected=$(awk -F "$TAB" '/^sample-impl-map:/ { print $5 }' \
@@ -2318,12 +2318,12 @@ if ! PATH="$scratch/bin:$PATH" \
     --cases-dir="$scratch/cases" \
     --cache-base="$scratch/cache" \
     --jobs=1 \
-    --impls=SAMPLE_IMPL \
+    --sample-impls \
     --impl-def="name=js,kio=$scratch/bin/kio-a,runner=$scratch/bin/runner,target=js" \
     --impl-def="name=rust,kio=$scratch/bin/kio-b,runner=$scratch/bin/runner,target=rust" \
     -- '^bucket/(a_js|b_rust|f_custom)$' >"$scratch/sample-impl.log" 2>&1; then
   cat "$scratch/sample-impl.log" >&2
-  printf 'run-tests-predispatch-selftest: SAMPLE_IMPL fixture failed\n' >&2
+  printf 'run-tests-predispatch-selftest: --sample-impls fixture failed\n' >&2
   exit 1
 fi
 sed -n '/^pass \[/p' "$scratch/sample-impl.log" >"$scratch/sample-impl.report"
@@ -2333,7 +2333,7 @@ for sample_case in a_js b_rust f_custom; do
     "$scratch/sample-impl.report" || true)
   if [ "$sample_case_rows" -ne 1 ]; then
     cat "$scratch/sample-impl.log" >&2
-    printf 'run-tests-predispatch-selftest: SAMPLE_IMPL selected %s rows for %s (expected 1)\n' \
+    printf 'run-tests-predispatch-selftest: --sample-impls selected %s rows for %s (expected 1)\n' \
       "$sample_case_rows" "$sample_case" >&2
     exit 1
   fi
@@ -2344,7 +2344,7 @@ if [ "$sample_impl_rows" -ne 3 ] ||
    [ "$(wc -l <"$scratch/sample-impl.od" | tr -d ' ')" -ne 1 ] ||
    grep -Fq 'sample-impl-map:' "$scratch/sample-impl.log"; then
   cat "$scratch/sample-impl.log" >&2
-  printf 'run-tests-predispatch-selftest: SAMPLE_IMPL changed selection or serial canonical dispatch\n' >&2
+  printf 'run-tests-predispatch-selftest: --sample-impls changed selection or serial canonical dispatch\n' >&2
   exit 1
 fi
 
@@ -2410,7 +2410,7 @@ run_seeded_impl_fixture() {
       --cases-dir="$scratch/cases" \
       --cache-base="$scratch/cache" \
       --jobs=1 \
-      --impls=SAMPLE_IMPL \
+      --sample-impls \
       --impl-def="name=js,kio=$scratch/bin/kio-a,runner=$scratch/bin/runner,target=js" \
       --impl-def="name=rust,kio=$scratch/bin/kio-b,runner=$scratch/bin/runner,target=rust" \
       -- '^bucket/(a_js|b_rust|f_custom)$' >"$scratch/$rsif_label.log" 2>&1
@@ -2421,7 +2421,7 @@ for seeded_spec in zero-a:0 zero-b:0 max:4294967295 move-a:1 move-b:1; do
   seeded_value=${seeded_spec#*:}
   if ! run_seeded_impl_fixture "seeded-impl-$seeded_label" "$seeded_value"; then
     cat "$scratch/seeded-impl-$seeded_label.log" >&2
-    printf 'run-tests-predispatch-selftest: seeded SAMPLE_IMPL fixture failed for %s\n' \
+    printf 'run-tests-predispatch-selftest: seeded --sample-impls fixture failed for %s\n' \
       "$seeded_value" >&2
     exit 1
   fi
@@ -2442,7 +2442,7 @@ if ! cmp -s "$scratch/seeded-impl-zero-a.map" \
    [ "$(grep -Fxc 'sample-impl-map:	direct/regular	cases	bucket/f_custom	js' \
        "$scratch/seeded-impl-move-a.map" || true)" -ne 1 ] ||
    [ "$(wc -l <"$scratch/sample-impl.od" | tr -d ' ')" -ne 1 ]; then
-  printf 'run-tests-predispatch-selftest: deterministic SAMPLE_IMPL mapping is incomplete, unstable, unmoved, or reached randomness\n' >&2
+  printf 'run-tests-predispatch-selftest: deterministic --sample-impls mapping is incomplete, unstable, unmoved, or reached randomness\n' >&2
   exit 1
 fi
 
@@ -2475,7 +2475,7 @@ run_seeded_impl_domain_fixture() {
       --cases-dir="$scratch/cases" \
       --cache-base="$scratch/cache" \
       --jobs=1 \
-      --impls=SAMPLE_IMPL \
+      --sample-impls \
       --impl-def="name=js-a,kio=$scratch/bin/kio-a,runner=$scratch/bin/runner,target=js" \
       --impl-def="name=js-b,kio=$scratch/bin/kio-a,runner=$scratch/bin/runner,target=js" \
       --impl-def="name=rust,kio=$scratch/bin/kio-b,runner=$scratch/bin/runner,target=rust" \
@@ -2489,7 +2489,7 @@ if ! run_seeded_impl_domain_fixture seeded-domain-regular regular direct 0 ||
      dyn-load-prime direct 0 ||
    ! run_seeded_impl_domain_fixture seeded-domain-corpus regular \
      checks/orchestrators/golden-tests 0; then
-  printf 'run-tests-predispatch-selftest: seeded SAMPLE_IMPL domain fixture failed\n' >&2
+  printf 'run-tests-predispatch-selftest: seeded --sample-impls domain fixture failed\n' >&2
   exit 1
 fi
 
@@ -2509,7 +2509,7 @@ if ! grep -Fqx \
   cat "$scratch/seeded-domain-prime.log" >&2
   cat "$scratch/seeded-domain-dyn-prime.log" >&2
   cat "$scratch/seeded-domain-corpus.log" >&2
-  printf 'run-tests-predispatch-selftest: seeded SAMPLE_IMPL phase/corpus domain did not affect the selected mapping\n' >&2
+  printf 'run-tests-predispatch-selftest: seeded --sample-impls phase/corpus domain did not affect the selected mapping\n' >&2
   exit 1
 fi
 for seeded_domain in regular prime dyn-prime corpus; do
@@ -2519,7 +2519,7 @@ rm "$scratch/cases/bucket/f_custom/DYN_LOAD_PRIME"
 
 for invalid_seed in '' 00 01 -1 4294967296 1x; do
   if run_seeded_impl_fixture invalid-seed "$invalid_seed"; then
-    printf 'run-tests-predispatch-selftest: invalid SAMPLE_IMPL seed accepted: <%s>\n' \
+    printf 'run-tests-predispatch-selftest: invalid --sample-impls seed accepted: <%s>\n' \
       "$invalid_seed" >&2
     exit 1
   fi
@@ -2527,7 +2527,7 @@ for invalid_seed in '' 00 01 -1 4294967296 1x; do
      ! grep -Fq 'KIO_DEBUG_SAMPLE_IMPL_SEED must be canonical decimal in 0..4294967295' \
        "$scratch/invalid-seed.log"; then
     cat "$scratch/invalid-seed.log" >&2
-    printf 'run-tests-predispatch-selftest: invalid SAMPLE_IMPL seed reached dispatch or lacked its diagnostic\n' >&2
+    printf 'run-tests-predispatch-selftest: invalid --sample-impls seed reached dispatch or lacked its diagnostic\n' >&2
     exit 1
   fi
 done
@@ -2542,10 +2542,10 @@ set -e
 unset KIO_DEBUG_SAMPLE_IMPL_SEED
 if [ "$seed_without_sample_status" -ne 2 ] ||
    [ -s "$scratch/seed-without-sample.runner" ] ||
-   ! grep -Fq 'KIO_DEBUG_SAMPLE_IMPL_SEED requires --impls=SAMPLE_IMPL' \
+   ! grep -Fq 'KIO_DEBUG_SAMPLE_IMPL_SEED requires --sample-impls' \
      "$scratch/seed-without-sample.log"; then
   cat "$scratch/seed-without-sample.log" >&2
-  printf 'run-tests-predispatch-selftest: debug implementation seed without SAMPLE_IMPL reached dispatch or lacked its diagnostic\n' >&2
+  printf 'run-tests-predispatch-selftest: debug implementation seed without --sample-impls reached dispatch or lacked its diagnostic\n' >&2
   exit 1
 fi
 

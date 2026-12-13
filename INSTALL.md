@@ -193,8 +193,8 @@ Set selection installs the ordinary development environment, not every retained
 exact version. Selecting a smaller set does not satisfy a check that requires
 all eight languages.
 
-Repository test sampling also selects compatibility endpoints. Prepare those
-explicitly with `--for-tests`; it reads the shared test-environment mapping:
+To sample pinned versions, prepare the compatibility endpoints with
+`--for-tests`. Local discovery can use tools you already have.
 
 ```sh
 sh ci/install-target-language-toolchains.sh --supported-set --for-tests --plan
@@ -269,22 +269,25 @@ baseline test endpoints:
 
 ```sh
 sh ci/install-target-language-toolchains.sh python --baseline v3_10
-sh ci/install-target-language-toolchains.sh python --baseline v3_10 --endpoint minimum
+sh ci/install-target-language-toolchains.sh python --baseline v3_10 --endpoint lower
 sh ci/install-target-language-toolchains.sh python --baseline v3_10 --endpoint both
 ```
 
-A baseline request defaults to `current-tested`. `minimum` selects the reviewed
-exact minimum-line test environment; testing that patch does not prove every
-earlier admitted patch. `both` prepares the two endpoint environments side by
-side, deduplicating identical selections. Each process still selects one:
+A baseline request defaults to `upper`. That installs the version pinned for
+the baseline's ceiling, or the implementation's latest pin for an open-ended
+baseline. `lower` installs the pinned release on the floor line. Testing that
+patch establishes evidence for that patch alone. `both` prepares each distinct
+pin side by side. Select one environment per process.
 
 ```sh
 sh ci/impl-toolchain.sh toolchain-exec python --environment python3_10 -- python3 --version
 sh ci/impl-toolchain.sh toolchain-exec python --environment development -- python3 --version
 ```
 
-The shared `ci/infra/baseline-environments.tsv` mapping references environment
-IDs; native mise configuration/locks and delegated manifests own exact versions.
+The [baseline catalog](ci/infra/baseline-environments.tsv) refers to named
+environments. Each [implementation](ci/infra/baseline-implementations.tsv)
+has one latest environment. Native mise locks and delegated manifests own
+the exact versions.
 Ordinary language/set setup installs the development environment without every
 retained endpoint. A baseline request applies to one explicit language.
 
@@ -325,15 +328,14 @@ Run a smoke build and the baseline local gate:
 ```sh
 sh ci/impl-toolchain.sh toolchain-exec rust --core -- sh ci/cargo.sh build --manifest-path kio-rs/Cargo.toml
 sh ci/install-target-language-toolchains.sh --supported-set --for-tests
-sh ci/impl-toolchain.sh toolchain-exec js,ts,python,rust,go,java,swift,haskell --core -- sh ci/all.sh SAMPLE_IMPL
+sh ci/impl-toolchain.sh toolchain-exec js,ts,python,rust,go,java,swift,haskell --core -- sh ci/all.sh --all-impls --impl-version=sample --sample-impls
 ```
 
-The full baseline gate above is the Linux route and needs all eight languages
-plus the core helpers. Native macOS/Windows jobs run their declared portability
-checks instead. `SAMPLE_IMPL` runs one applicable implementation per case;
-`FULL_IMPL_MATRIX` runs the full matrix, and a comma-separated impl list
-restricts the run. See [`TESTING.md`](TESTING.md) § Local iteration for
-the selector semantics.
+The example uses the complete pinned pool and the core helpers. For a local
+run, `sh ci/all.sh --sample-impls` discovers installed versions on `PATH` and
+in mise and reports which backends it can use. Use `--impls=kio@js,kio@rust`
+to require those backends. Checks outside the matrix still need their own
+tools. See [tool versions](TESTING.md#tool-versions) for the selection rules.
 
 For focused backend validation, prepare the selected languages with `--for-tests`
 and use the bounded checks described in TESTING.md. A partial implementation

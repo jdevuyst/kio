@@ -62,6 +62,10 @@ A handler with no surviving manifest is a **dangling finding** — the ecosystem
   manifest references resolve. The compatibility-maintenance skill owns endpoint
   refresh evidence; it must not become a second editable copy of provisioning pins
   or silently broaden `upgrade-deps`'s reason-driven policy.
+- Trace a latest-pin upgrade through the baseline catalog and exact manifests.
+  Check that every open-ended baseline uses the new upper pin, while all
+  lower pins and bounded upper pins retain their versions unless separately
+  approved. Include environments that previously shared one pin.
 - Historical compatibility endpoints remain distinct from ordinary development
   and release pins: verify that security/EOL maintenance neither silently
   replaces the tested old version nor ignores its execution exposure.

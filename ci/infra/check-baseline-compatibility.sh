@@ -4,7 +4,7 @@ set -eu
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH='' cd -- "$script_dir/../.." && pwd)
 usage() {
-  printf 'Usage: sh ci/infra/check-baseline-compatibility.sh LANGUAGE BASELINE [--endpoint minimum|current-tested|both] [--plan]\n'
+  printf 'Usage: sh ci/infra/check-baseline-compatibility.sh LANGUAGE BASELINE [--endpoint lower|upper|both] [--plan]\n'
 }
 [ "$#" -ge 2 ] || { usage >&2; exit 2; }
 language=$1 baseline=$2

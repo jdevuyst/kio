@@ -94,7 +94,7 @@ Private helpers do not need `///`. If a declaration is not worth documenting for
 
 ## Running
 
-The orchestrator at `ci/checks/orchestrators/poc-tests.sh` walks `test-data/poc/*/` and runs each case against every applicable emitter. Flags match `golden-tests.sh`: `--impls=FULL_IMPL_MATRIX`, `--impls=SAMPLE_IMPL`, `--impls=<name>[,<name>...]`, `--jobs=<N>`, and positional EREs after `--` filter cases.
+The orchestrator at `ci/checks/orchestrators/poc-tests.sh` walks `test-data/poc/*/` and runs each case against every applicable emitter. Flags match `golden-tests.sh`: `--all-impls`, `--sample-impls`, `--impls=<name>[,<name>...]`, `--jobs=<N>`, and positional EREs after `--` filter cases.
 
 ```sh
 sh ci/checks/orchestrators/poc-tests.sh

@@ -6,7 +6,9 @@ resolve_typed_checker() (
   # The command runs inside npm's project-local executable environment.
   # shellcheck disable=SC2016
   checker_probe='command -v "$KIO_TYPED_CHECKER"'
-  if command -v mise >/dev/null 2>&1 &&
+  if [ -n "${KIO_TOOLCHAIN_ENVIRONMENT:-}" ]; then
+    selected=$(command -v "$checker_name") || return 1
+  elif command -v mise >/dev/null 2>&1 &&
      selected=$(cd "$checker_dir" && mise which "$checker_name" 2>/dev/null) &&
      [ -n "$selected" ]; then
     :

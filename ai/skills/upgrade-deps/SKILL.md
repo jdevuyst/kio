@@ -83,10 +83,15 @@ descriptors. The canonical owner is `kio-rs/src/cmd/build/native_package.rs`.
   supported minimum and development Python via
   `test-data/emissions/python/native_packages` and
   `test-data/emissions/python/portable_wheel_imports`.
+
 The [compatibility refresh](../refresh-target-language-compatibility/SKILL.md)
-maintains minimum/current-tested endpoint evidence; that distinct task does not
-relax this skill's reason-driven upgrade policy or authorize raising a generation
-baseline's public floor.
+maintains lower and upper endpoint evidence. A justified upgrade can advance
+the implementation's latest pin. Run
+`sh ci/infra/baseline-environments.sh catalog` before and after the upgrade.
+Preserve every lower pin and every explicit ceiling pin.
+If an endpoint shares the old latest environment, give it a separate
+environment before advancing the latest pin. Verify both endpoints on affected
+baselines. Changing a compatibility bound requires its own approval.
 
 Proof tools have native release pins in `verification/lean/lean-toolchain` and
 `verification/verus/verus-version`. For a justified update, refresh the matching

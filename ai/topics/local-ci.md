@@ -93,7 +93,7 @@ machine-specific timing target into a universal CI deadline.
 
 ## End-to-end sweeps
 
-`sh ci/all.sh SAMPLE_IMPL` runs the same check categories as the Linux GitHub gate. Each selected matrix case chooses an applicable backend, a concrete generation baseline, and one distinct execution endpoint, then runs once. Prepare the pool explicitly with `sh ci/install-target-language-toolchains.sh --supported-set --for-tests`; ordinary language/set setup installs development tools. Each check is also invocable individually as `sh ci/checks/<bucket>/<name>.sh` (see [`ai/topics/repo-layout.md`](repo-layout.md) for the `ci/` bucket structure).
+`sh ci/all.sh --sample-impls` runs the same check categories as the Linux GitHub gate. For each case, draw one applicable backend and test every applicable generation baseline. The default `--impl-version=any` discovers compatible installed versions. To prepare the full pinned pool for `--all-impls --impl-version=sample`, run `sh ci/install-target-language-toolchains.sh --supported-set --for-tests`. Each check is also invocable individually as `sh ci/checks/<bucket>/<name>.sh` (see [`ai/topics/repo-layout.md`](repo-layout.md) for the `ci/` bucket structure).
 
 The Linux GitHub gate and ordinary local `ci/all.sh` runs discover
 [proof verification](../../verification/README.md) with the other checks.
@@ -101,20 +101,25 @@ The hosted macOS and Windows jobs run their selected portability checks.
 
 `ci/all.sh` is intentionally discovery-based over the standard check buckets, not a hand-maintained scheduler list. Keep that shape when changing broad-gate reporting or scheduling: adding a new orchestrator, repo-lint check, or hygiene check in the bucket layout should make the broad gate pick it up without another edit. Leaf work is admitted by `ci/schedule.sh`: corpus `(case, binary)` units consume work slots, while top-level Cargo and other compiler-producing commands use the independent compiler resource. Early-error visibility belongs in compact progress/failure events, not in a bespoke scheduler list or full live log streaming: `ci/run-tests.sh` emits live `FAIL [...]` markers for completed failing parallel units, while `ci/all.sh` keeps final task logs buffered and deterministic.
 
-`sh ci/all.sh FULL_IMPL_MATRIX` runs the full implementation matrix and is much heavier. When backend-divergence coverage matters, a focused golden run with `--impls=FULL_IMPL_MATRIX` is usually narrower than a repository-wide `ci/all.sh FULL_IMPL_MATRIX`.
+`sh ci/all.sh --all-impls` runs the full implementation matrix and is much heavier. When backend-divergence coverage matters, a focused golden run with `--all-impls` is usually narrower than a repository-wide `ci/all.sh --all-impls`.
 
-Full coverage adds applicable concrete baselines at their current-tested
-environments, not the historical tool cross-product. The shared
-[mapping](../../ci/infra/baseline-environments.tsv) contains IDs only;
-provisioning owns exact pins. SAMPLE_IMPL chooses equally at each level,
-deduplicates equal endpoint IDs, and never substitutes an installed subset.
-JS runtime evidence remains Cargo-locked QuickJS. TS draws select the actual
-`tsc` checker; its ordinary runtime also remains QuickJS. Native Node
-minimum/current evidence uses bounded existing independent hosts.
-See [`TESTING.md`](../../TESTING.md#local-iteration) for fixture applicability
-and the explicit bounded compatibility command.
+For each baseline, `--impl-version=any|sample|lower|upper|both` controls the
+tool versions. `any` draws a compatible version from PATH and installed mise
+tools. Discovery tries compatible helpers in search order. For example, a
+broken Node on PATH can give way to an installed Node that runs the selected
+TypeScript checker. Each selected environment is prepared once before workers
+start. Keep tool-specific settings, such as Java’s `JAVA_HOME` and Swift’s
+`SDKROOT`, with discovery or pinned provisioning. Workers load the prepared
+environment before capturing compiler commands.
+`sample` draws a pinned endpoint. `lower` tests the floor and `upper`
+tests the ceiling if bounded, otherwise the latest pin for the implementation.
+`both` exercises each distinct endpoint once. See [tool versions](../../TESTING.md#tool-versions)
+for missing tools, source preservation, embedded QuickJS and native witnesses.
+For a release gate require the complete pinned pool with
+`--all-impls --impl-version=sample`. Add `--sample-impls` for the normal
+broad gate. Case coverage remains a separate decision.
 
-GitHub CI uses two layers. Linux runs directly on the hosted Ubuntu runner, with mise installing the complete eight-backend tool pool from the shared root pins. Scheduled and default manual runs use `ci/all.sh SAMPLE_IMPL --sample-cases --impl-verification=dyn-load-prime --case-coverage=dyn-load-prime:10`: one applicable regular implementation per selected case, plus the separately selected direct-Prime and dynamic-Prime verifier rows. Case sampling is independent of implementation sampling. The dynamic differential's eligible cases all belong to `00_success`, so its existing seeded per-bucket cap of 10 selects 10 cases total; the eligibility lint rejects markers outside that bucket. `workflow_dispatch` exposes independent `implementation_coverage=full` and `case_coverage=full` opt-ins. Full implementation coverage changes the per-case multiplicity; full case coverage removes case narrowing, including the dynamic differential's 10-case cap. Neither changes local command defaults. Locally regular goldens, direct Prime, POC, and emissions default to all cases, while dynamic Prime samples 50 per bucket; see § Scoping a test pass.
+GitHub CI uses two layers. Linux runs directly on the hosted Ubuntu runner, with mise installing the complete eight-backend tool pool from the shared root pins. Scheduled and default manual runs use `ci/all.sh --all-impls --impl-version=sample --sample-impls --sample-cases --impl-verification=dyn-load-prime --case-coverage=dyn-load-prime:10`: one applicable regular implementation per selected case, plus the separately selected direct-Prime and dynamic-Prime verifier rows. Case sampling is independent of implementation sampling. The dynamic differential's eligible cases all belong to `00_success`, so its existing seeded per-bucket cap of 10 selects 10 cases total; the eligibility lint rejects markers outside that bucket. `workflow_dispatch` exposes independent `implementation_coverage=full` and `case_coverage=full` opt-ins. Full implementation coverage changes the per-case multiplicity; full case coverage removes case narrowing, including the dynamic differential's 10-case cap. Neither changes local command defaults. Locally regular goldens, direct Prime, POC, and emissions default to all cases, while dynamic Prime samples 50 per bucket; see § Scoping a test pass.
 
 The ordinary hosted runtime caps are 100 per top-level bucket for regular and direct-Prime goldens, 10 each for POCs, castles, and contrib, 10 total for the success-only dynamic-Prime differential, and one emission case per backend bucket. Every narrowed-out case retains its wired case-binary checks, and known-failing reproducers retain their implementation gate. Generation is a separate axis: the generative job still creates 200 programs, checks each frontend rejection, and runs each valid program on an applicable implementation; `--sample-cases` does not reduce its batch. Ordinary loader goldens and the loader POC remain under their owning corpus policy, not the dynamic verifier's sampled policy.
 
@@ -129,9 +134,12 @@ a previously logged seed replays the selection on the dispatched ref when
 the case inventory and cap match; it changes neither coverage axis nor the
 macOS castle sample's five-case cap and JS / TS / Rust / Swift pool.
 
-Both hosted implementation modes install all eight backends because
-`SAMPLE_IMPL` samples the configured pool; it cannot be combined with an
-explicit implementation list. `ci/impl-toolchain.sh tooling-impls` also closes
+Both hosted Linux modes require all eight backends with `--all-impls`.
+For local sampling, `--sample-impls` also works with an explicit list.
+Only `ci/all.sh` discovers the backend pool automatically. Direct corpus
+commands default to their configured backends. For a strict pinned sample
+pass `--all-impls --impl-version=sample` explicitly on either route.
+`ci/impl-toolchain.sh tooling-impls` also closes
 any requested tool list over ambient compilers used by availability-driven
 checks, including compile-only `javac`. Its executable-shim detection does
 not grant runtime implementation eligibility or change case coverage.
@@ -449,9 +457,9 @@ Do not run a broad hygiene script as a prewarm before `ci/all.sh`; that just ser
 
 ### A full run is expensive — scope its invocation, and do not reflex-kill it
 
-`sh ci/all.sh FULL_IMPL_MATRIX` multiplies build and runtime work across the full implementation matrix. Two decisions about it deserve a deliberate pause rather than a reflex, because getting either wrong wastes a large block of CPU and wall-clock:
+`sh ci/all.sh --all-impls` multiplies build and runtime work across the full implementation matrix. Two decisions about it deserve a deliberate pause rather than a reflex, because getting either wrong wastes a large block of CPU and wall-clock:
 
-- **How to invoke it.** Before launching the repository-wide gate, decide whether the change actually needs it (§ When `ci/all.sh` is not required) and at what coverage (`SAMPLE_IMPL` vs `FULL_IMPL_MATRIX`, or a scoped orchestrator run per § Scoping a test pass). Defaulting to `FULL_IMPL_MATRIX` over a scoped run spends the most resources for the least marginal signal when the change surface is narrow — `FULL_IMPL_MATRIX` re-runs the whole matrix including orchestrators a localized change cannot affect.
+- **How to invoke it.** Before launching the repository-wide gate, decide whether the change actually needs it (§ When `ci/all.sh` is not required) and at what coverage (`--sample-impls` vs `--all-impls`, or a scoped orchestrator run per § Scoping a test pass). Defaulting to `--all-impls` over a scoped run spends the most resources for the least marginal signal when the change surface is narrow — `--all-impls` re-runs the whole matrix including orchestrators a localized change cannot affect.
 
   Count both axes before launch: selected cases and applicable implementations,
   including extra verification phases. Aggregate related commands, not just one
@@ -494,11 +502,11 @@ validation. Unmarked cases retain their declared-target eligibility. Marked
 cases retain implementation sampling, case narrowing and case-binary checks,
 and remain excluded from compile-only `runner=SKIP` rows like other custom cases.
 
-- **Integrated local state** — `ci/all.sh SAMPLE_IMPL` exercises every check category with one applicable implementation per matrix case.
-- **Backend-sensitive codegen changes** — run the relevant runtime goldens against every affected backend and the exact affected emission cases. Goldens prove language/runtime behavior through opaque runners; emissions prove the public generated-host or durable artifact contract.
+- **Integrated local state** — `ci/all.sh --sample-impls` exercises every check category with one applicable implementation per matrix case.
+- **Backend changes** — test the changed behavior on every affected backend, including those reached through shared code. Run the relevant runtime goldens and the exact affected emission cases. Check the results for each required case and backend pair. If a sample missed a pair, run it explicitly. If a required toolchain is unavailable locally, use a suitable runner or report the gap and leave validation open. Keep the full coverage required below for new or behaviorally edited goldens.
 - **Dynamic-Prime coverage** — normally retain the broad gate's 50-case-per-bucket dynamic sample and add exact tests for the affected behavior. An isolated host-backend repair does not require every dynamic case. A new runner operation needs its exact dynamic regression and relevant existing-operation controls, not automatically the whole corpus. Require `--case-coverage=dyn-load-prime:all` when changes to loading, interpretation, or shared execution affect sufficiently broad behavior that exact tests plus sampling cannot adequately cover the risk. State the affected boundary and why narrower coverage is insufficient; neither the label "codegen change" nor a closeout gate supplies that argument. This does not relax the mandatory full-matrix, all-case coverage of each new or behaviorally edited golden.
-- **Golden additions or behavioral edits** — run those specific golden cases with `--impls=FULL_IMPL_MATRIX --all-cases` and no conflicting global/root/leaf case policy or raw harness sampling override, unless a phase/CLI subject is inherently single-implementation. Behavioral edits change the case's tested acceptance or rejection, diagnostic subject, semantics, expected result, host/runner contract, or target applicability. Changed source bytes alone do not establish that classification: ordinary-source migrations can preserve the tested behavior while adopting authorized syntax. A syntax or formatter fixture whose asserted spelling changes is behavioral. Mechanical dependency refreshes and the reviewed migrations below use bounded exact full-matrix representatives plus normal harness coverage. A generated host-backend subject is an emission case, not an exception. Keep focused commands anchored and exact; widening to a bucket or corpus does not satisfy this rule.
-- **Emission additions or changes** — run the exact `^<backend>/<case>$` selectors through `emissions-tests.sh --impls=FULL_IMPL_MATRIX`. Each case has one applicable backend, so this proves the selected compiler/backend row without widening the case axis. Emissions never satisfy a runtime backend-completeness cell; pair them with the applicable runtime golden evidence.
+- **Golden additions or behavioral edits** — run those specific golden cases with `--all-impls --all-cases` and no conflicting global/root/leaf case policy or raw harness sampling override, unless a phase/CLI subject is inherently single-implementation. Behavioral edits change the case's tested acceptance or rejection, diagnostic subject, semantics, expected result, host/runner contract, or target applicability. Changed source bytes alone do not establish that classification: ordinary-source migrations can preserve the tested behavior while adopting authorized syntax. A syntax or formatter fixture whose asserted spelling changes is behavioral. Mechanical dependency refreshes and the reviewed migrations below use bounded exact full-matrix representatives plus normal harness coverage. A generated host-backend subject is an emission case, not an exception. Keep focused commands anchored and exact; widening to a bucket or corpus does not satisfy this rule.
+- **Emission additions or changes** — run the exact `^<backend>/<case>$` selectors through `emissions-tests.sh --all-impls`. Each case has one applicable backend, so this proves the selected compiler/backend row without widening the case axis. Emissions never satisfy a runtime backend-completeness cell; pair them with the applicable runtime golden evidence.
 - **Iteration before the local gate** — a narrower scoped subset is fine. See § Scoping a test pass below for which knobs scope by what dimension.
 
 An excessively expensive dynamic stress run may use the documented
@@ -559,13 +567,13 @@ cannot be hidden inside a migration label.
 
 Coverage has two parts:
 
-1. Use each affected corpus's normal harness, with `SAMPLE_IMPL` for matrix
-   coverage. The baseline `ci/all.sh SAMPLE_IMPL` runs ordinary goldens and
+1. Use each affected corpus's normal harness, with `--sample-impls` for matrix
+   coverage. The baseline `ci/all.sh --sample-impls` runs ordinary goldens and
    direct Prime whole. Retain normal sampling for migration-only rows in
    sampled-by-default corpora/leaves, adding exact controls for each affected
    behavior or phase boundary. Broad dynamic-Prime coverage follows the
    risk-based rule above, not the count of mechanically touched sources.
-2. Run anchored exact `FULL_IMPL_MATRIX --all-cases` for every new or behavioral
+2. Run anchored exact `--all-impls --all-cases` for every new or behavioral
    golden and a bounded representative set for distinct migration risks:
    transformation, source/artifact kind, retained error path, positional
    boundary, runner route and backend applicability. Cover interactions that
@@ -594,11 +602,11 @@ Use this table when the change is narrow enough that the affected check surface 
 
 | Change shape | Narrow coverage that usually gates it | Escalate when |
 | --- | --- | --- |
-| `test-data/` case source only | Run the relevant orchestrator with anchored exact case filters. New or behavioral goldens use `--impls=FULL_IMPL_MATRIX --all-cases` without conflicting case policies unless inherently single-implementation. Reviewed mechanical migrations use bounded full-matrix representatives plus normal harness coverage; see the classification and sampling rules above. Every emission uses its exact `<backend>/<case>` filter. For other corpora, choose impl coverage from the behavior under test. Resolve symlinked root modules when mapping affected cases. | Changed runner/expected-output contracts, backend applicability, shared harness assumptions or compiler behavior affect the slice; unresolved migration evidence or divergence requires diagnosis and proportionate broadening. |
+| `test-data/` case source only | Run the relevant orchestrator with anchored exact case filters. New or behavioral goldens use `--all-impls --all-cases` without conflicting case policies unless inherently single-implementation. Reviewed mechanical migrations use bounded full-matrix representatives plus normal harness coverage; see the classification and sampling rules above. Every emission uses its exact `<backend>/<case>` filter. For other corpora, choose impl coverage from the behavior under test. Resolve symlinked root modules when mapping affected cases. | Changed runner/expected-output contracts, backend applicability, shared harness assumptions or compiler behavior affect the slice; unresolved migration evidence or divergence requires diagnosis and proportionate broadening. |
 | Prose-only `docs/`, `specs/`, or `ai/` guidance | Run the relevant markdown, skill, topic, or drift check for that area. | The prose changes a test contract, CLI contract, language behavior, or backend behavior; then run the checks for that contract too. |
 | Repo configuration only | Run the specific `ci/checks/repo-lint/<name>.sh` bucket that owns the configuration. | The config changes how other checks execute, select files, or publish artifacts. |
 | Website rendering, browser REPL, or worker/WASM integration | Website unit/static checks and `npm run browser:smoke` against the existing candidate dist. `npm run check:history-site` is the focused static fixture check; `npm run browser:history` pairs its one fixture build with rendered version navigation. For visible changes, capture changed pages through `npm run browser:capture` and actually inspect desktop/narrow content and surrounding layout. | `website-e2e.sh` builds the production site once, checks artifacts, then runs the same real-browser smoke. Its history check uses one separate tiny fixture build for both static and browser assertions, without Rust/WASM compilation. Screenshots and an agent visual review are change-scoped, not CI prerequisites. |
-| `kio-rs/`, harnesses, orchestrators, per-case checks, or `ci/infra/` runners | Prefer broader integration coverage; for harness and runner infrastructure, a scoped corpus run is rarely enough by itself. | Use `ci/all.sh SAMPLE_IMPL` plus exact affected-backend cases for implementation-sensitive behavior. Repository-wide full-matrix coverage requires the risk argument and explicit direction from the pre-launch checkpoint above. |
+| `kio-rs/`, harnesses, orchestrators, per-case checks, or `ci/infra/` runners | Prefer broader integration coverage; for harness and runner infrastructure, a scoped corpus run is rarely enough by itself. | Use `ci/all.sh --sample-impls` plus exact affected-backend cases for implementation-sensitive behavior. Repository-wide full-matrix coverage requires the risk argument and explicit direction from the pre-launch checkpoint above. |
 
 When adding or changing tracked `*.dep.kio` files under `test-data/`, including
 fixture directories outside `workdir/`, also run
@@ -685,6 +693,18 @@ Treat unresolved local CI failures as a hard precondition on landing work in the
 
 ## Verifying the result: don't lose the exit code — or the evidence
 
+### Reporting host languages
+
+When running a gate that exercises host backends, normally tell the maintainer
+which host languages are available at least once per session. Use the first
+such gate and report any changes on later runs. Base the list on the runner’s
+toolchain checks. If availability was checked only for a subset, say which
+languages were checked. Mention missing tools and any resulting coverage gaps.
+
+Distinguish the available languages from those selected for the gate. Use the
+results to say which backends actually ran, especially when sampling. Keep
+compile-only checks distinct from runtime coverage.
+
 ### Durable broad runs
 
 Do not invoke `ci/all.sh` through `nohup`: its inherited ignored `SIGHUP`
@@ -703,7 +723,7 @@ mkdir -p "$CI_RUN_ROOT"
 RUN_DIR=$(mktemp -d "$CI_RUN_ROOT/ci-run.XXXXXX") || exit
 (
   set +e
-  sh ci/all.sh SAMPLE_IMPL --keep-logs >"$RUN_DIR/ci.log" 2>&1
+  sh ci/all.sh --sample-impls --keep-logs >"$RUN_DIR/ci.log" 2>&1
   rc=$?
   printf '%s\n' "$rc" >"$RUN_DIR/exit.tmp"
   mv "$RUN_DIR/exit.tmp" "$RUN_DIR/exit"
@@ -714,7 +734,7 @@ RUN_DIR=$(mktemp -d "$CI_RUN_ROOT/ci-run.XXXXXX") || exit
 An absent `exit` file means active or interrupted, never success. Reconnect to
 the external supervisor and inspect `ci.log`; do not start a duplicate run.
 
-`sh ci/all.sh SAMPLE_IMPL 2>&1 | tail -n30` is a recurring failure mode, and it costs two separate things.
+`sh ci/all.sh --sample-impls 2>&1 | tail -n30` is a recurring failure mode, and it costs two separate things.
 
 **The exit code.** The pipeline's exit status is `tail`'s (almost always 0), not `ci/all.sh`'s, so a failed run reads as success.
 
@@ -726,7 +746,7 @@ A reliable capture pattern:
 
 ```sh
 # Capture full output to a file; tail for display, exit on the real code.
-log=$(mktemp); sh ci/all.sh SAMPLE_IMPL >"$log" 2>&1; rc=$?; tail -30 "$log"; exit $rc
+log=$(mktemp); sh ci/all.sh --sample-impls >"$log" 2>&1; rc=$?; tail -30 "$log"; exit $rc
 ```
 
 The explicit `rc=$?` preserves the producer's exit status without relying on a shell-option side-effect. Read display excerpts from the retained file, not from a lossy primary pipeline.
@@ -771,7 +791,7 @@ The interval defaults to 300s; `KIO_DEBUG_PROGRESS_INTERVAL=<seconds>` overrides
 Agents and other non-interactive drivers running a broad `ci/all.sh` gate should normally retain per-task logs for the duration of the report, then delete them after extracting the summary and any failure details:
 
 ```sh
-sh ci/all.sh SAMPLE_IMPL --keep-logs
+sh ci/all.sh --sample-impls --keep-logs
 ```
 
 `ci/all.sh` prints the auto-generated log path at startup and repeats it at the end as `logs kept at <dir>/logs/`. Do not leave retained `ci/all.sh` log directories behind after pass/fail/abort triage; remove the printed parent directory once the summary and relevant task logs have been reported. Without `--keep-logs`, `ci/all.sh` deletes its temporary logs by default on pass, fail, and catchable abort.
@@ -782,10 +802,10 @@ Each layer below scopes by a different dimension. Pick the narrowest knob that s
 
 - **Individual gating script** — `sh ci/checks/<bucket>/<name>.sh`. Use when only one bucket is affected (e.g., a markdown-only change → `sh ci/checks/repo-lint/markdown-lint.sh`).
 - **Cargo-level iteration inside `kio-rs/`** — while developing Rust code, prefer the narrowest Cargo command through the repository wrapper (`sh ../ci/cargo.sh test <name>`, `sh ../ci/cargo.sh test --lib <module_filter>`, `sh ../ci/cargo.sh clippy --all-targets -- -D warnings`, or the relevant single-feature command). Save `sh ../ci/checks/hygiene/kio-rs.sh` for integration points or changes that could affect the feature split; it intentionally recompiles/checks several feature configurations.
-- **Orchestrator-level scoping** — `sh ci/checks/orchestrators/golden-tests.sh` (and siblings: `emissions-tests.sh`, `generative-tests.sh`, `poc-tests.sh`, `castle-tests.sh`) accept `--impls=FULL_IMPL_MATRIX|SAMPLE_IMPL|<impl>[,<impl>...]`. See [`TESTING.md`](../../TESTING.md) § Local iteration for the full interaction table.
+- **Orchestrator-level scoping** — `sh ci/checks/orchestrators/golden-tests.sh` (and siblings: `emissions-tests.sh`, `generative-tests.sh`, `poc-tests.sh`, `castle-tests.sh`) accept `--all-impls` or `--impls=<impl>[,<impl>...]`, optionally with `--sample-impls`. See [`TESTING.md`](../../TESTING.md) § Local iteration for the full interaction table.
   - `--impls=kio@js` — restrict to the JS impl. Skips Rust-backend work entirely.
   - `--impls=kio@rust` — restrict to the Rust impl.
-  - `--impls=SAMPLE_IMPL` — for each case, choose one applicable backend/baseline/environment configuration. A single run does not cover every backend or endpoint.
+  - `--sample-impls` — for each case, choose one applicable backend. Test each of its applicable baselines under the selected version policy.
   - `-- --impl-seed=<S>` — replay that corpus's backend, baseline, and actual environment choices using its printed unsigned 32-bit seed. Keep case/generator seeds and coverage unchanged.
 - **Case-level filtering** — `sh ci/run-tests.sh` takes positional filter arguments matched against case names (relative path under `--cases-dir`). Useful when iterating on a specific golden:
 
@@ -802,10 +822,10 @@ Each layer below scopes by a different dimension. Pick the narrowest knob that s
 
   `prime-kio=` is optional unless an enabled check declares `# REQUIRES: prime-kio`; `kio-prime-roundtrip.sh` does. `--exclude=<regex>` is also available (POSIX ERE, repeatable). Most invocations should go through the orchestrators above, which build and snapshot the reduced compiler and assemble the `--impl-def=` lines and `--check=` rows for you; reach for `ci/run-tests.sh` directly only when scoping to one or two cases.
 - **Bucket-level filtering via the orchestrators** — pass positional filters after `--`. Example: `sh ci/checks/orchestrators/golden-tests.sh --impls=kio@rust -- 00_success` runs only the success bucket on the Rust impl.
-- **Run each new or behaviorally edited golden on all applicable impls, with the case axis kept exact** — use `--impls=FULL_IMPL_MATRIX --all-cases` with no conflicting global/root/leaf case policy or raw harness sampling override unless a phase/CLI subject is inherently single-implementation; generated host-backend inspection is an emission subject, not an exception. Classify behavior versus mechanical migration using § Local gate coverage, not changed-file counts. Multiple exact selectors may be batched; do not widen them to a bucket or treat an effectively corpus-wide exact list as focused. Codegen changes or divergence can require more exact cases against affected backends; state the uncovered risk and honor the aggregate-scope checkpoint. Example: `sh ci/checks/orchestrators/golden-tests.sh --impls=FULL_IMPL_MATRIX --all-cases -- '^00_success/my_case$'`.
-- **Run each new or changed emission case exactly** — use `sh ci/checks/orchestrators/emissions-tests.sh --impls=FULL_IMPL_MATRIX -- '^<backend>/<case>$'`. The backend-first layout makes the case single-backend by construction; exact filtering keeps the case axis narrow.
+- **Run each new or behaviorally edited golden on all applicable impls, with the case axis kept exact** — use `--all-impls --all-cases` with no conflicting global/root/leaf case policy or raw harness sampling override unless a phase/CLI subject is inherently single-implementation; generated host-backend inspection is an emission subject, not an exception. Classify behavior versus mechanical migration using § Local gate coverage, not changed-file counts. Multiple exact selectors may be batched; do not widen them to a bucket or treat an effectively corpus-wide exact list as focused. Codegen changes or divergence can require more exact cases against affected backends; state the uncovered risk and honor the aggregate-scope checkpoint. Example: `sh ci/checks/orchestrators/golden-tests.sh --all-impls --all-cases -- '^00_success/my_case$'`.
+- **Run each new or changed emission case exactly** — use `sh ci/checks/orchestrators/emissions-tests.sh --all-impls -- '^<backend>/<case>$'`. The backend-first layout makes the case single-backend by construction; exact filtering keeps the case axis narrow.
 - **Reach for `--prime-only`** when the change touches Kio'-grammar surface (parser, lexer, the verifier). Only IS_KIO_PRIME-marked cases run.
-- **Scope the generative batch** — `sh ci/all.sh SAMPLE_IMPL --gen-count=<N>` overrides the generative-tests orchestrator's default generated-program count. The flag is forwarded as `--count=<N>`, so `sh ci/checks/orchestrators/generative-tests.sh --count=<N>` is the direct equivalent. `--gen-seed=<N>` forwards a deterministic seed as `--seed=<N>` for reproducing or pinning generated cases.
+- **Scope the generative batch** — `sh ci/all.sh --sample-impls --gen-count=<N>` overrides the generative-tests orchestrator's default generated-program count. The flag is forwarded as `--count=<N>`, so `sh ci/checks/orchestrators/generative-tests.sh --count=<N>` is the direct equivalent. `--gen-seed=<N>` forwards a deterministic seed as `--seed=<N>` for reproducing or pinning generated cases.
 
   The separate `fmt-comment-conservation.sh --count=<N> --seed=<N>` gate
   generates unmutated programs and checks comments before and after canonical
@@ -814,17 +834,17 @@ Each layer below scopes by a different dimension. Pick the narrowest knob that s
   `KIO_DEBUG_FMT_RAW_SEED` variables; the orchestrator supplies both before any
   formatting pass. It also checks the exact ordered IDs of comments inserted
   on canonical source lines.
-  When `checks/orchestrators/generative-tests` fails under `ci/all.sh`, the failed-task diagnostics repeat the `kio-gen: seed = <N>`, `kio-gen: count = <N>`, and `kio-gen: prime-only = <bool>` lines. Reproduce the batch with `sh ci/all.sh SAMPLE_IMPL --gen-seed=<N> --gen-count=<N>` or directly with `sh ci/checks/orchestrators/generative-tests.sh --seed=<N> --count=<N>`. For a single case, use the case name and implementation from the `FAIL [<impl>] <case>` line with the direct orchestrator command, for example `sh ci/checks/orchestrators/generative-tests.sh --impls=<impl> --seed=<N> --count=<N> -- <case>`.
-- **Choose top-level implementation coverage explicitly** — `ci/all.sh` accepts exactly one implementation-coverage choice before or after its options:
-  - `sh ci/all.sh SAMPLE_IMPL` — forwards `--impls=SAMPLE_IMPL` to every orchestrator that supports it (`golden-tests`, `emissions-tests`, `generative-tests`, `poc-tests`, `castle-tests`). Each case runs on one of its applicable impls, picked at random per run; an emission case has only its bucket's backend target.
-  - `sh ci/all.sh FULL_IMPL_MATRIX` — runs the full implementation matrix.
-  - `sh ci/all.sh kio@js` or `sh ci/all.sh kio@js kio@rust` — forwards the selected impl list as `--impls=<list>` to the orchestrators that support it. A comma-separated list is also accepted.
-  - `sh ci/all.sh SAMPLE_IMPL --impl-seed=<S>` — replay one implementation seed across all corpus tasks, independently of `--case-seed`.
+  When `checks/orchestrators/generative-tests` fails under `ci/all.sh`, the failed-task diagnostics repeat the `kio-gen: seed = <N>`, `kio-gen: count = <N>`, and `kio-gen: prime-only = <bool>` lines. Reproduce the batch with `sh ci/all.sh --sample-impls --gen-seed=<N> --gen-count=<N>` or directly with `sh ci/checks/orchestrators/generative-tests.sh --seed=<N> --count=<N>`. For a single case, use the case name and implementation from the `FAIL [<impl>] <case>` line with the direct orchestrator command, for example `sh ci/checks/orchestrators/generative-tests.sh --impls=<impl> --seed=<N> --count=<N> -- <case>`.
+- **Choose the backend pool and sampling independently.** `sh ci/all.sh` runs each applicable backend with verified local tools and prints the pool. An empty pool fails. The fixed Prime verifiers remain separate. Other checks retain their own prerequisites.
+  - `sh ci/all.sh --all-impls` requires all eight host backends.
+  - `sh ci/all.sh --impls=kio@js,kio@rust` requires both named backends.
+  - `sh ci/all.sh --sample-impls` draws one applicable backend per case. Add either pool option to sample from that required set. A missing required backend fails before the draw.
+  - `sh ci/all.sh --sample-impls --impl-seed=<S>` replays the implementation draw with the same verified pool. Keep the case and generator seeds separately.
 - **Scope case coverage — a different axis from impl coverage** — how many *cases* of each corpus build and run, independent of how many *impls* each runs on. The two compose. `TESTING.md` § Case coverage is the full reference; the operational points:
   - Case narrowing scopes the **build+run tier only**. A case narrowed out by sampling, a numeric cap, or a named set still runs every `# ROUTING: case-binary` check (`fmt-canonical`, `dep-canonical`, `prime-marker`, `warm-recheck-stable`), so formatting drift, materialized-dependency-tree drift, and the `IS_KIO_PRIME` biconditional stay gated on the whole filtered corpus on every pass. Build/run coverage of cases is traded away, not the implementation selector. Preserve exact runtime coverage for affected behavior on every applicable backend; choose broader dynamic coverage using the risk-based rule in § Local gate coverage, not merely because codegen changed.
   - Defaults with no flag: regular goldens/direct Prime **all**, dynamic Prime **sampled** (50), emissions **all**, POC **all**, castles **sampled** (10), contrib **sampled** (10). This is the everyday local gate.
-  - `sh ci/all.sh SAMPLE_IMPL --sample-cases` — sample every corpus. The fast gate; the normal GitHub command additionally activates `dyn-load-prime` and selects 10 seeded cases from its success-only cohort. Appropriate locally for a broad sanity pass on a change whose blast radius is not the corpus itself.
-  - `sh ci/all.sh SAMPLE_IMPL --all-cases` — every case of every corpus. The exhaustive pass; the only way to get every castle through the local gate.
+  - `sh ci/all.sh --sample-impls --sample-cases` — sample every corpus. The fast gate; the normal Linux GitHub command also requires `--all-impls --impl-version=sample`, activates `dyn-load-prime` and selects 10 seeded cases from its success-only cohort. Appropriate locally for a broad sanity pass on a change whose blast radius is not the corpus itself.
+  - `sh ci/all.sh --sample-impls --all-cases` — every case of every corpus. The exhaustive pass; the only way to get every castle through the local gate.
   - `--case-coverage=<scope>:<all|sample|N|named-set>` — repeatable registered root/leaf override, winning over `--sample-cases` / `--all-cases`. Explicit leaf > explicit root > explicit global > default; the last setting within one scope wins. `sample` uses 100 for regular/direct Prime and 50 for dynamic Prime; explicit numeric caps remain unchanged. An implicit leaf default never activates an inactive verifier. Before building, the golden orchestrator inventories the full marker cohort for each explicitly selected named policy. `N` caps cases **per top-level bucket**. Use `--case-coverage=castles:all` to run the full castle corpus without paying for anything else.
   - `--case-seed=<S>` — pin the draw. One seed covers every sampling corpus, so a single seed replays the whole run's selection; it is inert for a corpus running every case. Each sampling orchestrator prints its effective seed, per-bucket tallies, and selected case names, so a sampled failure always reproduces: rerun with the printed seed, or narrow to the failing case name directly.
   - **A `KNOWN_FAILING` case is never narrowed out.** Its gate — a bug reproducer that starts passing must fail, so the marker gets cleaned up — lives in the impl tier, and its case-binary checks are skipped by contract, so a narrowed-out one would run nothing at all. Sampling, numeric caps, and named sets pin it into the impl tier.
@@ -834,16 +854,16 @@ Each layer below scopes by a different dimension. Pick the narrowest knob that s
 
 **When scoping is *not* appropriate:**
 
-- Changes to `ci/run-tests.sh`, the orchestrators, or the harness infra under `ci/infra/` — a single scoped case run is not enough. Use the broad sampled gate, and add focused `--impls=FULL_IMPL_MATRIX` or explicit-backend runs when the change touches matrix expansion, backend dispatch, or backend-divergence behavior.
+- Changes to `ci/run-tests.sh`, the orchestrators, or the harness infra under `ci/infra/` — a single scoped case run is not enough. Use the broad sampled gate, and add focused `--all-impls` or explicit-backend runs when the change touches matrix expansion, backend dispatch, or backend-divergence behavior.
 - Spec changes that affect multiple buckets (e.g., a new exit-code category, a grammar change that ripples through goldens + generative + prime-marker checks).
 
 ### Flags vs. environment
 
 The six language corpus orchestrators explicitly enable the harness option
 `--baseline-environments`. Direct harness/mock consumers retain their declared
-rows. The harness resolves one verified immutable export fragment per selected
-language/environment before dispatch; workers source it before capturing native
-compiler paths. Repository binaries are prepared with the development toolchain;
+rows. The harness resolves each selected environment once before dispatch.
+Workers read local executable paths as data. Only the pinned provisioning
+helper generates shell fragments. Repository binaries are prepared with the development toolchain;
 endpoint selection applies to tools consuming generated output.
 
 Source dependency fetch and case-binary checks retain canonical source owners.
@@ -852,20 +872,20 @@ implementation checks consume that same copy without fetching relocated path
 dependencies. Copies materialize regular-file links into owned files; other
 links retain their original resolution without traversing directory links.
 Error/custom/`FIXED_BASELINE` subjects preserve source and are
-logged `source-preserved`. Contrib uses current endpoints.
+logged `source-preserved`. Contrib uses pinned upper endpoints.
 `--toolchain-environment=<ID>` is an explicit direct-harness override for bounded
 compatibility witnesses; it requires `--baseline-environments` and never installs
 tools. Neither option changes case eligibility or narrowing.
 
 `--impl-seed=<S>` is ordinary implementation replay. It accepts canonical decimal
-0..4294967295, requires SAMPLE_IMPL, and is mutually exclusive with the internal
+0..4294967295 for backend or version draws and conflicts with the internal
 performance probe `KIO_DEBUG_SAMPLE_IMPL_SEED`. Logs retain the backend choice,
 baseline/environment mapping, selected tool plan, and provisioning identity.
 Case and generator seeds remain separate axes.
 
-User-facing CI behavior should be explicit command-line state: implementation coverage uses `SAMPLE_IMPL` / `FULL_IMPL_MATRIX` / explicit impl names, case coverage uses `--sample-cases` / `--all-cases` / repeatable `--case-coverage=<scope>:<policy>` root-or-leaf overrides / `--case-seed=`, generated-case count and seed use `--gen-count=` / `--count=` and `--gen-seed=` / `--seed=`, scheduler overrides use `--jobs=<N>` and `--compiler-jobs=<N>`, and log retention uses `--keep-logs` or `--keep-logs=<DIR>`.
+User-facing CI behavior should be explicit command-line state: implementation coverage uses `--sample-impls` / `--all-impls` / explicit impl names, tool choice uses `--impl-version=`, case coverage uses `--sample-cases` / `--all-cases` / repeatable `--case-coverage=<scope>:<policy>` root-or-leaf overrides / `--case-seed=`, generated-case count and seed use `--gen-count=` / `--count=` and `--gen-seed=` / `--seed=`, scheduler overrides use `--jobs=<N>` and `--compiler-jobs=<N>`, and log retention uses `--keep-logs` or `--keep-logs=<DIR>`.
 
-**Naming rule for the two coverage axes.** A flag that cuts *implementations* names `impl`; a flag that cuts *cases* names `case`. Neither is ever spelled as a bare `--sample` or `--all`, because at a glance the two are indistinguishable and they mean very different things — `--impls=SAMPLE_IMPL` runs every case on one backend, `--sample-cases` runs some cases on every backend. Keep that discipline when adding a coverage knob.
+**Naming rule for the two coverage axes.** A flag that cuts *implementations* names `impl`; a flag that cuts *cases* names `case`. Neither is ever spelled as a bare `--sample` or `--all`, because at a glance the two are indistinguishable and they mean very different things — `--sample-impls` runs every case on one backend, `--sample-cases` runs some cases on every backend. Keep that discipline when adding a coverage knob.
 
 `ci/all.sh` deletes auto-created logs after pass/fail/abort unless retention was requested, but failing runs repeat failed-task diagnostics at the end so the actionable failure is not buried in earlier buffered output.
 

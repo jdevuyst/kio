@@ -128,7 +128,7 @@ jobs:
           languages=$(sh ci/impl-toolchain.sh supported-languages | tr '\n' ',')
           printf 'key=toolchains-%s-%s-%s\n' "$ImageOS" "$(sh ci/impl-toolchain.sh toolchain-key "$languages")" "$COMPATIBILITY_POOL" >>"$GITHUB_OUTPUT"
         env:
-          COMPATIBILITY_POOL: ${{ hashFiles('ci/infra/baseline-environments.tsv', 'ci/infra/baseline-environments.sh', 'ci/install-target-language-toolchains.sh') }}
+          COMPATIBILITY_POOL: ${{ hashFiles('ci/infra/baseline-environments.tsv', 'ci/infra/baseline-implementations.tsv', 'ci/infra/baseline-catalog.awk', 'ci/infra/baseline-environments.sh', 'ci/install-target-language-toolchains.sh') }}
 
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         id: mise-cache
@@ -169,11 +169,11 @@ jobs:
           IMPLEMENTATION_COVERAGE: ${{ inputs.implementation_coverage || 'sampled' }}
         run: |
           case "$IMPLEMENTATION_COVERAGE" in
-            sampled) impls=SAMPLE_IMPL ;;
-            full) impls=FULL_IMPL_MATRIX ;;
+            sampled) impls=sampled ;;
+            full) impls=full ;;
             *) printf 'error: unknown implementation coverage: %s\n' "$IMPLEMENTATION_COVERAGE" >&2; exit 2 ;;
           esac
-          # SAMPLE_IMPL draws from every configured backend, so both modes
+          # Sampling draws from every configured backend, so both modes
           # need the complete pinned pool, not a separate toolchain shard.
           tool_impls=$(sh ci/impl-toolchain.sh impls)
           tool_impls=$(sh ci/impl-toolchain.sh tooling-impls "$tool_impls")
@@ -315,16 +315,19 @@ jobs:
           CASE_SEED: ${{ inputs.case_seed }}
         run: |
           set -eu
-          set --
+          set -- --all-impls --impl-version=sample
+          if [ "$IMPLS" = sampled ]; then
+            set -- "$@" --sample-impls
+          fi
           if [ -n "$CASE_SEED" ]; then
-            set -- "--case-seed=$CASE_SEED"
+            set -- "$@" "--case-seed=$CASE_SEED"
           fi
           if [ "$CASE_COVERAGE" = full ]; then
-            sh ci/all.sh "$IMPLS" --all-cases "$@"
+            sh ci/all.sh "$@" --all-cases
           else
-            sh ci/all.sh "$IMPLS" --sample-cases \
+            sh ci/all.sh "$@" --sample-cases \
               --impl-verification=dyn-load-prime \
-              --case-coverage=dyn-load-prime:10 "$@"
+              --case-coverage=dyn-load-prime:10
           fi
 
   # macOS / Windows portability is intentionally narrower than the Linux
@@ -436,7 +439,7 @@ jobs:
           if [ -n "$CASE_SEED" ]; then
             set -- "--case-seed=$CASE_SEED"
           fi
-          sh ci/checks/orchestrators/castle-tests.sh --impls="kio@js,kio@ts,kio@rust,kio@swift" --case-count=5 "$@"
+          sh ci/checks/orchestrators/castle-tests.sh --impls="kio@js,kio@ts,kio@rust,kio@swift" --impl-version=upper --case-count=5 "$@"
 
       - name: Kiodoc checks
         if: runner.os == 'macOS'

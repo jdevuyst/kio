@@ -6,7 +6,7 @@ usage() {
   printf '%s\n' \
     'Usage: sh ci/install-target-language-toolchains.sh <language>... [--environment ID|--for-tests] [--plan]' \
     '       sh ci/install-target-language-toolchains.sh --supported-set|--portability-set [--for-tests] [--plan]' \
-    '       sh ci/install-target-language-toolchains.sh <language> --baseline BASELINE [--endpoint minimum|current-tested|both] [--plan]' \
+    '       sh ci/install-target-language-toolchains.sh <language> --baseline BASELINE [--endpoint lower|upper|both] [--plan]' \
     '       sh ci/install-target-language-toolchains.sh --list' \
     '' \
     'Languages: js ts python rust go java swift haskell' \
@@ -20,7 +20,7 @@ environment=development
 environment_set=0
 baseline=
 baseline_set=0
-endpoint=current-tested
+endpoint=upper
 endpoint_set=0
 for_tests=0
 selected_set=

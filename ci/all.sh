@@ -3,9 +3,8 @@
 # Run every CI check in parallel; report task starts, completions, and —
 # as each task fails — that task's failure diagnostics live (the same
 # report emitted at the end), then print buffered logs plus a per-task
-# summary at the end. --no-live suppresses the live stream. The caller
-# must choose implementation coverage explicitly with SAMPLE_IMPL,
-# FULL_IMPL_MATRIX, or impl-name arguments.
+# summary at the end. --no-live suppresses the live stream. The default pool uses verified
+# local toolchains. An explicit pool is required in full.
 # Passing runs delete the temporary task logs by default; failing runs
 # repeat concise diagnostics from failed tasks before cleanup.
 
@@ -36,7 +35,11 @@ export COVERAGE_POLICY_DIR
 # shellcheck source=/dev/null
 . "$COVERAGE_POLICY_DIR/coverage-policy.sh"
 
-IMPLS_SPEC=
+IMPLS_MODE=auto
+IMPLS_ONLY=
+SAMPLE_ONE=0
+IMPL_VERSION=
+unset KIO_CI_TOOLCHAIN_PROBE
 GEN_COUNT=
 GEN_SEED=
 KEEP_LOGS=
@@ -47,8 +50,7 @@ COMPILER_JOBS_EXPLICIT=0
 LIVE=1
 
 # Case coverage — how many CASES of each corpus run their impls. Distinct
-# from implementation coverage (SAMPLE_IMPL / FULL_IMPL_MATRIX / impl
-# names), which chooses how many IMPLS each selected case runs on. The
+# from implementation coverage (--sample-impls / --all-impls / --impls), which chooses how many IMPLS each selected case runs on. The
 # two axes compose, and no flag on either is spelled as a bare "sample":
 # anything naming `case` cuts cases, anything naming `impl` cuts impls.
 #
@@ -69,7 +71,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help)
       cat <<EOF
-Usage: sh $0 SAMPLE_IMPL|FULL_IMPL_MATRIX|<name>... [--impl-seed=<S>] [--sample-cases|--all-cases] [--impl-verification=<scope>] [--case-coverage=<scope>:<all|sample|N|named-set>] [--case-seed=<S>] [--gen-count=<N>] [--gen-seed=<N>] [--jobs=<N>] [--compiler-jobs=<N>] [--keep-logs[=<DIR>]] [--no-live]
+Usage: sh $0 [--all-impls|--impls=<list>] [--sample-impls] [--impl-version=<policy>] [--impl-seed=<S>] [--sample-cases|--all-cases] [--impl-verification=<scope>] [--case-coverage=<scope>:<all|sample|N|named-set>] [--case-seed=<S>] [--gen-count=<N>] [--gen-seed=<N>] [--jobs=<N>] [--compiler-jobs=<N>] [--keep-logs[=<DIR>]] [--no-live]
 
 Run every CI check in parallel; print task starts, completions, and —
 as each task fails — that task's failure diagnostics live (the same
@@ -79,19 +81,26 @@ in the end-of-run report).
 Leaf work is admitted through a shared scheduler rooted in the Git
 common directory. Omit --jobs for the native scheduler's available parallelism.
 
-Coverage has two independent axes. IMPLEMENTATION coverage (below)
-chooses how many impls each case runs on; CASE coverage chooses how many
-cases of each corpus run their impls at all. They compose.
+Choose cases, host implementations and tool versions independently.
 
-Implementation coverage (required):
-  SAMPLE_IMPL        For each case in an implementation matrix,
-                     run exactly one applicable impl, picked at
-                     random per run. Baseline local integration gate.
-  FULL_IMPL_MATRIX   Run every applicable implementation. Very slow;
-                     use when exhaustive backend coverage is required.
-  <name>...          Restrict implementation-matrix checks to the
-                     named impls, e.g. kio@js or kio@js kio@rust.
-                     A comma-separated list is also accepted.
+Implementation coverage:
+  (default)          Every applicable implementation available locally.
+  --all-impls        Require every supported host backend.
+  --impls=<list>     Require a named pool, e.g. --impls=kio@js,kio@rust.
+  --sample-impls     Draw one applicable implementation per case from
+                     the selected pool. Use for local integration.
+
+Tool versions for each selected backend and generation baseline:
+  --impl-version=any     Draw one compatible tool from PATH and installed
+                         mise versions (default). No tools are installed.
+                 sample  Draw one of the pinned lower and upper versions.
+                 lower   Test the floor.
+                 upper   Test the ceiling, or the implementation's latest
+                         pin when the baseline has no ceiling.
+                 both    Test both pins, once each if they differ.
+  Automatic discovery skips incomplete backends. A sample can use the
+  upper pin alone, except with --all-impls. Named backends are required.
+  Contributions use pinned tools. Ordinary JS runs in embedded QuickJS.
 
 Case coverage (optional; each corpus has its own default):
   (default)          regular/direct Prime goldens: all
@@ -119,8 +128,8 @@ Case coverage (optional; each corpus has its own default):
                      GitHub Actions run context when present, else UTC
                      epoch seconds. The effective seed is printed by each
                      sampling orchestrator.
-  --impl-seed=<S>    Replay SAMPLE_IMPL backend, baseline, and environment
-                     choices with a canonical unsigned 32-bit seed.
+  --impl-seed=<S>    Replay backend and version draws with the same tools and
+                     a canonical unsigned 32-bit seed.
 
   Case narrowing scopes the build+run tier only: a narrowed-out case still runs
   every \`# ROUTING: case-binary\` check its corpus wires, so that corpus's
@@ -249,46 +258,35 @@ EOF
     --no-live)
       LIVE=0
       ;;
+    --sample-impls) SAMPLE_ONE=1 ;;
+    --impl-version=*)
+      [ -z "$IMPL_VERSION" ] || coverage_policy_die 'specify --impl-version once'
+      IMPL_VERSION=${1#--impl-version=}
+      case "$IMPL_VERSION" in
+        any|sample|lower|upper|both) ;;
+        *) coverage_policy_die 'expected --impl-version=any|sample|lower|upper|both' ;;
+      esac ;;
+    --all-impls|--impls|--impls=*)
+      [ "$IMPLS_MODE" = auto ] || coverage_policy_die 'choose --all-impls or one --impls list'
+      case "$1" in
+        --all-impls) IMPLS_MODE=full ;;
+        *)
+          if [ "$1" = --impls ]; then
+            shift; [ "$#" -gt 0 ] || coverage_policy_die '--impls requires a value'
+            IMPLS_ONLY=$1
+          else
+            IMPLS_ONLY=${1#--impls=}
+          fi
+          case "$IMPLS_ONLY" in
+            ''|,*|*,|*,,*|*[!a-zA-Z0-9_@,-]*) coverage_policy_die 'expected --impls=name[,name...]' ;;
+          esac
+          IMPLS_MODE=list ;;
+      esac ;;
     --*) printf 'error: unknown argument: %s\n' "$1" >&2; exit 2 ;;
-    *)
-      if [ -z "$IMPLS_SPEC" ]; then
-        IMPLS_SPEC=$1
-      else
-        IMPLS_SPEC=$IMPLS_SPEC,$1
-      fi
-      ;;
+    *) coverage_policy_die 'replace positional selectors with --all-impls, --all-impls --sample-impls or --impls=kio@js,kio@rust' ;;
   esac
   shift
 done
-
-case "${IMPLS_SPEC:-}" in
-  "")
-    printf 'error: ci/all.sh requires implementation coverage: SAMPLE_IMPL, FULL_IMPL_MATRIX, or one or more impl names\n' >&2
-    exit 2
-    ;;
-  *,ANY,*|ANY,*|*,ANY|ANY)
-    printf 'error: selector ANY was renamed to SAMPLE_IMPL\n' >&2
-    exit 2
-    ;;
-  *,ALL,*|ALL,*|*,ALL|ALL)
-    printf 'error: selector ALL was renamed to FULL_IMPL_MATRIX\n' >&2
-    exit 2
-    ;;
-  SAMPLE_IMPL)
-    IMPLS_MODE=sample
-    ;;
-  FULL_IMPL_MATRIX)
-    IMPLS_MODE=full
-    ;;
-  ONLY:*)
-    printf 'error: ONLY: selectors are no longer supported; pass explicit impl names directly\n' >&2
-    exit 2
-    ;;
-  *)
-    IMPLS_MODE=list
-    IMPLS_ONLY=$IMPLS_SPEC
-    ;;
-esac
 
 validate_debug_sample_impl_seed() {
   vdsis_value=$1
@@ -302,6 +300,7 @@ validate_debug_sample_impl_seed() {
   fi
 }
 
+IMPL_VERSION=${IMPL_VERSION:-any}
 debug_sample_impl_seed_set=0
 debug_sample_impl_seed=
 if [ "${KIO_DEBUG_SAMPLE_IMPL_SEED+x}" = x ]; then
@@ -310,8 +309,8 @@ if [ "${KIO_DEBUG_SAMPLE_IMPL_SEED+x}" = x ]; then
     printf 'error: KIO_DEBUG_SAMPLE_IMPL_SEED must be canonical decimal in 0..4294967295\n' >&2
     exit 2
   }
-  [ "$IMPLS_MODE" = sample ] || {
-    printf 'error: KIO_DEBUG_SAMPLE_IMPL_SEED requires SAMPLE_IMPL coverage\n' >&2
+  [ "$SAMPLE_ONE" = 1 ] || {
+    printf 'error: KIO_DEBUG_SAMPLE_IMPL_SEED requires --sample-impls coverage\n' >&2
     exit 2
   }
   debug_sample_impl_seed_set=1
@@ -320,14 +319,13 @@ fi
 unset KIO_DEBUG_SAMPLE_IMPL_SEED KIO_DEBUG_SAMPLE_IMPL_SCOPE
 if [ "$IMPL_SEED_SET" -eq 1 ]; then
   validate_debug_sample_impl_seed "$IMPL_SEED" || { printf 'error: --impl-seed must be canonical decimal in 0..4294967295\n' >&2; exit 2; }
-  [ "$IMPLS_MODE" = sample ] || { printf 'error: --impl-seed requires SAMPLE_IMPL coverage\n' >&2; exit 2; }
+  [ "$SAMPLE_ONE" = 1 ] || [ "$IMPL_VERSION" = sample ] || [ "$IMPL_VERSION" = any ] || { printf 'error: --impl-seed requires --sample-impls, --impl-version=sample or --impl-version=any\n' >&2; exit 2; }
 fi
-if [ "$IMPLS_MODE" = sample ] && [ "$debug_sample_impl_seed_set" -eq 0 ]; then
+if { [ "$SAMPLE_ONE" = 1 ] || [ "$IMPL_VERSION" = sample ] || [ "$IMPL_VERSION" = any ]; } && [ "$debug_sample_impl_seed_set" -eq 0 ]; then
   if [ "$IMPL_SEED_SET" -eq 0 ]; then
     IMPL_SEED=$(od -An -N4 -tu4 /dev/urandom 2>/dev/null | tr -d ' \n')
     : "${IMPL_SEED:=$$}"
   fi
-  printf 'sample-impl: seed = %s; reproduce with SAMPLE_IMPL --impl-seed=%s\n' "$IMPL_SEED" "$IMPL_SEED"
 fi
 
 coverage_policy_validate_registry "$SCRIPT_DIR/checks/orchestrators"
@@ -447,6 +445,50 @@ if [ "$IMPLS_MODE" = list ]; then
     fi
   done <"$case_policies_file"
 fi
+
+# Resolve the regular pool once, before any sampling or task dispatch.
+# Fixed verifiers are owned separately and never stand in for a host backend.
+known_impls=$(sh "$SCRIPT_DIR/impl-toolchain.sh" impls) || exit 2
+requested=$known_impls
+if [ "$IMPLS_MODE" = list ]; then
+  requested=$(printf '%s\n' "$IMPLS_ONLY" | tr ',' '\n' |
+    awk -F '\t' -v known=",$known_impls," '
+      NR == FNR { if (FNR > 1) fixed[$5] = 1; next }
+      $1 in fixed { next }
+      !index(known, "," $1 ",") { exit 2 }
+      !seen[$1]++ { printf "%s%s", sep, $1; sep = "," }
+    ' "$COVERAGE_VERIFICATION_SCOPES" -) || coverage_policy_die "unknown implementation in --impls=$IMPLS_ONLY (known: $known_impls)"
+fi
+pool_args=
+case "$IMPLS_MODE" in
+  list) pool_args="--impls=$IMPLS_ONLY " ;;
+  full) pool_args='--all-impls ' ;;
+esac
+resolved=
+: >"$policy_tmp/tools"
+if [ -n "$requested" ]; then
+  languages=$(printf '%s\n' "$requested" | sed 's/kio@//g')
+  resolved=$(sh "$SCRIPT_DIR/infra/baseline-environments.sh" select \
+    "$languages" "$IMPL_VERSION" "$IMPLS_MODE" "$policy_tmp/tools") || exit 2
+  printf 'host implementations: %s\n' "$resolved"
+  if [ "$IMPLS_MODE" = auto ] && [ "$resolved" != "$known_impls" ]; then
+    IMPLS_MODE=list
+    IMPLS_ONLY=$resolved
+    awk -F '\t' 'NR > 1 && $4 == "fixed-verification" {print $1}' "$COVERAGE_VERIFICATION_SCOPES" >>"$verification_scopes_file"
+  fi
+else
+  printf 'host implementations: none (fixed verification only)\n'
+fi
+printf 'implementation versions: %s\n' "$IMPL_VERSION"
+[ "$SAMPLE_ONE" = 0 ] || pool_args="${pool_args}--sample-impls "
+if [ -n "$IMPL_SEED" ]; then
+  printf 'sample-impl: seed = %s; reproduce with %s--impl-version=%s --impl-seed=%s using the same verified tools\n' \
+    "$IMPL_SEED" "$pool_args" "$IMPL_VERSION" "$IMPL_SEED"
+fi
+
+pool_args="${pool_args}--impl-version=$IMPL_VERSION "
+replay_seed=${IMPL_SEED:-$debug_sample_impl_seed}
+[ -z "$replay_seed" ] || pool_args="${pool_args}--impl-seed=$replay_seed "
 
 # One seed covers every sampling corpus, so a single --case-seed replays
 # the whole run's draw. Resolved here rather than left to each
@@ -679,7 +721,7 @@ print_generative_repro_diagnostics() {
   seed=$(sed -n 's/^kio-gen: seed = //p' "$log" | tail -n 1)
   count=$(sed -n 's/^kio-gen: count = //p' "$log" | tail -n 1)
   if [ -n "$seed" ] && [ -n "$count" ]; then
-    printf 'reproduce batch via ci/all.sh: sh ci/all.sh SAMPLE_IMPL --gen-seed=%s --gen-count=%s\n' "$seed" "$count" >&2
+    printf 'reproduce batch via ci/all.sh: sh ci/all.sh %s--gen-seed=%s --gen-count=%s\n' "$pool_args" "$seed" "$count" >&2
     printf 'reproduce batch directly: sh ci/checks/orchestrators/generative-tests.sh --seed=%s --count=%s\n' "$seed" "$count" >&2
     printf 'rerun one failed case: sh ci/checks/orchestrators/generative-tests.sh --impls=<impl> --seed=%s --count=%s -- <case>\n' "$seed" "$count" >&2
     printf 'Use the impl and case from a FAIL [<impl>] line for the <impl> and <case> placeholders.\n' >&2
@@ -809,14 +851,14 @@ while IFS= read -r script; do
     set --
     case "$name" in
       checks/orchestrators/golden-tests|checks/orchestrators/emissions-tests|checks/orchestrators/generative-tests|checks/orchestrators/poc-tests|checks/orchestrators/castle-tests|checks/orchestrators/contrib-tests)
-        case "$IMPLS_MODE" in
-          sample) set -- "$@" --impls=SAMPLE_IMPL ;;
-          list)
-            owner_impls=$owner_impls_pre
-            set -- "$@" "--impls=$owner_impls"
-            ;;
-          full) set -- "$@" --impls=FULL_IMPL_MATRIX ;;
-        esac
+        if [ "$IMPLS_MODE" = list ]; then
+          set -- "$@" "--impls=$owner_impls_pre"
+        else
+          set -- "$@" --all-impls
+        fi
+        [ "$SAMPLE_ONE" = 0 ] || set -- "$@" --sample-impls
+        KIO_CI_TOOLCHAIN_PROBE=$policy_tmp/tools
+        export KIO_CI_TOOLCHAIN_PROBE
         if [ "$name" = checks/orchestrators/generative-tests ] && [ -n "${GEN_COUNT:-}" ]; then
           set -- "$@" "--count=$GEN_COUNT"
         fi
@@ -857,7 +899,8 @@ while IFS= read -r script; do
             done <"$COVERAGE_VERIFICATION_SCOPES"
             ;;
         esac
-        if [ "$IMPLS_MODE" = sample ] && [ "$debug_sample_impl_seed_set" -eq 0 ]; then
+        set -- "$@" "--impl-version=$IMPL_VERSION"
+        if [ -n "$IMPL_SEED" ]; then
           set -- "$@" -- "--impl-seed=$IMPL_SEED"
         fi
         ;;

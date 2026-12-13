@@ -28,14 +28,14 @@
 #
 # Usage:
 #   sh ci/checks/orchestrators/poc-tests.sh \
-#     [--impls=FULL_IMPL_MATRIX|SAMPLE_IMPL|<name>[,<name>...]] [--jobs=<N>] \
+#     [--sample-impls] [--impl-version=<policy>] [--all-impls|--impls=<name>[,<name>...]] [--jobs=<N>] \
 #     [--compiler-jobs=<N>] \
 #     [--all-cases | --sample-cases | --case-count=<N>] [--case-seed=<S>] \
 #     [-- <run-tests args>...]
 #
-# --impls=FULL_IMPL_MATRIX
-#                run all configured impls (default).
-# --impls=SAMPLE_IMPL
+# --all-impls
+#                require the full pool and both pins for version sampling.
+# --sample-impls
 #                for each case, run exactly one applicable impl,
 #                 picked at random per run.
 # --impls=<list>  restrict run-tests to the named comma-separated impls.
@@ -119,10 +119,16 @@ else
   COMPILER_JOBS=adaptive
   COMPILER_JOBS_EXPLICIT=0
 fi
-SAMPLE_IMPL=0
+# shellcheck disable=SC2034 # Read by apply_impls_spec.
+pool_set=0
+SAMPLE_ONE=0
+IMPL_VERSION=
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --sample-impls) SAMPLE_ONE=1 ;;
+    --impl-version=*) apply_impl_version "${1#--impl-version=}" ;;
+    --all-impls) apply_impls_spec ;;
     --impls=*) apply_impls_spec "${1#--impls=}" ;;
     --impls)
       shift
@@ -162,7 +168,7 @@ while [ $# -gt 0 ]; do
     -h|--help)
       regular=$(printf '%s\n' "$ALL_IMPLS" | awk -F"$TAB" 'NF>0 {printf "%s ", $1}')
       cat <<EOF
-Usage: sh $0 [--impls=FULL_IMPL_MATRIX|SAMPLE_IMPL|<name>[,<name>...]] [--jobs=<N>] [--compiler-jobs=<N>] [--all-cases | --sample-cases | --case-count=<N>] [--case-seed=<S>] [-- <run-tests args>...]
+Usage: sh $0 [--sample-impls] [--impl-version=<policy>] [--all-impls|--impls=<name>[,<name>...]] [--jobs=<N>] [--compiler-jobs=<N>] [--all-cases | --sample-cases | --case-count=<N>] [--case-seed=<S>] [-- <run-tests args>...]
 
 Build the configured Kio implementations + the Kio' verifier, then
 run ci/run-tests.sh over test-data/poc with per-case checks wired
@@ -173,8 +179,10 @@ POC cases chain \`kio check\` + \`kio test\` + per-backend build +
 run inside each \`run.sh\`. All three must exit 0 for the case to
 pass.
 
---impls=FULL_IMPL_MATRIX runs all configured impls (default).
---impls=SAMPLE_IMPL forwards to run-tests so each case runs on one
+--impl-version=any|sample|lower|upper|both chooses versions per baseline (default any).
+--all-impls uses the full configured pool (the default here) and requires
+both pins when using --impl-version=sample.
+--sample-impls forwards to run-tests so each case runs on one
 applicable impl, picked at random per run. Use for local iteration.
 --impls=<list> restricts to the named impls (comma-separated).
 See TESTING.md § Local iteration.
@@ -351,8 +359,8 @@ fi
 if [ "$COMPILER_JOBS" != adaptive ]; then
   set -- "$@" "--compiler-jobs=$COMPILER_JOBS"
 fi
-if [ "$SAMPLE_IMPL" = 1 ]; then
-  set -- "$@" "--impls=SAMPLE_IMPL"
+if [ "$SAMPLE_ONE" = 1 ]; then
+  set -- "$@" "--sample-impls"
 fi
 while IFS= read -r arg; do
   [ -n "$arg" ] || continue
@@ -366,4 +374,4 @@ done <"$PASSTHROUGH_FILE"
 
 printf '\n========== run-tests (poc) ==========\n'
 KIO_DEBUG_SAMPLE_IMPL_SCOPE=checks/orchestrators/poc-tests \
-  sh ci/run-tests.sh --baseline-environments "$@"
+  run_corpus_tests "$@"
