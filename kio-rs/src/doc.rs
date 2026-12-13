@@ -172,32 +172,27 @@ pub fn flat_alt(flat: Doc, broken: Doc) -> Doc {
 
 /// Concatenate two docs.
 ///
-/// Flattens nested `Concat`s into one slice. The `Rc<Vec<Doc>>` payloads
-/// are unwrapped with [`Rc::try_unwrap`] when uniquely owned (the common
-/// case during bottom-up Doc construction) so the merge stays an in-place
-/// `Vec` mutation; a shared `Concat` falls back to cloning its parts.
+/// Reuse the outer slice while building a sequence. Shared layout
+/// alternatives keep their own children when either side is extended.
 pub fn concat(a: Doc, b: Doc) -> Doc {
-    fn into_vec(parts: Rc<Vec<Doc>>) -> Vec<Doc> {
-        Rc::try_unwrap(parts).unwrap_or_else(|shared| (*shared).clone())
-    }
     match (a, b) {
         (Doc::Empty, b) => b,
         (a, Doc::Empty) => a,
-        (Doc::Concat(left), Doc::Concat(right)) => {
-            let mut left = into_vec(left);
-            let mut right = into_vec(right);
-            left.append(&mut right);
-            Doc::Concat(Rc::new(left))
+        (Doc::Concat(mut left), Doc::Concat(right)) => {
+            let parts = Rc::make_mut(&mut left);
+            match Rc::try_unwrap(right) {
+                Ok(owned) => parts.extend(owned),
+                Err(shared) => parts.extend_from_slice(&shared),
+            }
+            Doc::Concat(left)
         }
-        (Doc::Concat(left), b) => {
-            let mut left = into_vec(left);
-            left.push(b);
-            Doc::Concat(Rc::new(left))
+        (Doc::Concat(mut left), b) => {
+            Rc::make_mut(&mut left).push(b);
+            Doc::Concat(left)
         }
-        (a, Doc::Concat(right)) => {
-            let mut right = into_vec(right);
-            right.insert(0, a);
-            Doc::Concat(Rc::new(right))
+        (a, Doc::Concat(mut right)) => {
+            Rc::make_mut(&mut right).insert(0, a);
+            Doc::Concat(right)
         }
         (a, b) => Doc::Concat(Rc::new(vec![a, b])),
     }
@@ -363,32 +358,10 @@ pub fn broken_comma_list(
 /// the soft cap for groups: a group that fits flattened within the
 /// remaining budget is emitted on one line; otherwise its breaks fire.
 pub fn render(doc: &Doc, width: usize) -> String {
-    let mut out = String::new();
-    let mut cursor = Cursor {
-        col: 0,
-        out: &mut out,
-    };
+    let mut cursor = Cursor::default();
     render_doc(doc, &Mode::Break, 0, width, &mut cursor);
-    // A `hardline()` inside a `nest(n)` emits `\n` followed by `n`
-    // indent spaces eagerly — when the next thing on that line is
-    // another break (a blank line between nested sections), those
-    // spaces are left dangling as trailing whitespace. Strip
-    // trailing spaces from every line; canonical Kio source carries
-    // none, so this is purely corrective.
-    strip_trailing_spaces(&out)
-}
-
-/// Remove trailing ASCII spaces from every line of `s`, preserving the
-/// line structure (including a final trailing newline).
-fn strip_trailing_spaces(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for (i, line) in s.split('\n').enumerate() {
-        if i > 0 {
-            out.push('\n');
-        }
-        out.push_str(line.trim_end_matches(' '));
-    }
-    out
+    cursor.trim_spaces();
+    cursor.out
 }
 
 /// Render mode for a sub-document.
@@ -401,25 +374,39 @@ enum Mode {
     Break,
 }
 
-struct Cursor<'a> {
+#[derive(Default)]
+struct Cursor {
     col: usize,
-    out: &'a mut String,
+    out: String,
+    spaces: String,
 }
 
-impl<'a> Cursor<'a> {
-    fn write_str(&mut self, s: &str) {
-        // No `\n` is expected here — `Text` documents are line-free.
-        // If a caller did pass a newline, the column count goes
-        // monotonically wrong for that line; we still emit it
-        // verbatim.
-        self.out.push_str(s);
-        self.col += s.chars().count();
+impl Cursor {
+    fn trim_spaces(&mut self) {
+        self.out.truncate(self.out.trim_end_matches(' ').len());
     }
-    fn newline_indent(&mut self, indent: usize) {
-        self.out.push('\n');
-        for _ in 0..indent {
-            self.out.push(' ');
+
+    fn write_str(&mut self, mut s: &str) {
+        self.col += s.chars().count();
+        // Text is normally line-free. Keep trimming embedded breaks too.
+        while let Some((line, rest)) = s.split_once('\n') {
+            self.out.push_str(line);
+            self.trim_spaces();
+            self.out.push('\n');
+            s = rest;
         }
+        self.out.push_str(s);
+    }
+
+    fn newline_indent(&mut self, indent: usize) {
+        // Finish each line in place instead of copying the entire rendered module.
+        self.trim_spaces();
+        self.out.push('\n');
+        if indent > self.spaces.len() {
+            self.spaces
+                .extend(std::iter::repeat_n(' ', indent - self.spaces.len()));
+        }
+        self.out.push_str(&self.spaces[..indent]);
         self.col = indent;
     }
 }
@@ -428,7 +415,7 @@ impl<'a> Cursor<'a> {
 /// `Doc::Line` is interpreted; `indent` is the current indent column;
 /// `width` is the renderer's budget. Indent is propagated through
 /// nest levels by [`render_doc`]'s recursive calls.
-fn render_doc(doc: &Doc, mode: &Mode, indent: usize, width: usize, cursor: &mut Cursor<'_>) {
+fn render_doc(doc: &Doc, mode: &Mode, indent: usize, width: usize, cursor: &mut Cursor) {
     match doc {
         Doc::Empty => {}
         Doc::Text(s) => cursor.write_str(s),
@@ -562,6 +549,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cursor_finishes_lines_without_trailing_spaces() {
+        let mut cursor = Cursor::default();
+        cursor.write_str("λ\t   \nx  ");
+        cursor.newline_indent(3);
+        cursor.newline_indent(1);
+        assert_eq!(cursor.out, "λ\t\nx\n\n ");
+        assert_eq!(cursor.col, 1);
+        assert_eq!(cursor.spaces.len(), 3);
+    }
+
+    #[test]
+    fn trim_only_trailing_ascii_spaces() {
+        let doc = concat_all([
+            text("λ\t  "),
+            hardline(),
+            nest(300, concat(hardline(), text("x  "))),
+            hardline(),
+            text("z\u{a0}   "),
+        ]);
+        assert_eq!(
+            render(&doc, 80),
+            format!("λ\t\n\n{}x\nz\u{a0}", " ".repeat(300))
+        );
+    }
+
+    #[test]
     fn empty_renders_nothing() {
         assert_eq!(render(&empty(), 80), "");
     }
@@ -574,6 +587,18 @@ mod tests {
     #[test]
     fn concat_renders_in_order() {
         assert_eq!(render(&concat(text("a"), text("b")), 80), "ab");
+    }
+
+    #[test]
+    fn extending_shared_concat_preserves_the_other_layout() {
+        let pair = concat(text("a"), text("b"));
+        let both = concat(pair.clone(), pair.clone());
+        let prefix = concat(text("<"), pair.clone());
+        let suffix = concat(pair.clone(), text(">"));
+        assert_eq!(render(&both, 80), "abab");
+        assert_eq!(render(&prefix, 80), "<ab");
+        assert_eq!(render(&suffix, 80), "ab>");
+        assert_eq!(render(&pair, 80), "ab");
     }
 
     #[test]

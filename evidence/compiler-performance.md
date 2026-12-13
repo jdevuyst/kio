@@ -12,6 +12,39 @@ location. An omitted identifier or setting remains unrecorded; it must not be
 inferred from the current checkout. Claims apply to the stated experiment and
 assumptions, not to an unspecified current toolchain or whole-gate comparison.
 
+## Rendering large Prime modules
+
+A format check over the 24 Kio′ files generated for
+`exec_dyn_load_named_import_records` processed 55,920,310 bytes, including
+46,681,447 leading ASCII spaces. The renderer now reuses indentation across
+lines, strips trailing spaces as each line finishes and reuses uniquely
+owned concatenations while keeping shared alternatives independent.
+
+The input came from the 0.3.4 loader and its test API with the macro projection
+keyword updated to `block`. Both compilers read the same generated files.
+Rust 1.100.1 compiled `kio-lang` at dev opt-level 2 with debug assertions and
+overflow checks. The comparisons used native arm64 macOS, one warm-up per
+binary and four timed `kio fmt --check` invocations per binary in alternating
+pairs. Every check returned success with identical output.
+
+| Mean per invocation | Original renderer | Revised renderer |
+| --- | ---: | ---: |
+| Generated loader, wall time | 2.026 s | 1.919 s |
+| Generated loader, peak memory footprint | 954.7 MiB | 880.6 MiB |
+| Authored macro modules, wall time | 41.3 ms | 41.2 ms |
+
+Replaying the largest module's line contents and indentation in the renderer
+alone took a median 46.2 ms before and 17.8 ms after across eight runs each.
+Constructing 40,000 three-item lists with a shared prefix took a median
+62.3 ms before and 49.6 ms after across six runs each. The separate Haskell
+build comparison showed no consistent elapsed improvement from rendering
+alone. All 24 emitted Kio′ files and 38 Haskell files were byte-identical.
+
+The formatter tests cover shared and unique concatenation, blank lines,
+Unicode, embedded breaks and final spaces. A differential run compared
+25,000 generated documents at six widths from 0 to 1,024 columns and found
+no output differences.
+
 ## Selective source warning analysis
 
 The direct JavaScript build of the dynamic loader was compared with a build
