@@ -192,6 +192,12 @@ recovery machinery retained after its stated purpose has ended.
   follow-up commit, not by rewriting away publication provenance. Cleanup
   classifies actual channel effects, not only the overall run conclusion.
 
+- Exercise [post-release cleanup](../publish-release/SKILL.md#reclaim-local-disk-space-after-publication)
+  with a verified release, a partial publication and a pending consumer
+  of a local build. Check that verification precedes closeout, required
+  evidence and inputs survive, and cleanup can resume without publishing
+  again. Check measured recovery and retained resources on each host.
+
 ## 6. Linter configs
 
 `.markdownlint.json` and `.yamllint` live at the repo root (ai/topics/repo-layout.md names them). Confirm they exist and are consumed: `ci/checks/repo-lint/markdown-lint.sh` reads `.markdownlint.json`, and `ci/checks/repo-lint/github-lint.sh` reads `.yamllint` (not `sh-lint.sh`, which lints shell).

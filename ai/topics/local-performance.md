@@ -382,16 +382,24 @@ Also inspect temporary storage outside registered worktrees: abandoned prototype
 targets and frozen compiler or test executables can outlive their investigations.
 A temporary path or old timestamp alone is not deletion authority. Remove only
 identified, unused rebuildable outputs within the authorized cleanup scope,
-preserving source and required logs. For inactive binaries still needed as
-evidence, consider lossless compression: record the original path, checksum,
-size, executable mode and restoration command, and verify a complete round trip
-before removing the original. Do not transform artifacts still in use.
+preserving source and required logs. For an idle binary needed as evidence,
+follow [temporary recovery copies](scratchpad.md#temporary-recovery-copies).
+If compressing it, record its checksum, mode and restoration command and
+verify a complete round trip before removing the original. Leave active
+artifacts untouched.
 
-Use the [cache index](caches.md) and the
-[`clear-caches`](../skills/clear-caches/SKILL.md) process preflight for cache
-removal. Keep shared caches a separate deliberate choice, not routine cleanup.
+Use [free-disk-space](../skills/free-disk-space/SKILL.md) for space goals
+and the [resource checks](../skills/free-disk-space/SKILL.md#before-removal) for each selected item. Keep shared caches a separate deliberate choice, not routine cleanup.
 Recheck actual free space afterward and report what was removed, what can be
 restored or rebuilt, and whether sufficient headroom remains.
+
+For long runs, monitor the filesystems that hold the checkout, scratch,
+logs and any backing VM image. Compare free space with observed growth and
+the work still planned. If space keeps falling, use the [run output procedure](../skills/clear-worktrees/SKILL.md)
+to check finished outputs against the run plan before reclaiming them. Keep logs, exit records and retry inputs. If the run cannot finish
+safely, report the constraint and follow [failure handling](#failure-handling).
+Account for unfinished work before retrying. Keep the requested coverage
+explicit if moving the run to a larger volume or another host.
 
 ### Editing context
 

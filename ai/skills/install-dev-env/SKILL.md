@@ -42,6 +42,8 @@ complete POSIX suite support from a native portability job.
 
 ## Provision
 
+Trace the [storage impact](../../topics/caches.md#registration), including delegated downloads and installed versions. Update the [machine record](../../topics/scratchpad.md#ci-machines) within the authorized scope.
+
 Follow INSTALL.md's native prerequisites, including the C/C++ compiler/linker
 environment on Linux, Xcode's tools/SDK on macOS, and Git Bash/MSYS plus the
 MSVC C++ build tools/Windows SDK on Windows. The installer bootstraps

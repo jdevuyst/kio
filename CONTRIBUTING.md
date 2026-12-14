@@ -54,6 +54,9 @@ When working in a Kio checkout, maintainers can ask their coding agent to use th
 
 - `audit` reviews the repository and brings the findings together in one report.
 - `improve-performance` tracks down and fixes performance regressions in the compiler and CI, and measures the effect on the workloads that exposed them.
+- `run-ci` selects and runs checks for your changes and shows how to reproduce failures.
+- `run-container-ci` runs checks in a container, locally or over SSH. By default, it runs every case on every applicable backend.
+- `free-disk-space` shows what’s taking up space and helps you reclaim it from caches, containers, and temporary files.
 - `prepare-commits` proposes how to group unpublished changes and consolidates the commits after approval.
 - `review-commits` checks a set of commits for correctness, scope, and supporting tests and documentation.
 - `publish-release` prepares a release candidate, coordinates publication, and verifies the published artifacts.

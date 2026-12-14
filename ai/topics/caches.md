@@ -1,11 +1,11 @@
 # Caches
 
-Pointer: read when reasoning about build/test caches or under disk pressure. This page is a **routing index** — every cache in the dev loop, what it accelerates, where it lives, and its blast radius — and it routes to the owning doc for mechanics. Nothing here is canonical: if a row and its owning doc disagree, the owning doc wins (fix the row).
+Pointer: read when reasoning about build/test caches or under disk pressure. This page is a **routing index** — every cache in the dev loop, what it accelerates, where it lives, and its blast radius — and it routes to the owning doc for mechanics. This page owns cleanup registration. Each linked procedure owns its mechanics. If they disagree, check the resource and correct the index.
 
 | Cache | Accelerates | Location | Blast radius | Clearing | Mechanics live in |
 | --- | --- | --- | --- | --- | --- |
 | Kio semantic build caches (package-check, typed-module, equiv, enriched-IR, emit/artifact, Kiodoc snippet) | warm `kio check` / `build` / `test` / `doc` | `out/.kio-cache/` per package workdir (`kio cache path pkg` prints it) | worktree-local | `kio cache clear pkg` at the package root; `kio cache gc pkg` sweeps; `--no-cache` bypasses per run | [`specs/cli.md`](../../specs/cli.md) § `kio cache <subcommand>` (user contract); [`local-ci.md`](local-ci.md) § Kio-semantic caches (keying, CI isolation); [`implementation.md`](implementation.md) § Compiler performance architecture (layer inventory) |
-| Shared Git downloads | dependencies and license templates | [per-user Git store](#shared-git-downloads) | per user | selected mirrors only | [CLI](../../specs/cli.md#kio-cache-clear) |
+| Shared Git downloads | dependencies and license templates | [per-user Git store](../skills/clear-caches/SKILL.md#shared-git-downloads) | per user | selected mirrors only | [CLI](../../specs/cli.md#kio-cache-clear) |
 | Test-runner artifact cache | compiled per-golden binaries, reused across runs and sibling worktrees | `$XDG_CACHE_HOME/kio/<suite>/<target>/`, else `~/.cache/kio/…` | machine-shared | rarely — [`clear-caches`](../skills/clear-caches/SKILL.md) § Shared test-runner artifact cache is the deliberate separate step; `KIO_TEST_RUNNER_BUILD_CACHE_SIZE` bounds it, `--cache-base` pins a run worktree-local | [`ci/infra/kio-test-runner-rs/README.md`](../../ci/infra/kio-test-runner-rs/README.md) § Runner build cache and compiler wrappers; [`local-tools.md`](local-tools.md) § Compiler cache; user-facing note in [`INSTALL.md`](../../INSTALL.md) § Caches |
 | sccache | object-level `rustc` caching (Cargo builds and the Rust runner's artifact-cache misses) | `~/.cache/sccache` (or `$XDG_CACHE_HOME/sccache`) | machine-shared daemon | rarely; stop the server first, never restart it mid-build | [`local-tools.md`](local-tools.md) § Compiler cache (opt-in wiring, `SCCACHE_*` knobs, the daemon discipline) |
 | Cargo `target/` dirs | incremental Rust rebuilds | `kio-rs/target/`, `kio-rs/fuzz/target/`, `kio-repl-wasm/target/`, `ci/infra/*/target/` (including dedicated `target/kio-corpus-tools/` subtrees) | worktree-local unless explicitly linked elsewhere | [`clear-caches`](../skills/clear-caches/SKILL.md) default wipe removes paths, never follows cache symlinks | [`clear-caches`](../skills/clear-caches/SKILL.md) § What it clears; [`local-tools.md`](local-tools.md) § Scheduler-native Cargo serialization; [`local-ci.md`](local-ci.md) § Shared work, Cargo, and compiler admission |
@@ -18,7 +18,8 @@ Pointer: read when reasoning about build/test caches or under disk pressure. Thi
 | Worktree-pinned artifact cache | a `--cache-base`-pinned hermetic run | `.kio-cache/` at the checkout root | worktree-local | default wipe | [`clear-caches`](../skills/clear-caches/SKILL.md) § What it clears |
 | Dynamic-Prime driver publication | cross-invocation reuse of immutable interpreter drivers | `.kio-cache/goldens/dyn-load-prime-driver/` | worktree-local | default `.kio-cache/` wipe | [`ci/infra/kio-test-runner-rs/dyn-load-prime-driver/README.md`](../../ci/infra/kio-test-runner-rs/dyn-load-prime-driver/README.md) |
 | Golden / POC `out/` trees | per-case build outputs (each may contain its own `out/.kio-cache/`) | `test-data/goldens/**/out/`, `test-data/poc/**/out/` | worktree-local | default wipe | [`clear-caches`](../skills/clear-caches/SKILL.md) § What it clears |
-| Docker / BuildKit | devcontainer image and layer reuse | the Docker daemon's storage root | daemon-wide | separate deliberate step | [`clear-caches`](../skills/clear-caches/SKILL.md) § Docker / BuildKit cache; [`local-tools.md`](local-tools.md) § Dev container Docker builds |
+| Transient runner compiler caches and emission builds | per-run reuse | staging directory or temporary invocation root | run-local | automatic teardown, [clear-worktrees](../skills/clear-worktrees/SKILL.md) for abandoned output | [runner](../../ci/infra/kio-test-runner-rs/README.md) and [emissions](../../test-data/emissions/README.md) |
+| Docker / BuildKit | container images and layer reuse | selected engine storage | engine-wide | targeted cleanup | [clear-container-resources](../skills/clear-container-resources/SKILL.md) |
 
 Installed toolchain payloads are not caches, even when they share a project store
 with download caches. The default cache wipe leaves `.toolchains/` and explicit
@@ -27,20 +28,64 @@ shared toolchain roots alone; reinstall through the shared provisioning owner
 provisioning policy). GitHub CI's Cargo caching (`Swatinem/rust-cache`) is
 CI-managed rather than local cleanup state; see local-tools § Compiler cache.
 
-Not persistent dev-loop caches, so they get no row above: the per-compile toolchain caches a test runner's compile writes (Go's `GOCACHE`, Haskell's Cabal configuration and store, and swiftc's clang module cache), and emission-case build outputs. The runner pins each toolchain cache under its staging tempdir and discards it with the tempdir — the runner-hygiene norm keeps that machine-shared write inside the runner's cache root rather than a compiler default like `~/.cache/go-build` or `~/.cache/clang/ModuleCache`. Each emission script likewise copies its immutable `workdir/` below the harness-provided `TMPDIR`, while the orchestrator pins `--cache-base` below its own temporary root; both disappear with the run and emissions do not use the shared runner artifact cache. The Go emission cases share Go’s compiler object cache only inside that invocation root. Direct scripts retain their native cache defaults. [`ci/checks/orchestrators/runner-cache-hermeticity.sh`](../../ci/checks/orchestrators/runner-cache-hermeticity.sh) checks for writes to redirected XDG cache locations outside the runner cache root; see [`ci/infra/kio-test-runner-rs/README.md`](../../ci/infra/kio-test-runner-rs/README.md) § Runner build cache and compiler wrappers and [`test-data/emissions/README.md`](../../test-data/emissions/README.md) § Running.
+Transient caches covered by the run-output procedure include the per-compile toolchain caches a test runner's compile writes (Go's `GOCACHE`, Haskell's Cabal configuration and store, and swiftc's clang module cache), and emission-case build outputs. The runner pins each toolchain cache under its staging tempdir and discards it with the tempdir — the runner-hygiene norm keeps that machine-shared write inside the runner's cache root rather than a compiler default like `~/.cache/go-build` or `~/.cache/clang/ModuleCache`. Each emission script likewise copies its immutable `workdir/` below the harness-provided `TMPDIR`, while the orchestrator pins `--cache-base` below its own temporary root; both disappear with the run and emissions do not use the shared runner artifact cache. The Go emission cases share Go’s compiler object cache only inside that invocation root. Direct scripts retain their native cache defaults. [`ci/checks/orchestrators/runner-cache-hermeticity.sh`](../../ci/checks/orchestrators/runner-cache-hermeticity.sh) checks for writes to redirected XDG cache locations outside the runner cache root; see [`ci/infra/kio-test-runner-rs/README.md`](../../ci/infra/kio-test-runner-rs/README.md) § Runner build cache and compiler wrappers and [`test-data/emissions/README.md`](../../test-data/emissions/README.md) § Running.
 
-## Shared Git downloads
+## Cleanup inventory
 
-Git dependencies and the Choose a License catalog use the per-user
-`git-deps` store under `KIO_CACHE_HOME`, `XDG_CACHE_HOME/kio` or
-`HOME/.cache/kio`. Keep this separate from worktree cleanup. A mirror
-may serve several projects. To inspect one, use `kio cache path dep/repo/<id>`.
-Use `kio cache info dep` to see which repositories and checkouts are
-shared. Preview collection with `kio cache gc dep --dry-run`. Treat
-both age and size collection as potential loss of offline data.
-Only clear a selected mirror with authority to lose its offline contents.
-The license list prints its specific selector. Preserve unrelated mirrors,
-checkouts and project files. Use an isolated store for tests and audits.
+[Free disk space](../skills/free-disk-space/SKILL.md) selects procedures from
+this table. For a specific request, go directly to the matching owner. Use
+these same routes for local, VM, container and remote storage. A listed path
+or a discovered skill grants no deletion authority.
+
+| Resource | Procedure | Boundary |
+| --- | --- | --- |
+| Build, package, runner, scheduler, proof and dependency caches, tool downloads | [clear-caches](../skills/clear-caches/SKILL.md) | Use the cache table above, including shared stores and exclusions. |
+| Containers, image layers, build caches, volumes, VM disks and transferred work | [clear-container-resources](../skills/clear-container-resources/SKILL.md) | Identify the execution host, engine, run and other users. |
+| Installed compiler, runtime, SDK and helper versions | [clear-unused-toolchains](../skills/clear-unused-toolchains/SKILL.md) | Check every consumer of the installation. |
+| Retired worktrees, temporary builds, CI, audit and performance output | [clear-worktrees](../skills/clear-worktrees/SKILL.md) | Preserve recoverable history, active jobs, evidence and failed work. |
+| Private scratchpad, including archived material | [clear-scratchpad-output](../skills/clear-scratchpad-output/SKILL.md) | Report archive sizes only unless specifically asked to clean there. |
+
+## Registration
+
+Trace what following a workflow leaves behind on success, failure and
+interruption. Apply this to code, skills and all other agent guidance,
+including examples, optional steps and delegated work. Follow existing
+commands to their actual destinations on each machine. A change to
+instructions alone can introduce new files or keep old ones longer.
+
+For each leftover, check that a linked `clear-*` procedure explains how
+to identify it, what to preserve and when to remove it. Include small
+files that accumulate across runs. If the workflow removes its own scratch,
+verify that on early exits too. Keep evidence and user work protected.
+Register every cache regardless of size in the cache table and account
+for it in `clear-caches`, even if excluded or delegated. Cover every
+substantial disk user and any other retained scratch in the inventory.
+Extend an existing owner for a shared lifecycle. For distinct safeguards,
+create a focused, callable `clear-*` skill and register it here in the same
+change. Include measurement, users, prerequisites, safe removal, approval
+boundaries and verification. Update callers and audits on rename or retirement.
+
+For backend, installer, pin, SDK, manager or runner changes, follow direct
+and delegated downloads, tool defaults outside the checkout, redirected
+stores, temporary output and installed versions on each affected platform.
+Check [installation history](scratchpad.md#ci-machines). Record deliberate
+exclusions and their owners.
+
+When adding or revising a `clear-*` skill, decide whether another agent
+can safely identify leftovers from the files alone. If context is needed,
+tell the producing workflow what to record and where. Have the cleanup
+skill consult and update that record. Specify how to proceed if notes are
+missing or stale. Verify ownership and use independently before removal.
+
+When later cleanup would require context, leave a
+[private cleanup note](scratchpad.md#cleanup-notes) as the resource is
+created or retained. Update the note on handoff or cleanup.
+
+During ordinary development and CI, flag uncovered storage to the maintainer
+even without a cleanup request. Give the producer, location, approximate
+size if known, evidence of Kio ownership, uncertain shared use and recovery
+needs. Propose extending an owner or registering a new procedure. Using a
+shared cache does not establish ownership of its other entries.
 
 ## Disk pressure
 

@@ -28,13 +28,13 @@ in this order by default.
    the affected workflows. Compare after audit fixes. Capture the baseline
    earlier if a fix could change the workload or erase the comparison.
    Recheck the audit areas affected by performance fixes.
-3. **Local CI.** Suggest a full local gate when warranted. For ordinary
+3. **Local CI.** Suggest a full [local gate](../run-ci/SKILL.md) when warranted. For ordinary
    integrated work, `sh ci/all.sh --sample-impls` samples discovered backends
    while running all check categories. Follow [local gate coverage](../../topics/local-ci.md#local-gate-coverage)
    for changes that need specific cases or backends.
 
 If a relevant compiler is unavailable locally, offer to run the affected cases
-in a container alongside or in place of the local run. Explain which coverage
+with [run-container-ci](../run-container-ci/SKILL.md) alongside or in place of the local run. Explain which coverage
 that adds. Preserve any stronger push or release requirements.
 
 ### Group the changes
@@ -54,7 +54,7 @@ post and its directly required assets or harnesses, not other posts or unrelated
 release, implementation or documentation work. Revisions to a published post
 also stay separate from unrelated changes.
 
-Inventory issue references alongside attribution. Carry the [issue trailers](../implement-issue/SKILL.md#commit-references) onto the consolidated commits that deliver the corresponding work. Review earlier plain references and preserve their meaning. Compare the old and new issue lists by group as part of the final trailer check. Combining, splitting or reverting work can change which commit completes an issue; justify that against the final tree. A partial fix or standing checklist keeps its contribution reference.
+Inventory issue references alongside attribution. Apply the [proposal review](../implement-issue/SKILL.md#proposal-review) before grouping and verify the consolidated tree against it. Carry the [issue trailers](../implement-issue/SKILL.md#commit-references) onto the consolidated commits that deliver the corresponding work. Review earlier plain references and preserve their meaning. Compare the old and new issue lists by group as part of the final trailer check. Combining, splitting or reverting work can change which commit completes an issue; justify that against the final tree. A partial fix or standing checklist keeps its contribution reference.
 
 Present a concrete old-to-new grouping, boundary, order and proposed messages before execution, identifying the major outcomes that receive standalone commits. Subjects are short and name salient features, breaks, fixes, optimizations or refactors; bodies add only necessary technical impact, rationale and validation. Never put session links, scratchpad/evidence paths, orchestration or private context in messages. Relevant public technical references and required attribution/metadata remain appropriate. Keep detailed authority/review receipts separately available to the reviewer.
 

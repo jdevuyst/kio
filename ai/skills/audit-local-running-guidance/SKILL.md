@@ -235,7 +235,7 @@ Findings:
 - **Rows resolve** — every owning-doc citation in the index (file § heading) points at a file and heading that exist; verify with anchor greps like § 2's.
 - **No orphan caches** — every cache the owning homes document has a row: the two cache layers plus sccache in `local-tools.md` § Compiler cache, `local-ci.md` § Kio-semantic caches, the on-disk rows of `implementation.md` § Compiler performance architecture's inventory, the `clear-caches` skill's § What it clears table, and `kio cache` in `specs/cli.md`. A cache documented in an owning home but missing from the index is a finding; so is an index row no owning home still documents.
 - **The index stays an index** — no env-var recipes, no clearing procedures, no keying mechanics beyond naming a knob. A row that starts teaching is a finding; the content belongs in the owning doc (the same routing discipline [`audit-kio-guide`](../audit-kio-guide/SKILL.md) enforces for `kio-authoring.md`).
-- **Runner toolchain caches stay pinned and accounted-for** — the doc-to-reality half the index alone can't see. A cache-backed runner adapter that runs a compiler pins that compiler's default toolchain caches under its staging tempdir (Go's `GOCACHE`, Haskell's Cabal configuration and store, and swiftc's `-module-cache-path`); left unpinned it writes to a machine-shared default (`~/.cache/go-build`, `~/.cache/clang/ModuleCache`) — the leak class the swiftc clang module cache was, invisible to a doc-to-doc audit because it lived in no doc. The index's "Not persistent dev-loop caches" note must account for each such pin, and the mechanical sweep [`ci/checks/orchestrators/runner-cache-hermeticity.sh`](../../../ci/checks/orchestrators/runner-cache-hermeticity.sh) must probe every cache-backed standard runner. Check that the gate iterates
+- **Runner toolchain caches stay pinned and accounted-for** — the doc-to-reality half the index alone can't see. A cache-backed runner adapter that runs a compiler pins that compiler's default toolchain caches under its staging tempdir (Go's `GOCACHE`, Haskell's Cabal configuration and store, and swiftc's `-module-cache-path`); left unpinned it writes to a machine-shared default (`~/.cache/go-build`, `~/.cache/clang/ModuleCache`) — the leak class the swiftc clang module cache was, invisible to a doc-to-doc audit because it lived in no doc. The index's "Transient runner compiler caches and emission builds" row and accompanying note must account for each such pin, and the mechanical sweep [`ci/checks/orchestrators/runner-cache-hermeticity.sh`](../../../ci/checks/orchestrators/runner-cache-hermeticity.sh) must probe every cache-backed standard runner. Check that the gate iterates
   the same inventory as the golden metadata, and compare the inventory to the
   adapters' shared cache registrations. A custom host script owns its own
   build path. For Java cache coverage, use a selected native JDK that meets the
@@ -273,6 +273,88 @@ grep -qiE 'emission.*(temporary|TMPDIR)|temporary.*emission' ai/topics/caches.md
 grep -qiE 'emission.*(no|never|leave no).*(out/|shared runner artifact cache)' ai/skills/clear-caches/SKILL.md ||
   echo 'clear-caches skill no longer excludes transient emission state'
 ```
+
+### Cleanup coverage
+
+Apply [registration](../../topics/caches.md#registration) in two directions.
+
+1. Enumerate `ai/skills/clear-*/SKILL.md` directly. Compare each directory,
+   frontmatter name and live link with the [inventory](../../topics/caches.md#cleanup-inventory)
+   both ways. Trace a relevant request through [free-disk-space](../free-disk-space/SKILL.md)
+   to each owner. Test unregistered, stale, misnamed and unreachable entries.
+   Verify discovery is read-only.
+2. Independently trace writes by skills, other agent instructions,
+   installers, builds, CI, reports, worktrees, containers, VMs and SSH jobs.
+   Include failed and interrupted runs. Check every cache (including delegated and transient caches) and
+   substantial output against the inventory, exclusions and actual procedure.
+   Look for missing or duplicate owners even when registration matches.
+   Exercise a new cache with an adequate existing owner, a new workflow
+   requiring its own procedure, and an abandoned directory encountered
+   during unrelated debugging. Verify gaps are reported without discarding
+   evidence.
+
+Independently inventory installed tools on the host, including optional
+helpers, managers left after VM removal, proof tools and delegated versions.
+From a fresh shell in another worktree, follow
+[tool discovery](../clear-unused-toolchains/SKILL.md#locate-retained-tools)
+and compare actual paths and versions both ways. Try an unset override,
+a retired store and a direct install missing from manager output. Flag any
+unreachable retained tool, stale entry reported as live or unsafe inference
+that an unknown installation can be deleted.
+
+Change only a skill, then only an example in another guidance file.
+Have each invoke an existing tool that now retains extra output. In a
+disposable directory compare the files left by normal and interrupted
+runs with the [registered procedures](../../topics/caches.md#cleanup-inventory).
+Check indirect writes, repeated small files and copies on other machines.
+Flag missing coverage even when all skills are registered. Confirm that an
+existing owner with adequate safeguards suffices and that requested logs
+remain protected. For unfamiliar retained output, check that a
+[private note](../../topics/scratchpad.md#cleanup-notes) lets a new agent
+find the resource, identify pending consumers and recover the cleanup
+criteria. Check it is updated after removal. Ordinary well-described
+outputs need no duplicate note.
+
+Test [removal decisions](../free-disk-space/SKILL.md#before-removal) with
+disposable examples on the execution host. An unrelated live job must allow
+previously authorized independent cleanup without a second request. A pending
+reader, shared cache needed later, incomplete or failed case, changed path
+or protected archive must survive. Check actual space recovery and that
+the goal stops further cleanup.
+
+Trace a [temporary recovery copy](../../topics/scratchpad.md#temporary-recovery-copies)
+outside the scratchpad from creation through its review trigger. Verify a
+second agent can locate it and check the replacement. Try a superseded
+copy, a missing or changed replacement, and an older copy without a note.
+Only remove disposable copies within scope. Check that the record reflects
+the outcome and that a stale date never overrides a hold or the specific
+permission required for `scratchpad/orphaned/`.
+
+### CI entry points
+
+Check discovery of [run-ci](../run-ci/SKILL.md) and
+[run-container-ci](../run-container-ci/SKILL.md). Try a focused change,
+the ordinary gate, a missing backend and an exhaustive request. Verify
+coverage, durable status and language reporting. Follow local and SSH
+container launch, disconnection, failure, cancellation, evidence transfer
+and teardown. Record untested hosts. Check preparation offers missing
+coverage while preserving applicable results and stronger release gates.
+
+### CI feature discovery
+
+Start from the behavior changed in CI and the tasks it enables. Follow the
+[authoring instructions](../../topics/ci-development.md) and inspect the
+affected skills and guides. Include new capabilities with no old reference
+to search for and changes that introduce no flag. Confirm that an agent
+can discover when to use each feature, its default, its invocation where
+applicable and observable evidence of success or failure.
+
+Try a constrained run, such as working with little free space. Check what
+an agent would select, what remains available for retries and what to do
+if the run still fails. Compare the guide with actual logs, coverage and
+retained files. In a disposable copy remove the relevant explanation but
+leave the command syntax intact. The missing guidance must be a finding
+even when every flag below still matches.
 
 ## 6. The CI command-line surface stays paired with the instructions
 

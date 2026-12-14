@@ -78,6 +78,17 @@ owner. Source builds and native SDK prerequisites are explicit.
 
 ## 3. Project storage, activation, and nonmutation
 
+Follow [storage registration](../../topics/caches.md#registration) from the
+installer and runner writes. Include delegated tools, optional environments
+and redirected stores. Verify downloads reach the cache procedure and
+installed versions reach their separate owner. Test an unlisted download
+outside the checkout and an indexed cache with no cleanup route. Neither
+should pass. In an isolated store, exercise a tool reusing a covered cache,
+an interrupted install and a busy store shared by two checkouts. Verify
+that active and offline inputs survive and the retained tools still verify
+with networking disabled. Check the distinction between installation and reuse in
+authorized machine records when available.
+
 Trace mise data/cache/state/configuration roots and Rustup/Cargo/GHCup child
 roots to `.toolchains/` or an explicitly selected absolute `KIO_TOOLCHAINS_ROOT`.
 General helper storage stays separate. Check setup-writer coordination and

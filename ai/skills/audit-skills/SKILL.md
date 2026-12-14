@@ -28,6 +28,20 @@ List directories under `ai/skills/` matching `audit-*` (excluding `audit` itself
 
 ## 3. Coverage matrix
 
+Check the [cleanup inventory](../../topics/caches.md#cleanup-inventory)
+against all callable `clear-*` skills and their consumers. Apply the
+[two independent checks](../audit-local-running-guidance/SKILL.md#cleanup-coverage)
+for missing registrations and missing procedures, including specialized
+cleanup outside the naming convention. Include instructions outside skills,
+such as examples in topics and delegated tasks in handoffs. Check what an
+agent actually leaves behind even if the only change was to prose.
+
+For each new or changed `clear-*` skill, check whether its producer
+should leave a [cleanup note](../../topics/scratchpad.md#cleanup-notes).
+Where needed, trace a handoff from producer to cleanup. Confirm both use
+the same location, stale notes cannot authorize removal and missing notes
+do not block cleanup of independently verified disposable files.
+
 The binary-input contract in `ai/topics/docs.md` § Website and offline bundle
 inputs (also routed from `ai/topics/specs.md`) is owned by
 `audit-bundled-docs`. `audit-kio-guide` owns the portable authoring workflow and

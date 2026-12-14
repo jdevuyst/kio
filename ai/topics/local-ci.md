@@ -93,7 +93,18 @@ machine-specific timing target into a universal CI deadline.
 
 ## End-to-end sweeps
 
-`sh ci/all.sh --sample-impls` runs the same check categories as the Linux GitHub gate. For each case, draw one applicable backend and test every applicable generation baseline. The default `--impl-version=any` discovers compatible installed versions. To prepare the full pinned pool for `--all-impls --impl-version=sample`, run `sh ci/install-target-language-toolchains.sh --supported-set --for-tests`. Each check is also invocable individually as `sh ci/checks/<bucket>/<name>.sh` (see [`ai/topics/repo-layout.md`](repo-layout.md) for the `ci/` bucket structure).
+`sh ci/all.sh --sample-impls` runs the same check categories as the Linux GitHub gate. For each case, draw one applicable backend and test every applicable generation baseline. The default `--impl-version=any` discovers compatible installed versions. Each check is also invocable individually as `sh ci/checks/<bucket>/<name>.sh` (see [`ai/topics/repo-layout.md`](repo-layout.md) for the `ci/` bucket structure).
+
+For `--all-impls --impl-version=sample`, check the host's supported
+installer set with `sh ci/impl-toolchain.sh supported-languages`.
+`sh ci/install-target-language-toolchains.sh --supported-set --for-tests`
+prepares that set. It can be smaller than the full pool. For example, on
+macOS the set covers JavaScript, TypeScript, Rust and Swift. To review
+a plan for all eight, run
+`sh ci/install-target-language-toolchains.sh js ts python rust go java swift haskell --for-tests --plan`.
+Check any best-effort prerequisites. Remove `--plan` for installation
+when authorized. Verify the selected tools and coverage on the actual
+runner. A plan alone does not establish availability.
 
 The Linux GitHub gate and ordinary local `ci/all.sh` runs discover
 [proof verification](../../verification/README.md) with the other checks.
@@ -483,6 +494,10 @@ selected task. The cancellation self-test checks the order of cancellation,
 waiting and reporting, including the treatment of stale log entries.
 
 ## Local gate coverage
+
+Use [run-ci](../skills/run-ci/SKILL.md) to select and follow local checks.
+For a container on this machine or over SSH, use
+[run-container-ci](../skills/run-container-ci/SKILL.md) with the requested scope.
 
 Compile-only implementations (`runner=SKIP`) execute applicable `run.args`
 and `run.test-only` cases through the compiler-owned test/build path, without
@@ -918,9 +933,10 @@ for its validation, mapping, and evidence rules.
 
 ### Changing the CI command-line surface updates the instructions with it
 
-`ci/all.sh`, `ci/run-tests.sh`, and the corpus orchestrators under `ci/checks/orchestrators/` are the commands agents are *instructed* to run, so their command-line surface is load-bearing documentation, not an implementation detail. An agent that reads a stale flag here runs the wrong gate and reports a coverage claim it did not earn.
-
-So a change to any of those scripts' flags, defaults, or coverage semantics lands **in the same commit** as the corresponding updates to:
+Follow [CI development](ci-development.md) for every feature. For changes
+to the flags, defaults or coverage of `ci/all.sh`, `ci/run-tests.sh` or
+the corpus orchestrators, check these callers and update affected guidance
+in the same commit.
 
 - [`AGENTS.md`](../../AGENTS.md) § Universal rules — the local-CI rule, which names the baseline gate every conversation is expected to know before its first action.
 - [`TESTING.md`](../../TESTING.md) § Local iteration — the selector-syntax reference the universal rule points at, including § Case coverage.

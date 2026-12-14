@@ -107,9 +107,11 @@ docker system df
 docker image ls 'kio-devcontainer-local'
 ```
 
-Prune Docker state only under disk pressure, with no active `docker build` / `docker buildx build` running, and never as part of the default `clear-caches` worktree wipe. Remove known local test tags explicitly (`docker image rm kio-devcontainer-local:test`) before using broader daemon-wide commands. If the remaining BuildKit cache is the pressure point, use `docker builder prune` deliberately; it drops warm layers for every Docker build sharing that daemon.
+Use [container cleanup](../skills/clear-container-resources/SKILL.md) for run-owned state and superseded images. Keep daemon-wide data outside ordinary worktree cleanup.
 
 ## Toolchain provisioning policy
+
+Apply [storage registration](caches.md#registration) to toolchain changes, including delegated caches and installed versions.
 
 Linux CI installs all eight backend toolchains for both per-case sampling and
 explicit full-matrix execution. Hosted Linux requires `--all-impls` even with

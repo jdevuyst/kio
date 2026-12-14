@@ -1,12 +1,19 @@
 ---
 name: clear-caches
-description: Free disk by wiping worktree-local caches — Cargo target/ dirs, kio build cache, golden/POC out/ trees, node_modules, tree-sitter build. Never touches ~/.cargo, ~/.npm, sibling worktrees, or the shared machine-wide caches (separate explicit steps)
+description: Inspect or clear selected Kio package, test-runner, build, proof and toolchain download caches, including a guarded worktree wipe.
 allowed-tools: Bash
 ---
 
 # Clear caches (kio)
 
-Wipe everything cheap-to-rebuild that lives in this working tree. Useful when disk pressure interrupts a build — `kio-rs/target/` and the per-golden `out/` trees are the usual culprits.
+Use the [cache inventory](../../topics/caches.md) to identify the requested
+stores and any exclusions. Apply [resource checks](../free-disk-space/SKILL.md#before-removal)
+to each selected path. For a space goal, start with [free-disk-space](../free-disk-space/SKILL.md).
+Keep per-run output separate from shared caches.
+
+For unusual cache roots or offline holds, check the
+[cleanup notes](../../topics/scratchpad.md#cleanup-notes) and update them
+when the retained data changes.
 
 The repo-wide cache index — every cache, its blast radius, and its owning doc — is [`ai/topics/caches.md`](../../topics/caches.md); this skill is the clearing procedure for the worktree-local family plus the deliberate machine-wide steps below.
 
@@ -22,7 +29,7 @@ packages share a cache root. Exclude `dep` from worktree cleanup. Explicit
 shared-download cleanup needs permission to lose offline copies. Preview
 only the requested selectors with `kio cache clear NAME... --dry-run`.
 
-- **Worktree-local** — `kio-rs/target/` and the other Cargo `target/` dirs, the kio **build** cache (`out/.kio-cache/` inside each workdir, cleared per-package by `kio cache clear pkg`), the golden / POC `out/` trees, and `node_modules` / tree-sitter build. These belong to this working tree alone; wiping them disrupts nothing else. This is what the default run below clears.
+- **Worktree-local** — `kio-rs/target/` and the other Cargo `target/` dirs, the kio **build** cache (`out/.kio-cache/` inside each workdir, cleared per-package by `kio cache clear pkg`), the golden / POC `out/` trees, and `node_modules` / tree-sitter build. Check for redirects, links, user files and active consumers before choosing any of these paths.
 - **Shared, machine-wide** — the test-runner **artifact** cache (`KIO_TEST_RUNNER_BUILD_CACHE_DIR`), which the orchestrators default to `$XDG_CACHE_HOME/kio/<suite>/` (else `~/.cache/kio/<suite>/`) so sibling worktrees reuse one cache. Clearing it affects **every** parallel worktree, exactly like clearing `~/.cache/sccache`. It is content-addressed (a stale entry is never *wrong*, only disk) and self-bounding (size-LRU), so manual clearing is rarely warranted — disk pressure only. The default run **does not touch it**; see § Shared test-runner artifact cache below for the deliberate, separate step.
 - **Shared within this repository** — immutable CI-scheduler binaries and their keyed Cargo targets live below the Git common directory, so sibling worktrees reuse the exact helper build. The default run **does not touch them**; see § Shared scheduler bootstrap cache below.
 - **Docker daemon state** — local devcontainer images and BuildKit layer cache live under the Docker daemon's storage root, outside the checkout, and are shared by every Docker build using that daemon. The default run **does not touch Docker**; see § Docker / BuildKit cache below for the deliberate, separate step.
@@ -36,8 +43,8 @@ The default run is worktree-local only. **Never** touches:
 - `.toolchains/` and any explicit `KIO_TOOLCHAINS_ROOT` — installed compilers,
   runtimes and manager state share this store with regenerable download caches.
   They are outside the default wipe, including when the root is checkout-local.
-  An explicit shared root can serve other worktrees. Separate download-cache or
-  whole-store removal requires deliberate scope and idle users; route to
+  An explicit shared root can serve other worktrees. For downloads use [toolchain downloads](#toolchain-downloads). For installed
+  versions use [clear-unused-toolchains](../clear-unused-toolchains/SKILL.md). Check
   [local-tools.md](../../topics/local-tools.md#toolchains-on-path-selected-execution-environments)
   and [INSTALL.md](../../../INSTALL.md#tool-ownership-and-storage).
 - The shared test-runner artifact cache under `~/.cache/kio/` (or `$XDG_CACHE_HOME/kio/`) — machine-wide, shared across worktrees; clearing it is a separate explicit step (below), not part of the default wipe.
@@ -67,7 +74,18 @@ The default run is worktree-local only. **Never** touches:
 
 ## Preflight
 
-Refuse to run if `ci/all.sh`, `cargo`, `kio-ci-scheduler`, or `kio-test-runner-*` is active on the machine. Wiping `target/` mid-build corrupts the build; wiping `.kio-cache/` mid-run loses warm entries another process is reading. Take one point-in-time all-process snapshot with PID, stable accounting name (`ucomm`), and full argv in that order. Linux truncates `ucomm` to 15 bytes, so the scheduler's `kio-ci-schedule` prefix counts only when argv also names the complete `kio-ci-scheduler` executable; macOS may report the complete accounting name. The other watched accounting names contain no whitespace, so the leading PID, next whitespace-collapsed name token, and remaining argv can be inspected from the same row; executable paths and decorated `argv[0]` do not affect Cargo or runner detection. A `ci/all.sh`, `./all.sh`, or bare `all.sh` mention counts only for a shell-shaped accounting name; remote shells and non-shell editor, search, and cache commands do not count. BusyBox and Toybox count only when their applet is shell-shaped. A full argv display cannot portably distinguish a script operand from command text or an option value, so a matching shell mention conservatively refuses; bare `all.sh` is likewise conservative because `ps` does not expose the working directory portably. Bracketed first characters keep the patterns from matching their own text. If a snapshot row cannot supply those three fields, or process inspection otherwise fails, refuse because the safety check could not complete. This snapshot cannot prevent a relevant process from starting afterward, so run the wipe immediately after a successful preflight.
+This shell preflight protects the **bulk wipe** below and the shared
+scheduler wipe. For targeted cleanup use the [per-resource checks](../free-disk-space/SKILL.md#before-removal)
+instead. A live job elsewhere does not block removing verified independent
+data. A quiet snapshot alone never authorizes deletion.
+
+For a bulk wipe, check every target and exclude any user, linked, mounted,
+shared, active or pending data. If any path is uncertain, skip the bulk
+command and handle eligible resources individually. The snapshot below
+blocks the bulk command when a build, test or ambiguous process could
+overlap it. It correlates process names and arguments in one snapshot,
+including truncated Linux names and shell invocations. If inspection fails,
+skip the wipe. Recheck ownership and use immediately before proceeding.
 
 ```sh
 ci_script='(([^[:space:]]*/)?[c]i/[a]ll[.]sh|([.]/)?[a]ll[.]sh)([[:space:]]|$)'
@@ -123,7 +141,7 @@ printf '%s\n' "$process_table" |
 case $inspection_status in
   0) ;;
   10)
-    printf '%s\n' 'clear-caches: refusing — a build or test process is active. Wait, or stop it first.' >&2
+    printf '%s\n' 'clear-caches: refusing — a build or test process is active. Skip bulk removal and check individual resources.' >&2
     exit 1
     ;;
   *)
@@ -135,9 +153,9 @@ esac
 
 ## Run
 
-Report each target’s size and the change in available space on the checkout filesystem.
+Use this only for an authorized whole-worktree cache wipe after preflight. Report target sizes and the change in available space.
 
-Keep the listed paths without trailing slashes and do not resolve cache symlinks: a linked cache is removed as a link, never by deleting its shared target.
+Skip the bulk command for links or redirected parents. Remove a link itself only as a separately authorized action. Never follow it into shared storage.
 
 ```sh
 REPO_ROOT=$(git rev-parse --show-toplevel) || exit 1
@@ -176,11 +194,18 @@ The orchestrators back the test-runner artifact cache (`KIO_TEST_RUNNER_BUILD_CA
 - Location: `$XDG_CACHE_HOME/kio/` when `XDG_CACHE_HOME` is set, else `~/.cache/kio/`, with a `<suite>/<target>/` subtree per corpus + impl-target.
 - Knobs: `KIO_TEST_RUNNER_BUILD_CACHE_SIZE` (the size-LRU byte budget the orchestrators default; lower it to evict harder under disk pressure) and `KIO_TEST_RUNNER_BUILD_CACHE_DIR` (the root itself). See [`ai/topics/local-tools.md`](../../topics/local-tools.md) § Compiler cache.
 
-Clearing it is **machine-wide** and drops warm entries every parallel worktree shares. Because it is content-addressed (a stale entry is never *wrong*, only disk) and self-bounding (the size-LRU caps it), manual clearing is rarely needed: reach for it only under genuine disk pressure, never as routine hygiene. Confirm with the user before wiping a shared cache other worktrees may be reading. The same mid-run refusal applies — do not wipe it while any `ci/all.sh` / runner is active.
+The shared cache is content-addressed and size-bounded. Clearing it costs
+every consumer a warm build. Reserve it for disk pressure or an explicit
+request. Apply the [resource checks](../free-disk-space/SKILL.md#before-removal)
+to the selected entries across worktrees. Keep anything a running or
+pending job may use. Unrelated CI can continue while authorized cleanup
+of independent, idle entries proceeds.
 
 Select one runner suite at a time. The parent also holds `git-deps`, which
 can contain the only offline copy of a dependency or license catalog.
-Never remove the parent. This example clears only the golden runner cache.
+Never remove the parent. This example applies only to a verified, idle
+default golden runner cache. Check overrides and confirm that no active
+or planned job needs any entry before using a suite-wide command.
 
 ```sh
 shared_root="${XDG_CACHE_HOME:-$HOME/.cache}/kio"
@@ -193,8 +218,8 @@ rm -rf "$shared_root/goldens"
 `ci/schedule.sh --prepare` stores immutable keyed binaries and their Cargo
 targets below `<git-common-dir>/kio-ci-scheduler/`. The cache is rebuildable but
 shared by every worktree registered to the repository. Clear it only under disk
-pressure, after the same process preflight proves that no Cargo, scheduler,
-runner, or broad-gate process is active:
+pressure, after checking consumers across worktrees and passing the bulk
+preflight:
 
 ```sh
 repo_root=$(git rev-parse --show-toplevel)
@@ -223,30 +248,52 @@ rm -rf "$scheduler_cache"
 The next scheduler entry point rebuilds one exact key before fan-out. This step
 does not touch worktree-local Cargo targets or the machine-wide sccache.
 
+## Shared Git downloads
+
+Git dependencies and the Choose a License catalog use the per-user
+`git-deps` store under `KIO_CACHE_HOME`, `XDG_CACHE_HOME/kio` or
+`HOME/.cache/kio`. Keep this separate from worktree cleanup. A mirror
+may serve several projects. To inspect one, use `kio cache path dep/repo/<id>`.
+Use `kio cache info dep` to see which repositories and checkouts are
+shared. Preview collection with `kio cache gc dep --dry-run`. Treat
+both age and size collection as potential loss of offline data.
+Only clear a selected mirror with authority to lose its offline contents.
+The license list prints its specific selector. Preserve unrelated mirrors,
+checkouts and project files. Use an isolated store for tests and audits.
+
+Inspect the actual store for older layouts that the CLI reports as unrelated.
+Identify any old Kio checkout from its recorded revision, contents and
+repository metadata. Verify whether the repository or checkout holds unique
+data before considering a removal. Keep unidentified files intact.
+
+## Toolchain downloads
+
+Follow [tool ownership](../../../INSTALL.md#tool-ownership-and-storage)
+through the actual installer and its delegated managers. Check the selected
+`KIO_TOOLCHAINS_ROOT` or checkout default and user stores separately. Measure
+download-only caches, including manager caches outside the checkout.
+Distinguish verified downloads from installations, active SDKs, metadata,
+locks and offline inputs. Check installer and consumer activity across
+worktrees and pending tests. Preview the exact paths and redownload costs.
+Use the manager's scoped cache operation or remove only verified disposable
+downloads within scope. Never use whole-store removal as cache cleanup.
+Verify existing installations offline before and after cleanup. Check the
+remaining tools in every affected environment and report actual recovery.
+Route installed versions to [clear-unused-toolchains](../clear-unused-toolchains/SKILL.md).
+
+## Other cache owners
+
+For Lean, resolve the actual [cache root](../../topics/caches.md) and check
+other proof users before clearing rebuildable imports. Keep shared Cargo
+and npm homes, tree-sitter SDKs, compiler daemons and hosted CI caches
+outside the worktree wipe. Follow [compiler cache rules](../../topics/local-tools.md#compiler-cache)
+and respect explicit overrides. For short-lived runner compiler caches,
+follow the owning run's [output procedure](../clear-worktrees/SKILL.md).
+
 ## Docker / BuildKit cache
 
-Local devcontainer test builds can leave both a tagged image and BuildKit layer cache. This state is daemon-wide, not worktree-local. Do not clear it while any Docker build is active, and do not include it in the default cache wipe.
-
-Inspect first:
-
-```sh
-docker system df
-docker image ls 'kio-devcontainer-local'
-```
-
-Remove known local test tags explicitly before reaching for broad pruning:
-
-```sh
-docker image rm kio-devcontainer-local:test
-```
-
-If Docker's BuildKit cache is still the disk-pressure source, prune it as a separate, deliberate operation after confirming no other build on the machine needs those warm layers:
-
-```sh
-docker builder prune
-```
-
-See [`ai/topics/local-tools.md`](../../topics/local-tools.md) § Dev container Docker builds for the local devcontainer build path.
+Use [clear-container-resources](../clear-container-resources/SKILL.md)
+on the verified engine host. Keep container state outside the worktree wipe.
 
 ## Report
 

@@ -309,11 +309,26 @@ just that update and record its outcome in the release receipt.
 
 After GitHub confirms an issue closure, follow the [local issue archiving procedure](../../topics/scratchpad.md#notes-about-issues).
 
-During preparation, include the affected issues, proposed release notices and intended closures in the normal release approval. Show the exact text of any issue-body changes for wording approval. Compare the previous published tag on this release line with the exact candidate (use the candidate’s full history on a first release). Read the [issue trailers](../implement-issue/SKILL.md#commit-references) in the commit bodies, then reconcile them with the final diff, issue acceptance criteria, release notes and standing checklist handoffs. Deduplicate by issue. Distinguish work that ships in this release, work that only partly ships, and work removed before release. A mention in a migration, example or unrelated commit is insufficient evidence of delivery.
+Repeat the [proposal review](../implement-issue/SKILL.md#proposal-review) on the proposed candidate and on the published revision before closing an issue. During preparation, include the affected issues, proposed release notices and intended closures in the normal release approval. Show the exact text of any issue-body changes for wording approval. Compare the previous published tag on this release line with the exact candidate (use the candidate’s full history on a first release). Read the [issue trailers](../implement-issue/SKILL.md#commit-references) in the commit bodies, then reconcile them with the final diff, issue acceptance criteria, release notes and standing checklist handoffs. Deduplicate by issue. Distinguish work that ships in this release, work that only partly ships, and work removed before release. A mention in a migration, example or unrelated commit is insufficient evidence of delivery.
 
 After verifying publication on the required channels, use the actual GitHub release URL. For each issue with a shipped change, leave a short comment linking the version and saying what shipped. Close a fully delivered issue as completed after the comment is present. For a partial delivery, name the remaining work and leave the issue open. Keep standing trackers open and update any applicable checkbox as described above. For an issue deliberately referenced in the release notes only for context, link the release on the issue and explain the reference. Keep its existing state.
 
 On retry, inspect the issue state and its comments for this release. Reuse an accurate release notice, add a missing one, and close only if closure is still due. Respect a subsequent deliberate reopening. Verify the actual link and resulting state. Record any missing issue access as an outstanding post-release action and resume it without republishing artifacts.
+
+### Reclaim local disk space after publication
+
+After verifying the release on all required channels, use
+[free-disk-space](../free-disk-space/SKILL.md) on each machine used for
+preparation and validation. Reconcile earlier cleanup with the actual
+resources left behind. Check worktrees and their builds, temporary copies,
+caches, toolchains, containers, images and VMs. Honor existing cleanup
+authority and any retention agreements. Keep publication evidence,
+required refs and inputs still needed for retries or follow-up work.
+
+Record what was removed, the measured recovery per machine and what
+remains. Give each [temporary recovery copy](../../topics/scratchpad.md#temporary-recovery-copies)
+a review trigger. Track unfinished cleanup separately. This step grants
+no authority to delete hosted runs, releases, tags or registry artifacts.
 
 ## Recover and clean up
 

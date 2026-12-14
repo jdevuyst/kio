@@ -217,6 +217,14 @@ Identify the owning guidance and affected consumers; briefly explain whether
 they were updated, already sufficient or inapplicable. Use the existing review,
 not a new registry, mandatory matrix or blanket instruction-editing requirement.
 
+For CI changes, follow [CI development](../../topics/ci-development.md).
+Check that an agent starting from the task can find the feature and
+verify its effects, including automatic behavior without a new flag.
+
+For changes to skills or other agent guidance, apply [cleanup registration](../../topics/caches.md#registration)
+to the effects of following the instructions, including calls to unchanged
+tools. Verify coverage for any new or longer-lived output.
+
 Keep each norm in one authoritative home: public behavior in its specification,
 universal agent gates in `AGENTS.md`, domain guidance in its topic or workflow,
 and test strategy in `TESTING.md` or the corpus contract. Brief discovery
@@ -284,7 +292,7 @@ Look at the diff for the window:
 
 ## 6. Issue scope and authority
 
-Compare issue-backed changes with the published issue and its accepted scope. Check implementation and validation before treating the work as complete. Publication of a proposal alone establishes no authority to implement a disputed contract.
+Apply the [proposal review](../implement-issue/SKILL.md#proposal-review) to the actual range, including subsequent decisions and omissions. Check implementation and validation before treating the work as complete. Publication of a proposal alone establishes no authority to implement a disputed contract.
 
 For issue-backed commits, verify the number, contribution or completion status, and retention through consolidation against the original groups and net released changes. Flag premature closing keywords. See [issue trailers](../implement-issue/SKILL.md#commit-references).
 

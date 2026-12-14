@@ -6,9 +6,42 @@ allowed-tools: Read, Grep, Glob, Bash, Edit, Write
 
 # Implement a GitHub issue
 
-Before starting or resuming implementation, fetch the issue’s latest title, body and discussion from GitHub, for example with `gh issue view NUMBER --repo OWNER/REPO --json title,body,comments`. Read them alongside the current contract and the maintainer’s decisions. Reconcile any change in scope with the maintainer before implementing it. Identify the authorized outcome and how to verify it. A research ticket may call for findings and a decision before implementation. A standing checklist can receive a new completed entry while the issue itself stays open.
+## Proposal review
 
-Implement the agreed scope and exercise its acceptance cases under the repository’s normal change and review rules. Compare the result with the whole issue. For a partial delivery, say what shipped and what remains.
+When starting or resuming work, fetch the current title, body and discussion
+with `gh issue view NUMBER --repo OWNER/REPO --json title,body,comments`.
+Read the contract, maintainer decisions, handoff and relevant
+[private material](../../topics/scratchpad.md#notes-about-issues), including
+drafts, supporting files and linked research. If this worktree has no notes,
+check the primary checkout and its archive. Report missing access. Reconcile
+scope changes with the maintainer before acting on them.
+
+Identify each distinct suggestion, including alternatives mentioned in passing.
+For a simple issue a short list is enough. Use existing private notes when
+available. Follow the repository's rules for creating notes and keep private
+evidence out of public messages. Record the source, who decided, the outcome
+and the evidence. Split independent choices, combine duplicates and add new
+suggestions as they arise.
+
+- **Open** includes adopted work awaiting implementation or verification.
+- **Pending decision** needs a question with a recommendation, tradeoffs and
+  alternatives. Continue independent work while waiting.
+- **Implemented** points to the change and a check of the requested result.
+  For research, cite the findings and the decision.
+- **Rejected** cites evidence for declining an optional suggestion or the
+  maintainer's decision. Agents can decide routine implementation details.
+  Only the maintainer can drop a requirement or defer it to a named destination.
+- **Superseded** explains how a replacement meets the original need. Follow
+  the replacement through verification.
+
+Before claiming completion, using `Issue-complete` or recommending closure,
+reread the sources independently of the list. Match each suggestion to a
+decision and check each claim against what the candidate actually delivers.
+Repeat after changes and against the shipped revision. Missing items, open
+work, pending decisions, unsupported conclusions and unresolved replacements
+block completion. State any gaps, use the partial reference below and keep
+the issue open. A standing checklist can receive a completed item and remain
+open.
 
 ## Commit references
 

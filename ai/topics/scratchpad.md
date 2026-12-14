@@ -10,6 +10,50 @@ Use `scratchpad/ai/` for an agent's own observations worth revisiting. Describe 
 
 Use `scratchpad/orphaned/` for shelved proposals and notes whose original work has finished. Preserve their decision history, including any hold on implementation. When moving a note, update the local links that lead to it. If part of it informs an issue, summarize the relevant finding in the issue's private notes and cite the source section. Distinguish an observed result from a proposal or a superseded decision.
 
+## Cleanup notes
+
+Record unusual locations, resources left by interrupted work, shared
+ownership and reasons to keep temporary files when a later agent could
+otherwise miss them or remove them too soon. Use the closest existing
+record. Keep each note with the work that produced the files, even if they
+live on another machine.
+
+- For CI, use the [machine directory](#ci-machines). Keep run details
+  under `scratchpad/ci/<machine>/runs/<run-id>/` with the logs or link
+  to their actual location. Keep setup shared across runs in the machine
+  record.
+- For a report, use its run directory under `scratchpad/reports/<report>/<run-id>/`.
+- For issue work or a release handoff, use the issue's private notes or
+  `scratchpad/continue/`. Link to run evidence instead of copying it.
+- For an agent's own investigation, use `scratchpad/ai/<topic>/`.
+
+Follow the [creation rule](../../AGENTS.md). Avoid duplicate notes for
+routine output whose ownership and lifetime are clear.
+
+Record the host, path or resource ID, what produced it, approximate
+size when useful, any pending users, what must survive and when cleanup
+is safe to reconsider. Link to the relevant [procedure](caches.md#cleanup-inventory)
+or flag a gap. Omit secrets. Update the record when the resource moves,
+changes hands or is removed. A note never grants permission to delete.
+
+### Temporary recovery copies
+
+Before retaining an archive, patch, snapshot or backup, identify what would
+be lost without it. Discard a redundant copy within the authorized scope.
+When keeping a temporary copy anywhere, record it at creation in the
+[owning note](#cleanup-notes). Include the original and copy locations, who
+needs it, why, how to verify or restore it, and when to review it again.
+A verified replacement, completed release or agreed review date can trigger
+that review. Keep the record current if the copy moves or its purpose changes.
+
+During cleanup, look for older copies even where notes are missing. Check
+whether the original work is preserved and the reason for retention still
+applies. Remove a superseded, disposable copy within scope and update the
+note. Age alone never authorizes removal. Preserve unique work, explicit
+holds, required Git refs, release records and proof or article evidence.
+Leave `scratchpad/orphaned/` intact unless the maintainer specifically
+requests cleanup there.
+
 ## CI machines
 
 Keep machine-specific CI notes in the local checkout under
@@ -25,6 +69,17 @@ current resources before reuse or cleanup. A saved note grants no permission
 to connect or delete anything. Keep credentials out of notes and store run
 identifiers, logs and cleanup receipts with the run. The workflow must also
 work without saved notes.
+
+Use `installations.md` in that same machine directory for authorized local
+records of Kio setup, upgrades, reuse and removals. Distinguish the host
+from each VM or container. Record the date, reason, version, manager,
+store, known consumers and evidence. Mark uncertain origins. Distinguish
+a new install from an existing tool first observed. For retained tools,
+give a reproducible lookup from a fresh shell, including nondefault roots,
+delegated managers and any required environment settings. Verify it using
+[tool discovery](../skills/clear-unused-toolchains/SKILL.md#locate-retained-tools). Add changes without
+repeating unchanged inventory on every run. Omit secrets. Follow the
+private-note creation rule. History informs cleanup and never authorizes it.
 
 ## Notes about issues
 

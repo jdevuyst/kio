@@ -87,6 +87,12 @@ dependency reviews. An available fix requiring migration and an inconclusive
 detector still follow their normal stop/report rules; unsupported pairings do
 not count as compatible fixes. Existing release acceptance gates remain intact.
 
+Check the [upgrade report](../upgrade-deps/SKILL.md#report) against
+[installed version consumers](../clear-unused-toolchains/SKILL.md).
+Include a baseline, a proof-only tool, a sibling checkout pin, an active
+user and a superseded version with no consumers. Only the last is a
+retirement candidate. Verify reporting leaves installations unchanged.
+
 ## How to report
 
 Group findings into:
