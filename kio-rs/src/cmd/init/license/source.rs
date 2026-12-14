@@ -56,6 +56,8 @@ impl Catalog {
             return Err(malformed());
         }
         let output = git(dir)
+            // Git can apply checkout line endings even to a tar archive.
+            .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
             .args(["archive", "--format=tar", commit, "--", "_licenses"])
             .output()?;
         if !output.status.success() {
@@ -354,6 +356,22 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+    }
+
+    #[test]
+    fn catalog_read_preserves_committed_line_endings_with_autocrlf() {
+        let dir = tempfile::tempdir().unwrap();
+        publish(
+            dir.path(),
+            "---\nspdx-id: T\ntitle: Test\nhidden: false\n---\n\nOne\nTwo\n",
+        );
+        let config = git(dir.path())
+            .args(["config", "--local", "core.autocrlf", "true"])
+            .output()
+            .unwrap();
+        assert!(config.status.success());
+        let catalog = inspect(dir.path(), "HEAD", 0).unwrap();
+        assert_eq!(catalog.templates["t"].body, "One\nTwo\n");
     }
 
     #[test]
