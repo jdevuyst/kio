@@ -18,7 +18,9 @@ scratch=$(mktemp -d "$tmp_base/dyn-load-prime-coverage-selftest.XXXXXX") || {
 }
 trap 'rm -rf "$scratch"' EXIT INT TERM HUP
 
-fixture="$scratch/repo"
+# The mocked readers match the exact path the lint constructs after cd.
+# TMPDIR may be a symlink, a relative directory or end in a slash.
+fixture=$(CDPATH='' cd -- "$scratch" && pwd -P)/repo
 fixture_case="$fixture/test-data/goldens/00_success/exec_church_numerals"
 fixture_lint="$fixture/ci/checks/repo-lint/dyn-load-prime-coverage.sh"
 manifest="$fixture_case/workdir/exec_church_numerals.pkg.kio"

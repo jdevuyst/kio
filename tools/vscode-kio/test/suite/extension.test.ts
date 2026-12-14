@@ -317,6 +317,15 @@ fn shadow(call: . -> ., left: ., right: .) { (left, right).>call(()) }`;
     }
   });
 
+  async function closeFixture(doc: vscode.TextDocument, name: string) {
+    if (doc.isClosed) return;
+    if (vscode.window.activeTextEditor?.document !== doc) {
+      await vscode.window.showTextDocument(doc);
+    }
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+    await waitFor(() => doc.isClosed, 5_000, `closing fixture ${name}`);
+  }
+
   const structuralFixtures = [
     ...JSON.parse(fs.readFileSync(
       path.resolve(__dirname, "../../fixtures/structural-highlighting.json"), "utf8")),
@@ -375,7 +384,9 @@ fn shadow(call: . -> ., left: ., right: .) { (left, right).>call(()) }`;
           const start = doc.offsetAt(new vscode.Position(token.line, token.character));
           return { start, end: start + token.text.length, kind: token.type };
         });
+        assert.ok(fixture.targets.length > 0, `${fixture.name}: missing styling targets`);
         for (const target of fixture.targets) {
+          assert.ok(target.text.length > 0, `${fixture.name}: empty styling target for ${target.kind}`);
           const start = doc.getText().indexOf(target.text);
           assert.ok(start >= 0, `${fixture.name}: target exists`);
           for (let index = start; index < start + target.text.length; index++) {
@@ -383,7 +394,9 @@ fn shadow(call: . -> ., left: ., right: .) { (left, right).>call(()) }`;
               `${fixture.name}: ${target.text} at ${index} has ${target.kind}`);
           }
         }
-      } finally { await vscode.commands.executeCommand("workbench.action.closeActiveEditor"); }
+      } finally {
+        await closeFixture(doc, fixture.name);
+      }
     });
   }
   for (const fixture of structuralFixtures) {
@@ -436,13 +449,7 @@ fn shadow(call: . -> ., left: ., right: .) { (left, right).>call(()) }`;
         }
         assert.deepStrictEqual(failures, [], failures.join("\n"));
       } finally {
-        if (!doc.isClosed) {
-          if (vscode.window.activeTextEditor?.document !== doc) {
-            await vscode.window.showTextDocument(doc);
-          }
-          await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
-          await waitFor(() => doc.isClosed, 5_000, `closing fixture ${fixture.name}`);
-        }
+        await closeFixture(doc, fixture.name);
       }
     });
   }

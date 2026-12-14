@@ -318,8 +318,8 @@ for commit in $history_commits; do
       printf '%s\n' "$changed_paths" \
         | while IFS= read -r file; do
             case "$file" in
-              specs/backends/README.md|docs/hosts/README.md) ;;
-              specs/backends/*.md|docs/hosts/*.md)
+              (specs/backends/README.md|docs/hosts/README.md) ;;
+              (specs/backends/*.md|docs/hosts/*.md)
                 basename -- "$file" .md
                 ;;
             esac

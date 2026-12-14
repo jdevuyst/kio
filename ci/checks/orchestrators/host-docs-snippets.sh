@@ -76,6 +76,8 @@ REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../../.." && pwd)
 
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/lib/common.sh"
+# shellcheck disable=SC1091
+. "$REPO_ROOT/ci/infra/python.sh"
 # shellcheck source=ci/infra/typed-checker.sh
 . "$REPO_ROOT/ci/infra/typed-checker.sh"
 
@@ -114,7 +116,7 @@ lang_tool() {
       if command -v ghc >/dev/null 2>&1; then printf 'cabal'; else printf 'ghc'; fi
       ;;
     ts) printf '%s' "$TSC" ;;
-    js) printf 'node' ;; python) printf 'python3' ;;
+    js) printf 'node' ;; python) printf '%s' "$CI_PYTHON" ;;
   esac
 }
 required_page() {
@@ -326,7 +328,7 @@ PYRIGHT
   if ! (cd "$callback_work" &&
         run_compiler "$KIO" build python &&
         "$PYRIGHT" --project pyrightconfig.json consumer.py &&
-        PYTHONPATH=out/python/src python3 -B consumer.py) > "$callback_work/log" 2>&1; then
+        PYTHONPATH=out/python/src "$CI_PYTHON" -B consumer.py) > "$callback_work/log" 2>&1; then
     report_fail python "$callback_fence" "$callback_work/log"
     return 1
   fi
@@ -339,7 +341,7 @@ compile_python() {
   while [ "$i" -le "$nf" ]; do
     f="$hraw/host_$i"; i=$((i + 1))
     cp "$f" "$cw/snippet.py"
-    if ! python3 -m py_compile "$cw/snippet.py" >"$cw/log" 2>&1; then
+    if ! "$CI_PYTHON" -m py_compile "$cw/snippet.py" >"$cw/log" 2>&1; then
       report_fail python "$f" "$cw/log"; printf '%s\n' "$v" > "$cw/validated"; return 1
     fi
     if grep -qE '^from callback_probe import ' "$f"; then
@@ -359,7 +361,7 @@ compile_python() {
       d="$cw/dynamic"; rm -rf "$d"; mkdir -p "$d"
       cp -R "$art"/. "$d/"
       cp "$f" "$d/snippet.py"
-      if ! (cd "$d" && PYTHONPATH="$d/src" python3 -B snippet.py) >"$cw/stdout" 2>"$cw/log"; then
+      if ! (cd "$d" && PYTHONPATH="$d/src" "$CI_PYTHON" -B snippet.py) >"$cw/stdout" 2>"$cw/log"; then
         report_fail python "$f" "$cw/log"; printf '%s\n' "$v" > "$cw/validated"; return 1
       fi
       if ! cmp -s "$cw/expected" "$cw/stdout"; then
@@ -393,7 +395,7 @@ compile_python() {
       # on the page. Requiring exactly one prevents a moved or removed example
       # from silently losing runtime coverage.
       if grep -q '^def run(host:' "$f" && grep -q '^run(Host())$' "$f"; then
-        if ! ( cd "$d" && PYTHONPATH="$d/src" python3 -B snippet.py ) >"$cw/stdout" 2>"$cw/log"; then
+        if ! ( cd "$d" && PYTHONPATH="$d/src" "$CI_PYTHON" -B snippet.py ) >"$cw/stdout" 2>"$cw/log"; then
           report_fail python "$f" "$cw/log"; printf '%s\n' "$v" > "$cw/validated"; return 1
         fi
         if ! cmp -s "$cw/expected" "$cw/stdout"; then
@@ -769,7 +771,7 @@ compile_contacts_native() {
       cp "$contact_source" "$contact_cw/host.py"
       printf '{ "typeCheckingMode": "strict", "pythonVersion": "3.10", "extraPaths": ["out/python/src"] }\n' > "$contact_cw/pyrightconfig.json"
       ( cd "$contact_cw" && "$PYRIGHT" host.py ) > "$contact_cw/log" 2>&1 || return 1
-      ( cd "$contact_cw" && PYTHONPATH=out/python/src python3 -B host.py ) > "$contact_cw/stdout" 2> "$contact_cw/log" || return 1 ;;
+      ( cd "$contact_cw" && PYTHONPATH=out/python/src "$CI_PYTHON" -B host.py ) > "$contact_cw/stdout" 2> "$contact_cw/log" || return 1 ;;
     rust)
       run_compiler rustc "$contact_art/src/lib.rs" --crate-type=rlib --crate-name=contacts --edition=2024 -C debuginfo=0 --out-dir "$contact_cw" > "$contact_cw/log" 2>&1 || return 1
       run_compiler rustc "$contact_source" --extern "contacts=$contact_cw/libcontacts.rlib" --edition=2024 -C debuginfo=0 -o "$contact_cw/host" >> "$contact_cw/log" 2>&1 || return 1

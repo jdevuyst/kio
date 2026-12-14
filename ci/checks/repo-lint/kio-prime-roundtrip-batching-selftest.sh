@@ -404,11 +404,15 @@ assert_failure package-internal-match 'cannot prepare package manifest'
 # Use identical diagnostic data for authored input and an emitted artifact.
 warning_case=$scratch/warning-case
 reports=$scratch/reports
+# shellcheck disable=SC1091
+. "$REPO_ROOT/ci/infra/python.sh"
+KIO_TEST_WARNING_PYTHON=$(command -v "$CI_PYTHON")
+export KIO_TEST_WARNING_PYTHON
 checker=$REPO_ROOT/ci/infra/corpus-warnings.py
 mkdir "$warning_case" "$reports"
 record='{"root":".","package":"sample","warnings":[{"path":"sample.kio","kind":"LocalBinding","span":{"start":4,"end":5}}],"operational":{}}'
 printf '%s\n' "$record" >"$reports/report.check.authored"
-if python3 "$checker" check "$warning_case" "$reports/report.check.authored" 2>/dev/null; then
+if "$KIO_TEST_WARNING_PYTHON" "$checker" check "$warning_case" "$reports/report.check.authored" 2>/dev/null; then
   printf 'unexpected authored source warning was accepted\n' >&2
   exit 1
 fi
@@ -431,19 +435,25 @@ cat >"$proxy/compiler" <<'EOF'
 cp "$KIO_TEST_RAW_WARNING_FIXTURE" "$KIO_DEBUG_CORPUS_WARNING_REPORT"
 EOF
 chmod +x "$proxy/bin/kio" "$proxy/compiler"
+# Backend activation may shadow Python. Warning policy belongs to the
+# harness, so even a proxy inside the backend must keep its interpreter.
+for command in python python3; do
+  printf '#!/bin/sh\nexit 83\n' >"$proxy/bin/$command"
+  chmod +x "$proxy/bin/$command"
+done
 status=0
-KIO_DEBUG_CORPUS_WARNING_SCOPE=operational-only KIO_TEST_EXPECTED_SCOPE=full \
+PATH="$proxy/bin:$PATH" KIO_DEBUG_CORPUS_WARNING_SCOPE=operational-only KIO_TEST_EXPECTED_SCOPE=full \
   KIO_TEST_RAW_WARNING_FIXTURE="$reports/report.check.authored" \
   KIO_TEST_WARNING_DIR="$proxy/reports" KIO_TEST_WARNING_CASE="$warning_case" \
   "$proxy/bin/kio" check --deny-warnings --ignore-warning unused-binding 2>"$proxy/stderr" || status=$?
-[ "$status" -eq 1 ] && grep -q 'warning set differs' "$proxy/stderr" || {
+if [ "$status" -ne 1 ] || ! grep -q 'warning set differs' "$proxy/stderr"; then
   printf 'ignored authored warning bypassed the corpus inventory\n' >&2
   exit 1
-}
+fi
 mv "$reports/report.check.authored" "$reports/emitted.build.prime"
-python3 "$checker" build "$warning_case" "$reports/emitted.build.prime"
+"$KIO_TEST_WARNING_PYTHON" "$checker" build "$warning_case" "$reports/emitted.build.prime"
 printf '%s\n' '{"sample":{"reason":"The fixture tests a named unused binding.","source":[["sample.kio","LocalBinding",4,5]]}}' >"$warning_case/expected.warnings.json"
-if python3 "$checker" unit "$warning_case" "$reports" false 2>/dev/null; then
+if "$KIO_TEST_WARNING_PYTHON" "$checker" unit "$warning_case" "$reports" false 2>/dev/null; then
   printf 'emitted artifact satisfied an authored warning assertion\n' >&2
   exit 1
 fi
@@ -453,33 +463,33 @@ KIO_TEST_WARNING_INPUT=emitted-prime KIO_DEBUG_CORPUS_WARNING_SCOPE=full \
   KIO_TEST_EXPECTED_SCOPE=operational-only KIO_TEST_RAW_WARNING_FIXTURE="$reports/emitted.build.prime" \
   KIO_TEST_WARNING_DIR="$proxy/reports" KIO_TEST_WARNING_CASE="$warning_case" \
   "$proxy/bin/kio" build --ignore-warning unused-import --ignore-warning unrecorded-signature-break js 2>"$proxy/stderr" || status=$?
-[ "$status" -eq 1 ] && grep -q 'warning set differs' "$proxy/stderr" || {
+if [ "$status" -ne 1 ] || ! grep -q 'warning set differs' "$proxy/stderr"; then
   printf 'ignored operational warning bypassed the emitted artifact check\n' >&2
   exit 1
-}
-if python3 "$checker" build "$warning_case" "$reports/emitted.build.prime" 2>/dev/null; then
+fi
+if "$KIO_TEST_WARNING_PYTHON" "$checker" build "$warning_case" "$reports/emitted.build.prime" 2>/dev/null; then
   printf 'unexpected operational warning on an emitted artifact was accepted\n' >&2
   exit 1
 fi
 
 printf '%s\n' '{"sample":{"reason":"The case changes the sealed contract.","operations":{"check":[{},{"signature":true}]}}}' >"$warning_case/expected.warnings.json"
 printf '%s\n' '{"root":".","package":"sample","warnings":[],"operational":{}}' >"$reports/report.check.clean"
-python3 "$checker" check "$warning_case" "$reports/report.check.clean"
-if python3 "$checker" unit "$warning_case" "$reports" false 2>/dev/null; then
+"$KIO_TEST_WARNING_PYTHON" "$checker" check "$warning_case" "$reports/report.check.clean"
+if "$KIO_TEST_WARNING_PYTHON" "$checker" unit "$warning_case" "$reports" false 2>/dev/null; then
   printf 'a missing signature warning was accepted\n' >&2
   exit 1
 fi
-python3 "$checker" unit "$warning_case" "$reports" false --checks-only
+"$KIO_TEST_WARNING_PYTHON" "$checker" unit "$warning_case" "$reports" false --checks-only
 printf '%s\n' 'observed warning mismatch' >"$reports/failed.check.observed"
-if python3 "$checker" unit "$warning_case" "$reports" false --checks-only 2>"$scratch/checks-only.stderr"; then
+if "$KIO_TEST_WARNING_PYTHON" "$checker" unit "$warning_case" "$reports" false --checks-only 2>"$scratch/checks-only.stderr"; then
   printf 'a checks-only unit ignored a failed compiler invocation\n' >&2
   exit 1
 fi
 grep -Fq 'observed warning mismatch' "$scratch/checks-only.stderr"
 rm "$reports/failed.check.observed"
 cp "$reports/emitted.build.prime" "$reports/report.check.stale"
-python3 "$checker" check "$warning_case" "$reports/report.check.stale"
-python3 "$checker" unit "$warning_case" "$reports" false
+"$KIO_TEST_WARNING_PYTHON" "$checker" check "$warning_case" "$reports/report.check.stale"
+"$KIO_TEST_WARNING_PYTHON" "$checker" unit "$warning_case" "$reports" false
 
 # A report on another package of the same name cannot stand in for the
 # missing source warning in a tracked package, even when it has no manifest.
@@ -492,10 +502,10 @@ cat >"$warning_case/expected.warnings.json" <<'JSON'
 }
 JSON
 printf '%s\n' "$warning_case/workdir" >"$reports/invalid.check.tracked"
-python3 -c 'import json, sys; print(json.dumps(dict(root=sys.argv[1], package="tracked", warnings=[], operational={})))' \
+"$KIO_TEST_WARNING_PYTHON" -c 'import json, sys; print(json.dumps(dict(root=sys.argv[1], package="tracked", warnings=[], operational={})))' \
   "$warning_case/other" >"$reports/report.check.other"
-python3 "$checker" check "$warning_case" "$reports/report.check.other"
-if python3 "$checker" unit "$warning_case" "$reports" false --checks-only 2>"$scratch/checks-only.stderr"; then
+(cd "$scratch" && "$KIO_TEST_WARNING_PYTHON" "$checker" check warning-case "$reports/report.check.other")
+if "$KIO_TEST_WARNING_PYTHON" "$checker" unit "$warning_case" "$reports" false --checks-only 2>"$scratch/checks-only.stderr"; then
   printf 'a missing tracked source warning was accepted\n' >&2
   exit 1
 fi
@@ -504,15 +514,16 @@ grep -Fq 'unexercised warning expectation for tracked' "$scratch/checks-only.std
 # The generated package is only required when the case script is selected.
 touch "$warning_case/run.sh"
 printf '%s\n' '{"generated":{"reason":"The case script assembles the package.","source":[["main.kio","LocalBinding",4,5]],"created_by_script":true}}' >"$warning_case/expected.warnings.json"
-python3 "$checker" unit "$warning_case" "$reports" false --checks-only
-if python3 "$checker" unit "$warning_case" "$reports" false 2>"$scratch/selected.stderr"; then
+"$KIO_TEST_WARNING_PYTHON" "$checker" unit "$warning_case" "$reports" false --checks-only
+if "$KIO_TEST_WARNING_PYTHON" "$checker" unit "$warning_case" "$reports" false 2>"$scratch/selected.stderr"; then
   printf 'a selected script omitted its expected source warnings\n' >&2
   exit 1
 fi
 grep -Fq 'unexercised warning expectation for generated' "$scratch/selected.stderr"
 
 # The checker distinguishes native paths that a display string would merge.
-python3 - "$checker" "$scratch" <<'PY'
+"$KIO_TEST_WARNING_PYTHON" - "$checker" "$scratch" <<'PY'
+import errno
 import json
 import os
 from pathlib import Path
@@ -553,10 +564,19 @@ if os.name == "posix":
     case = Path(sys.argv[2]).resolve() / "native-warning-case"
     reports = Path(sys.argv[2]) / "native-reports"
     reports.mkdir()
+    case.mkdir()
+    try:
+        (case / first).mkdir()
+    except OSError as error:
+        if error.errno != errno.EILSEQ:
+            raise
+        # Some filesystems require UTF-8. The byte-level assertions above
+        # still cover undecodable paths. Exercise both report sources here.
+        first, second = "native-é", "native-ø"
+        (case / first).mkdir()
+    (case / second).mkdir()
     for name in first, second:
-        root = case / name
-        root.mkdir(parents=True)
-        (root / "pkg.pkg.kio").touch()
+        (case / name / "pkg.pkg.kio").touch()
     record = dict(root=encode(case / first), package="pkg", warnings=[], operational={})
     (reports / "report.check.first").write_text(json.dumps(record) + "\n", encoding="utf-8")
     invalid = reports / "invalid.second"
@@ -576,14 +596,14 @@ set -eu
 root=$(pwd -P)
 printf '%s: %s\n' "${root##*/}" "$*" >>"$KIO_WARNING_SELFTEST_SCRATCH/warning-check-commands"
 if [ "${KIO_WARNING_SELFTEST_DROP_REPORT:-}" != "${root##*/}" ]; then
-  python3 -c 'import json, sys; print(json.dumps(dict(root=sys.argv[1], arguments=sys.argv[2:], package="sample", warnings=[], operational={})))' \
+  "$KIO_TEST_WARNING_PYTHON" -c 'import json, sys; print(json.dumps(dict(root=sys.argv[1], arguments=sys.argv[2:], package="sample", warnings=[], operational={})))' \
     "$root" "$@" >"$KIO_WARNING_SELFTEST_SCRATCH/cache-reports/report.check.${root##*/}"
 fi
 SH
 chmod +x "$cache_compiler"
 export KIO_WARNING_SELFTEST_SCRATCH="$scratch"
 mkdir "$scratch/cache-reports"
-python3 "$checker" unit "$cache_case" "$scratch/cache-reports" "$cache_compiler" --cache-workdir
+"$KIO_TEST_WARNING_PYTHON" "$checker" unit "$cache_case" "$scratch/cache-reports" "$cache_compiler" --cache-workdir
 cat >"$scratch/expected-cache-commands" <<'EOF'
 helper: --no-cache check
 workdir: check
@@ -592,7 +612,7 @@ diff -u "$scratch/expected-cache-commands" "$scratch/warning-check-commands"
 
 rm "$scratch/cache-reports/report.check.workdir"
 if KIO_WARNING_SELFTEST_DROP_REPORT=workdir \
-  python3 "$checker" unit "$cache_case" "$scratch/cache-reports" "$cache_compiler" --cache-workdir \
+  "$KIO_TEST_WARNING_PYTHON" "$checker" unit "$cache_case" "$scratch/cache-reports" "$cache_compiler" --cache-workdir \
   >"$scratch/missing-report.log" 2>&1; then
   printf 'authored check without a warning report was accepted\n' >&2
   exit 1
@@ -601,7 +621,7 @@ grep -q 'successful package check produced no warning report' "$scratch/missing-
 
 printf '%s\n' '{"sample":{"reason":"The fixture observes the uncached command.","operations":{"--no-cache check":{}}}}' \
   >"$cache_case/expected.warnings.json"
-python3 "$checker" unit "$cache_case" "$scratch/cache-reports" "$cache_compiler" --cache-workdir
+"$KIO_TEST_WARNING_PYTHON" "$checker" unit "$cache_case" "$scratch/cache-reports" "$cache_compiler" --cache-workdir
 test "$(tail -n 1 "$scratch/warning-check-commands")" = 'workdir: --no-cache check'
 
 printf 'kio-prime-roundtrip-batching-selftest: ok\n'

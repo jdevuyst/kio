@@ -15,7 +15,7 @@ Public artifacts only: `specs/`, `docs/`, README-class pages (`README.md`, `INST
 ## 1. Phrase sweep
 
 ```sh
-git grep -n -iE 'future extension|not yet supported|future work|\bplanned\b|\beventually\b|\bsomeday\b|for now\b|until then|will be added|future version' \
+git grep -n -iE 'future extension|not yet supported|future work|(^|[^[:alnum:]_])(planned|eventually|someday)($|[^[:alnum:]_])|for now($|[^[:alnum:]_])|until then|will be added|future version' \
   -- 'specs/' 'docs/' 'ai/' '*.md'
 ```
 

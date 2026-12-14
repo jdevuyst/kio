@@ -124,6 +124,30 @@ fn bin_key_changes_on_swiftc_identity() {
     assert_ne!(a, bin_key(&i), "a toolchain bump rekeys");
 }
 
+#[cfg(unix)]
+#[test]
+fn bin_key_tracks_the_sdk_behind_the_default_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let alias = dir.path().join("MacOSX.sdk");
+    let key = |sdk: Option<&std::path::Path>| {
+        let mut i = input(&[("pkg.swift", b"import Foundation")]);
+        i.swiftc_identity = super::toolchain_identity(&i.swiftc_identity, sdk);
+        bin_key(&i)
+    };
+    let select = |name| {
+        let root = dir.path().join(name);
+        std::fs::create_dir(&root).unwrap();
+        std::os::unix::fs::symlink(&root, &alias).unwrap();
+        assert_eq!(key(Some(root.as_path())), key(Some(alias.as_path())));
+        key(Some(alias.as_path()))
+    };
+    let first = select("first.sdk");
+    std::fs::remove_file(&alias).unwrap();
+    let second = select("second.sdk");
+    assert_ne!(first, second);
+    assert_ne!(second, key(None));
+}
+
 #[test]
 fn bin_key_changes_on_platform() {
     // The target platform is part of the `--version` identity, so a

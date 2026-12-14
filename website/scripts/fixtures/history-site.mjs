@@ -57,7 +57,9 @@ export async function buildHistoryFixture() {
   const fixture = historyFixture()
   fixture.blogPages.set('blog/fixture.html', fixture.blogPages.get('blog/fixture.html')
     + `<a href="https://github.com/jdevuyst/kio/blob/${fixture.between}/docs/guides/related.md">untagged revision</a>`)
-  const websiteDir = fs.mkdtempSync(path.join(os.tmpdir(), 'website-history-site.'))
+  // Vite resolves pages through real paths. A symlink in the site root
+  // otherwise leaves the rendered route outside its sidebar prefix.
+  const websiteDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'website-history-site.'))
   const cleanup = () => {
     fixture.cleanup()
     fs.rmSync(websiteDir, { recursive: true, force: true })

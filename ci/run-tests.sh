@@ -2236,7 +2236,7 @@ EOF
     if [ "$CORPUS_WARNINGS" = castle ] || [ "$rou_cache_authored_workdir" = 1 ]; then
       set -- "$@" --cache-workdir
     fi
-    if ! python3 "$RUN_TESTS_CI_DIR/infra/corpus-warnings.py" "$@"; then
+    if ! "$KIO_TEST_WARNING_PYTHON" "$RUN_TESTS_CI_DIR/infra/corpus-warnings.py" "$@"; then
       rou_warning_verdict=FAIL
     fi
     printf '%s [%s] %s\n' "$rou_warning_verdict" "$rou_warning_label" "$rou_name"
@@ -2451,6 +2451,8 @@ case "${1:-}" in
   *) run_parent=${TMPDIR:-/tmp}
      TMPDIR_RUN=$(mktemp -d "${run_parent%/}/kio-run-tests.XXXXXXXX") || exit 1 ;;
 esac
+# Standalone runs also supply a scratch directory to custom case scripts.
+export TMPDIR="${TMPDIR:-$TMPDIR_RUN}"
 export KIO_DEBUG_TYPED_CACHE_ROOT="$TMPDIR_RUN/shared-typed-cache"
 # Reap the progress ticker before the temp tree goes: it holds the
 # live-progress fd, and ci/all.sh's reporter waits for that write end to
@@ -4228,6 +4230,17 @@ case "$corpus_cases" in
   *) export KIO_TEST_WORKER_CORPUS_WARNINGS=0 ;;
 esac
 unset KIO_TEST_GOLDEN_AUTHORED_CACHE
+if [ "$KIO_TEST_WORKER_CORPUS_WARNINGS" != 0 ]; then
+  # The proxy runs under the selected backend's PATH. Keep its warning
+  # checker on the same interpreter as the final case check.
+  # shellcheck disable=SC1091
+  . "$RUN_TESTS_CI_DIR/infra/python.sh"
+  KIO_TEST_WARNING_PYTHON=$(resolve_impl_executable "$CI_PYTHON") || {
+    printf 'error: %s is required for corpus warning checks\n' "$CI_PYTHON" >&2
+    exit 2
+  }
+  export KIO_TEST_WARNING_PYTHON
+fi
 KIO_TEST_WORKER_CHECK_GOLDEN_EQUIV=0
 if [ "$corpus_cases" = "$corpus_root/goldens" ] &&
    [ "$PRIME_ONLY" = 0 ] && [ "$DYN_LOAD_PRIME_ONLY" = 0 ]; then

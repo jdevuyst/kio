@@ -338,9 +338,20 @@ _pair(_pa, "first")
         path_b = python_string_literal(&module_b.display().to_string()),
         main_selector = python_string_literal(&facade_module_selector("main", false)),
     );
-    let mut child = Command::new(python_command())
+    run_driver(&script)
+}
+
+fn driver_command(script: &str) -> Command {
+    let mut command = Command::new(python_command());
+    command
+        .env("PYTHONIOENCODING", "utf-8")
         .arg("-c")
-        .arg(script)
+        .arg(script);
+    command
+}
+
+fn run_driver(script: &str) -> Result<i32, String> {
+    let mut child = driver_command(script)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -370,18 +381,7 @@ impl TestRunner for PythonRunner {
     ) -> Result<i32, String> {
         let package_module = package_py_module(output_dir, &self.identity.namespace)?;
         let script = build_driver_script_with_host(&package_module, host_api, protocol);
-        let mut child = Command::new(python_command())
-            .arg("-c")
-            .arg(script)
-            .stdin(Stdio::inherit())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|e| format!("spawning {}: {e}", python_command()))?;
-        let status = child
-            .wait()
-            .map_err(|e| format!("waiting for {}: {e}", python_command()))?;
-        Ok(status.code().unwrap_or(EXIT_RUNTIME_FAILURE))
+        run_driver(&script)
     }
 }
 
@@ -2227,13 +2227,23 @@ mod tests {
         let dir = temp_dir("main-contract");
         let module_path = dir.join("fixture.py");
         fs::write(&module_path, module_source).expect("write fake package");
-        let output = Command::new(python_command())
-            .arg("-c")
-            .arg(build_driver_script(&module_path, protocol))
+        let output = driver_command(&build_driver_script(&module_path, protocol))
             .output()
             .expect("run python driver");
         let _ = fs::remove_dir_all(&dir);
         output
+    }
+
+    #[test]
+    fn unicode_driver_output_is_independent_of_the_locale() {
+        let output = driver_command(r#"print("\u2014", end="")"#)
+            .env("LC_ALL", "C")
+            .env("PYTHONCOERCECLOCALE", "0")
+            .env("PYTHONUTF8", "0")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, "—".as_bytes());
     }
 
     #[test]
@@ -2355,11 +2365,7 @@ mod tests {
                 "\nmodule = _load_package(MODULE_PATH)",
                 "\nsys.exit(0)\nmodule = _load_package(MODULE_PATH)",
             );
-            let output = Command::new(python_command())
-                .arg("-c")
-                .arg(script)
-                .output()
-                .expect("run python3");
+            let output = driver_command(&script).output().expect("run python3");
 
             if *protocol == RunnerProtocol::RustCallbackAliases {
                 assert!(!output.status.success(), "Rust-only protocol was accepted");

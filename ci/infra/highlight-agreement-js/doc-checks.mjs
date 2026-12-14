@@ -69,7 +69,9 @@ function position(source, offset) {
 }
 
 function assertStyledTargets(fixture, actual, engine) {
+  assert.ok(fixture.targets.length > 0, `${fixture.name}: missing styling targets`);
   for (const target of fixture.targets) {
+    assert.ok(target.text.length > 0, `${fixture.name}: empty styling target for ${target.kind}`);
     if (engine === "TextMate" && target.textmate === null) continue;
     const kind = engine === "TextMate" ? target.textmate ?? target.kind : target.kind;
     const start = fixture.source.indexOf(target.text);

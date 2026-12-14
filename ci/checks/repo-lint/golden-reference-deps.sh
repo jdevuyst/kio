@@ -26,10 +26,10 @@ EXEMPT_PREFIX="test-data/poc/dyn_load_prime/"
 symlinks=$(
   git ls-files -s test-data | while read -r mode _hash _stage path; do
     [ "$mode" = "120000" ] || continue
-    case "$path" in "$CANON_DIR"/*) continue ;; esac
-    case "$path" in "$EXEMPT_PREFIX"*) continue ;; esac
+    case "$path" in ("$CANON_DIR"/*) continue ;; esac
+    case "$path" in ("$EXEMPT_PREFIX"*) continue ;; esac
     case "$(readlink "$path")" in
-      *macros/workdir*) printf '%s\n' "$path" ;;
+      (*macros/workdir*) printf '%s\n' "$path" ;;
     esac
   done
 )
@@ -54,8 +54,8 @@ copies=$(
     git ls-files "test-data/*/$name" "test-data/*/*/$name" "test-data/*/*/*/$name" \
                  "test-data/*/*/*/*/$name" "test-data/*/*/*/*/*/$name" 2>/dev/null \
       | while read -r path; do
-          case "$path" in "$CANON_DIR"/*) continue ;; esac
-          case "$path" in "$EXEMPT_PREFIX"*) continue ;; esac
+          case "$path" in ("$CANON_DIR"/*) continue ;; esac
+          case "$path" in ("$EXEMPT_PREFIX"*) continue ;; esac
           # Symlinks are reported by the (a) check above; a real-file
           # byte-identical copy is the (b) violation. Skip symlinks so
           # `cmp` (which follows them) does not double-report.

@@ -174,7 +174,9 @@ demand. They stay out of ordinary core setup.
 
 Python is shared by core checks and Python-backend execution. Its exact mise
 pin differs from its public generation-baseline floor. Select it through the
-project execution owner (`python3` on Linux/macOS; `python` on Windows).
+project execution owner. Use `ci/infra/python.sh` for the platform command
+(`python3` on Linux/macOS, `python` on Windows). Resolve the warning checker’s
+interpreter before backend activation so a host tool cannot shadow it.
 
 When a tool needs GitHub release metadata, use its locked route where possible.
 CI supplies a token explicitly when needed. Docker builds do not inherit one;

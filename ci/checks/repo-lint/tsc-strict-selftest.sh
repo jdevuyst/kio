@@ -14,6 +14,10 @@ export SELFTEST_NODE
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT INT TERM HUP
 mkdir -p "$scratch/bin" "$scratch/case/workdir" "$scratch/no-workdir"
+# Exercise an aliased temporary root even on machines without one by default.
+mkdir "$scratch/physical"
+ln -s physical "$scratch/alias"
+export TMPDIR="$scratch/alias"
 
 cat >"$scratch/bin/kio" <<'MOCK'
 #!/bin/sh

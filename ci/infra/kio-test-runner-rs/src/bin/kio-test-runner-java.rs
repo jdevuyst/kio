@@ -416,7 +416,7 @@ fn compile_and_run_driver(
 ) -> Result<i32, String> {
     java_files.sort();
     compiler.prepare_classes(build_dir, java_files, input)?;
-    let mut child = Command::new(java_command())
+    let mut child = java_command()
         .args(java_args)
         .arg("-cp")
         .arg(build_dir)
@@ -425,10 +425,8 @@ fn compile_and_run_driver(
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()
-        .map_err(|e| format!("spawning {}: {e}", java_command()))?;
-    let status = child
-        .wait()
-        .map_err(|e| format!("waiting for {}: {e}", java_command()))?;
+        .map_err(|e| format!("spawning java: {e}"))?;
+    let status = child.wait().map_err(|e| format!("waiting for java: {e}"))?;
     let _ = fs::remove_dir_all(build_dir);
     Ok(status.code().unwrap_or(EXIT_RUNTIME_FAILURE))
 }
@@ -2848,8 +2846,11 @@ fn javac_command() -> &'static str {
     "javac"
 }
 
-fn java_command() -> &'static str {
-    "java"
+fn java_command() -> Command {
+    // The JVM can select ASCII for redirected streams even with UTF-8 file I/O.
+    let mut command = Command::new("java");
+    command.args(["-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"]);
+    command
 }
 
 fn temp_dir(label: &str) -> Result<PathBuf, String> {
@@ -2868,6 +2869,18 @@ fn temp_dir(label: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn java_driver_streams_use_utf8_independently_of_locale() {
+        let command = java_command();
+        for stream in ["stdout", "stderr"] {
+            let option = format!("-D{stream}.encoding=UTF-8");
+            assert!(
+                command.get_args().any(|arg| arg == option.as_str()),
+                "{option}"
+            );
+        }
+    }
 
     #[cfg(unix)]
     #[test]
@@ -2924,7 +2937,11 @@ mod tests {
                         .unwrap()
                         .trim(),
                 );
-                assert!(build.starts_with(env::temp_dir()));
+                // The observer's PWD can resolve a symlink in the temporary root.
+                assert_eq!(
+                    build.canonicalize().unwrap().parent().unwrap(),
+                    env::temp_dir().canonicalize().unwrap()
+                );
                 assert!(
                     build
                         .file_name()

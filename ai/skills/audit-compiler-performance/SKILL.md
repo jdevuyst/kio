@@ -91,7 +91,7 @@ Confirm the default feature set still includes `parallel`, `parallel` still depe
 ```sh
 grep -nE 'default = .*parallel|parallel = .*rayon' kio-rs/Cargo.toml
 grep -nE 'macro_rules! maybe_(par_iter|par_iter_mut|into_par_iter)' kio-rs/src/par.rs
-git grep -nE '\b(maybe_par_iter|maybe_par_iter_mut|maybe_into_par_iter|par_iter|into_par_iter)\b' -- kio-rs/src
+git grep -nwE 'maybe_par_iter|maybe_par_iter_mut|maybe_into_par_iter|par_iter|into_par_iter' -- kio-rs/src
 ```
 
 Then inspect likely fan-out regressions:

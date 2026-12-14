@@ -499,11 +499,7 @@ fn write_tree(root: &Path, files: &[(PathBuf, Vec<u8>)]) -> Result<(), CacheErro
     Ok(())
 }
 
-/// Probe `swiftc --version` once and return its trimmed stdout as the
-/// toolchain identity (e.g. `Swift version 6.3.2 (swift-6.3.2-RELEASE)
-/// \nTarget: x86_64-unknown-linux-gnu`). The `Target:` line is part of
-/// the identity, so the subroot already partitions by host platform
-/// without a separate triple segment.
+/// Identify the compiler, its target and any explicitly selected SDK.
 pub fn swiftc_identity() -> Result<String, CacheError> {
     let out = Command::new("swiftc")
         .arg("--version")
@@ -514,5 +510,20 @@ pub fn swiftc_identity() -> Result<String, CacheError> {
             diagnostic: crate::compiler_failure::describe(&out),
         });
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    let sdk = std::env::var_os("SDKROOT").map(PathBuf::from);
+    Ok(toolchain_identity(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        sdk.as_deref(),
+    ))
+}
+
+fn toolchain_identity(version: &str, sdk: Option<&Path>) -> String {
+    let Some(sdk) = sdk.filter(|path| !path.as_os_str().is_empty()) else {
+        return version.to_owned();
+    };
+    // The same compiler and target can import Foundation with one SDK and
+    // fail with another. Resolve the default SDK symlink before keying it.
+    let resolved = sdk.canonicalize().unwrap_or_else(|_| sdk.to_owned());
+    let digest = blake3::hash(resolved.as_os_str().as_encoded_bytes());
+    format!("{version}\nSDKROOT: {digest}")
 }

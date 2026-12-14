@@ -75,6 +75,9 @@ export async function withBuiltSite({ dist = defaultDist, output } = {}, visit) 
   const runDir = output ? path.resolve(output) : await fs.mkdtemp(path.join(os.tmpdir(), 'website-browser.'))
   if (output) await fs.mkdir(runDir, { recursive: false })
   const profile = path.join(runDir, 'profile')
+  // Firefox also consults the user's application data outside -profile.
+  // On macOS give Core Foundation a private home for that bookkeeping.
+  const home = process.platform === 'darwin' ? path.join(runDir, 'home') : null
   const diagnostics = []
   const failures = []
   const note = message => {
@@ -94,7 +97,16 @@ export async function withBuiltSite({ dist = defaultDist, output } = {}, visit) 
     })
     const origin = `http://127.0.0.1:${server.httpServer.address().port}`
     phase = 'normal sandboxed browser launch'
+    if (home) {
+      // System-created home folders can deny deletion even to the owner.
+      // Create the scratch directories ourselves so the run can remove them.
+      await fs.mkdir(home, { mode: 0o700 })
+      for (const folder of ['Library', 'Library/Caches', 'Library/Application Support', 'Documents', 'Downloads']) {
+        await fs.mkdir(path.join(home, folder), { mode: 0o700 })
+      }
+    }
     context = await firefox.launchPersistentContext(profile, {
+      env: home ? { ...process.env, HOME: home, CFFIXED_USER_HOME: home } : undefined,
       executablePath: toolchain.executablePath, headless: true, timeout,
       viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce'
     })
@@ -157,6 +169,7 @@ export async function withBuiltSite({ dist = defaultDist, output } = {}, visit) 
         if (server) await new Promise((resolve, reject) => server.httpServer.close(error => error ? reject(error) : resolve()))
       } finally {
         await fs.rm(profile, { recursive: true, force: true })
+        if (home) await fs.rm(home, { recursive: true, force: true, maxRetries: 5 })
         if (!output && !failed) await fs.rm(runDir, { recursive: true, force: true })
       }
     }

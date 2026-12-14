@@ -18,6 +18,10 @@ fixture=$(mktemp -d "$scratch_parent/pyright-strict-selftest.XXXXXX")
 trap 'rm -rf "$fixture"' EXIT INT TERM HUP
 
 mkdir -p "$fixture/bin" "$fixture/case/workdir"
+# Exercise an aliased temporary root even on machines without one by default.
+mkdir "$fixture/physical"
+ln -s physical "$fixture/alias"
+export TMPDIR="$fixture/alias"
 
 cat >"$fixture/bin/kio" <<'SH'
 #!/bin/sh
@@ -336,4 +340,6 @@ if ! grep -Fq 'Incompatible types in assignment' "$fixture/mypy-negative.log"; t
   exit 1
 fi
 
-PYTHONPATH=$layout/src python3 "$layout/runtime_probe.py"
+# shellcheck disable=SC1091
+. "$REPO_ROOT/ci/infra/python.sh"
+PYTHONPATH=$layout/src "$CI_PYTHON" "$layout/runtime_probe.py"

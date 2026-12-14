@@ -9,6 +9,7 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../../.." && pwd)
 RUN_TESTS_SH=${RUN_TESTS_SH:-"$REPO_ROOT/ci/run-tests.sh"}
 
+unset EXPECTED_TMPDIR
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 
@@ -102,6 +103,10 @@ EOF
 cat >"$scratch/cases/relative-path/run.sh" <<'EOF'
 #!/bin/sh
 set -eu
+[ -d "${TMPDIR:?}" ] && [ -w "$TMPDIR" ] || exit 1
+if [ -n "${EXPECTED_TMPDIR:-}" ]; then
+  [ "$TMPDIR" = "$EXPECTED_TMPDIR" ] || exit 1
+fi
 "$KIO_BIN"
 "$KIO_RUNNER"
 EOF
@@ -114,7 +119,8 @@ chmod +x "$scratch/tools/kio" "$scratch/tools/runner" \
 
 if ! (
   cd "$scratch"
-  KIO_CI_SCHEDULE=DISABLE TMPDIR="$scratch/tmp" sh "$RUN_TESTS_SH" \
+  unset TMPDIR
+  KIO_CI_SCHEDULE=DISABLE sh "$RUN_TESTS_SH" \
     --cases-dir="$scratch/cases" \
     --cache-base="$scratch/cache" \
     --impl-def='name=relative,kio=./tools/kio,runner=./tools/runner,target=js' \
@@ -151,6 +157,7 @@ cp "$scratch/tools/runner" "$scratch/runner"
 
 if ! (
   cd "$scratch"
+  EXPECTED_TMPDIR="$scratch/tmp" \
   PATH=:"$PATH" KIO_CI_SCHEDULE=DISABLE TMPDIR="$scratch/tmp" \
     sh "$RUN_TESTS_SH" \
     --cases-dir="$scratch/cases" \

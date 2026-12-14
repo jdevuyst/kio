@@ -9,7 +9,10 @@ const repo = process.argv[2];
 const consumerDir = process.argv[3] ?? path.join(repo, 'ci/checks/per-case');
 const selectedControl = process.argv[4];
 const selectedBackend = process.argv[5];
-const fixture = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'typed-output-selftest.'));
+// The compiler and ownership checks use the physical private root.
+const fixture = fs.realpathSync.native(
+  fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'typed-output-selftest.')),
+);
 const bin = path.join(fixture, 'bin');
 const events = path.join(fixture, 'events');
 let controls = 0;
@@ -80,6 +83,9 @@ if (tool === 'mise') {
     KIO_BIN: path.join(bin, 'kio'), TYPED_TEST_BIN: bin, TYPED_TEST_NODE: process.execPath,
     TYPED_TEST_MOCK: mock, TYPED_TEST_EVENTS: events,
   };
+  // The launchers below are supplied by the fixture's mise, even when a
+  // toolchain was selected to run this self-test.
+  delete env.KIO_TOOLCHAIN_ENVIRONMENT;
   function run(backend, name, config, expected, checkerCalls, setup = () => {}, pyright = path.join(bin, 'pyright')) {
     if (selectedControl && selectedControl !== name) return [];
     const caseDir = path.join(fixture, `${backend}-${name}`);

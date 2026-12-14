@@ -73,6 +73,7 @@ def load_expectations(case):
 
 
 def expectation_key(case, record, expectations):
+    case = case.resolve()
     root = report_path(record["root"]).resolve()
     if root.is_relative_to(case):
         key = (root.relative_to(case) / record["package"]).as_posix()

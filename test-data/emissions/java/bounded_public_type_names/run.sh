@@ -36,7 +36,7 @@ assert {identity, threaded.group(1).rsplit(".", 1)[1]} == {"Callback", "Callback
 for width in (8, 30, 128):
     assert stage(f"dependent{width}") == f"Dependent{width}Value"
 
-long = re.search(r"^host fn (verify_the_complete_native_[a-z_]+)\(", Path("api.kio").read_text(), re.M)
+long = re.search(r"^host fn (verify_the_complete_native_[a-z_]+)\b", Path("api.kio").read_text(), re.M)
 assert long, "the overlong host declaration is present"
 source_name = title(long.group(1))
 leaf_budget = 255 - len("Shapes$Callbacks$.class")

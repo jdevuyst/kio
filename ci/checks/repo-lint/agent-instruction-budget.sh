@@ -2,7 +2,9 @@
 # Check the repository's share of the instruction budget on each discovery path.
 set -eu
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-python3 - <<'PY'
+# shellcheck disable=SC1091
+. "ci/infra/python.sh"
+"$CI_PYTHON" - <<'PY'
 import os
 from pathlib import Path
 import subprocess

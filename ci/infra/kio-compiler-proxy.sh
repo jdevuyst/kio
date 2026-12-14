@@ -146,7 +146,7 @@ case "$subcommand" in
       if [ -s "$report" ]; then
         if [ "$status" -ne 0 ] || [ "$check_raw" -eq 1 ] || [ -f "$KIO_TEST_WARNING_CASE/expected.warnings.json" ]; then
           checker=${admission%/*}/infra/corpus-warnings.py
-          if ! details=$(python3 "$checker" "$subcommand" "$KIO_TEST_WARNING_CASE" "$report" 2>&1); then
+          if ! details=$("$KIO_TEST_WARNING_PYTHON" "$checker" "$subcommand" "$KIO_TEST_WARNING_CASE" "$report" 2>&1); then
             failure="$KIO_TEST_WARNING_DIR/failed.${report##*.}"
             printf '%s\n' "$details" >"$failure"
             cat "$failure" >&2

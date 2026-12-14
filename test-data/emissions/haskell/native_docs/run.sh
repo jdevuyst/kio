@@ -21,7 +21,13 @@ PY
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 
 printf 'packages: out/haskell\nactive-repositories: :none\n' > cabal.project
-cabal v2-haddock --offline lib:native-docs >"$scratch/haddock.log" 2>&1 || {
+# Haddock prints Unicode in warnings even for ASCII source. Its redirected
+# stdout uses the locale, which can default to ASCII in a container.
+haddock_locale=C.UTF-8
+if [ "$(LC_ALL=C.UTF-8 locale charmap 2>/dev/null)" != UTF-8 ]; then
+  haddock_locale=en_US.UTF-8
+fi
+LC_ALL="$haddock_locale" cabal v2-haddock --offline lib:native-docs >"$scratch/haddock.log" 2>&1 || {
   cat "$scratch/haddock.log" >&2
   exit 1
 }
@@ -33,14 +39,14 @@ from pathlib import Path
 import re
 import sys
 scratch = Path(sys.argv[1])
-documentation = "\\n".join(p.read_text() for p in (scratch / "docs").rglob("*.html"))
+documentation = "\\n".join(p.read_text(encoding="utf-8") for p in (scratch / "docs").rglob("*.html"))
 for marker in ["EXPORT-DOC","FIRST-SAME-DOC","SECOND-SAME-DOC","HOST-FN-DOC","HOST-GENERIC-DOC","OPAQUE-DOC","GENERIC-DOC","EXISTENTIAL-DOC","CR-DOC","HOST-TYPE-DOC"]:
     assert re.search(r"(?<![A-Z-])" + re.escape(marker) + r"(?![A-Z-])", documentation), marker
 for marker in ("PRIVATE-DOC", "MODULE-DOC", "UNBRIDGED-DOC"):
     assert marker not in documentation, marker
 assert "NEWTYPE-DOC" not in documentation
 def declaration(module, anchor):
-    html = (scratch / "docs" / (module.replace(".", "-") + ".html")).read_text()
+    html = (scratch / "docs" / (module.replace(".", "-") + ".html")).read_text(encoding="utf-8")
     selected = html.split('id="' + anchor + '"', 1)
     assert len(selected) == 2, (module, anchor)
     return selected[1].split('id="', 1)[0]
@@ -70,7 +76,7 @@ from pathlib import Path
 import re
 import sys
 def tree(root):
-    return {p.relative_to(root): p.read_text() for p in root.rglob("*.hs")}
+    return {p.relative_to(root): p.read_text(encoding="utf-8") for p in root.rglob("*.hs")}
 def without_documentation(source):
     lines = []
     field_prefix = None

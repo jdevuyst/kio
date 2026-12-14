@@ -4,34 +4,24 @@
     "source": "/// # Heading **bold [`ref`] tail** end.\nmod app;\n",
     "targets": [
       {
-        "text": "",
-        "kind": "comment.doc.heading",
-        "start": 0,
-        "end": 0
+        "text": "# Heading ",
+        "kind": "comment.doc.heading"
       },
       {
-        "text": "",
-        "kind": "comment.doc.strong",
-        "start": 0,
-        "end": 0
+        "text": "**bold ",
+        "kind": "comment.doc.strong"
       },
       {
-        "text": "",
-        "kind": "comment.doc.reference",
-        "start": 0,
-        "end": 0
+        "text": "ref",
+        "kind": "comment.doc.reference"
       },
       {
-        "text": "",
-        "kind": "comment.doc.strong",
-        "start": 0,
-        "end": 0
+        "text": " tail**",
+        "kind": "comment.doc.strong"
       },
       {
-        "text": "",
-        "kind": "comment.doc.heading",
-        "start": 0,
-        "end": 0
+        "text": " end.",
+        "kind": "comment.doc.heading"
       }
     ]
   },
@@ -40,46 +30,32 @@
     "source": "/// **outer __strong *italic _inner_ italic* strong__ outer**\nmod app;\n",
     "targets": [
       {
-        "text": "",
-        "kind": "comment.doc.strong",
-        "start": 0,
-        "end": 0
+        "text": "**outer ",
+        "kind": "comment.doc.strong"
       },
       {
-        "text": "",
-        "kind": "comment.doc.strong",
-        "start": 0,
-        "end": 0
+        "text": "__strong ",
+        "kind": "comment.doc.strong"
       },
       {
-        "text": "",
-        "kind": "comment.doc.emphasis",
-        "start": 0,
-        "end": 0
+        "text": "*italic ",
+        "kind": "comment.doc.emphasis"
       },
       {
-        "text": "",
-        "kind": "comment.doc.emphasis",
-        "start": 0,
-        "end": 0
+        "text": "_inner_",
+        "kind": "comment.doc.emphasis"
       },
       {
-        "text": "",
-        "kind": "comment.doc.emphasis",
-        "start": 0,
-        "end": 0
+        "text": " italic*",
+        "kind": "comment.doc.emphasis"
       },
       {
-        "text": "",
-        "kind": "comment.doc.strong",
-        "start": 0,
-        "end": 0
+        "text": " strong__",
+        "kind": "comment.doc.strong"
       },
       {
-        "text": "",
-        "kind": "comment.doc.strong",
-        "start": 0,
-        "end": 0
+        "text": " outer**",
+        "kind": "comment.doc.strong"
       }
     ]
   },
@@ -88,40 +64,28 @@
     "source": "/// **before ``[`hidden`]`` \\* [label](url) after**; [`live`].\n/// [key]: url/[`opaque`]\nmod app;\n",
     "targets": [
       {
-        "text": "",
-        "kind": "comment.doc.strong",
-        "start": 0,
-        "end": 0
+        "text": "**before ",
+        "kind": "comment.doc.strong"
       },
       {
-        "text": "",
-        "kind": "comment.doc.code",
-        "start": 0,
-        "end": 0
+        "text": "``[`hidden`]``",
+        "kind": "comment.doc.code"
       },
       {
-        "text": "",
-        "kind": "comment.doc.marker",
-        "start": 0,
-        "end": 0
+        "text": "\\*",
+        "kind": "comment.doc.marker"
       },
       {
-        "text": "",
-        "kind": "comment.doc.link",
-        "start": 0,
-        "end": 0
+        "text": "[label](url)",
+        "kind": "comment.doc.link"
       },
       {
-        "text": "",
-        "kind": "comment.doc.reference",
-        "start": 0,
-        "end": 0
+        "text": "live",
+        "kind": "comment.doc.reference"
       },
       {
-        "text": "",
-        "kind": "comment.doc.link",
-        "start": 0,
-        "end": 0
+        "text": "[key]: url/[`opaque`]",
+        "kind": "comment.doc.link"
       }
     ]
   },
@@ -130,34 +94,24 @@
     "source": "/// > > quote **bold**\n/// - item\n/// 12. item\n/// ***\nmod app;\n",
     "targets": [
       {
-        "text": "",
-        "kind": "comment.doc.marker",
-        "start": 0,
-        "end": 0
+        "text": "> > ",
+        "kind": "comment.doc.marker"
       },
       {
-        "text": "",
-        "kind": "comment.doc.strong",
-        "start": 0,
-        "end": 0
+        "text": "**bold**",
+        "kind": "comment.doc.strong"
       },
       {
-        "text": "",
-        "kind": "comment.doc.marker",
-        "start": 0,
-        "end": 0
+        "text": "- ",
+        "kind": "comment.doc.marker"
       },
       {
-        "text": "",
-        "kind": "comment.doc.marker",
-        "start": 0,
-        "end": 0
+        "text": "12. ",
+        "kind": "comment.doc.marker"
       },
       {
-        "text": "",
-        "kind": "comment.doc.marker",
-        "start": 0,
-        "end": 0
+        "text": "***",
+        "kind": "comment.doc.marker"
       }
     ]
   },
@@ -166,34 +120,24 @@
     "source": "/// ```kio {check_exit_code=0}\n/// fn example() { () }\n/// ```\n/// [`after`].\nmod app;\n",
     "targets": [
       {
-        "text": "",
-        "kind": "comment.doc.fence",
-        "start": 0,
-        "end": 0
+        "text": "```kio ",
+        "kind": "comment.doc.fence"
       },
       {
-        "text": "",
-        "kind": "comment.doc.attribute",
-        "start": 0,
-        "end": 0
+        "text": "{check_exit_code=0}",
+        "kind": "comment.doc.attribute"
       },
       {
-        "text": "",
-        "kind": "keyword.declaration",
-        "start": 0,
-        "end": 0
+        "text": "fn",
+        "kind": "keyword.declaration"
       },
       {
-        "text": "",
-        "kind": "entity.name.function",
-        "start": 0,
-        "end": 0
+        "text": "example",
+        "kind": "entity.name.function"
       },
       {
-        "text": "",
-        "kind": "comment.doc.reference",
-        "start": 0,
-        "end": 0
+        "text": "after",
+        "kind": "comment.doc.reference"
       }
     ]
   },
@@ -203,29 +147,21 @@
     "bodies": 2,
     "targets": [
       {
-        "text": "",
+        "text": "\"unfinished",
         "kind": "comment.doc.code",
-        "textmate": "literal.string",
-        "start": 0,
-        "end": 0
+        "textmate": "literal.string"
       },
       {
-        "text": "",
-        "kind": "comment.doc.reference",
-        "start": 0,
-        "end": 0
+        "text": "after",
+        "kind": "comment.doc.reference"
       },
       {
-        "text": "",
-        "kind": "keyword.declaration",
-        "start": 0,
-        "end": 0
+        "text": "fn",
+        "kind": "keyword.declaration"
       },
       {
-        "text": "",
-        "kind": "entity.name.function",
-        "start": 0,
-        "end": 0
+        "text": "second",
+        "kind": "entity.name.function"
       }
     ]
   },
@@ -234,22 +170,16 @@
     "source": "/// ```kio {@}\n/// let value = ();\n/// value\n/// ```\n/// [`after`].\nmod app;\n",
     "targets": [
       {
-        "text": "",
-        "kind": "comment.doc.attribute",
-        "start": 0,
-        "end": 0
+        "text": "{@}",
+        "kind": "comment.doc.attribute"
       },
       {
-        "text": "",
-        "kind": "keyword.declaration",
-        "start": 0,
-        "end": 0
+        "text": "let",
+        "kind": "keyword.declaration"
       },
       {
-        "text": "",
-        "kind": "comment.doc.reference",
-        "start": 0,
-        "end": 0
+        "text": "after",
+        "kind": "comment.doc.reference"
       }
     ]
   },
@@ -259,10 +189,8 @@
     "source": "/// ```kio {@}\n/// }\n/// module escaped;\n/// \"unfinished\n/// ```\n/// [`after`].\nmod app;\n",
     "targets": [
       {
-        "text": "",
-        "kind": "comment.doc.reference",
-        "start": 0,
-        "end": 0
+        "text": "after",
+        "kind": "comment.doc.reference"
       }
     ]
   },
@@ -272,22 +200,16 @@
     "bodies": 2,
     "targets": [
       {
-        "text": "",
-        "kind": "keyword.declaration",
-        "start": 0,
-        "end": 0
+        "text": "let",
+        "kind": "keyword.declaration"
       },
       {
-        "text": "",
-        "kind": "comment.doc.reference",
-        "start": 0,
-        "end": 0
+        "text": "after",
+        "kind": "comment.doc.reference"
       },
       {
-        "text": "",
-        "kind": "entity.name.function",
-        "start": 0,
-        "end": 0
+        "text": "next",
+        "kind": "entity.name.function"
       }
     ]
   },
@@ -296,23 +218,17 @@
     "source": "/// ```kio\n/// /// [`literal`]\n/// fn next() { () }\n/// ```\n/// [`after`].\nmod app;\n",
     "targets": [
       {
-        "text": "",
+        "text": "literal",
         "kind": "comment.doc",
-        "textmate": "comment.doc",
-        "start": 0,
-        "end": 0
+        "textmate": "comment.doc"
       },
       {
-        "text": "",
-        "kind": "entity.name.function",
-        "start": 0,
-        "end": 0
+        "text": "next",
+        "kind": "entity.name.function"
       },
       {
-        "text": "",
-        "kind": "comment.doc.reference",
-        "start": 0,
-        "end": 0
+        "text": "after",
+        "kind": "comment.doc.reference"
       }
     ]
   }

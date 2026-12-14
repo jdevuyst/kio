@@ -1753,19 +1753,6 @@ fn prepare_signature_for_selected_targets(
     }
 }
 
-#[cfg(test)]
-fn prepare_build_signature_for_targets(
-    package: &Package<crate::ast::Prime>,
-    cwd: &Path,
-    namespaces: &std::collections::BTreeSet<String>,
-    swift_namespaces: &std::collections::BTreeSet<String>,
-    backends: &[BuildTarget],
-) -> Option<PreparedBuildSignature> {
-    let package_name = &package.package_file()?.package_name;
-    let source = read_sig_content(cwd, package_name).ok()??;
-    prepare_build_signature_from_source(package, source, namespaces, swift_namespaces, backends)
-}
-
 fn prepare_build_signature_from_source(
     package: &Package<crate::ast::Prime>,
     source: String,
@@ -4241,6 +4228,19 @@ pub fn unit() -> . { () }
             "the replayed retained host root must reach the emitted Go facade"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "surface")]
+    fn prepare_build_signature_for_targets(
+        package: &Package<crate::ast::Prime>,
+        cwd: &Path,
+        namespaces: &std::collections::BTreeSet<String>,
+        swift_namespaces: &std::collections::BTreeSet<String>,
+        backends: &[BuildTarget],
+    ) -> Option<PreparedBuildSignature> {
+        let package_name = &package.package_file()?.package_name;
+        let source = read_sig_content(cwd, package_name).ok()??;
+        prepare_build_signature_from_source(package, source, namespaces, swift_namespaces, backends)
     }
 
     #[cfg(feature = "surface")]

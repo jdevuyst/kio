@@ -10,6 +10,8 @@ REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../../.." && pwd)
 # shellcheck source=tools/toolchains/provision.sh disable=SC1091
 . "${KIO_TEST_PROVISION_SOURCE:-$REPO_ROOT/tools/toolchains/provision.sh}"
 scratch=$(mktemp -d)
+# Match the physical store path used by the provisioner when TMPDIR is a symlink.
+scratch=$(CDPATH='' cd -- "$scratch" && pwd -P)
 trap 'rm -rf "$scratch"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -188,12 +190,12 @@ verify_swift_fixture() (
   toolchain_version() { printf '%s\n' 6.4.0; }
   toolchain_verify_selected
 )
-verify_swift_fixture >"$scratch/swift-verify.log" 2>&1
+verify_swift_fixture >"$scratch/swift-verify.log" 2>&1 || { cat "$scratch/swift-verify.log" >&2; exit 1; }
 if [ -e "$fixture/.build" ]; then
   printf 'Swift verifier created a build directory in the checkout\n' >&2
   exit 1
 fi
-if KIO_TEST_SWIFT_PACKAGE_EXIT=127 verify_swift_fixture >"$scratch/swift-package-error.log" 2>&1; then
+if (KIO_TEST_SWIFT_PACKAGE_EXIT=127 verify_swift_fixture) >"$scratch/swift-package-error.log" 2>&1; then
   printf 'Swift verifier: broken package manager unexpectedly accepted\n' >&2
   exit 1
 fi
@@ -325,7 +327,7 @@ install_ghcup_fixture() (
 )
 rm "$cabal_bin/cabal"
 : >"$cabal_bin/partial"
-if KIO_TEST_CABAL_INSTALL_FAIL=1 install_ghcup_fixture >"$scratch/ghcup-stage-error.log" 2>&1; then
+if (KIO_TEST_CABAL_INSTALL_FAIL=1 install_ghcup_fixture) >"$scratch/ghcup-stage-error.log" 2>&1; then
   printf 'GHCup installer: failed staging unexpectedly accepted\n' >&2
   exit 1
 fi

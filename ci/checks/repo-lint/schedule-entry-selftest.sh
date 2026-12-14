@@ -30,6 +30,8 @@ ORCHESTRATOR_COMMON=$REPO_ROOT/ci/checks/orchestrators/lib/common.sh
 
 scratch_parent=${TMPDIR:-"$REPO_ROOT/target"}
 mkdir -p "$scratch_parent"
+# The Cargo fixture records its physical working directory with pwd -P.
+scratch_parent=$(CDPATH='' cd -- "$scratch_parent" && pwd -P)
 scratch=$(mktemp -d "$scratch_parent/schedule-entry-selftest.XXXXXX") || {
   printf 'schedule-entry-selftest: cannot make scratch directory\n' >&2
   exit 2
@@ -552,7 +554,8 @@ set -eu
 case "${1:-}" in
   -u)
     [ "$2" = 'C:\fixture\state' ] || exit 92
-    printf '%s\n' "$KIO_TEST_WINDOWS_SHELL_ROOT"
+    # Require the scheduler to canonicalize the path before converting it back.
+    printf '%s/.\n' "$KIO_TEST_WINDOWS_SHELL_ROOT"
     ;;
   -m)
     [ "$2" = "$KIO_TEST_WINDOWS_SHELL_ROOT" ] || exit 92
@@ -570,7 +573,8 @@ EOF
     KIO_TEST_WINDOWS_SHELL_ROOT=$twsb_shell_root \
     OS=Windows_NT MSYSTEM='' \
     PATH="$scratch/bin:$PATH" \
-    sh "$SCHEDULE_SH" -- true </dev/null
+    sh "$SCHEDULE_SH" -- true </dev/null ||
+    fail 'Windows scheduler state path conversion failed'
   [ "$(cat "$scratch/windows.work.root")" = 'C:/fixture/state' ] ||
     fail 'Windows shell path was not converted for the native scheduler'
   [ -d "$twsb_shell_root" ] ||

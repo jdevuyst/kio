@@ -26,10 +26,8 @@ use std::path::PathBuf;
 /// shared [`crate::build_cache::key::SCHEMA_TAG`]).
 #[derive(Debug, Clone)]
 pub struct BinInput {
-    /// The Swift toolchain identity — `swiftc --version` output (e.g.
-    /// `Swift version 6.3.2 (swift-6.3.2-RELEASE)\nTarget:
-    /// x86_64-unknown-linux-gnu`). Probed once per process by
-    /// [`super::swiftc_identity`]. A toolchain bump rekeys every entry.
+    /// Compiler version, target triple and selected SDK identity from
+    /// [`super::swiftc_identity`].
     pub swiftc_identity: String,
     /// Sorted, KV-rendered build flags that affect the emitted binary
     /// (the `--profile`-selected `-O<suffix>` optimization level, the

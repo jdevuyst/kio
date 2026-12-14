@@ -81,7 +81,9 @@ trap 'rm -rf "$scratch"' EXIT INT TERM HUP
 copied_workdir=$scratch/work
 mkdir "$copied_workdir"
 cp -R workdir/. "$copied_workdir/" || exit 2
-cd "$copied_workdir" || exit 2
+# Use the same physical root as the output ownership check, even when
+# the system temporary directory is reached through a symlink.
+cd -P "$copied_workdir" || exit 2
 
 plan=$scratch/typed-output-plan.json
 if ! "$KIO_BIN" debug build-output-plan "$KIO_TARGET" >"$plan" 2>"$scratch/plan.log"; then

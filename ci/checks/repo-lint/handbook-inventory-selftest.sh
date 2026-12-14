@@ -1,4 +1,6 @@
 #!/bin/sh
 set -eu
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-exec python3 "$SCRIPT_DIR/handbook-inventory-selftest.py"
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/../../infra/python.sh"
+exec "$CI_PYTHON" "$SCRIPT_DIR/handbook-inventory-selftest.py"

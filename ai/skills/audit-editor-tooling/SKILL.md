@@ -99,7 +99,9 @@ through tree-sitter, TextMate, and the actual VS Code providers. Compare with
 compiler-derived classification while retaining documented differences such
 as a line-local grammar's limited context. Include all Kio-family file kinds,
 ordinary-name inverses for contextual keywords, incomplete buffers, and
-embedded documentation. Parser/token unit tests do not prove that the shipped
+embedded documentation. Check that each styling fixture asserts nonempty
+text found in its source. An empty span skips every per-character assertion.
+Parser/token unit tests do not prove that the shipped
 extension bundles or registers the right provider.
 
 Apply the [incomplete-source recovery checks](../../topics/language-surface-tooling.md#incomplete-source-recovery)

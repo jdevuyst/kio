@@ -18,6 +18,8 @@ SELFTEST_PATH=$SCRIPT_DIR/$(basename -- "$0")
 scratch_parent=${TMPDIR:-"$REPO_ROOT/target"}
 mkdir -p "$scratch_parent"
 scratch=$(mktemp -d "$scratch_parent/run tests predispatch.XXXXXX")
+# Runner PWD and the unit manifest must agree even through a symlinked TMPDIR.
+scratch=$(CDPATH='' cd -- "$scratch" && pwd -P)
 async_pid='' async_gate='' async_status=''
 stop_async_harness() {
   [ -n "${async_pid:-}" ] || return 0
@@ -842,8 +844,8 @@ cat >"$frontend_artifact" <<'EOF'
 printf '%s\n' "$KIO_TARGET" >>"$KIO_TEST_FRONTEND_ARTIFACT_LOG"
 EOF
 chmod +x "$frontend_impl" "$frontend_artifact"
-export KIO_TEST_FRONTEND_IMPL_LOG=$scratch/frontend-impl.calls
-export KIO_TEST_FRONTEND_ARTIFACT_LOG=$scratch/frontend-artifact.calls
+export KIO_TEST_FRONTEND_IMPL_LOG="$scratch/frontend-impl.calls"
+export KIO_TEST_FRONTEND_ARTIFACT_LOG="$scratch/frontend-artifact.calls"
 for expected in 14 0; do
   dir=$frontend_cases/14_type_error/two_targets
   printf '%s\n' "$expected" >"$dir/workdir/frontend-status"
@@ -1380,9 +1382,8 @@ fi
 : >"$unknown_target_dir/selections"
 for unknown_target_seed in 0 1; do
   : >"$unknown_target_dir/runner.log"
-  KIO_DEBUG_SAMPLE_IMPL_SEED=$unknown_target_seed \
-    run_package_shape_harness unknown-target "$scratch/bin/runner" \
-      --impls=SAMPLE_IMPL \
+  run_package_shape_harness unknown-target "$scratch/bin/runner" \
+      --impls=SAMPLE_IMPL --impl-seed="$unknown_target_seed" \
       --impl-def="name=rust,kio=$scratch/bin/kio-a,runner=$scratch/bin/runner,target=rust" \
       --impl-def="name=skip,kio=$scratch/bin/kio-a,runner=SKIP,target=js"
   [ "$(wc -l <"$unknown_target_dir/runner.log" | tr -d ' ')" -eq 1 ]
@@ -1588,9 +1589,8 @@ assert_test_only_execution only
 
 : >"$scratch/test-only-selections"
 for test_only_seed in 0 1; do
-  KIO_DEBUG_SAMPLE_IMPL_SEED=$test_only_seed \
-    run_package_shape_harness test-only-multiple "$scratch/bin/runner" \
-      --impls=SAMPLE_IMPL \
+  run_package_shape_harness test-only-multiple "$scratch/bin/runner" \
+      --impls=SAMPLE_IMPL --impl-seed="$test_only_seed" \
       --impl-def="name=skip,kio=$scratch/bin/kio-a,runner=SKIP,target=js" \
       --impl-def="name=wrong-target,kio=$scratch/bin/kio-a,runner=SKIP,target=rust"
   test_only_selected=$(awk -F "$TAB" '/^sample-impl-map:/ { print $5 }' \

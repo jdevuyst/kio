@@ -116,7 +116,7 @@ it from the repository-maintenance `AGENTS.md` file.
 Anchors that meant something only during the authoring session:
 
 ```sh
-git grep -niE '\b(today|yesterday|this (session|week|sprint)|as of (this|now)|right now|currently|recently|just (landed|added|fixed))\b' -- $PUB
+git grep -niwE 'today|yesterday|this (session|week|sprint)|as of (this|now)|right now|currently|recently|just (landed|added|fixed)' -- $PUB
 ```
 
 Findings: "today", "this week", "currently", "as of this session", "recently". A published file is read at an unknown future time. State the durable fact (a version, an unconditional present-tense description), not the relative one. Judgment: "currently" describing a *true present-tense* invariant of the system can be fine; the leak is the *session-relative* anchor that ages out.

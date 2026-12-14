@@ -48,7 +48,7 @@ cp "$REPO_ROOT/ci/checks/orchestrators/host-docs-snippets.sh" \
 cp "$REPO_ROOT/ci/checks/orchestrators/lib/common.sh" \
   "$fake_repo/ci/checks/orchestrators/lib/"
 cp "$REPO_ROOT/ci/schedule.sh" "$fake_repo/ci/"
-cp "$REPO_ROOT/ci/infra/sccache.sh" "$REPO_ROOT/ci/infra/typed-checker.sh" "$fake_repo/ci/infra/"
+cp "$REPO_ROOT/ci/infra/python.sh" "$REPO_ROOT/ci/infra/sccache.sh" "$REPO_ROOT/ci/infra/typed-checker.sh" "$fake_repo/ci/infra/"
 cp "$REPO_ROOT/ci/fixtures/host-docs/contacts.kio" "$fake_repo/ci/fixtures/host-docs/"
 append_contacts() {
   {
@@ -173,7 +173,9 @@ for page in js ts python rust; do
   fi
   grep -q "FAIL $page: required host toolchain" "$scratch/missing-$page.log"
 done
-ln -s "$(command -v python3)" "$preflight_bin/python3"
+# shellcheck disable=SC1091
+. "$REPO_ROOT/ci/infra/python.sh"
+ln -s "$(command -v "$CI_PYTHON")" "$preflight_bin/$CI_PYTHON"
 if PATH="$preflight_bin" "$shell" "$fake_repo/ci/checks/orchestrators/host-docs-snippets.sh" python >"$scratch/missing-pyright.log" 2>&1; then
   printf 'host-docs-compiler-admission-selftest: absent required Pyright passed\n' >&2
   exit 1
@@ -420,7 +422,7 @@ run_python_fixture >"$scratch/python-good.log" 2>&1 || {
 }
 grep -q 'typed host executed with output assertion' "$scratch/python-good.log"
 [ -e "$scratch/python-kio-admitted" ]
-if KIO_TEST_CONTACTS_PYRIGHT_FAIL=1 run_python_fixture >"$scratch/python-contacts-type.log" 2>&1; then
+if (KIO_TEST_CONTACTS_PYRIGHT_FAIL=1 run_python_fixture) >"$scratch/python-contacts-type.log" 2>&1; then
   printf 'host-docs-compiler-admission-selftest: contacts checker failure passed\n' >&2
   exit 1
 fi
@@ -437,7 +439,7 @@ grep -q 'ImportError' "$scratch/python-import.log" || {
 }
 
 cp "$scratch/python-good.md" "$fake_repo/docs/hosts/python.md"
-if KIO_TEST_GREETING='wrong greeting' run_python_fixture >"$scratch/python-output.log" 2>&1; then
+if (KIO_TEST_GREETING='wrong greeting' run_python_fixture) >"$scratch/python-output.log" 2>&1; then
   printf 'host-docs-compiler-admission-selftest: wrong typed-host output passed\n' >&2
   exit 1
 fi

@@ -119,11 +119,15 @@ async function main(): Promise<void> {
     );
   }
 
+  const launchArgs = [workspaceDir, "--disable-extensions"];
+  // Electron can exhaust a container’s 64 MiB /dev/shm and crash the test window.
+  if (process.platform === "linux") launchArgs.push("--disable-dev-shm-usage");
+
   try {
     await runTests({
       extensionDevelopmentPath,
       extensionTestsPath,
-      launchArgs: [workspaceDir, "--disable-extensions"],
+      launchArgs,
       // Passed to the suite so tests can resolve fixture paths against
       // the workspace without re-deriving them from cwd.
       extensionTestsEnv: {
