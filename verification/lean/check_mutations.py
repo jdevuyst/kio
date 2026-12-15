@@ -185,6 +185,28 @@ example : infer (fun _ => none) [] [] (.var 0) = none := rfl
                    theorem="theorem exposeTyped", until="theorem projectPreserves")
 
 
+def check_repl(lean, build):
+    controls = dict(module="KioSurface/Repl.lean", namespace="Kio.Repl")
+    check_mutation(lean, build, "keep-only-unloaded",
+                   "roots.filter (· != target)", "roots.filter (· == target)",
+                   "example : remaining [0, 1] 0 = [0] := rfl", **controls,
+                   theorem="theorem unload", until="theorem safe_unload")
+    check_mutation(lean, build, "erase-outer-scope",
+                   "scope := wrapper :: s.scope", "scope := [wrapper]",
+                   'example : (wrapped 1 ⟨0, [0], "x"⟩).scope = [1] := rfl',
+                   **controls, theorem="theorem same_bindings", until="theorem same_references")
+    check_mutation(lean, build, "invalid-is-impure",
+                   "else if ordinaryOK then .impureUse else .rejected",
+                   "else if ordinaryOK then .impureUse else .impureUse",
+                   "example : judge false false = .impureUse := rfl",
+                   **controls, theorem="theorem purity", until="inductive Form")
+    check_mutation(lean, build, "invent-host-unit",
+                   "x) (b.substituteValue x)", "x) (b.substituteValue .unit)",
+                   "example : Step (.app (.lam .unit (.var 0)) (.app (.var 0) .unit)) .unit := "
+                   "Step.beta ⟨_, .apply .external .unit⟩",
+                   **controls, theorem="theorem compatible", until="theorem progress")
+
+
 def check_editor(lean, build):
     module = "KioSurface/Editor.lean"
     check_mutation(lean, build, "edit-every-spelling",
@@ -283,6 +305,7 @@ if __name__ == "__main__":
                    theorem="theorem unknown_slot", until="private theorem positions_mono")
     check_result_head(exe, Path(workspace))
     check_editor(exe, Path(workspace))
+    check_repl(exe, Path(workspace))
     check_returned_stage(exe, Path(workspace))
     check_mutation(exe, Path(workspace), "captured-index",
                    "substAt (slot+1) (liftAt 0 arg) body",

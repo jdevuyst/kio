@@ -25,8 +25,8 @@
 //! `:pure` uses the same wrapper with the ordinary `pure fn` modifier, so its
 //! verdict comes from the compiler's shared pure-function rule rather than a
 //! REPL-specific classifier. The wrapped module text is supplied to the
-//! type-checker through a
-//! [`SourceOverlay`](crate::package_collection::SourceOverlay), so the
+//! type-checker through a complete [`SourceOverlay`](crate::package_collection::SourceOverlay)
+//! of the last successful analysis, so the
 //! synthetic function sees exactly the current module's imports and declared
 //! items — name resolution for the expression matches every other REPL
 //! command. The whole package is type-checked; on success the synthetic
@@ -429,12 +429,9 @@ pub(super) fn query_expr_for_repl(
     let wrap = SyntheticWrap::build(&original, expr_src, n);
     wrap.authenticate_parse_shape(original_item_count)?;
 
-    // The overlay key must match the walker's canonical-path scheme.
-    let canonical = std::fs::canonicalize(&module_file).unwrap_or(module_file.clone());
-    let mut overlay = session.source_overlay().clone();
-    overlay.insert(canonical, wrap.source.clone());
+    let (root, overlay) = session.query_sources(&module_file, &wrap.source);
 
-    let analysis = match analyze_root_typed_with_overlay(session.package_root(), &overlay) {
+    let analysis = match analyze_root_typed_with_overlay(root, &overlay) {
         Ok(a) => a,
         Err(failure) => return Err(wrap.classify_failure(&failure, &module_file)),
     };
@@ -536,22 +533,19 @@ pub(super) fn query_expr_purity_for_repl(
         .ok_or(ExprQueryError::NoModuleSource)?
         .to_owned();
     let original_item_count = entry.module.items.len();
-    let canonical = std::fs::canonicalize(&module_file).unwrap_or(module_file.clone());
     let n = session.next_expr_counter();
 
     let pure_wrap = SyntheticWrap::build_pure(&original, expr_src, n);
     pure_wrap.authenticate_parse_shape(original_item_count)?;
-    let mut pure_overlay = session.source_overlay().clone();
-    pure_overlay.insert(canonical.clone(), pure_wrap.source.clone());
-    if analyze_root_typed_with_overlay(session.package_root(), &pure_overlay).is_ok() {
+    let (root, mut overlay) = session.query_sources(&module_file, &pure_wrap.source);
+    if analyze_root_typed_with_overlay(root, &overlay).is_ok() {
         return Ok(PurityVerdict::Pure);
     }
 
     let ordinary_wrap = SyntheticWrap::build(&original, expr_src, n);
     ordinary_wrap.authenticate_parse_shape(original_item_count)?;
-    let mut ordinary_overlay = session.source_overlay().clone();
-    ordinary_overlay.insert(canonical, ordinary_wrap.source.clone());
-    match analyze_root_typed_with_overlay(session.package_root(), &ordinary_overlay) {
+    overlay.insert(module_file.clone(), ordinary_wrap.source.clone());
+    match analyze_root_typed_with_overlay(root, &overlay) {
         Ok(_) => Ok(PurityVerdict::Impure),
         Err(failure) => Err(ordinary_wrap.classify_failure(&failure, &module_file)),
     }

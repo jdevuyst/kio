@@ -2138,6 +2138,108 @@ fn repl_expression_query_without_current_module_explains() {
 }
 
 #[test]
+fn repl_normalizes_around_opaque_host_results() {
+    let pkg = TempPackage::new("opaque-repl");
+    pkg.write(
+        "example.kio",
+        "mod example;\nhost fn consume(x: .) -> .;\npure fn id[T](x: T) -> T { x }\n\
+         fn opaque() -> . { consume(id[.](())) }\n",
+    );
+    let output = run_repl(
+        pkg.path(),
+        &[
+            ":load example",
+            ":t consume(id[.](()))",
+            ":pure consume(id[.](()))",
+            ":normalize consume(id[.](()))",
+            ":normalize opaque()",
+            ":normalize id[.](consume(()))",
+            ":normalize (consume(()), consume(()))",
+            ":quit",
+        ],
+    );
+    let lines: Vec<_> = output.lines().collect();
+    let answers = [
+        "consume(id[.](())) : .",
+        "impure",
+        "consume(())",
+        "consume(())",
+        "consume(())",
+        "__pair__(consume(()), consume(()))",
+    ];
+    assert!(
+        lines.windows(answers.len()).any(|w| w == answers),
+        "{output}"
+    );
+}
+
+#[test]
+fn repl_reload_failure_keeps_queries_together_until_recovery() {
+    let pkg = TempPackage::new("reload-snapshots");
+    let main = "mod demo/main; import rates as r; pure fn invoice() -> r.String { r.currency() }";
+    let rates = r#"mod rates; pub host type String role(str);
+pub pure fn currency() -> String { "USD" }
+pub pure fn probe() -> . { () }"#;
+    pkg.write("demo/main.kio", main);
+    pkg.write("rates.kio", rates);
+    let mut repl = AutoReloadRepl::start(pkg.path());
+
+    // Break the importer first. No intermediate save can publish EUR.
+    let path = pkg.path().join("demo/main.kio");
+    rewrite_with_distinct_mtime(&path, &main.replace("r.currency()", "missing()"));
+    repl.wait_for("reload failed", true);
+    rewrite_with_distinct_mtime(
+        &pkg.path().join("rates.kio"),
+        &rates.replace("USD", "EUR").replace(
+            "pure fn probe() -> . { () }",
+            "fn probe() -> String { currency() }",
+        ),
+    );
+    repl.send(":load demo/main");
+    repl.wait_for("load aborted", false);
+    let inspect = |repl: &mut AutoReloadRepl| {
+        for query in [
+            ":source rates.currency",
+            ":normalize invoice()",
+            ":t r.probe()",
+            ":pure r.probe()",
+        ] {
+            repl.send(query);
+        }
+    };
+    inspect(&mut repl);
+    repl.send(":refs rates.currency");
+    repl.wait_for("in fn invoice", false);
+    rewrite_with_distinct_mtime(&path, main);
+    repl.wait_for("reloaded ", true);
+    inspect(&mut repl);
+    let output = repl.finish();
+    let answers: Vec<_> = output
+        .lines()
+        .filter(|line| {
+            line.starts_with("pub pure fn currency")
+                || line.starts_with('"')
+                || line.starts_with("r.probe() : ")
+                || matches!(*line, "pure" | "impure")
+        })
+        .collect();
+    assert_eq!(
+        answers,
+        [
+            "pub pure fn currency() -> String { \"USD\" }",
+            "\"USD\"",
+            "r.probe() : .",
+            "pure",
+            "pub pure fn currency() -> String { \"EUR\" }",
+            "\"EUR\"",
+            "r.probe() : rates.String",
+            "impure",
+        ],
+        "{output}"
+    );
+}
+
+#[test]
 fn repl_auto_reload_picks_up_a_file_edit() {
     let pkg = minimal_package("autoreload");
     let mut repl = AutoReloadRepl::start(pkg.path());

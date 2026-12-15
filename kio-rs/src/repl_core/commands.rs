@@ -55,7 +55,9 @@ use super::expr_query::{
     classify_input, classify_input_for_repl, query_expr_for_repl, query_expr_purity_for_repl,
 };
 use super::highlight::{Palette, highlight, highlight_type};
-use super::session::{Session, StagedModule, import_clause_targets};
+use super::session::Session;
+#[cfg(test)]
+use super::session::StagedModule;
 
 /// One parsed REPL input. `Help` / `Quit` / `Reset` are the universal
 /// session controls; the rest are the inspector surface. `Expr` is a
@@ -766,26 +768,28 @@ fn cmd_load(session: &mut Session, arg: &str, palette: Palette) -> String {
     let key = module_arg_to_key(arg);
     let surface = surface_module_path(&key);
 
-    // A successful refresh is the prerequisite — it both type-checks
-    // the package and gives us the module → file map the planner
-    // needs. A type error aborts the load with the session unchanged.
-    if let Err(failure) = session.refresh() {
-        return format!(
-            "load aborted — the package does not type-check:\n{}",
-            render_failure(
-                &failure,
-                if palette == Palette::Plain {
-                    crate::diagnostic::ColorMode::Never
-                } else {
-                    crate::diagnostic::ColorMode::Always
-                },
-            )
-        );
-    }
+    // Even a valid package can fail the requested load. Publish the
+    // candidate only after checking the target and its local imports.
+    let mut candidate = match session.refreshed() {
+        Ok(candidate) => candidate,
+        Err(failure) => {
+            return format!(
+                "load aborted — the package does not type-check:\n{}",
+                render_failure(
+                    &failure,
+                    if palette == Palette::Plain {
+                        crate::diagnostic::ColorMode::Never
+                    } else {
+                        crate::diagnostic::ColorMode::Always
+                    },
+                )
+            );
+        }
+    };
 
     // The path must name a regular module.
-    if session.module_file(&key).is_none() {
-        let known = session.package_module_paths();
+    if candidate.module_file(&key).is_none() {
+        let known = candidate.package_module_paths();
         let mut msg = format!("no regular module `{surface}`");
         if !known.is_empty() {
             let surface_known: Vec<String> = known.iter().map(|k| surface_module_path(k)).collect();
@@ -798,12 +802,13 @@ fn cmd_load(session: &mut Session, arg: &str, palette: Palette) -> String {
     // Stage the explicit module plus its transitive local
     // `import`-closure. Only modules present in the current package
     // analysis are session-loadable.
-    let staged = match plan_load(session, &key) {
+    let staged = match candidate.plan_load(&key) {
         Ok(s) => s,
         Err(msg) => return msg,
     };
 
-    session.commit_load(&key, &staged);
+    candidate.commit_load(&key, &staged);
+    *session = candidate;
 
     // Report what was loaded.
     let mut out = format!("loaded {}", highlight(&surface, palette));
@@ -817,67 +822,6 @@ fn cmd_load(session: &mut Session, arg: &str, palette: Palette) -> String {
         let _ = write!(out, "\n  pulled in: {}", implicit.join(", "));
     }
     out
-}
-
-/// Walk the local `import`-closure of `module_path`, parsing each module from
-/// the cached analysis's source map. Returns the staged set (the
-/// explicit module first). An unresolvable *local* dependency or a
-/// parse failure aborts the whole plan — the load is atomic.
-fn plan_load(session: &Session, module_path: &str) -> Result<Vec<StagedModule>, String> {
-    let mut staged: Vec<StagedModule> = Vec::new();
-    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut frontier = vec![module_path.to_owned()];
-    let package_modules: std::collections::BTreeSet<String> =
-        session.package_module_paths().into_iter().collect();
-    session
-        .analysis()
-        .ok_or_else(|| "load aborted — package analysis is unavailable".to_owned())?;
-
-    while let Some(path) = frontier.pop() {
-        if !seen.insert(path.clone()) {
-            continue;
-        }
-        let file_path = match session.module_file(&path) {
-            Some(f) => f,
-            // Not a module in the current package analysis. Skip it:
-            // only local-package modules are session-loadable.
-            None => continue,
-        };
-        let source = match session.source_of(&file_path) {
-            Some(s) => s,
-            None => {
-                return Err(format!(
-                    "load aborted — cannot read source for module `{path}`"
-                ));
-            }
-        };
-        let module: Module<Surface> = match crate::pass::parser::parse(source) {
-            Ok(m) => m,
-            Err(e) => {
-                let (_, msg) = e.diag();
-                return Err(format!(
-                    "load aborted — module `{path}` failed to parse: {msg}"
-                ));
-            }
-        };
-        // Queue this module's `import`-closure deps that are local
-        // package modules.
-        for dep in import_clause_targets(&module) {
-            if package_modules.contains(&dep) && !seen.contains(&dep) {
-                frontier.push(dep);
-            }
-        }
-        staged.push(StagedModule {
-            path,
-            file_path,
-            module,
-        });
-    }
-
-    // Order the explicit module first for a tidy "pulled in" report;
-    // `commit_load` does not depend on order.
-    staged.sort_by_key(|s| (s.path != module_path, s.path.clone()));
-    Ok(staged)
 }
 
 // ── :t ──────────────────────────────────────────────────────────────────────
@@ -4338,7 +4282,9 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
             "mod app/syntax;\npub fn choose(left: ., right: .) -> . { left }\npub op ? _ ! _ { impl choose; };\n",
         )
         .expect("provider changed after analysis");
-        let staged = plan_load(&session, "app/main").expect("snapshot-consistent load plan");
+        let staged = session
+            .plan_load("app/main")
+            .expect("snapshot-consistent load plan");
         assert!(staged.iter().any(|module| module.path == "app/main"));
         assert!(staged.iter().any(|module| module.path == "app/syntax"));
     }
@@ -5798,6 +5744,125 @@ fn second(value: .) -> . { recur first(value) }
                 "  pkg/api:7:38  in fn original_use",
             )
         );
+    }
+
+    fn reload_fixture() -> (tempfile::TempDir, Session) {
+        let root = tempfile::tempdir().unwrap();
+        let mut session = Session::new(root.path().canonicalize().unwrap());
+        std::fs::write(root.path().join("rates.kio"), RATES).unwrap();
+        std::fs::write(root.path().join("billing.kio"), BILLING).unwrap();
+        let loaded = cmd_load(&mut session, "billing", Palette::plain());
+        assert!(loaded.starts_with("loaded billing"), "{loaded}");
+        (root, session)
+    }
+
+    const BILLING: &str =
+        "mod billing; import rates as r; pure fn invoice() -> r.String { r.currency() }";
+    const RATES: &str = r#"mod rates; pub host type String role(str);
+pub pure fn currency() -> String { "USD" }
+pub pure fn probe() -> . { () }"#;
+
+    fn inspect_billing(session: &mut Session) -> [String; 5] {
+        [
+            Command::Source("rates.currency".into()),
+            Command::Normalize("invoice()".into()),
+            Command::Type("r.probe()".into()),
+            Command::Pure("r.probe()".into()),
+            Command::Refs("rates.currency".into()),
+        ]
+        .map(|command| command.run(session, Palette::plain()).output)
+    }
+
+    fn failed_billing_reload(explicit: bool) {
+        let (root, mut session) = reload_fixture();
+        let before = inspect_billing(&mut session);
+        assert!(
+            before[0].contains("USD") && before[1].contains("USD"),
+            "{before:?}"
+        );
+        assert_eq!(before[3].trim(), "pure");
+        std::fs::write(
+            root.path().join("rates.kio"),
+            RATES.replace("USD", "EUR").replace(
+                "pure fn probe() -> . { () }",
+                "fn probe() -> String { currency() }",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("billing.kio"),
+            BILLING.replace("r.currency()", "missing()"),
+        )
+        .unwrap();
+        if explicit {
+            let result = cmd_load(&mut session, "billing", Palette::plain());
+            assert!(
+                result.contains("load aborted") && result.contains("missing"),
+                "{result}"
+            );
+        } else {
+            assert!(session.refresh().is_err());
+        }
+        assert_eq!(inspect_billing(&mut session), before);
+        std::fs::write(root.path().join("billing.kio"), BILLING).unwrap();
+        session.refresh().unwrap();
+        let after = inspect_billing(&mut session);
+        assert!(
+            after[0].contains("EUR") && after[1].contains("EUR"),
+            "{after:?}"
+        );
+        assert_eq!(after[2].trim(), "r.probe() : rates.String");
+        assert_eq!(after[3].trim(), "impure");
+        assert!(!before[4].contains("in fn probe"));
+        assert!(after[4].starts_with(&before[4]) && after[4].ends_with("in fn probe"));
+    }
+
+    #[test]
+    fn reload_explicit_queries_keep_the_checked_provider() {
+        failed_billing_reload(true);
+    }
+
+    #[test]
+    fn reload_watched_queries_keep_the_checked_provider() {
+        failed_billing_reload(false);
+    }
+
+    #[test]
+    fn reload_does_not_discover_unchecked_files_during_queries() {
+        let (root, mut session) = reload_fixture();
+        let before = inspect_billing(&mut session);
+        std::fs::write(root.path().join("broken.kio"), "mod broken; fn incomplete(").unwrap();
+        assert!(session.refresh().is_err());
+        assert_eq!(inspect_billing(&mut session), before);
+    }
+
+    #[test]
+    fn reload_missing_target_does_not_publish_a_valid_update() {
+        let (root, mut session) = reload_fixture();
+        let before = inspect_billing(&mut session);
+        std::fs::write(root.path().join("rates.kio"), RATES.replace("USD", "EUR")).unwrap();
+        let result = cmd_load(&mut session, "absent", Palette::plain());
+        assert!(result.contains("no regular module"), "{result}");
+        assert_eq!(inspect_billing(&mut session), before);
+    }
+
+    #[test]
+    fn reload_refreshes_the_closure_of_each_explicit_module() {
+        let (root, mut session) = reload_fixture();
+        std::fs::write(
+            root.path().join("eu.kio"),
+            RATES.replace("mod rates", "mod eu"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("billing.kio"),
+            BILLING.replace("rates", "eu"),
+        )
+        .unwrap();
+        session.refresh().unwrap();
+        assert_eq!(session.current(), Some("billing"));
+        assert!(session.module("eu").is_some());
+        assert!(session.module("rates").is_none());
     }
 
     #[test]

@@ -1,0 +1,62 @@
+use vstd::prelude::*;
+
+verus! {
+
+// Tokens preserve equality of paths, text and complete session states.
+// There is no arithmetic assumption about a later state or its files.
+fn select(path: u64, module: u64, text: u64, wrapped: u64) -> (out: u64)
+    ensures
+        path == module ==> out == wrapped,
+        path != module ==> out == text,
+{
+    SOURCE
+}
+
+pub open spec fn replace(tree: Map<int, int>, module: int, wrapped: int) -> Map<int, int> {
+    tree.insert(module, wrapped)
+}
+
+pub proof fn query(tree: Map<int, int>, module: int, wrapped: int)
+    requires tree.contains_key(module),
+    ensures
+        replace(tree, module, wrapped).dom() =~= tree.dom(),
+        replace(tree, module, wrapped)[module] == wrapped,
+        forall |p: int| tree.contains_key(p) && p != module ==>
+            #[trigger] replace(tree, module, wrapped)[p] == tree[p],
+{}
+
+fn refresh(session: &mut u64, next: Result<u64, u64>) -> (out: Result<(), u64>)
+    ensures
+        match next {
+            Ok(new) => *final(session) == new && out == Ok(()),
+            Err(error) => *final(session) == *old(session) && out == Err(error),
+        },
+{
+    REFRESH
+}
+
+// The command has a checked candidate, an optional target and the result
+// of staging its local closure. A failed guard cannot publish the candidate.
+fn load(session: &mut u64, analysis: Result<u64, u64>, target: Option<u64>,
+        plan: Result<u64, u64>) -> (ok: bool)
+    ensures
+        ok == (analysis.is_ok() && target.is_some() && plan.is_ok()),
+        ok ==> *final(session) == plan.unwrap(),
+        !ok ==> *final(session) == *old(session),
+{
+    LOAD
+    true
+}
+
+enum LoadKind { Explicit, Implicit { via: u64 } }
+
+fn retain(kind: &mut LoadKind, owner: Option<u64>) -> (out: bool)
+    ensures
+        out == ((*old(kind)) is Explicit || owner.is_some()),
+        (*old(kind)) is Explicit ==> *final(kind) == *old(kind),
+        (*old(kind)) is Implicit && owner.is_some() ==>
+            *final(kind) == (LoadKind::Implicit { via: owner.unwrap() }),
+{
+    RETAIN
+}
+}

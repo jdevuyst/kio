@@ -1,0 +1,15 @@
+'Kio.Repl.closure' does not depend on any axioms
+'Kio.Repl.least' does not depend on any axioms
+'Kio.Repl.add' depends on axioms: [propext, Quot.sound]
+'Kio.Repl.unload' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Repl.safe_unload' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Repl.failure' depends on axioms: [propext]
+'Kio.Repl.insert_fresh' depends on axioms: [propext]
+'Kio.Repl.same_bindings' depends on axioms: [propext, Quot.sound]
+'Kio.Repl.same_references' depends on axioms: [propext]
+'Kio.Repl.query_type' depends on axioms: [propext, Quot.sound]
+'Kio.Repl.purity' depends on axioms: [propext]
+'Kio.Repl.preserves' depends on axioms: [propext, Quot.sound]
+'Kio.Repl.terminates' depends on axioms: [propext, Quot.sound]
+'Kio.Repl.inspect_query' depends on axioms: [propext, Quot.sound]
+'Kio.Repl.opaque_call' does not depend on any axioms

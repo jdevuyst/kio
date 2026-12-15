@@ -69,6 +69,13 @@ Follow claims to their owners, including library arguments in the
    through the consumer. Report a new cache missing its required proof, an
    uncovered assumption, or a required verification target absent from CI
    even when the existing verification targets all pass.
+   For the [REPL](../../topics/language-surface-tooling.md#repl-proof-obligations),
+   enumerate commands and session changes from dispatch, including bare
+   expressions, the watcher and browser operations. Follow actual source
+   reads and both purity attempts through failed loads and recovery.
+   Check each new feature against the relevant Lean and Verus statements
+   and written premises. Include a residual that can simplify around an
+   opaque host operation.
 5. Report three judgments for each obligation. How much of the specified
    guarantee does the proof statement cover? Does the argument establish that
    statement? Where does the current implementation meet its premises and

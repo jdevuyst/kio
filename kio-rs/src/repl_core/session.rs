@@ -105,6 +105,13 @@ struct FileFingerprint {
     content_hash: u64,
 }
 
+/// The walked root and all file contents belong to the same successful check.
+/// Keep the original session path separate for subsequent disk refreshes.
+struct CheckedTree {
+    root: PathBuf,
+    analysis: LspAnalysis,
+}
+
 /// The REPL session: loaded modules, the current pointer, the
 /// package root, and the cached analysis.
 pub struct Session {
@@ -122,7 +129,7 @@ pub struct Session {
     /// Next load sequence number.
     next_seq: u64,
     /// Most recent successful whole-tree analysis.
-    analysis: Option<LspAnalysis>,
+    checked: Option<CheckedTree>,
     /// Monotonic counter for naming the synthetic functions the
     /// expression-query path appends to a module overlay. Per-session
     /// (not per-turn) so a synthetic name is unique across the whole
@@ -148,7 +155,7 @@ impl Session {
             loaded: BTreeMap::new(),
             current: None,
             next_seq: 0,
-            analysis: None,
+            checked: None,
             next_expr_counter: 0,
             fingerprints: BTreeMap::new(),
         }
@@ -162,7 +169,7 @@ impl Session {
             loaded: BTreeMap::new(),
             current: None,
             next_seq: 0,
-            analysis: None,
+            checked: None,
             next_expr_counter: 0,
             fingerprints: BTreeMap::new(),
         }
@@ -192,7 +199,29 @@ impl Session {
 
     /// The cached analysis, if a successful typecheck has run.
     pub fn analysis(&self) -> Option<&LspAnalysis> {
-        self.analysis.as_ref()
+        self.checked.as_ref().map(|tree| &tree.analysis)
+    }
+
+    /// Replace one checked file without asking the disk for either the
+    /// contents or the membership of the rest of this package.
+    pub(super) fn query_sources(&self, module: &Path, wrapped: &str) -> (&Path, SourceOverlay) {
+        let tree = self
+            .checked
+            .as_ref()
+            .expect("queries require a checked module");
+        let files = tree
+            .analysis
+            .sources
+            .iter()
+            .map(|(path, text)| {
+                let contents = if path == module { wrapped } else { text };
+                (path.clone(), contents.to_owned())
+            })
+            .collect();
+        (
+            &tree.root,
+            SourceOverlay::complete(tree.root.clone(), files),
+        )
     }
 
     /// Look up a loaded module by slash path.
@@ -224,73 +253,113 @@ impl Session {
     pub fn reset(&mut self) {
         self.loaded.clear();
         self.current = None;
-        self.analysis = None;
+        self.checked = None;
         self.fingerprints.clear();
     }
 
-    /// Re-run the whole-tree analysis and re-parse every loaded
-    /// module's source from disk.
-    ///
-    /// Used by `:load` (after staging new modules) and by the
-    /// auto-reload path (after a watched file changes). On success
-    /// the cached analysis and every loaded module's AST reflect the
-    /// current file contents; on failure the analysis is left as-is
-    /// and the error is returned for the caller to print — the
-    /// session keeps the prior version, per the auto-reload contract.
-    ///
-    /// Also rebuilds the [`Self::fingerprints`] cache from the fresh
-    /// analysis's source map — the auto-reload path's content-change
-    /// detector reads it back on the next watcher tick.
+    /// Publish the new analysis and its complete view together.
     pub fn refresh(&mut self) -> Result<(), AnalysisFailure> {
-        let analysis =
-            analyze_workspace_at_with_overlay_lsp(&self.package_root, &self.source_overlay)?;
-        // Re-parse every loaded module from the analysis's source map
-        // so `:source` / `:doc` / `:ls` see current contents.
-        let mut reparsed = Vec::with_capacity(self.loaded.len());
-        for (path, entry) in &self.loaded {
-            let Some(source) = analysis_source(&analysis, &entry.file_path) else {
-                return Err(AnalysisFailure::from_error(
-                    LocatedError {
-                        file_path: entry.file_path.clone(),
-                        error: Error::import(
-                            Span::new(0, 0),
-                            format!("cannot read source for loaded module `{path}`"),
-                        ),
-                    },
-                    analysis.sources.clone(),
-                ));
-            };
-            let module = crate::pass::parser::parse(source).map_err(|error| {
+        *self = self.refreshed()?;
+        Ok(())
+    }
+
+    /// Recompute the implicit modules from the new imports. Replaying
+    /// explicit loads in order preserves the current module and gives a
+    /// shared dependency its most recent remaining owner.
+    pub(super) fn refreshed(&self) -> Result<Self, AnalysisFailure> {
+        let root = self
+            .source_overlay
+            .complete_root_for(&self.package_root)
+            .or_else(|| std::fs::canonicalize(&self.package_root).ok())
+            .unwrap_or_else(|| self.package_root.clone());
+        let analysis = analyze_workspace_at_with_overlay_lsp(&root, &self.source_overlay)?;
+        let mut candidate = Self::new(self.package_root.clone());
+        candidate.source_overlay = self.source_overlay.clone();
+        candidate.next_expr_counter = self.next_expr_counter;
+        for (path, source) in &analysis.sources {
+            if let Some(fp) = fingerprint_for(path, source) {
+                candidate.fingerprints.insert(path.clone(), fp);
+            }
+        }
+        candidate.checked = Some(CheckedTree { root, analysis });
+        for entry in self
+            .modules_in_load_order()
+            .into_iter()
+            .filter(|m| m.is_explicit())
+        {
+            let closure = candidate.plan_load(&entry.path).map_err(|message| {
                 AnalysisFailure::from_error(
                     LocatedError {
                         file_path: entry.file_path.clone(),
-                        error,
+                        error: Error::import(Span::new(0, 0), message),
                     },
-                    analysis.sources.clone(),
+                    candidate
+                        .analysis()
+                        .expect("checked candidate")
+                        .sources
+                        .clone(),
                 )
             })?;
-            reparsed.push((path.clone(), module));
+            candidate.commit_load(&entry.path, &closure);
         }
-        for (path, module) in reparsed {
-            self.loaded
-                .get_mut(&path)
-                .expect("reparsed loaded module remains present")
-                .module = module;
+        Ok(candidate)
+    }
+
+    /// Walk the local `import`-closure of `module_path`, parsing each module from
+    /// the cached analysis's source map. Returns the staged set (the
+    /// explicit module first). An unresolvable *local* dependency or a
+    /// parse failure aborts the whole plan — the load is atomic.
+    pub(super) fn plan_load(&self, module_path: &str) -> Result<Vec<StagedModule>, String> {
+        let mut staged: Vec<StagedModule> = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut frontier = vec![module_path.to_owned()];
+        let package_modules: BTreeSet<String> = self.package_module_paths().into_iter().collect();
+        if !package_modules.contains(module_path) {
+            return Err(format!("load aborted — no regular module `{module_path}`"));
         }
-        // Refresh the fingerprint cache from the analysis's source
-        // map — the source text is in hand, only the mtime needs a
-        // `stat`. A file whose mtime can't be read drops out of the
-        // cache (a subsequent change-check then treats it as changed
-        // and forces a refresh, which is the right failure mode).
-        let mut next: BTreeMap<PathBuf, FileFingerprint> = BTreeMap::new();
-        for (path, source) in &analysis.sources {
-            if let Some(fp) = fingerprint_for(path, source) {
-                next.insert(path.clone(), fp);
+
+        while let Some(path) = frontier.pop() {
+            if !seen.insert(path.clone()) {
+                continue;
             }
+            let file_path = self
+                .module_file(&path)
+                .expect("the frontier contains only package modules");
+            let source = match self.source_of(&file_path) {
+                Some(s) => s,
+                None => {
+                    return Err(format!(
+                        "load aborted — cannot read source for module `{path}`"
+                    ));
+                }
+            };
+            let module: Module<Surface> = match crate::pass::parser::parse(source) {
+                Ok(m) => m,
+                Err(e) => {
+                    let (_, msg) = e.diag();
+                    return Err(format!(
+                        "load aborted — module `{path}` failed to parse: {msg}"
+                    ));
+                }
+            };
+            // Queue this module's `import`-closure deps that are local
+            // package modules.
+            for dep in import_clause_targets(&module) {
+                if package_modules.contains(&dep) && !seen.contains(&dep) {
+                    frontier.push(dep);
+                }
+            }
+            staged.push(StagedModule {
+                path,
+                file_path,
+                module,
+            });
         }
-        self.fingerprints = next;
-        self.analysis = Some(analysis);
-        Ok(())
+
+        // Order the explicit module first for a tidy "pulled in" report;
+        // `commit_load` does not depend on order.
+        staged.sort_by_key(|s| (s.path != module_path, s.path.clone()));
+        Ok(staged)
     }
 
     /// Walk the package's known `.kio` files and report which (if
@@ -320,7 +389,7 @@ impl Session {
     /// diagnostic path). An empty analysis (no successful refresh
     /// yet) returns an empty set.
     pub fn detect_source_changes(&mut self) -> BTreeSet<String> {
-        let Some(analysis) = self.analysis.as_ref() else {
+        let Some(CheckedTree { analysis, .. }) = &self.checked else {
             return BTreeSet::new();
         };
 
@@ -387,7 +456,7 @@ impl Session {
     /// Returns `None` when no analysis is cached or the path names no
     /// module in the package.
     pub fn module_file(&self, module_path: &str) -> Option<PathBuf> {
-        let analysis = self.analysis.as_ref()?;
+        let analysis = self.analysis()?;
         analysis
             .file_to_module
             .iter()
@@ -398,7 +467,7 @@ impl Session {
     /// Every module path the package defines (whether loaded or not).
     /// Empty when no analysis is cached.
     pub fn package_module_paths(&self) -> Vec<String> {
-        match &self.analysis {
+        match self.analysis() {
             Some(a) => {
                 let mut v: Vec<String> = a.file_to_module.values().cloned().collect();
                 v.sort();
@@ -411,7 +480,7 @@ impl Session {
 
     /// Source text of a file from the cached analysis's source map.
     pub fn source_of(&self, file_path: &Path) -> Option<&str> {
-        let analysis = self.analysis.as_ref()?;
+        let analysis = self.analysis()?;
         analysis_source(analysis, file_path)
     }
 
@@ -419,8 +488,7 @@ impl Session {
     ///
     /// `explicit` is the slash path the user named; `closure` is the
     /// full set of slash paths to load (the explicit module plus its
-    /// `import`-closure deps). Each path is read from disk, parsed, and
-    /// inserted. Already-loaded modules are updated in place:
+    /// `import`-closure deps). Each staged module comes from the checked tree. Already-loaded modules are updated in place:
     ///
     /// - An already-loaded module re-read by an explicit `:load` of
     ///   itself becomes (or stays) explicit and gets a fresh `seq`.
@@ -491,46 +559,29 @@ impl Session {
     pub fn unload(&mut self, target: &str) {
         self.loaded.remove(target);
 
-        // Recompute the implicit-closure of the remaining explicit
-        // modules; drop any implicit entry not in it.
-        let still_reachable = self.implicit_closure_of_explicits();
-        self.loaded
-            .retain(|path, entry| entry.is_explicit() || still_reachable.contains(path));
-
-        if self.current.as_deref() == Some(target) {
-            self.current = self
-                .loaded
-                .values()
-                .filter(|m| m.is_explicit())
-                .max_by_key(|m| m.seq)
-                .map(|m| m.path.clone());
-        }
-    }
-
-    /// The set of module paths reachable through the `import`-closure of
-    /// every currently-loaded explicit module. Used by [`Self::unload`]
-    /// to decide which implicit entries survive.
-    fn implicit_closure_of_explicits(&self) -> std::collections::BTreeSet<String> {
-        let mut reached = std::collections::BTreeSet::new();
-        let mut frontier: Vec<String> = self
-            .loaded
-            .values()
+        let mut owners = BTreeMap::new();
+        let mut current = None;
+        for entry in self
+            .modules_in_load_order()
+            .into_iter()
             .filter(|m| m.is_explicit())
-            .map(|m| m.path.clone())
-            .collect();
-        while let Some(path) = frontier.pop() {
-            // Use the loaded entry's AST if present, else skip — a
-            // dep not currently loaded contributes nothing here.
-            let Some(entry) = self.loaded.get(&path) else {
-                continue;
-            };
-            for dep in import_clause_targets(&entry.module) {
-                if reached.insert(dep.clone()) {
-                    frontier.push(dep);
-                }
+        {
+            current = Some(entry.path.clone());
+            for path in self.import_closure(&entry.path) {
+                owners.insert(path, entry.path.clone());
             }
         }
-        reached
+        self.loaded.retain(|path, entry| match &mut entry.kind {
+            LoadKind::Explicit => true,
+            LoadKind::Implicit { via } => match owners.remove(path) {
+                Some(owner) => {
+                    *via = owner;
+                    true
+                }
+                None => false,
+            },
+        });
+        self.current = current;
     }
 
     /// Whether any **explicit** module other than `target` has
@@ -832,6 +883,23 @@ mod tests {
         s.unload("pkg/a");
         assert!(s.module("pkg/dep").is_some());
         assert!(s.module("pkg/b").is_some());
+    }
+
+    #[test]
+    fn unload_shared_dependency_reports_a_remaining_owner() {
+        let mut session = Session::new(PathBuf::from("/tmp/pkg"));
+        let dep = staged("pkg/dep", "mod pkg/dep; pub fn f() -> . { () }");
+        for path in ["pkg/a", "pkg/b"] {
+            let parent = staged(path, &format!("mod {path}; import pkg/dep {{fn f}}"));
+            session.commit_load(path, &[parent, dep.clone()]);
+        }
+        session.unload("pkg/b");
+        assert_eq!(
+            session.module("pkg/dep").unwrap().kind,
+            LoadKind::Implicit {
+                via: "pkg/a".into()
+            }
+        );
     }
 
     #[test]

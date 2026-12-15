@@ -307,6 +307,19 @@ actual protocol response. Include separate actions sharing a request.
   in writing. Account for binding, types, evaluation order and effects.
   For a diagnostic repair check its specific promised change instead.
 
+## REPL proof obligations
+
+For each new command, alias, session change or other inspector feature,
+trace the [REPL guarantees](../../verification/lean/KioSurface/Repl.md)
+through the shared core and each applicable terminal and browser entry.
+Extend Lean for changes to the semantic model and Verus for changes to
+Rust session decisions, or demonstrate coverage by the existing proofs.
+Connect both to the implementation in writing. Update the proof index
+and exercise the real command, including the failure path.
+Check which version of each input the query actually reads. Recheck
+after a failed load and after recovery, including changes to dependencies.
+Distinguish the checked program from a live filesystem listing.
+
 ## Completion currency
 
 Inspection and completion present resolved declaration kinds and function
