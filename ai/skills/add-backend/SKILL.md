@@ -316,7 +316,14 @@ not a backend-specific snapshot guarantee. Cover unchanged data retained through
 callbacks/generics and legitimate state changes through opaque host capabilities;
 do not turn the latter into permission to mutate a shared Kio tuple. Follow
 [host-value responsibility](../../../specs/backends/README.md#11-host-values-satisfy-their-declared-types):
-do not add general runtime type validation of host values. Preserve required
+keep general validation out of ordinary output. Assess which host crossings
+can bypass static checks, including erased declarations and calls through a
+shared dynamic runtime. Record `host_checks` applicability with the target
+options. The current scope is JS, TS through JS, and Python. Seek explicit
+approval to extend it. For a checked target, exercise enabled and disabled
+builds with independent clients using the [crossing checklist](../../topics/emit.md#target-options)
+and [checked-call contract](../../../specs/backends/README.md#checked-host-calls).
+For other targets test rejection of the setting. Preserve required
 conversions, authorized opaque-payload access and effectful host operations;
 do not confuse these with eager validation of unused values.
 

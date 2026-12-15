@@ -1,0 +1,166 @@
+
+// One stack per package instance. Observations last only through the call
+// that owns them. A retained callback starts a new frame when it runs.
+function __kioHostChecks(checks, views, stores) {
+  const active = [];
+  function fail(path, reason) {
+    throw new TypeError("Kio host check: " + path + ": " + reason);
+  }
+  function verify() {
+    for (const frame of active) {
+      for (const read of frame) read();
+    }
+  }
+  function field(object, key, path, frame) {
+    if (object === null || typeof object !== "object" || !(key in object)) {
+      fail(path, "missing field " + key);
+    }
+    const value = object[key];
+    if (frame) frame.push(() => {
+      if (!(key in object) || !Object.is(object[key], value)) fail(path, "shared field changed");
+    });
+    return value;
+  }
+  function primitive(role, value, path) {
+    if (role === null) return value;
+    let valid;
+    if (role === "str") valid = typeof value === "string";
+    else if (role === "bool") valid = typeof value === "boolean";
+    else if (role === "f32") valid = Number.isFinite(value) && Math.abs(value) <= (2 - 2 ** -23) * 2 ** 127;
+    else if (role === "f64") valid = Number.isFinite(value);
+    else {
+      const bits = Number(role.slice(1));
+      const signed = role[0] === "i";
+      if (bits > 32) {
+        valid = typeof value === "bigint" &&
+          (signed ? BigInt.asIntN(bits, value) : BigInt.asUintN(bits, value)) === value;
+      } else {
+        const limit = 2 ** (bits - (signed ? 1 : 0));
+        valid = Number.isInteger(value) && value >= (signed ? -limit : 0) && value < limit;
+      }
+    }
+    if (!valid) fail(path, "expected " + role);
+    return value;
+  }
+
+  function invoke(fn, receiver, args, domains, result, path) {
+    verify();
+    if (args.length !== domains.length) fail(path, "expected " + domains.length + " arguments");
+    const frame = [];
+    const actual = args.map((v, i) => domains[i](v, path + " argument " + (i + 1), frame));
+    active.push(frame);
+    try {
+      const answer = Reflect.apply(fn, receiver, actual);
+      verify();
+      return result(answer, path + " result", null);
+    } finally {
+      active.pop();
+    }
+  }
+
+  // Functions take one semantic domain, including null for Unit. Named
+  // calls have already been grouped by the compiler's execution layout.
+  function unit(value, path) {
+    if (value !== null) fail(path, "expected unit (null)");
+    return value;
+  }
+  function product(parts) {
+    if (!parts.length) return unit;
+    return parts.reduceRight((right, left) => (v, path, frame) => {
+      const x = field(v, "_0", path + "._0", frame);
+      const y = field(v, "_1", path + "._1", frame);
+      const a = left(x, path + "._0", frame);
+      const b = right(y, path + "._1", frame);
+      if (Object.is(a, x) && Object.is(b, y)) return v;
+      const copy = {_0: a, _1: b};
+      field(copy, "_0", path + "._0", frame);
+      field(copy, "_1", path + "._1", frame);
+      return copy;
+    });
+  }
+  function sum(parts) {
+    return parts.reduceRight((right, left) => (v, path, frame) => {
+      if (!v || typeof v !== "object" || ("_0" in v) === ("_1" in v)) {
+        fail(path, "expected exactly one sum alternative");
+      }
+      const key = "_0" in v ? "_0" : "_1";
+      const other = key === "_0" ? "_1" : "_0";
+      if (frame) frame.push(() => { if (other in v) fail(path, "sum alternative changed"); });
+      const payload = field(v, key, path + "." + key, frame);
+      const value = (key === "_0" ? left : right)(payload, path + "." + key, frame);
+      if (Object.is(value, payload)) return v;
+      const copy = {[key]: value};
+      field(copy, key, path + "." + key, frame);
+      if (frame) frame.push(() => { if (other in copy) fail(path, "sum alternative changed"); });
+      return copy;
+    });
+  }
+  const opaque = value => value;
+  function shape(plan, index, env, args = []) {
+    const node = plan.uses[index];
+    const child = i => shape(plan, i, env);
+    switch (node.kind) {
+      case "unit": return unit;
+      case "bottom": return (_, path) => fail(path, "bottom has no value");
+      case "bound": return env.get(node.binder)?.(args) ?? opaque;
+      case "apply": {
+        const params = node.args.map(i => more => shape(plan, i, env, more));
+        return shape(plan, node.constructor, env, params.concat(args));
+      }
+      case "product": return product(node.args.map(child));
+      case "sum": return sum(node.args.map(child));
+      case "function": {
+        const domain = product(node.slots.map(child));
+        const result = child(node.result);
+        return (fn, path) => {
+          if (typeof fn !== "function") fail(path, "expected a callback");
+          return function(value) {
+            return invoke(fn, this, Array.from(arguments), [domain], result, path + " callback");
+          };
+        };
+      }
+      case "forall": {
+        const result = child(node.result);
+        return (v, path) => {
+          if (typeof v?.advance !== "function") fail(path, "expected advance()");
+          return __kioPoly(function(...args) {
+            return invoke(v.advance, v, args, [], result, path + ".advance()");
+          });
+        };
+      }
+      case "nominal": {
+        const {frame, module, name} = node.name;
+        const host = checks.hosts[frame];
+        if (host) return (v, path) => primitive(host.role, v, path);
+        const view = views.get(JSON.stringify([module, name]));
+        if (!view || view.sealed) return (v, path) => {
+          if (!stores.get(frame)?.has(v)) fail(path, "expected " + name + " from this package");
+          return v;
+        };
+        const payload = checks.payloads[frame];
+        const bindings = new Map(payload.binders.map((id, i) => [id, args[i]]));
+        return (v, path, reads) => {
+          const at = path + "." + view.key;
+          const raw = field(v, view.key, at, reads);
+          const value = shape(payload.plan, payload.root, bindings)(raw, at, reads);
+          if (Object.is(raw, value)) return v;
+          const copy = {[view.key]: value};
+          field(copy, view.key, at, reads);
+          return copy;
+        };
+      }
+      default: throw new Error("invalid boundary shape");
+    }
+  }
+  return function bind(key, fn) {
+    const site = checks.sites[key];
+    const use = i => shape(site.plan, i, new Map());
+    const domains = site.domains.map(slots => product(slots.map(use)));
+    const result = use(site.result);
+    const wrapped = function(...args) {
+      return invoke(fn, this, args, domains, result, site.label);
+    };
+    Object.defineProperty(wrapped, "length", {value: domains.length});
+    return wrapped;
+  };
+}

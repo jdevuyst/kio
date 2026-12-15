@@ -352,9 +352,15 @@ Kio establishes [numeric literal values](../language.md#literals) before
 emission. An `f32` literal's binary32 value is widened exactly to the
 private Python `float`; its original decimal spelling is not rounded anew.
 
-Ensuring an adapter result satisfies this backend's range requirements for the
-declared role is the host's responsibility. The package does not defensively coerce out-of-range or
-wrong-shaped private role values. A roleless nullary declaration uses its
+The host supplies values within the role's range.
+With [`host_checks on`](README.md#checked-host-calls), the runtime checks a
+private primitive when a `to_kio` adapter produces one. It checks its
+primitive type, integer width and signedness or finite floating-point range.
+It never invokes an adapter solely to inspect a value. A host-selected
+public type may differ from the primitive. Checks also enforce `None` for
+unit, no normal return at bottom, product and sum structure, callable
+stages and nominal carrier ownership. Payloads hidden by nominal or host
+storage remain private. A roleless nullary declaration uses its
 exact selected Python type unchanged.
 
 A parameterized host declaration `api.F[A][B]` uses the exact nested index

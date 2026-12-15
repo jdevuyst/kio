@@ -74,6 +74,20 @@ corresponding declaration. References remain written Kio names; at-signs and
 comment terminators are visibly escaped rather than interpreted as annotations.
 See [boundary documentation](../../specs/backends/ts.md#boundary-documentation).
 
+### Diagnosing host calls
+
+A type assertion can hide a mistake in a callback supplied by JavaScript.
+Add `host_checks on` to your `ts` target and rebuild to check the values
+as they cross the boundary. The declarations stay the same. The generated
+JavaScript checks even a callback that you save and invoke later.
+
+A `TypeError` identifies the operation and the offending argument or
+result, down to the field. Checks also catch changes to shared fields
+when the host returns normally or calls back into the same package
+instance. They cannot see inside an opaque host object. Remove the option
+or set `host_checks off` to return to ordinary calls.
+See [checked host calls](../../specs/backends/README.md#checked-host-calls).
+
 ### Building the sources yourself
 
 Add `output source` to the `ts` target to leave out `package.json`.

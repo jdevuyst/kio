@@ -914,6 +914,11 @@ to check the actual destination. Selecting either target alone produces no
 portability warning. A build replaces the contents of its output directory
 even on a cache hit, so keep unrelated files outside it.
 
+To debug a host integration, add `host_checks on` to a `js`, `ts` or
+`python` target. You can keep a second target for the same language with
+checks off. Give it a different name and output directory.
+See [checked host calls](../../specs/backends/README.md#checked-host-calls).
+
 ## See also
 
 - [`specs/package.md`](../../specs/package.md) — package files, the bridge

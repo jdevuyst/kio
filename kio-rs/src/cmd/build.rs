@@ -1218,7 +1218,7 @@ fn js_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline" | "output") => {}
+            Some("naming" | "baseline" | "output" | "host_checks") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Js.unknown_key_message(&entry.key),
@@ -1305,6 +1305,7 @@ fn js_backend(
         sig,
         history,
         host_history,
+        native_package::host_checks(target).map_err(BackendError::Build)?,
     )
     .map_err(|e| {
         BackendError::Build(format!(
@@ -1379,7 +1380,7 @@ fn ts_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline" | "output") => {}
+            Some("naming" | "baseline" | "output" | "host_checks") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Ts.unknown_key_message(&entry.key),
@@ -1467,6 +1468,7 @@ fn ts_backend(
         sig,
         history,
         host_history,
+        native_package::host_checks(target).map_err(BackendError::Build)?,
     )
     .map_err(|e| {
         BackendError::Build(format!(
@@ -1892,7 +1894,7 @@ fn python_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline" | "output") => {}
+            Some("naming" | "baseline" | "output" | "host_checks") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Python.unknown_key_message(&entry.key),
@@ -1964,6 +1966,7 @@ fn python_backend(
         &ns,
         &export_history,
         &host_history,
+        native_package::host_checks(target).map_err(BackendError::Build)?,
     )
     .map_err(|e| {
         BackendError::Build(format!(

@@ -1,0 +1,39 @@
+mod api;
+
+import __intrinsics__;
+
+host type Box;
+
+host type Flag role(bool);
+
+host fn touch(data: Box & . & .);
+
+host fn observe();
+
+host fn receive(f: . -> .);
+
+pub fn visit(data: Box & . & .) { touch(data) }
+
+pub fn ping() { observe() }
+
+pub fn discard(f: . -> .) { f(()); observe() }
+
+pub fn bounce(f: . -> .) -> . -> . { f }
+
+pub fn give() {
+  receive(.() { observe() });
+}
+
+pub fn relay(f: [A] . -> .) -> [A] . -> . { f }
+
+pub fn choose(b: Flag) {
+  __if_then_else__[Flag][.](b, .() { observe() }, .() { () });
+}
+
+pub type { Visible: . & . { pub mk; pub get } }
+
+pub type { Secret: . { pub mk; get } }
+
+pub fn secret(x: Secret) { x.>Secret.get }
+
+pub fn either(x: . | .) -> . | . { x }

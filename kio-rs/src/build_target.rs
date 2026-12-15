@@ -51,14 +51,16 @@ impl BuildTarget {
         const fn baseline(choices: &'static [&'static str]) -> ConfigField {
             ConfigField::optional("baseline", FieldDefault::Unit).with_named_choices(choices)
         }
+        const CHECKS: ConfigField = ConfigField::optional("host_checks", FieldDefault::Unit)
+            .with_named_choices(&["off", "on"]);
         const OUTPUT: ConfigField = ConfigField::optional("output", FieldDefault::Unit)
             .with_named_choices(&["package", "source"]);
         match self {
             Self::KioPrime => &[OUT],
-            Self::Js => const { &[OUT, OUTPUT, baseline(&["latest", "es2020"])] },
-            Self::Ts => const { &[OUT, OUTPUT, baseline(&["latest", "v5_0"])] },
+            Self::Js => const { &[OUT, OUTPUT, CHECKS, baseline(&["latest", "es2020"])] },
+            Self::Ts => const { &[OUT, OUTPUT, CHECKS, baseline(&["latest", "v5_0"])] },
             Self::Go => const { &[OUT, OUTPUT, baseline(&["latest", "v1_27"])] },
-            Self::Python => const { &[OUT, OUTPUT, baseline(&["latest", "v3_10"])] },
+            Self::Python => const { &[OUT, OUTPUT, CHECKS, baseline(&["latest", "v3_10"])] },
             Self::Java => const { &[OUT, OUTPUT, baseline(&["latest", "v21"])] },
             Self::Swift => const { &[OUT, OUTPUT, baseline(&["latest", "v6_3"])] },
             Self::Haskell => const { &[OUT, OUTPUT, baseline(&["latest", "ghc9_10"])] },
@@ -205,10 +207,19 @@ mod tests {
     #[test]
     fn catalog_preserves_existing_dispatch_ids_and_key_boundaries() {
         let expected = [
-            ("js", &["out", "output", "baseline", "naming"][..]),
-            ("ts", &["out", "output", "baseline", "naming"][..]),
+            (
+                "js",
+                &["out", "output", "host_checks", "baseline", "naming"][..],
+            ),
+            (
+                "ts",
+                &["out", "output", "host_checks", "baseline", "naming"][..],
+            ),
             ("go", &["out", "output", "baseline", "naming"][..]),
-            ("python", &["out", "output", "baseline", "naming"][..]),
+            (
+                "python",
+                &["out", "output", "host_checks", "baseline", "naming"][..],
+            ),
             ("java", &["out", "output", "baseline", "naming"][..]),
             ("swift", &["out", "output", "baseline", "naming"][..]),
             ("haskell", &["out", "output", "baseline", "naming"][..]),

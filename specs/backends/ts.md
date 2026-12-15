@@ -317,6 +317,11 @@ the host's own extra function; no package execution path can reach it.
 
 ## FFI surface
 
+[`host_checks on`](README.md#checked-host-calls) uses the
+[JavaScript checks](js.md#ffi-surface). For the same package, runtime
+baseline and check setting, the JavaScript bytes are identical. The
+setting leaves the declarations and type argument erasure unchanged.
+
 Host values follow the shared
 [declared-type responsibility](README.md#11-host-values-satisfy-their-declared-types).
 

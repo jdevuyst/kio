@@ -454,7 +454,7 @@ returned by host functions, and later callback arguments and results, including
 values transported through generic parameters or opaque host containers.
 Kio's static type guarantees assume that the host fulfills these obligations.
 
-Generated packages do not perform general runtime type validation of host
+By default, generated packages do not perform general runtime type validation of host
 values. Passing, returning, storing, or ignoring an invalid value need not
 produce an error; a failure may occur only when the value is used, after other
 host effects, or not at all. Hosts must not rely on a particular rejection
@@ -466,6 +466,38 @@ the authorized operations and nominal ownership rules specified by that backend.
 Such operations can reject an invalid value when accessing it; they do not imply a
 recursive validation pass over its enclosing values. Host-record completeness
 and precompiled-artifact loading have their separately specified checks.
+
+#### Checked host calls
+
+The `js`, `ts` and `python` targets accept
+[`host_checks on`](../package.md#per-target-keys). The host has the same
+obligations in both modes. The default emits no optional validation code,
+observation stack or extra type metadata.
+
+With checks enabled, a public function or nominal operation, a host function
+or a callback in either direction checks its observable arguments before the
+call and its result on normal return, even when the caller discards it.
+A returned function is checked at each invocation. A polymorphic value
+must supply `advance()`, and the next stage is checked when it is obtained.
+The checks use the declared shape at that crossing. They respect erased
+parameters, opaque values and the backend's rules for nominal ownership.
+A violation raises a native `TypeError` identifying the operation, the
+argument or result, the path to the offending value and the problem.
+
+Each instance observes the visible Kio fields of its active arguments,
+including nested products, sum alternatives and payloads, and visible
+nominal data. Before normal return or re-entry into that instance, it
+reports changes still observable through those fields. Replacing an opaque
+box in a product changes the field. Changing state inside that same box
+is allowed. A host exception propagates unchanged. A call releases its
+observations on return or unwind. A retained callback starts a fresh call.
+
+These checks cannot detect every violation of the shared-data rule.
+A write undone before observation, a change after the last active call,
+or a change hidden by erasure or opaque storage can go undetected. Stable,
+side-effect-free field access remains a requirement. The checks may read
+such fields more than once. They preserve the order and number of calls
+to the host and require no additional host capabilities.
 
 ## The package facade
 

@@ -52,6 +52,20 @@ property paths. Erased host types have no separate declaration. At-signs and
 comment terminators use visible backslash escapes instead of becoming JSDoc
 instructions. See [boundary documentation](../../specs/backends/js.md#boundary-documentation).
 
+### Diagnosing host calls
+
+If a callback returns `undefined` where Kio expects unit (`null`), the
+mistake might only surface much later. Add `host_checks on` to your `js`
+target and rebuild. The generated code checks the callback's result as
+soon as it returns, even if Kio discards that result.
+
+A `TypeError` identifies the operation and the offending argument or
+result, down to the field. Checks also catch changes to shared fields
+when the host returns normally or calls back into the same package
+instance. They cannot see inside an opaque host object. Remove the option
+or set `host_checks off` to return to ordinary calls.
+See [checked host calls](../../specs/backends/README.md#checked-host-calls).
+
 ### Building the sources yourself
 
 Add `output source` to the `js` target if your application already supplies
@@ -248,9 +262,9 @@ No fresh snapshot is promised. See
 [shared data stays unchanged](../../specs/backends/README.md#10-shared-data-stays-unchanged).
 
 Supply values matching the declared types and layouts, including callback
-arguments and results and values kept in generic or opaque containers. The
-package does not check every incoming value: an invalid value can fail only
-when used, after other effects, or not at all. See
+arguments and results and values kept in generic or opaque containers. By
+default the package can accept an invalid value and fail only when it
+uses that value, after other effects, or never. See
 [host values satisfy their declared types](../../specs/backends/README.md#11-host-values-satisfy-their-declared-types).
 
 Reading a tuple or choice field must return the same value without side

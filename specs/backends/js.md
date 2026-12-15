@@ -324,9 +324,14 @@ must accept a `BigInt` literal (`42n`), not a plain `Number` (`42`).
 **Out-of-range and non-integer inputs.** A host that hands a value
 outside this backend's range for the declared role — e.g., `1.5` for a
 `role(i32)` slot, `2n ** 64n` for `role(u64)`, or `NaN` for `role(f64)` — gets implementation-defined
-package behavior. The Kio package performs no defensive coercion or
-validation; ensuring a value satisfies this backend's requirements is the host's
-responsibility.
+package behavior by default. The host supplies values within range.
+With [`host_checks on`](README.md#checked-host-calls), role checks distinguish
+`Number` from `BigInt`, enforce signedness and integer width, and require
+finite floating-point values within the range of the declared role.
+The runtime also checks `null` for unit, the absence of a normal result for
+bottom, product fields, exactly one sum alternative, callable stages, visible
+nominal payloads and the owning store of opaque handles. It does not coerce
+values or inspect an opaque handle's payload.
 
 **String surface.** A `role(str)` JS string may contain any code point,
 including lone surrogates and code points outside the BMP — the
@@ -499,7 +504,7 @@ Fresh objects or independent snapshots are not promised. Abstract `T`, opaque
 host applications, roleless references and sealed nominal handles remain
 atomic; their contents are not inspected to derive a structural conversion.
 Callable conversion still applies; nominal payload access retains its matching
-owner requirement without an eager boundary validation pass.
+owner requirement in both modes.
 
 ### Carve-outs
 

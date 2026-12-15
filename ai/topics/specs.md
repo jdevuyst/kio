@@ -168,10 +168,11 @@ practical terms, linking to the precise contract. Choose a reasonable division
 for the host's capabilities and development idioms while applying the universal
 [shared-data rule](../../specs/backends/README.md#10-shared-data-stays-unchanged).
 Explain unchanged Kio data versus intentionally mutable host objects with
-plain examples; do not promise defensive copies or mutation detection. Apply
+plain examples. Scope mutation detection to the stated checks on active calls. Apply
 the common [host-value responsibility](../../specs/backends/README.md#11-host-values-satisfy-their-declared-types):
-do not promise general runtime type validation or early rejection of invalid
-host values. Distinguish required native casts, representation conversion and
+ordinary calls have no general validation guarantee. For
+[checked host calls](../../specs/backends/README.md#checked-host-calls)
+describe the observable shapes, checks, failure paths and limits separately. Distinguish required native casts, representation conversion and
 authorized opaque-payload access from such validation. Preserve valid Kio
 semantics and existing guarantees:
 an unchecked implementation path or a documentation gap does not authorize

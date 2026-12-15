@@ -1,0 +1,15 @@
+pkg probe;
+
+build {
+  cache ();
+
+  target python {
+    out "out/python/";
+    baseline v3_10;
+    host_checks on;
+  };
+}
+
+bridge {
+  api;
+}

@@ -832,8 +832,8 @@ For conversion-heavy paths, apply
 Separate plan-cache misses from per-value copying, conversion and callable
 dispatch; frequent events are not additive wall-time fractions. Compare against
 a representative earlier implementation as well as the immediate candidate.
-Check the shared host-value responsibility: general runtime type validation is
-not part of the generated host interface. Distinguish that from conversions
+Check ordinary builds for accidental costs from opt-in host checks, including
+extra validators, type metadata, call wrappers and mutation tracking. Distinguish that from conversions
 needed by valid programs and authorized opaque-payload access.
 Treat conversion-disabled counterfactuals as attribution only, and require
 semantic evidence for each production elimination. A correctness repair explains

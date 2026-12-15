@@ -407,14 +407,21 @@ defensive snapshots or mutation/provenance tracking merely to accommodate host
 code violating that rule. Opaque host state and explicit host operations remain
 separate; a mutable host box does not make a contained Kio tuple mutable.
 Apply the common [host-value responsibility](../../specs/backends/README.md#11-host-values-satisfy-their-declared-types):
-hosts supply correctly typed values; generated packages do not recursively
-validate them. Do not add general runtime type validators or callable wrappers
-whose only purpose is eager validation. Keep conversions needed by valid
+hosts supply correctly typed values. Keep ordinary output free of general
+validators, observation stacks, extra call wrappers and check metadata. Keep conversions needed by valid
 programs, native casts and authorized opaque-payload access; generic erasure
 does not make those operations unnecessary. The public guarantees and
 host-author obligations belong in the
 backend spec and matching host guide, per
 [the backend-spec requirements](specs.md#what-goes-into-a-backend-spec).
+
+For [checked host calls](../../specs/backends/README.md#checked-host-calls)
+trace the same prepared sites, grouping and nominal visibility as the ordinary
+facade. Cover JS and TS together and Python at its actual conversions. Preserve
+receivers, callback stages and exceptions. Exercise nested aliases at normal
+return and same-instance re-entry, release observations on unwind and leave
+opaque storage alone. Check both output modes and direct versus emitted Kio′.
+Compare an off → on → off rebuild with an unchanged ordinary build.
 
 When reorganizing host capabilities, trace lookup as well as invocation.
 Recording a provider once and rereading it on each call can observe different

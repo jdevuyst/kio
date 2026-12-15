@@ -843,6 +843,10 @@ category.
   `naming { module "BillingAPI" }` gives that consumer the product
   `Billing` and the import `BillingAPI`. Each backend's output layout
   specifies its native formats and defaults. [Backend specifications](backends/README.md)
+- **`host_checks`** *(`js`, `ts` and `python`)* — `on` enables
+  [checked host calls](backends/README.md#checked-host-calls).
+  Omission, `host_checks ()` and `host_checks off` use ordinary calls.
+  This choice is independent of `output` and `baseline`.
 - **`thread_safety`** *(rust backend)* — opts the emitted crate into a
   thread-safe value representation. Accepted values are the bare named choices
   `send`, `sync`, and `send_sync`; `()` retains the default local representation.

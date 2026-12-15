@@ -55,7 +55,7 @@ pub(crate) fn newtype_inventory_json(package: &Package<Routed>) -> Result<String
                         &newtype.name,
                     )
                     .expect("a routed newtype has its exact declaring module");
-                    declarations.push(python_qualified_name(&name));
+                    declarations.push(dynamic_qualified_name(&name));
                 }
             });
         }
@@ -81,7 +81,7 @@ struct PythonBoundaryIr {
 }
 
 #[derive(Serialize)]
-struct PythonQualifiedNameIr {
+struct DynamicQualifiedNameIr {
     module: Vec<String>,
     name: String,
     frame: String,
@@ -95,14 +95,14 @@ struct PythonTypeParamIr {
 
 #[derive(Serialize)]
 struct PythonHostBindingIr {
-    name: PythonQualifiedNameIr,
+    name: DynamicQualifiedNameIr,
     type_params: Vec<PythonTypeParamIr>,
     role: Option<&'static str>,
 }
 
 #[derive(Serialize)]
 struct PythonPublicNewtypeIr {
-    name: PythonQualifiedNameIr,
+    name: DynamicQualifiedNameIr,
     type_params: Vec<PythonTypeParamIr>,
     existential_params: Vec<PythonTypeParamIr>,
     surface: PythonNewtypeSurfaceIr,
@@ -147,7 +147,7 @@ enum PythonBoundaryOwnerIr {
 
 #[derive(Serialize)]
 struct PythonCallablePlanIr {
-    facade: PythonFacadePlanIr,
+    facade: DynamicFacadePlanIr,
     head: Vec<PythonCallableHeadIr>,
     returned: usize,
 }
@@ -160,39 +160,39 @@ enum PythonCallableHeadIr {
 }
 
 #[derive(Serialize)]
-struct PythonFacadePlanIr {
-    binders: Vec<PythonFacadeBinderIr>,
-    uses: Vec<PythonFacadeUseIr>,
+struct DynamicFacadePlanIr {
+    binders: Vec<DynamicFacadeBinderIr>,
+    uses: Vec<DynamicFacadeUseIr>,
     root: usize,
 }
 
 #[derive(Serialize)]
-struct PythonFacadeBinderIr {
+struct DynamicFacadeBinderIr {
     name: String,
     kind_arity: usize,
 }
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-enum PythonFacadeUseIr {
+enum DynamicFacadeUseIr {
     Unit,
     Bottom,
     Bound {
         binder: usize,
     },
     Nominal {
-        name: PythonQualifiedNameIr,
+        name: DynamicQualifiedNameIr,
     },
     Apply {
         constructor: usize,
         args: Vec<usize>,
     },
     Product {
-        shell: PythonShellIr,
+        shell: DynamicShellIr,
         args: Vec<usize>,
     },
     Sum {
-        shell: PythonShellIr,
+        shell: DynamicShellIr,
         args: Vec<usize>,
     },
     Function {
@@ -206,7 +206,7 @@ enum PythonFacadeUseIr {
 }
 
 #[derive(Serialize)]
-struct PythonShellIr {
+struct DynamicShellIr {
     name: String,
     kind: &'static str,
     keys: Vec<String>,
@@ -227,7 +227,7 @@ enum RuntimeValueUseIr {
         binder: usize,
     },
     Nominal {
-        name: PythonQualifiedNameIr,
+        name: DynamicQualifiedNameIr,
     },
     Apply {
         constructor: usize,
@@ -286,7 +286,7 @@ struct PythonSourceParamIr {
     start: usize,
     end: usize,
     adapter: &'static str,
-    product_shell: Option<PythonShellIr>,
+    product_shell: Option<DynamicShellIr>,
 }
 
 #[derive(Serialize)]
@@ -306,7 +306,7 @@ enum RuntimeItem {
     Newtype(RuntimeNewtype),
     HostFn(RuntimeHostFn),
     HostType {
-        nominal: PythonQualifiedNameIr,
+        nominal: DynamicQualifiedNameIr,
         role: Option<&'static str>,
     },
 }
@@ -326,7 +326,7 @@ struct RuntimeFnDef {
 struct RuntimeNewtype {
     vis: RuntimeVisibility,
     name: String,
-    nominal: PythonQualifiedNameIr,
+    nominal: DynamicQualifiedNameIr,
     #[serde(skip_serializing_if = "Option::is_none")]
     payload_plan: Option<usize>,
     type_params: Vec<RuntimeTypeParam>,
@@ -609,19 +609,19 @@ enum RuntimeExpr {
     Unit {},
     StrLit {
         value: String,
-        host_type: PythonQualifiedNameIr,
+        host_type: DynamicQualifiedNameIr,
     },
     IntLit {
         digits: String,
-        host_type: PythonQualifiedNameIr,
+        host_type: DynamicQualifiedNameIr,
     },
     FloatLit {
         digits: String,
-        host_type: PythonQualifiedNameIr,
+        host_type: DynamicQualifiedNameIr,
     },
     BoolLit {
         value: bool,
-        host_type: PythonQualifiedNameIr,
+        host_type: DynamicQualifiedNameIr,
     },
     EnrichedTuple {
         items: Vec<RuntimeExpr>,
@@ -642,13 +642,13 @@ enum RuntimeExpr {
     },
     EnrichedConditional {
         cond: Box<RuntimeExpr>,
-        host_type: PythonQualifiedNameIr,
+        host_type: DynamicQualifiedNameIr,
         then_branch: Box<RuntimeExpr>,
         else_branch: Box<RuntimeExpr>,
     },
     EnrichedFieldGet {
         target: Box<RuntimeExpr>,
-        nominal: PythonQualifiedNameIr,
+        nominal: DynamicQualifiedNameIr,
         index: usize,
         arity: usize,
     },
@@ -688,16 +688,16 @@ enum RuntimeExpr {
     },
     LowQualifiedNewtypeMember {
         payload: Box<RuntimeExpr>,
-        nominal: PythonQualifiedNameIr,
+        nominal: DynamicQualifiedNameIr,
         constructor: bool,
     },
     LowNewtypeCtor {
         payload: Box<RuntimeExpr>,
-        nominal: PythonQualifiedNameIr,
+        nominal: DynamicQualifiedNameIr,
     },
     LowNewtypeProj {
         target: Box<RuntimeExpr>,
-        nominal: PythonQualifiedNameIr,
+        nominal: DynamicQualifiedNameIr,
     },
     LowClosureCall {
         name: String,
@@ -736,7 +736,7 @@ enum RuntimeExpr {
         continuation_abi_arity: usize,
         #[serde(skip_serializing_if = "Option::is_none")]
         continuation_plan: Option<usize>,
-        nominal: PythonQualifiedNameIr,
+        nominal: DynamicQualifiedNameIr,
         receiver: Box<RuntimeExpr>,
         continuation: Box<RuntimeExpr>,
     },
@@ -833,7 +833,7 @@ fn python_boundary_ir(
         // obligation.
         .filter(|binding| matches!(binding.origin(), BoundaryHostBindingOrigin::Live))
         .map(|binding| PythonHostBindingIr {
-            name: python_qualified_name(binding.name()),
+            name: dynamic_qualified_name(binding.name()),
             type_params: binding
                 .type_params()
                 .iter()
@@ -854,7 +854,7 @@ fn python_boundary_ir(
     let public_newtypes = prepared
         .public_newtypes()
         .map(|entry| PythonPublicNewtypeIr {
-            name: python_qualified_name(entry.name()),
+            name: dynamic_qualified_name(entry.name()),
             type_params: entry
                 .type_params()
                 .iter()
@@ -919,7 +919,7 @@ fn python_boundary_ir(
                     }
                 },
                 callable: PythonCallablePlanIr {
-                    facade: python_facade_plan(plan.facade()),
+                    facade: dynamic_facade_plan(plan.facade()),
                     head: entry
                         .head_stages
                         .iter()
@@ -947,8 +947,8 @@ fn python_boundary_ir(
     })
 }
 
-fn python_qualified_name(name: &QualifiedTypeName) -> PythonQualifiedNameIr {
-    PythonQualifiedNameIr {
+fn dynamic_qualified_name(name: &QualifiedTypeName) -> DynamicQualifiedNameIr {
+    DynamicQualifiedNameIr {
         module: name.module_segments().to_vec(),
         name: name.name().to_owned(),
         frame: exact_nominal_identity_frame(name),
@@ -1014,7 +1014,7 @@ fn runtime_value_plan(plan: &ValuePlan) -> RuntimeValuePlanIr {
                     binder: binder.index(),
                 },
                 ValueUse::Nominal(name) => RuntimeValueUseIr::Nominal {
-                    name: python_qualified_name(name),
+                    name: dynamic_qualified_name(name),
                 },
                 ValueUse::Apply { constructor, args } => RuntimeValueUseIr::Apply {
                     constructor: constructor.index(),
@@ -1042,12 +1042,111 @@ fn runtime_value_plan(plan: &ValuePlan) -> RuntimeValuePlanIr {
     }
 }
 
-fn python_facade_plan(plan: &BoundaryFacadePlan) -> PythonFacadePlanIr {
-    PythonFacadePlanIr {
+/// A checked call groups the semantic slots back into the exact native
+/// arguments. A first-class function always receives a single domain instead.
+#[derive(Serialize)]
+struct CheckedCall {
+    label: String,
+    plan: DynamicFacadePlanIr,
+    domains: Vec<Vec<usize>>,
+    result: usize,
+}
+
+#[derive(Serialize)]
+struct VisiblePayload {
+    plan: DynamicFacadePlanIr,
+    binders: Vec<usize>,
+    root: usize,
+}
+
+/// Only live, public facts participate. Frames identify declarations across
+/// plans. In particular, a type application does not authorize unwrapping.
+pub(crate) fn host_check_plan(prepared: &PreparedBoundaryCallableSites) -> String {
+    let mut sites = BTreeMap::new();
+    let mut payloads = BTreeMap::new();
+    let mut hosts = BTreeMap::new();
+    for site in prepared.sites() {
+        let Some(execution) = site.execution() else {
+            continue;
+        };
+        let id = site.site();
+        let op = match id.owner() {
+            BoundaryFacadeSiteOwner::HostFunction { name }
+            | BoundaryFacadeSiteOwner::ExportedFunction { name } => name.clone(),
+            BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
+            | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
+                format!("{newtype}.{member}")
+            }
+        };
+        let entry = site.plan().entry();
+        let mut domains = Vec::new();
+        for (head, stage) in entry.head_stages.iter().zip(execution.head_stages()) {
+            match (head, stage) {
+                (BoundaryCallableHeadStage::Type { .. }, CallableExecutionStage::Type { .. }) => {}
+                (
+                    BoundaryCallableHeadStage::Value { slots },
+                    CallableExecutionStage::Value(layout),
+                ) => {
+                    for param in layout.source_params() {
+                        if param.adapter() != CallableSourceParamAdapter::UnitValue {
+                            domains.push(
+                                slots[param.facade_slots()]
+                                    .iter()
+                                    .map(|id| id.index())
+                                    .collect(),
+                            );
+                        }
+                    }
+                }
+                _ => unreachable!("checked boundary execution agrees with the prepared head"),
+            }
+        }
+        sites.insert(
+            boundary_site_key(id),
+            CheckedCall {
+                label: format!("{}.{op}", id.module_segments().join("/")),
+                plan: dynamic_facade_plan(site.plan().facade()),
+                domains,
+                result: entry.returned.index(),
+            },
+        );
+        for (name, decl) in site.nominals().declarations() {
+            let frame = exact_nominal_identity_frame(name);
+            if let super::boundary_facade::BoundaryNominalDeclaration::HostType {
+                binding,
+                type_params,
+            } = decl
+            {
+                let role = match binding {
+                    BoundaryHostTypeBinding::Role(role) => Some(role.as_str()),
+                    BoundaryHostTypeBinding::Roleless => None,
+                };
+                hosts.insert(
+                    frame,
+                    serde_json::json!({"role":role, "carrier":!type_params.is_empty()}),
+                );
+            } else if let Some(payload) = decl.public_structural_payload() {
+                payloads.entry(frame).or_insert_with(|| VisiblePayload {
+                    plan: dynamic_facade_plan(payload.facade()),
+                    binders: payload
+                        .declaration_binders()
+                        .iter()
+                        .map(|id| id.index())
+                        .collect(),
+                    root: payload.payload_root().index(),
+                });
+            }
+        }
+    }
+    serde_json::json!({"sites":sites, "hosts":hosts, "payloads":payloads}).to_string()
+}
+
+fn dynamic_facade_plan(plan: &BoundaryFacadePlan) -> DynamicFacadePlanIr {
+    DynamicFacadePlanIr {
         binders: plan
             .binders()
             .iter()
-            .map(|binder| PythonFacadeBinderIr {
+            .map(|binder| DynamicFacadeBinderIr {
                 name: binder.name.clone(),
                 kind_arity: binder.kind.arity(),
             })
@@ -1056,33 +1155,33 @@ fn python_facade_plan(plan: &BoundaryFacadePlan) -> PythonFacadePlanIr {
             .uses()
             .iter()
             .map(|use_| match use_ {
-                FacadeUse::Unit { .. } => PythonFacadeUseIr::Unit,
-                FacadeUse::Bottom { .. } => PythonFacadeUseIr::Bottom,
-                FacadeUse::Bound { binder, .. } => PythonFacadeUseIr::Bound {
+                FacadeUse::Unit { .. } => DynamicFacadeUseIr::Unit,
+                FacadeUse::Bottom { .. } => DynamicFacadeUseIr::Bottom,
+                FacadeUse::Bound { binder, .. } => DynamicFacadeUseIr::Bound {
                     binder: binder.index(),
                 },
-                FacadeUse::Nominal { name, .. } => PythonFacadeUseIr::Nominal {
-                    name: python_qualified_name(name),
+                FacadeUse::Nominal { name, .. } => DynamicFacadeUseIr::Nominal {
+                    name: dynamic_qualified_name(name),
                 },
                 FacadeUse::Apply {
                     constructor, args, ..
-                } => PythonFacadeUseIr::Apply {
+                } => DynamicFacadeUseIr::Apply {
                     constructor: constructor.index(),
                     args: args.iter().map(|id| id.index()).collect(),
                 },
-                FacadeUse::Product { shell, args, .. } => PythonFacadeUseIr::Product {
-                    shell: python_shell(shell),
+                FacadeUse::Product { shell, args, .. } => DynamicFacadeUseIr::Product {
+                    shell: dynamic_shell(shell),
                     args: args.iter().map(|id| id.index()).collect(),
                 },
-                FacadeUse::Sum { shell, args, .. } => PythonFacadeUseIr::Sum {
-                    shell: python_shell(shell),
+                FacadeUse::Sum { shell, args, .. } => DynamicFacadeUseIr::Sum {
+                    shell: dynamic_shell(shell),
                     args: args.iter().map(|id| id.index()).collect(),
                 },
-                FacadeUse::Function { slots, result, .. } => PythonFacadeUseIr::Function {
+                FacadeUse::Function { slots, result, .. } => DynamicFacadeUseIr::Function {
                     slots: slots.iter().map(|id| id.index()).collect(),
                     result: result.index(),
                 },
-                FacadeUse::Forall { binder, result, .. } => PythonFacadeUseIr::Forall {
+                FacadeUse::Forall { binder, result, .. } => DynamicFacadeUseIr::Forall {
                     binder: binder.index(),
                     result: result.index(),
                 },
@@ -1092,8 +1191,8 @@ fn python_facade_plan(plan: &BoundaryFacadePlan) -> PythonFacadePlanIr {
     }
 }
 
-fn python_shell(shell: &FacadeShellId) -> PythonShellIr {
-    PythonShellIr {
+fn dynamic_shell(shell: &FacadeShellId) -> DynamicShellIr {
+    DynamicShellIr {
         name: shell.encode_public(),
         kind: match shell.kind() {
             FacadeKind::Product => "product",
@@ -1213,7 +1312,7 @@ fn python_value_layout(layout: &CallableValueStageLayout) -> PythonValueLayoutIr
                         CallableSourceParamAdapter::Identity => "identity",
                         CallableSourceParamAdapter::RightNest => "right_nest",
                     },
-                    product_shell: source.product_shell().map(python_shell),
+                    product_shell: source.product_shell().map(dynamic_shell),
                 }
             })
             .collect(),
@@ -1274,7 +1373,7 @@ fn runtime_items(
             name: def.name.clone(),
         })],
         Item::HostType(def) => vec![RuntimeItem::HostType {
-            nominal: python_qualified_name(
+            nominal: dynamic_qualified_name(
                 &QualifiedTypeName::new(
                     module_key.split('/').map(str::to_owned).collect(),
                     def.name.clone(),
@@ -1331,7 +1430,7 @@ fn runtime_newtype(
     RuntimeNewtype {
         vis: runtime_visibility(&def.vis),
         name: def.name.clone(),
-        nominal: python_qualified_name(
+        nominal: dynamic_qualified_name(
             &QualifiedTypeName::new(
                 module_key.split('/').map(str::to_owned).collect(),
                 def.name.clone(),
@@ -1569,7 +1668,7 @@ fn runtime_expr_expected(
         values: &empty_values,
     };
     let nominal = |ty: &Type<Routed>| {
-        python_qualified_name(
+        dynamic_qualified_name(
             &types
                 .nominal(ty)
                 .expect("a routed nominal operation retains its exact declaration identity"),
@@ -1913,7 +2012,7 @@ fn runtime_expr_expected(
                     payload,
                     Some(&member_argument(&name, member, type_args)),
                 )),
-                nominal: python_qualified_name(&name),
+                nominal: dynamic_qualified_name(&name),
                 constructor: member == &declaration.constructor.name,
             }
         }
@@ -1930,7 +2029,7 @@ fn runtime_expr_expected(
                     payload,
                     Some(&member_argument(&name, member, type_args)),
                 )),
-                nominal: python_qualified_name(&name),
+                nominal: dynamic_qualified_name(&name),
             }
         }
         Expr::LowNewtypeProj {
@@ -1946,7 +2045,7 @@ fn runtime_expr_expected(
                     target,
                     Some(&member_argument(&name, member, type_args)),
                 )),
-                nominal: python_qualified_name(&name),
+                nominal: dynamic_qualified_name(&name),
             }
         }
         Expr::LowClosureCall {
@@ -2037,7 +2136,7 @@ fn runtime_expr_expected(
                 continuation_type_stages,
                 continuation_abi_arity,
                 continuation_plan,
-                nominal: python_qualified_name(&member_name(Some(module_path), newtype)),
+                nominal: dynamic_qualified_name(&member_name(Some(module_path), newtype)),
                 receiver: Box::new(nested(receiver)),
                 continuation: Box::new(with_expected(continuation, Some(continuation_ty))),
             }

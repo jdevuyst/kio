@@ -1382,3 +1382,56 @@ fn source_output_validates_names_and_reports_only_relevant_warnings() {
         );
     }
 }
+
+#[test]
+fn host_checks_select_only_dynamic_runtimes_and_survive_artifact_reuse() {
+    for (label, binary) in binaries() {
+        let work = TempDir::new().unwrap();
+        let root = work.path();
+        let build = |setting: &str| {
+            let targets = ["js", "ts", "python"]
+                .map(|id| format!("target {id} {{ out \"generated/{id}\"; {setting} }}"))
+                .join(";\n");
+            write_skip_package(root, "app", &targets);
+            let file = root.join("app.pkg.kio");
+            write(
+                &file,
+                &fs::read_to_string(&file)
+                    .unwrap()
+                    .replace("cache ();", "cache \"cache\";"),
+            );
+            assert_success(label, &run(&binary, root, &["build"]));
+            assert_success(label, &run(&binary, root, &["build", "--check"]));
+            let tree = output_tree(&root.join("generated"));
+            assert!(tree[Path::new("js/app.js")] == tree[Path::new("ts/app.js")]);
+            tree
+        };
+        let plain = build("");
+        let checked = build("host_checks on");
+        for (path, bytes) in &plain {
+            let runtime = path.extension().is_some_and(|ext| ext == "js")
+                || path.ends_with("src/app/__init__.py");
+            assert_eq!(bytes != &checked[path], runtime, "{}", path.display());
+        }
+        for setting in ["host_checks ((off))", "host_checks ()", ""] {
+            assert!(plain == build(setting));
+        }
+        assert!(checked == build("host_checks on"));
+        for backend in ["rust", "go", "java", "swift", "haskell", "kio-prime"] {
+            write_skip_package(
+                root,
+                "app",
+                &format!("target {backend} {{ out \"other\"; host_checks on }}"),
+            );
+            assert!(!run(&binary, root, &["build"]).status.success());
+        }
+        for key in ["host_checks invalid", "host_checks (); host_checks on"] {
+            write_skip_package(
+                root,
+                "app",
+                &format!("target js {{ out \"other\"; {key} }}"),
+            );
+            assert_build_rejected(label, &run(&binary, root, &["build"]), "host_checks");
+        }
+    }
+}

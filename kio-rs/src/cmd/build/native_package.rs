@@ -37,6 +37,33 @@ impl Output {
     }
 }
 
+pub(super) fn host_checks(target: &TargetBlock) -> Result<bool, String> {
+    use crate::ast::BlockFieldValue;
+    let mut entries = target
+        .entries
+        .iter()
+        .filter(|entry| entry.key == "host_checks");
+    let Some(entry) = entries.next() else {
+        return Ok(false);
+    };
+    if entries.next().is_some() {
+        return Err("duplicate key `host_checks`".to_owned());
+    }
+    let backend = BuildTarget::from_id(&target.backend).expect("resolved native target");
+    if backend.field("host_checks").is_none() {
+        return Err(backend.unknown_key_message("host_checks"));
+    }
+    match &entry.value {
+        BlockFieldValue::Unit => Ok(false),
+        BlockFieldValue::Word(word) if word == "on" => Ok(true),
+        BlockFieldValue::Word(word) if word == "off" => Ok(false),
+        BlockFieldValue::Word(word) => Err(format!(
+            "unknown `host_checks` value `{word}` (recognized: off, on)"
+        )),
+        _ => unreachable!("the parser validates host_checks field value kinds"),
+    }
+}
+
 pub(super) struct NativeNames {
     pub(super) code: String,
     pub(super) dependency: Option<String>,
@@ -131,6 +158,7 @@ impl NativeNames {
         };
         let override_name = target.naming_override(field)?;
         let dependency = override_name.map_or(default, str::to_owned);
+        host_checks(target)?;
         let output = Output::resolve(target)?;
         validate(&dependency)
             .and_then(|()| match output {

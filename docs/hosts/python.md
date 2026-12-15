@@ -102,6 +102,21 @@ are only generic parameters have no separate docstring. Your own host callable
 objects are not modified. See
 [boundary documentation](../../specs/backends/python.md#boundary-documentation).
 
+### Diagnosing host calls
+
+If a host function returns an invalid choice, the error can surface far
+from the call. Add `host_checks on` to your `python` target and rebuild
+to check the result on return. When a role adapter converts your own
+class to a Kio primitive, the check applies to the converted value. The
+runtime never calls the adapter just to inspect a value.
+
+A `TypeError` identifies the operation and the offending argument or
+result, down to the field. Checks also catch changes to shared fields
+when the host returns normally or calls back into the same package
+instance. They cannot see inside an opaque host object. Remove the option
+or set `host_checks off` to return to ordinary calls.
+See [checked host calls](../../specs/backends/README.md#checked-host-calls).
+
 ### Building the sources yourself
 
 Add `output source` to the `python` target to get the complete `src/` tree
@@ -459,8 +474,8 @@ container; Kio does not inspect that container.
 Supply values matching the declared types and layouts, including callback
 arguments and results and values kept in generic or opaque containers. Role
 values must have the required range and shape; Kio does not defensively coerce
-them. Typed stubs help check host code, but the runtime does not validate every
-incoming value or promise fresh structural dictionaries. See
+them. Typed stubs help check host code. By default the runtime does not
+validate every incoming value. Neither mode promises fresh dictionaries. See
 [host values satisfy their declared types](../../specs/backends/README.md#11-host-values-satisfy-their-declared-types)
 and the [FFI surface](../../specs/backends/python.md#ffi-surface).
 
