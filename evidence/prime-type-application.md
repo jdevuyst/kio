@@ -53,6 +53,58 @@ An ambient-type example retains the caller’s `X` under a surviving binder `Y`.
 
 [`HasType.progress`](../verification/lean/KioPrime/CompatibleReduction.lean) checks the pure fragment of [Kio′ § 4](../specs/formal/prime.md#4-type-safety). With an empty value context, a well-typed term is a pure value or admits a compatible step. Unit and abstractions are values, and a pair is a value when both fields are values. An abstraction can also have a compatible step inside its body. A mutation requiring the body of a lambda to be a value makes the closed identity function neither a value nor reducible and breaks progress. The typing context for type variables and atoms can remain arbitrary. Host-neutral terms, other head rules, execution order and the production evaluator are outside these results.
 
+## Waiting for the host
+
+In the [host model](../verification/lean/KioPrime/Host.lean), the free value
+slots name items supplied by the host. A type argument can specialize a
+reference. A call with its value argument ready has no internal contraction.
+For example, in `let p = __pair__[.][.]((), h[.](x)); body` the second field waits for
+the response to `h[.](x)`. The body cannot see a binding for `p` yet.
+
+`Host.safety` decomposes a typed expression into a value, a local redex at
+the next call-by-value position, or a call at that position. It proves
+preservation for the local step. For the call, `Context.extract` recovers
+the type of the hole from the typing derivation for the entire expression.
+If the callee has type `A -> B`, `Host.resume` shows that plugging any
+reply typed at `B` into that hole preserves the original result type.
+The reply and the suspended term use the same typing environment. The proof
+makes no prediction about whether a reply arrives. With only function
+schemes in the host slots, even after specialization there is no value
+of type `!` (`Host.noBottomReply`).
+
+These theorems use the explicit term fragment above. They do not require
+a host implementation or execute its effects. They leave marshalling and
+the behavior of a particular host runtime outside the model. The mutation
+test moves the hole into the body of a let. A free variable then becomes
+bound, and the type of the original hole can no longer be recovered.
+
+## Opening a nominal value
+
+Take a declaration `N[A] <U>: A & U` and fix its public argument `A`.
+The constructor accepts a witness `U` and a payload of type `A & U`.
+The projector returns a function that accepts an answer type `R` and a
+handler of type `∀U. (A & U) → R`. The handler can return the first field
+at `R = A`. Returning the second at that type would require knowing that
+the hidden witness equals `A`.
+
+The [nominal proof](../verification/lean/KioPrime/Nominal.lean) allows
+any finite sequence of hidden binders. It assumes the constructor and
+projector have been resolved to the same declaration at the same public
+arguments. `Opens.specialize` follows the kind-checked witnesses in order.
+It derives the instantiated payload type while the result type remains
+unchanged. Under the fresh answer binder, `Opens.underAnswer` shifts
+both the payload and its witnesses. `projectPreserves` recovers the payload's
+typing from the original application and proves that the generated
+continuation has the projector's result type. `directPreserves` covers
+the direct projector when there are no hidden binders.
+
+The [Rust normalizer](../kio-rs/src/normalization/nominal.rs) checks the
+constructor identity and retains the evaluated payload in a separate
+capture slot. The Lean proof uses binder indices. A mutation that leaves
+the payload in the new handler's slot breaks the proof. This checks
+the reduction rule after resolution. The proof does not verify Rust's
+slot allocation or resolve declarations.
+
 ## Sum construction and elimination
 
 The explicit fragment uses the declared schemes of `__left__`, `__right__` and `__either__` with ordinary type and value application. For example, supplying only `[X]` to `__either__` retains two universal binders and keeps the caller’s `X` free under both. The `elimination_iff` theorem characterizes a typed call exactly. With arguments `[A][B][C]`, it requires a scrutinee of type `A | B` and handlers of types `A -> C` and `B -> C`, independently of which side was constructed. At dispatch, `dispatch_preserves` proves that applying the selected handler to the original payload retains `C` in the same lexical context. The typing premises assume resolved primitives with the declared types and well-kinded type arguments. Evaluation imposes an additional requirement: the three sources have already been evaluated when dispatch selects a handler. The theorem covers typing at that step. Runtime effects and the optimizer’s recovery of nested matches have separate semantics. [Sum proofs](../verification/lean/KioPrime/Sums.lean)

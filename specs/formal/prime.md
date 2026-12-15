@@ -710,6 +710,8 @@ For ι-LeftEither and ι-RightEither, inverting the typing of the primitive appl
 
 The Lean model checks head-step preservation for [β-Lam and scalar β-Let](../../verification/lean/KioPrime/ValueReduction.lean) and [β-TLam](../../verification/lean/KioPrime/TypeReduction.lean) in the explicit fragment, using capture-avoiding substitution into the term.
 
+For the explicit fragment with host references, [Lean checks the next evaluation position](../../evidence/prime-type-application.md#waiting-for-the-host) and proves that a reply of the declared result type preserves the type of the enclosing expression. [Nominal projection](../../evidence/prime-type-application.md#opening-a-nominal-value) has separate preservation proofs for both rules, assuming the resolved declaration and its public arguments agree.
+
 **Proof sketch.** Standard progress + preservation by induction on the typing derivation. The two non-standard pieces:
 
 - **Iso-recursive `newtype` boundary.** An introduction value of type
@@ -728,6 +730,8 @@ machine-checked development.
 ## 5. Strong normalization
 
 **Theorem (Strong normalization).** If `· ⊢ e : T` (closed, well-typed, in a module satisfying the strict-positivity check of § 2.5), then every reduction sequence starting from `e` is finite.
+
+[Lean checks strong normalization](normalization.md) for the explicit fragment and for a model of resolved operations. The proof below gives the correspondence with the full language. The Lean proof uses a strict simulation, so several of its candidate interpretations differ from the direct ones below.
 
 **Proof sketch.** Reducibility interprets computations, including open and
 host-stuck terms, rather than only introduction values. Let `SN_T` be the

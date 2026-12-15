@@ -1,0 +1,6 @@
+'Kio.Prime.Host.safety' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Host.resume' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Host.noBottomReply' depends on axioms: [propext]
+'Kio.Prime.Nominal.Opens.specialize' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Nominal.projectPreserves' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Nominal.directPreserves' depends on axioms: [propext, Quot.sound]

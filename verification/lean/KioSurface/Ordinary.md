@@ -165,7 +165,6 @@ initializer, omit the materialized type application, or discard a returned
 macro equation before elaborating the callback body. Each computes its wrong
 outcome and breaks `elab_sound`.
 
-
 ### When a result type reaches a nested macro
 
 A separate [result-head characterization](Ordinary.lean) starts with
@@ -217,7 +216,6 @@ distinguish final result typing, the moment a macro inspects its argument,
 and the placement of an implicit type application. Their general
 relationship is outside the correspondence proved here.
 
-
 A complete **polymorphic expectation** isolates a different case. Suppose
 `Poly = [A] A -> A`, `value : Poly`, and the enclosing function returns
 `Poly`. In `keep(choose(.{ value }))` the expected type supplies the entire
@@ -268,9 +266,58 @@ A written `keep[Poly]` leaves the operand polymorphic and adds `[.]` after the
 completed `keep` application. The source checks distinguish these placements
 in emitted Prime and confirm that moving the latter bracket before the value
 argument makes standalone checking fail. The model takes the already selected
-operand and its type as evidence. This does not decide when an implicit
-monomorphic whole-result constraint becomes visible to a nested strict macro.
+operand and its type as evidence. The following proof also models how the operand is selected.
 
+### When a strict macro can see the result type
+
+Let `supply()` return `Poly = [A] A -> A`. The function `keep[T]` takes a
+value of type `T` and returns it. The macro `choose[T]` takes a thunk whose
+result has type `T`. It inspects `T` before constructing the invocation of
+that thunk. Suppose the enclosing function must return `. -> .`.
+
+| Source | Type seen by the macro | Where the compiler applies `[.]` |
+| --- | --- | --- |
+| `keep[. -> .](choose(.{ supply() }))` | `. -> .` | On `supply()` inside the callback |
+| `keep[. -> .](choose[Poly](.{ supply() }))` | `Poly` | On the expanded macro call, before passing its result to `keep` |
+| `keep(choose(.{ supply() }))` | `Poly` | On the completed call to `keep` |
+
+[Visibility.lean](Visibility.lean) models this family of calls after
+resolution. The outer function has type `[T] T -> T`. Its implementation
+can be arbitrary. The callback is a Unit thunk with an independently
+typed body. The macro quotes its invocation. The [compiler](../../../kio-rs/src/pass/typecheck_core/apply.rs)
+makes this scheduling decision in `poll_selecting_call`. With a goal for
+the immediate result, a complete universal expectation fixes the entire
+type before operand selection. A monomorphic result could instead require
+a later type application, so that expectation waits. A type argument
+written on the macro itself takes precedence at the observation.
+
+`delay` and `whole` characterize those two expectations. `blocked` covers
+a strict read without independent evidence, as in the bare lambda in
+the [earlier counterexample](#when-a-result-type-reaches-a-nested-macro).
+The new schedule predicts the compiler's rejection there. `sound` gives
+the observation, a typed intermediate application and the placements
+for the callback, its invocation and the outer call. For an independently
+typed universal and a monomorphic final expectation, `in_callback`,
+`between_calls` and `after_call` prove the three rows above for every
+successful run. Each identifies the unique argument satisfying the
+returned binder. Reversing the written types in the middle row would
+require turning a monomorphic result back into a universal. That fails.
+
+The [driver](VisibilityExamples.lean) starts every accepted example with
+the same unspecialized term. The [compiler comparison](check_visibility.py)
+runs each of eight examples twice. The macro uses `__type_equal__` to
+test for an arrow in one version and the complete universal in the other.
+On a mismatch it returns Unit, so exactly one version can typecheck.
+The driver checks the location of the type application in emitted Kio′,
+checks the prediction with the standalone compiler and compares both
+terms with `equiv`. It also expects errors for a missing observation,
+reversed arguments and inconsistent constraints on the returned binder.
+
+Run `kio-ci test run verify-proofs`. Two negative controls expose the
+final result too early and override the macro's written argument. The
+proof assumes resolved types without pending goals, except for the one
+result slot. It does not derive a schedule for multiple pending operands,
+verify the Rust scheduler or prove that arbitrary macros return this quotation.
 
 ## Admitting a written annotation before checking it
 

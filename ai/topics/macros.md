@@ -33,6 +33,12 @@ an abandoned branch, a cache hit, or evaluation order change the typechecking
 result. Making that write idempotent does not repair conflicts, partial failure,
 or rollback; it only makes one repeated successful write harmless.
 
+When adding or changing a compile-time primitive, check its
+[termination argument](../../specs/formal/macro-termination.md#other-primitive-operations)
+against every dispatch path. Update the [exhaustive classification](../../verification/lean/KioSurface/inventory.rs)
+and the affected proofs. Check which callbacks it runs, what bounds their
+number and which observations can be incomplete. Run `kio-ci test run verify-proofs`.
+
 ## Quoted inputs and runtime sharing
 
 Each consumed public Function stage supplies one checked quotation of its

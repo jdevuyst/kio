@@ -147,7 +147,57 @@ example : hasNonForallHead ((Shape.slot 0).value
                    until="theorem resolvedResultHasNoReturnedForall_iff")
 
 
+def check_normalization(lean, build):
+    check_mutation(lean, build, "forget-type-stage",
+                   "def force (e : Expr) := app e (lam (var 0))", "def force (e : Expr) := e",
+                   """example : erase (.tapp (.tlam .star .unit) .unit) =
+    delay (lam (var 0)) := rfl
+""",
+                   module="KioPrime/Simulation.lean", namespace="Kio.Prime.Normalization",
+                   theorem="theorem simulation", until="end Kio.Prime.Normalization")
+    check_mutation(lean, build, "reverse-injection-handlers",
+                   "lam (lam (app (s.select (var 1) (var 0)", "lam (lam (app (s.select (var 0) (var 1)",
+                   """example : inject .left unit = lam (lam (app (var 0) unit)) := rfl
+end Primitive
+""",
+                   module="KioPrime/Primitives.lean",
+                   namespace="Kio.Prime.Normalization",
+                   theorem="theorem injection", until="theorem dispatch")
+
+
+def check_boundaries(lean, build):
+    check_mutation(lean, build, "resume-inside-the-let-body",
+                   "Context (fun x => .letE (c x) b)",
+                   "Context (fun x => .letE b (c x))",
+                   """example : Context (fun x => .letE .unit x) := .rhs .hole
+example : infer (fun _ => none) [] [] (.letE .unit (.var 0)) = some .unit := rfl
+example : infer (fun _ => none) [] [] (.var 0) = none := rfl
+""",
+                   module="KioPrime/Host.lean", namespace="Kio.Prime.Host",
+                   theorem="theorem Context.extract", until="private def Active")
+    check_mutation(lean, build, "capture-payload-in-projector",
+                   "(v.liftType 0).substituteValues (fun i => .var (i+1))",
+                   "(v.liftType 0).substituteValues (fun i => .var i)",
+                   """example : infer (fun _ => none) [] [.unit]
+    (expose (.bind .star (.body (.bound 0))) [.unit] (.var 0)) = none := rfl
+""",
+                   module="KioPrime/Nominal.lean", namespace="Kio.Prime.Nominal",
+                   theorem="theorem exposeTyped", until="theorem projectPreserves")
+
+
 def check_returned_stage(lean, build):
+    check_mutation(lean, build, "expose-final-type-too-soon",
+                   "| none, _ => none", "| none, other => other",
+                   "example : header none none (some .unit) none = some .unit := rfl",
+                   module="KioSurface/Visibility.lean", namespace="Kio.Surface.Ordinary.Visibility",
+                   theorem="theorem delay", until="theorem whole")
+    check_mutation(lean, build, "overwrite-written-macro-type",
+                   "localArg.or ((early outer expected).or independent)",
+                   "(early outer expected).or (localArg.or independent)",
+                   """example : header (some .unit) (some (.all .star (.bound 0))) none none =
+    some .unit := rfl""",
+                   module="KioSurface/Visibility.lean", namespace="Kio.Surface.Ordinary.Visibility",
+                   theorem="theorem localFirst", until="def inspect")
     check_mutation(lean, build, "choose-phantom-returned-binder",
                    "let arg ← (← selectType eqs)",
                    "let chosen ← selectType eqs\n        let arg := chosen.getD .unit",
@@ -165,6 +215,8 @@ if __name__ == "__main__":
     check_type_substitution(exe, Path(workspace))
     check_compatible_step(exe, Path(workspace))
     check_progress(exe, Path(workspace))
+    check_boundaries(exe, Path(workspace))
+    check_normalization(exe, Path(workspace))
     check_mutation(exe, Path(workspace), "introduce-host-in-projector",
                    "(.binder (.both (.localVar 0) (rename Nat.succ payload)))",
                    "(.binder (.both (.decl 77) (rename Nat.succ payload)))",

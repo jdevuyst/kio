@@ -1,0 +1,42 @@
+use vstd::prelude::*;
+
+verus! {
+
+fn accepts(next: &usize, current_measure: usize, root_measure: usize) -> (ok: bool)
+    ensures ok == ((*next as int) + 1 <= if current_measure < root_measure {
+        current_measure as int
+    } else {
+        root_measure as int
+    }),
+{
+    DESCENT
+}
+
+fn increment(arity: &usize) -> (out: Option<usize>)
+    ensures
+        match out {
+            Some(n) => n as int == *arity as int + 1,
+            None => *arity == usize::MAX,
+        },
+{
+    SUCCESSOR
+}
+
+fn accumulate(total: usize, measure: usize) -> (out: Option<usize>)
+    ensures
+        match out {
+            Some(n) => n as int == total as int + measure as int,
+            None => total as int + measure as int > usize::MAX as int,
+        },
+{
+    ADD
+}
+
+fn successor(prev: usize) -> (out: usize)
+    requires prev < usize::MAX,
+    ensures out as int == prev as int + 1,
+{
+    ARITY
+}
+
+}

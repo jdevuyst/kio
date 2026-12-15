@@ -53,17 +53,22 @@ cat "$build/axioms"
 check_axioms KioPrime/sum-axioms.expected KioPrime/SumExamples.lean "$build/cases"
 check_axioms KioPrime/head-reduction-axioms.expected KioPrime/HeadReductionExamples.lean "$build/cases"
 check_axioms KioPrime/execution-axioms.expected KioPrime/ExecutionExamples.lean
+check_axioms KioPrime/boundary-axioms.expected KioPrime/BoundaryExamples.lean
+check_axioms KioPrime/normalization-axioms.expected KioPrime/NormalizationExamples.lean
 check_axioms KioPrime/positivity-axioms.expected KioPrime/PositivityExamples.lean "$build/variance.tsv" "$build/cases"
 check_axioms KioSurface/pair-axioms.expected KioSurface/PairExamples.lean "$build/macro-pairs.tsv"
 check_axioms KioSurface/axioms.expected KioSurface/MacroExamples.lean "$build/macro-examples.tsv"
 check_axioms KioSurface/ordinary-axioms.expected KioSurface/OrdinaryExamples.lean \
   "$build/ordinary.tsv" "$build/returned-stage.tsv"
+check_axioms KioSurface/visibility-axioms.expected KioSurface/VisibilityExamples.lean "$build/visible.tsv"
 check_axioms KioSurface/annotation-axioms.expected KioSurface/AnnotationCases.lean "$build/annotations.tsv"
 check_axioms KioSurface/termination-axioms.expected KioSurface/TerminationExamples.lean
+check_axioms KioSurface/fuel-axioms.expected KioSurface/FuelExamples.lean "$build/fuel.tsv"
 if [ "$model_only" = false ]; then
     python3 KioSurface/check_macros.py "$full" "$prime" "$build"
     python3 -B KioSurface/check_pairs.py "$full" "$prime" "$build"
     python3 -B KioSurface/check_ordinary.py "$full" "$prime" "$build"
+    python3 -B KioSurface/check_visibility.py "$full" "$prime" "$build"
     python3 -B KioSurface/check_annotations.py "$full" "$prime" "$build"
 fi
 python3 check_mutations.py "$lean" "$build"
@@ -90,6 +95,7 @@ if [ "$model_only" = false ]; then
     done
     [ "$failures" -eq 0 ]
     python3 check_sum_branches.py "$full" "$build/cases"
+    python3 KioSurface/check_fuel.py "$build/fuel.tsv" "$build"
     python3 check_variance.py "$build/variance.tsv" "$build"
 else
     python3 surface-let/check.py "$lean" "$build"

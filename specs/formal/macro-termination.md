@@ -12,6 +12,84 @@ For each natural `n ≥ c`, the finite unfolding `Aₙ` agrees with this saved c
 
 The induction on a program that uses the helper is separate from this induction on the index. At a helper expression, the typing induction first supplies computable fuel, state and a computable step. The iterator lemma then applies. The step may contain a fresh helper at any initial measure. An outer callback in the inner state retains its own bounds. Siblings can each call the same saved callback, and a returned closure can call it after the creating helper returns. No global nesting bound or total-call bound is needed. `Programs.fundamental` checks this composition for a typed higher-order language with variables, abstractions, application, products, projections and the helper at arbitrary modeled types. Its arrow clause applies to every computable input. Other Kio types can be supplied as interpreted atoms, with their candidate and typed fault neutral. The generalization to Kio's polymorphic and recursive types uses the written [candidate argument](prime.md#5-strong-normalization). [Lean typing induction](../../verification/lean/KioSurface/StructuralPrograms.lean)
 
+## From Rust values to the two measures
+
+[`Fuel.stack_correct`](../../verification/lean/KioSurface/Fuel.lean) proves the
+work-list algorithm against a recursive sum on finite trees. With initial
+subtotal `a` and pending forest `xs`, the answer is the mathematical sum
+of `a` and the weights in `xs` if every observation succeeds and the sum
+fits. The limit is a parameter. Removing a branch and pushing its children
+strictly decreases the total size of the remaining trees, even if the stack
+gets longer. Concatenation adds the weights of the children and the remaining
+forest. Nonnegative contributions make overflow at any intermediate step
+equivalent to overflow of the final sum on measurable inputs.
+
+The [value walker](../../kio-rs/src/normalization/structural_recursion.rs)
+starts with a single root. Its stack stores the next item last. Reversing
+the children before pushing them makes their visitation order the same as
+the model's head-first list. Each iteration removes that item, then either
+returns failure or adds the following contribution.
+
+| Input | Entry | Callback |
+| --- | --- | --- |
+| Scalar, name, variable, checked term or recipe | 1 | 1 |
+| Reflected arity `n` | `n + 1` if representable | Same |
+| Ordinary data | 1 plus its fields | Same |
+| Reflected or projected type in a data field | 1 without opening it | Same |
+| Direct reflected type | Count the unfolded nodes. Count a supplied neutral head as one and skip its arguments. | Require the complete count. |
+| Direct projected type | Reject an unresolved root. Skip unresolved subtrees under a known root. | Reject any unresolved subtree. |
+| Closure, primitive, residual, incomplete observation, fill capability or structural helper identity | Unavailable | Unavailable |
+
+Two different forms of missing information explain the distinction.
+A supplied neutral type constructor can discard every argument, but its
+result has at least one node. In the [alias walker](../../kio-rs/src/pass/typecheck_core/aliases.rs),
+`materialized_node_measure` first follows formal and transparent alias
+redirects. It tests a bare head against the supplied neutral bindings
+and the current protection context. A binder with the same name protects
+the local occurrence. Known heads contribute one and enqueue their actual
+children, including the arguments accumulated across redirects. Alias
+expansion is finite by acyclicity of transparent definitions. A substituted
+argument retains its caller's context. Equivalently, expand the finite
+argument trees first, then substitute into a body whose aliases are earlier
+in dependency order. Nominal occurrences stop expansion.
+
+A projected type instead has an authenticated structural carrier. In
+[`projected_type_measure`](../../kio-rs/src/pass/typecheck_core/apply/fills.rs)
+a nested `Goal` or `Infer` contributes zero at entry, including any arguments.
+Thus a product with one unit child and one hole starts at two, but cannot
+be supplied to the callback. A complete child can be supplied on its own.
+A data wrapper around the same handle has weight two in either mode.
+
+`Fuel.exact_entry` proves that a successful recursive reading gives the same
+entry reading. `Fuel.accepts` instantiates the callback theorem with both
+algorithms. A recursive edge is accepted exactly when the complete sum fits
+and is strictly below both saved bounds. In [the evaluator](../../kio-rs/src/normalization/execution.rs)
+the successful branch retains the root and step, sets the current measure
+to that sum and schedules the handler. The rejected branch records a fault.
+The proof of `computesEnter` applies with `Fuel.valueMeasures` at the target's
+word limit, including when a saved callback outlives its original invocation.
+
+### What runs against the implementation
+
+[Verus](../../verification/verus/structural-fuel/check.py) checks the Rust
+expressions for both checked additions, the descent predicate and the
+representable arity successor. Descent means the mathematical successor
+of the next measure fits under the smaller saved bound. The controls
+weaken each comparison separately, discard a contribution and omit the
+arity increment.
+
+The [comparison](../../verification/lean/KioSurface/check_fuel.py) compiles
+the actual value and projected-type walkers with small observation fixtures.
+[Lean](../../verification/lean/KioSurface/FuelExamples.lean) supplies 34
+inputs including the largest representable measure and its successor, all
+single-field wrappers and all ordered field pairs. Each row compares both
+readings and four pairs of bounds. The fixture supplies the result of ordinary
+reflected-type resolution. It does not emulate alias expansion. The Rust
+tests for `neutral_fuel_tests`, `reflected_fuel_measure_materializes_package_qualified_aliases`
+and `projected_fuel_measure_uses_the_authenticated_structural_carrier` exercise
+the actual resolver and carriers. Correspondence of the Rust traversal and
+its inputs to the finite trees above remains a written argument.
+
 ## Other primitive operations
 
 The primitive cases of that typing induction have the following termination arguments. Each concerns one invocation on finite, authenticated inputs. [Primitive inventory](../../kio-rs/src/comptime.rs)
@@ -24,7 +102,26 @@ The primitive cases of that typing induction have the following termination argu
 | Reflected term construction, type binders, conditionals and intrinsic builders | A builder either constructs/checks finite syntax or invokes a fixed finite number of computable callbacks with fresh scoped handles. For example, a function builder assembles the parameter packet before calling the body builder. An ordinary conditional invokes its selected branch. A returned checked-term recipe represents object code and its construction does not execute a host call. [Binder callbacks](../../kio-rs/src/normalization/execution/callback.rs) |
 | Fills, specialization and diagnostics | Appending a fill extends a finite immutable transcript. Specialization traverses finite types and constructs a recipe. Neither operation retries the macro or waits on the solver. Display and concatenation consume finite inputs. Diagnostic constructors build a result carrying the declared diagnostic. The surrounding validation interprets that result. [Fill and specialization rules](elaboration.md#74-macro-calls) |
 
-The finite measurements and primitive correspondence in this table are written arguments about the specified operations. The Lean model accepts two total functions returning optional measures and proves the exact callback test in `edgeAccepts`. It does not verify the Rust measurement code, every primitive implementation, or the complete macro typechecker.
+The [primitive inventory](../../verification/lean/KioSurface/inventory.rs)
+is compiled against the production `ComptimeBuiltin` enum. Its exhaustive
+match separates type names, finite operations, one or two possible callbacks,
+fixed folds and structural recursion. Counts bound the callbacks made
+directly by one primitive, excluding work performed by their bodies.
+[Binder construction](../../kio-rs/src/normalization/execution/callback.rs)
+invokes one body. [Branch construction](../../kio-rs/src/normalization/execution/branch_callback.rs)
+finishes a Boolean operation after the right body, and a conditional or
+either after the two branch bodies. In contrast, `ComptimeIfThenElse`
+executes just the selected thunk. For counted folds, `FoldItems::next`
+decrements a positive count or consumes one existing iterator entry.
+A zero count ends the fold. The universal-prefix fold also returns the
+untouched suffix. The callback cannot replace the iterator.
+
+These are written arguments about the production paths. The compiler checks
+coverage of the inventory. It cannot infer which termination argument is
+appropriate for a new implementation. The Lean proofs establish the stack,
+fold and callback results. They assume finite authenticated observations,
+computable callbacks and enough resources to represent the inputs and
+intermediate structures.
 
 There is a concrete arithmetic boundary in the production evaluator. The language operation for reflected arity successor adds one to a natural number. The Rust evaluator stores the arity in a `usize` and computes the successor with plain `+ 1`. On an internal input of `usize::MAX`, overflow checking causes a panic, and wrapping yields zero when overflow checks are disabled. The structural fuel walker handles this boundary separately with `checked_add` and can report an unavailable measurement. Applying the language theorem to the Rust successor therefore requires evidence that each reachable successor fits, or an implementation of the specified result at that boundary. The Lean callback proof is independent of this representation. [Arity operations](../../docs/guides/builtin-modules.md) · [Rust successor](../../kio-rs/src/normalization.rs) · [Fuel walker](../../kio-rs/src/normalization/structural_recursion.rs)
 
@@ -32,4 +129,4 @@ There is a concrete arithmetic boundary in the production evaluator. The languag
 
 An evaluated descent fault yields a typed neutral internally. Strict evaluation threads the first fault through later computations, including a continuation that discards its input. The outer operation reports that first fault. Starting the next operation clears it. Constructing an uncalled closure does not evaluate its body. An equivalence probe that does apply a closure participates in its own enclosing operation. In Lean, `bind` preserves the first recorded fault while allowing later work, `firstFault` proves the public observation, and `None` at the computation level denotes divergence. Neutral computations at bottom remain admissible even though bottom has no closed introduction value. [Fault observation](equiv.md#27-structural-recursion-totality-faults)
 
-Run `sh verification/lean/check.sh --model-only` from the repository root with the [pinned Lean](../../verification/lean/lean-toolchain) on `PATH`. The driver checks the listed theorem axioms and evaluates a returned callback, sibling calls from a larger inner root, distinct entry and recursive measurements, and both bounds. The suite also rejects mutations that substitute the entry measurement on a callback or let a later fault win. The production corpus separately exercises escaped callbacks, siblings and nested roots through Kio source. [Lean driver](../../verification/lean/KioSurface/TerminationExamples.lean) · [Kio composition case](../../test-data/goldens/00_success/structural_recur_composition)
+Run `kio-ci test run verify-proofs` for the combined Lean, Rust and Verus checks. Run `sh verification/lean/check.sh --model-only` from the repository root with the [pinned Lean](../../verification/lean/lean-toolchain) on `PATH`. The driver checks the listed theorem axioms and evaluates a returned callback, sibling calls from a larger inner root, distinct entry and recursive measurements, and both bounds. The suite also rejects mutations that substitute the entry measurement on a callback or let a later fault win. The production corpus separately exercises escaped callbacks, siblings and nested roots through Kio source. [Lean driver](../../verification/lean/KioSurface/TerminationExamples.lean) · [Kio composition case](../../test-data/goldens/00_success/structural_recur_composition)

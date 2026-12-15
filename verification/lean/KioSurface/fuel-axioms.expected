@@ -1,0 +1,4 @@
+'Kio.StructuralRecursion.Fuel.stack_correct' depends on axioms: [propext, Quot.sound]
+'Kio.StructuralRecursion.Fuel.measured' depends on axioms: [propext, Quot.sound]
+'Kio.StructuralRecursion.Fuel.exact_entry' depends on axioms: [propext, Quot.sound]
+'Kio.StructuralRecursion.Fuel.accepts' depends on axioms: [propext, Classical.choice, Quot.sound]
