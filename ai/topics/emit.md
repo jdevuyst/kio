@@ -1207,6 +1207,23 @@ The `RuntimeSupport::EmbeddedFile` convention names shared body fragments once i
 
 Go's erased body is statement-oriented. `go/emit.rs` lowers into a `GoBlock` plus an explicit destination (`return`, assignment, or discard), materializing non-trivial children into deterministic per-function locals in source order. `let`, conditional, and match therefore become ordinary Go statements instead of nested call-once closures that simulate control flow; Kio function values and bounded helper or typed-skin conversions may still require closures. This shape is load-bearing: rebuilding expression-valued control flow from call-once closures makes nested Kio terms into nested Go inliner inputs. [`wide_label_statement_lowering`](../../test-data/emissions/go/wide_label_statement_lowering/) pins the recorded Go artifact proxies — bounded call-once IIFEs and generated-line length — while the typed FFI skin remains unchanged.
 
+## Target options
+
+Every host supports `output package` (the default) and `output source`.
+The [target contract](../../specs/package.md#per-target-keys) separates
+native packaging from code generation. Keep the public API, abstraction
+boundary, baseline, runtime and typing files identical. Classify files by
+their role when emitting them. Use the same visibility data to generate
+both the packaged interface and the source layout. Validate explicit names
+in both modes and apply path and installation checks to the files in use.
+
+Exercise both compilers, formatter round trips, completion, invalid values,
+signature replay, `build --check` and a package → source → package rebuild
+with and without caches. Compare all retained files. Use a host-owned build
+outside the output directory to import two generated packages, pass a
+generic callback and observe nominal privacy. Run native type checking
+where available. Verify the independent choices of baseline and naming.
+
 ## Package namespace
 
 Apply this section when changing any target field or emitted layout that

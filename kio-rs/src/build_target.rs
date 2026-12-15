@@ -48,21 +48,26 @@ impl BuildTarget {
 
     pub fn fields(self) -> &'static [ConfigField] {
         const OUT: ConfigField = ConfigField::string("out");
-        const BASELINE: ConfigField = ConfigField::optional("baseline", FieldDefault::Unit);
+        const fn baseline(choices: &'static [&'static str]) -> ConfigField {
+            ConfigField::optional("baseline", FieldDefault::Unit).with_named_choices(choices)
+        }
+        const OUTPUT: ConfigField = ConfigField::optional("output", FieldDefault::Unit)
+            .with_named_choices(&["package", "source"]);
         match self {
             Self::KioPrime => &[OUT],
-            Self::Js => const { &[OUT, BASELINE.with_named_choices(&["latest", "es2020"])] },
-            Self::Ts => const { &[OUT, BASELINE.with_named_choices(&["latest", "v5_0"])] },
-            Self::Go => const { &[OUT, BASELINE.with_named_choices(&["latest", "v1_27"])] },
-            Self::Python => const { &[OUT, BASELINE.with_named_choices(&["latest", "v3_10"])] },
-            Self::Java => const { &[OUT, BASELINE.with_named_choices(&["latest", "v21"])] },
-            Self::Swift => const { &[OUT, BASELINE.with_named_choices(&["latest", "v6_3"])] },
-            Self::Haskell => const { &[OUT, BASELINE.with_named_choices(&["latest", "ghc9_10"])] },
+            Self::Js => const { &[OUT, OUTPUT, baseline(&["latest", "es2020"])] },
+            Self::Ts => const { &[OUT, OUTPUT, baseline(&["latest", "v5_0"])] },
+            Self::Go => const { &[OUT, OUTPUT, baseline(&["latest", "v1_27"])] },
+            Self::Python => const { &[OUT, OUTPUT, baseline(&["latest", "v3_10"])] },
+            Self::Java => const { &[OUT, OUTPUT, baseline(&["latest", "v21"])] },
+            Self::Swift => const { &[OUT, OUTPUT, baseline(&["latest", "v6_3"])] },
+            Self::Haskell => const { &[OUT, OUTPUT, baseline(&["latest", "ghc9_10"])] },
             Self::Rust => {
                 const {
                     &[
                         OUT,
-                        BASELINE.with_named_choices(&["latest", "v1_100"]),
+                        OUTPUT,
+                        baseline(&["latest", "v1_100"]),
                         ConfigField::optional("thread_safety", FieldDefault::Unit)
                             .with_named_choices(&["send", "sync", "send_sync"]),
                     ]
@@ -200,14 +205,17 @@ mod tests {
     #[test]
     fn catalog_preserves_existing_dispatch_ids_and_key_boundaries() {
         let expected = [
-            ("js", &["out", "baseline", "naming"][..]),
-            ("ts", &["out", "baseline", "naming"][..]),
-            ("go", &["out", "baseline", "naming"][..]),
-            ("python", &["out", "baseline", "naming"][..]),
-            ("java", &["out", "baseline", "naming"][..]),
-            ("swift", &["out", "baseline", "naming"][..]),
-            ("haskell", &["out", "baseline", "naming"][..]),
-            ("rust", &["out", "baseline", "thread_safety", "naming"][..]),
+            ("js", &["out", "output", "baseline", "naming"][..]),
+            ("ts", &["out", "output", "baseline", "naming"][..]),
+            ("go", &["out", "output", "baseline", "naming"][..]),
+            ("python", &["out", "output", "baseline", "naming"][..]),
+            ("java", &["out", "output", "baseline", "naming"][..]),
+            ("swift", &["out", "output", "baseline", "naming"][..]),
+            ("haskell", &["out", "output", "baseline", "naming"][..]),
+            (
+                "rust",
+                &["out", "output", "baseline", "thread_safety", "naming"][..],
+            ),
             ("kio-prime", &["out"][..]),
         ];
         assert_eq!(BuildTarget::ALL.len(), expected.len());

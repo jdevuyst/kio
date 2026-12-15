@@ -1207,3 +1207,178 @@ fn haskell_multifile_artifacts_replace_stale_output_on_build_and_restore() {
         assert!(out.join("App/Interface.hs").is_file());
     }
 }
+
+fn output_tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if path.is_dir() {
+            for (child, bytes) in output_tree(&path) {
+                files.insert(PathBuf::from(entry.file_name()).join(child), bytes);
+            }
+        } else {
+            files.insert(PathBuf::from(entry.file_name()), fs::read(path).unwrap());
+        }
+    }
+    files
+}
+
+#[test]
+fn source_output_preserves_all_non_packaging_files_and_switches_in_place() {
+    let manifests = [
+        "js/package.json",
+        "ts/package.json",
+        "go/go.mod",
+        "rust/Cargo.toml",
+        "python/pyproject.toml",
+        "python/setup.py",
+        "python/MANIFEST.in",
+        "python/kio-support.pth",
+        "java/pom.xml",
+        "swift/Package.swift",
+        "haskell/app.cabal",
+    ];
+    for (label, binary) in binaries() {
+        for cache in ["()", "\"cache\""] {
+            let work = TempDir::new().unwrap();
+            let root = work.path();
+            write(&root.join("host.txt"), "host");
+            let configure = |mode: &str| {
+                let targets = [
+                    "js", "ts", "go", "rust", "python", "java", "swift", "haskell",
+                ]
+                .map(|id| format!("target {id} {{ out \"generated/{id}\"; {mode} }}"))
+                .join(";\n");
+                write_skip_package(root, "app", &targets);
+                let manifest = root.join("app.pkg.kio");
+                write(
+                    &manifest,
+                    &fs::read_to_string(&manifest)
+                        .unwrap()
+                        .replace("cache ();", &format!("cache {cache};")),
+                );
+            };
+            let build = || {
+                assert_success(label, &run(&binary, root, &["build"]));
+                assert_success(label, &run(&binary, root, &["build", "--check"]));
+                output_tree(&root.join("generated"))
+            };
+            configure("");
+            let package = build();
+            for id in [
+                "js", "ts", "go", "rust", "java", "swift", "python", "haskell",
+            ] {
+                assert!(package.contains_key(&Path::new(id).join(".kio-generated")));
+            }
+            for file in [
+                "ts/app.d.ts",
+                "python/src/app/py.typed",
+                "python/src/kio_static/py.typed",
+            ] {
+                assert!(package.contains_key(Path::new(file)), "{file}");
+            }
+            let mut expected = package.clone();
+            let cabal = String::from_utf8(package[Path::new("haskell/app.cabal")].clone()).unwrap();
+            for file in manifests {
+                assert!(expected.remove(Path::new(file)).is_some(), "{label} {file}");
+            }
+            for (field, visibility) in [
+                ("exposed-modules: ", "public"),
+                ("other-modules: ", "private"),
+            ] {
+                let list = cabal
+                    .lines()
+                    .find_map(|s| s.trim().strip_prefix(field))
+                    .unwrap();
+                for name in list.split(", ") {
+                    let path = PathBuf::from(name.replace('.', "/")).with_extension("hs");
+                    let contents = expected.remove(&Path::new("haskell").join(&path)).unwrap();
+                    expected.insert(Path::new("haskell").join(visibility).join(path), contents);
+                }
+            }
+            for mode in [
+                "output source",
+                "output package",
+                "output source",
+                "output ()",
+                "output ((source))",
+                "",
+            ] {
+                configure(mode);
+                let source = mode.contains("source");
+                let changed = run(&binary, root, &["build", "--check"]);
+                expect_differences(&changed, &["go.mod"]);
+                assert_eq!(root.join("generated/go/go.mod").exists(), source);
+                let actual = build();
+                let wanted = if source { &expected } else { &package };
+                assert_eq!(
+                    actual.keys().collect::<Vec<_>>(),
+                    wanted.keys().collect::<Vec<_>>(),
+                    "{label} {mode} {cache}"
+                );
+                for (path, bytes) in wanted {
+                    assert!(
+                        actual[path] == *bytes,
+                        "{label} {mode} {cache} {}",
+                        path.display()
+                    );
+                }
+                assert_eq!(fs::read_to_string(root.join("host.txt")).unwrap(), "host");
+            }
+        }
+    }
+}
+
+#[test]
+fn source_output_validates_names_and_reports_only_relevant_warnings() {
+    for (label, binary) in binaries() {
+        let work = TempDir::new().unwrap();
+        let root = work.path();
+        for (settings, cause) in [
+            ("output invalid", "invalid"),
+            ("output source; output ()", "duplicate"),
+            ("output source; naming { package \"@bad\" }", "npm"),
+        ] {
+            write_skip_package(
+                root,
+                "app",
+                &format!("target js {{ out \"out\"; {settings} }}"),
+            );
+            assert_build_rejected(label, &run(&binary, root, &["build"]), cause);
+            assert!(!root.join("out").exists());
+        }
+        for value in ["source", "package", "()"] {
+            write_skip_package(
+                root,
+                "app",
+                &format!("target kio-prime {{ out \"out\"; output {value} }}"),
+            );
+            assert!(!run(&binary, root, &["build"]).status.success());
+            assert!(!root.join("out").exists());
+        }
+        write_skip_package(
+            root,
+            "app",
+            &format!(
+                r#"
+            target java {{ out "out/java"; output source; naming {{ package "java.acme"; artifact "{}" }} }};
+            target js {{ out "out/js"; output source; naming {{ package "con" }} }};
+            target haskell {{ out "out/hs"; output source; naming {{ package "base" }} }}
+        "#,
+                "a".repeat(254)
+            ),
+        );
+        let report = run(&binary, root, &["build"]);
+        assert_success(label, &report);
+        let stderr = String::from_utf8(report.stderr).unwrap();
+        assert!(
+            stderr.contains("unimportable-target-name") && stderr.contains("java.acme"),
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains("nonportable-target-name") && !stderr.contains("dependency cycle"),
+            "{stderr}"
+        );
+    }
+}

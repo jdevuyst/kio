@@ -417,15 +417,15 @@ fn named_target_completion_follows_backend_not_name() {
     for (marked, expected) in [
         (
             "pkg app; build { target (rust, \"web\") { | } }",
-            vec!["baseline", "naming", "out", "thread_safety"],
+            vec!["baseline", "naming", "out", "output", "thread_safety"],
         ),
         (
             "pkg app; build { target (js, \"rust\") { | } }",
-            vec!["baseline", "naming", "out"],
+            vec!["baseline", "naming", "out", "output"],
         ),
         (
             "pkg app; build { target (rust, \"native\") { out \"out\"; | } }",
-            vec!["baseline", "naming", "thread_safety"],
+            vec!["baseline", "naming", "output", "thread_safety"],
         ),
         (
             "pkg app; build { target (rust, \"web\") { naming { | } } }",
@@ -445,11 +445,11 @@ fn named_target_completion_follows_backend_not_name() {
         ),
         (
             "pkg app; build { target rust { naming {}; | } }",
-            vec!["baseline", "out", "thread_safety"],
+            vec!["baseline", "out", "output", "thread_safety"],
         ),
         (
             "pkg app; build { target rust { |; naming {} } }",
-            vec!["baseline", "out", "thread_safety"],
+            vec!["baseline", "out", "output", "thread_safety"],
         ),
         (
             "pkg app; build { target rust { naming { |; crate \"native\" } } }",

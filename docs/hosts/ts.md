@@ -74,6 +74,14 @@ corresponding declaration. References remain written Kio names; at-signs and
 comment terminators are visibly escaped rather than interpreted as annotations.
 See [boundary documentation](../../specs/backends/ts.md#boundary-documentation).
 
+### Building the sources yourself
+
+Add `output source` to the `ts` target to leave out `package.json`.
+Keep the `.d.ts` and `.js` files together. Import the `.js` path so that
+TypeScript finds its declarations and your runtime finds the implementation.
+In Node.js, set `"type": "module"` in the enclosing package. Run both the
+type checker and the application to verify the import.
+
 ## Looking up a contact
 
 The package asks the host to look up a contact ID. A successful lookup returns a

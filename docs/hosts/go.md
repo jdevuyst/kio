@@ -90,6 +90,15 @@ An import alias works the same way: `g.New(host)`. Go's import qualification
 keeps two packages' roles and support types distinct. See the precise
 [namespace rules](../../specs/backends/go.md#output-layout).
 
+### Building the sources yourself
+
+Use `output source` to put the generated package inside an existing Go
+module. For example, set `out "internal/billing/"` under a module named
+`example.com/shop` and import `"example.com/shop/internal/billing"` from
+the application. Kio omits `go.mod` and removes a previously generated one
+when you switch modes. Use `naming { package "billing" }` to select the
+name you use in Go source.
+
 ## How Go hosts the package
 
 The generated facade is statically typed: the host interface, exported

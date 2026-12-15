@@ -35,6 +35,12 @@ on generic associated-type equality for higher-kinded application.
 
 ## Output layout
 
+Source mode omits `Cargo.toml`. The host supplies a library crate with
+`src/lib.rs` as its root and selects the crate name at compilation.
+Keep the generated modules in that crate to preserve crate visibility.
+
+The following layout describes the default [package mode](../package.md#per-target-keys).
+
 For a package named `<pkg>` whose `<pkg>.pkg.kio` carries a build block
 
 ```kio

@@ -39,6 +39,12 @@ way a typed npm package ships type annotations for plain JavaScript.
 
 ## Output layout
 
+Source mode omits `package.json`. The JavaScript runtime and the adjacent
+`.d.ts` declarations remain a pair. The host supplies ES module loading and
+resolves the same entry point at type-check time and at run time.
+
+The following layout describes the default [package mode](../package.md#per-target-keys).
+
 For a package named `<pkg>` whose `<pkg>.pkg.kio` carries a build block
 
 ```kio

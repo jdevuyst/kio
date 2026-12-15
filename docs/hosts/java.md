@@ -84,6 +84,13 @@ the import `com.acme.billing.Greeter`. Call `Greeter.create(host)` after
 importing it.
 See the [package and handle rules](../../specs/backends/java.md#output-layout).
 
+### Building the sources yourself
+
+Add `output source` to the `java` target to omit `pom.xml`. Add the
+generated directory to your build's Java source roots and compile all its
+`.java` files together. The package declaration still determines the import.
+Your build chooses the archive name and where to publish it.
+
 ## Loading the package
 
 A Java host brings the package online in three steps.

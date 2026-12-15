@@ -49,6 +49,12 @@ For each `specs/backends/*.md` file other than `README.md`, check the page cover
    internal support files by role. Verify the default and override of each
    documented native naming dimension and distinguish output paths from native
    dependency names.
+   Compare each backend's package and source trees against its documented
+   inventory. Follow [target options](../../topics/emit.md#target-options)
+   through a host-owned build and check the in-place switch test includes
+   every shipping host. A descriptor left in source output, even if the
+   client ignores it, fails the audit. Confirm the comparison detects an
+   unconditional descriptor write.
 4. **Loading protocol** — the host's dependency declaration, import, and
    steps to bring the package online.
 5. **Package API** — exported items, the native loading entry, and the public

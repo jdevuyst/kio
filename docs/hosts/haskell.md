@@ -89,6 +89,20 @@ underscores become primes (`round_trip_` → `roundTrip'`). Exceptional reserved
 names have fixed escapes. The [item-naming rules](../../specs/backends/haskell.md#item-naming)
 make these choices independent of unrelated declarations.
 
+### Building the sources yourself
+
+Add `output source` to the `haskell` target to supply your own Cabal
+library stanza. Kio puts exposed modules in `public/` and hidden ones in
+`private/`, and omits the `.cabal` file. Add both roots to the library's
+`hs-source-dirs`. List the modules under `public/` in `exposed-modules` and
+those under `private/` in `other-modules`. To get the module name, take the
+path relative to its root, drop `.hs` and replace slashes with dots.
+
+For example, `public/Invoice/API/Modules/Internal/Core.hs` exposes
+`Invoice.API.Modules.Internal.Core`. The word `Internal` in the name has
+no bearing on visibility. Have the client depend on the library. Adding
+the roots directly to the client would let it import hidden modules.
+
 ## Looking up a contact
 
 This package accepts a contact ID and returns either a contact or

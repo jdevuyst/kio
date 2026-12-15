@@ -44,6 +44,11 @@ switches). The generated source uses only the Java standard library.
 
 ## Output layout
 
+Source mode omits `pom.xml`. The Java package hierarchy and source
+files stay in place. The host supplies the build and any archive coordinates.
+
+The following layout describes the default [package mode](../package.md#per-target-keys).
+
 For a package named `<pkg>` whose `<pkg>.pkg.kio` carries a build block
 
 ```kio

@@ -9,9 +9,37 @@ use crate::build_target::BuildTarget;
 
 type NameValidator = fn(&str) -> Result<(), String>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Output {
+    Package,
+    Source,
+}
+
+impl Output {
+    pub(super) fn resolve(target: &TargetBlock) -> Result<Self, String> {
+        use crate::ast::BlockFieldValue;
+        let mut entries = target.entries.iter().filter(|entry| entry.key == "output");
+        let value = entries.next();
+        if entries.next().is_some() {
+            return Err("duplicate key `output`".to_owned());
+        }
+        match value.map(|entry| &entry.value) {
+            None | Some(BlockFieldValue::Unit) => Ok(Self::Package),
+            Some(BlockFieldValue::Word(word)) => match word.as_str() {
+                "package" => Ok(Self::Package),
+                "source" => Ok(Self::Source),
+                _ => Err(format!(
+                    "unknown output `{word}` (recognized: package, source)"
+                )),
+            },
+            _ => unreachable!("the parser validates output field value kinds"),
+        }
+    }
+}
+
 pub(super) struct NativeNames {
     pub(super) code: String,
-    pub(super) dependency: String,
+    pub(super) dependency: Option<String>,
 }
 
 impl NativeNames {
@@ -103,15 +131,21 @@ impl NativeNames {
         };
         let override_name = target.naming_override(field)?;
         let dependency = override_name.map_or(default, str::to_owned);
-        validate(&dependency).map_err(|reason| {
-            invalid_name(
-                field,
-                &dependency,
-                package,
-                override_name.is_some(),
-                &reason,
-            )
-        })?;
+        let output = Output::resolve(target)?;
+        validate(&dependency)
+            .and_then(|()| match output {
+                Output::Package => validate_packaging_paths(backend, &dependency),
+                Output::Source => Ok(()),
+            })
+            .map_err(|reason| {
+                invalid_name(
+                    field,
+                    &dependency,
+                    package,
+                    override_name.is_some(),
+                    &reason,
+                )
+            })?;
         match backend {
             BuildTarget::Js => validate_component(&format!("{code}.js"))?,
             BuildTarget::Ts => validate_component(&format!("{code}.d.ts"))?,
@@ -129,11 +163,11 @@ impl NativeNames {
                 for segment in code.split('.') {
                     validate_output_device_component(segment)?;
                 }
-                validate_output_device_component(&format!("{dependency}.cabal"))?;
             }
             BuildTarget::Go | BuildTarget::Rust | BuildTarget::Swift => {}
             BuildTarget::KioPrime => unreachable!(),
         }
+        let dependency = (output == Output::Package).then_some(dependency);
         Ok(Some(Self { code, dependency }))
     }
 }
@@ -142,13 +176,14 @@ pub(super) fn explicit_import_issue(
     backend: &str,
     field: &str,
     value: &str,
+    output: Output,
 ) -> Option<&'static str> {
-    match (BuildTarget::from_id(backend)?, field) {
-        (BuildTarget::Java, "package") => java_package_import_issue(value),
-        (BuildTarget::Python, "package") => python_package_import_issue(value),
-        (BuildTarget::Rust, "crate") => rust_crate_import_issue(value),
-        (BuildTarget::Go, "module") => go_module_import_issue(value),
-        (BuildTarget::Haskell, "package") => cabal_dependency_import_issue(value),
+    match (BuildTarget::from_id(backend)?, field, output) {
+        (BuildTarget::Java, "package", _) => java_package_import_issue(value),
+        (BuildTarget::Python, "package", _) => python_package_import_issue(value),
+        (BuildTarget::Rust, "crate", _) => rust_crate_import_issue(value),
+        (BuildTarget::Go, "module", Output::Package) => go_module_import_issue(value),
+        (BuildTarget::Haskell, "package", Output::Package) => cabal_dependency_import_issue(value),
         _ => None,
     }
 }
@@ -158,36 +193,39 @@ pub(super) fn explicit_windows_issue(
     backend: &str,
     field: &str,
     value: &str,
+    output: Output,
 ) -> Option<&'static str> {
-    match (BuildTarget::from_id(backend)?, field) {
-        (BuildTarget::Js | BuildTarget::Ts, "package")
+    match (BuildTarget::from_id(backend)?, field, output) {
+        (BuildTarget::Js | BuildTarget::Ts, "package", Output::Package)
             if windows_device_component(value.rsplit('/').next().unwrap_or(value)) =>
         {
             Some(
                 "an ordinary npm install would create a Windows device directory; use a different npm dependency alias on Windows",
             )
         }
-        (BuildTarget::Python, "package") if windows_device_component(value) => {
+        (BuildTarget::Python, "package", _) if windows_device_component(value) => {
             Some("the generated Python package directory uses a reserved Windows device name")
         }
-        (BuildTarget::Python, "distribution") if python_distribution_device_component(value) => {
+        (BuildTarget::Python, "distribution", Output::Package)
+            if python_distribution_device_component(value) =>
+        {
             Some(
                 "building from source with setuptools would create a Windows device directory; install a wheel built on another platform",
             )
         }
-        (BuildTarget::Java, "package") if value.split('.').any(windows_device_component) => {
+        (BuildTarget::Java, "package", _) if value.split('.').any(windows_device_component) => {
             Some("the generated Java package directory uses a reserved Windows device name")
         }
-        (BuildTarget::Java, "artifact") if windows_device_component(value) => {
+        (BuildTarget::Java, "artifact", Output::Package) if windows_device_component(value) => {
             Some("Maven repository installation would create a Windows device directory")
         }
-        (BuildTarget::Swift, "module") if windows_device_component(value) => Some(
+        (BuildTarget::Swift, "module", Output::Package) if windows_device_component(value) => Some(
             "SwiftPM's build output uses a reserved Windows device name; use a module alias on Windows",
         ),
-        (BuildTarget::Haskell, "module") if value.split('.').any(windows_device_component) => {
+        (BuildTarget::Haskell, "module", _) if value.split('.').any(windows_device_component) => {
             Some("a generated Haskell module path uses a reserved Windows device name")
         }
-        (BuildTarget::Haskell, "package") if windows_device_component(value) => {
+        (BuildTarget::Haskell, "package", Output::Package) if windows_device_component(value) => {
             Some("the generated Cabal descriptor filename uses a reserved Windows device name")
         }
         _ => None,
@@ -256,9 +294,6 @@ fn validate_npm(name: &str) -> Result<(), String> {
         )
     {
         return Err("expected a local npm package name or an `@scope/name`".to_owned());
-    }
-    for component in name.split('/') {
-        validate_component(component)?;
     }
     Ok(())
 }
@@ -400,8 +435,7 @@ fn validate_distribution(name: &str) -> Result<(), String> {
                 .to_owned(),
         );
     }
-    let stem = normalize_distribution(name).replace('-', "_");
-    validate_component(&format!("{stem}-0.0.0-py3-none-any.whl"))
+    Ok(())
 }
 
 fn default_maven_coordinate(package: &str) -> String {
@@ -421,8 +455,7 @@ fn validate_maven_artifact(name: &str) -> Result<(), String> {
     {
         return Err("expected a bare Maven artifact ID containing only ASCII letters, digits, dots, underscores and hyphens".to_owned());
     }
-    validate_component(name)?;
-    validate_component(&java_archive_filename(name))
+    Ok(())
 }
 
 fn validate_swift_product(name: &str) -> Result<(), String> {
@@ -459,7 +492,29 @@ fn validate_cabal_package(name: &str) -> Result<(), String> {
     }) {
         return Err("expected a Cabal package name with hyphen-separated alphanumeric words, each containing a nondigit".to_owned());
     }
-    validate_component(&format!("{name}.cabal"))
+    Ok(())
+}
+
+/// Generated and installed filenames impose limits beyond the native name grammar.
+fn validate_packaging_paths(backend: BuildTarget, name: &str) -> Result<(), String> {
+    match backend {
+        BuildTarget::Js | BuildTarget::Ts => name.split('/').try_for_each(validate_component),
+        BuildTarget::Python => {
+            let stem = normalize_distribution(name).replace('-', "_");
+            validate_component(&format!("{stem}-0.0.0-py3-none-any.whl"))
+        }
+        BuildTarget::Java => {
+            validate_component(name)?;
+            validate_component(&java_archive_filename(name))
+        }
+        BuildTarget::Haskell => {
+            let file = format!("{name}.cabal");
+            validate_component(&file)?;
+            validate_output_device_component(&file)
+        }
+        BuildTarget::Go | BuildTarget::Rust | BuildTarget::Swift => Ok(()),
+        BuildTarget::KioPrime => unreachable!("Kio′ has no native package"),
+    }
 }
 
 pub(super) fn npm_manifest(name: &str, namespace: &str, typed: bool) -> String {
@@ -602,7 +657,7 @@ mod tests {
             ("haskell", "package", "Con"),
         ] {
             assert!(
-                explicit_windows_issue(backend, field, name).is_some(),
+                explicit_windows_issue(backend, field, name, Output::Package).is_some(),
                 "{backend}:{field}"
             );
         }
@@ -614,7 +669,7 @@ mod tests {
             ("swift", "product", "Con"),
         ] {
             assert!(
-                explicit_windows_issue(backend, field, name).is_none(),
+                explicit_windows_issue(backend, field, name, Output::Package).is_none(),
                 "{backend}:{field}"
             );
         }
@@ -676,8 +731,8 @@ mod tests {
     #[test]
     fn java_archive_filename_uses_only_artifact_and_version() {
         let artifact = "a".repeat(245);
-        assert!(validate_maven_artifact(&artifact).is_ok());
-        assert!(validate_maven_artifact(&format!("{artifact}a")).is_err());
+        assert!(validate_packaging_paths(BuildTarget::Java, &artifact).is_ok());
+        assert!(validate_packaging_paths(BuildTarget::Java, &format!("{artifact}a")).is_err());
         let manifest = java_manifest("billing", "invoices", "com.acme.billing", "v21");
         assert!(manifest.contains("<groupId>billing</groupId>"));
         assert!(manifest.contains("<artifactId>invoices</artifactId>"));

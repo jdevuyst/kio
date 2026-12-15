@@ -25,6 +25,11 @@ from 2020 onward.
 
 ## Output layout
 
+Source mode omits `package.json`. The host supplies ES module loading
+and any mapping for a bare package import. The JavaScript entry point is unchanged.
+
+The following layout describes the default [package mode](../package.md#per-target-keys).
+
 For a package named `<pkg>` whose `<pkg>.pkg.kio` carries a build block
 
 ```kio

@@ -97,6 +97,14 @@ Memory is **GC** — automatic, so the body threads no ownership annotations.
 
 ## Output layout
 
+Source mode omits the `.cabal` file. Each exposed module moves under
+`public/` and each hidden module under `private/`, preserving its ordinary
+module path relative to that root. These are exactly the two lists used
+for `exposed-modules` and `other-modules` in package mode. The host must
+build a separate library with the same exposure policy.
+
+The following layout describes the default [package mode](../package.md#per-target-keys).
+
 For a package named `<pkg>` whose `<pkg>.pkg.kio` carries a build block
 
 ```kio

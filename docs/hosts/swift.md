@@ -101,6 +101,13 @@ SwiftPM identifies the local dependency by its directory basename,
 their dependency paths distinct basenames. You can choose different output
 directory names or use distinct symlink names.
 
+### Building the sources yourself
+
+Add `output source` to the `swift` target to omit `Package.swift`.
+Compile the generated Swift files together as their own module. For example,
+with `naming { module "BillingAPI" }`, give that target the name `BillingAPI`
+in your build and use `import BillingAPI` in the application.
+
 ## How Swift hosts the package
 
 Swift checks the generated host protocol, boundary value types, and exported

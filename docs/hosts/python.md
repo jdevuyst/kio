@@ -102,6 +102,15 @@ are only generic parameters have no separate docstring. Your own host callable
 objects are not modified. See
 [boundary documentation](../../specs/backends/python.md#boundary-documentation).
 
+### Building the sources yourself
+
+Add `output source` to the `python` target to get the complete `src/` tree
+without the installation scripts and metadata. Add that directory to both
+the Python import path and your type checker's search path. Keep the stub
+shards, both `py.typed` markers and `kio_static/`. If you distribute multiple
+generated packages, give each its own source root so that uninstalling one
+leaves the others' typing support intact.
+
 ## Looking up a contact
 
 The package asks the host to look up a contact ID. A successful lookup returns a

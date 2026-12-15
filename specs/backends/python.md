@@ -26,6 +26,14 @@ Python module loading plus standard-library `json`, `types`, and
 
 ## Output layout
 
+Source mode omits `pyproject.toml`, `setup.py`, `MANIFEST.in` and
+`kio-support.pth`. The entire `src/` tree remains, including the declaration
+shards, both `py.typed` markers and the shared `kio_static` namespace. A
+host installer must preserve independent ownership of each distribution's
+contribution to that namespace.
+
+The following layout describes the default [package mode](../package.md#per-target-keys).
+
 For a package named `<pkg>` whose `<pkg>.pkg.kio` carries a build block
 
 ```kio

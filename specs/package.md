@@ -772,6 +772,21 @@ category.
 
 ### Per-target keys
 
+- **`output`** *(every host backend)* — selects who supplies the native
+  package description. Omission, `output ()` and `output package` produce
+  the complete native package. With `output source` the host supplies its
+  own build and dependency identity. See each backend's **Output layout**
+  for the exact files and module boundaries.
+  Both modes retain runtime and typing support, the generated directory
+  marker, the generation baseline and the same public host interface.
+  Both use the same dedicated `out` directory rules. Rebuilding in source
+  mode removes previously generated package files, including a nested `go.mod`.
+
+  Explicit `naming` values must have valid native syntax in either mode.
+  Code names still apply. A name used only by the native package description
+  takes effect when building in package mode. Checks and warnings for
+  filenames or installation paths apply only to artifacts in the chosen
+  mode. The Kio′ target rejects `output`.
 - **`baseline`** *(every host backend)* — selects a generation baseline: the
   host-language/runtime requirements and public host API described by the
   backend contract. It is a bare named choice, not a toolchain download version

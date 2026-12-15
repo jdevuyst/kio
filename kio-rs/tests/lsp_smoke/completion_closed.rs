@@ -62,6 +62,7 @@ fn configuration_fields_publish_shared_value_descriptions() {
         let mut expected = vec![("out", Some("String"))];
         if target != "kio-prime" {
             expected.push(("naming", None));
+            expected.push(("output", Some("() | package | source")));
             let fields: &[&str] = match target {
                 "js" | "ts" => &["package"],
                 "rust" => &["crate", "package"],
@@ -119,7 +120,7 @@ fn configuration_fields_publish_shared_value_descriptions() {
             assert_eq!(item["kind"], 14, "{source}: {item}");
             assert_eq!(item["detail"].as_str(), detail, "{source}: {item}");
             let default = match label {
-                "cache" | "baseline" | "thread_safety" | "path" => Some("()"),
+                "cache" | "baseline" | "output" | "thread_safety" | "path" => Some("()"),
                 "md_out" => Some("\"out/docs-md/\""),
                 "html" => Some("\"out/docs/\""),
                 "artifact" | "crate" | "distribution" | "module" | "package" | "product" => {
@@ -289,6 +290,8 @@ fn configuration_value_choices_insert_defaults_and_named_modes() {
         (".pkg", "pkg app; build { docs { md \"docs\"; html ((|)) } }".to_owned(), vec!["\"out/docs/\"", "()"], "() | String"),
         (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety | } }".to_owned(), vec!["()", "send", "send_sync", "sync"], "() | send | sync | send_sync"),
         (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety ((|)) } }".to_owned(), vec!["()", "send", "send_sync", "sync"], "() | send | sync | send_sync"),
+        (".pkg", "pkg app; build { target js { out \"out\"; output ((|)) } }".to_owned(), vec!["()", "package", "source"], "() | package | source"),
+        (".pkg", "pkg app; build { target kio-prime { out \"out\"; output | } }".to_owned(), vec![], ""),
         (".pkg", "pkg app; build { target js { out \"out\"; baseline ((|)) } }".to_owned(), vec!["()", "es2020", "latest"], "() | latest | es2020"),
         (".pkg", "pkg app; build { target ts { out \"out\"; baseline | } }".to_owned(), vec!["()", "latest", "v5_0"], "() | latest | v5_0"),
         (".pkg", "pkg app; build { target rust { out \"out\"; baseline | } }".to_owned(), vec!["()", "latest", "v1_100"], "() | latest | v1_100"),
@@ -749,6 +752,7 @@ fn closed_cases() -> Vec<ClosedCase> {
         if target != "kio-prime" {
             keys.push(("naming", " {} } }"));
             keys.push(("baseline", " () } }"));
+            keys.push(("output", " source } }"));
         }
         if target == "rust" {
             keys.push(("thread_safety", " send; } }"));

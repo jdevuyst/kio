@@ -54,6 +54,12 @@ independently of the typed host-facing declarations.
 
 ## Output layout
 
+Source mode omits `go.mod`. The enclosing module and the path from its
+root determine the import path. The generated Go package declaration
+still uses the selected package name.
+
+The following layout describes the default [package mode](../package.md#per-target-keys).
+
 For a package named `<pkg>` whose `<pkg>.pkg.kio` carries a build block
 
 ```kio

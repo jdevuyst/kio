@@ -921,18 +921,21 @@ pub(crate) fn target_naming_advisories(target: &TargetBlock) -> Vec<(NativeNamin
     let Some(naming) = &target.naming else {
         return warnings;
     };
+    let Ok(output) = native_package::Output::resolve(target) else {
+        return warnings;
+    };
     for entry in &naming.entries {
         let field = &entry.key;
         let name = entry.string_value();
         for (issue, reason, action) in [
             (
                 NativeNamingIssue::Import,
-                native_package::explicit_import_issue(&target.backend, field, name),
+                native_package::explicit_import_issue(&target.backend, field, name, output),
                 "to import this library normally",
             ),
             (
                 NativeNamingIssue::Windows,
-                native_package::explicit_windows_issue(&target.backend, field, name),
+                native_package::explicit_windows_issue(&target.backend, field, name, output),
                 "for portable use",
             ),
         ] {
@@ -1215,7 +1218,7 @@ fn js_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline") => {}
+            Some("naming" | "baseline" | "output") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Js.unknown_key_message(&entry.key),
@@ -1313,12 +1316,14 @@ fn js_backend(
     let out_file = target_dir.join(format!("{ns}.js"));
     let write_start = Instant::now();
     io.write(&target_dir, &out_file, js)?;
-    let manifest = target_dir.join("package.json");
-    io.write(
-        &target_dir,
-        &manifest,
-        native_package::npm_manifest(&native_name, &ns, false),
-    )?;
+    if let Some(native_name) = native_name {
+        let manifest = target_dir.join("package.json");
+        io.write(
+            &target_dir,
+            &manifest,
+            native_package::npm_manifest(&native_name, &ns, false),
+        )?;
+    }
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1374,7 +1379,7 @@ fn ts_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline") => {}
+            Some("naming" | "baseline" | "output") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Ts.unknown_key_message(&entry.key),
@@ -1490,12 +1495,14 @@ fn ts_backend(
     io.write(&target_dir, &js_file, js)?;
     let dts_file = target_dir.join(format!("{ns}.d.ts"));
     io.write(&target_dir, &dts_file, dts)?;
-    let manifest = target_dir.join("package.json");
-    io.write(
-        &target_dir,
-        &manifest,
-        native_package::npm_manifest(&native_name, &ns, true),
-    )?;
+    if let Some(native_name) = native_name {
+        let manifest = target_dir.join("package.json");
+        io.write(
+            &target_dir,
+            &manifest,
+            native_package::npm_manifest(&native_name, &ns, true),
+        )?;
+    }
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1548,7 +1555,7 @@ fn go_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline") => {}
+            Some("naming" | "baseline" | "output") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Go.unknown_key_message(&entry.key),
@@ -1645,10 +1652,12 @@ fn go_backend(
         .resolve_baseline(target)
         .map_err(BackendError::Build)?
         .expect("Go has a generation baseline");
-    write(
-        "go.mod",
-        &native_package::go_manifest(&native_name, baseline),
-    )?;
+    if let Some(native_name) = native_name {
+        write(
+            "go.mod",
+            &native_package::go_manifest(&native_name, baseline),
+        )?;
+    }
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -1883,7 +1892,7 @@ fn python_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline") => {}
+            Some("naming" | "baseline" | "output") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Python.unknown_key_message(&entry.key),
@@ -1987,18 +1996,20 @@ fn python_backend(
         .resolve_baseline(target)
         .map_err(BackendError::Build)?
         .expect("Python has a generation baseline");
-    let (manifest, setup, source_manifest, pth) =
-        native_package::python_metadata(&native_name, &ns, baseline);
-    for (relative, contents) in [
-        ("pyproject.toml", manifest.as_str()),
-        ("setup.py", setup.as_str()),
-        ("MANIFEST.in", source_manifest.as_str()),
-        ("kio-support.pth", pth.as_str()),
-        ("src/kio_static/py.typed", ""),
-    ] {
-        let path = target_dir.join(relative);
-        io.write(&target_dir, &path, contents)?;
+    if let Some(native_name) = native_name {
+        let (manifest, setup, source_manifest, pth) =
+            native_package::python_metadata(&native_name, &ns, baseline);
+        for (relative, contents) in [
+            ("pyproject.toml", manifest.as_str()),
+            ("setup.py", setup.as_str()),
+            ("MANIFEST.in", source_manifest.as_str()),
+            ("kio-support.pth", pth.as_str()),
+        ] {
+            let path = target_dir.join(relative);
+            io.write(&target_dir, &path, contents)?;
+        }
     }
+    io.write(&target_dir, &source_dir.join("kio_static/py.typed"), "")?;
     io.write(&target_dir, &stub_dir.join("py.typed"), "")?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
@@ -2049,7 +2060,7 @@ fn java_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline") => {}
+            Some("naming" | "baseline" | "output") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Java.unknown_key_message(&entry.key),
@@ -2156,12 +2167,14 @@ fn java_backend(
         .resolve_baseline(target)
         .map_err(BackendError::Build)?
         .expect("Java has a generation baseline");
-    let manifest = target_dir.join("pom.xml");
-    io.write(
-        &target_dir,
-        &manifest,
-        native_package::java_manifest(&pkg_name, &native_name, &namespace_str, baseline),
-    )?;
+    if let Some(native_name) = native_name {
+        let manifest = target_dir.join("pom.xml");
+        io.write(
+            &target_dir,
+            &manifest,
+            native_package::java_manifest(&pkg_name, &native_name, &namespace_str, baseline),
+        )?;
+    }
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -2209,7 +2222,7 @@ fn swift_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline") => {}
+            Some("naming" | "baseline" | "output") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Swift.unknown_key_message(&entry.key),
@@ -2310,10 +2323,12 @@ fn swift_backend(
         .resolve_baseline(target)
         .map_err(BackendError::Build)?
         .expect("Swift has a generation baseline");
-    write(
-        "Package.swift",
-        &native_package::swift_manifest(&native_name, &ns, baseline),
-    )?;
+    if let Some(native_name) = native_name {
+        write(
+            "Package.swift",
+            &native_package::swift_manifest(&native_name, &ns, baseline),
+        )?;
+    }
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -2361,7 +2376,7 @@ fn haskell_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline") => {}
+            Some("naming" | "baseline" | "output") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Haskell.unknown_key_message(&entry.key),
@@ -2435,10 +2450,10 @@ fn haskell_backend(
         None => (None, std::borrow::Cow::Owned(Default::default())),
     };
     let emit_start = Instant::now();
-    let haskell_pkg = backends::haskell::lower_package_with_history(
+    let (haskell_pkg, exposed) = backends::haskell::lower_package_with_history(
         recovered_root,
         &ns,
-        Some(&native_name),
+        native_name.as_deref(),
         sig.as_deref(),
         &history,
     )
@@ -2450,48 +2465,45 @@ fn haskell_backend(
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let write_start = Instant::now();
-    // The dotted namespace maps to a directory path (GHC's module-name =
-    // path rule): package module `<Ns>` at `<Ns>.hs`. Parent directories are
-    // created for a dotted namespace.
-    let ns_path: PathBuf = ns.split('.').collect();
-    let write = |rel: &Path, content: &str| -> Result<(), BackendError> {
-        let path = target_dir.join(rel);
-        if let Some(parent) = path.parent() {
-            io.create_dir(parent)?;
+    // Use the same module classification as Cabal, including names allocated
+    // to avoid collisions between user modules and support modules.
+    let write_module = |name: &str, content: &str| -> Result<(), BackendError> {
+        let mut path = target_dir.clone();
+        if native_name.is_none() {
+            path.push(
+                if exposed
+                    .binary_search_by(|item| item.as_str().cmp(name))
+                    .is_ok()
+                {
+                    "public"
+                } else {
+                    "private"
+                },
+            );
         }
+        path.extend(name.split('.'));
+        path.set_extension("hs");
+        io.create_dir(path.parent().expect("a module belongs to its output root"))?;
         io.write(&target_dir, &path, content)
     };
-    write(&ns_path.with_extension("hs"), &haskell_pkg.root_module)?;
-    for (module, content) in &haskell_pkg.owner_type_modules {
-        let relative: PathBuf = module.split('.').collect();
-        write(&relative.with_extension("hs"), content)?;
+    write_module(&ns, &haskell_pkg.root_module)?;
+    for group in [
+        &haskell_pkg.owner_type_modules,
+        &haskell_pkg.owner_host_modules,
+        &haskell_pkg.public_modules,
+        &haskell_pkg.internal_modules,
+        &haskell_pkg.member_modules,
+        &haskell_pkg.interface_modules,
+    ] {
+        for (module, content) in group {
+            write_module(module, content)?;
+        }
     }
-    for (module, content) in &haskell_pkg.owner_host_modules {
-        let relative: PathBuf = module.split('.').collect();
-        write(&relative.with_extension("hs"), content)?;
+    write_module(&haskell_pkg.core_module.0, &haskell_pkg.core_module.1)?;
+    if native_name.is_some() {
+        let (file, contents) = &haskell_pkg.cabal_manifest;
+        io.write(&target_dir, &target_dir.join(file), contents)?;
     }
-    for (module, content) in &haskell_pkg.public_modules {
-        let relative: PathBuf = module.split('.').collect();
-        write(&relative.with_extension("hs"), content)?;
-    }
-    for (module, content) in &haskell_pkg.internal_modules {
-        let relative: PathBuf = module.split('.').collect();
-        write(&relative.with_extension("hs"), content)?;
-    }
-    for (module, content) in &haskell_pkg.member_modules {
-        let relative: PathBuf = module.split('.').collect();
-        write(&relative.with_extension("hs"), content)?;
-    }
-    for (module, content) in &haskell_pkg.interface_modules {
-        let relative: PathBuf = module.split('.').collect();
-        write(&relative.with_extension("hs"), content)?;
-    }
-    let core_path: PathBuf = haskell_pkg.core_module.0.split('.').collect();
-    write(&core_path.with_extension("hs"), &haskell_pkg.core_module.1)?;
-    write(
-        Path::new(&haskell_pkg.cabal_manifest.0),
-        &haskell_pkg.cabal_manifest.1,
-    )?;
     let write_ms = build_timing::elapsed_ms(write_start);
 
     let artifact_store_start = Instant::now();
@@ -3356,7 +3368,7 @@ fn rust_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline") => {}
+            Some("naming" | "baseline" | "output") => {}
             Some("thread_safety") => {
                 if thread_safety_set {
                     return Err(BackendError::Build(
@@ -3509,10 +3521,12 @@ fn rust_backend(
         let path = target_dir.join(rel);
         io.write(&target_dir, &path, content)
     };
-    write(
-        "Cargo.toml",
-        &backends::rust::emit_cargo_toml(&native_name, &crate_name),
-    )?;
+    if let Some(native_name) = native_name {
+        write(
+            "Cargo.toml",
+            &backends::rust::emit_cargo_toml(&native_name, &crate_name),
+        )?;
+    }
     write("src/lib.rs", &root_krate.lib_rs)?;
     write("src/host.rs", &root_krate.host_rs)?;
     write("src/shapes.rs", &root_krate.shapes_rs)?;
@@ -3832,7 +3846,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(names.code, code, "{backend}");
-            assert_eq!(names.dependency, dependency, "{backend}");
+            assert_eq!(names.dependency.as_deref(), Some(dependency), "{backend}");
         }
     }
 

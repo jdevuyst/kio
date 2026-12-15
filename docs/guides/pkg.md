@@ -826,8 +826,8 @@ or blocks, except for a host target's generation `baseline`. For example,
 follows the newest baseline known to the compiler. Omission and `baseline ()`
 also follow that newest baseline until formatting writes its concrete name.
 An explicit `latest` remains floating after formatting, and a concrete baseline
-never advances automatically. For other optional settings, `()` means that no
-value is selected. The [baseline table](../../specs/package.md#per-target-keys)
+never advances automatically. For other optional settings, `()` selects
+the default. The [baseline table](../../specs/package.md#per-target-keys)
 lists each backend's choices.
 
 Values can use grouping parentheses: `out (("out/js/"))` is the same path
@@ -868,6 +868,17 @@ naming fields. Here the two npm packages are called `web-app` and
 in its target’s output directory. A consumer can import either by its npm name.
 The bare form `target js` is still a target named `js` using backend `js`;
 `kio build js` does not select all JavaScript targets.
+
+By default, each host target produces a package you can use as a dependency.
+If your application already has a build system, it can compile the generated
+sources itself. For example, add `output source` to a Go target that writes
+to `internal/billing/`. Kio leaves out `go.mod`, so the enclosing application
+can import the directory under its own module path. Keep your own build
+files outside the generated directory. Kio replaces that directory on a rebuild.
+
+Use `output package` or omit the field to return to the packaged layout.
+The [host guides](../README.md#host-integrations) explain how to include the
+sources and their runtime and typing support in each language.
 
 Most targets need only `out` and a generation baseline. Use `naming` when a
 host requires a particular name. For example, a Swift client of `pkg billing;`

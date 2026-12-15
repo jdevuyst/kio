@@ -47,6 +47,12 @@ ownership annotations.
 
 ## Output layout
 
+Source mode omits `Package.swift`. The host compiles all the generated
+Swift files as a separate module with the selected module name. The host
+chooses how to distribute that module.
+
+The following layout describes the default [package mode](../package.md#per-target-keys).
+
 For a package named `<pkg>` whose `<pkg>.pkg.kio` carries a build block
 
 ```kio

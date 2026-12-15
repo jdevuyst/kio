@@ -406,6 +406,12 @@ verify current upstream capability, distinguish it from the selected baseline,
 and record only evidence-backed conditions for reconsidering the design in
 [`evidence/backend-decisions.md` § Host-language constraints and reconsideration](../../../evidence/backend-decisions.md#host-language-constraints-and-reconsideration).
 
+Implement both [target output modes](../../topics/emit.md#target-options)
+in the shared catalog and the backend writer. Document the packaging files
+and the host-owned build in the backend spec and guide. Add the target to
+the output switch tests and exercise the external client in both layouts.
+Include the public and private module boundary in the host build.
+
 Choose a concrete generation baseline deliberately, independently of the exact
 development compiler pin. Follow [baseline coverage](../../topics/ci-development.md#baseline-coverage)
 for each new backend and each additional generation. Declare the ordinary

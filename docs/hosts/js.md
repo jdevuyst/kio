@@ -52,6 +52,14 @@ property paths. Erased host types have no separate declaration. At-signs and
 comment terminators use visible backslash escapes instead of becoming JSDoc
 instructions. See [boundary documentation](../../specs/backends/js.md#boundary-documentation).
 
+### Building the sources yourself
+
+Add `output source` to the `js` target if your application already supplies
+an ES module environment. Kio omits `package.json`. In Node.js, set
+`"type": "module"` in the enclosing package and import the generated
+`.js` file by relative path. If you want to import by package name, configure
+that name in your own package resolver.
+
 ## Looking up a contact
 
 The package asks the host to look up a contact ID. A successful lookup returns a

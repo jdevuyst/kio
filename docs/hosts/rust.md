@@ -86,6 +86,14 @@ the FFI. It includes the `KioType` representation markers, canonical binary
 `Product` / `Sum` values, typed `KioFnN` callables, constructor witnesses, and nominal types mirrored under `shapes::nominal`. The erased value
 token is opaque; host code works through these typed values.
 
+### Building the sources yourself
+
+Add `output source` to the `rust` target to omit `Cargo.toml`. Give the
+generated library its own crate. In a host-owned manifest outside the
+generated directory, set `[lib]`'s `path` to the generated `src/lib.rs`
+and `name` to the desired crate name. Use edition 2024. This keeps the
+runtime's crate-private operations behind the library boundary.
+
 ## Loading the package
 
 A Rust host brings the package online in three steps.

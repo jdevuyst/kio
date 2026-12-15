@@ -176,16 +176,18 @@ pub fn lower_package_with_signature(
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
 ) -> Result<HaskellPackage, EmitError> {
     lower_package_with_history(package, ns, None, sig, &Default::default())
+        .map(|(package, _)| package)
 }
 
-/// Lower using compact, validated history for Haskell module files and record selectors. Callers without such history use the current snapshot.
+/// Return the package and the sorted list of modules it exposes. The source
+/// layout and Cabal descriptor must agree even when history changes a name.
 pub(crate) fn lower_package_with_history(
     package: &Package<Routed>,
     ns: &str,
     cabal_name: Option<&str>,
     sig: Option<&(u32, crate::sig::ReplayedInterface)>,
     history: &super::HaskellPublicHistory,
-) -> Result<HaskellPackage, EmitError> {
+) -> Result<(HaskellPackage, Vec<String>), EmitError> {
     package.package_file().ok_or_else(|| {
         EmitError::unsupported(
             "Haskell emitter requires a package file (`<pkg>.pkg.kio`); a package without one has no package boundary to expose",
@@ -628,17 +630,20 @@ pub(crate) fn lower_package_with_history(
         exposed.join(", "),
         hidden.join(", ")
     );
-    Ok(HaskellPackage {
-        owner_type_modules,
-        owner_host_modules,
-        core_module: (core_name, finalize_hs_file(core_hs)),
-        root_module: finalize_hs_file(root_module),
-        public_modules,
-        internal_modules,
-        member_modules,
-        interface_modules,
-        cabal_manifest: (format!("{cabal_name}.cabal"), cabal),
-    })
+    Ok((
+        HaskellPackage {
+            owner_type_modules,
+            owner_host_modules,
+            core_module: (core_name, finalize_hs_file(core_hs)),
+            root_module: finalize_hs_file(root_module),
+            public_modules,
+            internal_modules,
+            member_modules,
+            interface_modules,
+            cabal_manifest: (format!("{cabal_name}.cabal"), cabal),
+        },
+        exposed,
+    ))
 }
 
 fn render_internal_types_module(

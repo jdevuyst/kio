@@ -389,15 +389,15 @@ fn lsp_protocol_named_target_completion_uses_the_header_backend() {
         ),
         (
             "pkg app; build { target (rust, \"web\") { | } }",
-            vec!["baseline", "naming", "out", "thread_safety"],
+            vec!["baseline", "naming", "out", "output", "thread_safety"],
         ),
         (
             "pkg app; build { target (js, \"rust\") { | } }",
-            vec!["baseline", "naming", "out"],
+            vec!["baseline", "naming", "out", "output"],
         ),
         (
             "pkg app; build { target js { baseline latest; | } }",
-            vec!["naming", "out"],
+            vec!["naming", "out", "output"],
         ),
         (
             "pkg app; build { target (rust, \"web\") { naming { | } } }",
@@ -417,11 +417,11 @@ fn lsp_protocol_named_target_completion_uses_the_header_backend() {
         ),
         (
             "pkg app; build { target rust { naming {}; | } }",
-            vec!["baseline", "out", "thread_safety"],
+            vec!["baseline", "out", "output", "thread_safety"],
         ),
         (
             "pkg app; build { target rust { |; naming {} } }",
-            vec!["baseline", "out", "thread_safety"],
+            vec!["baseline", "out", "output", "thread_safety"],
         ),
         (
             "pkg app; build { target rust { naming { |; crate \"native\" } } }",

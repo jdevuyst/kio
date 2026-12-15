@@ -9107,6 +9107,29 @@ bridge // bridge opener
     }
 
     #[test]
+    fn build_output_choices_roundtrip_without_inserting_a_default() {
+        for backend in crate::build_target::BuildTarget::ALL {
+            if backend.latest_baseline().is_none() {
+                continue;
+            }
+            let target = |field: &str| {
+                build_roundtrip(&format!(
+                    "target {} {{ out \"out\"; {field} }}",
+                    backend.id()
+                ))
+            };
+            assert!(!target("").contains("output"));
+            for value in ["()", "source", "package"] {
+                let formatted = target(&format!("output (({value}))"));
+                assert!(
+                    formatted.contains(&format!("output {value};")),
+                    "{formatted}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn build_baseline_materialization_preserves_grouping_comments() {
         let source =
             "target js { out \"out\"; // choice\n baseline ( // outer\n( // unit\n) // close\n) }";
