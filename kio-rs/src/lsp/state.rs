@@ -866,10 +866,36 @@ impl ServerState {
         file_path: &Path,
         uri: &Uri,
     ) -> Option<&StoredAnalysis> {
-        let entry = self.analysis_entry_for_file(file_path)?;
-        (self.entry_sources_are_current(entry, uri, &self.open_sources())
-            && (self.document(uri).is_some() || entry.source_matches_disk(file_path)))
-        .then_some(entry)
+        let (root, entry) = self
+            .analyses
+            .iter()
+            .find(|(_, entry)| entry.analysis.file_to_module.contains_key(file_path))?;
+        let open = self.open_sources();
+        if !self.entry_sources_are_current(entry, uri, &open)
+            || (self.document(uri).is_none() && !entry.source_matches_disk(file_path))
+        {
+            return None;
+        }
+
+        // A previously unrelated file can acquire a use, even when every
+        // original edit target is unchanged. Check the whole source domain
+        // before authorizing the rename. The guard above verified open bytes.
+        let paths = crate::package_collection::package_source_paths(root).ok()?;
+        let sources = &entry.analysis.sources;
+        if paths.len() != sources.len() {
+            return None;
+        }
+        let overlays: BTreeSet<_> = open
+            .values()
+            .filter_map(|(_, path)| path.as_deref())
+            .collect();
+        paths
+            .iter()
+            .all(|path| {
+                sources.contains_key(path)
+                    && (overlays.contains(path.as_path()) || entry.source_matches_disk(path))
+            })
+            .then_some(entry)
     }
 
     fn open_sources(&self) -> BTreeMap<&Uri, (&OpenDocument, Option<PathBuf>)> {

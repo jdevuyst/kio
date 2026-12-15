@@ -16,6 +16,12 @@ for variant in missing_saved_to_open missing_open_to_saved; do
   fi
   grep -q 'postcondition not satisfied' "$scratch/model-$variant.log"
 done
+for variant in missing_inventory_size missing_closed_bytes; do
+  if "$VERUS" --edition 2024 --triggers-mode silent "$scratch/model/$variant.rs" >"$scratch/model-$variant.log" 2>&1; then
+    printf '%s\n' "$variant unexpectedly verified" >&2; exit 1
+  fi
+  grep -Eq 'precondition not satisfied|assertion failed|postcondition not satisfied' "$scratch/model-$variant.log"
+done
 python3 "$subject/prepare_focused.py" "$root" "$scratch/focused"
 "$VERUS" --edition 2024 --triggers-mode silent "$scratch/focused/original.rs"
 if "$VERUS" --edition 2024 --triggers-mode silent "$scratch/focused/negative.rs" >"$scratch/focused-negative.log" 2>&1; then

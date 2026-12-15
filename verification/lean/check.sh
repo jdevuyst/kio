@@ -61,6 +61,7 @@ check_axioms KioSurface/axioms.expected KioSurface/MacroExamples.lean "$build/ma
 check_axioms KioSurface/ordinary-axioms.expected KioSurface/OrdinaryExamples.lean \
   "$build/ordinary.tsv" "$build/returned-stage.tsv"
 check_axioms KioSurface/visibility-axioms.expected KioSurface/VisibilityExamples.lean "$build/visible.tsv"
+check_axioms KioSurface/editor-axioms.expected KioSurface/EditorExamples.lean "$build/editor.tsv"
 check_axioms KioSurface/annotation-axioms.expected KioSurface/AnnotationCases.lean "$build/annotations.tsv"
 check_axioms KioSurface/termination-axioms.expected KioSurface/TerminationExamples.lean
 check_axioms KioSurface/fuel-axioms.expected KioSurface/FuelExamples.lean "$build/fuel.tsv"
@@ -69,6 +70,7 @@ if [ "$model_only" = false ]; then
     python3 -B KioSurface/check_pairs.py "$full" "$prime" "$build"
     python3 -B KioSurface/check_ordinary.py "$full" "$prime" "$build"
     python3 -B KioSurface/check_visibility.py "$full" "$prime" "$build"
+    python3 -B KioSurface/check_editor.py "$build/editor.tsv" "$build"
     python3 -B KioSurface/check_annotations.py "$full" "$prime" "$build"
 fi
 python3 check_mutations.py "$lean" "$build"

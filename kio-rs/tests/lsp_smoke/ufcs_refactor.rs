@@ -164,3 +164,34 @@ fn ufcs_refactor_ambiguous_selection_and_gap_comments_withhold() {
         assert_eq!(lsp.shutdown(), 0);
     }
 }
+
+#[test]
+fn ufcs_refactor_retains_type_arguments_and_ordered_host_calls() {
+    let dir = TempDir::new("ufcs-refactor-effects");
+    let body = "pair[Item](a(), pair[Item](b(), c()))";
+    let source = format!(
+        "mod pkg/main;\nhost type Item;\nhost fn a() -> Item;\nhost fn b() -> Item;\nhost fn c() -> Item;\nhost fn pair[T](x: T, y: T) -> T;\npub fn run() -> Item {{ {body} }}\n"
+    );
+    let (mut lsp, uri) = open(&dir, &source);
+    let response = actions(&mut lsp, &uri, &source, body, Some("refactor.rewrite"));
+    let (edits, _) = action_edits_for_uri(&response["result"][0], &uri);
+    let edited = apply_lsp_text_edits(&source, edits);
+    assert_eq!(
+        edited,
+        source.replace(body, "((c()).>>pair[Item](b()).>>pair[Item](a()))")
+    );
+    assert_eq!(lsp.shutdown(), 0);
+
+    // Use the exact editor output as the candidate. The control exchanges
+    // two opaque host calls while retaining the same type and callable.
+    for (left, status) in [(body, 0), ("pair[Item](c(), pair[Item](b(), a()))", 50)] {
+        let tested = format!("{edited}\nequiv order() {{ run(); {left} }}\n");
+        dir.write("pkg/main.kio", &tested);
+        let output = Command::new(test_binary!("kio"))
+            .args(["test", "--no-cache"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+    }
+}

@@ -185,6 +185,39 @@ example : infer (fun _ => none) [] [] (.var 0) = none := rfl
                    theorem="theorem exposeTyped", until="theorem projectPreserves")
 
 
+def check_editor(lean, build):
+    module = "KioSurface/Editor.lean"
+    check_mutation(lean, build, "edit-every-spelling",
+                   "if s.resolve names = some key then fresh else s.text",
+                   "if s.resolve names = some key then fresh else fresh",
+                   'example : spelling (fun _ => "x") 1 "y" ⟨0, [0], "x"⟩ = "y" := rfl',
+                   module=module, namespace="Kio.Editor",
+                   theorem="theorem preserves_iff", until="theorem all_bindings")
+    check_mutation(lean, build, "cut-one-unit-per-scalar",
+                   "cut (n - width a) rest", "cut (n - 1) rest",
+                   "example : cut (fun _ : Nat => 2) 2 [1] = none := rfl",
+                   module=module, namespace="Kio.Editor.Ranges",
+                   theorem="theorem split_at", until="def change")
+    check_mutation(lean, build, "discard-unresolved-candidate",
+                   "| hole, _ | _, hole => true", "| hole, _ | _, hole => false",
+                   "example : matchesType hole (atom 1) = false := rfl",
+                   module=module, namespace="Kio.Editor.Completion",
+                   theorem="theorem common", until="/-- After explicit specialization")
+    check_mutation(lean, build, "skip-ordinary-argument",
+                   "matchesType packet domain && accepts rest packets goal",
+                   "matchesType packet packet && matchesType domain domain && accepts rest packets goal",
+                   "example : accepts (join 1 (atom 1) (atom 2)) [atom 2] (atom 2) = true := rfl",
+                   module=module, namespace="Kio.Editor.Completion",
+                   theorem="theorem stages", until="def ordinaryMenu")
+    check_mutation(lean, build, "put-last-receiver-first",
+                   "if step.first then inner :: others else others ++ [inner]",
+                   "if step.first then inner :: others else inner :: others",
+                   """example : lowered (fun _ args => args.headD 0) 2
+    (⟨0, [1], [], false⟩ : Frame Nat Nat) = 2 := rfl""",
+                   module=module, namespace="Kio.Editor.Rewrite",
+                   theorem="theorem endpoint", until="theorem chain")
+
+
 def check_returned_stage(lean, build):
     check_mutation(lean, build, "expose-final-type-too-soon",
                    "| none, _ => none", "| none, other => other",
@@ -249,6 +282,7 @@ if __name__ == "__main__":
                    module="KioPrime/PositivityRules.lean", namespace="Kio.Prime.Positivity",
                    theorem="theorem unknown_slot", until="private theorem positions_mono")
     check_result_head(exe, Path(workspace))
+    check_editor(exe, Path(workspace))
     check_returned_stage(exe, Path(workspace))
     check_mutation(exe, Path(workspace), "captured-index",
                    "substAt (slot+1) (liftAt 0 arg) body",

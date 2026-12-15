@@ -44,6 +44,13 @@ action against its proof, including where it turns a rewrite into source edits.
 Flag an action omitted from required coverage even if other actions under
 the same request have proofs.
 
+Map each feature to the [required proof form](../../topics/language-surface-tooling.md#editor-proof-obligations).
+For each refactoring, follow a real edit through application and reanalysis.
+Check that the proof covers the resulting bindings, types, argument order
+and observable calls. Check document versions and Unicode ranges separately.
+For rename, include the reverse capture of an untouched use. For diagnostic
+repairs identify the promised correction even when the action resolves lazily.
+
 Follow handlers in `kio-rs/src/lsp/`, shared identity/scope providers, and
 `kio-rs/src/tokens.rs`. Use `kio-rs/src/file_kind.rs` for the complete file-kind
 set. Inspect the VS Code manifest and `tools/vscode-kio/src/extension.ts` and
@@ -72,7 +79,11 @@ Check the request-specific rules in `specs/cli.md`, including:
   reject invalid names and capture/collisions, and respect nonrenameable and
   package-external boundaries. Include numbered binding families and nominal type/member identities; retired
   row-let shorthand is rejected. Inspect actual versioned
-  edits and reanalysis, not only replacement strings.
+  edits and reanalysis, not only replacement strings. Compare a retained
+  rename with fresh analysis after a closed file gains its first use,
+  a new importer appears or the provider changes on disk. Check the
+  [source agreement proof](../../../verification/verus/lsp_snapshot/README.md#whole-package-rename)
+  against package discovery and the actual edit targets.
 - Document symbols, folding ranges, inlay hints, and signature help retain
   their specified hierarchy, ranges, supported contexts and refusal cases.
   Public call types and written syntax determine argument display; private

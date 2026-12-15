@@ -14,6 +14,8 @@
 
 mod support;
 
+#[path = "lsp_smoke/binding_edits.rs"]
+mod binding_edits;
 #[path = "lsp_smoke/recovery.rs"]
 mod recovery;
 #[path = "lsp_smoke/unused_documentation_notes.rs"]

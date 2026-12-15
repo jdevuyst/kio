@@ -91,6 +91,53 @@ pub proof fn reuse_equals_fresh_if_complete_and_deterministic(
     assert(sources =~= fresh);
 }
 
+// The current inventory and captured source map each contain one entry
+// per path. A closed file can acquire a use without being an edit target.
+pub open spec fn rename_inventory(
+    sources: Map<int, int>, open: Map<int, Open>, disk: Map<int, int>,
+) -> bool {
+    disk.dom().len() == sources.dom().len()
+    && (forall |p: int| #[trigger] disk.contains_key(p) ==>
+        sources.contains_key(p) &&
+        ((exists |u: int| open.contains_key(u) && open[u].path == p) || disk[p] == sources[p]))
+}
+
+// A fresh package read overlays the editor's bytes on the disk inventory.
+// No freshness assumption about captured closed files is needed here.
+pub proof fn rename_sees_fresh_inputs(
+    sources: Map<int, int>, saved: Map<int, Saved>, open: Map<int, Open>,
+    disk: Map<int, int>, fresh: Map<int, int>, compute: spec_fn(Map<int, int>) -> int,
+)
+    requires
+        relevant_source_agreement(sources, saved, open),
+        rename_inventory(sources, open, disk),
+        fresh.dom() == disk.dom(),
+        forall |u: int| open.contains_key(u) && disk.contains_key(open[u].path) ==>
+            fresh[open[u].path] == open[u].text,
+        forall |p: int| #[trigger] disk.contains_key(p) &&
+            !(exists |u: int| open.contains_key(u) && open[u].path == p) ==>
+            fresh[p] == disk[p],
+    ensures
+        sources == fresh,
+        compute(sources) == compute(fresh),
+{
+    assert(disk.dom().subset_of(sources.dom())) by {
+        assert forall |p: int| disk.dom().contains(p) implies sources.dom().contains(p) by {
+            assert(disk.contains_key(p));
+        }
+    }
+    vstd::set_lib::lemma_subset_equality(disk.dom(), sources.dom());
+    assert forall |p: int| #[trigger] sources.contains_key(p) implies fresh[p] == sources[p] by {
+        assert(disk.contains_key(p));
+        if exists |u: int| open.contains_key(u) && open[u].path == p {
+            let u = choose |u: int| open.contains_key(u) && open[u].path == p;
+            accepted_overlay_is_exact(sources, saved, open, u);
+            assert(fresh[open[u].path] == open[u].text);
+        }
+    }
+    assert(sources =~= fresh);
+}
+
 pub open spec fn may_publish(snapshot: nat, latest: nat) -> bool { snapshot >= latest }
 
 // Snapshot ordering applies within the same full or focused lifecycle, not

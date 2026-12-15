@@ -1,0 +1,179 @@
+# What the language server can guarantee
+
+Consider a use of `short` in `import pkg/lib {fn helper as short}`.
+Go to Definition should lead to `helper`. Renaming `short` should leave
+`helper` alone. A search for the text `short` could also rename an
+unrelated local variable.
+
+[Editor.lean](Editor.lean) separates the questions of binding identity,
+type evidence, source positions and evaluation. The arguments below
+connect those results to the [server](../../../kio-rs/src/lsp/mod.rs).
+They assume a correct compiler analysis of the indicated source and a
+client that applies the response to that version. Lean checks the model.
+The correspondence with the Rust handlers is a written argument with
+executable comparisons. Verus checks the snapshot and scheduling properties
+identified below.
+
+## Navigation and rename
+
+Assign one identity per binding, keeping the namespace, defining module,
+nominal owner and local declaration distinct. For each eligible occurrence
+list the visible declarations in lookup order. A qualified leaf searches
+the selected owner. A block label belongs to its macro. A local shadows
+outer bindings. An admitted import contributes a binding even when the
+module has no uses of it.
+
+`definition_agrees` assumes that the index entry at the cursor reports
+the first matching identity. Looking it up in the declaration table then
+gives the declaration chosen by resolution. `exact_references` includes
+a site exactly when the same lookup gives the requested identity. Supply
+uses only, or include the declaration site when requested. These claims
+need a complete, accurate set of sites for the requested role.
+
+- [Definition](../../../kio-rs/src/lsp/definition.rs) follows the resolved
+  binder. For an [import alias](../../../kio-rs/src/lsp/import_aliases.rs),
+  the declaration table for navigation follows the alias to the provider.
+- [References](../../../kio-rs/src/lsp/references.rs) uses `binder_key`
+  and `binder_matches_key`. A local has a declaration span within a module.
+  An imported function carries its provider identity. The alias index
+  distinguishes the selector from the local alias and its uses. Renaming
+  the alias uses this local identity. A separate binder with the same
+  spelling does not qualify.
+
+Change the declaration and only its resolved uses. At every previously
+bound site the intended declaration now has the spelling being looked up.
+It still wins exactly when no earlier declaration has that spelling
+(`preserves_iff`). Applying the condition to **all** sites gives
+`all_bindings`. This includes an untouched use of the proposed name
+that could become captured by the renamed binder.
+
+[Rename](../../../kio-rs/src/lsp/rename.rs) checks conflicts at the
+declaration and use sites. If a nearer `y` hides an outer `x` after
+renaming `x` to `y`, the check at the use refuses it. In the other
+direction an existing outer `y` is visible at the declaration of `x`.
+A nearer `y` that already shadows that declaration keeps precedence.
+Qualified leaves use the owner instead of surrounding value locals.
+Block labels check their siblings. The argument requires these scopes to
+include all competitors, edits to preserve the syntax and roles of the
+sites, and the compiler to keep the same lookup order. It gives no
+guarantee for unresolved sites or an incomplete index. The server may
+decline even a safe edit.
+
+## Completion
+
+Take the visible candidates for this namespace, prefix and source version
+after shadowing. Use the public types at the cursor. In
+[eligibility](../../../kio-rs/src/lsp/completion/eligibility.rs),
+`TypeEvidence::may_match` compares heads and their children. Encode a
+product by tag 0, a function by 1 and other constructors by distinct tags.
+Include nominal identity and arity. Unknowns and individual occurrences
+of scheme variables are holes.
+
+`Completion.common` proves that the comparison succeeds exactly when
+both shapes admit a common complete shape. For fully known shapes that
+means equality (`exact_when_known`). With holes a mismatched known head
+or child still excludes the candidate. A hole alone cannot exclude it.
+
+- `ordinary_eligible` covers the value stages of
+  [an ordinary call](../../../kio-rs/src/lsp/completion/expected.rs)
+  after specialization. Peeling off each argument packet and checking
+  the remaining result is equivalent to matching the entire expected
+  function type. With no packets this compares the value directly.
+- For a known receiver and no written group, `function_eligible` checks
+  the entire domain or its first component for `.>`. For `.>>` the
+  receiver can occupy a whole remaining right suffix. This includes
+  product-valued receivers. With a written group, the
+  [caller](../../../kio-rs/src/lsp/completion.rs) inserts the receiver
+  at that endpoint and constructs one packet. `packet_eligible` compares
+  that packet with the whole domain. `in_scope` prevents adding names.
+  `lexical` retains the input list for an unknown receiver.
+
+These equivalences give both inclusion directions for the indicated
+filters. They assume correct candidate collection, type projection and
+argument grouping. The model allows different holes to be filled
+independently. For example, matching `(T, T)` against `(A, B)` can pass
+that filter even when `A` and `B` differ. The
+[generic check](../../../kio-rs/src/lsp/completion/eligibility/inference.rs)
+can additionally reject a contradiction in the shared substitution.
+Missing evidence to form a scheme keeps the candidate. Explicit type
+argument counts, shared substitution, recovery, block snippets and
+inference of the expected type are outside the Lean equivalence.
+The result does not promise that accepting a suggestion completes a
+well-typed program.
+
+## Freshness and diagnostics
+
+An unchanged consumer can have a new answer. For example, an open
+provider can change an operator's second operand from `A` to `B` while
+the disk still says `A`. The caller must collect the current overlays
+before consulting the provider. The
+[operator test](../../../kio-rs/tests/lsp_smoke/completion_operators.rs)
+compares candidate labels after each change with a fresh server given
+the same overlays. It also checks which operand type won.
+
+The [Verus snapshot proof](../../verus/lsp_snapshot/README.md) covers
+agreement with a fresh overlay under the stated source checks. For
+whole-package rename this includes files that previously contained
+no references. Equality of the inputs gives equality for a deterministic
+analysis over those inputs. Each other caller must establish its own
+freshness premises.
+
+Within a package, [state](../../../kio-rs/src/lsp/state.rs) records the
+latest scheduled identity. `newer_request_rejects_older` in the
+[guard](../../verus/lsp_snapshot/guard.rs) excludes every smaller
+identity. `publish_worker_result` checks obsolescence before publishing
+or clearing diagnostics. Focused analysis cannot publish a competing
+diagnostic set. This relies on increasing identities within a lifecycle,
+the check for files changing package, and serialized publication.
+Document versions alone can repeat after a reopen.
+
+## Applying edits
+
+A line prefix has a length in UTF-8 bytes and a length in UTF-16 units.
+Both assign a positive width to each scalar. `Ranges.same_span` and
+`Ranges.preserves_text` prove that cutting at those two representations
+of the same scalar boundaries replaces exactly the selected text.
+[LineIndex](../../../kio-rs/src/lsp/positions.rs) first selects the
+line, then converts its prefix. For a multiline range apply the prefix
+argument on its first and last lines and include the intervening text
+intact in the removed interval. With disjoint original ranges, applying
+the last edit leaves all earlier endpoints unchanged. Induction gives
+the same result for the whole edit list. The premises exclude splitting
+a scalar or a line terminator, overlapping ranges and a client that
+has already changed the document. [Binding tests](../../../kio-rs/tests/lsp_smoke/binding_edits.rs)
+exercise versioned edits, CRLF, an emoji, aliasing and capture.
+
+## Converting nested calls to UFCS
+
+The [refactoring](../../../kio-rs/src/lsp/ufcs_refactor.rs) identifies
+the resolved callable at each step and checks that the selected argument
+is at the endpoint used by the chosen operator. The
+[renderer](../../../kio-rs/src/lsp/ufcs_refactor/source.rs) copies
+the callee, type arguments and remaining arguments from source, groups
+the result, then reparses it in the module's expression context.
+The check follows mapped spans, directions and argument boundaries back
+to the original expressions. The range argument above connects that
+replacement with the source the client sees.
+
+`Rewrite.chain` proves by induction from the innermost call out that
+reinserting the receiver rebuilds the same ordered application tree.
+Instantiate the callee with its resolved identity and written type
+applications. Assuming correct reparsing, unchanged surrounding scope
+and Kio's UFCS lowering, the same expected type reaches the same call
+tree. Hence inference, evaluation order and observable host calls agree.
+For `f(a(), b())` rewritten with `.>>`, `b()` appears first on screen
+but remains the second argument. The [protocol test](../../../kio-rs/tests/lsp_smoke/ufcs_refactor.rs)
+applies the actual edit and checks equivalence. Exchanging two host
+calls makes its control fail. Diagnostic repairs have their own
+postconditions and can intentionally change behavior.
+
+## Reproduction
+
+Run `kio-ci test run --no-history verify-proofs` with the pinned proof
+tools. The check compares [axiom lists](editor-axioms.expected), rejects
+mutations of binding, position, type and argument order rules, and
+[compares](check_editor.py) the production Rust receiver filter and
+packet construction with [Lean predictions](EditorExamples.lean).
+The finite comparison varies the receiver, candidate, direction and
+written group. For the actual editor responses run
+`kio-ci exec cargo test --locked --manifest-path kio-rs/Cargo.toml --all-features --test lsp_smoke`.

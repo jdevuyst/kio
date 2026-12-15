@@ -114,6 +114,24 @@ fn completion_uses_the_selected_operator_handler_at_each_operand() {
             .filter(|s| s.starts_with("candidate_"))
             .collect();
         assert_eq!(actual, [wanted], "{ty}: {result}");
+
+        // Reopen the same two buffers without any of the previous versions.
+        // The provider on disk still says A throughout both requests.
+        let mut fresh = LspProcess::spawn();
+        fresh.initialize(&path_to_file_uri(dir.path()));
+        open_and_wait_for_analysis(&mut fresh, &owner_uri, &provider(ty));
+        open_and_wait_for_analysis(&mut fresh, &uri, &tested);
+        let baseline = send_completion(&mut fresh, &uri, line, column);
+        let sorted = |response: &Value| {
+            let mut labels: Vec<_> = completion_labels(response)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            labels.sort();
+            labels
+        };
+        assert_eq!(sorted(&result), sorted(&baseline), "provider returns {ty}");
+        assert_eq!(fresh.shutdown(), 0);
     }
     assert_eq!(lsp.shutdown(), 0);
 }

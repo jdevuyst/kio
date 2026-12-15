@@ -6,6 +6,11 @@ import sys
 
 root = Path(sys.argv[1])
 expected = {
+    "kio-rs/src/package_collection.rs": {
+        "package_source_paths": "30ebb2bf16f9e632d953c7175071df82b3fa2cf7d5eaef3b34f8992abe2c5b3c",
+        "module::parse_package_files": "326cf66715374ff3f4dd12d6fd015b26de7c11e9f8c48109c88ace322629332f",
+        "collect_current_kio_files": "c47451e7688e5578b4a34f76b74b990e36422e1dc5015b66a6798a10b4651a4e",
+    },
     "kio-rs/src/lsp/state.rs": {
         "open_sources": "b119e660da0e94439deb59b517700b74bd5d37670498c6746ff94e0842b8903c",
         "version": "87c3b3ca94d4a8ce085899832ba7d217dff4418c5a84dae602cb40a202213fb1",
@@ -16,7 +21,7 @@ expected = {
         "focused_worker_result_is_obsolete": "90ef29f1c5d496de697326ff7e2b526f024b5ee15c925f78cd162302e51a2aa7",
         "worker_result_is_obsolete": "74b45d668ad26fb8ad080e5521e254af4263e027709616bdde91f7d48b017ac5",
         "completion_analysis_for_file": "9359aaf7fb747f5f23886894a1c7fbf3b59a1299e47fc8563721f40101f3da67",
-        "rename_analysis_for_file": "b49a281958622bdcccaf3104633caca4c2fa1661935903186552060c144dcb1e",
+        "rename_analysis_for_file": "11bbf6ae2c6cd3df5557be67efa0e6c6fd6f3963b449e662aaa4d382e72052fe",
     },
     "kio-rs/src/lsp/mod.rs": {
         "schedule_analysis": "620e1e7d63c9c485272fcc259aa247977d0b0221e90dd3888538db3c06006e05",
@@ -39,7 +44,8 @@ expected = {
 for file, methods in expected.items():
     text = (root / file).read_text()
     for name, digest in methods.items():
-        pattern = r"^(?P<indent>    |)(?:pub(?:\(crate\))? )?fn " + re.escape(name)
+        indent = "" if name.startswith("module::") else "    |"
+        pattern = rf"^(?P<indent>{indent})(?:pub(?:\(crate\))? )?fn " + re.escape(name.removeprefix("module::"))
         matches = list(re.finditer(pattern + r"\(.*?^(?P=indent)}", text, re.M | re.S))
         if len(matches) != 1 or sha256(matches[0].group().encode()).hexdigest() != digest:
             sys.exit(f"{file}:{name} changed; review proof correspondence and update this guard")

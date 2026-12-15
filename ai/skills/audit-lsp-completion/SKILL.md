@@ -24,6 +24,15 @@ Use [`file_kind.rs`](../../../kio-rs/src/file_kind.rs) to check routing across r
 
 ## Eligibility and identity
 
+Trace the [completion theorems](../../../verification/lean/KioSurface/Editor.md#completion)
+to the actual filters in both directions. Look for a missing eligible name
+as well as an impossible suggestion. Check the scope and evidence supplied
+to Lean's model, including explicit type applications, repeated scheme
+variables, packet order and missing evidence. Compare live and fresh answers
+after an unsaved change in a provider. Apply the
+[editor proof obligations](../../topics/language-surface-tooling.md#editor-proof-obligations)
+when a new filter appears.
+
 Build a compact context matrix: file kind or REPL occurrence, grammar position/state, governing authority, eligible family/set, producer, and evidence. Discover contexts from both the contract and every candidate producer; missing providers and implementation-only choices remain visible. Distinguish lexical names, closed named vocabularies, and open values such as user paths. Required punctuation alone is not a named vocabulary. Target IDs are the closed dispatched inventory; output paths are not.
 
 For closed vocabularies, compare exact sets in both directions, not a few `contains` assertions. Cover declaration leads/modifiers, import selections, member/annotation/control continuations, package fields and target IDs/keys, dependency source alternatives, lock fields, and signature change states. Exercise absent, already-written, mutually exclusive, reordered, partial, and recovered states. Preserve legal repetitions while retracting forbidden duplicates. An offered atom needs at least one otherwise-valid accepted continuation; a parser's reserved-spelling error branch is not such a witness. Report conflicting authorities instead of choosing whichever oracle agrees with the provider.

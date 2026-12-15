@@ -287,6 +287,26 @@ claims additionally need the real editor provider with other extensions
 disabled; distinguish a native edit from an AI action. A diagnostic golden or
 an edit-string assertion alone does not prove editor application works.
 
+## Editor proof obligations
+
+Follow the [editor proofs](../../verification/lean/KioSurface/Editor.md)
+and [proof index](../../PROOFS.md#compiler-and-editor). For every new or
+changed feature below, identify the handler, show how it establishes the
+premises of the existing proof or extend the proof, and exercise the
+actual protocol response. Include separate actions sharing a request.
+
+- For navigation and rename, use Lean for binding selection and preservation.
+  Account for aliases, missing sites and capture of untouched uses.
+- For completion, use Lean for both inclusion directions of the type filter.
+  Explain the scope, specialization and recovery evidence supplied by Rust.
+- For cached analysis and publication, check source and request guards in
+  Verus. Compare results with a fresh analysis of the same inputs.
+- For source edits, use the Lean range result and trace the document
+  version and boundaries through application. For every refactoring prove
+  behavior preservation in Lean and connect the model to the emitted source
+  in writing. Account for binding, types, evaluation order and effects.
+  For a diagnostic repair check its specific promised change instead.
+
 ## Completion currency
 
 Inspection and completion present resolved declaration kinds and function

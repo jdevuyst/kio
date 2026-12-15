@@ -8,7 +8,7 @@ newer request affecting one of its recorded source paths. Completion metadata,
 rename, and block-label authority use this check; ordinary navigation has a
 separate, intentionally weaker stale-good route.
 
-`guard.rs` states the two overlay directions for arbitrary finite or infinite
+`guard.rs` states the two overlay directions for finite
 maps of identity atoms. Verus proves the two consequences, the pointwise
 agreement of captured and fresh source bytes under a disk-freshness premise,
 and equality of an abstract deterministic computation when the full source
@@ -49,6 +49,38 @@ delivery. The source-linked Verus checks cover debounce insertion and cancellati
 cancellation eligibility, worker backlog conservation, and exact-ID
 registration and retirement. The existing native scheduling controls still
 exercise the production comparison of roots, focus and captured editor view.
+
+## Whole-package rename
+
+A file with no reference in the saved index can acquire one while a user
+is editing another file. Checking only the files in the proposed edits
+would miss that new reference.
+
+Both Prepare Rename and Rename call [`rename_analysis_for_file`](../../../kio-rs/src/lsp/state.rs).
+After the overlay check, the server uses the [same file discovery](../../../kio-rs/src/package_collection.rs)
+as full package analysis. Every disk entry must occur in the stored source
+map. Directory traversal lists each path once, so equal counts imply equal
+domains. A closed source must match byte for byte. Open text comes from
+the editor, even if its disk copy differs. If any check fails, the server
+withholds the answer and schedules analysis. The [rename handler](../../../kio-rs/src/lsp/mod.rs)
+also rechecks closed edit targets before returning them.
+
+`rename_sees_fresh_inputs` proves that these tests imply equality of the
+entire input map and therefore agreement for any deterministic query on
+that map. `prepare_model.py` removes the size and byte checks separately.
+Both changes break the proof. The [protocol tests](../../../kio-rs/tests/lsp_smoke/binding_edits.rs)
+compare the retained result with a second server after an existing file
+acquires a use, a new importer appears, or a closed provider changes.
+The first two scenarios exercise the case where the original targets
+still match.
+
+The proof assumes the same package root, a stable filesystem during the
+read, unique paths, deterministic non-source inputs and a complete package
+walk. It cannot prevent a concurrent writer after the check. The extra
+read is specific to whole-package rename and its preparation. The general
+overlay theorem still requires disk freshness from its callers.
+
+## Reproduction
 
 Use the shared pinned Verus provisioner and set `VERUS` to its executable,
 then run `sh verification/verus/lsp_snapshot/check.sh`. `TMPDIR` must name a

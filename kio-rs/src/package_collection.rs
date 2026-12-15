@@ -627,9 +627,16 @@ pub fn has_kio_files(cwd: &Path) -> Result<bool, WalkError> {
         path: cwd.to_path_buf(),
         source,
     })?;
+    Ok(!package_source_paths(&root)?.is_empty())
+}
+
+/// The disk inventory shared by full analysis and whole-package editor edits.
+/// The root has already been canonicalized. Each directory entry occurs once.
+#[cfg(feature = "cli")]
+pub(crate) fn package_source_paths(root: &Path) -> Result<Vec<PathBuf>, WalkError> {
     let mut files = Vec::new();
-    collect_kio_files(&root, &root, &mut files)?;
-    Ok(!files.is_empty())
+    collect_kio_files(root, root, &mut files)?;
+    Ok(files)
 }
 
 #[cfg(feature = "cli")]
@@ -637,8 +644,7 @@ fn parse_package_files(root: &Path, overlay: &SourceOverlay) -> Result<ParsedPac
     let files = if overlay.is_complete_for(root) {
         overlay.kio_files_under(root)
     } else {
-        let mut files = Vec::new();
-        collect_kio_files(root, root, &mut files)?;
+        let mut files = package_source_paths(root)?;
         files.sort();
         files
     };
