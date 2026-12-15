@@ -3,9 +3,7 @@
 # CONTRACT: specs/backends/java.md, FFI type mapping and Item naming.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.bounded-public-names.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 

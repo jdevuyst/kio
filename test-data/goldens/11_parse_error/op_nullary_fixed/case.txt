@@ -1,0 +1,1 @@
+Fixed operator patterns require at least one value operand slot.

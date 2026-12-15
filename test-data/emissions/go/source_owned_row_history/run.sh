@@ -2,10 +2,7 @@
 # SUBJECT: Sealed source-alias history allocates colliding package type names chronologically.
 # CONTRACT: specs/backends/go.md § Stable boundary aliases.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.go-case.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 mkdir -p "$scratch/gotmp" "$scratch/telemetry"

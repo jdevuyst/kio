@@ -1,21 +1,7 @@
 #!/bin/sh
-# `kio sig uncommit` pops the most-recently-sealed version block back
-# into the open draft. It is `--force`-gated (it rewrites a sealed
-# contract). This case asserts:
-#   1. `uncommit` on a changelog with no sealed version errors;
-#   2. after sealing v(1), `uncommit` WITHOUT `--force` is refused and
-#      leaves the file unchanged;
-#   3. `uncommit --force` pops the sealed block — the `v(2)` header steps
-#      back to `v(1)` (the popped block is no longer sealed) and its
-#      changes return as the open draft, so `kio sig status` reflects
-#      them (clean, since the draft already records the live surface).
-#
-# The flow *mutates* the package (writes `app.sig.kio`), so it runs in a
-# private scratch copy of `workdir` rather than in `workdir` itself.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

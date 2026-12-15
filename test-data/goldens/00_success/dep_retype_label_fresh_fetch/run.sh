@@ -1,5 +1,4 @@
 #!/bin/sh
-# Fresh fetches cover counterpart providers on both sides of dependency order.
 set -u
 
 fail() {
@@ -7,8 +6,7 @@ fail() {
   exit 1
 }
 
-case_temp=$(mktemp -d) || fail "cannot create case directory"
-trap 'rm -rf "$case_temp"' EXIT HUP INT TERM
+case_temp=$(mktemp -d "${TMPDIR:?}/case_temp.XXXXXXXX") || fail "cannot create case directory"
 cp -R fixtures/library "$case_temp/library" || fail "cannot copy libraries"
 cp -R fixtures/earlier "$case_temp/earlier" || fail "cannot copy earlier provider consumer"
 cp -R fixtures/later "$case_temp/later" || fail "cannot copy later provider consumer"

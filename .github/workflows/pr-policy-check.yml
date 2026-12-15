@@ -176,7 +176,7 @@ jobs:
                 }
                 const { data } = await github.rest.git.getTree({ owner, repo, tree_sha: sha });
                 if (data.truncated || !Array.isArray(data.tree)) return null;
-                return data.tree.map(e => ({ name: e.path, sha: e.sha,
+                return data.tree.map(e => ({ name: e.path, sha: e.sha, size: e.size,
                   type: e.type === 'tree' && e.mode === '040000' ? 'dir'
                     : e.type === 'blob' && ['100644', '100755'].includes(e.mode) ? 'file'
                       : e.mode === '120000' ? 'symlink' : `${e.type}/${e.mode}`
@@ -272,9 +272,9 @@ jobs:
 
             // Contrib-lane candidate: verify the directory naming and
             // the file-level case contract. Formatting canonicality and
-            // the actual build+run need a toolchain and are asserted by
-            // ci/checks/orchestrators/contrib-tests.sh, not here.
-            // failures block the check; warnings pass it but leave an
+            // the actual build and run need a toolchain. The maintainer
+            // workflow runs those checks through kio-ci.
+            // Failures block the check; warnings pass it but leave an
             // advisory comment for the maintainer.
             const failures = [];
             const warnings = [];
@@ -405,6 +405,9 @@ jobs:
                     `label to run the case.`);
                 }
                 if (has('KNOWN_FAILING')) {
+                  if (entries.find(e => e.name === 'KNOWN_FAILING').size !== 0) {
+                    failures.push('KNOWN_FAILING must be an empty marker.');
+                  }
                   warnings.push(
                     `This is a bug reproducer (\`KNOWN_FAILING\`): it's expected to ` +
                     `fail until a maintainer fixes the underlying bug, and the CI gate ` +

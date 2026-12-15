@@ -1,17 +1,7 @@
 #!/bin/sh
-# Build-time contract-staleness advisory. When a `*.sig.kio` is present
-# AND the live surface breaks the last sealed contract (unrecorded),
-# `kio check` / `kio build` print a WARNING on stderr but still SUCCEED
-# (exit unchanged). The advisory is SILENT when there is no sig, when the
-# unrecorded drift is only nonbreaking, and when the break is already
-# recorded.
-#
-# The flow mutates the package (writes `app.sig.kio`, builds to `out/`),
-# so it runs in a private scratch copy of `workdir`.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

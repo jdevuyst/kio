@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: Source module holders can share names with the runtime and Java library types.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-runtime-shadow.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

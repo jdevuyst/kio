@@ -1,6 +1,9 @@
 # Tests
 
-Kio source code consumed as input data by CI. The harness (`ci/run-tests.sh`), the per-case checks (`ci/checks/per-case/`), the per-test-type orchestrators (`ci/checks/orchestrators/`), and the support crates (`ci/infra/kio-ci-scheduler-rs/`, `ci/infra/kio-gen-rs/`, `ci/infra/kio-prime-check-rs/`, `ci/infra/kio-test-runner-rs/`, `ci/infra/highlight-agreement-js/`) all live under `ci/`. For testing strategy (philosophy, layers, decision tree for "where does my new test go"), see [`TESTING.md`](../TESTING.md).
+These fixtures exercise Kio through the [CI launcher](../ci/README.md).
+The cases and their indexes live here. The checks and independent host
+runners live under `ci/`.
+See [the testing guide](../TESTING.md) for the scope of each suite.
 
 Seven corpora:
 
@@ -14,35 +17,117 @@ Seven corpora:
 
 The generative-test producer (`ci/infra/kio-gen-rs/`) emits a seeded batch of Kio test cases into a temp dir; the harness consumes them in the same shape as `test-data/goldens/`. Failures uncovered there get hand-promoted into the goldens corpus via the seed printed on every run.
 
-## Running
+## How kio-ci finds and runs cases
 
-The orchestrators in `ci/checks/orchestrators/` invoke the harness with the right flags for each corpus:
+Consider `goldens/00_success/exec_hello_world`. Its directory gives the
+case its name. The files inside tell `kio-ci` what to run and how to
+judge the result.
 
-- `sh ci/checks/orchestrators/golden-tests.sh` — runs `test-data/goldens/` against every Kio impl.
-- `sh ci/checks/orchestrators/emissions-tests.sh` — runs every `test-data/emissions/<backend>/<case>/` locally; case sampling is per backend.
-- `sh ci/checks/orchestrators/generative-tests.sh` — generates a batch via `ci/infra/kio-gen-rs/` and runs it.
-- `sh ci/checks/orchestrators/kiodoc-tests.sh` — runs `test-data/kiodoc-cases/` plus a smoke `kio doc check` on `docs/`.
-- `sh ci/checks/orchestrators/poc-tests.sh` — runs `test-data/poc/` against every applicable Kio impl.
-- `sh ci/checks/orchestrators/castle-tests.sh` — runs a reproducible sample of `test-data/castles/` against every applicable Kio impl (`--all-cases` runs the whole corpus).
-- `sh ci/checks/orchestrators/contrib-tests.sh` — runs a reproducible sample of `test-data/contrib/` against every applicable Kio impl (`--all-cases` runs the whole corpus; an empty corpus is a clean pass).
-- `sh ci/checks/orchestrators/highlight-agreement.sh` — `test-data/highlight-corpus/`.
+1. **Find the case.** The launcher scans the suite directory for a regular
+   `expected.exit` file. Its parent is the case directory. The path relative
+   to the suite becomes the case name. The scan skips directory symlinks.
+   If it finds a `run.*` or `expected.*` file, `case.txt` or a `workdir/`
+   outside any case, it reports the missing `expected.exit` before sampling.
+   In a golden, the bucket (`00_success` here) also tells you which exit
+   status to expect.
+2. **Choose the operation.** Exactly one `run.*` file selects it. This
+   example has `run.args`, so the launcher builds the package in `workdir/`
+   and passes `--protocol testapi-print` to a host runner. Other modes include checking
+   a package once and running a custom script. See the
+   [case layout](#golden-test-case-layout-test-datagoldens) for the file
+   formats. An optional [`case.txt`](#where-case-commentary-goes) explains why the case exists.
+3. **Select checks.** The package targets and available tools determine
+   which hosts can run the example. Its `IS_KIO_PRIME` and `DYN_LOAD_PRIME`
+   markers also make it eligible for two other suites. `kio-prime` uses
+   the smaller Kio′ compiler. `dyn-load-prime` loads and runs the compiled
+   Kio′ program.
+   Sampling cases and choosing hosts are separate decisions. A case left
+   out of a runtime sample can still have its sources checked.
+4. **Compare results.** The launcher checks the exit status, standard
+   output and diagnostics against the case's expected files. A failed
+   comparison identifies the case and gives a command to rerun it.
 
-Pass `--impls=<name>[,<name>...]` to restrict to specific impls. Pass `-u` (or `--update-expected`) to refresh goldens. Pass any number of POSIX EREs as positional arguments to run only matching cases. Use `--exclude=<regex>` (repeatable) to drop matching cases; excludes win over includes.
+To follow this example from discovery to execution, try the following
+from the repository root.
 
-Cases run in parallel by default (one process per case, up to the native
-scheduler's `std::thread::available_parallelism` result). Override with
-`--jobs=<N>`; `--jobs=1` forces serial.
-
-For direct invocation of the harness:
-
-```bash
-sh ci/run-tests.sh \
-  --cases-dir=test-data/goldens \
-  --cache-base=<cache-dir> \
-  --impl-def=name=<n>,kio=<bin>,runner=<bin>,target=<target>,prime-kio=<reduced-bin>
+```sh
+kio-ci test list goldens
+kio-ci test preview goldens/00_success/exec_hello_world/full --impls=js
+kio-ci test run goldens/00_success/exec_hello_world/full --impls=js
 ```
 
-`--cases-dir=<dir>`, `--cache-base=<dir>`, and at least one `--impl-def=` are required. `--impl-def=` takes a comma-separated `key=value` list: `name` (display label), `kio` (compiler binary path), `runner` (executes a `kio build` output), `target` (selects the runner among the per-backend bins), and optional `prime-kio` (the separately-built reduced Kio' compiler). A check bearing `# REQUIRES: prime-kio` makes that field mandatory; an impl check bearing `# REQUIRES: runner` skips a compile-only `runner=SKIP` row. Repeat `--impl-def=` for multiple implementations in one run.
+Here `/full` requests the case and its source checks. The preview shows
+two entries. The first builds and runs the JavaScript with QuickJS and
+compares direct compilation with compilation through Kio′. The second
+checks formatting, dependencies and the `IS_KIO_PRIME` claim.
+
+The [emission](#emission-case-layout-test-dataemissions),
+[POC](#poc-case-layout-test-datapoc), [castle](#castle-case-layout-test-datacastles),
+[contribution](contrib/README.md) and [documentation](#the-kiodoc-corpus-test-datakiodoc-cases)
+suites each restrict the layout and execution modes. The
+[highlight corpus](#highlight-corpus-test-datahighlight-corpus) pairs
+source files with token snapshots instead. Generated cases are created
+from a seed for the duration of a run.
+
+### How focused checks choose examples
+
+Start with what the files already tell you. For example, `run.args` selects
+a standard build, so it needs no separate marker for that.
+
+Use a **marker** when a property belongs to the case. Any number of cases
+can qualify. For example, if you copy a `HOST_INTERFACE` case to test a
+second host function, the copy is another host interface test.
+
+Use an **index** in `meta/` when a check needs a particular case or set of
+cases. Copying a host interface test should leave the choice of program
+for `baseline/js/es2020` unchanged.
+
+- [goldens.toml](meta/goldens.toml) names directories under `goldens/00_success/`.
+  `loader-smoke` must select at least one case. Every entry must still
+  qualify for `DYN_LOAD_PRIME`, even if other entries can run. `cache-isolation`
+  supplies one program for checking where the host runners write their caches.
+  `rust-output` lists the programs built twice to compare the generated Rust.
+- [baseline-witnesses.tsv](meta/baseline-witnesses.tsv) selects an
+  [emission case](#emission-case-layout-test-dataemissions) for each backend
+  and language generation.
+- [poc.tsv](meta/poc.tsv) pairs each shared package role with a directory
+  under `poc/`. Separate the two fields with a tab. The generator reads
+  modules from the `macro-library` package. The interpreter checks build
+  a driver from the `dynamic-loader` package. Each role occurs once.
+  A package move also needs the usual updates to its consumers, such as
+  relative paths in dependency files and scripts.
+
+Adding an ordinary case takes no index entry. If you move a listed case,
+update its entry too. The next invocation reads the index from the
+checkout. A check that needs an index fails if the index is missing, a
+required selection is empty or a selected case cannot be found.
+
+## Running
+
+[Build the launcher](../ci/README.md#run-a-standalone-tool) and choose
+a suite. Use `kio-ci test list SUITE` to find a case and `kio-ci test preview`
+to inspect the exact selection before a run.
+
+| Command | Default coverage |
+| --- | --- |
+| `kio-ci test run goldens` | Regular goldens, direct Kio′ cases and a dynamic loader sample |
+| `kio-ci test run emissions` | All cases for the selected backends |
+| `kio-ci test run generative-tests` | A seeded batch from `ci/infra/kio-gen-rs/` |
+| `kio-ci test run kiodoc` | The documentation fixtures in `kiodoc-cases/` |
+| `kio-ci test run poc` | Each library and its example |
+| `kio-ci test run castles` | Up to ten larger programs |
+| `kio-ci test run contrib` | Up to ten contributions plus any known failures |
+| `kio-ci test run highlight-agreement` | Editor and compiler highlighting on `highlight-corpus/` |
+
+The default draws one applicable host per case. Use `--all-impls` to
+exercise every applicable host in the pool. Select available tools,
+named hosts or the pinned pool as described in
+[local iteration](../TESTING.md#local-iteration). Case sampling is
+independent. Set `--jobs=1` for serial execution.
+
+To [refresh expectations](../ci/README.md#refresh-expected-output),
+pass named cases to `kio-ci test update-expected`. Add `--impls=HOST`
+for a host case. Review the resulting changes against the contract.
 
 ## Golden / emission boundary
 
@@ -87,12 +172,12 @@ Each case is a directory containing:
   copies of the canonical source. Symlinking or byte-copying a *canonical*
   macro-library module into a case is still forbidden (it predates dependencies);
   CI rejects both via
-  [`ci/checks/repo-lint/golden-reference-deps.sh`](../ci/checks/repo-lint/golden-reference-deps.sh),
-  while [`ci/checks/repo-lint/dep-materialization.sh`](../ci/checks/repo-lint/dep-materialization.sh)
+  `repo-lint/golden-reference-deps`,
+  while `repo-lint/dep-materialization`
   asserts the committed materialized tree is present and canonical.
 - Exactly one of:
-  - `run.args` — standard harness-owned execution. `ci/run-tests.sh`
-    runs `cd workdir`, discharges `equiv` blocks with `"$KIO_BIN" test`
+  - `run.args` — standard harness-owned execution. The launcher
+    runs in `workdir/`, discharges `equiv` blocks with `"$KIO_BIN" test`
     unless the case carries `IS_KIO_PRIME`, then builds with
     `"$KIO_BIN" build "$KIO_TARGET"` and invokes the target runner through
     the harness's identity proxy. This path requires exactly one discoverable
@@ -113,7 +198,7 @@ Each case is a directory containing:
     supported. Empty, blank, and whitespace-only `run.args` files mean
     the default runner invocation.
   - `run.test-only` — a library (no `main`): the harness-owned path minus
-    the runner. `ci/run-tests.sh` runs `cd workdir`, discharges `equiv`
+    the runner. The launcher runs in `workdir/`, discharges `equiv`
     blocks with `"$KIO_BIN" test` (unless `IS_KIO_PRIME`) and builds with
     `"$KIO_BIN" build "$KIO_TARGET"`, but invokes no `$KIO_RUNNER` —
     nothing is executed. For a case whose subject is `kio test` + codegen
@@ -123,6 +208,11 @@ Each case is a directory containing:
     with the authored sources and the ordinary exit, output and warning
     assertions. A package can declare zero targets. Choose a test or runner
     mode if the case has reachable `equiv` laws to discharge.
+  - `run.doc-check` — an empty file for a documentation case that runs
+    `kio doc check` at the case root.
+  - `run.observe` — a generated program's runner protocol on one line.
+    The harness checks the control trace and compares the final integer
+    with the Kio result using `equiv`.
   - `run.sh` — custom execution script for cases that are not expressible
     as the standard test+build+runner path. A trusted golden script whose
     entire execution is independent of the target can declare
@@ -175,9 +265,15 @@ Each case is a directory containing:
 - `ffi_*` cases *(convention)* — FFI-protocol goldens. They keep `workdir/`
   as the Kio package only and carry `run.args`; protocol runner code owns
   the host-language-native host and bridge driving.
-- `IS_KIO_PRIME` *(optional)* — empty marker file asserting that every regular-module `*.kio` source under `workdir/` parses against the formal Kio' grammar in [`specs/prime.md`](../specs/prime.md). The contract is **biconditional**: the marker exists iff every regular-module file parses as Kio'. Verified mechanically by the per-case check at [`ci/checks/per-case/prime-marker.sh`](../ci/checks/per-case/prime-marker.sh), which uses the standalone parser at [`ci/infra/kio-prime-check-rs/`](../ci/infra/kio-prime-check-rs/) as an oracle. Pass `-u`/`--update-expected` to bring markers into agreement after a parser change.
-- `SKIP_KIO_PRIME_RUN` *(optional)* — empty marker opting out of `--prime-only` runs (i.e. it tells the runner to skip the case under Kio'-only impls like `kio-prime@js`) even when its sources parse as Kio'. Use for parseable cases whose execution depends on full-surface behavior that the Kio'-only impl deliberately rejects, such as flat calls over multiple function layers or custom scripts that invoke a surface-only CLI.
-- `DYN_LOAD_PRIME` *(optional)* — empty marker opting a `00_success` case into the `dyn_load_prime` interpreter differential (the `dyn-load-prime@kio-prime` bucket; [`TESTING.md`](../TESTING.md) § Test layers). The marker is **derived, not curated**: [`ci/checks/repo-lint/dyn-load-prime-coverage.sh`](../ci/checks/repo-lint/dyn-load-prime-coverage.sh) recomputes each case's eligibility from its standard `run.args` path, successful expected exit, root manifest build block, and the shared protocol registry's exact dyn-load-prime support classification. `compile-only` needs only a loadable image; `construct-only` instantiates the exact empty-host package without an export; main protocols instantiate the selected exact host contract and invoke `main` in its exact declaring module; supported export protocols instantiate the same way and drive their surface scripts. Exact entry and contract compatibility are checked at runtime. The lint fails when an eligible case lacks the marker, an ineligible case carries one, or a marked case's manifest lacks a `target kio-prime` block.
+- `IS_KIO_PRIME` *(optional)* — empty marker file asserting that every regular-module `*.kio` source under `workdir/` parses against the formal Kio' grammar in [`specs/prime.md`](../specs/prime.md). The contract is **biconditional**: the marker exists iff every regular-module file parses as Kio'. Verified by the [source check](../ci/src/checks/source/prime.rs), which uses the standalone parser at [`ci/infra/kio-prime-check-rs/`](../ci/infra/kio-prime-check-rs/) as an oracle. Use `kio-ci test update-sources SUITE/CASE` to bring markers into agreement after a parser change. This also formats sources and refreshes applicable dependency trees.
+- `SKIP_KIO_PRIME_RUN` *(optional)* — empty marker excluding the case from the `kio-prime` execution group even when its sources parse as Kio'. Use for parseable cases whose execution depends on full-surface behavior that the Kio'-only impl deliberately rejects, such as flat calls over multiple function layers or custom scripts that invoke a surface-only CLI.
+- `DYN_LOAD_HOST` — an empty file on a `00_success` case whose `run.sh`
+  builds the [shared loader](meta/poc.tsv) and invokes `testapi-dyn-load`.
+  The host check verifies the script's loader source, runner protocol and
+  public bridge. It reports a missing marker even if the case directory
+  has been renamed. The script still runs as written. A guest program
+  uses `DYN_LOAD_PRIME` instead.
+- `DYN_LOAD_PRIME` *(optional)* — empty marker opting a `00_success` case into the `dyn_load_prime` interpreter differential (the `dyn-load-prime` group; [`TESTING.md`](../TESTING.md) § Test layers). The marker is **derived, not curated**: `repo-lint/dyn-load-prime-coverage` recomputes each case's eligibility from its standard `run.args` path, successful expected exit, root manifest build block, and the shared protocol registry's exact dyn-load-prime support classification. `compile-only` needs only a loadable image; `construct-only` instantiates the exact empty-host package without an export; main protocols instantiate the selected exact host contract and invoke `main` in its exact declaring module; supported export protocols instantiate the same way and drive their surface scripts. Exact entry and contract compatibility are checked at runtime. The lint fails when an eligible case lacks the marker, an ineligible case carries one, or a marked case's manifest lacks a `target kio-prime` block.
 - `SKIP_DYN_LOAD_PRIME` *(optional)* — opts an **eligible** case out of the differential. Unlike the other skip markers it must not be empty: its content states the reason, and the coverage lint rejects an empty one. Excessively expensive interpreted stress workloads may use this exception while retaining compact dynamic semantic coverage and full stress coverage on applicable backends; name that coverage in the reason and follow [Stress and semantic coverage](../TESTING.md#stress-and-semantic-coverage). It is not a way to hide an interpreter defect. A case that is mechanically ineligible needs no skip file — ineligibility is derived.
 - `UNKNOWN_BUILD_TARGET` *(optional)* — empty marker for a custom `run.sh`
   whose subject is the build error from an unrecognized target. Requires
@@ -187,17 +283,10 @@ Each case is a directory containing:
   implementation/case sampling, case-binary checks, and the custom-script
   exclusion from compile-only implementations. Never use it to bypass a valid
   target's applicability or a missing build block.
-- `RUN_EARLY` *(optional)* — scheduling-only marker for a case whose work would
-  otherwise become the tail of a buffered parallel corpus run. Filters, target
-  applicability, implementation sampling, and case sampling first freeze the
-  canonical worklist; the harness then dispatches every selected
-  `(case, binary)` unit for marked cases before unmarked units, preserving
-  canonical order within each tier. The marker never adds a case or
-  implementation, never promotes a sampled-out case into the build-and-run
-  tier, and never changes canonical buffered reports. It applies to every
-  parallel `ci/run-tests.sh` pass in which the case is selected. One-worker,
-  single-unit, interactive `--show-output`, and `--update-expected` runs
-  execute canonically.
+- `RUN_EARLY` *(optional)* — dispatch a long-running case first when
+  multiple workers are available. The marker changes neither selection
+  nor the recorded results. [Scheduling history](../ci/README.md#scheduling-history)
+  can affect ordering within a priority group.
 - `SKIP_KIO_FMT_CHECK` *(optional)* — empty marker opting out of the
   per-case canonical-format check. Use only when the case's subject is
   deliberately non-canonical input, such as formatter round-trip or
@@ -221,7 +310,7 @@ Each case is a directory containing:
   and reserved for cases where the whole stderr stream is intentionally
   under test, such as CLI UX silence, panic text, or program-authored
   stderr. The case must document why extra stderr would be a regression,
-  either in the custom `run.sh` header or with a tight program-local
+  either in `case.txt` or with a tight program-local
   source comment.
 
 Exactly one stderr policy file (`expected.stderr.ignore`,
@@ -241,7 +330,17 @@ actual subject.
 
 ### Where case commentary goes
 
-Custom case commentary — what the case asserts, the exit-code rationale, links to the bug or spec section it pins — lives in the comment header of `run.sh`. Keep it tight; one paragraph is usually enough.
+Put the reason for a case in `case.txt` next to its `run.*` file. Explain
+what could go wrong and why the expected result catches it. Include an
+issue or spec reference when useful. A short paragraph is usually enough.
+Omit the file when the purpose is already obvious. Contributed cases use
+their required `README.md` for this explanation.
+
+Keep required headers such as `# ROUTING:` and `# SUBJECT:` in `run.sh`,
+along with comments that explain individual commands. The runner executes
+the whole script. It never infers a simpler execution mode from its contents.
+Keep explanations when switching modes and remove the previous execution
+file. The harness rejects missing, misspelled and conflicting `run.*` files.
 
 Per-case `*.kio` files carry **only program-local notes**, and only where the WHY is non-obvious. Don't restate a standard `run.args` case's harness mechanics in the source. Default to no comments in `*.kio` if the code speaks for itself.
 
@@ -249,9 +348,11 @@ Per-case `*.kio` files carry **only program-local notes**, and only where the WH
 
 ### Invoking cases
 
-`ci/run-tests.sh` either runs the standard `run.args` path or invokes a
-custom `run.sh` from the case directory. In both modes stdout, stderr,
-and exit status are captured and checked against the expected files.
+The single `run.*` file selects the execution mode. The launcher runs
+the complete contents of a custom `run.sh` with embedded Brush in a
+private copy of the case. Keep temporary files there. Inspect failures
+with `--keep-failed`. The runner compares stdout, stderr and exit status
+against the expected files.
 Custom `run.sh` cases keep the same aggregate contract: their expected
 files describe the script's observable result as a whole. Do not add
 phase-scoped `build.*` / `run.*` files; if a phase-specific assertion
@@ -260,35 +361,45 @@ stdout/stderr/exit level.
 
 ## Emission case layout (`test-data/emissions/`)
 
-Driven by [`ci/checks/orchestrators/emissions-tests.sh`](../ci/checks/orchestrators/emissions-tests.sh). Cases live at `test-data/emissions/<backend>/<case>/`, where `<backend>` is a shipping host backend and the single build target in the case's root package matches it. A justified multi-artifact `HOST_INTERFACE` case may also build nested packages with that same sole target; the root package remains a real built artifact and the applicability record. Every case is success-only, uses a custom `run.sh`, and carries exactly one empty marker: `HOST_INTERFACE` or `ARTIFACT_SHAPE`. `HOST_INTERFACE` requires `host/`; `ARTIFACT_SHAPE` forbids it. The complete structural and evidence contract is [`test-data/emissions/README.md`](emissions/README.md).
+Run [`kio-ci test run emissions`](../ci/README.md#check-generated-host-code). Cases live at `test-data/emissions/<backend>/<case>/`, where `<backend>` is a shipping host backend and the single build target in the case's root package matches it. A justified multi-artifact `HOST_INTERFACE` case may also build nested packages with that same sole target; the root package remains a real built artifact and the applicability record. Every case is success-only, uses a custom `run.sh`, and carries exactly one empty marker: `HOST_INTERFACE` or `ARTIFACT_SHAPE`. `HOST_INTERFACE` requires `host/`; `ARTIFACT_SHAPE` forbids it. The complete structural and evidence contract is [`test-data/emissions/README.md`](emissions/README.md).
 
-The orchestrator runs all emission cases by default. Explicit sampling uses the backend directories as buckets, so `--case-count=1` chooses one case per available backend. Positional filters match `<backend>/<case>` and follow `--`; for example:
+For `kio-ci test preview baseline/js/es2020`, the launcher reads the
+[baseline index](meta/baseline-witnesses.tsv) from this checkout. Each row
+pairs a backend and a generation with one `HOST_INTERFACE` case and the
+driver it needs. The case name is relative to `emissions/<backend>/`.
+Every supported generation must appear exactly once. Renaming a case in
+this index requires updating its row.
+
+Use `--sample-cases=1` to select one case per available backend.
+For a single case, give its full name and backend.
 
 ```sh
-sh ci/checks/orchestrators/emissions-tests.sh \
-  --all-impls -- '^rust/public_facade$'
+kio-ci test run emissions/rust/callback_name_history --impls=rust
 ```
 
 Emission evidence never satisfies a runtime backend-completeness cell. Keep the corresponding cross-backend runtime behavior in goldens and use emissions only for the generated-host boundary itself.
 
 ## POC case layout (`test-data/poc/`)
 
-Driven by [`ci/checks/orchestrators/poc-tests.sh`](../ci/checks/orchestrators/poc-tests.sh). The corpus carries adopter-grade Kio modules — one per topic — whose source files are shaped so a user can copy them verbatim into their own package. See [`test-data/poc/README.md`](poc/README.md) for the corpus contract.
+Run [`kio-ci test run poc`](../ci/README.md#check-proof-of-concept-packages). The corpus carries adopter-grade Kio modules — one per topic — whose source files are shaped so a user can copy them verbatim into their own package. See [`test-data/poc/README.md`](poc/README.md) for the corpus contract.
 
 Cases live at `test-data/poc/<topic>/` (flat layout — no exit-code buckets, since every POC is a `00_success` shape by construction). Each case directory carries:
 
 - `workdir/` — the reusable root Kio package, with `<topic>.pkg.kio` (carrying its `build { ... }` block), root library modules, and any committed materialized `*.dep.kio` dependencies. Library package names use the topic name (`optics`, `hkt`, `list`, …), not abbreviations.
+- `WORKED_EXAMPLE` *(optional)* — an empty file identifying a worked example for the corpus audit. Without it the audit expects a reusable library. The marker leaves the execution steps in `run.sh` unchanged.
 - `workdir/demo/` *(library POCs)* — a separate runnable package that imports the root package through `library.dep.kio`, binds host requirements with small adapter modules, and keeps runner-facing `testapi` modules out of the reusable library. Worked examples whose subject is the runnable mechanism itself may keep the entry package directly under `workdir/`.
 - `run.sh` — chains root-package `kio check`, root-package `kio test`, then demo-package or worked-example build + run, all of which must exit `0`. `kio check` / `kio test` output is redirected so `expected.stdout` snapshots `main`'s output only.
 - `expected.stdout`, `expected.exit`, and exactly one stderr policy file
   — checked against the actual run output, same as `test-data/goldens/`;
   `expected.exit` must contain `0`, with or without a final newline.
 
-The full menu of per-case markers (`IS_KIO_PRIME`, `expected.stderr.ignore`, …) and the per-case-check pipeline apply identically to POC cases — they go through the same `ci/run-tests.sh` harness as goldens. The Kio' phase-path check uses a successful direct target build as its eligibility test, independent of the case's custom `run.sh`, so buildable POC root packages participate too.
+Use `kio-ci test run poc/macros --impls=js` for a focused run of
+one library and its demo. A buildable root package also participates
+in the Kio′ comparison independently of the custom script. Use `poc/macros/source` to check only the sources.
 
 ## Castle case layout (`test-data/castles/`)
 
-Driven by [`ci/checks/orchestrators/castle-tests.sh`](../ci/checks/orchestrators/castle-tests.sh). The corpus carries larger composed Kio programs — algorithms, toy games, parsers, simulations, puzzle solvers — run end to end through the standard runner path. They sit between minimized goldens and adopter-grade POCs: realistic composition, success-only, never reshaped to dodge a compiler gap. See [`test-data/castles/README.md`](castles/README.md) for the corpus contract.
+Run [`kio-ci test run castles`](../ci/README.md#select-castle-programs). The corpus carries larger composed Kio programs — algorithms, toy games, parsers, simulations, puzzle solvers — run end to end through the standard runner path. They sit between minimized goldens and adopter-grade POCs: realistic composition, success-only, never reshaped to dodge a compiler gap. See [`test-data/castles/README.md`](castles/README.md) for the corpus contract.
 
 Cases live at `test-data/castles/<name>/` as direct children (flat layout — no exit-code buckets and no nested case directories; every castle is a `00_success` shape by construction). Each castle directory carries:
 
@@ -300,22 +411,27 @@ Cases live at `test-data/castles/<name>/` as direct children (flat layout — no
   — checked against the actual run output, same as `test-data/goldens/`;
   `expected.exit` must contain exactly `0`.
 
-The full per-case marker menu and the per-case-check pipeline (`fmt-canonical`, `prime-marker`, `kio-prime-roundtrip`, rlib-cache warm-hit) apply identically — castles go through the same `ci/run-tests.sh` harness as goldens. The orchestrator samples which checked-in castles *build and run* (printing the effective seed and selection); `--all-cases` runs the whole corpus. Sampling scopes the build+run tier only: a sampled-out castle still runs every case-binary check, including the `dep-canonical` drift check on its committed materialized dependency tree. When a castle exposes a Kio bug, the bug is fixed in the same change and covered by a focused regression golden under `test-data/goldens/`.
-
-Because the default run is a reproducible sample, a failure reports the seed it ran under (`sample-cases: seed = <s>`) and the selected castle names. Reproduce a sampled failure by pinning that seed, or by naming the castle directly:
+Sampling limits the programs built and run. All castles retain their
+source checks. Use the reported seed to reproduce a sample, or name a
+program to run it directly.
 
 ```sh
-sh ci/checks/orchestrators/castle-tests.sh --case-seed=<s>
-sh ci/checks/orchestrators/castle-tests.sh --all-cases -- <castle-name>
+kio-ci test run castles --case-seed=review
+kio-ci test run castles/array_log_compactor --impls=rust
 ```
 
 ## The kiodoc corpus (`test-data/kiodoc-cases/`)
 
-Driven by [`ci/checks/orchestrators/kiodoc-tests.sh`](../ci/checks/orchestrators/kiodoc-tests.sh), not `golden-tests.sh`. Exercises `kio doc`. Because `kio doc check` / `kio doc build` are package-rooted (they read the `docs` field of the `build { ... }` block in the package file — see [`specs/cli.md`](../specs/cli.md) § `kio doc`), **each case directory is itself a one-package fixture**: it carries a `pkg.pkg.kio` whose build block declares a `docs` field, plus the markdown / `.kio` content the case exercises, and its `run.sh` invokes `kio doc check` (or `kio doc build`) from the case root. The standard `expected.stdout` / stderr-policy / `expected.exit` golden contract applies. Most error-category cases use `expected.stderr.ignore` since the diagnostic wording is implementation-specific.
+Run `kio-ci test run kiodoc`. Each case is a package whose `pkg.pkg.kio`
+declares its documentation. Use an empty `run.doc-check` for a plain
+`kio doc check`. Use `run.sh` for more involved cases, such as building
+a site and checking the generated files. Both start in the case root.
+The same stdout, stderr and exit expectations apply. The repository's
+own docs have separate checks.
 
 ## Highlight corpus (`test-data/highlight-corpus/`)
 
 The highlighting gate checks each fixture, and the snapshot command supports focused updates.
 
-- `ci/highlight-tokens.sh` diffs `kio debug tokens` over each fixture's `source.kio` against `expected.tokens.json`. Pass `-u` / `--update-expected` to refresh after a vocabulary change.
-- `ci/checks/orchestrators/highlight-agreement.sh` checks the snapshot and uses the same compiler dump for three-way agreement: kio-rs reference ↔ tree-sitter grammar (`tools/tree-sitter-kio/`) ↔ TextMate grammar (`tools/textmate-kio/`). The Node.js driver lives at `ci/infra/highlight-agreement-js/check.mjs`, runs fixtures concurrently, and loads tree-sitter in-process from a freshly generated WASM parser. Every positive classification must match the reference. Provider-dependent bracket runs and bracket-led call arguments may remain silent under an exact aggregate source span because the independent grammars do not carry the compiler's selected operator scope.
+- `kio-ci test snapshots highlight-tokens` diffs `kio debug tokens` over each fixture's `source.kio` against `expected.tokens.json`. Pass `-u` / `--update-expected` to refresh after a vocabulary change.
+- `kio-ci test run highlight-agreement` checks the snapshot and uses the same compiler dump for three-way agreement: kio-rs reference ↔ tree-sitter grammar (`tools/tree-sitter-kio/`) ↔ TextMate grammar (`tools/textmate-kio/`). The Node.js driver lives at `tools/highlight-agreement-js/check.mjs`, runs fixtures concurrently, and loads tree-sitter in-process from a freshly generated WASM parser. Every positive classification must match the reference. Provider-dependent bracket runs and bracket-led call arguments may remain silent under an exact aggregate source span because the independent grammars do not carry the compiler's selected operator scope.

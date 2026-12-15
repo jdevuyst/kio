@@ -7,11 +7,8 @@ if command -v mise >/dev/null 2>&1; then
 else
   tsc_path=$(command -v tsc)
 fi
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.js-native-docs.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cp -R workdir "$scratch/original"
-cp inspect.cjs "$scratch/inspect.cjs"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 node --check out/js/native_docs.js

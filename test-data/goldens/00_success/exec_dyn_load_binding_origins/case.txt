@@ -1,0 +1,14 @@
+
+Dyn-load regression (binding introductions): fresh Kio' text rejects a second
+ordinary type, value, or module-alias introduction even for the same provider.
+Positional alias members remain ordinary, and the fixed intrinsics block is
+idempotent. Loading checks structure and parses bodies; it does not typecheck
+or execute the guest bodies in these images.
+
+The host vendors the live dyn_load_prime POC implementation. The malformed
+image is authored directly because ordinary Kio source rejects the collision
+before it can emit Kio'.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

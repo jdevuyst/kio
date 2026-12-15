@@ -1,0 +1,17 @@
+
+Dyn-load regression (existential CPS projection): a guest declaring an
+existential nominal type `Boxed` whose projector
+call must erase to the CPS form — `(λv. λk. k v) payload` — so the
+emitted curried second application delivers the payload to the
+continuation. Covers both the immediately-applied and the let-bound
+projector shapes; the identity erasure the loader once used reversed
+the application and silently corrupted the result.
+
+The host vendors the live test-data/poc/dyn_load_prime/workdir/ package
+(the single source of truth — no committed fork) alongside this case's
+own testapi/main host module and manifest, exactly as
+exec_dyn_load_integration does.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

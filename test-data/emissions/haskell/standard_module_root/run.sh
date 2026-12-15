@@ -2,10 +2,7 @@
 # SUBJECT: A generated module named Data.Kind coexists with the standard Data.Kind module.
 # CONTRACT: specs/backends/haskell.md § Output layout
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.haskell-module-root.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 (
   cd "$scratch/workdir"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"

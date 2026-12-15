@@ -1,6 +1,20 @@
 #!/bin/sh
 # Run the proof suites and compare the Lean model with both Kio front ends.
 set -eu
+
+usage() {
+  echo 'usage: verification/check.sh [--compilers /path/to/kio /path/to/kio-prime]' >&2
+  exit 2
+}
+if [ "$#" -ne 0 ]; then
+  if [ "$#" -ne 3 ] || [ "$1" != --compilers ]; then usage; fi
+  shift
+  for bin do
+    case "$bin" in /*) ;; *) usage ;; esac
+    if [ ! -f "$bin" ] || [ ! -x "$bin" ]; then usage; fi
+  done
+  [ "$1" != "$2" ] || usage
+fi
 REPO_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 TMPDIR=${TMPDIR:-${RUNNER_TEMP:-"$REPO_ROOT/target"}}
 mkdir -p "$TMPDIR"
@@ -57,11 +71,9 @@ PY
 )
 
 lean_matches() (
-  PATH=$lean_path
-  export PATH
   cd "$REPO_ROOT/verification/lean" || return 1
-  version=$(lean --version 2>/dev/null) || return 1
-  prefix=$(lean --print-prefix 2>/dev/null) || return 1
+  version=$(PATH="$lean_path" lean --version 2>/dev/null) || return 1
+  prefix=$(PATH="$lean_path" lean --print-prefix 2>/dev/null) || return 1
   [ -x "$prefix/bin/lake" ] || return 1
   case "$version" in "Lean (version $lean_version,"*) return 0 ;; *) return 1 ;; esac
 )
@@ -75,7 +87,7 @@ if ! lean_matches; then
 fi
 
 # Keep the release's Rust selection local to Verus. Kio's compiler builds use
-# the repository environment and Cargo resource owner as usual.
+# the repository environment.
 verus_env() (
   if [ -x "$tools/cargo-manager/bin/rustup" ]; then
     PATH="$tools/cargo-manager/bin:$PATH"
@@ -130,12 +142,29 @@ VERUS=$verifier
 export VERUS
 
 cd "$REPO_ROOT"
-. "$REPO_ROOT/ci/checks/orchestrators/lib/common.sh"
-ORCHESTRATOR_TMP=$work
-export ORCHESTRATOR_TMP
-build_corpus_tool_binary kio-lsp-cli "$REPO_ROOT/kio-rs" kio "$work/kio" --all-features --bins
-build_corpus_tool_binary kio-prime "$REPO_ROOT/kio-rs" kio-prime "$work/kio-prime" \
-  --no-default-features --features prime,cli,parallel --bin kio-prime
-PATH="$lean_path" KIO=$work/kio KIO_PRIME=$work/kio-prime sh verification/lean/check.sh
+if [ "$#" -eq 2 ]; then
+  KIO=$1
+  KIO_PRIME=$2
+else
+  # Standalone runs need only the compiler workspace and proof tools.
+  build() (
+    cd "$REPO_ROOT/kio-rs"
+    target=target/kio-corpus-tools/$1
+    name=$2
+    shift 2
+    cargo build --locked --target-dir "$target" \
+      --config profile.dev.package.kio-lang.opt-level=2 \
+      --config profile.dev.package.kio-lang.debug-assertions=true \
+      --config profile.dev.package.kio-lang.overflow-checks=true \
+      --config profile.dev.package.blake3.opt-level=2 "$@"
+    cp "$target/debug/$name" "$work/$name"
+  )
+  build kio-lsp-cli kio --all-features --bins
+  build kio-prime kio-prime --no-default-features --features prime,cli,parallel --bin kio-prime
+  KIO=$work/kio
+  KIO_PRIME=$work/kio-prime
+fi
+export KIO KIO_PRIME
+PATH="$lean_path" sh verification/lean/check.sh
 PATH="$lean_path" python3 verification/lean/check_import_cache.py
-KIO=$work/kio KIO_PRIME=$work/kio-prime verus_env sh verification/verus/check.sh
+verus_env sh verification/verus/check.sh

@@ -1,0 +1,1 @@
+UFCS uses the same deferred E-App plan as the equivalent prefix call.

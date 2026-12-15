@@ -1,0 +1,1 @@
+Nominal directives use their written compact declaration in the rendered site.

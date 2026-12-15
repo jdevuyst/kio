@@ -1,12 +1,7 @@
 #!/bin/sh
-# Invalid explicit and directory-derived names must fail before scaffolding.
 set -eu
 
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
 failed=0
 for mode in explicit inferred; do
   for name in _ _1 _1_2; do

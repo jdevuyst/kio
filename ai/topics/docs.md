@@ -1,6 +1,6 @@
 # Documentation
 
-Trigger: editing under `docs/`.
+Read this topic when editing under `docs/` or [reviewing Kiodoc Markdown](#reviewing-kiodoc-markdown).
 
 The `docs/` directory holds **pedagogical material** for Kio — tutorials, topic guides, and host integration guides built on top of `specs/`. These are derivative and reader-facing, not contracts; `specs/` and the implementation remain the source of truth.
 
@@ -100,7 +100,7 @@ Checkout builds regenerate their indexed per-file tar.gz payload from current
 tracked sources in private build output, without a preparation step. The
 crate-local `manual/index.tsv` and `manual/payload.tar.gz-concat` are generated,
 Git-ignored packaging inputs, not maintained source. From the repository root,
-use `sh ci/package-kio.sh package --locked` or the same helper's `publish`
+use `ci/target/debug/kio-ci exec package-kio package --locked` or the same helper's `publish`
 command with the intended Cargo flags. It regenerates those inputs before
 Cargo inventories the crate and rejects dirty tracked manual sources. Cargo
 classifies the explicitly included ignored outputs as dirty, so the helper
@@ -248,13 +248,102 @@ local name. Explain any required host bindings. A module available through
 the documentation package's `support` directories may have a different path
 in a consumer. Use the consumer's spelling in the walkthrough.
 
-`kio doc` validates only the `kio` fences. The **host-language** fences on a `docs/hosts/<lang>.md` page — the `java` / `go` / `swift` / … code a host author copies — are owned by [`ci/checks/orchestrators/host-docs-snippets.sh`](../../ci/checks/orchestrators/host-docs-snippets.sh). For each page it materializes the page's own example package from its `{file}` / file-backed-harness fences and `kio build`s it. Static host consumers compile or type-check against the fresh facade, using only scaffolding the page shows; documented structural illustrations check against self-contained harnesses. JavaScript fences receive syntax checks, and the complete worked host executes against the fresh artifact with output and public Unit-result assertions. Haskell uses the page's Cabal project and host manifest fences to build against the library's exposed modules; its worked host executes with a greeting-output assertion and its public nominal round trip. Python fences receive syntax checks; facade-importing fences also receive strict Pyright checks against the emitted stubs, except the unique complete dynamic SimpleNamespace host, which executes with an exact greeting assertion instead. The unique complete typed-host fence also executes against the runtime with an exact greeting assertion; both selections fail closed. Stub-only type imports stay behind `TYPE_CHECKING` with postponed annotations; import/load fragments are not executed. These checks retain facade-symbol drift detection without claiming runtime coverage for compile-only snippets. Missing core tools or Pyright fail; absent optional shard toolchains produce explicit skips. Editing a `docs/hosts/` page's host snippets, or the facade an emitter emits, puts that check on the hook; each page's `kio` fences must therefore also assemble into one buildable package (a `{file}` support set plus a file-backed-harness `main`, not `{ignore}`).
+`kio doc` validates only the `kio` fences. The **host-language** fences on a `docs/hosts/<lang>.md` page — the `java` / `go` / `swift` / … code a host author copies — are owned by [`kio-ci test run host-docs-snippets`](../../ci/src/checks/docs/guides.rs). For each page it materializes the page's own example package from its `{file}` / file-backed-harness fences and `kio build`s it. Static host consumers compile or type-check against the fresh facade, using only scaffolding the page shows; documented structural illustrations check against self-contained harnesses. JavaScript fences receive syntax checks, and the complete worked host executes against the fresh artifact with output and public Unit-result assertions. Haskell uses the page's Cabal project and host manifest fences to build against the library's exposed modules; its worked host executes with a greeting-output assertion and its public nominal round trip. Python fences receive syntax checks; facade-importing fences also receive strict Pyright checks against the emitted stubs, except the unique complete dynamic SimpleNamespace host, which executes with an exact greeting assertion instead. The unique complete typed-host fence also executes against the runtime with an exact greeting assertion; both selections fail closed. Stub-only type imports stay behind `TYPE_CHECKING` with postponed annotations; import/load fragments are not executed. These checks retain facade-symbol drift detection without claiming runtime coverage for compile-only snippets. Missing core tools or Pyright fail; absent optional shard toolchains produce explicit skips. Editing a `docs/hosts/` page's host snippets, or the facade an emitter emits, puts that check on the hook; each page's `kio` fences must therefore also assemble into one buildable package (a `{file}` support set plus a file-backed-harness `main`, not `{ignore}`).
 
 Do **not** use `{ignore}` as the default for examples that are inconvenient to set up. A `kio` fence should normally be validated, and `{ignore}` should appear only in rare circumstances. Before ignoring a `kio` fence, prefer a hidden or visible harness, a document-scoped `{file}` fence with a file-backed harness when the snippet needs neighboring files, `variant=KIND`, `check_exit_code=N` for negative examples whose expected failure is stable, and snippet placeholder substitution (`placeholder={"...":"valid_replacement()"}`) when the visible example needs display-only syntax but a nearby valid replacement can still check the surrounding code. If an example is only a grammar shape or pseudocode, use prose, a table, inline code, or a non-Kio fence such as `text` instead of a skipped Kio fence. `{ignore}` is appropriate only for true fragments, clearly labeled negative examples where validating the failure would obscure the point, or snippets that still cannot be made meaningful under Kiodoc; `variant=KIND ignore` is acceptable for skipped file-kind fragments.
 
 **Keep `docs/` consistent with `specs/` and the implementation.** When a change in behavior is described in `docs/`, update the affected docs in the same change. `specs/` and the implementation are the source of truth; if `docs/` and `specs/` diverge, `docs/` is the bug. `docs/` may lag in *coverage* but never in *correctness*.
 
 **Public docs outside the blog link only public material.** Outside `docs/blog/*.md`, `docs/` must not send readers into repository-maintenance instructions (`AGENTS.md`, `ai/topics/`, `ai/skills/`). If a concept is useful to users, link to `specs/`, `docs/`, `README.md`, `TESTING.md`, or `CONTRIBUTING.md`. The public portable `KIO-FOR-AGENTS.md` workflow is also an appropriate destination for agent-assisted authoring; repository-only agent guidance is not.
+
+## Reviewing Kiodoc Markdown
+
+Apply this procedure to the examples in any Kiodoc Markdown document under
+review or audit, including pages outside `docs/`. Blog posts follow the same
+procedure plus the [publication rules](#blog-posts). Respect the scope and
+editing limits of the review.
+
+### Reproduce the examples
+
+For each example, compare three sources of evidence. Include host code,
+commands, transcripts and examples Kiodoc skips. Follow examples that
+build on each other in order.
+
+1. **Reader.** Identify what the prose and visible code promise. Follow
+   linked prerequisites and earlier steps. Try the instructions as written.
+   Keep the visible code unchanged. For a fragment, add only the context a
+   reader could reasonably infer. Record any setup you supplied.
+2. **Kiodoc.** Run `kio doc check` and `kio doc fmt --check` in the owning
+   package, selecting the document or using the package results that cover
+   it. Independently reconstruct the input described by the
+   [directives](../../specs/kiodoc.md). Account for hidden and visible
+   harnesses, package and support files, substitutions, accumulation order,
+   file variants, skips and declared outcomes. Include annotations and
+   output fences hidden from readers.
+3. **Observed behavior.** Assemble and exercise the program. Use the
+   documented inputs and choose a case that tests what the example teaches.
+   Record the actual result, output, diagnostics and exit status as applicable.
+   Exercise both reconstructions when a difference could affect the result.
+   One run suffices for the same program, inputs and environment.
+
+Compare the visible account with the Kiodoc instructions, then compare
+each independently with what happened. Check claims made in only one
+place too. Two matching descriptions can both be wrong. Routine hidden
+setup is fine. Flag a missing prerequisite that blocks the visible steps,
+a substitution that changes the behavior being taught or a harness that
+bypasses it.
+
+For a hosted program, build for the stated target or choose a suitable one
+if unspecified. Supply the required capabilities and call the exposed entry
+through the public host interface. Derive host behavior from the documented
+interface, independent of the answer under test. Replay REPL queries in the
+REPL and check `equiv` claims with `kio test`. Check deliberate failures
+for the stated reason. Use disposable packages for reconstructions and
+clean them up on success, failure or interruption.
+
+### Verify documented exit codes
+
+Check each stated exit code, including those in prose, transcripts and
+fence attributes. Capture the status of the command or process in question.
+
+- For `check_exit_code=N`, verify the underlying compiler or parser result.
+  For example, `kio doc check` can exit 0 when the example correctly fails
+  type checking with exit 14.
+- For `run_exit_code=N`, run the program and verify its host process's exit
+  status. Confirm that the example ran and produced that status for the
+  intended reason. A build or launch failure can produce the same number.
+
+If a snippet declares `run_exit_code=7` and the host exits with 6, report
+the mismatch even if the prose agrees with the annotation or says nothing
+about exit status.
+
+### Report the comparison
+
+For each example, report the visible claim, what Kiodoc specifies and what
+you observed. Identify extra setup and distinguish observations from
+inferences. If a result cannot be verified, explain what you tried, the
+obstacle and what the code alone establishes. Keep gaps visible even when
+all mechanical checks pass.
+
+### Suggest useful Kiodoc annotations
+
+Consider annotations even when an example passes. Show the exact fence
+headers, preserve existing attributes and explain the benefit. Improvements
+to valid examples are optional.
+
+- For printed output, suggest pairing `kio {stdout}` with `text {stdout}`.
+  With a harness the first header might be `kio {@main stdout}`. Use
+  `stderr` for corresponding error output. Follow the
+  [pairing rules](../../specs/kiodoc.md#pairing-rules). Kiodoc checks the
+  pairing. Verify the displayed result separately.
+- If showing output would help, propose the observed output and both
+  headers together. Leave unrelated text and REPL transcripts alone.
+- For a deliberate type error, suggest `check_exit_code=N` with the
+  observed code. For a fragment that could be checked with a harness,
+  suggest the missing context.
+
+Try proposed annotations in a disposable copy with `kio doc check` and
+`kio doc fmt --check`. Report any limits on testing the proposal.
 
 ## Blog posts
 
@@ -314,8 +403,9 @@ that conflict for an author decision rather than silently rewriting it.
 **Blog examples use current Kio.** The docs package's recursive Kiodoc CI checks
 include blog pages. Their examples must meet their declared snippet expectations
 with the current compiler, even when the surrounding prose discusses history.
-For a focused review, use the [`review-blog-post`](../skills/review-blog-post/SKILL.md)
-skill's check-only commands and report concrete compilation or formatting fixes.
+Use [`review-blog-post`](../skills/review-blog-post/SKILL.md) for the
+post's mechanical checks and the [shared example review](#reviewing-kiodoc-markdown)
+for every example. Report concrete fixes to the author.
 Hidden harnesses may supply genuine omitted context, but remain protected post
 content; visible code stays hand-written. A CI failure does not authorize editing
 either, ignoring the example, or preserving language compatibility by default.

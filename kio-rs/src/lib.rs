@@ -280,7 +280,7 @@ pub use exit_code::ExitCode;
 /// authoritative specs. Pinned to the current release tag so the
 /// links a user sees in their terminal never drift out from under
 /// the `kio` binary they're running. Mirrors the repo-wide version
-/// number — `ci/checks/repo-lint/version-check.sh` extracts the
+/// number — the repository version check extracts the
 /// tag version from this constant and asserts it agrees
 /// with the manifest versions across the tree.
 pub const KIO_DOCS_BASE_URL: &str = "https://github.com/jdevuyst/kio/blob/releases/v0.3.5";

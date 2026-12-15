@@ -2,11 +2,8 @@
 # SUBJECT: A namespace matching its package handle retains the package backreference.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.swift.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
+scratch=$PWD
 
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
 rm -rf "$scratch/workdir/out"
 
 (

@@ -1,0 +1,3 @@
+Independent per-type retypes from one source module retain their exact
+destinations when another dependency module imports the names together.
+HERMETIC + DETERMINISTIC.

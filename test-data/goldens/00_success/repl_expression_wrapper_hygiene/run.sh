@@ -1,6 +1,4 @@
 #!/bin/sh
-# The module source is Kio'-shaped, but this case exercises the full compiler's
-# expression-query adapter through the `repl` command.
 set -eu
 cd workdir || exit
 

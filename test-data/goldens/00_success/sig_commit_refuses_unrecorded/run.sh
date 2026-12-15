@@ -1,21 +1,7 @@
 #!/bin/sh
-# `kio sig commit` must refuse to seal a draft that does not already
-# record the live delta — the worktree is unreconciled. From a sealed
-# baseline (v(1) records `api.serve`, header at v(2)), the live source
-# adds a compatible export `api.extra` that was never staged. `commit`
-# without a prior `stage` must:
-#
-#   (1) exit 40 (build-error tier) — NOT silently seal a surface that
-#       differs from what the draft claims; and
-#   (2) leave the `*.sig.kio` byte-for-byte unchanged (no sealed file
-#       written, the changelog still at v(2) with the v(1) block only).
-#
-# The flow mutates (a successful commit would rewrite `app.sig.kio`), so
-# it runs in a private scratch copy of `workdir`.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp workdir/app.pkg.kio workdir/api.kio workdir/app.sig.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

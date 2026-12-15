@@ -1,7 +1,4 @@
 #!/bin/sh
-# Public completion keeps lexical visibility and the shadowing declaration's
-# own metadata. JS is only the routing target for this frontend-only case;
-# no backend output is consumed. The client waits for typed completion data.
 set -eu
 
 cd workdir

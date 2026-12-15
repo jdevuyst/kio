@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/python.md § Host record contract; shared Boolean operand semantics.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-boolean-carrier.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 (
   cd "$scratch/workdir"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"

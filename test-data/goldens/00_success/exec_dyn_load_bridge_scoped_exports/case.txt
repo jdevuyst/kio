@@ -1,0 +1,15 @@
+
+Dyn-load regression (bridge-scoped exports): a `pub fn` in a module no
+bridge glob matches is internal to the package — not a host-invocable
+entry (specs/package.md § The bridge block). The loader's export surface
+admits `visible` (module `guest`, bridged) and rejects `hidden_helper`
+(module `internal`, unbridged) under both the bare and qualified names.
+
+The host vendors the live test-data/poc/dyn_load_prime/workdir/ package
+(the single source of truth — no committed fork) alongside this case's
+own testapi/main host module and manifest, exactly as
+exec_dyn_load_integration does.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

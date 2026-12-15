@@ -1,0 +1,1 @@
+Inspector selectors resolve local aliases to their provider declarations.

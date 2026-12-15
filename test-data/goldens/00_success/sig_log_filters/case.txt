@@ -1,0 +1,11 @@
+`kio sig log` display filters: `--breaking` shows only versions with a
+breaking section (and only their breaking entries); `--since N` shows
+only versions after N; the two combine. This case builds a
+three-version changelog with mixed breaking / nonbreaking content and
+asserts each filter scopes correctly.
+
+The flow *mutates* the package, so it runs in a private scratch copy of
+`workdir` rather than in `workdir` itself.
+
+Changelog messages are kept generic ("gen N") so the item-name
+assertions match the declarations themselves, not a message mention.

@@ -1,10 +1,7 @@
 #!/bin/sh
 # SUBJECT: Direct generic exports infer native values and require a descriptor for structural values across independent existential openings.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust-generic-representation.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 for policy in local send_sync; do
     if [ "$policy" = send_sync ]; then

@@ -1,14 +1,4 @@
 #!/bin/sh
-# `kio completions zsh` prints a zsh completion script to stdout and
-# exits 0. The script's exact text is implementation-specific (same
-# convention `specs/exit-codes.md` applies to tool output), so the
-# case pins behavior, not bytes: a non-empty script, the
-# load-bearing `#compdef kio` autoload header, and an entry for every
-# subcommand the bare `kio` usage advertises. When a `zsh` is on
-# PATH, the script is additionally syntax-checked with `zsh -n`.
-#
-# Success emits nothing on stdout/stderr — the assertions are the
-# contract; expected.stdout / expected.stderr are empty.
 set -u
 
 fail() {

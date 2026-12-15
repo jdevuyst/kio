@@ -18,7 +18,8 @@ audit without the user's specific authorization for that post change.
 
 ## 1. Establish the corpus
 
-Run `sh ci/checks/repo-lint/blog-lint.sh`, but continue the truth audit if the
+Run `kio-ci test run repo-lint/blog-lint` or
+`kio-ci test run repo-lint/blog-lint`. Continue the truth audit if the
 mechanical check fails. Enumerate the existing `docs/blog/YYYY-MM-DD-*.md`
 source files from the working tree and sort them bytewise by filename, oldest
 first. Include untracked posts and exclude deleted posts and generated output
@@ -98,6 +99,10 @@ explicitly retracts, corrects, or supersedes it.
 Use primary repository evidence: `specs/`, the implementation, manifests,
 backend contracts, CI scripts, and runtime corpus coverage. Prefer the narrowest
 authoritative source for each proposition.
+
+For examples in current post files, apply the
+[Kiodoc example review](../../topics/docs.md#reviewing-kiodoc-markdown). Keep findings about
+current reproducibility separate from claims scoped to an earlier release.
 
 For a release- or date-scoped claim, inspect the full commit pinned by the
 post's relevant repository links with `git show` / `git cat-file`, or use local

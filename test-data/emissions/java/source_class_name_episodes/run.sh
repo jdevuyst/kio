@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: A surviving class keeps its case-folded alternative while a reintroduced class reclaims its source name.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-class-episodes.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

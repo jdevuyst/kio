@@ -1,0 +1,1 @@
+Intrinsic values and whole-product calls preserve ordinary staging and effects.

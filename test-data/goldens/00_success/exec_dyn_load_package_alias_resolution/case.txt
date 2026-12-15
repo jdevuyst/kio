@@ -1,0 +1,6 @@
+
+A complete package resolves host declarations through both module aliases and
+selective imports, then validates their exact descriptors against the runtime
+host adapter before invoking either callback.
+
+POSIX sh only.

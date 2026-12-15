@@ -3,11 +3,25 @@
 pub mod available_parallelism;
 mod compiler_admission;
 mod compiler_feedback;
+pub use compiler_feedback::{LoadSample, memory_constrained};
 mod compiler_trace;
 pub mod held_resources;
 mod process_supervisor;
 mod resource_admission;
 pub mod self_test;
+mod service;
+pub use service::Service;
+mod standalone;
+mod work;
+pub use standalone::Standalone;
+pub use work::{Work, WorkChildren};
+
+/// Run a child with streams already connected by the interpreter.
+/// The scheduler assigns a Windows Job before the child can execute.
+#[cfg(windows)]
+pub fn script_status(command: &mut Command) -> std::io::Result<ExitStatus> {
+    process_supervisor::status(command, true)
+}
 
 pub use compiler_admission::{
     AdmittedCommand, CompilerAdmission, CompilerPermit, Error, NATIVE_INPUT_PRECAUTION_BYTES,
@@ -129,12 +143,13 @@ where
         let mut child = Command::new(&command[0]);
         child.args(&command[1..]);
         let status =
-            run_supervised_process_tree(child, stdin_was_open, &cancel_file).map_err(|error| {
-                format!(
-                    "cannot supervise command {}: {error}",
-                    command[0].to_string_lossy()
-                )
-            })?;
+            run_supervised_process_tree(child, stdin_was_open, Cancellation::File(&cancel_file))
+                .map_err(|error| {
+                    format!(
+                        "cannot supervise command {}: {error}",
+                        command[0].to_string_lossy()
+                    )
+                })?;
         publish_drained_marker(&drained_marker)?;
         return Ok(status);
     }
@@ -147,12 +162,8 @@ where
             return Err(usage());
         }
         let mut readiness = Command::new(&command[0]);
-        readiness
-            .args(&command[1..])
-            .env_remove("KIO_CI_SCHEDULE_HELD")
-            .env_remove(compiler_admission::COMPILER_CLASS_ENV)
-            .env_remove(resource_admission::LEASE_FDS_ENV);
-        let status = process_supervisor::readiness_status(&mut readiness)
+        readiness.args(&command[1..]);
+        let status = isolated_readiness(&mut readiness)
             .map_err(|error| format!("cannot run isolated readiness command: {error}"))?;
         return Ok(status_code(status));
     }
@@ -467,6 +478,14 @@ fn prepare_fixed_permit(
     Ok(())
 }
 
+fn isolated_readiness(command: &mut Command) -> std::io::Result<ExitStatus> {
+    command
+        .env_remove("KIO_CI_SCHEDULE_HELD")
+        .env_remove(compiler_admission::COMPILER_CLASS_ENV)
+        .env_remove(resource_admission::LEASE_FDS_ENV);
+    process_supervisor::readiness_status(command)
+}
+
 fn configure_readiness_hook(
     admission: &mut CompilerAdmission,
     program: Option<OsString>,
@@ -527,6 +546,55 @@ static TEST_FORWARDED_CHILD: std::sync::atomic::AtomicI32 = std::sync::atomic::A
 static TEST_REAPED_CHILD_SIGNAL: std::sync::atomic::AtomicI32 =
     std::sync::atomic::AtomicI32::new(0);
 
+#[derive(Clone, Copy)]
+enum Cancellation<'a> {
+    File(&'a std::path::Path),
+    Deadline(std::time::Instant),
+    Condition(&'a dyn Fn() -> std::io::Result<bool>),
+}
+
+impl Cancellation<'_> {
+    fn requested(self) -> std::io::Result<bool> {
+        match self {
+            Self::File(path) => path.try_exists(),
+            Self::Condition(check) => check(),
+            Self::Deadline(end) => Ok(std::time::Instant::now() >= end),
+        }
+    }
+
+    fn code(self) -> i32 {
+        match self {
+            Self::File(_) => 143,
+            Self::Deadline(_) => 124,
+            Self::Condition(_) => 125,
+        }
+    }
+}
+
+/// Check a foreground job for cancellation on the supervisor thread.
+/// If requested, drain its process tree and return 125. A real interrupt
+/// keeps its signal status. Throttle expensive probes inside `cancel`.
+pub fn run_until(
+    command: Command,
+    cancel: &dyn Fn() -> std::io::Result<bool>,
+) -> std::io::Result<i32> {
+    run_supervised_process_tree(command, stdin_is_open()?, Cancellation::Condition(cancel))
+}
+
+/// Supervise one foreground process tree, including descendants that
+/// outlive the leader. A deadline returns 124 only after cleanup.
+pub fn run_with_timeout(command: Command, timeout: std::time::Duration) -> std::io::Result<i32> {
+    let deadline = std::time::Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "report budget is too large",
+            )
+        })?;
+    run_supervised_process_tree(command, stdin_is_open()?, Cancellation::Deadline(deadline))
+}
+
 #[cfg(unix)]
 fn run_supervised(command: Command, stdin_was_open: bool) -> std::io::Result<i32> {
     run_supervised_unix(command, stdin_was_open, None)
@@ -536,7 +604,7 @@ fn run_supervised(command: Command, stdin_was_open: bool) -> std::io::Result<i32
 fn run_supervised_process_tree(
     command: Command,
     stdin_was_open: bool,
-    cancellation: &std::path::Path,
+    cancellation: Cancellation<'_>,
 ) -> std::io::Result<i32> {
     run_supervised_unix(command, stdin_was_open, Some(cancellation))
 }
@@ -545,7 +613,7 @@ fn run_supervised_process_tree(
 fn run_supervised_unix(
     mut command: Command,
     stdin_was_open: bool,
-    cancellation: Option<&std::path::Path>,
+    cancellation: Option<Cancellation<'_>>,
 ) -> std::io::Result<i32> {
     use std::sync::atomic::{AtomicI32, Ordering};
     use std::time::{Duration, Instant};
@@ -684,8 +752,8 @@ fn run_supervised_unix(
             }
             if !cancelled && primary_error.is_none() {
                 match cancellation
-                    .expect("process-tree supervision has a cancellation path")
-                    .try_exists()
+                    .expect("process-tree supervision has a cancellation condition")
+                    .requested()
                 {
                     Ok(true) => cancelled = true,
                     Ok(false) => {}
@@ -847,7 +915,7 @@ fn run_supervised_unix(
     Ok(if pending != 0 {
         128 + pending
     } else if cancelled {
-        143
+        cancellation.expect("cancelled process tree").code()
     } else {
         status_code(status)
     })
@@ -1004,11 +1072,15 @@ fn run_supervised(mut command: Command, stdin_was_open: bool) -> std::io::Result
 fn run_supervised_process_tree(
     mut command: Command,
     stdin_was_open: bool,
-    cancellation: &std::path::Path,
+    cancellation: Cancellation<'_>,
 ) -> std::io::Result<i32> {
     let (status, cancelled) =
         process_supervisor::status_cancellable(&mut command, stdin_was_open, cancellation)?;
-    Ok(if cancelled { 143 } else { status_code(status) })
+    Ok(if cancelled {
+        cancellation.code()
+    } else {
+        status_code(status)
+    })
 }
 
 #[cfg(all(not(unix), not(windows)))]
@@ -1020,7 +1092,7 @@ fn run_supervised(mut command: Command, _stdin_was_open: bool) -> std::io::Resul
 fn run_supervised_process_tree(
     _command: Command,
     _stdin_was_open: bool,
-    _cancellation: &std::path::Path,
+    _cancellation: Cancellation<'_>,
 ) -> std::io::Result<i32> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
@@ -1031,6 +1103,18 @@ fn run_supervised_process_tree(
 #[cfg(test)]
 mod tests {
     use super::{BUILD_ID, main_entry};
+
+    #[test]
+    fn file_and_deadline_cancellation_preserve_distinct_statuses() {
+        use super::Cancellation;
+        let file = Cancellation::File(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
+        let expired = Cancellation::Deadline(std::time::Instant::now());
+        assert!(file.requested().unwrap());
+        assert!(expired.requested().unwrap());
+        assert_eq!(file.code(), 143);
+        assert_eq!(expired.code(), 124);
+    }
+
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 

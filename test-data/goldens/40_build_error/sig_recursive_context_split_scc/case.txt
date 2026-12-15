@@ -1,0 +1,2 @@
+Source admits one complete mutual recursive group. The sealed signature must
+not split that maximal component across two independently written contexts.

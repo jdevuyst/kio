@@ -1,0 +1,1 @@
+Source visibility is compared after dependency paths are re-rooted.

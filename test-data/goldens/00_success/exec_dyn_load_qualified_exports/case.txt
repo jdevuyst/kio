@@ -1,0 +1,17 @@
+
+Dyn-load regression (module-qualified export identity + typed
+contracts): two bridged guest modules export the same leaf name; the
+loader addresses them distinctly as `m1.ping` / `m2.ping`
+(specs/versioning.md — `a.main` and `b.main` are distinct), reports the
+bare name as ambiguous naming the qualified candidates, accepts a
+qualified typed contract, and rejects a wrong expected signature with
+both canonically-rendered forms.
+
+The host vendors the live test-data/poc/dyn_load_prime/workdir/ package
+(the single source of truth — no committed fork) alongside this case's
+own testapi/main host module and manifest, exactly as
+exec_dyn_load_integration does.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

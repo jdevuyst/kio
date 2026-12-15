@@ -1,7 +1,4 @@
 #!/bin/sh
-# An imported operator lowers to an ordinary qualified call. Its emitted Kio'
-# must contain the matching ordinary import, carry no visibility privilege, and
-# pass a fresh Kio'-only check before the compiled package runs.
 set -u
 
 kio_prime="$(dirname "$KIO_BIN")/kio-prime"

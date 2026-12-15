@@ -1,10 +1,6 @@
 #!/bin/sh
-# The first discovery already supplies declaration identities when a provider
-# body fails. Later edits, alias buffers, invalid headers and removal never
-# authorize stale provider declarations or documentation.
 set -eu
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT HUP INT TERM
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 cp workdir/*.kio "$work/"
 cd "$work"
 node --input-type=module <<'JS'

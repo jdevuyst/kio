@@ -2,13 +2,10 @@
 # SUBJECT: Haskell exposes bridged modules without exposing unbridged modules.
 # CONTRACT: specs/backends/haskell.md, package facade and visibility.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.unbridged-public-surface.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
+scratch=$PWD
 CABAL_DIR="$scratch/cabal"
 export CABAL_DIR
 unset CABAL_CONFIG
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
 rm -rf "$scratch/workdir/out"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

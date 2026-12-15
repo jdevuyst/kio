@@ -61,7 +61,7 @@ fn invoked_control_distribution_covers_semantic_catalog() {
         let mut witness = |key: String| {
             seen.entry(key).or_insert(seed);
         };
-        let files = emit::render_package_files(&p);
+        let files = emit::render_package_files(&p, kio_gen::macro_sources().unwrap());
         let root = &files
             .iter()
             .find(|(path, _)| path == "workdir/prog.kio")
@@ -195,8 +195,8 @@ fn control_source_stdout_and_protocol_are_seed_deterministic() {
         let a = generate::program_from_seed(seed);
         let b = generate::program_from_seed(seed);
         assert_eq!(
-            emit::render_package_files(&a),
-            emit::render_package_files(&b)
+            emit::render_package_files(&a, kio_gen::macro_sources().unwrap()),
+            emit::render_package_files(&b, kio_gen::macro_sources().unwrap())
         );
         assert_eq!(
             a.control_probe.as_ref().map(control::expected_stdout),
@@ -213,7 +213,8 @@ fn invalid_unshrunken_shrunken_and_prime_programs_have_no_runtime_probe() {
         assert!(shrink::minimize_body(&p).control_probe.is_none());
         for mutation in mutate::Mutation::all() {
             for candidate in [p.clone(), shrink::minimize_body(&p)] {
-                let (files, _, _) = mutate::apply(&candidate, *mutation);
+                let (files, _, _) =
+                    mutate::apply(&candidate, *mutation, kio_gen::macro_sources().unwrap());
                 assert!(
                     !files
                         .iter()
@@ -243,7 +244,7 @@ fn probe_manifest_and_bridge_match_all_backend_print_protocol() {
         steps: vec![],
         result: Value::Current,
     }));
-    let files = emit::render_package_files(&p);
+    let files = emit::render_package_files(&p, kio_gen::macro_sources().unwrap());
     let manifest = &files
         .iter()
         .find(|(path, _)| path == "workdir/prog.pkg.kio")
@@ -272,7 +273,7 @@ fn invoked_type_and_recursion_probes_cover_grammar_cells() {
         else {
             continue;
         };
-        let files = emit::render_package_files(&p);
+        let files = emit::render_package_files(&p, kio_gen::macro_sources().unwrap());
         let source = &files
             .iter()
             .find(|(path, _)| path == "workdir/kio_gen_types.kio")
@@ -488,7 +489,7 @@ fn existential_oracle_preserves_the_selected_sequence_value() {
                 rows: None,
             };
             assert_eq!(control::expected_stdout(&probe), "selected\nselected\n");
-            let files = kio_gen::control_render::files(&probe);
+            let files = kio_gen::control_render::files(&probe, kio_gen::macro_sources().unwrap());
             let runtime = &files
                 .iter()
                 .find(|(p, _)| p == "workdir/kio_gen_control.kio")
@@ -518,7 +519,7 @@ fn generated_control_calls_exercise_selective_and_qualified_imports() {
         let Some(ControlProbe::Surface { types, .. }) = &program.control_probe else {
             continue;
         };
-        let files = emit::render_package_files(&program);
+        let files = emit::render_package_files(&program, kio_gen::macro_sources().unwrap());
         let source = &files
             .iter()
             .find(|(path, _)| path == "workdir/kio_gen_control.kio")
@@ -550,7 +551,7 @@ fn invoked_row_probes_cover_updates_bindings_and_preserved_fields() {
         else {
             continue;
         };
-        let files = emit::render_package_files(&p);
+        let files = emit::render_package_files(&p, kio_gen::macro_sources().unwrap());
         let source = &files
             .iter()
             .find(|(path, _)| path == "workdir/kio_gen_rows.kio")

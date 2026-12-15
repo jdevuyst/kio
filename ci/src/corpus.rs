@@ -1,0 +1,282 @@
+//! Discover case roots before filtering. Validate the selected cases, keeping
+//! the execution mode independent of the package and generation choices.
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+pub const RUNTIME_EXIT: &str = "90_runtime_exit";
+
+mod castle;
+mod contrib;
+pub(crate) mod emissions;
+mod inputs;
+pub use inputs::{Stderr, arguments};
+mod package;
+mod selection;
+pub use package::{Shape, Targets};
+pub use selection::{Body, Coverage, Entry};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Routing {
+    HostsRequired,
+    AllowFrontend,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Arguments,
+    Observation,
+    TestOnly,
+    CheckOnly,
+    DocCheck,
+    HostScript,
+    CompilerScript,
+}
+
+impl Mode {
+    pub fn standard_build(self) -> bool {
+        matches!(self, Self::Arguments | Self::Observation | Self::TestOnly)
+    }
+
+    pub fn frontend(self) -> bool {
+        matches!(
+            self,
+            Self::CheckOnly | Self::DocCheck | Self::CompilerScript
+        )
+    }
+
+    fn read(dir: &Path) -> Result<Self, String> {
+        let mut files = fs::read_dir(dir)
+            .map_err(|e| e.to_string())?
+            .filter_map(|item| match item {
+                Ok(file) if file.file_name().as_encoded_bytes().starts_with(b"run.") => {
+                    Some(Ok(file.file_name()))
+                }
+                Ok(_) => None,
+                Err(e) => Some(Err(e.to_string())),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        files.sort();
+        let file = match files.as_slice() {
+            [] => return Err("no execution file".into()),
+            [file] => file,
+            _ => return Err(format!("multiple execution files: {files:?}")),
+        };
+        let mode = match file.to_str() {
+            Some("run.args") => Self::Arguments,
+            Some("run.test-only") => Self::TestOnly,
+            Some("run.check-only") => Self::CheckOnly,
+            Some("run.doc-check") => Self::DocCheck,
+            Some("run.observe") => Self::Observation,
+            Some("run.sh") => Self::HostScript,
+            _ => return Err(format!("unknown execution file {file:?}")),
+        };
+        let meta = fs::symlink_metadata(dir.join(file)).map_err(|e| e.to_string())?;
+        if !meta.is_file() {
+            return Err(format!("{file:?} must be a regular file"));
+        }
+        if matches!(mode, Self::CheckOnly | Self::DocCheck) && meta.len() != 0 {
+            return Err(format!("{} must be empty", file.to_string_lossy()));
+        }
+        match mode {
+            Self::HostScript if compiler_script(&read(&dir.join("run.sh"))?) => {
+                Ok(Self::CompilerScript)
+            }
+            mode => Ok(mode),
+        }
+    }
+}
+
+fn compiler_script(script: &str) -> bool {
+    script
+        .lines()
+        .take(40)
+        .take_while(|line| line.trim().is_empty() || line.trim_start().starts_with('#'))
+        .any(|line| {
+            line.strip_prefix('#')
+                .and_then(|s| s.trim_start().strip_prefix("ROUTING:"))
+                .is_some_and(|s| s.trim() == "case-binary")
+        })
+}
+
+fn metadata(path: &Path) -> Result<Option<fs::Metadata>, String> {
+    match fs::metadata(path) {
+        Ok(m) => Ok(Some(m)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Baselines {
+    Vary,
+    Preserve,
+}
+
+#[derive(Debug)]
+pub struct Case {
+    pub mode: Mode,
+    pub status: u8,
+    pub shape: Shape,
+    pub targets: Targets,
+    pub known_failing: bool,
+    pub prime: bool,
+    pub cache_rerun: bool,
+    pub baselines: Baselines,
+}
+
+impl Case {
+    /// The frontend verdict is required even when no artifact can be built.
+    pub fn without_artifact(&self) -> bool {
+        self.mode == Mode::CheckOnly
+            && (self.shape == Shape::Missing || matches!(self.status, 10..=16 | 20 | 30))
+    }
+}
+
+#[derive(Default)]
+pub struct Index {
+    root: PathBuf,
+    cases: Vec<PathBuf>,
+    packages: BTreeMap<PathBuf, bool>,
+    generated: BTreeSet<PathBuf>,
+}
+
+// Match bytewise ordering of the complete name. Component-wise path order
+// would place a/x before a-other and could change the sample for a seed.
+fn compare_paths(a: &Path, b: &Path) -> std::cmp::Ordering {
+    fn bytes(p: &Path) -> impl Iterator<Item = u8> + '_ {
+        p.as_os_str().as_encoded_bytes().iter().map(|&c| {
+            if c == std::path::MAIN_SEPARATOR as u8 {
+                b'/'
+            } else {
+                c
+            }
+        })
+    }
+    bytes(a).cmp(bytes(b))
+}
+
+impl Index {
+    /// Match physical directory traversal. Never follow directory symlinks.
+    pub fn scan(root: &Path) -> io::Result<Self> {
+        let mut index = Self {
+            root: root.to_owned(),
+            ..Self::default()
+        };
+        let mut pending = vec![root.to_owned()];
+        let mut incomplete = Vec::new();
+        while let Some(dir) = pending.pop() {
+            let mut case = false;
+            let mut evidence = false;
+            for entry in fs::read_dir(&dir)? {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                let name = entry.file_name();
+                if name == "expected.exit" && kind.is_file() {
+                    case = true;
+                } else if name.as_encoded_bytes().starts_with(b"run.")
+                    || name.as_encoded_bytes().starts_with(b"expected.")
+                    || name == "case.txt"
+                    || name == "workdir" && kind.is_dir()
+                {
+                    evidence = true;
+                }
+                if name == ".kio-generated" && entry.path().try_exists()? {
+                    index.generated.insert(dir.clone());
+                } else if name.as_encoded_bytes().ends_with(b".pkg.kio")
+                    && (kind.is_file()
+                        || (kind.is_symlink()
+                            && metadata(&entry.path())
+                                .map_err(io::Error::other)?
+                                .is_some_and(|m| m.is_file())))
+                {
+                    index.packages.insert(entry.path(), kind.is_symlink());
+                }
+                if kind.is_dir() {
+                    pending.push(entry.path());
+                }
+            }
+            if case {
+                index.cases.push(dir);
+            } else if evidence {
+                incomplete.push(dir);
+            }
+        }
+        index.cases.sort_unstable_by(|a, b| compare_paths(a, b));
+        // A case can supply a whole project, including scripts and snapshots
+        // of its own. Only unowned inputs indicate a missing case.
+        if let Some(dir) = incomplete
+            .into_iter()
+            .filter(|dir| {
+                !dir.ancestors()
+                    .skip(1)
+                    .any(|ancestor| index.contains(ancestor))
+            })
+            .min_by(|a, b| compare_paths(a, b))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: missing a regular expected.exit file", dir.display()),
+            ));
+        }
+        Ok(index)
+    }
+
+    fn contains(&self, dir: &Path) -> bool {
+        self.cases
+            .binary_search_by(|p| compare_paths(p, dir))
+            .is_ok()
+    }
+
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.cases.iter().map(PathBuf::as_path)
+    }
+
+    pub fn inspect(&self, dir: &Path, routing: Routing) -> Result<Case, String> {
+        self.inspect_selected(dir, routing)
+            .map_err(|e| format!("{}: {e}", dir.display()))
+    }
+
+    fn inspect_selected(&self, dir: &Path, routing: Routing) -> Result<Case, String> {
+        if !self.contains(dir) {
+            return Err("case not discovered".into());
+        }
+        let mode = Mode::read(dir)?;
+        if routing == Routing::HostsRequired && mode.frontend() {
+            return Err("this corpus requires a target execution".into());
+        }
+        let status = read(&dir.join("expected.exit"))?
+            .trim()
+            .parse::<u8>()
+            .map_err(|_| "invalid expected.exit")?;
+        let (shape, targets) = self.package(dir, mode, status)?;
+        let known_failing = metadata(&dir.join("KNOWN_FAILING"))?.is_some();
+        let baselines = if mode.standard_build()
+            && matches!(shape, Shape::Exact(_))
+            && status == 0
+            && !known_failing
+            && metadata(&dir.join("FIXED_BASELINE"))?.is_none()
+        {
+            Baselines::Vary
+        } else {
+            Baselines::Preserve
+        };
+        Ok(Case {
+            mode,
+            status,
+            shape,
+            targets,
+            known_failing,
+            cache_rerun: metadata(&dir.join("CACHE_HIT_ON_RERUN"))?
+                .is_some_and(|meta| meta.is_file()),
+            prime: metadata(&dir.join("IS_KIO_PRIME"))?.is_some_and(|meta| meta.is_file()),
+            baselines,
+        })
+    }
+}

@@ -62,6 +62,24 @@ engine or a VM managed on this computer, use the computer's short hostname.
 For a remote runner, use its SSH alias. For example, a run over `ssh builder`
 uses `scratchpad/ci/builder/containers.md` in the checkout you started from.
 
+With [log retention](../../ci/README.md#keep-run-logs) the native runner
+creates `runs/<run-id>/` on the executing machine or writes to the
+explicit destination. Keep its `run.log`, `checks/` and `exit` together.
+The runner retires its own temporary work independently of these logs.
+With `--keep-failed`, `runs/<run-id>/case-<ordinal>/` holds a failed
+script's inputs, outputs, temporaries and private cache. Keep that evidence
+through diagnosis, then apply [run cleanup](../skills/clear-worktrees/SKILL.md).
+
+Native CI stores one disposable JSON file per completed run under
+`scheduling/`. Each contains hashed job identifiers and service times
+in microseconds. A short summary records elapsed time, the range of
+estimated finish times and aggregate load readings when available.
+Keep the latest ten broad and twenty focused runs
+for at most 30 days. The [runner](ci-development.md#scheduling-history)
+prunes its own records on publication. Keep these local to the checkout
+and machine. Never upload them with logs. See
+[cleanup](../skills/clear-scratchpad-output/SKILL.md) for interruptions.
+
 Use `containers.md` for the last verified container setup, architecture,
 toolchain exceptions and the user's cleanup preferences on that host.
 Keep preferences separate from observations. Verify the host, engine and

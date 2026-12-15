@@ -1,0 +1,1 @@
+A `!`-typed clause has empty coverage and is unreachable.

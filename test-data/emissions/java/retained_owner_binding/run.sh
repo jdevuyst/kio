@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: A compatible retained owner with a constructor binding keeps its old provider getter without acquisition.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-retired-binding.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/*.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

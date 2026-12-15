@@ -1,6 +1,4 @@
 #!/bin/sh
-# Compatible public/scoped roles preserve selective and qualified callers;
-# This is a frontend case.
 set -u
 cd workdir || exit 1
 "$KIO_BIN" dep fetch >/dev/null || exit

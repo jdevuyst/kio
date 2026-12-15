@@ -1,4 +1,4 @@
-# cargo-mutants exclusions for reports/mutation.sh (see its charter).
+# cargo-mutants exclusions for kio-ci report run mutation (see ci/src/reports/mutation/scope.rs).
 #
 # Every entry here is a mutant reviewed and found SEMANTICALLY
 # EQUIVALENT on all reachable inputs — not a test gap. Each regex is

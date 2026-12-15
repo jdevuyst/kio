@@ -63,7 +63,7 @@ function managedBrowser() {
     }).trim()
     return { ...toolchain, executablePath: path.join(install, toolchain.executable) }
   } catch (error) {
-    throw new Error(`mise-managed browser is unavailable; run mise install --locked ${toolchain.tool} from the repository root (Linux runtime libraries: sh ci/impl-toolchain.sh install-browser-system-packages)`, { cause: error })
+    throw new Error(`mise-managed browser is unavailable; run mise install --locked ${toolchain.tool} from the repository root`, { cause: error })
   }
 }
 

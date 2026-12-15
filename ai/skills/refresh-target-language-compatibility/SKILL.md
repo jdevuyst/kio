@@ -13,7 +13,9 @@ the native provisioning configuration before changing an endpoint.
 
 ## Review and choose
 
-- Inspect `sh ci/infra/baseline-environments.sh catalog`. Account for one
+- Verify [baseline coverage](../../topics/ci-development.md#baseline-coverage)
+  against the compiler and run the CI workspace tests for the catalog.
+  Inspect `kio-ci toolchain list` and `kio-ci test list baseline`. Account for one
   latest environment per implementation and the floor and optional ceiling
   of every supported baseline. Check the lower pin against the floor and
   the upper pin against the ceiling, or against the shared latest environment
@@ -51,13 +53,14 @@ the native provisioning configuration before changing an endpoint.
 
 ## Establish evidence
 
-Use the shared provisioning entry point and the bounded compatibility harness.
-Keep these three claims separate for each affected backend/baseline:
+Use [the installer](../../../ci/README.md#install-host-tools) and the
+[fixed host examples](../../../ci/README.md#check-a-generation-baseline).
+Compare the pins in `test preview baseline/HOST/GENERATION` with the
+installation plan. Use `test run` on the same path to exercise them.
+Keep these two claims separate for each affected backend/baseline:
 
 1. Fresh output works on both the lower and upper test environments, with the documented edition, pragmas and modes.
-2. Genuinely retained output from an identified earlier compiler still works
-   under newer supported host tools. Regenerating both sides is not this test.
-3. The same independently authored host source still works after regeneration
+2. The same independently authored host source still works after regeneration
    at the same concrete baseline. Preserve its source bytes and exercise its
    assertions; compilation alone is not runtime evidence.
 

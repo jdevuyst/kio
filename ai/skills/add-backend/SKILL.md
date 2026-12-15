@@ -407,15 +407,16 @@ and record only evidence-backed conditions for reconsidering the design in
 [`evidence/backend-decisions.md` § Host-language constraints and reconsideration](../../../evidence/backend-decisions.md#host-language-constraints-and-reconsideration).
 
 Choose a concrete generation baseline deliberately, independently of the exact
-development compiler pin. Register one latest environment per implementation
-in `ci/infra/baseline-implementations.tsv`. In `ci/infra/baseline-environments.tsv`
-give each baseline a floor and a lower test environment. Add a ceiling and
-its test environment only for a documented compatibility limit. Keep exact
-pins in native mise or delegated manifests. Cover detection of the native tools
-and any companion commands in `ci/infra/baseline-local.py` and its self-test. Distinguish a checker/compiler setting from the runtime
-actually executing an artifact. Record evidence for current output on the floor,
-retained prior output on newer tools, and unchanged host source after regeneration;
-regeneration alone cannot stand in for retained output. The maintenance entry
+development compiler pin. Follow [baseline coverage](../../topics/ci-development.md#baseline-coverage)
+for each new backend and each additional generation. Declare the ordinary
+execution method, one latest environment per implementation and a floor
+with a lower test environment for each generation. Add a ceiling and its
+test environment only for a documented compatibility limit. Update both
+bootstrap tables and check the catalog against a freshly built compiler.
+Keep exact pins in native mise or delegated manifests. Cover detection of the native tools
+and any companion commands in `ci/src/toolchain/local.rs` and its self-test. Distinguish a checker/compiler setting from the runtime
+actually executing an artifact. Run freshly generated code on both endpoints and check that the same
+host program passes after regeneration at the same baseline. The maintenance entry
 point is [refresh-target-language-compatibility](../refresh-target-language-compatibility/SKILL.md).
 
 If the host needs a **new family row**, that is a
@@ -772,7 +773,7 @@ new subproject, so no new version mirror is needed. The deliverables:
      same-key waiters stay bare. Classify `KIO_TEST_RUNNER_COMPILER_WRAPPER`
      applicability by the actual compiler/wrapper protocol; unsupported
      invocations ignore that wrapper but still use the debug observer.
-     Add a route-level argv test and keep `ci/infra/sccache.sh`'s readiness
+     Add a route-level argv test and keep `ci/infra/kio-test-runner-rs/src/shared/sccache.rs`'s readiness
      handling structural—exact configured-layer equality, never inference from
      the observer basename.
    - **Path-remap for cross-worktree reuse**: fold the compiler's path-remap
@@ -805,7 +806,7 @@ new subproject, so no new version mirror is needed. The deliverables:
      "does the toolchain cache have a locking race?" — the norm is
      hygiene (keep machine-shared writes inside the cache root), not
      race-avoidance. Verify mechanically:
-     [`ci/checks/orchestrators/runner-cache-hermeticity.sh`](../../../ci/checks/orchestrators/runner-cache-hermeticity.sh)
+     [`ci/src/checks/cases/hermeticity.rs`](../../../ci/src/checks/cases/hermeticity.rs)
      runs a tiny golden per cache-backed target with `XDG_CACHE_HOME`
      redirected to a scratch dir and fails on any file written outside the
      runner's `kio/` cache root; add a `probe_target <target> <compiler>`
@@ -1041,7 +1042,7 @@ The non-emitter deliverables, each with a sweep:
   "why should a user care?" test to every sentence. Add the link to
   `docs/README.md` § Host integrations.
   The page's host-language fences are validated by
-  [`ci/checks/orchestrators/host-docs-snippets.sh`](../../../ci/checks/orchestrators/host-docs-snippets.sh):
+  [`ci/src/checks/docs/guides.rs`](../../../ci/src/checks/docs/guides.rs):
   its `kio` fences must assemble into one buildable example package (a
   `{file}` support set plus a file-backed-harness `main`, not `{ignore}`),
   and every host fence must receive its applicable validation: JS syntax plus
@@ -1053,7 +1054,7 @@ The non-emitter deliverables, each with a sweep:
   script before calling the page done and report these evidence levels
   separately rather than calling every fence a facade compilation.
 - **Host API stability validation** — run
-  [`ci/checks/repo-lint/backend-api-stability.sh`](../../../ci/checks/repo-lint/backend-api-stability.sh).
+  [`repo-lint/backend-api-stability`](../../../ci/src/checks/repo/stability.rs).
   It derives the backend set from the spec pages, requires a matching guide and
   exact field on each, enforces the `evolving` introduction default and
   rename-as-remove/add semantics, rejects a field introduced after its backend
@@ -1073,8 +1074,8 @@ The non-emitter deliverables, each with a sweep:
   delegated-manager handlers pin both manager and child tool plus verified
   metadata/download identities. Do not copy versions into Dockerfiles/workflows
   or infer a child pin from its manager. Target installations and child stores
-  use `.toolchains/`; general helpers retain ordinary mise storage. Extend
-  `ci/impl-toolchain.sh` and its thin human facade for language/set/environment
+  use the [shared store](../../topics/local-tools.md). Extend
+  `ci/src/toolchain/` and its command interface for language and environment
   selection, explicit native prerequisites, exact verification, and per-process
   execution. Prove side-by-side selection, reuse, and account-default/configuration
   preservation. Prefer maintained binary routes; source builds need an explicit
@@ -1095,14 +1096,12 @@ The non-emitter deliverables, each with a sweep:
 - **`.devcontainer/Dockerfile`** — consume the shared provisioning owner and
   bootstrap pin. Add explicit system/SDK prerequisites where required; ordinary
   tool versions and delegated installation recipes stay with their shared owners.
-- **CI** — add the backend to the enumerations that fan out the matrix: the
-  selector, availability and provisioning maps applicable to the new target in
-  [`ci/impl-toolchain.sh`](../../../ci/impl-toolchain.sh), proving the selector
-  reaches the required tool pool and install route; then the
-  `ALL_IMPLS` list and the per-backend loop
-  in [`ci/checks/orchestrators/generative-tests.sh`](../../../ci/checks/orchestrators/generative-tests.sh)
-  (and the sibling orchestrators that name the backend set). Add its bucket to
-  the emissions orchestrator's available-backend derivation without adding a
+- **CI** — register each generation and execution route in the
+  [toolchain catalog](../../../ci/src/toolchain.rs). Add an independent
+  [baseline host](../../../test-data/meta/baseline-witnesses.tsv) and
+  verify its endpoints. Check discovery, provisioning, selection, the
+  generated batch and host runner with the new backend. Verify that its
+  emission bucket follows the same backend inventory without adding a
   separate marker registry. Local/direct emissions stay all-cases by default;
   the normal GitHub sampled lane selects one case for every available backend,
   not one global emission. Update the
@@ -1114,7 +1113,7 @@ The non-emitter deliverables, each with a sweep:
   the paired-jobs and bucket rules in
   [`ai/topics/repo-layout.md`](../../topics/repo-layout.md) when touching
   `ci/`. (The runner is one crate already in the version mirror; no
-  `ci/checks/repo-lint/version-check.sh` change is needed for a runner
+  `ci/src/checks/repo/manifests.rs` change is needed for a runner
   *binary*.)
 
 ## The completeness gate (hard acceptance)
@@ -1451,7 +1450,7 @@ The backend is accepted only when **all** of the following hold:
    user and the normal acceptance workflow has stopped before landing.
 9. The coexistence golden is green on the new column
    (`ffi_two_packages_coexist` runs the backend's coexist arm), and
-   `ci/checks/orchestrators/host-docs-snippets.sh` passes with the new
+   `kio-ci test run host-docs-snippets` passes with the new
    host guide selected and its applicable syntax, facade type-use/compilation
    and worked-example runtime checks evidenced separately.
 10. Sealed signature-history behavior has paired source evidence: an old host

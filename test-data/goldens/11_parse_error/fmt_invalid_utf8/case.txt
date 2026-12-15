@@ -1,0 +1,2 @@
+Invalid source bytes are a parse error in both formatter input modes.
+Construct the malformed input here so source checks can read the fixture.

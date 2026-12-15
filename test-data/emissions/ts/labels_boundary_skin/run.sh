@@ -2,11 +2,8 @@
 # SUBJECT: The TypeScript declaration skin preserves nominal entries inside binary products and three-arm sums for strict hosts.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.ts.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
+scratch=$PWD
 
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
 rm -rf "$scratch/workdir/out"
 
 (

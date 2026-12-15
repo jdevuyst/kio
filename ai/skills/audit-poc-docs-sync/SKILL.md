@@ -60,7 +60,11 @@ This is the load-bearing check. Every Kio identifier a case study presents as be
 
 The high-signal classes to verify:
 
-- **Validated `kio` fences.** A case study's `{@harness}`-validated snippets are the strongest `⊆` evidence: if `kio doc check` passes, the snippet compiles against a harness that supplies the POC's host shape, so the surface it uses is real. Run `kio doc check docs/poc/<x>.md` and treat any snippet failure as a finding (either the snippet drifted from the POC, or the POC changed under it).
+- **Validated `kio` fences.** Apply the [Kiodoc example review](../../topics/docs.md#reviewing-kiodoc-markdown).
+  Compare the visible program and the assembled snippet with the actual
+  POC. A harness can supply a helper absent from the package or give it
+  different behavior. Verify the example against the backing code and
+  flag either discrepancy.
 - **Named declarations in prose and `text` fences.** A case study also quotes `equiv` laws and type / fn signatures in non-validated `text` fences. Each top-level declaration name those quote (`fn <name>`, `type <name>`, `equiv <name>`, `op` pattern, `pub macro <name>`) must appear in the backing package. Spot-check by extracting the declaration names the page quotes and grepping the package:
 
 ```sh

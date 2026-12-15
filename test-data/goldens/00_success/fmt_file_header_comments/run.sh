@@ -16,8 +16,7 @@ KIO
 reformatted=$(printf '%s\n' "$formatted" | "$KIO_BIN" fmt -)
 test "$formatted" = "$reformatted"
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 cp pkg.pkg.kio "$work/pkg.pkg.kio"
 "$KIO_BIN" fmt "$work/pkg.pkg.kio" >/dev/null
 "$KIO_BIN" fmt --check "$work/pkg.pkg.kio" >/dev/null

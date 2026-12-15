@@ -1,0 +1,4 @@
+Loaded images and their export tables are authority produced by validation,
+so another module cannot import any raw construction helper. Each helper is
+checked in its own compiler invocation so one diagnostic cannot mask another.
+The case checks the live POC source rather than a copied loader fixture.

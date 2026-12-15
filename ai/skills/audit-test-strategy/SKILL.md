@@ -21,7 +21,7 @@ For each behavior named in `specs/`:
 - `specs/language.md`, `specs/prime.md`, and `specs/formal/elaboration.md` — every surface form (operators, tuple literals, generic imported block calls including `if`/`else`, `scope`, `do`, and `match`, the reference coercion-macro palettes (algebraic `iso` / `into` / `onto` / `align` / `ease` / `atom`, spine `fit`, `reorder_sum`, `reorder_prod`, `narrow_sum`, `narrow_prod`, `widen_sum`, `widen_prod`, `flatten_sum`, `flatten_prod`, `one_sum`, `one_prod`), `derive`, UFCS, `.stem. { ... }` placeholder lambdas, `lit` declarations, compact nominal expansion, `op`, `equiv`) should have a golden under `test-data/goldens/` exercising parse, typecheck, and (where applicable) build. Each macro should have at least one *subject-focused* golden whose source's primary purpose is that macro's defining rule, plus a boundary-rejection golden in the matching error tier. The coercion palettes and library-defined control forms are user-defined libraries; their per-form rule semantics are exercised and documented by the `test-data/poc/macros/` package and its case study `docs/poc/macros.md`, not by `specs/`.
 - `specs/grammar.md` — each production layer (Kio' / surface / package files) should have golden coverage in `test-data/goldens/`.
 - `specs/package.md` — each file kind and required field should have a golden that fails when the field is missing/wrong.
-- `specs/exit-codes.md` — each documented exit code should have at least one golden asserting it. Per-case checks live in `ci/checks/per-case/`.
+- `specs/exit-codes.md` — each documented exit code should have at least one golden asserting it. Trace per-case checks from `ci/src/checks/cases.rs`.
 - `specs/cli.md` — each subcommand and flag should have an exercising golden.
 - `specs/backends/*.md` — each emitter should have cross-implementation build / loading / FFI runtime goldens for its documented semantics, including polymorphic host function signatures, higher-rank type parameters (`forall`-quantified arguments), existential types, and brand-based HKT. Those goldens use a fixed ordinary runner protocol and pass generated directories opaquely; the runner's ordinary host compile/load/run is the default public-interface oracle. Add backend-specific `HOST_INTERFACE` emission evidence only for a documented public-host fact that the runner cannot naturally and independently demonstrate. A mechanically-wide host may be generated only from fixed checked-in parameters and never by reading emitted output. A durable output path, manifest, language-mode, named public-file, or measured optimization fact may instead have an `ARTIFACT_SHAPE` emission. An emission that merely duplicates a runner-proven contract is a finding. Emissions supplement the runtime goldens and never satisfy their coverage cells. A genuine per-backend impossibility still needs matching concrete-caveat banners in the backend spec and host guide plus an emitter comment at the exact degradation site citing the detailed spec section.
 - `specs/style.md` — formatter goldens should exercise each canonicalization rule.
@@ -101,7 +101,7 @@ ai/topics/repo-layout.md is explicit: "Goldens are language-level fixtures, not 
 Run the structural emissions guard before the manual judgment pass:
 
 ```sh
-sh ci/checks/repo-lint/emissions-corpus.sh
+kio-ci test run repo-lint/emissions-corpus
 ```
 
 A failure is a finding. The lint checks the conventional backend-first marker,
@@ -120,7 +120,7 @@ independently authored and durable.
 - Generated public host ABI → first use a fixed independent runner protocol and cross-implementation golden. Only a backend-specific public-host fact that protocol cannot naturally prove belongs in one `HOST_INTERFACE` case under `test-data/emissions/<backend>/<case>/`, with a public-spec host determined independently from emitted output (normally fixed source; only mechanically-wide repetition may come from fixed checked-in parameters). Filesystem facts use `ARTIFACT_SHAPE` only when durable and spec- or recorded-measurement-backed.
 - Private generated invariants that do not require a filesystem → kio-rs unit or mutation tests. An incidental private artifact assertion with no durable contract or measurement role is deleted, not migrated.
 - Differential / property-based → `ci/infra/kio-gen-rs/`.
-- Per-case assertion logic → `ci/checks/per-case/`.
+- Per-case assertion logic → `ci/src/checks/cases/` and `ci/src/checks/expected.rs`.
 
 A misplaced test is a finding.
 
@@ -159,7 +159,7 @@ Run `ci/infra/kio-gen-rs/` briefly if the working tree builds it, and spot-check
 
 ## 5. kio-prime gate
 
-ai/topics/implementation.md: "The kio-prime binary is wired into the CI golden runner as a separate `--impl-def=` over `IS_KIO_PRIME`-marked cases." Verify:
+Inspect `kio-ci test list kio-prime` against `IS_KIO_PRIME` and `SKIP_KIO_PRIME_RUN`. Check every exclusion and compare marker coverage with the independent [source check](../../../ci/src/checks/source/prime.rs).
 
 - Each `IS_KIO_PRIME`-marked golden parses successfully under `kio-prime`.
 - No `IS_KIO_PRIME` case contains a surface-only form (that would be a contradiction).
@@ -169,7 +169,7 @@ ai/topics/implementation.md: "The kio-prime binary is wired into the CI golden r
 
 `TESTING.md`'s premise is that each test layer catches what the others miss — hand-written goldens pin cross-implementation language/diagnostic/runtime behavior, backend-first emissions independently pin public generated-host interfaces or durable artifact facts, generative tests fuzz the surface, the `fmt_*` golden corpus locks formatter idempotence and canonical form, the highlight-corpus pins lexer-level tokenization, per-case checks add ad-hoc assertions, and the POC corpus (`test-data/poc/`) exercises whole-library ergonomics + `equiv` law batteries that no other layer covers. The audit verifies that promise: every load-bearing behavior is exercised by at least one layer, and behaviors warranting more than one cover are not silently single-covered. Emissions are supplemental evidence and are never counted as a runtime backend-completeness cell.
 
-Formatter canonicality is covered by the per-construct `fmt_*` golden family (each construct has its own small golden, so per-PR drift in a construct's canonical form is visible directly) plus `ci/checks/per-case/fmt-canonical.sh`, which asserts every tracked `src/` `.kio` file is at `kio fmt`'s fixed point each PR. When § 1's `specs/style.md` pass turns up a canonicalization rule with no exerciser in the `fmt_*` corpus, that is a single-layer / zero-layer gap to flag here.
+Check the `fmt_*` goldens for each canonicalization rule identified in `specs/style.md`. The [source check](../../../ci/src/checks/source.rs) checks formatting on eligible case inputs. Separately, [`fmt-canonical-tree`](../../../ci/src/checks/integration.rs) requires parseable tracked `.kio` files outside `test-data/` to be at the formatter’s fixed point. Flag any rule without a dedicated exerciser.
 
 Apply the [canonical-formatting guidance](../../topics/language-surface-tooling.md#canonical-formatting-not-spelling-preservation)
 when assessing that evidence. Idempotence proves a fixed point, not the right
@@ -294,7 +294,7 @@ scope, and identify the smallest check that can answer the concrete question.
 - Scope emissions and generator probes to the specific evidence gap using the
   harness's documented controls. A bounded run supports only its measured
   scope; it does not prove corpus-wide absence or completeness.
-- When broad integration is authorized, use `ci/all.sh --sample-impls` as the
+- When broad integration is authorized, use `kio-ci test run --sample-impls` as the
   baseline gate. Retain its normal dynamic-Prime sampling unless the concrete
   shared-execution risk requires full dynamic coverage under the local-CI
   policy. Neither this audit nor `--all-cases` is a blanket requirement to run
@@ -322,8 +322,8 @@ helper ahead of a working installation and a conflicting inherited environment.
 Verify the worker uses the selected tools on both routes without another probe.
 Treat spaces, quotes and shell syntax in discovered paths as literal data.
 Selector-subject cases retain their source; fixture rewriting cannot repair an
-invalid selector or replace a fixed-baseline regression. Verify separate bounded
-lower and upper endpoint, retained-output, and unchanged-host evidence.
+invalid selector or replace a fixed-baseline regression. Verify that the same host source runs against fresh output on each
+selected lower and upper endpoint. Check the actual results of its assertions.
 Check that relocated baseline inputs retain file-link contents and non-file-link
 resolution, leave source targets untouched, and do not traverse directory links.
 QuickJS runner execution is not Node endpoint evidence, and a TypeScript checker
@@ -333,7 +333,7 @@ witnesses establish those patches, not every earlier patch in the promised line.
 Kio commits to identical semantics across configured backends: a case that builds for `target js` and `target rust` must run with identical observable behavior under both. The audit catches places this commitment isn't being honored:
 
 - **Cases whose backend build or runner path declares only one backend.** A golden is cross-implementation language/diagnostic/runtime evidence; backend-specific generated-file inspection or native host compilation is never a reason for a single-backend golden and must move to `test-data/emissions/<backend>/`. Apply this check to cases that load an artifact, run a backend adapter, or otherwise make a backend claim. A compiler/front-end/CLI case is inherently implementation-level rather than backend evidence when it uses no target at all, or uses one representative routing target only to reach a shared compiler phase or debug probe and neither consumes the generated artifact nor asserts backend behavior; a Kio'-phase case may likewise be inherently tied to that explicit phase target. Verify that classification from the actual script and assertions instead of multiplying the identical compiler command across backend rows. For the remaining `00_success/` goldens whose build block omits a backend, classify each as (a) impossible-and-three-site-cited (admissible for an already-shipping backend), (b) misplaced generated-host evidence (move to emissions), or (c) emitter bug (add the backend once fixed). A `run.sh` comment alone is not a caveat, and a caveated new backend does not pass normal `add-backend` acceptance.
-- **Per-backend carve-outs in the check pipeline.** A `[ "$KIO_TARGET" = js ] || exit 0`-style guard inside `ci/checks/per-case/*.sh` is a sign the check is implicitly JS-coupled; the right shape is `$KIO_TARGET`-parameterized end-to-end (the kio-prime-roundtrip check is the worked example).
+- **Per-backend carve-outs in the check pipeline.** Look for a shared assertion that silently returns success for some targets. Follow the selected target through the entire check, including the Kio′ round trip. Require a documented reason for each exclusion.
 - **Per-backend behavioral divergence.** A case that produces different stdout/stderr/exit under different `target=` impls violates the consistency commitment. The harness's divergent-cases table at end-of-run surfaces this; any divergent case is a finding (either the case is genuinely backend-specific and should declare only one backend, or one emitter is wrong).
 - **Runner text encoding.** Compare redirected non-ASCII output under the C locale with the same expected UTF-8 bytes. Exercise both single-package and coexistence drivers when their output paths differ. A runtime can choose ASCII for a pipe even when source files use UTF-8. Include host tools whose redirected diagnostics contain Unicode, such as Haddock in the Haskell documentation case. For protocols that read ASCII lines, pipe valid input and non-ASCII input under the C locale. Check CRLF, empty lines, an unterminated final line and EOF. Verify that the runner reports the expected non-ASCII error before a locale decoder can fail.
 - **Per-backend FFI surface parity.** When `specs/backends/<lang>.md` names an FFI shape (polymorphic host function, higher-rank parameter, existential, brand-based HKT, …), every applicable configured backend needs the cross-implementation runtime/public-interface golden through a fixed independent runner. Add backend-local `HOST_INTERFACE` evidence only for a public-host fact that runner cannot naturally demonstrate; redundant emission evidence is a placement finding. A missing runtime backend is admissible only under the required three-site caveat, and a backend-first emission never excuses it.
@@ -341,6 +341,15 @@ Kio commits to identical semantics across configured backends: a case that build
 - **Canonical-host-fn index parity.** [`ci/infra/kio-test-runner-rs/README.md`](../../../ci/infra/kio-test-runner-rs/README.md) lists the canonical host-fn shapes the test runners provide default bodies for. The index mirrors `CanonicalKind` in [`ci/infra/kio-test-runner-rs/src/shared/canonical.rs`](../../../ci/infra/kio-test-runner-rs/src/shared/canonical.rs). Walk both and assert one row per variant — a variant in source without a README row, or a README row without a backing variant, is drift. The README's signature column must match `CanonicalKind`'s doc-comment signature exactly.
 
 For each finding, cite the file and explain whether the gap is a corpus-authoring choice (case is genuinely backend-specific), an emitter gap (one backend can't reach what the other can), or a check-pipeline asymmetry.
+
+## Optional reports
+
+Check the [report procedures](../audit-reports/SKILL.md#check-feasibility)
+against the current test layout, `kio-ci` and recent results. Look for
+missing workloads, time limits that expire during setup, or a successful
+exit with too little evidence. Verify that changed requirements reached
+the harness, its tests and agent guidance. Use saved evidence for this
+review. Running the reports remains opt-in.
 
 ## How to report
 

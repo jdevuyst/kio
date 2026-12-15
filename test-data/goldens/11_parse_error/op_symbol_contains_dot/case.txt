@@ -1,0 +1,1 @@
+Dots retain their native structural roles and cannot form operator words.

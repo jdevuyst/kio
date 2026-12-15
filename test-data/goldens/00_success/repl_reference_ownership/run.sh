@@ -1,5 +1,4 @@
 #!/bin/sh
-# Source-only declarations keep their provider and namespace at every use.
 set -eu
 cd workdir || exit
 "$KIO_BIN" test >/dev/null

@@ -1,0 +1,2 @@
+The full compiler checks the free-T product mismatch; Prime requires T first.
+Keep phase-specific assertions here so either diagnostic cannot mask the other.

@@ -2,11 +2,8 @@
 # SUBJECT: A module qualifier and source host type named H retain distinct roles.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.swift.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
+scratch=$PWD
 
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
 rm -rf "$scratch/workdir/out"
 
 (

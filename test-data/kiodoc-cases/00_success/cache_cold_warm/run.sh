@@ -1,29 +1,13 @@
 #!/bin/sh
-# Cold / warm determinism: two consecutive `kio doc` runs against
-# the same input must produce byte-identical output, with the
-# second run hitting every cache entry. The build block's
-# `cache "out/.kio-cache/"` enables the on-disk cache; the
-# runner clears it first so the first run is unambiguously cold.
-#
-# The cache probe would surface per-snippet hit/miss lines to stderr,
-# but this case asserts on the validator's own stderr (empty for a
-# fully-passing run), so the probe stays off here. The cache's
-# determinism is asserted via the diff
-# between the two captures.
 set -eu
 
 # Ensure cold state.
 rm -rf out/.kio-cache
 
-cold_stdout=$(mktemp)
-cold_stderr=$(mktemp)
-warm_stdout=$(mktemp)
-warm_stderr=$(mktemp)
-cleanup() {
-  rm -f "$cold_stdout" "$cold_stderr" "$warm_stdout" "$warm_stderr"
-  rm -rf out
-}
-trap cleanup EXIT
+cold_stdout=$(mktemp "${TMPDIR:?}/cold_stdout.XXXXXXXX")
+cold_stderr=$(mktemp "${TMPDIR:?}/cold_stderr.XXXXXXXX")
+warm_stdout=$(mktemp "${TMPDIR:?}/warm_stdout.XXXXXXXX")
+warm_stderr=$(mktemp "${TMPDIR:?}/warm_stderr.XXXXXXXX")
 
 # Cold run — every snippet misses, every snippet writes.
 "$KIO_BIN" doc check >"$cold_stdout" 2>"$cold_stderr"

@@ -32,21 +32,40 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
           persist-credentials: false
-      - name: Install from an empty owned store and compile twice
+      - name: Build the launcher outside the installation under test
+        if: runner.os != 'Windows'
+        shell: sh
+        run: sh ci/bootstrap.sh
+      - name: Build the Windows launcher outside the installation under test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./ci/bootstrap.ps1
+      - name: Install from an empty store and run native examples twice
+        if: runner.os != 'Windows'
         shell: bash
         env:
           MISE_GITHUB_TOKEN: ${{ github.token }}
+          KIO_TOOLCHAINS_ROOT: ${{ runner.temp }}/kio-fresh-tools
         run: |
           set -euo pipefail
-          installer_temp="$RUNNER_TEMP"
-          if [ "$RUNNER_OS" = Windows ]; then
-            installer_temp=$(cygpath -u "$installer_temp")
-          fi
-          export TMPDIR="$installer_temp/kio-fresh-tmp"
-          mkdir -p "$TMPDIR" "$installer_temp/installer-receipt"
-          export KIO_TOOLCHAINS_ROOT
-          KIO_TOOLCHAINS_ROOT=$(mktemp -d "$installer_temp/kio-fresh-tools.XXXXXX")
-          sh ci/infra/toolchain-fresh-install.sh "$installer_temp/installer-receipt" 2>&1 | tee "$installer_temp/installer-receipt/install.log"
+          receipt="$RUNNER_TEMP/installer-receipt"
+          export TMPDIR="$RUNNER_TEMP/kio-fresh-tmp"
+          mkdir -p "$TMPDIR" "$receipt"
+          ./ci/target/debug/kio-ci toolchain test-install "$receipt" 2>&1 | tee "$receipt/install.log"
+      - name: Install from an empty Windows store and run native examples twice
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+          KIO_TOOLCHAINS_ROOT: ${{ runner.temp }}/kio-fresh-tools
+        run: |
+          $receipt = Join-Path $env:RUNNER_TEMP 'installer-receipt'
+          $env:TEMP = Join-Path $env:RUNNER_TEMP 'kio-fresh-tmp'
+          $env:TMP = $env:TEMP
+          New-Item -ItemType Directory -Path $receipt, $env:TEMP | Out-Null
+          ./ci/target/debug/kio-ci.exe toolchain test-install $receipt 2>&1 |
+            Tee-Object -FilePath (Join-Path $receipt 'install.log')
+          exit $LASTEXITCODE
       - name: Preserve installer evidence, including failures
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
@@ -84,7 +103,7 @@ jobs:
           selection: rust
       - name: Verify packaged crate without publishing
         working-directory: kio-rs
-        run: sh ../ci/package-kio.sh publish --dry-run --locked
+        run: ../ci/target/debug/kio-ci exec package-kio publish --dry-run --locked
   website:
     needs: container
     uses: ./.github/workflows/build-release-site.yml

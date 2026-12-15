@@ -1,10 +1,6 @@
 #!/bin/sh
-# Formatter parse failures retain the parser's help and replacement in both
-# file and stdin modes, with and without --check. No failing mode writes output
-# or changes the source; every invocation preserves the parse-error category.
 set -eu
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT HUP INT TERM
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 cp workdir/main.kio "$work/main.kio"
 for mode in file stdin check-file check-stdin; do
     case "$mode" in

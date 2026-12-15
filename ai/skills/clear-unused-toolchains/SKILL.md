@@ -20,9 +20,15 @@ notes. Use `git worktree list --porcelain` to locate the original checkout.
 On the execution host compare the record with the actual stores, including
 older roots no longer selected by the current shell.
 
-- Check each checkout's `.toolchains/`, explicit `KIO_TOOLCHAINS_ROOT`
-  values and paths in setup and CI logs. Inspect the bootstrap executable,
-  isolated mise data and the ordinary user mise store separately. Run
+- Compare the shared store printed by [native inspection](../../topics/ci-development.md#inspect-the-tool-store)
+  across worktrees. Check each checkout's `.toolchains/`, explicit `KIO_TOOLCHAINS_ROOT`
+  values and paths in setup and CI logs. Check `bootstrap/<version>/mise`
+  (`mise.exe` on Windows) against each checkout's `tools/toolchains/mise.version`.
+  Inspect the bootstrap executable, `mise/data/` for languages, `mise/helpers/`
+  for helpers and the ordinary user mise store separately.
+  Compare `kio-ci toolchain plan --core` and any selected `--helpers` with
+  the installed versions. Include the store named by `KIO_GENERAL_MISE_DATA_DIR`
+  when it differs from the project default. Run
   `mise ls --installed` with the matching executable and store settings.
   Resolve shims and aliases. A bare invocation can miss isolated installs.
 - Follow delegated installations to the configured Rustup and GHCup roots.
@@ -30,6 +36,12 @@ older roots no longer selected by the current shell.
   version used by Verus, browser downloads used as installed tools and
   optional audit helpers. Check direct installs against their actual paths
   and version output even if no package manager lists them.
+- Include the executables installed by `wasm-pack`. Check `WASM_PACK_CACHE`
+  and the platform's user cache for `.wasm-pack/`. Verify the paths used
+  by the build. Inspect `wasm-bindgen-*/wasm-bindgen`, its test runner and
+  `wasm-opt-*/bin/wasm-opt` with `--version`, including executable suffixes
+  where applicable. Keep each tool's libraries with its executable. Check
+  for builds in other projects using the same store and for active locks.
 - Inspect the host package manager's installation records and relevant
   executables on the search path. Include supporting utilities and link
   [container and VM software](../clear-container-resources/SKILL.md)

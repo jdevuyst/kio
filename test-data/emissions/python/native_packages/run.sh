@@ -2,9 +2,7 @@
 # SUBJECT: Independently installed Python libraries retain shared types and uninstall independently.
 # CONTRACT: specs/backends/python.md § Output layout and Typed stub.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-packages.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 mkdir "$scratch/normal" "$scratch/reverse"
 cp -R host "$scratch/normal/host"
 cp -R host "$scratch/reverse/host"

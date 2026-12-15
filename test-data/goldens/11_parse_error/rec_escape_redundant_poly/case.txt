@@ -1,0 +1,1 @@
+Crossing a closure boundary does not make unchanged type arguments polymorphic recursion.

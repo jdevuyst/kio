@@ -1,0 +1,4 @@
+Pin canonical `kio fmt` output for `op` declarations per
+specs/style.md § `op` patterns: one space between pattern tokens
+(including bracket-shaped patterns), compact body spacing, and no final
+separator after the canonical block.

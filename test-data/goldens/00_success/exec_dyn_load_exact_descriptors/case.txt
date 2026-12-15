@@ -1,0 +1,12 @@
+
+A loaded package may require same-leaf host declarations from different
+declaring modules. The image must retain their exact identities through
+loading, canonical alias resolution, literal evaluation, contract projection,
+adapter preflight, callback dispatch, and instantiation. A source-declared
+callback with interleaved shadowing binders is called both directly and
+through a local alias, pinning canonical alpha-renaming and its erased
+type/value runtime stages.
+Backend-only host attributes
+must not enter dynamic identity.
+
+POSIX sh only.

@@ -57,7 +57,7 @@ descriptor. The package name is only the input to that backend's default
 namespace derivation when no override is present; it is not backend artifact
 identity and never keys an override. Standard `run.args` files remain portable
 by spelling configured values as
-`--artifact-namespace <target-id>=<namespace>`; `ci/run-tests.sh` selects the
+`--artifact-namespace <target-id>=<namespace>`; `kio-ci` selects the
 current target's value before invoking the runner.
 
 Artifact loading and compilation are not interface discovery: QuickJS reads
@@ -401,13 +401,13 @@ identities—never recover one from a leaf, fixture, or generated source. Add or
 update the protocol registry tests and document the protocol family or
 roundtrip here.
 
-After changing shared protocols, run `sh ci/checks/hygiene/kio-test-runner-rs.sh`;
-even backend-specific protocols can affect every runner's registry and
+After changing shared protocols, run `kio-ci test run hygiene/kio-test-runner-rs`.
+Even backend-specific protocols can affect every runner's registry and
 projection tests.
 
 Keep `DYN_LOAD_PRIME_UNSUPPORTED_PROTOCOL_NAMES` in sync with the complete
 dynamic adapter coverage, including its export script and host fixtures. Run
-`sh ci/checks/repo-lint/dyn-load-prime-coverage.sh` from the repository root
+`kio-ci test run repo-lint/dyn-load-prime-coverage` from the repository root
 when adding or extending a protocol; [TESTING.md § Test layers](../../../TESTING.md#test-layers)
 defines the derived marker eligibility.
 
@@ -431,13 +431,24 @@ The case supplies no semantic host metadata.
 
 ## Runner build cache and compiler wrappers
 
-The Rust, Go, Haskell, and Swift runners require `KIO_TEST_RUNNER_BUILD_CACHE_DIR`. The harness sets it to a corpus/target-scoped directory (`<cache-base>/<target>`); each runner stores content-addressed compiled artifacts there so a warm run can skip the compiler entirely. The orchestrators default `<cache-base>` to a machine-stable shared location (`$XDG_CACHE_HOME/kio/<suite>/`, else `~/.cache/kio/<suite>/`) so sibling worktrees reuse one cache. Append `-- --cache-base=<dir>` to an orchestrator to pin it elsewhere; see [`INSTALL.md` § Caches](../../../INSTALL.md#caches) for the public cache inventory. The Rust runner caches **two** artifacts per golden — the package rlib and the driver bin — keyed by the `src/` tree, toolchain, target, and profile. The Go, Haskell, and Swift runners are **one-level**: a single final binary keyed by the toolchain identity, build flags, and the whole build tree (the emitted package plus the synthesized driver). The Haskell tree includes the emitted Cabal manifest and an isolated offline host project, and its identity includes both GHC and cabal-install versions. When `SDKROOT` is set, the Swift toolchain identity includes a digest of the resolved SDK path. Changing the destination of the default SDK symlink invalidates the cached binary. The Swift runner builds in two `swiftc` steps the way a real host does — the emitted package into its module (a **static** `lib<Ns>.a` + `.swiftmodule`), then a driver that `import`s and static-links it — but both steps run on one cache miss and stage one binary; static linking (no dynamic `.so`, no tempdir-relative rpath) is what keeps that binary relocatable enough to cache. All four share the generic cache machinery in `src/shared/build_cache/` via a per-backend adapter (`src/rust/rlib_cache/`, `src/go/bin_cache/`, `src/haskell/bin_cache/`, `src/swift/bin_cache/`).
+The Rust, Go, Haskell and Swift runners require `KIO_TEST_RUNNER_BUILD_CACHE_DIR`.
+`kio-ci` partitions the cache by suite, backend, generation baseline,
+environment and tool version. Sibling worktrees share the same cache under
+`$XDG_CACHE_HOME/kio/` or `~/.cache/kio/`. Use `kio-ci cache path --suite=goldens --backend=rust` to find
+the cache or pass `--cache-base=DIR` to a single suite to place that suite's
+partitions under `DIR`. See [the cache inventory](../../../INSTALL.md#caches).
+
+The Rust runner caches **two** artifacts per golden — the package rlib and the driver bin — keyed by the `src/` tree, toolchain, target, and profile. The Go, Haskell, and Swift runners are **one-level**: a single final binary keyed by the toolchain identity, build flags, and the whole build tree (the emitted package plus the synthesized driver). The Haskell tree includes the emitted Cabal manifest and an isolated offline host project, and its identity includes both GHC and cabal-install versions. When `SDKROOT` is set, the Swift toolchain identity includes a digest of the resolved SDK path. Changing the destination of the default SDK symlink invalidates the cached binary. The Swift runner builds in two `swiftc` steps the way a real host does — the emitted package into its module (a **static** `lib<Ns>.a` + `.swiftmodule`), then a driver that `import`s and static-links it — but both steps run on one cache miss and stage one binary; static linking (no dynamic `.so`, no tempdir-relative rpath) is what keeps that binary relocatable enough to cache. All four share the generic cache machinery in `src/shared/build_cache/` via a per-backend adapter (`src/rust/rlib_cache/`, `src/go/bin_cache/`, `src/haskell/bin_cache/`, `src/swift/bin_cache/`).
 
 The Java runner uses the cache directory when supplied. Both single-package
 and coexist runs cache a JAR containing the successful compilation's class
 files under their original relative paths. The key includes the ordered
 source paths and bytes, the synthesized driver, the JDK release and module
-image, the native `javac`, `java` and `jar` launchers, and the locale.
+image, the native `javac`, `java` and `jar` launchers, the locale and
+the JVM arguments supplied to `javac`. The [memory policy](../../README.md#scheduling-history)
+can set `KIO_TEST_RUNNER_JAVAC_SERIAL_GC=1` for HotSpot. Both the
+direct compile and the cache producer then pass `-J-XX:+UseSerialGC`
+to `javac`. The runtime JVM uses its ordinary options.
 Caching trusts the native tools in the caller's selected `JAVA_HOME`. If
 `javac` resolves elsewhere, the JDK uses a script launcher, or the
 environment supplies an external class path or Java options, the runner
@@ -445,7 +456,7 @@ compiles directly. The JVM always runs with the staged directory as its
 class path.
 
 Native compiler invocations share one Git-common scheduler resource with
-top-level Cargo. `ci/run-tests.sh` supplies `KIO_CI_SCHEDULE_DIR`; it supplies
+top-level Cargo. `kio-ci` sets `KIO_CI_SCHEDULE_DIR` and supplies
 `KIO_CI_SCHEDULE_COMPILER_JOBS` only for a numeric fixed override. Runner setup
 turns that state into an injected `CompilerAdmission` capability, using
 adaptive admission when the capacity variable is absent. The build cache itself is
@@ -475,7 +486,7 @@ it; Cargo's internal fan-out is outside this additional bound.
 See the [resource policy](../kio-ci-scheduler-rs/README.md#resources-and-acquisition-order)
 for eligible FIFO ordering and the root-tree scope.
 
-The native runners and `ci/schedule.sh --resource compiler` share the
+The native runners and `kio-ci exec` share the
 `kio-ci-scheduler` crate's `CompilerAdmission` implementation and this protocol:
 
 ```text
@@ -506,26 +517,24 @@ child is created suspended, assigned to a kill-on-close Job Object before it
 runs, and drained by active-process count. The generic explicit readiness hook
 runs after admission but before either inheritance mechanism: it closes the
 validated Unix lease inventory or breaks away from the Windows Job so a daemon
-can outlive the probe without pinning capacity. `ci/infra/sccache.sh`, not the
-Rust scheduler, owns sccache recognition and readiness. No readiness result is
-cached between commands. Keep the shell facade, library clients, this
-description, and the native process-tree self-tests in sync; the scheduler
-crate's own README is the full cross-platform protocol reference.
+can outlive the probe without pinning capacity. Readiness lasts for one
+compiler lease. Keep the library clients, this description and the native
+process-tree tests in sync with the [scheduler protocol](../kio-ci-scheduler-rs/README.md).
 The public capacity flag is documented in
 [`TESTING.md` § Local iteration](../../../TESTING.md#local-iteration); the explicit
 bypass contract lives in the [scheduler's resource policy](../kio-ci-scheduler-rs/README.md#resources-and-acquisition-order).
 
-**Runner-hygiene norm — no machine-shared state outside the cache root.** A runner writes machine-shared state only under `KIO_TEST_RUNNER_BUILD_CACHE_DIR` and the staging tempdirs the shared cache hands it. A toolchain's own default cache/state locations are *not* automatically inside that boundary: build caches (Go's `GOCACHE`), clang-style module caches (swiftc's `~/.cache/clang/ModuleCache`), and package-manager dirs each default to a machine-shared root and leak there unless the adapter redirects them. So every toolchain-default cache the adapter's compile touches is pinned per-compile under the staging tempdir (the Go adapter's `GOCACHE`, the Haskell adapter's Cabal configuration and store, the Swift adapter's `-module-cache-path`) or into the cache root — never left at its default. A deliberate exception (a cache genuinely cheaper to keep machine-shared) requires an explicit entry in the [public cache inventory](../../../INSTALL.md#caches) naming its scope and a matching explanation in this runner contract. This is enforced doc-to-reality by [`ci/checks/orchestrators/runner-cache-hermeticity.sh`](../../../ci/checks/orchestrators/runner-cache-hermeticity.sh): it runs one tiny golden per cache-backed standard runner with `XDG_CACHE_HOME` redirected to a scratch dir and fails on any file a runner writes there outside its own `kio/` cache root. The filesystem probe sees toolchain defaults that honor `XDG_CACHE_HOME`. Custom host scripts own their native build paths.
+**Runner-hygiene norm — no machine-shared state outside the cache root.** A runner writes machine-shared state only under `KIO_TEST_RUNNER_BUILD_CACHE_DIR` and the staging tempdirs the shared cache hands it. A toolchain's own default cache/state locations are *not* automatically inside that boundary: build caches (Go's `GOCACHE`), clang-style module caches (swiftc's `~/.cache/clang/ModuleCache`), and package-manager dirs each default to a machine-shared root and leak there unless the adapter redirects them. So every toolchain-default cache the adapter's compile touches is pinned per-compile under the staging tempdir (the Go adapter's `GOCACHE`, the Haskell adapter's Cabal configuration and store, the Swift adapter's `-module-cache-path`) or into the cache root — never left at its default. A deliberate exception (a cache genuinely cheaper to keep machine-shared) requires an explicit entry in the [public cache inventory](../../../INSTALL.md#caches) naming its scope and a matching explanation in this runner contract. Run `kio-ci test run runner-cache-hermeticity` to check each applicable adapter with a tiny golden. The check redirects `XDG_CACHE_HOME` and reports files the runner leaves there. Its artifact cache is separate. Custom host scripts own their native build paths.
 
 The cached artifacts are **path-neutral** so a populated cache reuses across worktrees: the Rust runner passes `--remap-path-prefix`, the Go runner passes `-trimpath`, and the Swift runner passes `-file-prefix-map` (swift's umbrella source-path remap). GHC has no source-path remap flag, so the Haskell runner strips no path and requests no debug information. Reuse across directories is keyed from the project inputs rather than its staging path. With no debug info swiftc likewise embeds no build path at any `-O` level even without the remap, so `-file-prefix-map` is belt-and-suspenders; swiftc does stamp a per-invocation random module hash into the binary (the `.swift_modhash` section), so Swift outputs are not byte-identical across compiles — but the cache content-addresses by *inputs* (the source bytes), so the modhash nonce does not impair cross-worktree reuse.
 
-`KIO_TEST_RUNNER_BUILD_CACHE_SIZE` is optional at the runner level (unset = unbounded). When set, it caps the persistent runner build cache and prunes least-recently-used entries after successful writes. Plain bytes and binary `K` / `M` / `G` / `T` suffixes are accepted. The orchestrators set a default size-LRU cap so the shared cache self-bounds; the cap is per impl-target (each runner prunes only its own `<cache-base>/<target>/` subtree). Export this variable before invoking an orchestrator to override its default cap; see [`INSTALL.md` § Caches](../../../INSTALL.md#caches).
+`KIO_TEST_RUNNER_BUILD_CACHE_SIZE` is optional at the runner level (unset = unbounded). When set, it gives the persistent runner build cache a size budget. After a successful write the runner prunes least-recently-used idle entries. It can stay over budget while other entries are in use. Plain bytes and binary `K` / `M` / `G` / `T` suffixes are accepted. The orchestrators set a default size-LRU cap so each partition stays within its own budget when idle entries can be removed. Export this variable before invoking `kio-ci` to override the default 8G per partition. See [`INSTALL.md` § Caches](../../../INSTALL.md#caches).
 
-`KIO_TEST_RUNNER_COMPILER_WRAPPER` is optional. The Rust runner treats it as an opaque `<wrapper> rustc ...` command, so setting `KIO_TEST_RUNNER_COMPILER_WRAPPER=sccache` accelerates cache misses without changing the cache key (which uses the real rustc identity). The explicit shell adapter is the sole sccache name recognizer: for its small declared tool vocabulary it accepts POSIX or Windows path separators, strips the native `.exe` suffix, and normalizes ASCII case; it sets `SCCACHE_IDLE_TIMEOUT=0` and registers the generic last-safe-point hook after compiler admission. A direct runner invocation outside that adapter must provide the equivalent environment and generic readiness-hook configuration explicitly; neither the Rust scheduler nor the runner infers it from a tool name. Restarting sccache while compilation is in flight would reopen the inherited-lease hazard described above. The JS, Go, Java, Haskell, and Swift runners have no `sccache`-compatible compiler invocation (`sccache` wraps C/C++/rustc-shaped compilers and rejects `go` / `javac` / `ghc` / `swiftc`) and ignore the variable; their build cache or direct compiler invocation is the only acceleration layer.
+`KIO_TEST_RUNNER_COMPILER_WRAPPER` is optional. The Rust runner treats it as an opaque `<wrapper> rustc ...` command, so setting `KIO_TEST_RUNNER_COMPILER_WRAPPER=sccache` accelerates cache misses without changing the cache key (which uses the real rustc identity). The [shared sccache adapter](src/shared/sccache.rs) recognizes the exact basename `sccache` or `sccache.exe` with either path separator and ASCII case folding. It sets `SCCACHE_IDLE_TIMEOUT=0` on the probe and compiler command. On a cache miss the runner requests an isolated `--dist-status` probe after admission. If the probe fails, compilation stops. Never restart sccache while compilation is in flight. The JS, Go, Java, Haskell, and Swift runners have no `sccache`-compatible compiler invocation (`sccache` wraps C/C++/rustc-shaped compilers and rejects `go` / `javac` / `ghc` / `swiftc`) and ignore the variable; their build cache or direct compiler invocation is the only acceleration layer.
 
 `KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER` is an independent internal debug seam. Its value is one nonempty opaque executable path, never shell-split and never extended with inline arguments. Each actual native compile is nested beneath it: Rust cache misses use `<observer> <wrapper> rustc ...` when the cache wrapper is enabled and `<observer> rustc ...` otherwise; Go, Java, Haskell, Swift, and the distinct Rust/Swift coexist routes use `<observer> <compiler> ...`. The fully nested command is assembled before `CompilerAdmission::acquire_native_for`, so the outer observer receives the compiler lease and unchanged cwd, environment, stdio, and status behavior. Haskell additionally runs `cabal list-bin` under the observer after its admitted build; that metadata lookup needs no compiler permit. Toolchain identity/version probes and runtime launches stay bare. Since the observer is applied only inside an artifact producer, warm cache hits and same-key waiters do not invoke it; it is absent from artifact keys and `meta.json`.
 
-Readiness classification peels this layer only when argv[0] exactly equals the configured observer value, before any tool-basename recognition. It then inspects the exact inner old command, so even an observer executable whose basename is `rustc` cannot hide an inner sccache wrapper. The scheduler remains tool-agnostic; `ci/infra/sccache.sh` owns both this structural peel and sccache recognition.
+The runner uses the configured wrapper directly to prepare the probe. An observer named `rustc` cannot hide a wrapper, and an observer named `sccache` cannot trigger a probe on its own.
 
 `KIO_TEST_RUNNER_CACHE_DISABLE=1` disables persistent runner cache behavior and compiler wrappers; the Rust, Go, Haskell, and Swift runners use a fresh temporary cache for the invocation instead. The Java runner compiles directly. It does not disable `KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER`, so every resulting cold compile remains observable. Unset, empty, or `0` leaves caching enabled; any other value is a usage error.
 

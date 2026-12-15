@@ -1,0 +1,7 @@
+
+Dyn-load regression: a host vendors dyn_load_prime, loads a guest Prime image
+at runtime, and calls exports whose interpreted bodies call hostapi.loop.
+The nested export calls loop from inside a loop step, so the interpreter must
+keep the fold on its own continuation stack.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.

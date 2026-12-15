@@ -221,14 +221,14 @@ impl CompilerAdmission {
         })
     }
 
-    /// Resolve the scheduler context inherited from `ci/run-tests.sh`.
+    /// Resolve the scheduler context inherited from the test runner.
     ///
     /// Environment parsing lives here, at runner setup. The build cache
     /// receives the resulting capability and never reads scheduler variables.
     pub fn from_env() -> Result<Self, Error> {
         let readiness_hook = ReadinessHook::from_env()?;
         let held = held_resources_from_env()?;
-        let mut admission = Self::from_schedule_env(&held)?;
+        let mut admission = Self::from_schedule_env(&held, None)?;
         if !held.contains(HeldResource::Compiler) {
             admission.readiness_hook = readiness_hook;
         }
@@ -242,10 +242,13 @@ impl CompilerAdmission {
     /// through arguments and must not accidentally inherit that library hook.
     pub(crate) fn from_scheduler_env() -> Result<Self, Error> {
         let held = held_resources_from_env()?;
-        Self::from_schedule_env(&held)
+        Self::from_schedule_env(&held, None)
     }
 
-    fn from_schedule_env(held: &HeldResources) -> Result<Self, Error> {
+    pub(crate) fn from_schedule_env(
+        held: &HeldResources,
+        root: Option<&Path>,
+    ) -> Result<Self, Error> {
         match env::var("KIO_CI_SCHEDULE") {
             Ok(value) if value == "DISABLE" => return Ok(Self::disabled()),
             Ok(value) if !value.is_empty() => {
@@ -267,7 +270,10 @@ impl CompilerAdmission {
             return Self::reusing(*held);
         }
 
-        let Some(raw_dir) = env::var_os("KIO_CI_SCHEDULE_DIR") else {
+        let Some(raw_dir) = root
+            .map(|path| path.as_os_str().to_owned())
+            .or_else(|| env::var_os("KIO_CI_SCHEDULE_DIR"))
+        else {
             return Ok(Self::disabled());
         };
         if raw_dir.is_empty() {
@@ -447,10 +453,7 @@ impl CompilerAdmission {
             ));
         }
         permit.prepare_for(command)?;
-        Ok(AdmittedCommand {
-            _permit: permit,
-            command,
-        })
+        Ok(AdmittedCommand { permit, command })
     }
 
     /// Admit a native compilation tree, retaining an inherited root's class.
@@ -460,6 +463,22 @@ impl CompilerAdmission {
         input: NativeCompileInput,
     ) -> Result<AdmittedCommand<'command>, Error> {
         self.clone().for_native_input(input).acquire_for(command)
+    }
+
+    /// Prepare a wrapper that can start a daemon. A reused compiler lease
+    /// or a caller-supplied readiness hook already covers this launch.
+    pub fn acquire_native_with_probe<'command>(
+        &self,
+        command: &'command mut Command,
+        input: NativeCompileInput,
+        probe: Command,
+    ) -> Result<AdmittedCommand<'command>, Error> {
+        let admitted = self.acquire_native_for(command, input)?;
+        if self.readiness_hook.is_none() && !matches!(self.context, AdmissionContext::Inherited(_))
+        {
+            admitted.permit.check_readiness(probe)?;
+        }
+        Ok(admitted)
     }
 
     pub(crate) fn run_readiness_hook(&self, target: &Command) -> Result<Option<ExitStatus>, Error> {
@@ -980,7 +999,7 @@ enum PermitContext {
 /// a bare permit alongside `&mut Command` would let an otherwise-correct
 /// caller bypass that ordering by invoking `Command::status` directly.
 pub struct AdmittedCommand<'command> {
-    _permit: CompilerPermit,
+    permit: CompilerPermit,
     command: &'command mut Command,
 }
 
@@ -990,11 +1009,32 @@ impl AdmittedCommand<'_> {
     }
 
     pub fn output(self) -> std::io::Result<Output> {
-        crate::process_supervisor::output(self.command)
+        self.capture(None)
+            .map_err(crate::process_supervisor::CaptureError::into_io)
+    }
+
+    pub(crate) fn capture(
+        self,
+        input: Option<std::fs::File>,
+    ) -> Result<Output, crate::process_supervisor::CaptureError> {
+        crate::process_supervisor::capture(self.command, input)
     }
 }
 
 impl CompilerPermit {
+    pub(crate) fn check_readiness(&self, mut probe: Command) -> Result<(), Error> {
+        let program = PathBuf::from(probe.get_program());
+        let status =
+            crate::isolated_readiness(&mut probe).map_err(|error| Error::io(&program, error))?;
+        if !status.success() {
+            return Err(Error::invalid(
+                program,
+                format!("readiness check failed with {status}"),
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn prepare_for(&self, command: &mut Command) -> Result<(), Error> {
         self.inherit_into(command)?;
         match &self.context {
@@ -1555,15 +1595,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("timed out waiting for {}", path.display());
-    }
-
-    #[cfg(unix)]
-    fn schedule_script() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(3)
-            .unwrap()
-            .join("ci/schedule.sh")
     }
 
     #[cfg(unix)]
@@ -2413,21 +2444,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(relative);
     }
 
+    // Exercise the same foreground entry used by `kio-ci exec`. The parent
+    // holds the only slot and must observe the last child before releasing it.
     #[cfg(unix)]
     #[test]
-    fn acquire_for_child_reenters_the_scheduler_facade_without_deadlock() {
+    #[ignore]
+    fn reentry_marker_fixture() {
+        let held = std::env::var("KIO_CI_SCHEDULE_HELD").unwrap();
+        std::fs::write(std::env::var_os("ADMITTED").unwrap(), held).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn compiler_reentry_fixture() {
+        let root = PathBuf::from(std::env::var_os("KIO_CI_SCHEDULE_DIR").unwrap());
+        let mut mark = Command::new(std::env::current_exe().unwrap());
+        mark.args(["--ignored", "reentry_marker_fixture"]);
+        let code = crate::Standalone::Compiler.run(&root, mark, []).unwrap();
+        assert_eq!(code, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn acquire_for_child_reenters_the_native_scheduler_without_deadlock() {
         let root = root("child-scheduler-reentry");
         std::fs::create_dir_all(&root).unwrap();
         let admitted = root.join("admitted");
-        let mark = write_script(&root, "mark.sh", "#!/bin/sh\nset -eu\n: >\"$ADMITTED\"\n");
         let admission = CompilerAdmission::shared(root.clone(), 1).unwrap();
-        let mut command = Command::new("sh");
+        let mut command = Command::new(std::env::current_exe().unwrap());
         command
-            .arg(schedule_script())
-            .arg("--resource")
-            .arg("compiler")
-            .arg("--")
-            .arg(&mark)
+            .args(["--ignored", "compiler_reentry_fixture"])
             .env("KIO_CI_SCHEDULE_DIR", &root)
             .env("KIO_CI_SCHEDULE_COMPILER_JOBS", "1")
             .env("ADMITTED", &admitted)
@@ -2456,6 +2503,14 @@ mod tests {
         assert!(
             completed && status.success(),
             "nested scheduler admission did not reuse the Rust-held permit"
+        );
+        let expected = super::held_resources_from_env()
+            .unwrap()
+            .with_requested(HeldResource::Compiler)
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(admitted).unwrap(),
+            expected.encode()
         );
         let _ = std::fs::remove_dir_all(root);
     }

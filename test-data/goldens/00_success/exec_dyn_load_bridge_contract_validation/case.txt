@@ -1,0 +1,16 @@
+
+Dynamic loading revalidates the package bridge contract from the image text:
+every bridge glob matches at least one module, and every host-bearing module
+transitively reachable from a bridged module is itself bridged. The
+hidden-host chain crosses both a selective-import edge and a qualified-import
+edge. A separate ordering probe pins stable diagnostics when multiple hidden
+host modules are reachable through different import forms. The control admits
+the host-bearing module while leaving the host-free middle module internal. A
+present manifest without a bridge and an explicit empty bridge both export
+nothing, while a true manifest-less image retains the documented all-public
+fallback.
+
+The host vendors the live dyn_load_prime POC sources, then replaces only its
+own entry module and package manifest.
+
+POSIX sh only.

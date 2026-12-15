@@ -1,0 +1,2 @@
+A fence with {} (standalone) inside a /// doc-comment is a runner
+error. Inside doc-comments only {@} and {ignore} are supported.

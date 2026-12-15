@@ -1,7 +1,6 @@
 #!/bin/sh
 set -eu
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
 cp workdir/*.kio "$scratch/"
 cd "$scratch"
 "$KIO_BIN" check

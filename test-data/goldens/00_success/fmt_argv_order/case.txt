@@ -1,0 +1,2 @@
+Explicit selections retain argv order, including overlapping directories;
+each directory and the no-argument walk retain deterministic path order.

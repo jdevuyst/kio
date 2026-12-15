@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: Rust signatures name source-owned rows and contextual polymorphic occurrences, including an anonymous field and an existential continuation.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust-rank-signatures.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 src=out/rust/src

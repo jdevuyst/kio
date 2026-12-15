@@ -1,0 +1,1 @@
+Shared diagnostic phase only; no generated host artifact is consumed.

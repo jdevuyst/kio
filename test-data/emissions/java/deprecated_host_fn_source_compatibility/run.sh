@@ -3,9 +3,7 @@
 set -eu
 
 case_dir=$(pwd)
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp -R "$case_dir/host" "$scratch/host"
 rm -rf "$scratch/out"
 mkdir -p "$scratch/classes" "$scratch/java-tmp"

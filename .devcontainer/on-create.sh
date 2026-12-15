@@ -27,15 +27,16 @@ REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 cd "$REPO_ROOT"
 
 # Reconcile a mounted checkout with the baked core pool, without account config.
-sh ci/impl-toolchain.sh install-core
-toolchain_exports=$(sh ci/impl-toolchain.sh toolchain-env js,ts,python,rust --core)
+ci=$(sh ci/bootstrap.sh)
+"$ci" toolchain install --core
+toolchain_exports=$("$ci" toolchain env --core --format=sh)
 eval "$toolchain_exports"
 
 cargo_fetch_workspace() {
   ws=$1
   if [ -f "$ws/Cargo.toml" ]; then
     echo "on-create: cargo fetch in $ws"
-    ( cd "$ws" && sh "$REPO_ROOT/ci/cargo.sh" fetch )
+    ( cd "$ws" && "$ci" exec cargo fetch )
   else
     echo "on-create: skipping $ws (no Cargo.toml)"
   fi
@@ -59,7 +60,7 @@ cargo_fetch_workspace ci/infra/kio-prime-check-rs
 cargo_fetch_workspace ci/infra/kio-test-runner-rs
 
 # Node toolchains.
-npm_ci_dir ci/infra/highlight-agreement-js
+npm_ci_dir tools/highlight-agreement-js
 npm_ci_dir tools/vscode-kio
 
 # Note: we deliberately do NOT run `npm run package` here. vsce v3's

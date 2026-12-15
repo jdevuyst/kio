@@ -25,7 +25,7 @@ test-data/contrib/**/out/
 docs/out/
 
 # rlib cache root, populated by the test runner via --cache.
-# See ci/run-tests.sh's --cache-base and ci/checks/orchestrators/golden-tests.sh.
+# See kio-ci test run --cache-base and kio-ci cache info.
 /.kio-cache/
 
 # Node.js dependencies — pulled in by the highlight-agreement
@@ -48,11 +48,7 @@ website/.vitepress/public/blog/
 website/.vitepress/public/history-assets/
 kio-repl-wasm/target/
 
-# Reporting-harness scratch. reports/*.sh write run directories and
-# coverage/mutation artifacts under a repo-root target/ (e.g.
-# target/reports/kio-gen-coverage-delta/). There is no root Cargo
-# crate, so nothing else writes here; per-crate target/ dirs are
-# ignored by each crate's own .gitignore.
+# Keep scratch created by older CI versions out of the index.
 /target/
 
 # Project-owned target-language installations and manager state.

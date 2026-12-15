@@ -1,0 +1,11 @@
+Cold / warm determinism: two consecutive `kio doc` runs against
+the same input must produce byte-identical output, with the
+second run hitting every cache entry. The build block's
+`cache "out/.kio-cache/"` enables the on-disk cache; the
+runner clears it first so the first run is unambiguously cold.
+
+The cache probe would surface per-snippet hit/miss lines to stderr,
+but this case asserts on the validator's own stderr (empty for a
+fully-passing run), so the probe stays off here. The cache's
+determinism is asserted via the diff
+between the two captures.

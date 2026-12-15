@@ -1,9 +1,7 @@
 #!/bin/sh
-# Package diagnostics expose the same offline and release-pinned web routes as help.
 set -eu
 mkdir -p out
 work=$(mktemp -d out/manual-routes.XXXXXX)
-trap 'rm -rf "$work"' EXIT HUP INT TERM
 check_route() {
   set +e
   (cd "$work" && "$KIO_BIN" "$@") >"$work/stdout" 2>"$work/stderr"

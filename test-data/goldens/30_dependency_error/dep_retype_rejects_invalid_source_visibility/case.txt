@@ -1,0 +1,1 @@
+Retyping cannot erase an invalid source signature visibility edge.

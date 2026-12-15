@@ -1,43 +1,4 @@
 #!/bin/sh
-# `kio dep update` is ATOMIC across multiple dependencies: when one
-# dependency's honesty gate blocks a sealed break, NO dependency's lock is
-# advanced — not even a compatible one processed earlier in the run.
-# HERMETIC + DETERMINISTIC.
-#
-# Subject: two git dependencies are re-pinned in one `kio dep update`.
-# `alib` (sorts first, so it is processed first) moves A -> B compatibly;
-# `blib` moves A -> B with a breaking change to its *sealed* contract
-# (it drops the `second` export, sealed as v2). Both packages are selected
-# explicitly from nested directories: old and new sealed contracts must come
-# from those selected manifests. The breaking move blocks the whole command
-# (exit 30). The fix under test stages every re-pin and
-# commits the locks only after all gates pass, so the block leaves *both*
-# locks pinned to A — `alib`'s included. Before the fix, `alib`'s lock was
-# written the moment its own gate passed, so it advanced to B while its
-# committed tree still reflected A: a partial, inconsistent state.
-#
-# The script:
-#   1. Assembles `alib` and `blib`, each at commit A, and pins the
-#      consumer's two lockfiles to A.
-#   2. Advances both repos to commit B — `alib` compatibly (a comment-only
-#      change), `blib` breakingly (drop `second`, sealed v2). FIXED commit
-#      metadata keeps every SHA reproducible.
-#   3. Asserts a plain `kio dep update` errors (exit 30) AND leaves BOTH
-#      locks pinned to A — the atomicity invariant.
-#   4. Asserts `kio dep update --allow-breaking` then advances both to B
-#      (exit 0), and builds + runs the consumer against the re-pinned
-#      dependencies to confirm the healed tree is consumable.
-#
-# A custom run.sh is justified: the standard run.args path cannot assemble
-# two git repositories or advance each across two commits, and the
-# consumer's `.dep.kio` URLs point at per-run scratch repositories. The git
-# operations are offline; `KIO_CACHE_HOME` is redirected into the scratch
-# tree so the clone cache is isolated.
-#
-# `IS_KIO_PRIME` is a syntax-only assertion that the committed modules
-# are Kio'-grammatical. `SKIP_KIO_PRIME_RUN` excludes direct Prime
-# semantic execution because the natural surface source relies on
-# universal-argument inference. The regular full-surface run remains covered.
 set -u
 
 fail() {
@@ -47,8 +8,7 @@ fail() {
 
 command -v git >/dev/null 2>&1 || fail "git is required for this test"
 
-scratch=$(mktemp -d) || fail "cannot make scratch dir"
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || fail "cannot make scratch dir"
 
 KIO_CACHE_HOME="$scratch/kio-cache"
 export KIO_CACHE_HOME

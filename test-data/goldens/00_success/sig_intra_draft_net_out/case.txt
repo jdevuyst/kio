@@ -1,0 +1,10 @@
+Intra-draft net-out advisory. When an item is added then removed within
+the OPEN (unsealed) draft before sealing, `kio sig stage` names it in a
+warning. The net-out itself is correct (the recompute is
+diff(sealed, live)); the recorded draft holds no spurious change for
+the item. The case asserts: the warning fires and names the item, the
+recomputed draft records no change for it, and `kio sig stage` still
+exits 0.
+
+The flow mutates the package, so it runs in a private scratch copy of
+`workdir`.

@@ -21,7 +21,7 @@
 //
 // Cross-tokenizer agreement with `kio debug tokens` (the
 // reference) is verified at build time by
-// `ci/checks/orchestrators/highlight-agreement.sh`; the extension refines
+// `kio-ci test run highlight-agreement`; the extension refines
 // these grammars with source-local macro bindings before painting tokens. The highlighting
 // path runs identically on desktop and web (vscode.dev /
 // github.dev) — no `node:*` imports, WASM loads via the

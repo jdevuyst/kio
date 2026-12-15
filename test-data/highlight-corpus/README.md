@@ -5,9 +5,9 @@ Hand-written fixtures exercising the canonical token-kind vocabulary
 fixture is run through `kio debug tokens` and the resulting
 JSON is locked in `expected.tokens.json`.
 
-The CI gate, `ci/checks/orchestrators/highlight-agreement.sh`, checks the
+The CI gate, `kio-ci test run highlight-agreement`, checks the
 stored bytes and passes the same compiler output to the editor comparisons.
-Use `sh ci/highlight-tokens.sh <filter>` for a focused snapshot diff.
+Use `kio-ci test snapshots highlight-tokens <filter>` for a focused snapshot diff.
 Add `-u` to refresh the matching snapshots after an intentional output
 change. Omit the filter to select every fixture.
 

@@ -1,39 +1,4 @@
 #!/bin/sh
-# Conformance-check every `kio` `--help` surface against the
-# audit-cli-output §C2 / §C4 contract (ai/skills/audit-cli-output/SKILL.md).
-#
-# The subcommand list is derived from the binary's own `Subcommands:`
-# block, so a build that feature-gates out `lsp` / `repl` is checked for
-# exactly the surface it ships (specs/cli.md § `kio completions` documents
-# that the advertised set follows the built-in features).
-#
-# Help-text *wording* is implementation-specific (the same convention
-# specs/exit-codes.md applies to error messages), so this case pins the
-# four §C2 *structural* elements per subcommand, not prose:
-#   1. a `Usage: kio <name> …` synopsis as the first line;
-#   2. an offline-first Exit-codes block with its retained web URL;
-#   3. an offline-first spec footer with its retained web anchor;
-#   4. every offline file operand resolves through the actual manual.
-# The top-level `kio --help` is §C4, not §C2: it carries the same dual-route
-# footer (no `#anchor`) and lists `--no-cache` under Options, but has no
-# per-subcommand Exit-codes block.
-#
-# Two further conformance layers beyond the four structural elements:
-#   - Anchor resolution: every `specs/cli.md#<anchor>` a footer emits must
-#     name a real heading of specs/cli.md. The heading slugs are computed
-#     here (lowercase; drop backticks / brackets / angle-brackets / dots;
-#     spaces become dashes), so a footer pointing at a renamed or deleted
-#     heading is caught as a dangling link.
-#   - Container children: `kio doc`, `kio cache`, `kio dep`, and `kio sig`
-#     each dispatch to child subcommands; their `kio <container> <child>
-#     --help` surfaces get the same §C2 + anchor checks, so a child's
-#     footer (e.g. `#kio-dep-fetch---dry-run-name`) is conformance-checked
-#     too, not just the container's.
-#
-# <BASE> (the pinned KIO_DOCS_BASE_URL) is read from the top-level footer
-# rather than hardcoded, so this case tracks the base across a version bump
-# instead of becoming an untracked version mirror — version-check.sh already
-# pins the literal value against the repo version.
 set -u
 
 fail() {

@@ -1,18 +1,15 @@
 #!/bin/sh
-# Public loader member signatures retain their lexical binder scopes.
-
 set -eu
 
 CASE_DIR=$(pwd)
-REPO_ROOT=$(CDPATH='' cd -- "$CASE_DIR" && while [ ! -d test-data ] && [ "$(pwd)" != / ]; do cd ..; done && pwd)
+REPO_ROOT=${KIO_TEST_ROOT:?}
 PKG_SRC="$REPO_ROOT/test-data/poc/dyn_load_prime/workdir"
 if [ ! -d "$PKG_SRC" ]; then
   printf 'exec_dyn_load_member_signature_scopes: cannot locate dyn_load_prime sources from %s\n' "$CASE_DIR" >&2
   exit 2
 fi
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 
 for f in "$PKG_SRC"/*.kio; do
   base=$(basename "$f")

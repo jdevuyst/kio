@@ -1,0 +1,2 @@
+A consumer cannot make an imported private newtype part of a public
+elaborator merely by capturing one of the newtype's public members.

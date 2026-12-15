@@ -169,7 +169,7 @@ so the agreement is visible, not just asserted.
 ## Running
 
 ```sh
-sh ci/checks/orchestrators/castle-tests.sh -- segment_tree_lazy
+kio-ci test run castles/segment_tree_lazy
 ```
 
 What this adds to the corpus: the first **deferred-update** data structure —

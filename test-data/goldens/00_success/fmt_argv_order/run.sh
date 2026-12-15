@@ -1,9 +1,6 @@
 #!/bin/sh
-# Explicit selections retain argv order, including overlapping directories;
-# each directory and the no-argument walk retain deterministic path order.
 set -eu
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 mkdir -p "$work/d/inner" "$work/.originals/d/inner"
 for module in z a d/z d/a d/inner/m; do
   printf 'mod %s;fn main(){()}\n' "$module" > "$work/$module.kio"

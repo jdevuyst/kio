@@ -36,8 +36,13 @@ if [ ! -f kio-rs/Cargo.toml ]; then
   exit 0
 fi
 
-toolchain_exports=$(sh ci/impl-toolchain.sh toolchain-env rust --core)
-eval "$toolchain_exports"
-
 echo "refresh-kio: cargo build --bin kio (the language server's binary)"
-( cd kio-rs && sh "$REPO_ROOT/ci/cargo.sh" build --bin kio )
+# The lifecycle test already holds a work permit. Reuse its launcher
+# so the hook never tries to bootstrap a scheduler inside that permit.
+ci=${KIO_DEVCONTAINER_CI:-}
+if [ -z "$ci" ]; then
+  ci=$(sh ci/bootstrap.sh)
+fi
+toolchain_exports=$("$ci" toolchain env --core --format=sh)
+eval "$toolchain_exports"
+( cd kio-rs && "$ci" exec cargo build --bin kio )

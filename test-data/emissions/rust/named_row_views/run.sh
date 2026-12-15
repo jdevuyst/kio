@@ -1,10 +1,7 @@
 #!/bin/sh
 # SUBJECT: Source row aliases and their views preserve canonical Rust products and nominal visibility.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust-row-views.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 grep -Eq 'fn lookup.*shapes::contacts::Contact<Self>' out/rust/src/host.rs

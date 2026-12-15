@@ -1,0 +1,7 @@
+POC for `option` — an `Option(A)` library built on Kio's native sums
+via the `labels`-shape `present(A) | .`, with constructors,
+eliminators, functor / applicative / monad, combinators, a bridge to
+bare `A | .` sums, host-backed fold-driven collection helpers, and a
+small operator DSL. The library package declares the host capabilities
+it needs directly; the nested demo package imports it as a dependency
+and rehosts those requirements to the runner's `testapi/*` modules.

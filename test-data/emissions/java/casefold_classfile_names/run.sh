@@ -3,9 +3,7 @@
 # CONTRACT: specs/backends/README.md, Source-derived public names; specs/backends/java.md, Item naming.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-classfile-names.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 mkdir "$scratch/java-tmp"

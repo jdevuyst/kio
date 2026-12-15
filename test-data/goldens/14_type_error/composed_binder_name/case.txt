@@ -1,0 +1,1 @@
+A synthesized mismatch reports the written quantifier after alpha-renaming.

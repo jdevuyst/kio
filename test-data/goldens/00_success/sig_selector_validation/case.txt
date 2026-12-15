@@ -1,0 +1,8 @@
+`kio sig` package-selector validation + deduplication:
+
+  - a non-`*.pkg.kio` existing file (`notes.txt`) is an input error
+    (exit 40), not a silently-accepted selector;
+  - a `*.pkg.kio` file selector works (exit 0);
+  - duplicate / overlapping selectors (`. .`, `. app.pkg.kio`) collapse
+    to one package, so a mutating `commit` advances the generation
+    exactly once instead of double-mutating.

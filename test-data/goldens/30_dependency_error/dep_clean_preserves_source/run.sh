@@ -1,9 +1,7 @@
 #!/bin/sh
-# A dependency declares its own original package inside the tree it would clean.
 set -eu
 original=$PWD/workdir
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
 cp -R "$original" "$scratch/consumer"
 cd "$scratch/consumer"
 status=0

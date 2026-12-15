@@ -1,0 +1,15 @@
+
+Dyn-load regression (wrapped headers): the emitter wraps a fn header
+that overflows the 100-column budget into the leading-comma multi-line
+form; the
+loader's param scanners must read the comma-led parameter lists (a
+regression here left every wrapped fn's params unbound).
+
+The host vendors the live test-data/poc/dyn_load_prime/workdir/ package
+(the single source of truth — no committed fork) alongside this case's
+own testapi/main host module and manifest, exactly as
+exec_dyn_load_integration does.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

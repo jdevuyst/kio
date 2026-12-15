@@ -1,8 +1,6 @@
 #!/bin/sh
-# The JS target selects the full compiler. The case uses its public LSP.
 set -eu
 scratch=$(mktemp -d "${TMPDIR:?}/lsp-multiple-packages.XXXXXXXX")
-trap 'rm -rf "$scratch"' EXIT
 cp -R workdir "$scratch/project"
 cd "$scratch/project"
 python3 - <<'PY'

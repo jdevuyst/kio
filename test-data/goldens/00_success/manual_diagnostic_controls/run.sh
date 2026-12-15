@@ -1,5 +1,4 @@
 #!/bin/sh
-# Rejected manual arguments never echo terminal control sequences verbatim.
 set -eu
 mkdir -p out
 escape=$(printf '\033')

@@ -3,15 +3,13 @@
 # CONTRACT: specs/backends/haskell.md, Native module conflicts.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.haskell-portable-directories.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
+scratch=$PWD
 CABAL_DIR="$scratch/cabal"
 export CABAL_DIR
 unset CABAL_CONFIG
 mkdir -p "$CABAL_DIR"
 printf 'active-repositories: :none\n' > "$CABAL_DIR/config"
 
-cp -R workdir "$scratch/workdir"
 cp -R workdir "$scratch/generated-first"
 cp -R workdir "$scratch/source-first"
 cp source-first/app.sig.kio "$scratch/source-first/app.sig.kio"

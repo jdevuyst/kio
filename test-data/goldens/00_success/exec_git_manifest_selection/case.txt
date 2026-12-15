@@ -1,0 +1,6 @@
+Two nested packages share a Git checkout and internal names but remain
+independent aliases. A shallow decoy must not affect explicit selection.
+Runtime output proves fetch pinning, update, and same-commit selector
+change/removal/addition. A missing selected manifest aborts all staged locks.
+Custom scripting supplies the hermetic local Git repository and moving ref.
+Direct Prime execution is excluded because ordinary calls infer type arguments.

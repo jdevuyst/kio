@@ -1,6 +1,4 @@
 #!/bin/sh
-# JS is only the routing target for this frontend-only public LSP case;
-# no generated backend output is consumed.
 set -eu
 
 cd workdir

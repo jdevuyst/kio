@@ -2,9 +2,7 @@
 # SUBJECT: The fixed Python static support namespace remains separate from a package with the same source name.
 # CONTRACT: specs/backends/python.md § Output layout
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-static-support.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 test -f out/python/src/kio_static_/__init__.py

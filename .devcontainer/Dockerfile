@@ -44,7 +44,7 @@ RUN apt-get update \
 
 # ----- VS Code Electron and Firefox runtime libraries -----------------
 #
-# `@vscode/test-electron` (run by `ci/checks/orchestrators/vscode-e2e.sh`) downloads
+# `@vscode/test-electron` (used by the editor check) downloads
 # the upstream VS Code binary into the workspace and exec's it inside
 # Xvfb. VS Code is an Electron app and links against the GUI stack
 # below; the minimal devcontainer base ships almost none of these,
@@ -90,39 +90,41 @@ RUN apt-get update \
 
 # ----- mise-managed toolchains ---------------------------------------
 #
-# The image installs only core development tools. Target-language storage
-# is separate from general helpers, and caller Cargo configuration remains
-# in CARGO_HOME rather than the provisioning manager's private Cargo home.
+# The image installs only core development tools. Language tools and helpers
+# share the project root. Caller Cargo configuration remains in CARGO_HOME.
 #
 # The build-push workflow passes the GitHub token as a BuildKit secret
 # so GitHub-backed release metadata can authenticate without baking a
 # token into an image layer.
 
 ENV KIO_TOOLCHAINS_ROOT=/opt/kio-toolchain/.toolchains \
-    KIO_GENERAL_MISE_DATA_DIR=/usr/local/share/mise \
-    MISE_DATA_DIR=/usr/local/share/mise \
     CARGO_HOME=/usr/local/cargo \
     BASH_ENV=/opt/kio-toolchain/activate.sh
 
 WORKDIR /opt/kio-toolchain
-COPY mise/ mise/
-COPY ci/impl-toolchain.sh ci/impl-toolchain.sh
+COPY .mise/ .mise/
 COPY tools/toolchains tools/toolchains
 COPY .devcontainer/activate.sh activate.sh
-RUN --mount=type=secret,id=github_token,required=false \
+# Build the launcher in a writable context mount. The build tree and
+# downloaded Cargo registry stay out of the published image.
+ARG TARGETARCH
+RUN --mount=type=bind,source=ci,target=/opt/kio-toolchain/ci,rw \
+    --mount=type=cache,id=kio-cargo-$TARGETARCH,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=secret,id=github_token,required=false \
     set -eu; \
     if [ -f /run/secrets/github_token ]; then \
         export MISE_GITHUB_TOKEN="$(cat /run/secrets/github_token)"; \
     fi; \
-    sh ci/impl-toolchain.sh install-core; \
-    sh ci/impl-toolchain.sh toolchain-env js,ts,python,rust --core > /opt/kio-toolchain/environment.sh; \
+    ci=$(CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 sh ci/bootstrap.sh); \
+    "$ci" toolchain install --core; \
+    "$ci" toolchain env --core --format=sh > /opt/kio-toolchain/environment.sh; \
     mkdir -p "$CARGO_HOME"; \
-    chmod -R a+rwX "$KIO_TOOLCHAINS_ROOT" /usr/local/share/mise "$CARGO_HOME"
+    chmod -R a+rwX "$KIO_TOOLCHAINS_ROOT" "$CARGO_HOME"
 
 # ----- interactive terminal guidance ---------------------------------
 #
 # VS Code / Codespaces terminals start after the workspace is mounted,
-# so the sourced helper can discover `ci/impl-toolchain.sh` from the
+# so the sourced helper can discover the native launcher in the
 # checkout and print the current impl selector list without duplicating
 # it here. It is interactive-shell-only and self-suppresses after the
 # first terminal for a given container user.

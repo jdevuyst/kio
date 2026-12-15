@@ -12,8 +12,7 @@ case "$KIO_TARGET" in
   haskell) baseline=ghc9_10 ;;
   *) exit 1 ;;
 esac
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 for selection in omitted unit latest concrete; do
   case "$selection" in
     omitted) setting= ;;

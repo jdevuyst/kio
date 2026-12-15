@@ -1,0 +1,2 @@
+A bare build recursively discovers each nested package and emits its complete
+specified Kio' image under that package's own output root.

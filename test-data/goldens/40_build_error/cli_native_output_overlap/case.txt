@@ -1,0 +1,2 @@
+Two spellings resolve to the same existing file, including on volumes where
+case is significant. No selected target may replace it.

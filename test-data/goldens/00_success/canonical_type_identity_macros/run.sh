@@ -1,6 +1,4 @@
 #!/bin/sh
-# Generated Kio' type positions and reflected elaborator inputs retain nominal
-# identity when caller aliases and local type binders reuse their spellings.
 set -u
 cd workdir || exit
 "$KIO_BIN" test >/dev/null || exit

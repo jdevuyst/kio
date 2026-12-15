@@ -1,0 +1,2 @@
+The full compiler infers the literal type. The Prime diagnostic shows how
+to write that same type explicitly.

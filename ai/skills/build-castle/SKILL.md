@@ -105,7 +105,7 @@ The package's regular module tree lives **directly under `workdir/`**
 Kio conventions. Match the direct-child package shape described by the
 castle corpus contract.
 
-The case runs through the same [`ci/run-tests.sh`](../../../ci/run-tests.sh)
+The case runs through the same [native case](../../../ci/src/checks/cases.rs)
 harness as goldens and POCs, so the shared per-case marker menu and
 per-case-check pipeline apply identically. See
 [`test-data/README.md`](../../../test-data/README.md) § Golden test
@@ -190,9 +190,9 @@ Do these in order. Steps 1–3 are mandatory reading before you touch any
    a consumer ships its dependency's materialized closure, so the castle
    source includes the committed re-rooted tree (this is what lets a fresh
    checkout build the castle with no fetch step). The repo-lint
-   `dep-materialization` gate asserts that tree is committed and canonical;
-   regenerate it any time with `ci/checks/repo-lint/dep-materialization.sh
-   --write`. Nested dependencies stay materialized-only: a depended-on POC
+   `dep-materialization` gate checks that the tree is committed. The castle
+   source check verifies its contents. To refresh the castle, run
+   `kio-ci test update-sources castles/NAME` and review the changes. Nested dependencies stay materialized-only: a depended-on POC
    that itself declares dependencies already ships its own committed
    closure, so fetching it is a single non-recursive step.
 5. **Inspect existing castles.** List `test-data/castles/`, summarize
@@ -240,7 +240,7 @@ Do these in order. Steps 1–3 are mandatory reading before you touch any
    rerun the castle harness:
 
    ```sh
-   sh ci/checks/orchestrators/castle-tests.sh -- <name>
+   kio-ci test run castles/NAME
    ```
 
    (Before any cargo-backed build, set the repo's configured compiler
@@ -413,7 +413,7 @@ workflow.
    runs `kio check` and `kio build <target>` **from the candidate's
    package `workdir`**. It invokes the selected backend's runner with
    `run.args`, and runs the named castle case through
-   `ci/checks/orchestrators/castle-tests.sh` when practical. It hands
+   `kio-ci test run castles/NAME` when practical. It hands
    back the full candidate plus exact commands run, outcomes, and every
    point where documentation was missing, ambiguous, misleading, or supplied
    ordinary authoring knowledge only through the authoring guide/specs.

@@ -2,10 +2,7 @@
 # SUBJECT: Haskell requires a host-type equation for every live declaration in a wide public contract.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.wide-host-types.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 mkdir -p "$scratch/logs"
 

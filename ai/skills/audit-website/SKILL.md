@@ -13,8 +13,7 @@ If `website/` is absent, report that there is nothing to audit yet.
 ## 1. Website presence and version mirrors
 
 - Verify `website/package.json` and `kio-repl-wasm/Cargo.toml` exist.
-- Run `sh ci/checks/repo-lint/version-check.sh`.
-- Confirm `ci/checks/repo-lint/version-check.sh` names both manifests.
+- Run `kio-ci test run repo-lint/version-check`. Verify that both manifests appear in the report and that the [mirror tests](../../../ci/tests/checks/manifests.rs) reject a version change in either file.
 
 ## 2. Generated docs navigation
 
@@ -36,14 +35,15 @@ If `website/` is absent, report that there is nothing to audit yet.
 
 - Read `.github/workflows/pages.yml`.
 - Verify it checks out with `persist-credentials: false`, builds the website package's real `npm run build`, uploads `website/.vitepress/dist`, deploys with Pages permissions (`pages: write`, `id-token: write`), uses Pages concurrency with `cancel-in-progress: false`, and pins actions by SHA.
-- State that Pages deploy is not a `ci/all.sh` gating job and does not need a paired `ci.yml` job.
+- State that Pages deploy is not a `kio-ci test run` job and does not need a paired `ci.yml` job.
 
 ## 5. Website E2E orchestrator
 
-- Verify `ci/checks/orchestrators/website-e2e.sh` exists, is executable, supports `-h|--help`, and runs `npm ci`, wasm bundle build through `npm run build`, `npm run audit`, artifact `npm run smoke`, and real-browser `npm run browser:smoke` against that same build.
-- Check both the website build and the Node REPL tests use [the wasm-pack wrapper](../../../ci/wasm-pack.sh). Its Cargo subprocesses need shared compiler admission. Run the [scheduler entry test](../../../ci/checks/repo-lint/schedule-entry-selftest.sh) when changing either route.
+- Run the [website job test](../../../ci/tests/checks/website.rs). Verify that a failed wasm-pack probe stops the build and a failed smoke test stops browser checks.
+- Use `kio-ci test preview website-e2e` to confirm registration. Follow the [job](../../../ci/src/checks/website.rs) through npm installation, examples, the WebAssembly and website build, audit, smoke and browser checks. Confirm the same output reaches the browser and history runs last.
+- Check that `npm run build` works without CI. Exercise direct Cargo and a supplied `KIO_BIN` with the [documentation tests](../../../website/scripts/prepare-docs.test.mjs). Also exercise the [scheduled build](../../topics/ci-development.md#verify-standalone-commands) from `website/` and run the smoke check on its output. The CI caller schedules the example and build steps. Check the [compiler admission tests](../../../ci/tests/exec.rs) when changing the scheduled build or the Node REPL tests.
 - Confirm the core mise list, Dockerfile, CI runtime libraries and INSTALL/install-dev-env setup pair the same checksum-pinned Firefox revision on supported Linux/macOS/Windows routes with its exact Playwright driver. A missing browser, sandbox failure, or unsupported runtime is a visible setup failure, never a silent skip or sandbox opt-out.
-- Run `sh ci/checks/orchestrators/website-e2e.sh` when the local toolchain has `node`, `npm`, `cargo`, `wasm-pack`, and the managed browser. Report missing runtime evidence explicitly otherwise.
+- Run `kio-ci test run website-e2e` when the local toolchain has `node`, `npm`, `cargo`, `wasm-pack`, and the managed browser. Report missing runtime evidence explicitly otherwise.
 - The smoke must exercise actual page/worker/WASM startup and keyboard input, assert a distinct rendered result plus returned prompt, and reuse state-based bounded waits with diagnostics. Readiness or echoed input alone is not the result oracle; check running negative controls when changing that oracle.
 - Verify `npm run browser:history` builds its private Git fixture once and applies both static and rendered navigation checks to that output, without Rust/WASM compilation. Keep `npm run check:history-site` available for focused static iteration, not a second fixture build in the broad gate.
 

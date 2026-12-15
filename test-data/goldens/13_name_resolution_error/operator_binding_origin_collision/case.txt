@@ -1,0 +1,1 @@
+One operator name cannot select declarations from distinct providers.

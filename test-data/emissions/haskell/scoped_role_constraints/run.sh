@@ -2,10 +2,7 @@
 # SUBJECT: Haskell scopes literal constraints to the exact host type and the functions that use it.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.scoped-role-constraints.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 mkdir -p "$scratch/logs"
 

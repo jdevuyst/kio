@@ -1,0 +1,1 @@
+The tab-indented body must retain its source location in a type diagnostic.

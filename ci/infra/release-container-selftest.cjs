@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {execFileSync} = require('node:child_process');
+const {spawnSync} = require('node:child_process');
 const {inputs, authenticate, latestPolicy, currentLatest, tagManifest} = require('./release-container.cjs');
 const root = path.resolve(__dirname, '../..');
 const read = name => fs.readFileSync(path.join(root, '.github/workflows', name + '.yml'), 'utf8');
@@ -38,35 +38,74 @@ const prepare = jobs(read('prepare-release'));
 const container = jobs(read('devcontainer-candidate'));
 const acceptance = jobs(read('accept-container'));
 checkGraph(prepare, container, acceptance);
+const packageCommand = '../ci/target/debug/kio-ci exec package-kio publish';
+assert(prepare.crate.text.includes('run: ' + packageCommand + ' --dry-run --locked\n'));
+assert(!prepare.crate.text.includes('CARGO_REGISTRY_TOKEN'));
+assert(read('publish-crate').includes('run: ' + packageCommand + ' --locked '));
+const consumer = acceptance.accept.text;
+assert.match(consumer, /selection: js,rust/);
+assert.match(consumer, /kio-ci exec cargo build .*--bin accept-container --target-dir ci\/target/);
+assert.match(consumer, /run: \.\/ci\/target\/debug\/accept-container --github-hosted/);
+assert.match(consumer, /if: always\(\)[\s\S]*kio-container-evidence/);
+const cleanup = consumer.indexOf('sudo rm -rf');
+assert(cleanup > 0 && consumer.slice(0, cleanup).includes('"$RUNNER_ENVIRONMENT" == github-hosted'));
+assert(consumer.slice(0, cleanup).includes('"$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64'));
 // The image activates its owned tools through BASH_ENV, not ambient PATH.
 for (const name of ['build-release-site', 'pages']) {
   const build = jobs(read(name)).build.text;
   for (const step of build.split(/^      - /m).filter(step => /^        run:/m.test(step)))
     assert.match(step, /^        shell: bash$/m, `${name}: image commands must activate the Bash environment`);
 }
-// Execute the actual installer step with side-effect-free command doubles.
-// Windows runner paths arrive as native paths; all shell paths must be normalized.
-const installer = prepare['fresh-installers'].text.match(/        run: \|\n([\s\S]*?)(?=^      - )/m)[1]
-  .replace(/^          /gm, '');
-for (const platform of ['Linux', 'macOS', 'Windows']) {
-  const prefix = `
-set -eu
-cygpath() { [ "$1" = -u ] && [ "$2" = "$RUNNER_TEMP" ]; printf '%s\\n' '/runner temp'; }
-mkdir() { [ "$1" = -p ] && [ "$2" = '/runner temp/kio-fresh-tmp' ] && [ "$3" = '/runner temp/installer-receipt' ]; }
-mktemp() { [ "$1" = -d ] && [ "$2" = '/runner temp/kio-fresh-tools.XXXXXX' ]; printf '%s\\n' '/runner temp/kio-fresh-tools.fixture'; }
-sh() {
-  [ "$1" = ci/infra/toolchain-fresh-install.sh ] &&
-  [ "$2" = '/runner temp/installer-receipt' ] &&
-  [ "$TMPDIR" = '/runner temp/kio-fresh-tmp' ] &&
-  [ "$KIO_TOOLCHAINS_ROOT" = '/runner temp/kio-fresh-tools.fixture' ]
+// Check both adapters. Run the native one with the launcher replaced by
+// a stand-in, including a failure that the log pipeline must propagate.
+const fresh = prepare['fresh-installers'].text;
+const installerSteps = fresh.split(/^      - /m).filter(step => /\btoolchain test-install\b/.test(step));
+assert.equal(installerSteps.length, 2);
+assert.match(fresh, /os: \[ubuntu-latest, macos-latest, windows-latest\]/);
+assert.match(fresh, /if: always\(\)[\s\S]*path: \$\{\{ runner.temp \}\}\/installer-receipt/);
+for (const windows of [false, true]) {
+  const predicate = windows ? "runner.os == 'Windows'" : "runner.os != 'Windows'";
+  const step = installerSteps.find(s => s.includes(predicate));
+  const bootstrap = windows ? './ci/bootstrap.ps1' : 'sh ci/bootstrap.sh';
+  const cli = './ci/target/debug/kio-ci' + (windows ? '.exe' : '');
+  assert(step && step.includes(cli + ' toolchain test-install '));
+  assert(fresh.indexOf(bootstrap) >= 0 && fresh.indexOf(bootstrap) < fresh.indexOf(step));
+  assert.match(step, /KIO_TOOLCHAINS_ROOT: \$\{\{ runner.temp \}\}\/kio-fresh-tools/);
+  assert(step.includes(windows ? 'exit $LASTEXITCODE' : 'set -euo pipefail'));
+  if (windows !== (process.platform === 'win32')) continue;
+  const command = step.split('        run: |\n')[1].replace(/^          /gm, '').replace(cli, 'probe');
+  const probe = windows ? `
+function probe {
+  if ($args.Count -ne 3 -or $args[0] -ne 'toolchain' -or $args[1] -ne 'test-install' -or
+      $args[2] -ne (Join-Path $env:RUNNER_TEMP 'installer-receipt') -or
+      $env:TEMP -ne (Join-Path $env:RUNNER_TEMP 'kio-fresh-tmp')) { throw 'unexpected arguments' }
+  'installer proof'
+  $global:LASTEXITCODE = [int]$env:STATUS
 }
-tee() { [ "$1" = '/runner temp/installer-receipt/install.log' ]; }
+` : `
+probe() {
+  test "$#" = 3 && test "$1 $2" = "toolchain test-install" &&
+    test "$3" = "$RUNNER_TEMP/installer-receipt" &&
+    test "$TMPDIR" = "$RUNNER_TEMP/kio-fresh-tmp" || exit 91
+  echo "installer proof"
+  return "$STATUS"
+}
 `;
-  execFileSync('bash', ['--noprofile', '--norc', '-c', prefix + installer], {
-    env: {...process.env, BASH_ENV: '', RUNNER_OS: platform,
-      RUNNER_TEMP: platform === 'Windows' ? 'D:\\a\\_temp' : '/runner temp'},
-    stdio: 'pipe',
-  });
+  for (const status of [0, 43]) {
+    const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'kio setup '));
+    try {
+      const out = spawnSync(windows ? 'pwsh' : 'bash',
+        windows ? ['-NoProfile', '-NonInteractive', '-Command', probe + command] :
+          ['--noprofile', '--norc', '-c', probe + command], {
+          env: {...process.env, BASH_ENV: '', RUNNER_TEMP: temp, STATUS: String(status)},
+          encoding: 'utf8',
+        });
+      assert.equal(out.status, status, out.error?.message || out.stderr);
+      assert.equal(fs.readFileSync(path.join(temp, 'installer-receipt', 'install.log'), 'utf8').trim(), 'installer proof');
+    } finally {
+      fs.rmSync(temp, {force: true, recursive: true});
+    }
+  }
 }
 for (const failed of ['package', 'container', 'crate', 'website'])
   assert.notEqual(simulate(prepare, [failed]).ready, 'success');

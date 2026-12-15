@@ -100,8 +100,9 @@ const JAVA_KEYWORDS: &[&str] = &[
     "while",
 ];
 
-const PYTHON_STDLIB_ROOT_NAMES: &[&str] =
-    include!("../../../../../kio-rs/src/backends/python/stdlib_root_names.rs");
+// Union of Python/stdlib_module_names.h in the CPython releases pinned
+// by specs/backends/python.md. Refresh from those upstream inventories.
+const PYTHON_STDLIB_ROOT_NAMES: &str = include_str!("python-stdlib.txt");
 
 const PYTHON_KEYWORDS: &[&str] = &[
     "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
@@ -322,8 +323,8 @@ fn resolve(
             if PYTHON_KEYWORDS.contains(&package_name)
                 || python_static_namespace(package_name)
                 || PYTHON_STDLIB_ROOT_NAMES
-                    .binary_search(&package_name)
-                    .is_ok()
+                    .lines()
+                    .any(|name| name == package_name)
             {
                 format!("{package_name}_")
             } else {
@@ -519,6 +520,19 @@ fn swift_support_brand_collision(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn python_inventory_is_sorted_unique_and_contains_only_identifiers() {
+        let mut previous = "";
+        for name in PYTHON_STDLIB_ROOT_NAMES.lines() {
+            assert!(
+                ascii_ident(name) && previous < name,
+                "{name:?} after {previous:?}"
+            );
+            previous = name;
+        }
+        assert!(!previous.is_empty());
+    }
 
     #[test]
     fn fixed_default_vectors_match_the_public_backend_contract() {

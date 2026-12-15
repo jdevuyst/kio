@@ -1,13 +1,9 @@
 #!/bin/sh
 # SUBJECT: An invariant TypeScript host container preserves direct and substituted product/sum types and their complete payloads.
 # CONTRACT: specs/backends/ts.md § Non-atomic host types
-# Compound right tails must commute with generic instantiation beneath opaque Box.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.ts-opaque-substitution.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 
 (
   cd "$scratch/workdir"

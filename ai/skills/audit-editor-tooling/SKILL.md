@@ -133,8 +133,7 @@ Trace assertions through `kio-rs/tests/lsp_smoke.rs` and its modules for real
 JSON-RPC behavior, and `tools/vscode-kio/test/suite/` for the actual editor
 provider and lifecycle boundary. Inspect test registration, fixtures, binary
 selection and extension packaging, including
-`ci/checks/orchestrators/lsp-tests.sh`, `vscode-e2e.sh`, and the highlight
-orchestrators. A mock server can inject a failure but does not prove real
+`lsp-tests`, `vscode-e2e` and `highlight-agreement`. A mock server can inject a failure but does not prove real
 compiler recovery. A harness exit alone does not prove child cleanup, provider
 application, or absence of unhandled failures.
 
@@ -149,7 +148,7 @@ read [`local-ci.md` § Language and editor-tooling preflight](../../topics/local
 Select the smallest real boundary proving the claim, verify supported filters
 and nonzero executed counts, and retain causal failure/repair evidence for a
 fix. Follow the Cargo/cache/temporary-storage and aggregate-scope gates. Do
-not launch a broad suite, matrix, or `ci/all.sh` merely to complete this static
+not launch a broad suite, matrix, or `kio-ci test run` merely to complete this static
 audit; missing tools or client platforms are reportable evidence gaps.
 
 ## 5. Report

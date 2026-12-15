@@ -4,8 +4,8 @@ This directory defines the Kio dev container: a core image consumed by
 local VS Code "Reopen in Container", GitHub Codespaces, and the Pages build.
 The Linux test gate instead installs the shared mise tool pins directly
 on its hosted runner.
-The shared owner verifies the pinned mise bootstrap; the project configuration `mise/config.toml` and
-`mise/mise.lock` pin both the core tools the image installs and the target
+The shared owner verifies the pinned mise bootstrap; the project configuration `.mise/config.toml` and
+`.mise/mise.lock` pin both the core tools the image installs and the target
 extras CI installs on demand. The lifecycle hooks wired in
 `devcontainer.json` (`on-create.sh`, `update-content.sh`,
 `post-attach.sh`) reconcile the mounted checkout's core environment with the image's
@@ -40,7 +40,7 @@ no image to read `/opt/kio-extension/` from.
 ## Published-image acceptance
 
 Release and monthly/manual image publication use
-`ci/infra/devcontainer-acceptance.sh` on a native Linux Docker host.
+the `accept-container` executable on a native Linux Docker host.
 This check pulls an immutable published image, creates a clean
 checkout at the image's source revision, runs its configured lifecycle
 as `vscode`, and tests the installed baked VSIX in a real headless editor.
@@ -55,11 +55,13 @@ when publishing an older accepted release; failure leaves it in place. The
 release coordinator then allows registry publication, reusing the inspected
 VSIX baked into the image.
 
-Install the official consumer CLI from the optional mise pins:
+Build the acceptance executable and install the pinned consumer CLI:
 
 ```sh
-sh ci/install-target-language-toolchains.sh js
-sh ci/impl-toolchain.sh toolchain-general-install js -- 'npm:@devcontainers/cli'
+sh ci/bootstrap.sh
+ci/target/debug/kio-ci toolchain install js,rust --helpers=npm:@devcontainers/cli
+ci/target/debug/kio-ci exec --toolchain=rust -- cargo build --locked \
+  --manifest-path ci/Cargo.toml --bin accept-container --target-dir ci/target
 ```
 
 Supply cached official VS Code Server and Linux Electron distributions
@@ -68,8 +70,7 @@ inputs, a fresh absolute output directory, and explicit Docker CPU and
 memory limits:
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-exec js --helpers 'npm:@devcontainers/cli' -- \
-  sh ci/infra/devcontainer-acceptance.sh \
+ci/target/debug/accept-container \
   'ghcr.io/jdevuyst/kio-devcontainer@sha256:<published-digest>' \
   '<full-refresh-commit>' "$SERVER_ARCHIVE" "$EDITOR_DIRECTORY" \
   "$ACCEPTANCE_OUTPUT" "$ACCEPTANCE_CPUS" "$ACCEPTANCE_MEMORY"
@@ -89,7 +90,7 @@ builds so the tested image remains the published artifact.
 The output retains phase logs, image and platform-manifest digests,
 checkout commits, baked and installed payload hashes, editor provenance,
 timings, cgroup resource observations and the final container state.
-The script removes only its labelled container and retains its private
+The check removes only its labelled containers and retains its private
 checkout and receipt for inspection. Cold creation fetches dependencies
 and builds tests in five Rust workspaces, so reserve disk and memory for
 those artifacts before launch. CPU and memory limits are experimental
@@ -128,17 +129,16 @@ on top of it. One Dockerfile build per change, not two.
 The GHCR image carries the mise-managed core toolchain (`cargo`, `node`,
 Python, tree-sitter, lints, etc.) **plus** the pre-built vscode-kio
 extension (`.vsix`). Go, Swift, Java, and Haskell stay pinned in
-`mise/config.toml` / `mise/mise.lock` as backend extras; Linux CI selects them with
-`ci/install-target-language-toolchains.sh` before invoking `ci/all.sh`. When those extras
-need distro shared libraries, the script installs them through
+`.mise/config.toml` and `.mise/mise.lock` as backend extras. Linux CI selects them
+with `kio-ci toolchain install` before invoking `kio-ci test run`. When those extras
+need distro shared libraries, the launcher installs them through
 `mise bootstrap packages apply apt:...`.
-Interactive terminals print a one-time hint with currently runnable
-impl selectors, all accepted impl selectors, and the
-explicit-language installer command. Image shells load a fixed core selection;
-explicit `toolchain-exec` selections take precedence, including in child shells.
+Interactive terminals print a one-time hint listing compatible local tools,
+available backends and the command to install more. Image shells load a fixed core selection;
+explicit `kio-ci exec --toolchain=…` selections take precedence, including in child shells.
 The owner reconciles changed checkout pins without editing a user's global mise
-configuration or Cargo configuration. General helpers remain in
-`/usr/local/share/mise`; the non-root `vscode` user can update both pools. Set
+configuration or Cargo configuration. The non-root `vscode` user can update
+both languages and helpers under `KIO_TOOLCHAINS_ROOT`. Set
 `KIO_DEVCONTAINER_HIDE_TARGET_HELP=1` to suppress that hint.
 The Codespaces snapshot adds the repo cloned and the lifecycle scripts
 already run (`cargo fetch` done, `npm ci` done, the extension installed
@@ -178,7 +178,7 @@ Trigger — `File and directory paths`:
 **/Cargo.lock
 **/package-lock.json
 tools/vscode-kio/**
-mise/**
+.mise/**
 ```
 
 Branch: `main`.

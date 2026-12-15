@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/ts.md § FFI surface
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.ts-binders.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 
 (
   cd "$scratch/workdir"

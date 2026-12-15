@@ -1,11 +1,7 @@
 #!/bin/sh
 set -eu
 
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
 
 cp -R workdir "$scratch/consumer"
 cp -R library "$scratch/library"

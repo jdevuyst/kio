@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/python.md, Typed stub and Readable type views.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-shared-stages.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 
 for package in . peer; do

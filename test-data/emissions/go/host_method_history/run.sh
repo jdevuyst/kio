@@ -2,10 +2,7 @@
 # SUBJECT: Host method names preserve exact dispatch and sealed allocations.
 # CONTRACT: specs/backends/go.md § Host record contract
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.go-case.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 mkdir -p "$scratch/gotmp" "$scratch/telemetry"

@@ -2,7 +2,7 @@
 //! parse against the formal Kio' grammar (see `specs/prime.md`
 //! § Grammar).
 //!
-//! Used by `ci/prime-check.sh` to enforce, for every test case
+//! Used by `kio-ci test run` to enforce, for every test case
 //! carrying an `IS_KIO_PRIME` marker, that the case's regular-module
 //! sources are syntactically Kio'.
 //!

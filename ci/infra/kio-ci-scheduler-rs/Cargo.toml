@@ -31,4 +31,7 @@ windows = { version = "0.62.2", features = [
 # incremental state. A consuming workspace still owns its dependency profile.
 [profile.dev]
 debug = 0
+# This local helper needs no post-link stripping. A minimal macOS Rust
+# install can lack the LLVM library that rust-objcopy needs for this step.
+strip = "none"
 incremental = false

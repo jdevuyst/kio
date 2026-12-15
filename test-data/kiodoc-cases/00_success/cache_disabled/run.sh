@@ -1,7 +1,4 @@
 #!/bin/sh
-# `cache ();` opts the package out of every kio on-disk cache.
-# `kio doc` runs the snippet uncached and creates no cache
-# directory.
 set -eu
 
 "$KIO_BIN" doc check

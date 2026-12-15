@@ -1,10 +1,7 @@
 #!/bin/sh
-# The full compiler checks the free-T product mismatch; Prime requires T first.
-# Keep phase-specific assertions here so either diagnostic cannot mask the other.
 set -u
 
-diag=$(mktemp)
-trap 'rm -f "$diag"' EXIT HUP INT TERM
+diag=$(mktemp "${TMPDIR:?}/diag.XXXXXXXX")
 cd workdir || exit
 "$KIO_BIN" check 2>"$diag"
 status=$?

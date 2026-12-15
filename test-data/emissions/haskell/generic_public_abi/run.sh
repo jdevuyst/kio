@@ -2,13 +2,10 @@
 # SUBJECT: Haskell's public facade preserves generic, higher-rank, existential, structural, and nominal boundary types.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.generic-public-abi.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
+scratch=$PWD
 CABAL_DIR="$scratch/cabal"
 export CABAL_DIR
 unset CABAL_CONFIG
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
 rm -rf "$scratch/workdir/out"
 
 cd "$scratch/workdir"

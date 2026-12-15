@@ -1,0 +1,1 @@
+Formatting rejects an escape outside the admitted string escape set.

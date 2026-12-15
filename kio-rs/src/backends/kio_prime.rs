@@ -743,7 +743,7 @@ mod tests {
 
     /// Round-trip: a Prime module emitted as Kio' parses back as Kio'
     /// against the formal grammar (and the kio-rs surface parser also
-    /// accepts it). The `kio-prime-roundtrip.sh` per-case check
+    /// accepts it). The per-case Kio′ round-trip check
     /// asserts the same property at corpus level; here we exercise the
     /// invariant on a representative input as a tighter unit guard.
     #[test]

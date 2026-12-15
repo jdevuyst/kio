@@ -12,7 +12,7 @@ KIO_BIN=${KIO_BIN:-"$REPO_ROOT/kio-rs/target/debug/kio"}
 if [ ! -x "$KIO_BIN" ]; then
   (
     cd "$REPO_ROOT/kio-rs"
-    sh "$REPO_ROOT/ci/cargo.sh" build --quiet --bin kio
+    cargo build --quiet --bin kio
   )
 fi
 
@@ -25,8 +25,8 @@ cp "$EXAMPLE_DIR/hello.pkg.kio" "$EXAMPLE_DIR/hello.kio" "$work/"
 
 (
   cd "$work"
-  sh "$REPO_ROOT/ci/schedule.sh" --resource compiler -- "$KIO_BIN" check
-  sh "$REPO_ROOT/ci/schedule.sh" --resource compiler -- "$KIO_BIN" fmt
+  "$KIO_BIN" check
+  "$KIO_BIN" fmt
 )
 
 for file in hello.pkg.kio hello.kio; do

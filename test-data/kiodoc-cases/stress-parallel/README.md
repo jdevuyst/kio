@@ -1,9 +1,8 @@
 # stress-parallel — wall-clock sanity fixture
 
-This directory is not a golden-test case (no `run.sh`, no
-`expected.*`, no `00_/70_` category prefix). The `ci/run-tests.sh`
-walker only treats directories that contain `run.sh` as cases, so
-having a `README.md` and a generator script here doesn't trip it.
+This is a manual timing fixture. The [corpus scanner](../../../ci/src/corpus.rs)
+finds cases by `expected.exit`. This directory contains a generator and
+instructions, with no case files.
 
 Generate the corpus — `gen.py` writes a `pkg.pkg.kio` (with a
 `build { ... }` block) plus the markdown tree, so this directory

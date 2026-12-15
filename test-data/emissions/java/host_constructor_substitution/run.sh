@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/java.md, Higher-kinded types and FFI surface.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-substitution.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 mkdir -p "$scratch/classes" "$scratch/java-tmp"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

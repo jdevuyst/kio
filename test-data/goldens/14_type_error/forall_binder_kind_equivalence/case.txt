@@ -1,0 +1,1 @@
+A common type cannot identify phantom forall binders of different kinds.

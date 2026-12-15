@@ -1,0 +1,1 @@
+A written type-recursive group cannot absorb an unrelated acyclic member.

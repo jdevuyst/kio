@@ -1,37 +1,4 @@
 #!/bin/sh
-# `kio dep update` BLOCKED by a breaking change to a SEALED dependency
-# contract, then forced with `--allow-breaking`. HERMETIC + DETERMINISTIC.
-#
-# Subject: `kio dep update`'s contract-honesty gate on a *sealed*
-# dependency contract. When re-pinning A -> B would adopt a breaking
-# change (here: commit B drops the sealed `second` export and seals the
-# removal as a breaking v2) and the dependency's contract is sealed, the
-# re-pin is a dependency error (exit 30) and the lock is left unchanged —
-# the consumer stays on the reproducible old commit. `--allow-breaking`
-# downgrades the error to a warning and proceeds.
-#
-# This script:
-#   1. Assembles the dependency at commit A (sealed v1: `first` +
-#      `second`) and pins the consumer's lockfile to A.
-#   2. Advances `main` to commit B — a sealed v2 that *removes* the
-#      `second` export (a breaking change). FIXED commit metadata keeps
-#      both SHAs reproducible.
-#   3. Asserts `kio dep update` (no flag) errors with exit 30, names the
-#      breaking change, and leaves the lock pinned to A (commit + sig
-#      unchanged).
-#   4. Asserts `kio dep update --allow-breaking` succeeds (exit 0), warns
-#      about the adopted break on stderr, and re-pins the lock to B.
-#
-# A custom run.sh is justified: the standard run.args path cannot
-# assemble a git repository or advance it across two commits, and the
-# consumer's `.dep.kio` URL points at a per-run scratch repository. The
-# git operations are offline; `KIO_CACHE_HOME` is redirected into the
-# scratch tree so the clone cache is isolated.
-#
-# `IS_KIO_PRIME` is a syntax-only assertion that the committed modules
-# are Kio'-grammatical. `SKIP_KIO_PRIME_RUN` excludes direct Prime
-# semantic execution because the natural surface source relies on
-# universal-argument inference. The regular full-surface run remains covered.
 set -u
 
 fail() {
@@ -41,8 +8,7 @@ fail() {
 
 command -v git >/dev/null 2>&1 || fail "git is required for this test"
 
-scratch=$(mktemp -d) || fail "cannot make scratch dir"
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || fail "cannot make scratch dir"
 
 KIO_CACHE_HOME="$scratch/kio-cache"
 export KIO_CACHE_HOME

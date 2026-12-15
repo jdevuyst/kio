@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/rust.md § Higher-rank value parameters; specs/backends/README.md § 9. Call-by-value evaluation order
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust-forall-stages.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 
 (
   cd "$scratch/workdir"

@@ -1,0 +1,3 @@
+Formatter parse failures retain the parser's help and replacement in both
+file and stdin modes, with and without --check. No failing mode writes output
+or changes the source; every invocation preserves the parse-error category.

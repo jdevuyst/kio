@@ -6,7 +6,7 @@ TextMate grammar for Kio, in [`kio.tmLanguage.json`](kio.tmLanguage.json). One o
 
 Regex-only token classification — keywords, literals, comment delimiters, identifier / operator shapes. Suitable for VS Code's static highlighting (loaded before any language server attaches) and any other editor that consumes TextMate grammars, plus GitHub Linguist for ` ```kio ` code blocks.
 
-The grammar maps Kio's tokens to TextMate scope conventions; the canonical token-kind vocabulary is the [`TokenKind`](../../kio-rs/src/tokens.rs) enum (the source of truth, written out by `kio debug tokens`). The agreement check at [`ci/checks/orchestrators/highlight-agreement.sh`](../../ci/checks/orchestrators/highlight-agreement.sh) verifies — over the curated fixtures at [`test-data/highlight-corpus/`](../../test-data/highlight-corpus/) — that TextMate's positive classifications match `kio debug tokens`. TextMate may be **silent** on tokens it can't classify (regex limit); only positive classifications must agree.
+The grammar maps Kio's tokens to TextMate scope conventions; the canonical token-kind vocabulary is the [`TokenKind`](../../kio-rs/src/tokens.rs) enum (the source of truth, written out by `kio debug tokens`). The agreement check at [`kio-ci test run highlight-agreement`](../../ci/src/checks/highlight.rs) verifies — over the curated fixtures at [`test-data/highlight-corpus/`](../../test-data/highlight-corpus/) — that TextMate's positive classifications match `kio debug tokens`. TextMate may be **silent** on tokens it can't classify (regex limit); only positive classifications must agree.
 
 ## Limitations
 

@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: Parameterized host storage remains callable when both usual helper names are enclosing classes.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-storage-name.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

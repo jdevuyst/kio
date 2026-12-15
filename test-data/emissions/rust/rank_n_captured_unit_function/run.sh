@@ -1,10 +1,7 @@
 #!/bin/sh
 # SUBJECT: A Unit callback captured by a rank-N scheme keeps its ordinary storage index.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust-captured-unit.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 rustc --edition=2024 --crate-name=contacts --crate-type=rlib out/rust/src/lib.rs --out-dir "$scratch"

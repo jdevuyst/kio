@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/java.md, Item naming and Deprecated host items.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-retained-nominal-row.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 mkdir -p "$scratch/classes" "$scratch/java-tmp"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

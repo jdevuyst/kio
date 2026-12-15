@@ -3,9 +3,7 @@
 # CONTRACT: The 4/32-export witness measured 4220/17408 source bytes without admission-only value plans.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.js-value-plan-size.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cp large/api.kio "$scratch/large.kio"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

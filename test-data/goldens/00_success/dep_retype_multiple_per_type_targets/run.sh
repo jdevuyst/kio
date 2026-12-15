@@ -1,7 +1,4 @@
 #!/bin/sh
-# Independent per-type retypes from one source module retain their exact
-# destinations when another dependency module imports the names together.
-# HERMETIC + DETERMINISTIC.
 set -u
 
 fail() {
@@ -9,8 +6,7 @@ fail() {
   exit 1
 }
 
-scratch=$(mktemp -d) || fail "cannot make scratch directory"
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || fail "cannot make scratch directory"
 
 cp -R workdir "$scratch/consumer" || fail "cannot copy consumer fixture"
 cp -R library "$scratch/library" || fail "cannot copy dependency fixture"

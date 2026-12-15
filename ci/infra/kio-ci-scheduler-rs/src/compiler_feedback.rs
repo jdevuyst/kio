@@ -31,6 +31,50 @@ struct Feedback {
     sample: Sample,
 }
 
+impl Sample {
+    fn memory_constrained(&self) -> bool {
+        self.pressure || self.available <= self.memory / 10
+    }
+}
+
+/// Use the same low watermark for phase settings and compiler admission.
+/// An unavailable sample leaves the toolchain's ordinary settings intact.
+pub fn memory_constrained() -> bool {
+    host::memory_sample().is_some_and(|sample| sample.memory_constrained())
+}
+
+/// Read-only counters for local timing diagnostics. No claims or feedback
+/// records are read or changed by taking a sample.
+#[derive(Clone, Copy)]
+pub struct LoadSample(Sample);
+
+impl LoadSample {
+    pub fn read() -> Option<Self> {
+        host::sample().map(Self)
+    }
+
+    pub fn available_percent(self) -> u8 {
+        (u128::from(self.0.available) * 100 / u128::from(self.0.memory)) as u8
+    }
+
+    pub fn constrained(self) -> bool {
+        self.0.memory_constrained()
+    }
+
+    pub fn busy_percent_since(self, before: Self) -> Option<u8> {
+        let (total, busy) = self.0.cpu_delta(before.0)?;
+        Some((u128::from(busy) * 100 / u128::from(total)) as u8)
+    }
+}
+
+impl Sample {
+    fn cpu_delta(self, before: Self) -> Option<(u64, u64)> {
+        let total = self.total.checked_sub(before.total)?;
+        let busy = self.busy.checked_sub(before.busy)?;
+        (self.cpus == before.cpus && total > 0 && busy <= total).then_some((total, busy))
+    }
+}
+
 impl Feedback {
     fn initial(now: u64, sample: Sample) -> Self {
         Self {
@@ -57,20 +101,15 @@ impl Feedback {
         };
         let comparable = sample.memory > 0
             && sample.available <= sample.memory
-            && sample.memory == self.sample.memory
-            && sample.cpus == self.sample.cpus;
-        let deltas = sample
-            .total
-            .checked_sub(self.sample.total)
-            .zip(sample.busy.checked_sub(self.sample.busy));
-        let Some((total, busy)) = deltas.filter(|(total, busy)| *total > 0 && busy <= total) else {
+            && sample.memory == self.sample.memory;
+        let Some((total, busy)) = sample.cpu_delta(self.sample) else {
             return Self::initial(now, sample);
         };
         if !comparable || elapsed < SAMPLE_MS {
             return Self::initial(now, sample);
         }
         // Distinct watermarks avoid oscillation at a single memory threshold.
-        if sample.pressure || sample.available <= sample.memory / 10 {
+        if sample.memory_constrained() {
             next.target = 1;
             next.adjusted_ms = now;
         } else if backlog
@@ -280,6 +319,58 @@ mod tests {
             cpus: 8,
             pressure: false,
         }
+    }
+
+    #[test]
+    fn load_observations_need_comparable_counters() {
+        let first = LoadSample(sample(1));
+        let last = LoadSample(sample(3));
+        assert_eq!(last.busy_percent_since(first), Some(12));
+        assert_eq!(last.available_percent(), 80);
+        assert!(!last.constrained());
+        assert_eq!(last.busy_percent_since(last), None);
+        assert_eq!(first.busy_percent_since(last), None);
+        for invalid in [
+            Sample { cpus: 4, ..last.0 },
+            Sample {
+                busy: 1900,
+                ..last.0
+            },
+        ] {
+            assert_eq!(LoadSample(invalid).busy_percent_since(first), None);
+        }
+    }
+
+    #[test]
+    fn cold_compiler_growth_respects_cpu_and_memory_independently() {
+        for (cpus, available, target) in [(2, 5, 1), (2, 80, 2), (16, 5, 1), (16, 80, 5)] {
+            let read = |t| Sample {
+                cpus,
+                available,
+                ..sample(t)
+            };
+            let mut state = Feedback::initial(0, read(0));
+            assert_eq!(state.target, 1);
+            for t in 1..=8 {
+                state = state.advance(t * 1000, read(t), cpus as usize, true);
+            }
+            assert_eq!(state.target, target);
+        }
+    }
+
+    #[test]
+    fn low_memory_uses_pressure_or_the_inclusive_low_watermark() {
+        let mut sample = Sample {
+            memory: 100,
+            available: 11,
+            ..Default::default()
+        };
+        assert!(!sample.memory_constrained());
+        sample.pressure = true;
+        assert!(sample.memory_constrained());
+        sample.pressure = false;
+        sample.available = 10;
+        assert!(sample.memory_constrained());
     }
 
     #[test]

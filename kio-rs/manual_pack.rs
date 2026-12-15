@@ -263,8 +263,8 @@ pub fn is_checkout(core_root: &Path) -> bool {
             "--",
             "AGENTS.md",
             "DESIGN.md",
-            "ci/cargo.sh",
             "kio-rs/Cargo.toml",
+            "kio-rs/dist/Cargo.toml",
         ])
         .output()
         .is_ok_and(|result| result.status.success())
@@ -457,14 +457,18 @@ mod tests {
         git(root.path(), &["init", "--quiet"]);
         git(root.path(), &["add", "--", "AGENTS.md", "docs", "specs"]);
         assert!(!is_checkout(&core));
-        fs::create_dir(root.path().join("ci")).unwrap();
-        for path in ["DESIGN.md", "ci/cargo.sh", "kio-rs/Cargo.toml"] {
+        for path in ["DESIGN.md", "kio-rs/Cargo.toml"] {
             fs::write(root.path().join(path), b"checkout marker").unwrap();
         }
         git(
             root.path(),
-            &["add", "--", "DESIGN.md", "ci/cargo.sh", "kio-rs/Cargo.toml"],
+            &["add", "--", "DESIGN.md", "kio-rs/Cargo.toml"],
         );
+        assert!(!is_checkout(&core));
+        fs::create_dir(core.join("dist")).unwrap();
+        fs::write(core.join("dist/Cargo.toml"), b"distribution manifest").unwrap();
+        assert!(!is_checkout(&core));
+        git(root.path(), &["add", "--", "kio-rs/dist/Cargo.toml"]);
         assert!(is_checkout(&core));
         let nested = root.path().join("nested/kio-rs");
         fs::create_dir_all(&nested).unwrap();

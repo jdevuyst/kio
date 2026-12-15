@@ -1,0 +1,8 @@
+
+Load a Kio' image whose positional identity aliases expose newtype members.
+The host vendors the live dyn_load_prime POC implementation. The image is
+authored directly to exercise alias parsing at the loader boundary.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

@@ -1,11 +1,6 @@
 #!/bin/sh
-# Named entries accept any order; formatting alone selects their canonical
-# layout. Leading/trailing separators preserve comments once across every file
-# kind. Pin the complete output and verify a second format is inert.
-# These are syntax/formatting fixtures, not dependency-fetch or typecheck inputs.
 set -u
-fixture_root=$(mktemp -d) || exit
-trap 'rm -rf "$fixture_root"' 0 1 2 15
+fixture_root=$(mktemp -d "${TMPDIR:?}/fixture_root.XXXXXXXX") || exit
 cp -R workdir/. "$fixture_root" || exit
 cd "$fixture_root" || exit
 failed=0

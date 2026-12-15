@@ -60,7 +60,7 @@ Compare the `kio` binary's argument handling — `kio-rs/src/main.rs`, dispatchi
 
 ## 2. Exit codes
 
-Compare `specs/exit-codes.md` against the actual exit codes the binaries return. Find every `process::exit`, `ExitCode::from(...)`, and error → exit-code mapping in kio-rs, and verify each category lands on the documented code. Tests that assert exit codes (`ci/checks/per-case/`, `ci/run-tests.sh`) should use the same codes.
+Compare `specs/exit-codes.md` against the actual exit codes the binaries return. Find every `process::exit`, `ExitCode::from(...)`, and error → exit-code mapping in kio-rs, and verify each category lands on the documented code. Tests that assert exit codes (`ci/src/checks/cases/` and `ci/src/corpus/`) should use the same codes.
 
 ## 3. Grammar
 
@@ -275,7 +275,7 @@ fixed-catalog selection, resolved cache identity, formatter pinning and
 JS/TypeScript runtime-baseline agreement against the shared baseline contract.
 Distinguish documented floors from exact installed or tested tool versions;
 newer-tool success and missing historical tools do not change those floors. Run
-`ci/checks/repo-lint/backend-api-stability.sh` for exact field/value/mirror,
+`repo-lint/backend-api-stability` for exact field/value/mirror,
 default, rollout boundary, rename/removal, and transition-record checks.
 Spec-omits-impl-has is a finding when the omitted behavior is host-observable
 contract surface; internal helper factoring and other codegen details that

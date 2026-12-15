@@ -80,7 +80,7 @@ Follow [installation](../../../INSTALL.md)
 in the selected checkout. Verify the core helpers, browser prerequisites,
 proof tools and required test environments. Use the checkout's plan before
 installing missing tools. For example, on a supported Linux runner inspect
-`sh ci/install-target-language-toolchains.sh --supported-set --for-tests --plan`.
+`ci/target/debug/kio-ci toolchain plan --supported-set --for-tests`.
 Confirm it includes every requested backend and endpoint. The image can
 predate the checkout. Check [compiler cache readiness](../../topics/local-tools.md#compiler-cache)
 in the actual gate environment.
@@ -90,16 +90,18 @@ in the actual gate environment.
 Use a [durable supervisor and exit record](../../topics/local-ci.md#durable-broad-runs)
 on the execution host, independent of the terminal or SSH connection.
 For the exhaustive default, use a fresh absolute `RUN_DIR` and run the
-following command inside that procedure. Adapt the activation list to the
-checkout's implementation inventory.
+following command inside that procedure. Use the checkout's supported set to activate all Linux development tools.
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-exec js,ts,python,rust,go,java,swift,haskell --core -- \
-  sh ci/all.sh --all-cases --all-impls --impl-version=sample --keep-logs="$RUN_DIR/tasks"
+ci=./ci/target/debug/kio-ci
+settings=$("$ci" toolchain env --core --supported-set --format=sh) || exit 1
+eval "$settings" || exit 1
+"$ci" test run --all-cases --pinned-impls --all-impls --impl-version=sample \
+  --keep-logs="$RUN_DIR/tasks"
 ```
 
 For a narrower request, replace the gate arguments or use the exact
-orchestrator command from [test selection](../../topics/local-ci.md#scoping-a-test-pass).
+launcher command from [test selection](../../topics/local-ci.md#scoping-a-test-pass).
 Record the command, inputs, tool versions and seeds. After a disconnect,
 reconnect to the recorded host and check the same supervisor, container,
 process and logs. An SSH exit status can reflect a lost connection. Verify

@@ -1,0 +1,1 @@
+Checks application through two successive type and value stages.

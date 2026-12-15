@@ -1,8 +1,7 @@
 #!/bin/sh
 set -eu
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+tmp=$(mktemp -d "${TMPDIR:?}/tmp.XXXXXXXX")
 cp input.md pkg.pkg.kio "$tmp"/
 cd "$tmp"
 

@@ -1,0 +1,1 @@
+Duplicate rehost selectors fail in the shared dependency command.

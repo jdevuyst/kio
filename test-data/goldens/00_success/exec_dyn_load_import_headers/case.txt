@@ -1,0 +1,2 @@
+Compile the guest image, then exercise it and the isolated header probes
+through the canonical loader and the fixed public runner protocol.

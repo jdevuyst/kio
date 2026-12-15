@@ -1,0 +1,15 @@
+
+Dyn-load regression (adjacent chunked string literals): a guest string
+literal longer than the emitter's 72-character chunking threshold is
+written as adjacent `STR_LIT` chunks; the loader folds the run back
+into one literal (grammar `STR_LIT+`). The loader once misread the
+second chunk as the type annotation and corrupted the literal.
+
+The host vendors the live test-data/poc/dyn_load_prime/workdir/ package
+(the single source of truth — no committed fork) alongside this case's
+own testapi/main host module and manifest, exactly as
+exec_dyn_load_integration does.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

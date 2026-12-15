@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/go.md, Abstract values and typed views.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.go-values.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 (
   cd "$scratch/workdir"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"

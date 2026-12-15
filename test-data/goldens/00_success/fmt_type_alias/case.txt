@@ -1,0 +1,5 @@
+Pin canonical `kio fmt` output for `type` alias shapes:
+- Nullary type alias (`Unit`, `Bottom`).
+- Function-type aliases — 0-param (`Func_zero`), 1-param
+  (`Logger`), 2+-param (`Func` breaks to A1).
+- Parametric type alias head — 2+ type params break to A1.

@@ -1,12 +1,7 @@
 #!/bin/sh
-# A same-package module that both declares and calls an elaborator through a
-# qualified implementation target executes the target's body at typecheck
-# time. A stable-signature body edit must therefore invalidate the declaring
-# module's typed entry, while an unchanged warm run must hit both entries.
 set -eu
 
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
 
 mkdir "$scratch/pkg"
 cp -R workdir/. "$scratch/pkg/"

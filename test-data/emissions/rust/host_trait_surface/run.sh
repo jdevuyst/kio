@@ -2,10 +2,7 @@
 # SUBJECT: A Rust host implements exact role bounds, owned strings, marker-polymorphic methods, and the public package factory.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 
 (

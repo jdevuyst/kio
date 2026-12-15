@@ -30,15 +30,16 @@ REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 
 cd "$REPO_ROOT"
 
-sh ci/impl-toolchain.sh install-core
-toolchain_exports=$(sh ci/impl-toolchain.sh toolchain-env js,ts,python,rust --core)
+ci=$(sh ci/bootstrap.sh)
+"$ci" toolchain install --core
+toolchain_exports=$("$ci" toolchain env --core --format=sh)
 eval "$toolchain_exports"
 
 cargo_build_tests_workspace() {
   ws=$1
   if [ -f "$ws/Cargo.toml" ]; then
     echo "update-content: cargo build --tests in $ws"
-    ( cd "$ws" && sh "$REPO_ROOT/ci/cargo.sh" build --tests )
+    ( cd "$ws" && "$ci" exec cargo build --tests )
   else
     echo "update-content: skipping $ws (no Cargo.toml)"
   fi
@@ -55,7 +56,7 @@ cargo_build_tests_workspace ci/infra/kio-test-runner-rs
 # editor's language server spawns. Build it here too so a prebuild
 # snapshot lands with it warm; `post-attach.sh` keeps it current from
 # there. See refresh-kio.sh.
-sh "$SCRIPT_DIR/refresh-kio.sh"
+KIO_DEVCONTAINER_CI="$ci" sh "$SCRIPT_DIR/refresh-kio.sh"
 
 # vscode-kio packaging is intentionally NOT done here — see the
 # header comment. The .vsix is baked into the image by the publish

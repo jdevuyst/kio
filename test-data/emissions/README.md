@@ -37,19 +37,22 @@ Every case satisfies all of these structural rules:
 
 Each `run.sh` has a non-empty leading `# SUBJECT: ...` comment after its shebang, stating the generated-host fact it proves. A `# CONTRACT: ...` line may name the backend-spec heading or recorded measurement that makes the assertion durable. The script uses `$KIO_BIN` for the selected compiler and `$KIO_TARGET` for the target, preserves the harness-provided `PATH`, and invokes native compilers by bare command name so compiler admission remains in force. It does not invoke `$KIO_RUNNER`; the emissions orchestrator supplies a rejecting runner as a tripwire because the case owns its host/artifact assertion.
 
-The script treats the checked-in `workdir/` as immutable input. It creates a case-local scratch directory below the harness-provided `TMPDIR`, installs a trap to remove it, copies `workdir/` there, changes into the copied workdir, and runs every `$KIO_BIN build "$KIO_TARGET"` from that copy. It never changes into or builds the tracked `workdir/` directly. Use this shape, with a descriptive portable prefix:
+Run cases through the harness. Each invocation starts in a private copy of
+the whole case, including `workdir/` and any `host/` files. Build there.
+Use `TMPDIR` for additional temporary files. Leave cleanup to the harness
+so it can retain a failing case for inspection.
 
 ```sh
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.case.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cd "$scratch/workdir"
-"$KIO_BIN" build "$KIO_TARGET"
+"${KIO_BIN:?}" build "${KIO_TARGET:?}"
 ```
 
+If all work happens inside the package, use `scratch=$PWD/workdir` and
+`cd "$scratch"` instead.
+
 The orchestrator also pins `--cache-base` below its own temporary root. Emission builds therefore leave neither `out/` nor a Kio cache in the checked-in case and do not use the machine-shared test-runner artifact cache. Go cases share compiled Go
-objects within one emissions invocation. Directly invoked cases retain their
-native cache defaults. Each case still runs its own host assertions.
+objects within one emissions invocation. Each case still runs its own host assertions.
 
 ## `HOST_INTERFACE`
 
@@ -84,17 +87,15 @@ Kio' is different: it is a specified backend-neutral phase artifact. Goldens may
 
 ## Running
 
-The direct orchestrator runs all cases by default:
+Run every case for the available backends, take a reproducible sample
+of one case per backend, or name one case.
 
 ```sh
-sh ci/checks/orchestrators/emissions-tests.sh --all-impls
+kio-ci test run emissions
+kio-ci test run emissions --sample-cases=1 --case-seed=review
+kio-ci test run emissions/rust/callback_name_history --impls=rust
 ```
 
-Filters match `<backend>/<case>` and follow `--`:
-
-```sh
-sh ci/checks/orchestrators/emissions-tests.sh \
-  --all-impls -- '^rust/public_facade$'
-```
-
-`--sample-cases` uses a default cap of one case per available backend. `--case-count=<N>` changes that per-backend cap for the direct orchestrator, `--case-seed=<S>` reproduces the draw, and `--all-cases` restores the full corpus. At the top level use `--case-coverage=emissions:<policy>`. Local broad runs leave emissions at their default of all cases.
+Use `--case-coverage=emissions:1` to limit only emissions in a broader run.
+See [the launcher guide](../../ci/README.md#check-generated-host-code)
+for the checks that still run outside the sample.

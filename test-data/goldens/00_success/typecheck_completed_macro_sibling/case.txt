@@ -1,0 +1,1 @@
+Regression: a completed macro waits for its independently typed sibling result.

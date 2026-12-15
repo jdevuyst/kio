@@ -1,0 +1,1 @@
+Package diagnostics expose the same offline and release-pinned web routes as help.

@@ -4,10 +4,7 @@
 # shellcheck disable=SC2016
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.deprecated-host-type.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 mkdir -p "$scratch/logs"
 

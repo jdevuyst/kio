@@ -1,10 +1,6 @@
 #!/bin/sh
-# JS only routes this shared build-preflight diagnostic; no emitted host file
-# is consumed. The subject is preservation of the compiler's own source input.
 set -eu
-output_guard_scratch=$(mktemp -d)
-trap 'rm -rf "$output_guard_scratch"' 0
-trap 'exit 1' 1 2 3 15
+output_guard_scratch=$(mktemp -d "${TMPDIR:?}/output_guard_scratch.XXXXXXXX")
 cp -R workdir "$output_guard_scratch/workdir"
 if [ -f IS_KIO_PRIME ]; then
     cp IS_KIO_PRIME "$output_guard_scratch/IS_KIO_PRIME"

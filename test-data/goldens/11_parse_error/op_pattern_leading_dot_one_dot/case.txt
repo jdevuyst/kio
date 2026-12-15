@@ -1,0 +1,1 @@
+No fixed operator word may contain a dot, including dot-led components.

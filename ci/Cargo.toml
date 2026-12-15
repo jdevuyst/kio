@@ -1,0 +1,48 @@
+[package]
+name = "kio-ci"
+default-run = "kio-ci"
+version = "0.3.5"
+edition = "2024"
+description = "CI tooling for the Kio repository"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+# Only enable case-local builtins. A script must never replace the worker
+# process or change its limits, umask or signal handlers.
+brush-builtins = { version = "0.3.0", default-features = false, features = [
+    "builtin.break", "builtin.cd", "builtin.colon", "builtin.command",
+    "builtin.continue", "builtin.dot", "builtin.echo", "builtin.exit",
+    "builtin.export", "builtin.false", "builtin.getopts", "builtin.printf",
+    "builtin.pwd", "builtin.read", "builtin.return", "builtin.set",
+    "builtin.shift", "builtin.test", "builtin.true", "builtin.type",
+    "builtin.unset", "builtin.wait",
+] }
+brush-core = "0.6.0"
+brush-parser = "0.5.0"
+tokio = { version = "1", features = ["rt", "process", "time"] }
+kio-ci-scheduler = { path = "infra/kio-ci-scheduler-rs" }
+kio-prime-check = { path = "infra/kio-prime-check-rs" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31.4", features = ["signal", "process"] }
+
+# Use the same dependency artifacts for bootstrap and integration tests.
+# Cargo otherwise changes debug info for shared build and test dependencies.
+[profile.dev.package."*"]
+debug = 0
+
+# The launcher verifies full manager binaries even in a development build.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[dev-dependencies]
+syn = { version = "2", default-features = false, features = ["full", "parsing"] }
+
+[workspace]
+# The host runners and scheduler build independently.
+exclude = ["infra", "fixtures"]

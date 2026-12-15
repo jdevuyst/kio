@@ -18,4 +18,4 @@ These records support engineering decisions, not new behavioral authority.
 The [specifications](../specs/) define the language and host contracts;
 [formal companions](../specs/formal/) hold language meta-theory.
 [POC case studies](../docs/poc/) explain library-specific arguments, and
-[`reports/`](../reports/) contains executable reporting harnesses.
+[`ci/reports/`](../ci/reports/) contains executable reporting harnesses.

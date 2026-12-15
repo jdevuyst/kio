@@ -1,6 +1,4 @@
 #!/bin/sh
-# Public JSON-RPC responses identify the resolved declaration, including a
-# qualified host function and same-spelled functions in distinct providers.
 set -eu
 cd workdir
 node --input-type=module <<'JS'

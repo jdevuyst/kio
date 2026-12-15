@@ -29,11 +29,10 @@ reviews rather than repeating them; source edits invalidate affected evidence.
 ## 3. Validate and push
 
 Follow [`local-ci.md`](../../topics/local-ci.md) for validation. Run the website
-build, audit and smoke through `ci/checks/orchestrators/website-e2e.sh`, plus
+build, audit and smoke through `kio-ci test run website-e2e`, plus
 checks relevant to the changed sources. Inspect changed rendered pages for
 layout, code blocks and links; landing-page edits require visual review.
-Establish any substitution for the push skill's broad gate before spending that
-budget; website publication does not itself waive a required gate.
+Carry these results and the agreed preparation scope into the push review.
 
 For an authorized push, authenticate the exact prepared range and destination
 through `push-it`. If already published, verify the remote revision instead;

@@ -1,0 +1,1 @@
+Numeric values are rejected by Kio checking before any host compilation.

@@ -2,9 +2,7 @@
 # SUBJECT: Rust renders sealed removed host functions with their specified deprecation and default bodies.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 rm -rf "$scratch/out"
 mkdir -p "$scratch/cargo-target" "$scratch/rust-tmp"
 

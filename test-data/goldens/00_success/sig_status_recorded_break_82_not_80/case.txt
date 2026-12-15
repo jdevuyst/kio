@@ -1,0 +1,13 @@
+`kio sig status` must report 82 (recorded-break-pending), not a false
+80 (unrecorded incompatibility), in two design-sanctioned cases:
+
+  (1) a recorded break whose draft was hand-edited / merge-reordered
+      into non-canonical module-section order — the `recorded` flag
+      must be order-insensitive (the emitter canonicalizes both sides
+      before the text compare);
+  (2) a fully-recorded break with a *later, still-unrecorded
+      compatible* add — the 80-vs-82 discriminator must key on the
+      breaking portion specifically, not whole-draft equality.
+
+Both pinned bugs flipped 82 -> 80, a wrong CI gate on realistic input.
+The case also asserts `commit` succeeds on the reordered recorded break.

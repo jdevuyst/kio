@@ -1,11 +1,7 @@
 #!/bin/sh
-# A local elaborator implementation can call a pure helper through a qualified
-# import. A stable-signature helper-body edit must invalidate the elaborator's
-# module, while an unchanged warm run must hit both typed entries.
 set -eu
 
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
 
 mkdir "$scratch/pkg"
 cp -R workdir/. "$scratch/pkg/"

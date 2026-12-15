@@ -1,0 +1,1 @@
+Macro selection and qualification obey their declared namespace.

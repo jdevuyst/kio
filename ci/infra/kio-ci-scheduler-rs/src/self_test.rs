@@ -23,8 +23,21 @@ pub fn run(state_root: &Path) -> Result<(), SelfTestError> {
             .map_err(|source| SelfTestError(SelfTestErrorKind::CurrentExe(source)))?,
     );
     child.arg("--build-id");
-    let output = exercise(state_root, &mut child)?;
-    validate_child_output(output, format!("{}\n", crate::BUILD_ID).as_bytes())
+    run_with_probe(
+        state_root,
+        child,
+        format!("{}\n", crate::BUILD_ID).as_bytes(),
+    )
+}
+
+/// Exercise the same isolated admission and child checks from another
+/// executable. The caller supplies the exact output of its own probe.
+pub fn run_with_probe(
+    state_root: &Path,
+    mut child: Command,
+    expected: &[u8],
+) -> Result<(), SelfTestError> {
+    validate_child_output(exercise(state_root, &mut child)?, expected)
 }
 
 fn exercise(state_root: &Path, child: &mut Command) -> Result<Output, SelfTestError> {

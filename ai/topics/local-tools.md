@@ -10,26 +10,25 @@ Kio-owned debug, profiling, and timing-only switches are not third-party tool wi
 
 Shared shell paths target the supported GNU/Linux and BSD/macOS environments; commands used by the Windows job must work under that job's declared shell, tools, path, and process semantics. Prefer POSIX `sh` and standardized utility syntax. Treat `/proc`, pidfd, GNU-only options, and util-linux-only behavior as platform-specific. Do not introduce or deepen such a dependency in a shared path; isolate a necessary mechanism behind capability detection and equivalent behavior, or keep a genuinely platform-specific check explicitly scoped at both script and caller. A Linux-only caller does not by itself narrow a shared script's contract.
 
-The Windows scheduler route is deliberately a native binary behind the same
-thin POSIX-shell facade. `ci/schedule.sh` and its bootstrap therefore require
-the `sh` and `cygpath` environment supplied by Git for Windows/MSYS; they use
-`cygpath` to bridge Git's shell paths to native Cargo and scheduler paths. This
-is a prerequisite of the Windows shell entry point, not a second scheduling
-implementation.
+Use `ci/bootstrap.sh` on Linux and macOS and `ci/bootstrap.ps1` on Windows.
+Both build the native launcher. Run custom corpus scripts through the
+embedded Brush interpreter on every host. Shell syntax support alone
+does not supply external programs. Verify the utilities, paths and
+process semantics used on each platform. See [CI development](ci-development.md).
 
 For each changed script, review its actual callers, state applicable platforms, and provide focused evidence there. ShellCheck verifies shell syntax, not the portability of external utilities. Existing non-portable paths remain repair work rather than authority for more platform-specific machinery.
 
 `.devcontainer/` is the canonical core build and test environment for Kio.
 The container and hosted CI use the shared provisioning owner described below.
 Exact tool requests remain in the project mise configuration and locks; optional Cargo-backed
-audit/report tools use [`mise/config.optional.toml`](../../mise/config.optional.toml) so they
+audit/report tools use [`.mise/config.optional.toml`](../../.mise/config.optional.toml) so they
 stay out of the default active environment.
 
 Three audiences consume the same image:
 
 - **Local VS Code** — "Reopen in Container" against `.devcontainer/devcontainer.json`.
 - **GitHub Codespaces** — opens a prebuilt environment when the prebuild snapshot is current; the prebuild trigger lives in the Codespaces UI, with the source-of-truth values mirrored in [`.devcontainer/README.md`](../../.devcontainer/README.md).
-- **Pages build** — standalone [`.github/workflows/pages.yml`](../../.github/workflows/pages.yml) uses `ghcr.io/jdevuyst/kio-devcontainer:latest`; release preparation instead uses [`.github/workflows/build-release-site.yml`](../../.github/workflows/build-release-site.yml) with the exact accepted image digest, retaining the built site for deployment. Release publication and monthly/manual [`.github/workflows/devcontainer-publish.yml`](../../.github/workflows/devcontainer-publish.yml) share candidate-image acceptance before promotion. The Linux test gate in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) instead installs core tools and the complete eight-backend sampling pool directly on its hosted runner through `ci/impl-toolchain.sh`. Native portability jobs consume the same pin and provisioning owners for their declared language sets.
+- **Pages build** — standalone [`.github/workflows/pages.yml`](../../.github/workflows/pages.yml) uses `ghcr.io/jdevuyst/kio-devcontainer:latest`; release preparation instead uses [`.github/workflows/build-release-site.yml`](../../.github/workflows/build-release-site.yml) with the exact accepted image digest, retaining the built site for deployment. Release publication and monthly/manual [`.github/workflows/devcontainer-publish.yml`](../../.github/workflows/devcontainer-publish.yml) share candidate-image acceptance before promotion. The Linux test gate in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) instead installs core tools and the complete eight-backend sampling pool directly on its hosted runner through `kio-ci toolchain`. Native portability jobs consume the same pin and provisioning owners for their declared language sets.
 
 Tool-version changes update their native mise configuration/locks or delegated
 manager manifest under `tools/toolchains/`, never copied workflow constants.
@@ -40,9 +39,17 @@ compatibility endpoint refreshes follow their separate maintenance owner.
 
 The core mise tool `http:kio-firefox` installs one pinned Playwright Firefox
 revision on Linux x64/arm64, macOS x64/arm64, and Windows x64. Its native ZIP
-archives and SHA256 checksums live in `mise/config.toml`/`mise/mise.lock`; the matching
+archives and SHA256 checksums live in `.mise/config.toml`/`.mise/mise.lock`; the matching
 `playwright-core` driver is pinned in `website/package.json`. Update that pair
 together. There is no separate browser cache installer or system browser lookup.
+To build the launcher on Linux or macOS, use `sh ci/bootstrap.sh`.
+On Windows, run `.\ci\bootstrap.ps1` in PowerShell.
+This installs the pinned Rust environment when needed. Preview with
+`--help` and use `KIO_TOOLCHAINS_ROOT` for a separate absolute store.
+The default store belongs to the primary checkout. Compile the launcher
+in the invoking checkout. Keep the [bootstrap checks](../skills/audit-install/SKILL.md)
+aligned with changes to provisioning.
+
 See [`INSTALL.md`](../../INSTALL.md) for runtime floors and the mise-bootstrap
 Linux library helper; macOS and Windows need no extra browser install step.
 
@@ -87,10 +94,17 @@ docker buildx build --platform linux/amd64 --progress=plain --load \
 rm -f .devcontainer/kio.vsix
 ```
 
+The Docker build mounts the CI inputs allowed by
+[Dockerfile.dockerignore](../../.devcontainer/Dockerfile.dockerignore)
+without a Git directory. Check the filtered inputs when a launcher
+dependency changes. The build keeps the core tool store and exports,
+and discards the launcher's build tree. Mounted checkouts bootstrap
+their own launcher and reconcile the image tools with the current pins.
+
 The publish workflow builds both `linux/amd64` and `linux/arm64` with QEMU; a local smoke test may target only the host architecture unless the change specifically needs the emulated architecture path.
 
 Published composition acceptance is a separate release-only check:
-[`ci/infra/devcontainer-acceptance.sh`](../../ci/infra/devcontainer-acceptance.sh).
+[`accept-container`](../../ci/src/bin/accept-container/main.rs).
 Its official `npm:@devcontainers/cli` pin belongs to the optional mise
 environment, outside the default tool pool. Run it with an immutable
 published image and cached official editor/server distributions as
@@ -113,38 +127,34 @@ Use [container cleanup](../skills/clear-container-resources/SKILL.md) for run-ow
 
 Apply [storage registration](caches.md#registration) to toolchain changes, including delegated caches and installed versions.
 
-Linux CI installs all eight backend toolchains for both per-case sampling and
-explicit full-matrix execution. Hosted Linux requires `--all-impls` even with
-`--sample-impls`. Local discovery checks pinned tools before sampling.
-`ci/impl-toolchain.sh tooling-impls` closes requested tool lists over ambient
-host compilers used by availability-driven checks. An ambient system compiler
-or executable shim is not a substitute for installation from the project mise
-pins. Tool availability and per-case execution multiplicity are separate axes.
+The Linux profile requires all eight pinned backends. By default it
+samples one applicable implementation per case. Use `--all-impls`
+to change that count. Local discovery can use compatible tools on
+PATH or in mise. It cannot establish that a pinned environment works.
 
 ### Ownership and installation
 
-Use `sh ci/impl-toolchain.sh install-core` for ordinary core development. On
-Linux/macOS it installs the shared Node.js/TypeScript/Python/Rust environment and
-general helpers; Windows selects its Rust/compiler route. It does not implicitly
-install all target languages. The human entry point
-`ci/install-target-language-toolchains.sh` accepts explicit language IDs,
-`--supported-set`, or `--portability-set`; no arguments display help. These sets
-are distinct on Linux as well as native portability hosts. Linux supports all
-eight languages; macOS supports JS/TS/Rust/Swift; Windows supports Rust. Requests
-outside the native supported sets warn before setup that it is best-effort,
-including macOS core setup's Python helper dependency.
-Do not infer full-suite platform support from a native compiler/portability job.
-Compatibility-sampling jobs explicitly add `--for-tests` to prepare the shared compatibility
-sampling pool for their selected languages/set. Plain setup remains confined
-to development environments; `--for-tests --plan` inspects additional requirements.
+Run `kio-ci toolchain plan --core` to inspect ordinary development
+setup and `kio-ci toolchain install --core` to install it. On Linux
+and macOS this includes Node.js, TypeScript, Python, Rust and general
+helpers. Windows selects Rust. Use `--supported-set` to select the
+supported development languages or `--portability-set` to reproduce
+the native compiler jobs. Use explicit names for a subset.
+
+Check [the supported sets](../../INSTALL.md#install-the-core-development-environment)
+before assuming a host can run the full suite. A best-effort route
+may fail, including Python for core helpers on macOS. For the pinned
+test pool, inspect `kio-ci toolchain plan --supported-set --for-tests`
+and use the same selection with `install`. The ordinary development
+selection alone can omit earlier versions exercised by the tests.
 
 General runtimes, package managers, linters, formatters, and helper CLIs start
 from tracked mise configuration. Target-language toolchains use mise directly
 where suitable and bounded ecosystem-manager handlers where needed. Exact
-requests and route-specific download identities belong to `mise/config.toml`/`mise/mise.lock`, native
-`mise/config.<environment>.toml`/lock overlays, and the delegated manifests under
+requests and route-specific download identities belong to `.mise/config.toml`/`.mise/mise.lock`, native
+`.mise/config.<environment>.toml`/lock overlays, and the delegated manifests under
 `tools/toolchains/`. `development` selects the base configuration. The shared
-`ci/impl-toolchain.sh` owner maps languages and implementation selectors to
+`kio-ci toolchain` owner maps languages and implementation selectors to
 dependencies; its handlers own setup and verification. Do not introduce another
 language/version table in a facade, workflow, or documentation.
 
@@ -170,15 +180,15 @@ such as `apt:libgmp-dev`; privileged system-package work remains visible.
 
 Source builds are visible cost, not the default. An intentional source-building
 route needs an explicit reason and tracked mechanism/pins. Optional Cargo-backed
-report/audit tools may compile from source; `mise/config.optional.toml` owns their
-versions and `sh ci/impl-toolchain.sh install-report-tools` installs them on
-demand. They stay out of ordinary core setup.
+report/audit tools may compile from source; `.mise/config.optional.toml` owns their
+versions. Select just the helpers you need, for example
+`kio-ci toolchain install rust --helpers=cargo:cargo-audit`.
+Optional tools stay out of ordinary core setup.
 
-Python is shared by core checks and Python-backend execution. Its exact mise
-pin differs from its public generation-baseline floor. Select it through the
-project execution owner. Use `ci/infra/python.sh` for the platform command
-(`python3` on Linux/macOS, `python` on Windows). Resolve the warning checker’s
-interpreter before backend activation so a host tool cannot shadow it.
+Python is shared by core tooling and Python-backend execution.
+Its development pin can differ from a generation baseline's floor.
+Use `kio-ci exec --toolchain=python -- python3 --version` to check
+the interpreter. On Windows use `python` in place of `python3`.
 
 When a tool needs GitHub release metadata, use its locked route where possible.
 CI supplies a token explicitly when needed. Docker builds do not inherit one;
@@ -196,10 +206,13 @@ OS/SDK prerequisites; they do not silently replace tracked toolchain routes.
 
 ## Toolchains on PATH: selected execution environments
 
-The default target-language store is `<checkout>/.toolchains/`, including mise
-data/cache/state/configuration and child Rustup/Cargo/GHCup stores. General
-helpers retain ordinary mise storage. `KIO_TOOLCHAINS_ROOT` permits an explicitly
-chosen absolute shared root; use it consistently for setup and execution.
+By default linked worktrees use the main worktree's `.toolchains/`
+for mise languages (`mise/data/`), helpers (`mise/helpers/`) and the child
+Rustup, Cargo and GHCup stores. An explicit `KIO_GENERAL_MISE_DATA_DIR`
+selects a separate absolute helper path. Set `KIO_TOOLCHAINS_ROOT`
+to an absolute path to select another store. Use the same setting
+for installation, verification and execution. Confirm the root shown
+by [tool inspection](ci-development.md#inspect-the-tool-store).
 Setup writers serialize within that store. Remove or change it only while its
 users are idle; no automatic cleanup policy makes active compilers safe to delete.
 The store contains installed payloads and regenerable download caches; those
@@ -210,31 +223,23 @@ Do not replace `HOME`, change account defaults, edit shell profiles, clear Cargo
 configuration/credentials, or bypass configured compiler caches to achieve
 isolation.
 
-Use the shared execution operation in interactive and non-interactive shells:
+Inspect the plan before investigating a suspected backend problem.
+It works without mise. Use `kio-ci toolchain bootstrap` to obtain just
+the verified manager. Verify tools and run each endpoint in its own
+process. For example, with both Python environments installed, run
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-verify rust
-sh ci/impl-toolchain.sh toolchain-exec rust --core -- sh ci/cargo.sh build --manifest-path kio-rs/Cargo.toml
-sh ci/impl-toolchain.sh toolchain-exec python --environment ENVIRONMENT -- python3 --version
+kio-ci toolchain plan python --for-tests
+kio-ci toolchain verify python --for-tests
+kio-ci exec --toolchain=python --environment=python3_10 -- python3 --version
+kio-ci exec --toolchain=python --environment=development -- python3 --version
 ```
 
-`toolchain-environments` lists valid IDs; `development` is the default. Setup
-and execution take the same `--environment` argument. Execution verifies exact
-versions and origins before launching, preserves cwd and required SDK/manager
-state, disables install-on-execution, and carries selection into nested mise
-execution. `--core` also verifies/activates the general helper pool for repository
-builds and gates; omit it for a plain tool witness or Windows's Rust-only route.
-Use separate per-process selections for concurrent endpoints. A child
-installer cannot mutate its parent's PATH; ordinary mise activation or adding
-an account GHCup directory is insufficient to select this project environment.
-Agents need no `BASH_ENV` or profile changes when using this operation.
-
-If an entire backend fails similarly, verify the selected tools before diagnosing
-the runner. A missing compiler or wrong origin is a provisioning error, never
-evidence that the backend is unsupported. `toolchain-plan` inspects exact
-selection without downloading; `toolchain-verify` checks existing setup. A bare
-checkout can run help/list immediately; plan inspection needs the pinned mise,
-obtainable separately with `sh ci/impl-toolchain.sh toolchain-bootstrap`.
+Use `kio-ci toolchain env --core --format=sh` to print the activation
+commands for a shell. Check its exit status before evaluating the output.
+For GitHub Actions, use `--format=github` through the shared setup action.
+A missing tool or a tool from the wrong store is a provisioning error.
+See [installation](../../INSTALL.md) for setup and helper selection.
 
 Verified execution uses an offline configuration snapshot. Upstream version
 discovery and native lock regeneration instead run the pinned bootstrap
@@ -243,18 +248,19 @@ see [upgrade-deps](../skills/upgrade-deps/SKILL.md) for that maintenance path.
 Do not update pins or locks inside an activated snapshot.
 
 Ordinary CI restores the actual owned stores, verifies them even on cache hits,
-and saves only after successful complete setup. `toolchain-key` derives a key
+and saves only after successful complete setup.
+[`kio-ci toolchain key`](../../ci/README.md#inspect-host-tools) derives the key
 from platform, exact configuration, provisioning recipes, store root, and
 selection. Include delegated child stores; general mise caching alone omits
 them. Receipts record observations and never become another editable pin source.
-Release preparation exercises fresh install/download roots and tiny native
-witnesses through these same routes; cached tools do not prove cold download
-success. See the release skill for outage handling and publication ordering.
+Release preparation uses [`kio-ci toolchain test-install`](../../ci/README.md#test-an-installation)
+with a fresh store and retains the receipt and logs. A successful
+`toolchain smoke` run alone cannot establish that downloads work. See the release skill for outage handling and publication ordering.
 
 ## Compiler cache
 
 Run the tool commands below inside the selected execution environment, for example
-`sh ci/impl-toolchain.sh toolchain-exec rust --core -- sccache --dist-status`.
+`kio-ci exec --toolchain=rust --helpers=sccache -- sccache --dist-status`.
 The target-language installer does not put general helpers on its parent's PATH.
 
 Two cache layers accelerate the compiled backends, stacked: the **test-runner artifact cache** (content-addressed compiled binaries, keyed by source bytes + toolchain) sits above the **sccache compiler wrapper** (object-level rustc caching). A warm artifact cache skips the compile entirely; sccache only speeds up the artifact cache's *misses*, and only for rust.
@@ -263,13 +269,17 @@ Two cache layers accelerate the compiled backends, stacked: the **test-runner ar
 
 The native test runners reuse content-addressed artifacts across warm runs. Rust caches a package rlib and a driver binary. Go, Haskell and Swift cache one final binary. Java caches the class files from a successful isolated JDK compilation and runs the JVM on every invocation. The cache machinery, its keying, the path-neutral artifacts, and the env-var grammar live in [`ci/infra/kio-test-runner-rs/README.md`](../../ci/infra/kio-test-runner-rs/README.md) § Runner build cache and compiler wrappers.
 
-The orchestrators (`ci/checks/orchestrators/*-tests.sh`) default this cache to a **machine-stable shared location**, so sibling worktrees reuse one cache — the cache key is path-normalized and the cached artifacts are path-neutral, so a hit warmed from worktree A serves worktree B. The location mirrors how sccache picks `~/.cache/sccache`:
+Sibling worktrees share `$XDG_CACHE_HOME/kio/` or `~/.cache/kio/`.
+The launcher partitions artifacts by suite, backend, generation baseline,
+environment and tool version. Use `kio-ci cache info` to inspect usage.
+To isolate a run of one suite, pass `--cache-base=DIR` to `kio-ci test run`.
+Use the same directory and `--suite=NAME` with `kio-ci cache` to inspect it.
 
-- `$XDG_CACHE_HOME/kio/<suite>/` when `XDG_CACHE_HOME` is set, else `~/.cache/kio/<suite>/`, where `<suite>` is `goldens` / `castles` / `poc` / `kio-gen` / `kiodoc`. Each impl-target writes its own `…/<suite>/<target>/` subtree. Emissions are absent deliberately: their custom fixed-host/artifact scripts do not use the synthesized per-backend runner or its persistent artifact cache.
-
-Because the location is shared, **clearing it is machine-wide** — it affects every parallel worktree, like clearing sccache. It is content-addressed (a stale entry is never *wrong*, only disk) and self-bounding (size-LRU below), so manual clearing is rarely needed; reach for it only under disk pressure. The [`clear-caches`](../skills/clear-caches/SKILL.md) skill leaves this shared cache alone by default for exactly this reason and treats it as a separate, explicit step.
-
-`KIO_TEST_RUNNER_BUILD_CACHE_SIZE` bounds it. The orchestrators default it to a per-impl size-LRU cap (sccache-shaped; no max-age sweep) sized to roughly two generations of the largest target's golden corpus, so a single `ci/all.sh` run never evicts its own early entries mid-run. The cap is **per impl-target**: each runner prunes only its own `…/<suite>/<target>/` subtree on write, so one target filling its corpus can't evict another target's or another suite's entries. Override it (e.g. to tighten under disk pressure) by exporting `KIO_TEST_RUNNER_BUILD_CACHE_SIZE` before the orchestrator; an external value wins. To pin the cache worktree-local for a hermetic job, append `-- --cache-base=<dir>` to the orchestrator (run-tests.sh takes the last `--cache-base`).
+Each partition has its own `KIO_TEST_RUNNER_BUILD_CACHE_SIZE` budget
+(default `8G`). Eviction reclaims idle artifacts in least recently used
+order. Clearing a shared partition affects every worktree. Follow
+[clear-caches](../skills/clear-caches/SKILL.md) and preview the selection
+before removing anything.
 
 `KIO_TEST_RUNNER_COMPILER_WRAPPER` ties the two layers together for rust: it wraps the artifact cache's *miss* compile as `<wrapper> rustc …`, so `KIO_TEST_RUNNER_COMPILER_WRAPPER=sccache` makes a cold rust artifact cheaper without changing the artifact key (the key uses the real rustc identity). The Go, Java, Haskell, and Swift runners ignore the wrapper — sccache wraps C/C++/rustc-shaped compilers and rejects `go` / `javac` / `ghc` / `swiftc` (it passes `-E`) — so for those backends the artifact cache or direct compiler invocation is the only acceleration layer.
 
@@ -279,7 +289,8 @@ This is the test-runner artifact cache only. The kio BUILD cache (`out/.kio-cach
 
 ### sccache compiler wrapper
 
-[sccache](https://github.com/mozilla/sccache) **v0.15.0** is provisioned by mise in the image (on `PATH` through mise shims); the image only makes the binary available, and enabling it for local Cargo remains opt-in. Once configured, repository entry points use the explicit `ci/infra/sccache.sh` adapter to register the scheduler's generic readiness hook only for commands that can use the wrapper. Semantic Kio compiler commands carry a generic private one-invocation skip proof from their harness proxy because typechecking and source emission cannot invoke the native test-runner wrapper; the facade consumes that proof before target launch. The native scheduler itself never recognizes the tool by name.
+[sccache](https://github.com/mozilla/sccache) **v0.15.0** is provisioned by mise in the image (on `PATH` through mise shims); the image only makes the binary available, and enabling it for local Cargo remains opt-in. The launcher prepares readiness probes for configured wrappers.
+The scheduler runs those probes without knowing the tool names.
 
 To enable it for Cargo builds and Rust-backend golden/test-runner compiles, set the wrapper environment once in your shell profile / a sourced env file:
 
@@ -288,7 +299,7 @@ export RUSTC_WRAPPER=sccache
 export KIO_TEST_RUNNER_COMPILER_WRAPPER=sccache
 ```
 
-> **⚠ When sccache is configured as a compiler wrapper, before any build or `ci/all.sh` export `SCCACHE_IDLE_TIMEOUT=0` and contact or start the daemon with `sccache --dist-status >/dev/null`.** Check the Cargo wrapper environment variables below, `KIO_TEST_RUNNER_COMPILER_WRAPPER`, and effective Cargo configuration; a build with no sccache wrapper needs no daemon. With the repository's pinned sccache, `--dist-status` contacts an existing daemon or starts one; `--show-stats` reports statistics and can succeed without a live daemon. If the first `rustc` instead spawns the daemon lazily inside admitted compiler work, the long-lived daemon can inherit and pin that compiler lease and **deadlock later work**. The fingerprint is a near-idle machine with the build/agent stalled and **no `rustc`/`cargo` running**.
+> **⚠ When sccache is configured as a compiler wrapper, before any build or `kio-ci test run` export `SCCACHE_IDLE_TIMEOUT=0` and contact or start the daemon with `sccache --dist-status >/dev/null`.** Check the Cargo wrapper environment variables below, `KIO_TEST_RUNNER_COMPILER_WRAPPER`, and effective Cargo configuration; a build with no sccache wrapper needs no daemon. With the repository's pinned sccache, `--dist-status` contacts an existing daemon or starts one; `--show-stats` reports statistics and can succeed without a live daemon. If the first `rustc` instead spawns the daemon lazily inside admitted compiler work, the long-lived daemon can inherit and pin that compiler lease and **deadlock later work**. The fingerprint is a near-idle machine with the build/agent stalled and **no `rustc`/`cargo` running**.
 >
 > `SCCACHE_IDLE_TIMEOUT=0` is load-bearing: the default ~600s idle shutdown lets the daemon exit during any non-build gap, so the *next* build re-opens the lazy-spawn window the pre-start was meant to close. With the timeout disabled the daemon stays up for the whole session.
 >
@@ -298,7 +309,7 @@ export KIO_TEST_RUNNER_COMPILER_WRAPPER=sccache
 
 `sccache` does not require `CARGO_INCREMENTAL=0`. That variable disables Cargo's local incremental artifacts and lets sccache cache more first-party crate compilations. Choose the tradeoff for the work pattern described in [`local-performance.md`](local-performance.md#one-worktree) and [Multiple worktrees](local-performance.md#multiple-worktrees).
 
-Prefer environment variables over creating new local Cargo config files. They cover both direct shell commands and the `ci/` scripts, are easy to inspect in `ci/all.sh` startup output, and avoid per-worktree config drift:
+Prefer environment variables over creating new local Cargo config files. They cover both direct shell commands and the launcher, and avoid per-worktree config drift:
 
 ```sh
 export RUSTC_WRAPPER=sccache
@@ -309,12 +320,12 @@ export SCCACHE_DIR="<shared-worktree-cache-dir>"
 export CARGO_INCREMENTAL=0
 ```
 
-Set the chosen setup once, not as a per-command prefix, so every `cargo`, `ci/cargo.sh`, and test-runner invocation inherits it. Knobs:
+Set the chosen setup once, not as a per-command prefix, so every `cargo`, `kio-ci exec cargo`, and test-runner invocation inherits it. Knobs:
 
 - `SCCACHE_DIR` relocates the cache; `SCCACHE_CACHE_SIZE` bounds it. Both are read by the sccache **server** when it starts — it runs as a per-machine daemon, so a value exported *after* the server is already running takes effect only after a restart. Restart the daemon only with **no build in flight** (§ sccache compiler wrapper warning) — never to pick up a knob mid-build. `sccache --show-stats` (read-only) reports available cache statistics; it is not a daemon-liveness probe.
 - Default cache location is `~/.cache/sccache` (or `$XDG_CACHE_HOME/sccache`), ~10G.
 - `SCCACHE_IDLE_TIMEOUT=0` keeps the daemon alive for the whole session. The default ~600s idle shutdown lets it exit during a non-build gap, re-opening the lazy-spawn deadlock window the explicit start was meant to close; set it whenever you pre-start the server.
-- With sccache configured, export `SCCACHE_IDLE_TIMEOUT=0`, then contact or start the server with `sccache --dist-status >/dev/null` before `ci/all.sh`, rather than letting the first `rustc` spawn it lazily. Local CI entry points perform an early fail-fast check for wrappers configured explicitly through their environment and recheck at the last safe point after each newly acquired compiler admission. A nested compiler command carrying that same canonical inherited compiler lease reuses its already-established readiness; no result is persisted across independent leases. The session-level check remains required because those scripts cannot discover a wrapper hidden in Cargo configuration.
+- With sccache configured, export `SCCACHE_IDLE_TIMEOUT=0`, then contact or start the server with `sccache --dist-status >/dev/null` before `kio-ci test run`, rather than letting the first `rustc` spawn it lazily. Local CI entry points perform an early fail-fast check for wrappers configured explicitly through their environment and recheck at the last safe point after each newly acquired compiler admission. A nested compiler command carrying that same canonical inherited compiler lease reuses its already-established readiness; no result is persisted across independent leases. The session-level check remains required because the launcher cannot discover a wrapper hidden in Cargo configuration.
 
 Inspect the effective local setup with:
 
@@ -344,7 +355,7 @@ Rust runtime cases compile generated host code through the fixed Rust test runne
 
 The `highlight-agreement` and `vscode-e2e` orchestrators compile the `tools/tree-sitter-kio` grammar to WebAssembly with `tree-sitter build --wasm`. On first use `tree-sitter` downloads a wasi-sdk toolchain (LLVM plus the `wasm32-wasi` sysroot, a few hundred MB) into `~/.cache/tree-sitter/wasi-sdk` and reuses it thereafter. The image provisions the `tree-sitter` CLI but does not pre-populate that per-machine cache.
 
-On a fresh machine or after the cache is cleared, a full parallel gate (`ci/all.sh`) starts both wasm-building orchestrators against the cold cache at once; they race to download the same sdk into one directory, and a build that observes the half-written sysroot fails with `'stdlib.h' file not found`. Warm the cache once, serially, before the first parallel gate:
+On a fresh machine or after the cache is cleared, a full parallel gate (`kio-ci test run`) starts both wasm-building orchestrators against the cold cache at once; they race to download the same sdk into one directory, and a build that observes the half-written sysroot fails with `'stdlib.h' file not found`. Warm the cache once, serially, before the first parallel gate:
 
 ```sh
 ( cd tools/tree-sitter-kio && tree-sitter build --wasm -o kio-prewarm.wasm && rm -f kio-prewarm.wasm )
@@ -354,38 +365,29 @@ The single build completes the download; the concurrent orchestrators then reuse
 
 ## Scheduler-native Cargo serialization
 
-Use `sh <repo-root>/ci/cargo.sh <cargo-args...>` for a top-level Cargo command
-launched by an agent or operator from a tracked repository workspace, including
-commands issued on their behalf by local-development and report scripts. It is
-a transparent passthrough: it keeps the caller's working directory and forwards
-every Cargo argument and environment variable. Its value is coordination: it
-discovers the Git-common scheduler even outside `ci/all.sh` and takes the
-generic compiler resource. Standalone Cargo deliberately takes no work slot,
-so queued builds cannot block fresh corpus work. Set
-`KIO_CI_SERIALIZE_CARGO=1` only when whole-Cargo serialization is useful; that
-adds the scheduler's capacity-one `cargo` resource before compiler admission.
+As an agent, prefer the shared scheduler for standalone tools when the launcher
+supports the operation, especially when other builds or linked worktrees
+are active. The [native entry point](ci-development.md#verify-standalone-commands)
+supports `kio-ci exec cargo`, `kio-ci exec kio` and `kio-ci exec wasm-pack`.
+For a build that runs several tools, schedule the whole command once.
+For example, use `kio-ci exec -- npm run build` in `website/` (`npm.cmd` on Windows).
+For a tool such as Lean, use the documented proof command for a suite
+and invoke the tool directly for a focused check. A direct invocation
+is also fine for setup, troubleshooting or an isolated build. It does
+not join the queue. The compiler cache and version requirements still apply.
 
-The wrapper neither locates a manifest nor changes directory. Invoke it from
-the Cargo workspace that owns the command, or pass
-`--manifest-path <workspace>/Cargo.toml` to the Cargo subcommand. For compiler
-work, `<workspace>` is `<repo-root>/kio-rs`; `<repo-root>` itself has no
-`Cargo.toml`.
+This recommendation concerns the commands agents run. Keep standalone
+project builds independent of CI. When testing one of those builds,
+arrange scheduling in the CI caller and let the build invoke its own tools.
 
-The wrapper is intentionally a top-level entry point, not a recursive Cargo
-shim. A subprocess launched by Cargo itself must use Cargo's supplied
-executable: the parent can already hold scheduler resources and
-reacquiring them would deadlock. A top-level repository
-Cargo command reached from an already-scheduled `ci/run-tests.sh` worker may
-still use `ci/cargo.sh`: the wrapper recognizes the inherited `work` lease and
-takes only the missing compiler resource. Commands inside emitted or fixture
-crates stay direct because those workspaces are test inputs rather than tracked
-repository workspaces. Public instructions for hosts installing Kio or building
-generated host projects are outside this local coordination contract. Apart
-from those boundaries, bare Cargo in a tracked-workspace top-level command is
-reserved for diagnosing or repairing the wrapper itself.
+Run `kio-ci exec cargo` from the owning workspace or pass
+`--manifest-path kio-rs/Cargo.toml` to the Cargo subcommand from
+the repository root. The launcher preserves the working directory.
+Keep Cargo's own subprocesses on the executable supplied by Cargo.
+Emitted crates, fixture crates and public host builds use direct Cargo.
 
-`ci/cargo.sh` discovers `<git-common-dir>/kio-ci-schedule` when the caller did
-not inherit `KIO_CI_SCHEDULE_DIR`. The native scheduler owns all three resource
+When `KIO_CI_SCHEDULE_DIR` is unset the launcher discovers
+`<git-common-dir>/kio-ci-schedule`. The native scheduler owns all three resource
 classes, and their only valid order is `work -> cargo -> compiler`. A
 standalone invocation therefore takes `cargo -> compiler` when serialization
 is enabled and only `compiler` otherwise. A caller already inside a scheduled
@@ -401,8 +403,8 @@ Omitting `--compiler-jobs` uses paced, best-effort CPU/memory feedback within
 live CPU and fixed-capacity limits. See
 [Shared work, Cargo, and compiler admission](local-ci.md#shared-work-cargo-and-compiler-admission)
 for the policy and its limits.
-`--compiler-jobs=<N>` on `ci/all.sh`, `ci/run-tests.sh`, and corpus orchestrators
-instead fixes that shared capacity. Sibling
+Use `kio-ci test run --compiler-jobs=N` for a fixed shared capacity.
+Sibling
 worktrees have separate `target/` directories, while Cargo coordinates access
 to the shared package cache under `CARGO_HOME`.
 
@@ -418,8 +420,8 @@ lock path to configure and no external lock utility. Enable it for launched
 commands that should serialize whole Cargo invocations:
 
 ```sh
-KIO_CI_SERIALIZE_CARGO=1 sh ci/watch-builds.sh
-KIO_CI_SERIALIZE_CARGO=1 sh ci/all.sh --sample-impls
+KIO_CI_SERIALIZE_CARGO=1 kio-ci watch-builds
+KIO_CI_SERIALIZE_CARGO=1 kio-ci exec cargo test --manifest-path ci/Cargo.toml
 ```
 
 This resource changes scheduling only; Cargo still runs and its fingerprints
@@ -454,10 +456,10 @@ explicit post-admission readiness hook. On Unix the hook closes every validated
 lease descriptor before `exec` and enters a distinct process group so its
 descendants do not pin an enclosing corpus invocation's process group. On
 Windows only the hook launches with Job breakaway semantics. Both paths wait
-for the hook leader. `ci/infra/sccache.sh` is the named sccache adapter that
-registers and implements this hook. The Rust scheduler never recognizes a tool
-by basename, and another daemon-aware wrapper requires its own explicit adapter
-and documentation.
+for the hook leader. The [native foreground command](ci-development.md#verify-standalone-commands)
+prepares its probes in `ci/src/exec.rs`. The scheduler accepts explicit commands without recognizing
+tools by basename. Each additional daemon-aware wrapper needs its own
+adapter and documentation.
 
 Platform-neutral policy, queue, crash-transition, and readiness tests run on
 every host. The same native scheduler self-test runs on Linux, macOS, and

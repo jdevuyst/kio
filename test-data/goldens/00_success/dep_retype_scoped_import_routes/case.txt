@@ -1,0 +1,2 @@
+Equal scoped source and target visibility admits selective and qualified
+dependency consumers. Fetch and check exercise the shared frontend only.

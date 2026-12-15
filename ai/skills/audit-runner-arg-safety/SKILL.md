@@ -21,12 +21,12 @@ sweep there is drift-detection rather than defence, but run it too: a dangerous
 
 Establish what the runner is *supposed* to receive, from the code, not memory:
 
-- `ci/run-tests.sh` `execute_case` invokes `"$runner" <prepared run.args
-  tokens…> out/<target>` (then the build-output dir). Most run.args tokens are
+- The case runner in `ci/src/checks/cases.rs` passes prepared `run.args`
+  tokens followed by `out/<target>`. Most tokens are
   passed literally; the harness consumes
   `--artifact-namespace <target-id>=<namespace>` and passes only the selected
   target's namespace to the target-local runner CLI.
-- `prepare_run_args` (`ci/run-tests.sh`) checks the token character class
+- `arguments` in `ci/src/corpus/inputs.rs` checks the token character class
   `[A-Za-z0-9._/@=+:-]`, case option names, and argument presence before
   translation. The native runner validates protocol and profile names and
   the backend-specific namespace grammar. Runner help and positional
@@ -51,6 +51,11 @@ must pass the runner backend's public namespace grammar before it is used as an
 artifact path, import, or compiler argument; accepting `/`, `..`, an absolute
 path, or a backend-invalid namespace or identifier is a high-severity finding. A token that
 is neither a known flag nor its expected value is a finding to explain or fix.
+
+Exercise [native case arguments](../../../ci/src/corpus/inputs.rs).
+Use separate and inline values, multiple host namespaces, invalid and
+empty tokens, and a forbidden package override. A compile-only build
+still validates these arguments. It must never invoke a host runner.
 
 ## 2. Sweep run.args across the corpora
 
@@ -78,7 +83,7 @@ For every distinct token, classify it:
 - `--protocol` or a protocol name registered in
   `ci/infra/kio-test-runner-rs/README.md` / `src/shared/protocol.rs` — safe.
 - `--artifact-namespace` plus a target-id-qualified namespace selected by
-  `ci/run-tests.sh`, then accepted by `src/shared/artifact_identity.rs` under
+  `ci/src/corpus/inputs.rs`, then accepted by `src/shared/artifact_identity.rs` under
   the current runner backend's public grammar — safe.
   Verify the parser rejects traversal and does not merely rely on the shell
   token character allowlist.

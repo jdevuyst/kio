@@ -1,10 +1,7 @@
 #!/bin/sh
 # SUBJECT: Rank-N row aliases share typed callbacks across sites and nested host containers.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust-rank-n.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 for threading in local shared; do
     if [ "$threading" = shared ]; then

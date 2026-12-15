@@ -1,0 +1,4 @@
+One exact source nominal may be selected by only one `retype` statement,
+even when two statements spell the same target. The materializer must reject
+the later selector before writing dependency output. The path dependency and
+scratch copy keep the case hermetic and deterministic.

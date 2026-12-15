@@ -1,9 +1,7 @@
 #!/bin/sh
-# Best-effort skipping never applies to a target explicitly named by the user.
 set -eu
 
 scratch=$(mktemp -d "${TMPDIR:?}/golden.skip-unsupported-explicit.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
 cp -R workdir "$scratch/workdir"
 cd "$scratch/workdir/package"
 set +e

@@ -1,0 +1,1 @@
+A nested call waits when its own set-aside lambda cannot pin a type argument.

@@ -3,12 +3,10 @@
 # CONTRACT: specs/backends/haskell.md, Doc comments.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.native-docs.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
+scratch=$PWD
 CABAL_DIR="$scratch/cabal"
 export CABAL_DIR
 unset CABAL_CONFIG
-cp -R workdir "$scratch/workdir"
 cd "$scratch/workdir"
 python3 - <<'PY'
 from pathlib import Path

@@ -1,0 +1,3 @@
+A local elaborator implementation can call a pure helper through a qualified
+import. A stable-signature helper-body edit must invalidate the elaborator's
+module, while an unchanged warm run must hit both typed entries.

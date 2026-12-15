@@ -1,6 +1,6 @@
 ---
 name: audit-design
-description: Audit DESIGN.md for supported goals and design rationale, contract authority, and approval protection for the whole design
+description: Audit the Kio and CI designs separately for supporting evidence, contract authority and approval protection
 allowed-tools: Read, Grep, Glob, Bash
 ---
 
@@ -9,7 +9,9 @@ allowed-tools: Read, Grep, Glob, Bash
 Anchor: AGENTS.md § Universal rules — "Project design is approval-gated."
 Read that rule, [`DESIGN.md`](../../../DESIGN.md), and
 [`ai/topics/design.md`](../../topics/design.md) § Goals first, then the design
-that delivers them.
+that delivers them. Review the [CI design](../../../ci/DESIGN.md)
+separately under § 4. The language document's structure applies only to
+the Kio review.
 
 ## 1. Purpose and authority
 
@@ -64,6 +66,25 @@ unavailable, report approval as unverified; a repository snapshot alone cannot
 establish it. For a snapshot audit without a change range, check the gate's
 presence without inventing an approval history.
 
+## 4. CI design
+
+Apply the authorization and change history checks in § 3 to the whole CI
+design independently. Check its links from the [CI guide](../../../ci/README.md),
+[CI development](../../topics/ci-development.md), the repository layout
+and the universal approval rule. Keep both designs independent.
+
+Trace a local run and a hosted job from the requested workload through
+selection, execution and reporting. Derive the expected checks from the
+source and compare them with the plan and results. Look for missing work,
+unexplained platform exclusions and samples reported as complete runs.
+Check that the recorded inputs allow replay.
+
+For scheduling changes, examine evidence for cold runs with few and many
+cores, each with little and ample memory. Check that recovery preserves
+completed work, reports the interruption and cannot hide a failed or
+unfinished check. Identify gaps in platform and resource coverage.
+Distinguish unsupported claims from missing evidence.
+
 ## Report
 
 Separate factual drift, authority or approval issues, and broken routing.
@@ -72,6 +93,6 @@ Alternative designs are discussion suggestions, not automatic findings.
 
 **Default: report only.** With a fix directive, follow
 [`ai/topics/audit-fix-mode.md`](../../topics/audit-fix-mode.md). A generic fix
-directive does not authorize edits to `DESIGN.md` or departures from it;
+directive does not authorize edits to either design or departures from it, so
 present a concrete proposed change for approval unless that specific change is
 already authorized.

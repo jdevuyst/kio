@@ -17,49 +17,47 @@ Inspect existing tools and the requested checks before installing. Linux/macOS
 core setup provides Node.js, TypeScript, Python, and Rust plus general helper
 CLIs; it does not implicitly install every target language. Windows core setup
 provides the supported Rust/compiler development route. Select only the additional
-languages the task needs. Full Linux `ci/all.sh --all-impls --impl-version=sample --sample-impls` needs all eight
+languages the task needs. The Linux `kio-ci test run --profile=linux-ci` job needs all eight
 languages even though each case executes one implementation. Do not choose an
 installed subset to evade requested coverage.
 
-```sh
-sh ci/install-target-language-toolchains.sh
-sh ci/install-target-language-toolchains.sh --list
-```
-
-Plan inspection needs the pinned mise. Bootstrap only that verified manager if
-absent; the plan operation itself does not download target-language tools:
+For a new checkout, build `kio-ci` with `sh ci/bootstrap.sh` or the
+[PowerShell entry point](../../../INSTALL.md#build-the-ci-launcher-on-windows).
+Press Enter to leave tools unchanged after building the launcher. For
+automation redirect stdin and use the explicit commands below.
+The plan reads checkout pins without installing any tools.
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-bootstrap
-sh ci/install-target-language-toolchains.sh swift haskell --plan
+ci/target/debug/kio-ci toolchain plan --core
+ci/target/debug/kio-ci toolchain plan swift,haskell
 ```
 
-No arguments display help. `--supported-set` selects the supported development
-toolchains on this OS; `--portability-set` selects the smaller set, including
-on Linux. The native macOS/Windows supported sets match their GitHub jobs;
-explicit other-language requests warn that setup is best-effort. Do not infer
-complete POSIX suite support from a native portability job.
+`--supported-set` selects development languages for this OS.
+`--portability-set` selects the smaller portability set on Linux.
+macOS and Windows use the same set for both. An explicit request for
+other languages warns that installation is best-effort. Check the
+additional languages needed before choosing `--core --supported-set`.
 
 ## Provision
 
 Trace the [storage impact](../../topics/caches.md#registration), including delegated downloads and installed versions. Update the [machine record](../../topics/scratchpad.md#ci-machines) within the authorized scope.
 
 Follow INSTALL.md's native prerequisites, including the C/C++ compiler/linker
-environment on Linux, Xcode's tools/SDK on macOS, and Git Bash/MSYS plus the
+environment on Linux, Xcode's tools/SDK on macOS, and PowerShell 7 or Git Bash plus the
 MSVC C++ build tools/Windows SDK on Windows. The installer bootstraps
 the verified pinned mise itself; no account installation/profile edit is required.
 
 ```sh
-sh ci/impl-toolchain.sh install-core
-sh ci/install-target-language-toolchains.sh swift haskell
+ci/target/debug/kio-ci toolchain install --core
+ci/target/debug/kio-ci toolchain install swift,haskell
 ```
 
 The second command illustrates explicitly requested extras, not a standing
 instruction to install them. For a full Linux environment use
-`sh ci/install-target-language-toolchains.sh --supported-set --for-tests` after
+`ci/target/debug/kio-ci toolchain install --supported-set --for-tests` after
 core setup. `--for-tests` explicitly prepares the shared lower and upper
 sampling pool; ordinary language/set installation remains development-only.
-Use `--for-tests --plan` to inspect it without installing target-language tools.
+Use `kio-ci toolchain plan --supported-set --for-tests` to inspect it without installing target-language tools.
 Linux system libraries route through mise bootstrap and may need administrative
 privileges.
 On macOS, core setup's Python helper dependency is best-effort and warns before
@@ -67,7 +65,8 @@ setup; use `--portability-set` for the supported native target-tool subset alone
 
 Exact tool requests/download identities live in native mise config/lock files;
 delegated manager/child pins live under `tools/toolchains/`. Project language
-tools and manager stores use `.toolchains/`; helpers use ordinary mise storage.
+tools, managers and helpers share `.toolchains/`. Check `mise/helpers/` below
+that root or the explicit `KIO_GENERAL_MISE_DATA_DIR` override.
 The Java selection includes both the JDK and Maven.
 For Swift's native archive/signature route and Linux GnuPG prerequisite, follow
 [INSTALL.md's ownership exception](../../../INSTALL.md#tool-ownership-and-storage).
@@ -75,41 +74,32 @@ Use an explicitly selected absolute `KIO_TOOLCHAINS_ROOT` consistently when
 sharing a store. Preserve account defaults, shell profiles, `HOME`, Cargo
 configuration/credentials, and configured compiler caches.
 
-For a named exact environment, pass the same `--environment ID` to installation
-and execution; `toolchain-environments` lists IDs. Generation baselines and
-lower and upper endpoint mapping have a separate owner; consume that
-mapping rather than copying versions into setup instructions.
+For a named environment, pass the same `--environment=ID` to installation
+and execution. Use `toolchain plan LANG --for-tests` to identify the
+test environments for a host. Check the [baseline catalog](../../../ci/src/toolchain/catalog.rs)
+before changing a generation or its endpoint mapping.
 
-Optional Cargo-backed report/audit tools remain opt-in:
-
-```sh
-sh ci/impl-toolchain.sh install-report-tools
-```
-
-This also prepares pinned fuzz Rust. Run stable report/audit commands through
-`toolchain-exec rust --environment optional --reports -- COMMAND`; the fuzz wrapper selects the fuzz
-environment. Optional tools stay outside ordinary core activation.
+Optional report tools can require a local build. Install only what you need.
+For example, use `ci/target/debug/kio-ci toolchain install rust --helpers=cargo:cargo-audit`
+for Cargo audit. Activate that selection with
+`kio-ci exec --toolchain=rust --helpers=cargo:cargo-audit -- cargo audit`
+from the crate directory using the full launcher path.
 
 ## Warm and verify
 
-An installer cannot change its parent shell. Execute through the shared owner;
-`--core` activates and verifies the separately stored general helpers as well:
+Use the [setup guide](../../../INSTALL.md#warm-caches) for optional
+dev container cache warming. Follow the configured compiler-cache
+readiness rule before building. Verify a focused command after setup.
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-exec js,ts,python,rust --core -- sh .devcontainer/on-create.sh
-sh ci/impl-toolchain.sh toolchain-exec js,ts,python,rust --core -- sh .devcontainer/update-content.sh
-sh ci/impl-toolchain.sh toolchain-exec rust --core -- sh ci/cargo.sh build --manifest-path kio-rs/Cargo.toml
+ci/target/debug/kio-ci exec --toolchain=rust -- cargo --version
+ci/target/debug/kio-ci exec --toolchain=rust -- cargo build --locked --manifest-path kio-rs/Cargo.toml
 ```
 
-These cache-warming examples apply to Linux/macOS and are optional. Windows's
-Rust route uses target-only execution without the general helper pool. Before
-builds follow AGENTS.md's configured compiler-cache readiness rule. Choose gating
-coverage through [local-ci.md](../../topics/local-ci.md); after full Linux setup
-the baseline is:
-
-```sh
-sh ci/impl-toolchain.sh toolchain-exec js,ts,python,rust,go,java,swift,haskell --core -- sh ci/all.sh --all-impls --impl-version=sample --sample-impls
-```
+Choose coverage through [local CI](../../topics/local-ci.md).
+After full Linux setup, follow [Build and check](../../../INSTALL.md#build-and-check)
+for helper activation and `test preview --profile=linux-ci` before
+running the hosted selection.
 
 Execution verifies exact versions/origins and does not install missing tools.
 Missing/wrong tools are setup failures; do not fall back to account compilers,

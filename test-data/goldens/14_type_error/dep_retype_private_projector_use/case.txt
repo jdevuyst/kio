@@ -1,0 +1,1 @@
+Fetch does not precheck private uses; ordinary checking enforces the terminal projector's visibility.

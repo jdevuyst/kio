@@ -2,9 +2,7 @@
 # SUBJECT: Go documentation names explicitly written product and sum types at each callable slot.
 # CONTRACT: specs/backends/go.md § Stable boundary aliases.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.go-written-rows.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 cd out/go

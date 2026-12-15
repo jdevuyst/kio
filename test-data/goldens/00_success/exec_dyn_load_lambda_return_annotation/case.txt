@@ -1,0 +1,14 @@
+
+Dyn-load regression (dot-lambda return annotations): a guest body whose
+lambda carries `-> R` between its parameter list and body — the shape
+the emitter writes whenever the source lambda carried one — parses and
+runs through dyn_load_prime.
+
+The host vendors the live test-data/poc/dyn_load_prime/workdir/ package
+(the single source of truth — no committed fork) alongside this case's
+own testapi/main host module and manifest, exactly as
+exec_dyn_load_integration does.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

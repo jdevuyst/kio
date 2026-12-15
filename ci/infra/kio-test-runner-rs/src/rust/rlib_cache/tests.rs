@@ -94,6 +94,29 @@ fn rustc_command_nests_observer_outside_cache_wrapper() {
     );
 }
 
+#[test]
+fn unavailable_sccache_stops_a_miss_before_the_outer_observer() {
+    let fixture = tempfile::TempDir::new().unwrap();
+    let root = fixture.path();
+    let cache = super::RlibCache::open(
+        root.join("cache"),
+        Some(
+            root.join("missing wrapper")
+                .join("sccache.exe")
+                .into_os_string(),
+        ),
+        CompilerObserver::for_test(root.join("missing-observer")),
+        None,
+        CompilerAdmission::shared(root.join("schedule"), 1).unwrap(),
+    )
+    .unwrap();
+    let error = cache
+        .get_or_compile_rlib(&input("p", &[]), root)
+        .unwrap_err();
+    assert!(matches!(error, super::CacheError::Admission(_)), "{error}");
+    assert!(error.to_string().contains("sccache.exe"), "{error}");
+}
+
 #[cfg(unix)]
 #[test]
 fn silent_rustc_signal_failure_keeps_its_native_status() {
@@ -137,8 +160,7 @@ fn observer_fires_for_a_cache_miss_not_a_hit_and_is_not_keyed() {
     .unwrap();
 
     // Deliberately use a compiler-like basename so miss observation itself is
-    // name-independent. The scheduler readiness collision has its causal shell
-    // coverage in `schedule-entry-selftest.sh`.
+    // name-independent. Exercise readiness separately in the scheduler.
     let observer_path = fixture.path().join("rustc");
     fs::write(
         &observer_path,
@@ -172,11 +194,10 @@ fn observer_fires_for_a_cache_miss_not_a_hit_and_is_not_keyed() {
     let log = fixture.path().join("observer.log");
     assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
 
-    // Changing observer identity must not change the artifact identity. A
-    // nonexistent alternate observer therefore still resolves this warm hit.
+    // Neither the observer nor the cache wrapper should be probed on a hit.
     let alternate = super::RlibCache::open(
         persistent_root,
-        None,
+        Some(fixture.path().join("sccache").into_os_string()),
         CompilerObserver::for_test(fixture.path().join("missing-observer")),
         None,
         CompilerAdmission::disabled(),

@@ -6,7 +6,7 @@ workflow/configuration files define their actual triggers, permissions, and comm
 | Channel | Owning files | Evidence and dependencies |
 | --- | --- | --- |
 | Tests and Checks | [ci.yml](../../../../.github/workflows/ci.yml), [local-ci.md](../../../topics/local-ci.md) | Monthly/manual; Linux gate and narrower macOS/Windows portability jobs; record requested coverage and exact head SHA. All use the shared owned toolchain setup action. |
-| Fresh development installers | [prepare-release.yml](../../../../.github/workflows/prepare-release.yml), [native smoke](../../../../ci/infra/toolchain-install-smoke.sh) | Manual early release preparation on exact candidate source; empty manager/download/install state, supported Linux/macOS/Windows routes, tiny native compilation and reuse, retained source/input/platform/version/cost receipt. No compiler or corpus gate and no outage-as-pass handling. |
+| Fresh development installers | [prepare-release.yml](../../../../.github/workflows/prepare-release.yml), [installer receipt](../../../../ci/src/toolchain/fresh.rs), [native examples](../../../../ci/src/toolchain/smoke.rs) | Manual early release preparation on exact candidate source; empty manager/download/install state, supported Linux/macOS/Windows routes, tiny native compilation and reuse, retained source/input/platform/version/cost receipt. No compiler or corpus gate and no outage-as-pass handling. |
 | Credential preflight | [release-credentials.yml](../../../../.github/workflows/release-credentials.yml), [credential inventory](../../../../ci/infra/release-credentials.json), [checker](../../../../ci/infra/release-credentials.cjs) | Manual on trusted `main` and an automatic release prerequisite, protected by the `publish` environment; no publication. Resolve stored-secret scope and forwarding through every reusable caller. Run manually before any release tag or hosting-state creation. Missing/rejected credentials and unavailable verification fail; scope/access limits remain explicit. Exact generated workflow freshness runs before credential verification; planning can create hosting state in parallel with the automatic check. |
 | Binary release | [release.yml](../../../../.github/workflows/release.yml), [dist-workspace.toml](../../../../dist-workspace.toml), [distribution wrapper](../../../../kio-rs/dist/Cargo.toml) | Version-looking tag; plan → local/global artifacts and preparation → host → registry publishers → announce → prepared Pages deploy; no CI dependency. Host is the immutable-publication point of no return and requires successful preparation plus an explicit ready output. Inspect planned targets, installers, hashes, and actual release assets. Tag planning can create hosting state before builds complete. |
 | Preparation and publication | [prepare-release.yml](../../../../.github/workflows/prepare-release.yml), [publish-release.yml](../../../../.github/workflows/publish-release.yml), [package-vscode.yml](../../../../.github/workflows/package-vscode.yml), [devcontainer-candidate.yml](../../../../.github/workflows/devcontainer-candidate.yml) | Before host publication, packages one inspected VSIX, builds/accepts/promotes its candidate image, verifies the crate and builds/smoke-tests the site. Registry publishers consume those identities only after binary hosting. Record source SHA, VSIX artifact ID/hash, image index/platform digests and acceptance receipt. A failed acceptance or promotion blocks all registry leaves. |
@@ -25,7 +25,7 @@ manual-upload handoff. Verify Marketplace and Open VSX independently; a catalog,
 download, and installation result can differ from a delayed HTML listing page.
 
 The native Linux candidate-image check is
-[`ci/infra/devcontainer-acceptance.sh`](../../../../ci/infra/devcontainer-acceptance.sh).
+[`accept-container`](../../../../ci/src/bin/accept-container/main.rs).
 Read its prerequisites and interpretation in
 [`.devcontainer/README.md`](../../../../.devcontainer/README.md) before running it.
 It requires a digest-pinned published image, official editor/server artifacts,
@@ -33,7 +33,7 @@ explicit resource limits, and a distinct compiler-refresh commit. It retains
 provenance and tests lifecycle/editor behavior, but does not establish Docker
 Desktop transport, other architectures, or hosted Codespaces/browser acceptance.
 If an input or platform is unavailable, report that gap rather than inventing an
-equivalent result or changing the script's contract.
+equivalent result or changing the check's contract.
 
 For manual desktop and Codespaces checks, establish the checkout, image,
 installed VSIX, and compiler actually used. A browser UI connected to a remote

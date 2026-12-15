@@ -189,11 +189,7 @@ export function runKiodocBuild() {
 
 export function runKio(args, options = {}) {
   const compiler = process.env.KIO_BIN
-  const command = compiler ? [
-    path.join(repoRoot, 'ci', 'schedule.sh'),
-    '--resource', 'compiler', '--', compiler, ...args
-  ] : [
-    path.join(repoRoot, 'ci', 'cargo.sh'),
+  const commandArgs = compiler ? args : [
     'run',
     '--quiet',
     '--manifest-path',
@@ -203,7 +199,7 @@ export function runKio(args, options = {}) {
     '--',
     ...args
   ]
-  const result = spawnSync('sh', command, {
+  const result = spawnSync(compiler || 'cargo', commandArgs, {
     cwd: options.cwd ?? repoRoot,
     encoding: 'utf8',
     stdio: options.stdio ?? 'pipe'

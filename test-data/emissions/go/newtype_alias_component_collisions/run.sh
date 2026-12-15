@@ -2,10 +2,7 @@
 # SUBJECT: Go nominal member aliases retain exact declaring-owner components.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 
 (

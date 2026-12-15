@@ -1,13 +1,11 @@
 #!/bin/sh
-# Intrinsic values and whole-product calls preserve ordinary staging and effects.
 set -eu
 
 case_dir=$(pwd)
-REPO_ROOT=$(CDPATH='' cd -- "$case_dir" && while [ ! -d test-data ] && [ "$(pwd)" != / ]; do cd ..; done && pwd)
+REPO_ROOT=${KIO_TEST_ROOT:?}
 PKG_SRC="$REPO_ROOT/test-data/poc/dyn_load_prime/workdir"
 test -d "$PKG_SRC"
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 
 for source in "$PKG_SRC"/*.kio; do
   name=$(basename "$source")

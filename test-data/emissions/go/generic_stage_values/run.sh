@@ -2,10 +2,7 @@
 # SUBJECT: Checked generic stages retain native callbacks and opaque stored compounds through local, nested, interleaved, and partial applications.
 # CONTRACT: specs/backends/go.md § FFI surface
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.go-case.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 mkdir -p "$scratch/gocache" "$scratch/gotmp" "$scratch/telemetry"

@@ -1,10 +1,7 @@
 #!/bin/sh
-# A consumer cannot make an imported private newtype part of a public
-# elaborator merely by capturing one of the newtype's public members.
 set -u
 
 scratch=$(mktemp -d "${TMPDIR:?}/elaborator-private-capture.XXXXXX") || exit 1
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
 
 cd workdir || exit 1
 "$KIO_BIN" check >"$scratch/stdout" 2>"$scratch/stderr"

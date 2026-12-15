@@ -30,6 +30,13 @@ that pushing the tag starts a workflow that can reach the point of no return
 without another pause. Honor an explicit preparation-only request or a requested
 hold. Reuse authorizations already given.
 
+Run the [release history check](../prepare-commits/SKILL.md#check-release-history)
+on the prepared candidate and again on the verified remote source before
+tagging, including a candidate already on `main`. Use the preceding release
+as the base for both checks. Reject merge commits anywhere in that range.
+After publication preserve that exact history. Never offer a rewrite of
+released commits, even to remove a merge.
+
 ## Front-load decisions and prerequisites
 
 Before expensive builds or external mutations, inspect the intended release
@@ -48,25 +55,51 @@ approval does not waive later checks. Continue independent preparation while
 answers are pending. Reopen decisions only for changed scope or new findings,
 not to reconfirm settled choices.
 
+### Settle dependency and tool versions
+
+Do this at the start of release preparation, before the release audit,
+performance comparison and local gate. Reuse current findings and look up
+each upstream release once. Record the versions, sources and dates used
+for both decisions.
+
+Use [`upgrade-deps`](../upgrade-deps/SKILL.md) to check for security
+advisories, unsupported release lines and deprecations that will break
+the build. A newer version alone is insufficient. Distinguish a checked
+result from a failed detector or missing evidence. Follow the skill's
+stop conditions when an upgrade requires more than a mechanical fix.
+
+When [no compatible upstream fix is available](../upgrade-deps/SKILL.md#no-compatible-upstream-fix-is-available),
+report and record the affected release payloads and unresolved risk.
+Continue without an additional exception approval. This does not waive
+available upgrades or any source, credential, artifact, acceptance or
+publication-order gate.
+
+Use [`refresh-target-language-compatibility`](../refresh-target-language-compatibility/SKILL.md)
+to review upstream target-language releases and validate retained
+generation baselines against their pinned tools. This may change a test
+environment without changing the development toolchain. Check the oldest
+and newest selected versions with unchanged host programs. Report
+missing evidence and unresolved contract decisions before publication.
+Keep existing floors and baselines unless a change is approved.
+
+Apply justified changes and check the affected tools and consumers first.
+Then follow the [validation order](../prepare-commits/SKILL.md#check-recent-validation)
+on those inputs. If preparation starts after some checks already ran,
+identify which results still apply. For timing comparisons use the same
+tools on both sides or explain what a tool change contributes.
+
 ## Prepare before freezing
+
+At final readiness, check for new advisories, newly available fixes
+and changes to the reviewed inputs. Revisit affected decisions and renew
+only the evidence invalidated by a change. Preserve the exact-source
+requirements for hosted checks and publication.
 
 When a release check exposes a defect, find the commit that introduced it and
 establish what has actually been published. Use the same
 [repair policy](#repairing-an-unreleased-candidate) during preparation and
 hosted validation. A defect inherited from a published release gets a new fix
 commit.
-
-Run dependency review before finalizing the release candidate. Use
-[`upgrade-deps`](../upgrade-deps/SKILL.md) to discover advisory, unsupported-line,
-and fatal-deprecation reasons; a newer version alone is insufficient. Complete
-justified upgrades and their validation, or report the skill's stop condition.
-Distinguish checked conclusions from detector failures and unknowns.
-
-Follow `upgrade-deps`'s [unavailable upstream fix policy](../upgrade-deps/SKILL.md#no-compatible-upstream-fix-is-available):
-report and record the affected release payloads and unresolved risk, then
-continue without an additional exception approval when no compatible upstream
-fix is available. This does not waive available upgrades or any source,
-credential, artifact, acceptance or publication-order gate.
 
 Before freezing the candidate, manually dispatch `Prepare release before
 publication` on its exact source with dispatch authority. Its fresh-installer
@@ -84,20 +117,11 @@ unknown failures and missing platform evidence must be resolved before release.
 The existing package, container, website and immutable-publication gates remain
 required.
 
-Independently run
-[`refresh-target-language-compatibility`](../refresh-target-language-compatibility/SKILL.md)
-before freezing the candidate. Review upstream target-language releases and
-validate retained generation baselines against the selected pinned compatibility
-endpoints. This review may update a compatibility environment without changing
-the development toolchain. Reconcile minimum-line, retained-output, and
-unchanged-host evidence; surface missing evidence or required contract decisions
-before publication rather than silently raising a floor or dropping a baseline.
-
 Use the version supplied by the user; ask if none was supplied. Check it against
 published versions and the release's compatibility changes, and confirm with the
 user if it is unexpected or already occupied. Do not choose a different version
-automatically. The canonical mirror inventory is
-[`version-check.sh`](../../../ci/checks/repo-lint/version-check.sh): update every
+automatically. Use the [mirror inventory](../../../ci/src/checks/repo/manifests.rs)
+to update every
 release-version mirror, including committed lockfiles and the release-pinned
 docs URL, together. Its fuzz and dist-tool pins are separate agreement sets.
 Present the exact README version-line replacement for approval before editing;
@@ -107,15 +131,16 @@ Prefer one concise release-preparation commit, such as `Release 0.2.0`, containi
 the version mirrors and related release fixes. Keep unrelated feature history
 separate and consolidate it only under an approved `prepare-commits` plan.
 
-Review the candidate changes and run the required local gates under the
-repository's [`local-ci.md`](../../topics/local-ci.md) rules. The broad baseline
-is `ci/all.sh --all-impls --impl-version=sample --sample-impls`. Confirm the
-whole pinned pool is available. Changed behavioral goldens need exact anchored
-full-matrix coverage. A release alone does not justify a repository-wide full
-implementation matrix. Run the version and license checks as well.
+Review the candidate against the [agreed local coverage](../prepare-commits/SKILL.md#check-recent-validation).
+Reuse applicable evidence through consolidation, push and release.
+If a broad local release run was selected, use the complete pinned pool
+and the agreed case and backend coverage. See [local CI](../../topics/local-ci.md#local-gate-coverage).
+Run the version and license checks. Changed behavioral goldens require
+their own applicable full matrix. A release alone does not justify an
+exhaustive run. Keep the exact-source hosted checks below.
 
 Package and publish `kio-lang` through
-`sh ci/package-kio.sh package|publish <Cargo flags>` from the repository root.
+`ci/target/debug/kio-ci exec package-kio package|publish <Cargo flags>` from the repository root.
 This shared entry regenerates the ignored manual snapshot before Cargo's file
 inventory and guards tracked manual sources plus Cargo's exact packaged source
 inventory. Only its two fresh ignored manual files receive a dirty exception;
@@ -305,6 +330,44 @@ newly shipped backend has no entry, add its checked name in alphabetical order.
 An already correct checklist needs no edit. If the issue update fails, retry
 just that update and record its outcome in the release receipt.
 
+### Report follow-up commits
+
+Tell the maintainer whenever closeout creates a commit, including on
+another branch. Give its short hash, subject, branch, purpose, affected
+release and whether it is local or pushed. Include the same information
+in the final release summary. Follow the usual review, DCO and push
+rules for any publication.
+
+### Review hosted warnings
+
+Inspect GitHub Actions annotations and job logs as results arrive,
+including successful jobs. At closeout, reconcile warnings across
+attempts and release workflows. Check what actually ran. An unexpected
+skip, a missing artifact or a warning that invalidates required evidence
+needs attention before relying on that result.
+
+For other actionable warnings, fix the cause on the next development
+branch and test the affected path. Examples include an action approaching
+retirement and a cache that consistently fails to restore. Record the
+run, job and disposition in the release receipt. Group repeated messages
+and distinguish transient service notices from defects. Keep changes
+within scope and preserve the warnings until their cause is understood.
+Report [follow-up commits](#report-follow-up-commits) to the maintainer.
+
+### Review hosted CI timeouts
+
+At closeout, [check the Tests and Checks timeouts](../../topics/ci-development.md#set-hosted-test-timeouts)
+for the next release. Use the successful jobs already run. Record the
+run and job IDs, platform, coverage, elapsed time, current limit and
+calculated limit in the release receipt. Keep larger limits and leave
+unmeasured workloads alone. No extra CI dispatch is needed.
+
+Apply increases on the next development branch and verify the affected
+workflow selections. If that branch is unavailable, record the exact
+increases in the release handoff. Keep the published tag and source
+intact. A job that blocks publication follows the [candidate repair
+procedure](#repairing-an-unreleased-candidate).
+
 ### Release issue updates
 
 After GitHub confirms an issue closure, follow the [local issue archiving procedure](../../topics/scratchpad.md#notes-about-issues).
@@ -358,6 +421,16 @@ Recheck actual channel occupancy afterward because publication can race with
 cancellation.
 
 #### Repairing an unreleased candidate
+
+For local validation, compare the repair with the tested candidate.
+Keep results whose inputs and assumptions still hold. Reproduce the
+failure, check the fix and exercise affected consumers. Record what
+was reused, rerun or left uncovered. A license catalog change can call
+for Git line-ending tests, setup tests and package verification without
+rerunning compiler goldens. A compiler or harness change can affect many
+cases. Identify which ones and why. If the repair invalidates broad
+coverage, explain the gap and offer an appropriately scoped rerun unless
+already requested. Apply the same reasoning to a follow-up and a rewrite.
 
 Prefer to fix a defect in the candidate commit that introduced it and replay its
 descendants. A wrong version mirror belongs in the release commit. A faulty test

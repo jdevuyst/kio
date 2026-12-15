@@ -4,7 +4,6 @@ set -u
 base=$PWD
 mkdir -p "$base/out/case-scratch" || exit 1
 scratch=$(mktemp -d "$base/out/case-scratch/sig-rec-projection.XXXXXX") || exit 1
-trap 'rm -rf "$scratch"' EXIT
 cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

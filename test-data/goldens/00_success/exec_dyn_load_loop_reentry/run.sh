@@ -1,24 +1,15 @@
 #!/bin/sh
-#
-# Dyn-load regression: a host vendors dyn_load_prime, loads a guest Prime image
-# at runtime, and calls exports whose interpreted bodies call hostapi.loop.
-# The nested export calls loop from inside a loop step, so the interpreter must
-# keep the fold on its own continuation stack.
-#
-# Environment (set by ci/run-tests.sh): KIO_BIN, KIO_RUNNER, KIO_TARGET.
-
 set -eu
 
 CASE_DIR=$(pwd)
-REPO_ROOT=$(CDPATH='' cd -- "$CASE_DIR" && while [ ! -d test-data ] && [ "$(pwd)" != / ]; do cd ..; done && pwd)
+REPO_ROOT=${KIO_TEST_ROOT:?}
 PKG_SRC="$REPO_ROOT/test-data/poc/dyn_load_prime/workdir"
 if [ ! -d "$PKG_SRC" ]; then
   printf 'exec_dyn_load_loop_reentry: cannot locate test-data/poc/dyn_load_prime/workdir from %s\n' "$CASE_DIR" >&2
   exit 2
 fi
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 
 for f in "$PKG_SRC"/*.kio; do
   base=$(basename "$f")

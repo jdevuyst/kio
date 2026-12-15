@@ -111,7 +111,7 @@ function prepare([repo, checkout, dir, image, name, cpus, memory, server, editor
   assert.equal(config.postAttachCommand, '.devcontainer/post-attach.sh');
   assert.equal(config.remoteEnv.KIO_BIN, '${containerWorkspaceFolder}/kio-rs/target/debug/kio');
   for (const ws of workspaces) assert.ok(fs.existsSync(path.join(checkout, ws, 'Cargo.toml')), ws);
-  for (const npm of ['ci/infra/highlight-agreement-js', 'tools/vscode-kio']) {
+  for (const npm of ['tools/highlight-agreement-js', 'tools/vscode-kio']) {
     assert.ok(fs.existsSync(path.join(checkout, npm, 'package-lock.json')), npm);
   }
   config.image = image;
@@ -141,7 +141,7 @@ function hooks(file, updateOnly) {
     assert.ok(log.includes(`update-content: cargo build --tests in ${ws}`), `required build hook missing: ${ws}`);
     if (!updateOnly) assert.ok(log.includes(`on-create: cargo fetch in ${ws}`), `required creation hook missing: ${ws}`);
   }
-  if (!updateOnly) for (const npm of ['ci/infra/highlight-agreement-js', 'tools/vscode-kio']) {
+  if (!updateOnly) for (const npm of ['tools/highlight-agreement-js', 'tools/vscode-kio']) {
     assert.ok(log.includes(`on-create: npm ci in ${npm}`), `required npm hook missing: ${npm}`);
   }
   assert.ok(log.includes('refresh-kio: cargo build --bin kio'), 'compiler refresh hook missing');
@@ -660,7 +660,7 @@ async function selftest(compiler) {
     assert.throws(() => missingExecutable(new Error("Cannot find module '/other/dependency.js'\nRequire stack:\n- /installed/dist/extension.js"), '/installed'), /omitted baked executable/);
     assert.throws(() => missingExecutable(new Error("Cannot find module '/installed/dist/extension.js-other'"), '/installed'), /omitted baked executable/);
     const hookLog = path.join(scratch, 'hooks.log');
-    fs.writeFileSync(hookLog, workspaces.map(ws => `on-create: cargo fetch in ${ws}\nupdate-content: cargo build --tests in ${ws}`).join('\n') + '\non-create: npm ci in ci/infra/highlight-agreement-js\non-create: npm ci in tools/vscode-kio\nrefresh-kio: cargo build --bin kio\n');
+    fs.writeFileSync(hookLog, workspaces.map(ws => `on-create: cargo fetch in ${ws}\nupdate-content: cargo build --tests in ${ws}`).join('\n') + '\non-create: npm ci in tools/highlight-agreement-js\non-create: npm ci in tools/vscode-kio\nrefresh-kio: cargo build --bin kio\n');
     hooks(hookLog);
     fs.writeFileSync(hookLog, 'refresh-kio: cargo build --bin kio\n');
     assert.throws(() => hooks(hookLog), /required build hook missing/);

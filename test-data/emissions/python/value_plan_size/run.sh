@@ -3,9 +3,7 @@
 # CONTRACT: The 4/32-export witness measured 67073/267318 source/stub bytes without runtime value-plan tables.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-value-plan-size.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cp large/api.kio "$scratch/large.kio"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

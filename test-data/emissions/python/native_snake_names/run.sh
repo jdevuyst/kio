@@ -2,10 +2,7 @@
 # SUBJECT: Python native snake-case names are usable and typed through the host interface.
 # CONTRACT: specs/backends/python.md § Host record contract, Typed stub, and Item naming.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-snake.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 cd "$scratch/host"

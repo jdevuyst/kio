@@ -1,0 +1,2 @@
+An exact operation FQN selects its declaration from a complete recursive
+context, but that context cannot resurrect a removed member through Modify.

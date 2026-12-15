@@ -3,9 +3,7 @@
 # CONTRACT: Recorded migration measurement: 9,423 characters before 6d9f51748ff8c3407ca42e8ad83366bbbd1efbf4 and 2,848 after e738792e18be647bed876d19b41590d6a3d3f35a; the latter narrows the repair to outbound conversion.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust-wide-line.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 
 cd "$scratch/workdir"

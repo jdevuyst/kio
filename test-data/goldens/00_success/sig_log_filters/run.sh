@@ -1,19 +1,7 @@
 #!/bin/sh
-# `kio sig log` display filters: `--breaking` shows only versions with a
-# breaking section (and only their breaking entries); `--since N` shows
-# only versions after N; the two combine. This case builds a
-# three-version changelog with mixed breaking / nonbreaking content and
-# asserts each filter scopes correctly.
-#
-# The flow *mutates* the package, so it runs in a private scratch copy of
-# `workdir` rather than in `workdir` itself.
-#
-# Changelog messages are kept generic ("gen N") so the item-name
-# assertions match the declarations themselves, not a message mention.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

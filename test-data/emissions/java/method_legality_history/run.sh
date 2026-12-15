@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: A method made illegal by a changed signature moves without displacing an earlier legal sibling.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-method-history.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

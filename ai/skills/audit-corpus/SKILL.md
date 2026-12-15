@@ -39,7 +39,7 @@ or full dynamic-Prime coverage.
 
 ### The two anti-evasion rules
 
-- **AGENTS.md § Universal rules — "Bugs surface; never hide them."** The violation tests: a bug-exposing case deleted, skipped, or bucket-demoted instead of staying in place as a failing case (the error buckets, a `run.sh` comment naming the bug, or a contrib `KNOWN_FAILING` marker are the sanctioned forms); or a backend dropped from a case's `build { ... }` block instead of the backend being made capable.
+- **AGENTS.md § Universal rules — "Bugs surface; never hide them."** The violation tests: a bug-exposing case deleted, skipped, or bucket-demoted instead of staying in place as a failing case (the error buckets, a `case.txt` naming the bug, or a contrib `KNOWN_FAILING` marker are the sanctioned forms); or a backend dropped from a case's `build { ... }` block instead of the backend being made capable.
 - **AGENTS.md § Universal rules — "Goldens demonstrate behavior, not workarounds."** The violation test: a case's source carries scaffolding a user wouldn't naturally write — explicit annotations dodging an inference gap, a polymorphic newtype split monomorphic, monomorphisation skipping a codegen path, `alias` scaffolding peers don't carry — present only to make a failing backend pass.
 
 This skill also enforces two further universal rules on the corpora it audits: **AGENTS.md § Universal rules — "No partial implementations"** (a castle- or POC-discovered bug is fixed in the same change and pinned by a focused regression golden) and **AGENTS.md § Universal rules — "Per-backend limitations: only the genuinely impossible, mutual-cited"** (a per-backend opt-out that defangs the cross-backend consistency promise without the required matching spec/guide banners and emitter citation is a finding).
@@ -50,15 +50,51 @@ Kio′ fixtures, require source-warning checks. Artifact compilations must still
 enforce operational diagnostics and their independent validation and execution
 oracles. See [the corpus warning contract](../../../TESTING.md#corpus-and-expected-output-maintenance).
 
+### Discovery and selection
+
+Check [how focused checks choose examples](../../../test-data/README.md#how-focused-checks-choose-examples).
+Could existing case files already answer the question? If a marker is
+needed, verify that another qualifying case can carry it independently.
+If a check needs specific examples, copy a case in an isolated fixture
+and confirm that only an index edit changes that selection. For smoke
+tests, require a nonempty selection of runnable cases. Try an empty
+index and an ineligible entry alongside a valid one. Both preview and
+execution must reject them before unrelated checks can mask the gap.
+
+Trace [the corpus guide](../../../test-data/README.md#how-kio-ci-finds-and-runs-cases)
+from a directory in each affected suite to its planned checks. Compare the
+documented markers, indexes and execution files with the files the launcher
+actually reads. Check both directions for missing or obsolete entries,
+including metadata used only by a skill. Check defaults, invalid contents,
+conflicts, renamed cases and stale references. Distinguish metadata that
+changes execution from metadata used only during review.
+
+Use `kio-ci test list` and `kio-ci test preview` to compare selected names
+with the expected cases. Confirm one example with a focused run. In a
+disposable fixture, remove a required input and confirm that the missing
+coverage is reported. A matching count alone can hide a substitution.
+
 ### Exec-file discipline
 
-Every case chooses exactly one execution contract:
+Check [case authoring](../../topics/kio-authoring.md) for each changed
+fixture. Keep the reason for a non-obvious case in `case.txt` next to
+the execution file, including after a migration. Contributed cases use their
+required `README.md` instead. Verify that required
+script headers and command-specific comments stayed in `run.sh`. Compare
+the original and replacement assertions, inputs, exit status, streams,
+working directory, routing and law discharge.
+
+Require exactly one regular `run.*` file in cases that use these contracts.
+Reject unrecognized names even alongside a valid mode. Check the narrower
+suite rules. Empty `run.doc-check` belongs to documentation cases and
+`run.observe` names a single runner protocol for generated observations.
+The language corpus uses these execution files:
 
 - `run.args` for the standard harness-owned path: build `workdir/` for `$KIO_TARGET`, then invoke `$KIO_RUNNER` with the listed args followed by the output directory. Preferred for a program.
 - `run.test-only` for a library (no `main`): the harness runs `kio test` + `kio build` with no runner. Preferred over a `run.sh` that only discharges laws.
 - Empty `run.check-only` for a golden whose complete subject is frontend checking. Verify the authored input, exit category and diagnostic oracles, and check that a success case has no reachable `equiv` left undischarged.
 - `run.sh` for custom language-corpus execution: CLI behavior, formatter assertions, specified Kio'-artifact round trips, multi-step package flows, or the POC contract (`kio check` + `kio test` + build + run) — behavior the standard paths cannot express.
-- `run.sh` is mandatory for every emission because the case, rather than `$KIO_RUNNER`, owns its public-host or artifact-shape assertion. Emissions have no `run.args`, `run.test-only` or `run.check-only`.
+- `run.sh` is mandatory for every emission because the case, rather than `$KIO_RUNNER`, owns its public-host or artifact-shape assertion. No other `run.*` file may accompany it.
 
 Outside emissions and the POC workflow, prefer the applicable declarative execution file; a `run.sh` should exist only when there is a real nonstandard assertion the declarative paths cannot express (§ 4). Castles never carry a `run.sh` at all (§ Castle 3); contrib `run.sh` cases are maintainer-review-gated.
 
@@ -68,7 +104,7 @@ Checked-in corpus files are portable (no machine- or checkout-specific paths —
 
 ### KNOWN_FAILING semantics
 
-`KNOWN_FAILING` is an empty marker file that tells `ci/run-tests.sh` a language-corpus case is *expected* to fail — a bug reproducer that *should* work but doesn't. The gate stays green, the run prints a `warn` line, and CI fails if a marked case ever passes (a stale marker), forcing the marker's removal once the bug is fixed. It is the corpus form of "Bugs surface; never hide them": the failing case stays in place, visible, until the bug is fixed. The contrib corpus is its primary user. It is *tracked debt*, not permanent state (§ 8). Emissions are success-only and forbid `KNOWN_FAILING`.
+`KNOWN_FAILING` is an empty marker file that tells `kio-ci` a language-corpus case is *expected* to fail — a bug reproducer that *should* work but doesn't. The gate stays green, the run prints a `warn` line, and CI fails if a marked case ever passes (a stale marker), forcing the marker's removal once the bug is fixed. It is the corpus form of "Bugs surface; never hide them": the failing case stays in place, visible, until the bug is fixed. The contrib corpus is its primary user. It is *tracked debt*, not permanent state (§ 8). Emissions are success-only and forbid `KNOWN_FAILING`.
 
 ## Shared checks (applicable corpora under `test-data/`)
 
@@ -87,7 +123,7 @@ For each **deleted** case (`--diff-filter=D`) and each golden **moved into a fai
 
 - Read the deleting / moving commit. A paired emitter / typer / elaborator fix is **not** a deletion rationale: fixing the bug is why the focused regression must remain. Incidental coverage in a broader case is not a substitute either. A rename or consolidation is admissible only when the same commit preserves equally focused coverage of the exact regression and the history makes that one-to-one replacement explicit. A diagnostic-selection fixture may retire when prior authority removes that selection promise and focused coverage of every constituent defect remains.
 - A deletion whose commit message amounts to "fixed", "case was failing", "flaky on rust", "covered elsewhere", or "no longer needed" without that exact focused replacement is a finding. A case can retire as success coverage only when the effective authorized contract no longer admits the behavior; preserve focused negative coverage of the newly rejected spelling where the language-surface testing contract requires it.
-- A `00_success` → error-tier move is admissible **only** when prior authority made the behavior an error and the paired spec change records that decision. The same commit's spec edit cannot authorize the demotion. A move whose justification is "the emitter can't do this yet" is a finding: that is exactly the failing-golden-stays case, but the golden must stay where it demonstrates the intended behavior with a `run.sh` comment naming the bug, not be relabeled as if the rejection were correct.
+- A `00_success` → error-tier move is admissible **only** when prior authority made the behavior an error and the paired spec change records that decision. The same commit's spec edit cannot authorize the demotion. A move whose justification is "the emitter can't do this yet" is a finding: that is exactly the failing-golden-stays case, but the golden must stay where it demonstrates the intended behavior with a `case.txt` naming the bug, not be relabeled as if the rejection were correct.
 
 Goldens are the corpus where bucket-demotion is meaningful; for emissions and the flat POC / castle / contrib corpora the same signal is a deletion, or (outside emissions) a `KNOWN_FAILING` marker added to paper over a regression rather than to track a genuine new bug reproducer. For each finding, cite the commit and case path, then state whether exact regression or durable evidence was lost or the demotion lacked prior contract authority.
 
@@ -163,10 +199,13 @@ For each hit, read the script header and body:
 
 This is a hygiene heuristic, not a harness law: a custom script may legitimately invoke `$KIO_RUNNER`, but the invocation should not be the only reason the script exists. A `run.sh` found under `test-data/castles/` is a § Castle 3 finding independently (castles are `run.args`-only).
 
-When a script installs an exit trap to remove a temporary build, check that
-the shell reaches the trap on both success and failure. A successful
-`exec "$KIO_RUNNER"` replaces that shell and discards its trap. Check that the
-script returns the runner's status and invokes it only once.
+Check a marked and an unmarked script in parallel and sequential runs.
+Each invocation must see a private copy of the latest inputs. Verify that
+changes to it and its temporary files cannot survive into another run or
+modify the original. Check status and output on failure. Require the
+runner to own cleanup after descendants exit. Flag case-local cleanup traps,
+unqualified `mktemp` calls and searches for the checkout above the case.
+A `SKIP_DEP_MATERIALIZED` file exempts only dependency verification.
 
 Also inspect every custom `run.sh` that invokes `cargo`, `rustc`, `go`, `javac`,
 `swiftc`, or `ghc`, and every one that assigns `PATH`. The harness prefixes
@@ -186,22 +225,20 @@ resource rule.
 
 ### 5. macro modules included instead of depended on
 
-The shared POC macro library — `macro_util.kio`, `algebraic_macros.kio`, `spine_macros.kio`, `match.kio`, `derive.kio` (and the rest of the `macros` package) — has a single canonical home under `test-data/poc/macros/workdir/` (package `macros`). A test case that needs the macros **depends on `macros`**: a `<local>.dep.kio` (`dep macros; source { path "<rel>/macros.pkg.kio"; }`) at the package root, importing the re-rooted modules (`import macros/derive { macro derive as d }`, `import macros/match { macro match }`). Depending on macros materializes its modules under a `macros/` tree at the case root, and that re-rooted tree is **committed** (the case ships its dependency's materialized closure). The committed modules are re-rooted derivatives (`mod derive;` → `mod macros/derive;`), not byte copies of the canonical source — so this section's byte-identical-copy check (b) never flags a committed materialized tree.
+Find the macro library in [the POC index](../../../test-data/meta/poc.tsv).
+A package using it declares a path dependency on `macros.pkg.kio`, imports
+the re-rooted modules (for example `import macros/match { macro match }`)
+and commits the materialized tree. Check the module declarations. A
+committed `mod macros/derive;` differs from the original `mod derive;`.
 
-The two pre-dependency workarounds are forbidden: a tracked filesystem link into `test-data/poc/macros/workdir/`, and a byte-identical real copy of a canonical module. The gate-enforced counterpart is [`ci/checks/repo-lint/golden-reference-deps.sh`](../../../ci/checks/repo-lint/golden-reference-deps.sh), which fails CI on either. This section is the manual backstop and explainer; run it the same way to confirm:
-
-```bash
-git ls-files -s test-data | awk '$1=="120000"{print $4}' \
-  | while read -r f; do case "$(readlink "$f")" in *macros/workdir*) echo "TRACKED LINK: $f";; esac; done
-
-for name in macro_util.kio algebraic_macros.kio spine_macros.kio match.kio derive.kio; do
-  canon="test-data/poc/macros/workdir/$name"
-  find test-data -type f -name "$name" ! -path "test-data/poc/macros/workdir/*" \
-    -exec sh -c 'cmp -s "$1" "$2" && echo "BYTE-IDENTICAL COPY: $1"' _ {} "$canon" \;
-done
-```
-
-Each `TRACKED LINK` / `BYTE-IDENTICAL COPY` hit is a finding: replace it by depending on `macros` and importing the re-rooted module (remove the included file, add `<local>.dep.kio`, an explicit `import macros/<name-stem> { ... }` declaration, and a `macros/testapi;` glob to the consumer's `bridge` for the role types the macros import). A reference-module-named file that is not byte-identical and not a tracked filesystem link (a genuine purpose-built variant a single case ships) is admissible and not flagged. If you suspect a "variant" is actually stale drift of the canonical module, that is a separate spec/POC-sync concern; record it but do not auto-convert it.
+Run `kio-ci test run repo-lint/golden-reference-deps`. Check `macro_util.kio`,
+`algebraic_macros.kio`, `spine_macros.kio`, `match.kio` and `derive.kio`
+against the canonical modules. Look for byte copies and tracked links,
+including Git links materialized as text. Inspect `git ls-files -s test-data`
+for mode `120000` and use `git show :<path>` to read each stored target.
+Independently compare same-named files with `cmp`. Outside the shared packages
+identified by the index, replace these shortcuts with declared dependencies.
+Verify that moving a shared package cannot exempt an unrelated case.
 
 ### 6. No absolute or checkout-local paths, no stray symlinks
 
@@ -223,11 +260,16 @@ Any symlink under `test-data/contrib/` is a finding — the contrib contract for
 
 ### 7. `run.sh` equiv cases that never discharge (`kio test`)
 
-The standard `run.args` path runs `kio test` as a build prerequisite (`ci/run-tests.sh` `execute_case`) before it reads `run.args`, so every `run.args` case discharges its `equiv` blocks automatically. A `run.sh` case opts out of that path and owns its own tool invocations — so a `run.sh` golden whose package declares `equiv` but never runs `kio test` ships those `equiv` laws **unexercised** (see [`TESTING.md`](../../../TESTING.md) § Test layers, per-case checks).
+The standard `run.args` path runs `kio test` as a build prerequisite in `ci/src/checks/cases.rs`, so every `run.args` case discharges its `equiv` blocks automatically. A `run.sh` case opts out of that path and owns its own tool invocations — so a `run.sh` golden whose package declares `equiv` but never runs `kio test` ships those `equiv` laws **unexercised** (see [`TESTING.md`](../../../TESTING.md) § Test layers, per-case checks).
 
 The regular golden harness observes the compiler proxy for applicable custom scripts. A real `kio test` must complete with exit 0 (exit 50 for an expected discharge failure) in the case workdir or a scratch package with a matching authored law file. The proxy checks neither the number of laws run nor a selector's coverage. Review each applicable script and follow its working directory, selectors and staged sources to confirm that its intended laws actually run. Include input templates in this review. A dependency-only law still requires the case package to pass the clean load.
 
-The proxy's focused controls run with `sh ci/checks/repo-lint/equiv-discharge.sh`. For a harness failure, run `kio test` on the case package in `run.sh`. Worked examples: `00_success/typecheck_onto_collapse_alpha_equiv` (`kio dep fetch` → `kio check` → `kio test`) and `00_success/check_module_tree_file_selector`, whose subject is `kio check`'s selector and which discharges with `"$KIO_BIN" test >/dev/null` so its snapshot stays empty. A case whose subject is another subcommand should still discharge — `kio test` runs fine and is cheap, and the corpus re-discharges freely anyway. If the package's only `equiv` lives in an imported dependency, `kio test` still asserts a clean load with nothing to discharge, so it still belongs. If `kio test` genuinely cannot pass (it fails before discharge), the case belongs in an error-before-discharge bucket, not a reachable one — surface that as a bucket mismatch rather than working around it.
+For a native frontend check, verify that preview and execution reject
+a reachable law even when the expected exit is zero. Repeat with the
+law under generated output and with an expected type error. Both must
+remain eligible for a frontend check.
+
+The proxy's focused controls run with `kio-ci exec cargo test --locked --manifest-path ci/Cargo.toml --lib checks::cases::equiv`. For a harness failure, run `kio test` on the case package in `run.sh`. Worked examples: `00_success/typecheck_onto_collapse_alpha_equiv` (`kio dep fetch` → `kio check` → `kio test`) and `00_success/check_module_tree_file_selector`, whose subject is `kio check`'s selector and which discharges with `"$KIO_BIN" test >/dev/null` so its snapshot stays empty. A case whose subject is another subcommand should still discharge — `kio test` runs fine and is cheap, and the corpus re-discharges freely anyway. If the package's only `equiv` lives in an imported dependency, `kio test` still asserts a clean load with nothing to discharge, so it still belongs. If `kio test` genuinely cannot pass (it fails before discharge), the case belongs in an error-before-discharge bucket, not a reachable one — surface that as a bucket mismatch rather than working around it.
 
 A case whose `expected.exit` is a pre-discharge error (parse / type / macro / dependency / …) is exempt automatically; `kio test` can't reach discharge there. This is the golden-corpus form; the POC and castle corpora carry the same obligation through their own `kio test` lines (§ POC 6 actually runs it; § Castle 7's orchestrator runs it).
 
@@ -278,13 +320,32 @@ placement, redundancy, runner independence, and backend parity remain owned by
 [`audit-test-strategy`](../audit-test-strategy/SKILL.md); this check owns whether
 the corpus fixture honestly proves the claim assigned to that layer.
 
+Run `kio-ci test run repo-lint/dep-materialization` for committed
+dependency trees. Inspect additions since HEAD separately and check
+the regenerated contents with the owning suite. Require a reason for
+each `SKIP_DEP_MATERIALIZED` exemption. For fixture maintenance changes,
+compare the inventories of `update-sources` and the normal source checks.
+Test `--committed-deps` in a disposable checkout with a dependent pair,
+a cycle and both exemption locations. Ensure formatting, dependency and
+marker updates leave expected output alone.
+
+Compare the [contribution validator](../../../ci/src/corpus/contrib.rs)
+with the PR allowlist and the contribution guide. Confirm that selecting
+one example cannot bypass the checks on another. Check the preview
+against declared targets, upper tool versions and the source checks
+retained outside a sample. A preview never authorizes running a PR.
+
 ## Goldens: exit-code buckets and minimized shape
 
 `test-data/goldens/` is the minimized-regression corpus. The shared checks above cover its anti-evasion surface; what is distinct is the bucketed layout and per-case markers. Anchor against `test-data/README.md` § Golden test case layout.
 
 ### Goldens 1. Exit-code buckets
 
-Cases live under `test-data/goldens/<NN_category>/` where `NN` is the expected exit code and `category` matches a row in [`specs/exit-codes.md`](../../../specs/exit-codes.md). A case's `expected.exit` must match its `<NN_category>` bucket. A case whose `expected.exit` disagrees with its bucket, or whose bucket `category` names no row in `specs/exit-codes.md`, is a finding. The `90_runtime_exit` tier is the exception: its `NN` is a tier label, not an asserted category (`specs/exit-codes.md` § Runtime exit codes) — runtime exit codes are the program's own, so its cases carry per-case `expected.exit` and a mismatch there is not a finding (`ci/checks/repo-lint/golden-bucket-exit.sh` encodes the same exemption).
+Cases live under `test-data/goldens/<NN_category>/` where `NN` is the expected exit code and `category` matches a row in [`specs/exit-codes.md`](../../../specs/exit-codes.md). A case's `expected.exit` must match its `<NN_category>` bucket. A case whose `expected.exit` disagrees with its bucket, or whose bucket `category` names no row in `specs/exit-codes.md`, is a finding. The `90_runtime_exit` tier is the exception: its `NN` is a tier label, not an asserted category (`specs/exit-codes.md` § Runtime exit codes) — runtime exit codes are the program's own, so its cases carry per-case `expected.exit` and a mismatch there is not a finding (`repo-lint/golden-bucket-exit` encodes the same exemption).
+
+The [native check](../../topics/ci-development.md#run-individual-repository-checks)
+`repo-lint/golden-bucket-exit` reads tracked exit files. Check new,
+untracked cases separately until they enter the index.
 
 ### Goldens 2. Minimized shape
 
@@ -292,7 +353,7 @@ A golden is the **smallest** source that pins one behavior or one regression. A 
 
 ### Goldens 3. `IS_KIO_PRIME` biconditional
 
-`IS_KIO_PRIME` is an empty marker asserting that every regular-module `*.kio` source under `workdir/` parses against the formal Kio' grammar in [`specs/prime.md`](../../../specs/prime.md). The contract is **biconditional**: the marker exists iff every regular-module file parses as Kio'. It is verified mechanically by [`ci/checks/per-case/prime-marker.sh`](../../../ci/checks/per-case/prime-marker.sh), which uses the standalone parser at [`ci/infra/kio-prime-check-rs/`](../../../ci/infra/kio-prime-check-rs/) as an oracle. A marker present on a case whose sources are not all Kio', or absent from a case whose sources all are, is a finding — bring markers into agreement with `-u`/`--update-expected` after a parser change, never by hand-editing a case to dodge the oracle.
+`IS_KIO_PRIME` is an empty marker asserting that every regular-module `*.kio` source under `workdir/` parses against the formal Kio' grammar in [`specs/prime.md`](../../../specs/prime.md). The contract is **biconditional**: the marker exists iff every regular-module file parses as Kio'. It is verified mechanically by [`ci/src/checks/source/prime.rs`](../../../ci/src/checks/source/prime.rs), which uses the standalone parser at [`ci/infra/kio-prime-check-rs/`](../../../ci/infra/kio-prime-check-rs/) as an oracle. A marker present on a case whose sources are not all Kio', or absent from a case whose sources all are, is a finding — bring markers into agreement with `kio-ci test update-sources goldens/BUCKET/CASE` after a parser change, never by hand-editing a case to dodge the oracle.
 
 ### Goldens 4. `ffi_*` protocol cases
 
@@ -300,12 +361,19 @@ A golden is the **smallest** source that pins one behavior or one regression. A 
 
 ### Goldens 5. `DYN_LOAD_PRIME` derived coverage
 
-`DYN_LOAD_PRIME` gates the `dyn_load_prime` interpreter differential ([`TESTING.md`](../../../TESTING.md) § Test layers). Placement is **derived, not curated** — [`ci/checks/repo-lint/dyn-load-prime-coverage.sh`](../../../ci/checks/repo-lint/dyn-load-prime-coverage.sh) recomputes eligibility mechanically and CI fails on drift — so the audit owns only the judgment half the lint cannot decide:
+`DYN_LOAD_PRIME` selects guest programs for the interpreter differential.
+`DYN_LOAD_HOST` identifies scripted hosts that build the loader. Rebuild
+`kio-ci` when the protocol registry changes and run the
+[native loader checks](../../topics/ci-development.md#run-individual-repository-checks).
+In an isolated copy, rename a scripted host and verify that it stays in
+coverage. Remove its marker and require a failure. A comment mentioning
+the protocol must not satisfy the runner check. Inspect the actual
+invocation and the exact eight-module public bridge.
 
 - **Every `SKIP_DYN_LOAD_PRIME` reason still holds.** The skip file must state its reason; a reason that no longer applies (the vocabulary grew, the case's shape changed) is a finding — remove the skip and let the lint demand the marker.
 - **Stress exclusions preserve semantic coverage.** Apply [Stress and semantic coverage](../../../TESTING.md#stress-and-semantic-coverage): an excessive-cost reason needs bounded measurement evidence, retained full stress coverage on applicable backends, and named compact dynamic cases covering the same semantic shapes. Check those cases actually run through the differential and assert the relevant results; a smaller input alone does not prove deep-stack safety. Flag an exclusion that conceals an interpreter defect, loses distinct semantic checks, or leaves independently maintained copies drifting apart. Do not flag a justified stress-only exclusion merely because the compact and stress workloads differ.
 - **The lint's eligibility derivation matches the prose contract.** The rules in the lint's header, the tier description in `TESTING.md`, and the marker entries in `test-data/README.md` § Golden test case layout describe one contract; drift between script and prose is a finding.
-- **Exclusions stay principled.** Eligibility uses the exact shared protocol registry and its `DYN_LOAD_PRIME_UNSUPPORTED_PROTOCOL_NAMES` classification in `ci/infra/kio-test-runner-rs/src/shared/protocol.rs`, together with the case's execution shape. Actual loading and execution validate descriptors, host/export contracts and results; the shell lint does not infer eligibility by scanning declaration vocabulary or reachability. A systemic protocol exclusion that the loader could support remains a coverage-gap finding to surface, not merely a set of correctly unmarked cases.
+- **Exclusions stay principled.** Eligibility uses the exact shared protocol registry and its `DYN_LOAD_PRIME_UNSUPPORTED_PROTOCOL_NAMES` classification in `ci/infra/kio-test-runner-rs/src/shared/protocol.rs`, together with the case's execution shape. Actual loading and execution validate descriptors, host/export contracts and results; the native check does not infer eligibility by scanning declaration vocabulary or reachability. A systemic protocol exclusion that the loader could support remains a coverage-gap finding to surface, not merely a set of correctly unmarked cases.
 
 ### Goldens 6. Generated-host boundary and Kio' exception
 
@@ -343,11 +411,19 @@ The fixed independent runner is the default public-interface oracle. A
 and independently demonstrate the backend-specific host fact; an emission
 that merely repeats a runner-proven contract is a placement finding.
 
-Run `sh ci/checks/repo-lint/emissions-corpus.sh` before the case-quality pass.
+Run `kio-ci test run repo-lint/emissions-corpus` before the case-quality pass.
 A failure is a structural corpus finding; a green result does not replace the
 manual public-interface/durable-shape judgment below.
 
 ### Emissions 0. Backend-first layout; the filesystem is the registry
+
+Run the [native inventory check](../../topics/ci-development.md#run-individual-repository-checks)
+and compare the case and bucket counts with the actual corpus. A structural
+pass still requires separate evidence from the selected hosts.
+Use [native execution](../../../ci/README.md#check-generated-host-code) to
+check an independent client. Confirm that a mismatched backend fails,
+sampling leaves source checks intact and a failing host assertion fails
+the case even when the generated files compile.
 
 Every case is exactly `test-data/emissions/<backend>/<case>/`, where `<backend>`
 is one of `js`, `ts`, `python`, `java`, `rust`, `go`, `swift`, or `haskell`.
@@ -359,8 +435,8 @@ language-neutral bucket is a finding.
 
 Each case has exactly one empty `HOST_INTERFACE` or `ARTIFACT_SHAPE` marker,
 one `run.sh`, one `workdir/`, `expected.stdout`, `expected.exit` containing
-exactly `0`, and exactly one stderr-policy file. It has no `run.args`,
-`run.test-only`, `run.check-only`, `KNOWN_FAILING`, or `oracles/`. `workdir/` has exactly one root
+exactly `0`, and exactly one stderr-policy file. It has no other `run.*`
+file, `KNOWN_FAILING`, or `oracles/`. `workdir/` has exactly one root
 `*.pkg.kio`, and that package has exactly one build target matching its backend
 bucket. Run the orchestrator's static contract validation and manually inspect
 any disagreement rather than creating a second registry.
@@ -377,7 +453,9 @@ for case in test-data/emissions/*/*/; do
     fi
   done
   [ "$markers" = 1 ] || printf '%s: expected exactly one subject marker\n' "$case"
-  find "$case" -maxdepth 1 \( -name run.args -o -name run.test-only -o -name run.check-only \
+  [ -f "${case}run.sh" ] && [ ! -L "${case}run.sh" ] ||
+    printf '%s: expected a regular run.sh\n' "$case"
+  find "$case" -maxdepth 1 \( -name 'run.*' ! -name run.sh \
     -o -name KNOWN_FAILING -o -name oracles \) -print
 done
 ```
@@ -408,12 +486,11 @@ migrated.
 
 ### Emissions 4. Scratch-only build and compiler admission
 
-Each `run.sh` has a non-empty leading `# SUBJECT:` comment. It creates
-`scratch=$(mktemp -d "${TMPDIR:?}/...XXXXXX")`, installs a removal trap, copies
-the immutable `workdir/` into scratch, changes into that copy before every
-`"${KIO_BIN:?}" build "${KIO_TARGET:?}"`, and never changes into or builds the
-tracked `workdir/`. A `HOST_INTERFACE` case copies its fixed `host/` to scratch
-too. It preserves the harness-provided `PATH`, calls native compilers by bare
+Each `run.sh` has a non-empty leading `# SUBJECT:` comment. The harness
+supplies the private copy including `host/`. Check that the script
+enters the copied `workdir/` before `"${KIO_BIN:?}" build "${KIO_TARGET:?}"`
+as described in the [case format](../../../test-data/emissions/README.md).
+It preserves the harness-provided `PATH`, calls native compilers by bare
 name, and never invokes `$KIO_RUNNER`; the orchestrator provides a rejecting
 runner as a tripwire. The orchestrator pins `--cache-base` below its temporary
 root, so no tracked output or shared runner cache is involved.
@@ -654,7 +731,7 @@ A blanket absence of `equiv` blocks (a library POC with 0 of them) is the most s
 
 A POC's `equiv` blocks are only meaningful if they actually discharge. Inventory every package directory under `test-data/poc/<topic>/workdir/` whose owned source contains an `equiv` block, including nested demo packages. Exclude each package's materialized dependencies and nested package sources from its owned-source inventory. Trace its `kio test` invocation through `run.sh` and existing receipts: require evidence of exit 0 for the inventoried package, not merely a successful build or demo run.
 
-An observed non-zero exit — runtime panic, type error surfaced only at `kio test` time, or an equiv whose sides reduce to different values — is a finding. Missing or stale receipts are an evidence gap, not proof that a law failed. When execution is needed and authorized, select bounded exact POC cases through `ci/checks/orchestrators/poc-tests.sh`, which resolves its compiler and runner artifacts through the shared tooling policy. A targeted package-level `kio test` probe may use an identified compatible existing binary when the narrower discharge claim suffices. Do not assume a debug-binary path, trigger an automatic build, or loop over every package merely because this audit was invoked.
+An observed non-zero exit — runtime panic, type error surfaced only at `kio test` time, or an equiv whose sides reduce to different values — is a finding. Missing or stale receipts are an evidence gap, not proof that a law failed. When execution is needed and authorized, select bounded exact POC cases through `kio-ci test run poc/NAME`, which resolves its compiler and runner artifacts through the shared tooling policy. A targeted package-level `kio test` probe may use an identified compatible existing binary when the narrower discharge claim suffices. Do not assume a debug-binary path, trigger an automatic build, or loop over every package merely because this audit was invoked.
 
 A POC package without any `equiv` block is skipped by this check — § POC 5 already flags the absence for library POCs. A POC carrying a `WORKED_EXAMPLE` marker is included if its owned source contains an `equiv` block; the worked-example carve-out exempts the module from API-surface guardrails, not from the discharge-must-succeed contract.
 
@@ -834,9 +911,9 @@ A hit needs judgment: a README that *contrasts* castles with goldens/POCs (as th
 
 The corpus is only meaningful if every castle actually builds and runs to a `0` exit through the standard runner path. Inspect existing orchestrator receipts against the case inventory, recording which cases and implementations actually ran. A castle observed failing to build or run, or whose output drifts from `expected.stdout`, is a finding. A sampled-out or unverified case is an evidence gap, not an observed failure and not proof of runtime success.
 
-When a fresh check is needed and authorized, use `ci/checks/orchestrators/castle-tests.sh` with anchored exact selectors for the relevant cases. `--sample-impls --all-cases -- '^case_name$'` proves one applicable implementation for that case; use a bounded full matrix when the affected claim requires all-implementation evidence. Do not automatically iterate the whole corpus. Read [`local-ci.md` § Local gate coverage](../../topics/local-ci.md#local-gate-coverage) and preserve its aggregate-scope approval checkpoint before effectively corpus-wide full-matrix work.
+When a fresh check is needed and authorized, use `kio-ci test run castles/NAME` with an exact case directory. Adding `--sample-impls` proves one applicable implementation for that case; use a bounded full matrix when the affected claim requires all-implementation evidence. Do not automatically iterate the whole corpus. Read [`local-ci.md` § Local gate coverage](../../topics/local-ci.md#local-gate-coverage) and preserve its aggregate-scope approval checkpoint before effectively corpus-wide full-matrix work.
 
-The orchestrator resolves compiler/runner artifacts using the shared tooling and configured cache policy. Its `validate_castle_contract` re-checks layout, file set, `expected.exit`, `run.sh` absence, and the `input.stdin` biconditional (§§ Castle 1–5); the standard path also discharges `kio test` (§ 7). Preserve those evidence obligations when selecting a narrower run, and distinguish static case checks from the sampled runtime rows.
+The orchestrator resolves compiler/runner artifacts using the shared tooling and configured cache policy. `Index::validate_castles` checks layout, file set, `expected.exit`, `run.sh` absence, and the `input.stdin` biconditional (§§ Castle 1–5); the standard path also discharges `kio test` (§ 7). Preserve those evidence obligations when selecting a narrower run, and distinguish static case checks from the sampled runtime rows.
 
 ### Castle 8. Castle-discovered bugs have focused regression goldens
 
@@ -849,7 +926,7 @@ A castle whose composition is known to have surfaced a bug with no corresponding
 
 ## Contrib: the community quality bar
 
-`test-data/contrib/` is the contribution lane described in [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) § Contribute an example program or library — the one place external pull requests are accepted. The **structural** contract (directory naming, the file allowlist, the exec-file set, `KNOWN_FAILING`, stderr policy, `<pkg>.pkg.kio`, owner naming) is a CI gate — `contrib-tests.sh`'s `validate_contrib_contract` and `pr-policy-check.yml` — and the `.github/` freshness of that gate is [`audit-github`](../audit-github/SKILL.md) § 2. **Do not re-implement either here.** This section owns the **quality bar** (judgment, like the castle README read), not the structural gate. Read `test-data/contrib/README.md` first.
+`test-data/contrib/` is the contribution lane described in [`CONTRIBUTING.md`](../../../CONTRIBUTING.md) § Contribute an example program or library — the one place external pull requests are accepted. The **structural** contract (directory naming, the file allowlist, the exec-file set, `KNOWN_FAILING`, stderr policy, `<pkg>.pkg.kio`, owner naming) is a CI gate — `ci/src/corpus/contrib.rs` and `pr-policy-check.yml` — and the `.github/` freshness of that gate is [`audit-github`](../audit-github/SKILL.md) § 2. **Do not re-implement either here.** This section owns the **quality bar** (judgment, like the castle README read), not the structural gate. Read `test-data/contrib/README.md` first.
 
 ### Contrib 1. The quality bar
 
@@ -881,4 +958,4 @@ One bucket per shared check, numbered 1–9 to mirror §§ 1–9: hidden bugs (d
 
 One bucket per per-corpus check, keyed by its § label (Goldens 1–6, Emissions 0–5, POC 0–10, Castle 1–8, Contrib 1–2), each finding citing the check it fired from. Severity signals to carry into the ranking: direct generated-host handling in a golden (§ Goldens 6), an adaptive host or incidental artifact assertion (§§ Emissions 2–3), and treating emissions as runtime evidence (§ Emissions 5) are hard boundary failures; a missing law-discharging `equiv` (§ POC 5) is the single most load-bearing POC finding type; a failing `kio test` (§ POC 6) or an orchestrator failure (§ Castle 7) is a real surfaced regression — fix the law, the implementation, or the emitter, never reshape the case; a misfiled case (§ Goldens 2, § Castle 6's misfiling clause) moves corpora rather than being reshaped in place.
 
-**Default: report only.** If invoked with a fix-it directive, follow [`ai/topics/audit-fix-mode.md`](../../topics/audit-fix-mode.md). The fix is always to restore the surfaced bug or bring the case up to contract — re-add the deleted golden as a failing case, add the omitted backend (or, for an already-shipping backend with a genuinely impossible limitation, supply the matching spec/guide banners and emitter citation), strip the defensive scaffolding, add the missing `equiv` / `kio test` line, write the missing regression golden — and fix the underlying emitter / inference gap, never to re-hide it. Per-finding fixes for missing `equiv`, a `kio test` failure, a no-op `main`, an orchestrator failure, and a workaround reshape involve real authoring or engineering; surface those for human authorship rather than mechanically generating placeholders. If the underlying fix is out of session scope, leave the case in place demonstrating the intended behavior with a `run.sh` comment naming the bug.
+**Default: report only.** If invoked with a fix-it directive, follow [`ai/topics/audit-fix-mode.md`](../../topics/audit-fix-mode.md). The fix is always to restore the surfaced bug or bring the case up to contract — re-add the deleted golden as a failing case, add the omitted backend (or, for an already-shipping backend with a genuinely impossible limitation, supply the matching spec/guide banners and emitter citation), strip the defensive scaffolding, add the missing `equiv` / `kio test` line, write the missing regression golden — and fix the underlying emitter / inference gap, never to re-hide it. Per-finding fixes for missing `equiv`, a `kio test` failure, a no-op `main`, an orchestrator failure, and a workaround reshape involve real authoring or engineering; surface those for human authorship rather than mechanically generating placeholders. If the underlying fix is out of session scope, leave the case in place demonstrating the intended behavior with a `case.txt` naming the bug.

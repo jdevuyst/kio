@@ -2,13 +2,10 @@
 # SUBJECT: A package in the configured namespace Monad accepts the host monad.
 # CONTRACT: specs/backends/haskell.md, host type bindings and public modules.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.package-prelude-class.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
+scratch=$PWD
 CABAL_DIR="$scratch/cabal"
 export CABAL_DIR
 unset CABAL_CONFIG
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 printf 'packages: out/haskell ../host\nactive-repositories: :none\n' > cabal.project

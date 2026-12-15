@@ -1,0 +1,11 @@
+Pin canonical `kio fmt` output for a package file's shape:
+- the `bridge` block lays each module glob on its own line in
+  declaration order (no reordering);
+- a leading line comment above the `package` directive survives the
+  round-trip.
+
+Strategy mirrors fmt_canonical: workdir keeps the canonical `build`
+block (so the harness build-block pre-flight sees its target) while
+the `bridge` block stays single-line minified — the package-file
+construct under test. Copied to scratch so `kio fmt` (which rewrites
+in place) doesn't canonicalise the tracked source.

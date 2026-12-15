@@ -1,0 +1,2 @@
+A private fill compares the first components of two products. An imported
+type's byte offset in the caller happens to fall on its import declaration.

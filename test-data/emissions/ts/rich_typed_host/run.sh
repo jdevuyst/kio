@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/ts.md § Higher-kinded types
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.ts-rich-host.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 
 (

@@ -1,0 +1,9 @@
+Build-time contract-staleness advisory. When a `*.sig.kio` is present
+AND the live surface breaks the last sealed contract (unrecorded),
+`kio check` / `kio build` print a WARNING on stderr but still SUCCEED
+(exit unchanged). The advisory is SILENT when there is no sig, when the
+unrecorded drift is only nonbreaking, and when the break is already
+recorded.
+
+The flow mutates the package (writes `app.sig.kio`, builds to `out/`),
+so it runs in a private scratch copy of `workdir`.

@@ -1,9 +1,4 @@
 #!/bin/sh
-# `kio fmt -` (stdin mode) per `specs/cli.md` § kio fmt: read
-# source from stdin, write canonical form to stdout, parsing as a
-# regular module. The input here is non-canonical (squeezed
-# spaces, a missing trailing newline); the output is the
-# canonical form (idempotent under a second `kio fmt -`).
 set -u
 input='mod x;fn id[A](x:A)->A{x}'
 out=$(printf '%s' "$input" | "$KIO_BIN" fmt -)

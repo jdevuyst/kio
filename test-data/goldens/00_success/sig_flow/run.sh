@@ -1,18 +1,7 @@
 #!/bin/sh
-# End-to-end `kio sig` lifecycle, asserting each `8x` status exit code
-# at the step that produces it. The case exits 0 overall; the load-
-# bearing assertions are the intermediate `kio sig status` codes
-# (80 / 81 / 82 / 0) and the stage / commit transitions between them.
-#
-# The flow *mutates* the package (rewrites `api.kio`, writes
-# `app.sig.kio`), so it runs in a private scratch copy of `workdir`
-# rather than in `workdir` itself — the harness may run this case on
-# several impls concurrently against one shared `workdir`, and in-place
-# mutation would let them stomp each other.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

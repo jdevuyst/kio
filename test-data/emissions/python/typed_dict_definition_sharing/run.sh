@@ -3,9 +3,7 @@
 # CONTRACT: A portable proxy for measured strict-checker definition memory.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.typed-dict-sharing.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 

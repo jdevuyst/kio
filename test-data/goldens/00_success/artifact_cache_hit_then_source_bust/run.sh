@@ -1,25 +1,7 @@
 #!/bin/sh
-# Artifact (emitted-crate) cache: warm HIT, then a source-class bust. The
-# artifact cache keys the emitted target output by its full input
-# fingerprint; a second build with no input change must HIT and serve the
-# cached artifact, and a module-body edit must MISS and regenerate.
-#
-# The existing sig-cache golden only varies the `*.sig.kio` input class;
-# this case pins the module-source input class:
-#   1. cold build — miss (no entry), artifact written.
-#   2. rebuild with no change — HIT.
-#   3. edit the module body — MISS (the source fingerprint moved).
-#
-# The `artifact-cache:` line carries the target name and the 64-hex key,
-# which is normalized.
-#
-# The case mutates a module, so it runs in a private scratch copy of
-# `workdir` (the harness may run it on several impls against one shared
-# `workdir`; in-place mutation would let them stomp each other).
 set -eu
 
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
 
 mkdir "$scratch/pkg"
 cp -R workdir/. "$scratch/pkg/"

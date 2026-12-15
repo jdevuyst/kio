@@ -9,7 +9,8 @@ allowed-tools: Bash
 Use the [cache inventory](../../topics/caches.md) to identify the requested
 stores and any exclusions. Apply [resource checks](../free-disk-space/SKILL.md#before-removal)
 to each selected path. For a space goal, start with [free-disk-space](../free-disk-space/SKILL.md).
-Keep per-run output separate from shared caches.
+Keep per-run output separate from shared caches. For a leftover native
+compile run's typed cache, use [run cleanup](../clear-worktrees/SKILL.md).
 
 For unusual cache roots or offline holds, check the
 [cleanup notes](../../topics/scratchpad.md#cleanup-notes) and update them
@@ -57,8 +58,10 @@ The default run is worktree-local only. **Never** touches:
 | Path | What rebuilds it |
 | --- | --- |
 | `kio-rs/target/` | `cargo build` against `~/.cargo/registry/` (local). |
-| `kio-rs/fuzz/target/` (if present) | Stable `reports/fuzz.sh` build output. |
+| `scratchpad/reports/*/run-*/work/` and older `target/reports/*/run-*/work/` | [Coverage builds](../clear-scratchpad-output/SKILL.md) contain instrumented binaries. Preserve active and incomplete runs. After diagnosis and verification of retained profiles and exports, reclaim the isolated build separately from the evidence. |
+| `kio-rs/fuzz/target/` (if present) | Stable `kio-ci report run fuzz` build output. |
 | `kio-repl-wasm/target/` | Native and WebAssembly builds in that workspace. |
+| `ci/target/` | Cargo builds of the CI workspace. Keep executables used by live jobs. |
 | `ci/infra/kio-ci-scheduler-rs/target/` | `cargo build` in the crate. |
 | `ci/infra/kio-gen-rs/target/` | `cargo build` in the crate. |
 | `ci/infra/kio-prime-check-rs/target/` | `cargo build` in the crate. |
@@ -66,11 +69,22 @@ The default run is worktree-local only. **Never** touches:
 | `.kio-cache/` (`goldens/`, `kio-gen/`, `kiodoc/`, `poc/`) | Worktree-pinned runner artifacts plus default persistent Dynamic-Prime driver publication under `goldens/dyn-load-prime-driver/`. Content-addressed; re-warms on demand. Distinct from the shared runner cache under `~/.cache/kio/`. |
 | `test-data/goldens/**/out/` (incl. the kio build cache `out/.kio-cache/`) | Re-created on next `kio build` per golden. |
 | `test-data/poc/**/out/` (incl. the kio build cache `out/.kio-cache/`) | Re-created on next `kio build` per POC. |
-| `ci/infra/highlight-agreement-js/node_modules/` | `npm install` against `~/.npm` (local). |
+| `tools/highlight-agreement-js/node_modules/` | `npm install` against `~/.npm` (local). |
 | `website/node_modules/` | `npm install`. |
 | `tools/vscode-kio/node_modules/` | `npm install`. |
 | `tools/tree-sitter-kio/node_modules/` | `npm install`. |
 | `tools/tree-sitter-kio/build/` | `npm install` plus the tree-sitter regen step. |
+
+## Distribution builds
+
+Inspect `kio-rs/dist/target/` separately. The [distribution wrapper](../../../kio-rs/dist/Cargo.toml)
+has its own Cargo workspace. Check the effective target directory and
+any overrides. Keep release artifacts, manifests, signatures and inputs
+for verification or retries. Exclude this directory from the bulk wipe.
+If the whole target directory holds only disposable local builds and
+passes the [resource checks](../free-disk-space/SKILL.md#before-removal),
+run `kio-ci exec cargo clean --manifest-path kio-rs/dist/Cargo.toml`
+from the repository root. Measure the space recovered.
 
 ## Preflight
 
@@ -117,7 +131,7 @@ printf '%s\n' "$process_table" |
     [ -n "$process_name" ] && [ -n "$process_args" ] || exit 11
 
     case $process_name in
-      [c]argo|[k]io-ci-scheduler|[k]io-ci-scheduler[.]exe|[k]io-test-runner|[k]io-test-runner-*) exit 10 ;;
+      [c]argo|[k]io-ci|[k]io-ci[.]exe|[k]io-ci-scheduler|[k]io-ci-scheduler[.]exe|[k]io-test-runner|[k]io-test-runner-*) exit 10 ;;
       [k]io-ci-schedule) process_pattern=$scheduler_pattern ;;
       [s]sh|[s]sh[[:digit:]]*|[s]sh[.-][[:digit:]]*|\
       [r]sh|[r]sh[[:digit:]]*|[r]sh[.-][[:digit:]]*|\
@@ -170,9 +184,9 @@ before_avail=$(available_kib) || exit 1
 # Measure each target, including workdirs with spaces in their paths.
 set -- \
   kio-rs/target kio-rs/fuzz/target kio-repl-wasm/target \
-  ci/infra/kio-ci-scheduler-rs/target ci/infra/kio-gen-rs/target \
+  ci/target ci/infra/kio-ci-scheduler-rs/target ci/infra/kio-gen-rs/target \
   ci/infra/kio-prime-check-rs/target ci/infra/kio-test-runner-rs/target \
-  .kio-cache ci/infra/highlight-agreement-js/node_modules website/node_modules \
+  .kio-cache tools/highlight-agreement-js/node_modules website/node_modules \
   tools/vscode-kio/node_modules tools/tree-sitter-kio/node_modules tools/tree-sitter-kio/build
 for target do
   if [ -e "$target" ] || [ -L "$target" ]; then du -sh "$target"; fi
@@ -189,7 +203,27 @@ df -Pk .
 
 ## Shared test-runner artifact cache
 
-The orchestrators back the test-runner artifact cache (`KIO_TEST_RUNNER_BUILD_CACHE_DIR`) with a machine-stable shared root so sibling worktrees reuse compiled binaries:
+The Linux `devcontainer-lifecycle` check also caches VS Code Server
+archives in `$XDG_CACHE_HOME/kio/devcontainer/` or
+`~/.cache/kio/devcontainer/`. Inspect `vscode-server-linux-{x64,arm64}.tar.gz`
+and private `.download-*` directories separately from runner artifacts.
+When no lifecycle check is using them, stale partial downloads and
+unneeded archives are disposable. A cold run needs network access.
+
+Start with [read-only inspection](../../../ci/README.md#inspect-shared-runner-caches).
+
+```sh
+kio-ci cache info
+kio-ci cache info --suite=goldens --backend=rust
+kio-ci cache path --suite=goldens --backend=rust
+```
+
+For an override pass the same `--cache-base=DIR` as the suite's test run. Check for
+sibling worktrees using the reported paths. Library and driver totals
+describe published files. The other bytes include metadata, partial
+builds and unrelated files. A size report grants no deletion authority.
+
+Native runner invocations and the shell orchestrators back the test-runner artifact cache (`KIO_TEST_RUNNER_BUILD_CACHE_DIR`) with a machine-stable shared root so sibling worktrees reuse compiled binaries:
 
 - Location: `$XDG_CACHE_HOME/kio/` when `XDG_CACHE_HOME` is set, else `~/.cache/kio/`, with a `<suite>/<target>/` subtree per corpus + impl-target.
 - Knobs: `KIO_TEST_RUNNER_BUILD_CACHE_SIZE` (the size-LRU byte budget the orchestrators default; lower it to evict harder under disk pressure) and `KIO_TEST_RUNNER_BUILD_CACHE_DIR` (the root itself). See [`ai/topics/local-tools.md`](../../topics/local-tools.md) § Compiler cache.
@@ -203,20 +237,25 @@ of independent, idle entries proceeds.
 
 Select one runner suite at a time. The parent also holds `git-deps`, which
 can contain the only offline copy of a dependency or license catalog.
-Never remove the parent. This example applies only to a verified, idle
-default golden runner cache. Check overrides and confirm that no active
-or planned job needs any entry before using a suite-wide command.
+Never remove the parent. Preview [runner cleanup](../../../ci/README.md#reclaim-runner-artifacts)
+for the selected backend. Use the same `--cache-base` as for inspection.
 
 ```sh
-shared_root="${XDG_CACHE_HOME:-$HOME/.cache}/kio"
-du -sh "$shared_root/goldens"
-rm -rf "$shared_root/goldens"
+kio-ci cache gc --suite=goldens --backend=rust --dry-run
+kio-ci cache clear --suite=goldens --backend=rust --dry-run
 ```
 
-## Shared scheduler bootstrap cache
+Choose `gc` to enforce each toolchain partition's size budget or `clear`
+to reclaim its idle artifacts. Omit `--dry-run` for the authorized action.
+Report the actual bytes reclaimed and any skips. Status 1 means a selected
+entry was busy, changed or unavailable. Reinspect before retrying. Older
+caches without the access lock need separate ownership and activity
+checks. Never escalate a partial cleanup to deleting the whole suite.
 
-`ci/schedule.sh --prepare` stores immutable keyed binaries and their Cargo
-targets below `<git-common-dir>/kio-ci-scheduler/`. The cache is rebuildable but
+## Earlier scheduler bootstrap cache
+
+Check for keyed binaries and Cargo targets left by the shell launcher
+below `<git-common-dir>/kio-ci-scheduler/`. The cache is rebuildable but
 shared by every worktree registered to the repository. Clear it only under disk
 pressure, after checking consumers across worktrees and passing the bulk
 preflight:
@@ -279,7 +318,13 @@ Use the manager's scoped cache operation or remove only verified disposable
 downloads within scope. Never use whole-store removal as cache cleanup.
 Verify existing installations offline before and after cleanup. Check the
 remaining tools in every affected environment and report actual recovery.
+For a shared tool store, `setup.lock/pid` identifies the setup process.
+The native manager stages `mise` or `mise.exe` inside that lock. Preserve
+the directory during setup. After interruption, verify the owner and
+any download children are gone on the execution host. Remove only a
+confirmed abandoned staging file, PID file and empty lock directory.
 Route installed versions to [clear-unused-toolchains](../clear-unused-toolchains/SKILL.md).
+This includes the executable helpers that `wasm-pack` installs in its cache.
 
 ## Other cache owners
 

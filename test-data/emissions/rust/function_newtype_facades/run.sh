@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/rust.md § Representation witness API, safety, and coherence; § Higher-kinded types; § Polymorphic newtype payloads
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 
 (

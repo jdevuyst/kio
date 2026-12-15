@@ -1,0 +1,1 @@
+A qualified Boolean carrier specializes the conditional without a local type import.

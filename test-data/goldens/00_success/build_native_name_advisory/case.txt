@@ -1,0 +1,1 @@
+A valid explicit native name is emitted with one advisory on cold and warm builds.

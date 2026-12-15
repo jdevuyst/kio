@@ -2,11 +2,8 @@
 # SUBJECT: Swift module providers are captured once per package and retained by escaped callbacks.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.swift.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
+scratch=$PWD
 
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
 rm -rf "$scratch/workdir/out"
 
 (

@@ -24,7 +24,7 @@ use kio_gen::{emit, generate, mutate, program_seed, shrink};
 const HELP: &str = "\
 Usage: kio-gen --output <dir> [options]
 
-Generate a batch of Kio test cases compatible with ci/run-tests.sh.
+Generate a batch of Kio test cases compatible with kio-ci test run.
 Default emission is full Kio (Kio' core plus the surface forms the
 generator has grown). Pass --prime-only to restrict output to Kio'.
 
@@ -141,6 +141,13 @@ fn main() -> ExitCode {
         }
     };
 
+    let sources = match kio_gen::macro_sources() {
+        Ok(sources) => sources,
+        Err(error) => {
+            eprintln!("kio-gen: cannot read macro fixture {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let seed = match args.seed {
         Some(s) => s,
         None => rand::random(),
@@ -194,7 +201,7 @@ fn main() -> ExitCode {
                 } else {
                     prog.clone()
                 };
-                let (files, exit_code, category) = mutate::apply(&to_mutate, m);
+                let (files, exit_code, category) = mutate::apply(&to_mutate, m, sources);
                 let is_kio_prime = !to_mutate.surface_mode && m.preserves_kio_prime_grammar();
                 emit::write_case(
                     &args.output,
@@ -203,11 +210,11 @@ fn main() -> ExitCode {
                     &files,
                     (exit_code, ""),
                     is_kio_prime,
-                    None,
+                    emit::Execution::Check,
                 )
                 .map_err(|e| format!("case {category}/{case_name}: {e}"))
             } else {
-                emit::write_valid_case(&args.output, &case_name, &prog)
+                emit::write_valid_case(&args.output, &case_name, &prog, sources)
                     .map_err(|e| format!("case {case_name}: {e}"))
             }
         })

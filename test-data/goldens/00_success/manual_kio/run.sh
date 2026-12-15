@@ -1,15 +1,9 @@
 #!/bin/sh
-# The installed command exposes the complete tracked manual from an unrelated
-# directory. Host tar checks complement the Rust archive-invariant tests;
-# native OS extraction acceptance is recorded separately.
 set -eu
 
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 
-root=$(pwd)
-while [ "$root" != / ] && [ ! -f "$root/KIO-FOR-AGENTS.md" ]; do
-  root=$(dirname "$root")
-done
+root=${KIO_TEST_ROOT:?}
 [ -f "$root/KIO-FOR-AGENTS.md" ] || fail 'cannot locate manual source oracle'
 mkdir -p out
 workspace=$(mktemp -d out/manual.XXXXXX)

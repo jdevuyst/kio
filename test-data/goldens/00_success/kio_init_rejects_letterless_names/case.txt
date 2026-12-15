@@ -1,0 +1,1 @@
+Invalid explicit and directory-derived names must fail before scaffolding.

@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: Source-owned Java selectors and declaration paths are directly usable.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-source-owned.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Host.java "$scratch/Host.java"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

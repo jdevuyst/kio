@@ -4,8 +4,7 @@ set -eu
 # A recovered tree-skeleton closer is useful for editor completion, but never
 # authorizes malformed ordinary source. Each opener-owning field is exercised.
 "$KIO_BIN" test >/dev/null
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 for fixture in *.input; do
   case "$fixture" in
     *.pkg.input) target="$work/pkg.pkg.kio" ;;

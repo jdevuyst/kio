@@ -24,6 +24,30 @@ and age never suffice. Preserve retained proof and blog evidence. Protect
 handwritten notes, decisions, issue material, drafts, handoffs, unique
 outputs, requested logs, failed or resumable runs and anything unidentified.
 
+For [retained CI logs](../../../ci/README.md#keep-run-logs) under
+`runs/<run-id>/`, read the final `exit` and `run.log` together. Check
+the PID on the execution host and outstanding work before retiring
+any temporary files. Missing status is inconclusive. Keep requested
+logs and caller-selected paths separate from disposable worker files.
+
+For [optional reports](../../../ci/README.md#check-the-optional-reports)
+under `scratchpad/reports/<report>/run-*/`, preserve findings, profiles,
+triage and incomplete campaigns. Only reclaim reproducible coverage
+builds under `work/` after checking the exported evidence and confirming
+the run is idle. Keep the shared `mutation/in-place.lock` in place.
+A `mutation-sources/` directory inside a report or older CI run holds original source files
+from an interrupted in-place mutation test. Compare them with `kio-rs/`.
+Keep them until restoration is verified and any concurrent edits are safe.
+
+For [scheduling history](../../topics/ci-development.md#scheduling-history)
+check the checkout and machine first. Inspect regular files under
+`scheduling/` without following links. Match the filename, format
+and job timings to the runner. Leave pruning to the runner during
+ordinary use. After checking for active readers and writers, completed
+records can be retired as disposable data in an authorized cleanup.
+For a leftover temporary file, verify the writer has exited and confirm
+ownership from the run. Preserve unknown formats and unrelated files.
+
 Trace a proposed deletion to its producer and finished task. Check incoming
 references and the retention needs of audits, releases and retries. For an
 identified, reproducible and disposable generated file in scope, recheck its

@@ -1,8 +1,6 @@
 #!/bin/sh
-# A valid explicit native name is emitted with one advisory on cold and warm builds.
 set -eu
 scratch=$(mktemp -d "${TMPDIR:?}/native-name-advisory.XXXXXXXX")
-trap 'rm -rf "$scratch"' EXIT
 cp -R workdir "$scratch/project"
 cd "$scratch/project"
 

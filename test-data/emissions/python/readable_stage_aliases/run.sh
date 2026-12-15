@@ -2,10 +2,7 @@
 # SUBJECT: A source-owned callback stage has one runtime authoring type and exact static uses.
 # CONTRACT: specs/backends/python.md § Readable type views
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-stage-aliases.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 cd "$scratch/host"

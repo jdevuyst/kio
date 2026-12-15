@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: A checked row and a frozen nominal payload each preserve their callback name when live exports begin using it.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-callback-declarations.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

@@ -2,13 +2,10 @@
 # SUBJECT: A sealed function using only a named row does not reserve an unused view module.
 # CONTRACT: specs/backends/haskell.md, Item naming and Boundary views.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.haskell-named-row-owner.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$PWD
 export CABAL_DIR="$scratch/cabal"
 unset CABAL_CONFIG
-cp -R workdir "$scratch/workdir"
 cp -R workdir "$scratch/current"
-cp -R host "$scratch/host"
 rm "$scratch/current/collision.sig.kio"
 
 for state in current sealed; do

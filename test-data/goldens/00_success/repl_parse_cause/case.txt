@@ -1,0 +1,1 @@
+Shared REPL parsing and source diagnostics; no generated backend is consumed.

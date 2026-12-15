@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/rust.md § Structural and nominal types; § Representation witness API, safety, and coherence; § Newtype namespaces
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust-recursive-boundary.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 
 (
   cd "$scratch/workdir"

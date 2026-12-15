@@ -1,0 +1,16 @@
+POC for `dyn_load_prime` — dynamic loading of whole-package Kio'
+(prime) images, implemented as an ordinary Kio package. A host links
+`dyn_load_prime` once and from then on loads any pre-compiled package
+at runtime: it lexes and scans the emitted Kio' image text into the
+loader's declaration list, resolves the bodies into erased Kio' terms,
+contract-matches the image's declared surface against the interface the
+host expects, evaluates the exports through a CEK machine, and presents
+them behind a universal existential `Surface(P)`. The worked example in
+`testapi/main` loads a guest module from its verbatim emitted image
+text and calls its exports — a host-call greeting, a cross-fn `quad`, a
+polymorphic `use_poly`, the multi-value-param `add3` / `use_add3`, a
+branching `pick` over both arms — then contract-matches three contracts
+and runs one contract-gated call. The library lives in the regular
+module tree (`loader/scan` / `loader` / `eval` / `value` / `parse` / `lex` /
+…); the host capabilities a guest's effects flow through stand in as
+`testapi/**` host fns a real host replaces.

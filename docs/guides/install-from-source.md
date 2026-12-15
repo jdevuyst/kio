@@ -1,15 +1,23 @@
 # Installing Kio from source
 
-This guide builds the `kio` binary and the VS Code extension from a source checkout, then wires the editor up to the binary so diagnostics, hover, and format-on-save work. You need Rust for the binary, plus Node.js and the Tree-sitter CLI for the extension. Provide the [native prerequisites](../../INSTALL.md#native-prerequisites), then install only these pinned tools from the repository root. On Windows, use Git Bash; Rust setup is supported and Node.js setup is best-effort:
+Build the `kio` binary and the VS Code extension from the same checkout.
+The binary needs Rust. The extension needs Node.js and the Tree-sitter CLI.
+
+Install the [native prerequisites](../../INSTALL.md#native-prerequisites).
+From the repository root, run the following commands in a POSIX shell
+or Git Bash on Windows. The first builds the launcher. Press Enter to
+skip the optional setup menu. The second installs just the tools used here.
 
 ```sh
-sh ci/install-target-language-toolchains.sh rust js
-sh ci/impl-toolchain.sh toolchain-general-install rust,js -- tree-sitter
+sh ci/bootstrap.sh
+ci/target/debug/kio-ci toolchain install rust,js --helpers=tree-sitter
 ```
 
-The installer bootstraps its verified mise automatically. Rust and Node.js live
-in the project toolchain store; Tree-sitter is a general mise helper. The commands
-below select those tools explicitly, without account activation or profile edits.
+On Windows you can also [bootstrap with PowerShell](../../INSTALL.md#build-the-ci-launcher-on-windows).
+Rust setup is supported there and Node.js setup is best-effort.
+The installer keeps Rust and Node.js in the project store and Tree-sitter
+in the general mise store. The commands below select those tools without
+changing your shell profile.
 
 The extension build runs `tree-sitter build --wasm`, which also needs the WASI SDK. Tree-sitter downloads it on first use unless it is already cached or supplied through `TREE_SITTER_WASI_SDK_PATH`, so allow network access for that first build. See [Tree-sitter's Wasm build instructions](https://tree-sitter.github.io/tree-sitter/cli/build.html#-w--wasm). Installing the extension requires VS Code's `code` command on your `PATH`.
 
@@ -19,7 +27,7 @@ The `kio` binary is produced by the Rust crate in `kio-rs/`. From the repository
 root, build it in the selected Rust environment:
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-exec rust -- sh ci/cargo.sh build --manifest-path kio-rs/Cargo.toml --release --bin kio
+ci/target/debug/kio-ci exec --toolchain=rust -- cargo build --manifest-path kio-rs/Cargo.toml --release --bin kio
 ```
 
 The compiled binary lands at `kio-rs/target/release/kio`.
@@ -33,9 +41,9 @@ The user-facing surface of the language server is documented in [`specs/cli.md` 
 From the repository root:
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-exec js --helpers tree-sitter -- npm --prefix tools/vscode-kio install
-sh ci/impl-toolchain.sh toolchain-exec js --helpers tree-sitter -- npm --prefix tools/vscode-kio run build
-sh ci/impl-toolchain.sh toolchain-exec js --helpers tree-sitter -- npm --prefix tools/vscode-kio run package
+ci/target/debug/kio-ci exec --toolchain=js --helpers=tree-sitter -- npm --prefix tools/vscode-kio install
+ci/target/debug/kio-ci exec --toolchain=js --helpers=tree-sitter -- npm --prefix tools/vscode-kio run build
+ci/target/debug/kio-ci exec --toolchain=js --helpers=tree-sitter -- npm --prefix tools/vscode-kio run package
 code --install-extension tools/vscode-kio/kio.vsix
 ```
 

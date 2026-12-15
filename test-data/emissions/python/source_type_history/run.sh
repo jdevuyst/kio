@@ -2,10 +2,7 @@
 # SUBJECT: A contextual Python lookup result and a younger source type share one historical module namespace.
 # CONTRACT: specs/backends/python.md § Readable type views and § Item naming
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-source-history.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 check_host() (
   cd "$scratch/host"

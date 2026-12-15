@@ -2,10 +2,7 @@
 # SUBJECT: Swift retains a removed host method and its inference-only associated type as deprecated optional history without live dispatch.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.swift-deprecated-history.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 
 (

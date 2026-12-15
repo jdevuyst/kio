@@ -1,8 +1,7 @@
 #!/bin/sh
 set -eu
 
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
 cp -R guide guide.pkg.kio variant.md harness.md "$scratch/"
 cd "$scratch"
 

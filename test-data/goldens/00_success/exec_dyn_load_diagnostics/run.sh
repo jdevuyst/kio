@@ -1,34 +1,15 @@
 #!/bin/sh
-#
-# Dyn-load regression (diagnostics): each class of malformed image the
-# loader rejects yields a structured diagnostic naming the construct —
-# the owning module and fn for a body failure, the cycle's modules, the
-# unresolvable import's module and item, the position of a lexical
-# error — instead of the silent acceptance or the one fixed
-# "malformed image" string the loader once produced. The malformed
-# texts are baked by nature: they cannot be produced by `kio build`.
-#
-# The host vendors the live test-data/poc/dyn_load_prime/workdir/ package
-# (the single source of truth — no committed fork) alongside this case's
-# own testapi/main host module and manifest, exactly as
-# exec_dyn_load_integration does.
-#
-# Environment (set by ci/run-tests.sh): KIO_BIN, KIO_RUNNER, KIO_TARGET.
-#
-# POSIX sh only.
-
 set -eu
 
 CASE_DIR=$(pwd)
-REPO_ROOT=$(CDPATH='' cd -- "$CASE_DIR" && while [ ! -d test-data ] && [ "$(pwd)" != / ]; do cd ..; done && pwd)
+REPO_ROOT=${KIO_TEST_ROOT:?}
 PKG_SRC="$REPO_ROOT/test-data/poc/dyn_load_prime/workdir"
 if [ ! -d "$PKG_SRC" ]; then
   printf 'exec_dyn_load_diagnostics: cannot locate test-data/poc/dyn_load_prime/workdir from %s\n' "$CASE_DIR" >&2
   exit 2
 fi
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 
 for f in "$PKG_SRC"/*.kio; do
   base=$(basename "$f")

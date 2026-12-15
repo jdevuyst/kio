@@ -1,0 +1,1 @@
+The inferred inner result cannot inhabit the outer result type.

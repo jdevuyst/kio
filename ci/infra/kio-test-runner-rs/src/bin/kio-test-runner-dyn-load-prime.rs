@@ -8,7 +8,7 @@
 //! Architecturally this runner is a `dyn_load_prime` **host**: it drives the
 //! AOT-compiled dyn-load-prime driver package (`dyn_load_prime` + a `driver`
 //! module, built once to JS by
-//! `ci/infra/kio-test-runner-rs/dyn-load-prime-driver/build-driver.sh`). The
+//! `kio-ci test run dyn-load-prime`). The
 //! driver's `main` reads a guest's emitted Kio' image text from the
 //! named-source host capabilities and loads it. The selected shared runner
 //! protocol determines whether the driver stops after loading, instantiates
@@ -101,8 +101,7 @@ Arguments:
 
 Environment:
   KIO_DYN_LOAD_PRIME_DRIVER_JS   REQUIRED. Path to the compiled driver JS
-                             module (built by the orchestrator via
-                             dyn-load-prime-driver/build-driver.sh).
+                             module built by `kio-ci test run dyn-load-prime`.
 
 Options:
   --package-name <name>

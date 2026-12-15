@@ -1,0 +1,1 @@
+Retyping one member leaves its compact nominal peer nominally distinct.

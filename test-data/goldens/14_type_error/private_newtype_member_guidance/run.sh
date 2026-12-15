@@ -1,10 +1,7 @@
 #!/bin/sh
-# A typo near a private newtype projector must not expose that projector as
-# guidance to an outside caller; only the accessible constructor may appear.
 set -u
 
 scratch=$(mktemp -d "${TMPDIR:?}/private-member-guidance.XXXXXX") || exit 1
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
 
 cd workdir || exit 1
 "$KIO_BIN" check >"$scratch/stdout" 2>"$scratch/stderr"

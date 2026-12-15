@@ -1,0 +1,3 @@
+Dynamic export headers admit exact type-only stages and validate complete
+function schemes after transparent alias expansion. Host imports retain their
+value-group restriction. Guest text includes deliberately invalid headers.

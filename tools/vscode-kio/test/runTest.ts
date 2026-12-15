@@ -3,7 +3,7 @@
 // Downloads (or reuses a cached) VS Code, launches it pointed at
 // the V.1 extension under development, and runs the Mocha suite
 // inside the running editor. CI invokes this via
-// `ci/checks/orchestrators/vscode-e2e.sh`; locally,
+// `kio-ci test run vscode-e2e`; locally,
 // `npm test` works under Xvfb on Linux.
 //
 // Each launch begins with an isolated server configuration in
@@ -24,7 +24,7 @@
 //           The availability suite observes initial probe rejection and
 //           absence of a server spawn at the terminal notification.
 //
-// `ci/checks/orchestrators/vscode-e2e.sh` runs all three.
+// `kio-ci test run vscode-e2e` runs all three.
 
 import * as fs from "node:fs";
 import * as os from "node:os";

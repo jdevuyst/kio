@@ -1,0 +1,3 @@
+The installed command exposes the complete tracked manual from an unrelated
+directory. Host tar checks complement the Rust archive-invariant tests;
+native OS extraction acceptance is recorded separately.

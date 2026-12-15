@@ -1,0 +1,721 @@
+//! The same list of checks drives discovery, planning and execution.
+//! Names are logical paths even on Windows.
+mod artifact;
+mod baseline;
+mod cases;
+mod docs;
+mod editor;
+mod expected;
+mod fixtures;
+mod generated;
+mod highlight;
+mod history;
+mod host;
+mod hygiene;
+mod observations;
+pub use hygiene::package::package_kio;
+mod integration;
+mod launcher;
+mod limits;
+mod logs;
+mod options;
+mod profile;
+mod refresh;
+mod repo;
+mod results;
+mod roundtrip;
+mod selection;
+mod snapshots;
+mod source;
+mod warm;
+mod warnings;
+mod website;
+mod workers;
+
+use results::Results;
+use selection::{Cases, Suite};
+
+use std::{collections::BTreeMap, path::Path};
+
+type Verdict = Result<String, String>;
+
+// Registration records the recipe. Selection resolves a generated batch
+// before any worker starts so preview, execution and replay agree.
+enum Operation<G> {
+    FormatComments(G),
+    Builds(fn(&Path, &hygiene::compiler::Build) -> Verdict),
+    Independent(fn(&Path) -> Verdict),
+    Compiler(fn(&Path, &hygiene::compiler::Snapshot) -> Verdict),
+}
+
+enum Scope {
+    Standard,
+    Platform(&'static str),
+    // Smaller alternatives to a standard check used by the portability jobs.
+    Focused,
+}
+
+const CI_WORKSPACE: &str = "hygiene/kio-ci";
+
+struct Check {
+    scope: Scope,
+    id: &'static str,
+    operation: Operation<()>,
+}
+
+impl Check {
+    const fn independent(id: &'static str, run: fn(&Path) -> Verdict) -> Self {
+        Self {
+            id,
+            scope: Scope::Standard,
+            operation: Operation::Independent(run),
+        }
+    }
+    const fn compiler(
+        id: &'static str,
+        run: fn(&Path, &hygiene::compiler::Snapshot) -> Verdict,
+    ) -> Self {
+        Self {
+            id,
+            scope: Scope::Standard,
+            operation: Operation::Compiler(run),
+        }
+    }
+
+    const fn only_on(self, platform: &'static str) -> Self {
+        Self {
+            scope: Scope::Platform(platform),
+            ..self
+        }
+    }
+
+    const fn focused(self) -> Self {
+        Self {
+            scope: Scope::Focused,
+            ..self
+        }
+    }
+
+    fn missing_platform(&self) -> Option<&'static str> {
+        match self.scope {
+            Scope::Platform(platform)
+                if platform != std::env::consts::OS && platform != std::env::consts::FAMILY =>
+            {
+                Some(platform)
+            }
+            _ => None,
+        }
+    }
+
+    fn plan(&self, options: &mut options::Options<'_>) -> Result<Task, String> {
+        if let Some(platform) = self.missing_platform() {
+            return Err(format!("{} requires {platform}", self.id));
+        }
+        Ok(Task::Repository(match self.operation {
+            Operation::Builds(run) => Operation::Builds(run),
+            Operation::Independent(run) => Operation::Independent(run),
+            Operation::Compiler(run) => Operation::Compiler(run),
+            Operation::FormatComments(()) => {
+                Operation::FormatComments(generated::Batch::resolve(options, 8)?)
+            }
+        }))
+    }
+}
+
+impl Operation<generated::Batch> {
+    fn run(&self, root: &Path, tools: &hygiene::compiler::Build) -> Verdict {
+        match self {
+            Operation::FormatComments(batch) => batch.comments(root, tools.get(root)?),
+            Operation::Builds(run) => run(root, tools),
+            Operation::Independent(run) => run(root),
+            Operation::Compiler(run) => run(root, tools.get(root)?),
+        }
+    }
+}
+
+macro_rules! host_guide {
+    ($lang:literal) => {
+        Check::compiler(concat!("host-docs-snippets/", $lang), |root, tools| {
+            docs::guides::guide(root, tools, $lang)
+        })
+    };
+}
+
+const CHECKS: &[Check] = &[
+    Check::compiler("host-docs-selftest", docs::guides::controls::check),
+    host_guide!("js"),
+    host_guide!("ts"),
+    host_guide!("python"),
+    host_guide!("rust"),
+    host_guide!("go"),
+    host_guide!("java"),
+    host_guide!("swift"),
+    host_guide!("haskell"),
+    Check::independent("smoke-reports", hygiene::reports::smoke),
+    Check::independent("scheduler-self-test", hygiene::portability::scheduler),
+    Check::independent("scheduler-tests", hygiene::portability::scheduler_tests).focused(),
+    Check::independent("castle-contract-selftest", cases::contract::check),
+    Check::independent("python-stub-selftest", artifact::python_layout),
+    Check::independent("compiler-library", hygiene::portability::library).focused(),
+    Check::independent("compiler-tests", hygiene::portability::tests).focused(),
+    Check {
+        id: "compiler-smoke",
+        scope: Scope::Focused,
+        operation: Operation::Builds(hygiene::portability::smoke),
+    },
+    Check {
+        id: "verify-proofs",
+        scope: Scope::Platform("unix"),
+        operation: Operation::Builds(hygiene::compiler::proofs),
+    },
+    Check::compiler("runner-cache-hermeticity", cases::hermeticity::check),
+    Check::compiler("builtin-docs", snapshots::builtin_docs),
+    Check::compiler("fmt-canonical-tree", integration::format_tree),
+    Check::compiler("lsp-tests", hygiene::compiler::lsp),
+    Check::independent("devcontainer-lifecycle", editor::lifecycle::check).only_on("linux"),
+    Check::compiler("vscode-e2e", editor::editor).only_on("linux"),
+    Check::compiler("website-e2e", website::website),
+    Check {
+        scope: Scope::Standard,
+        id: "fmt-comment-conservation",
+        operation: Operation::FormatComments(()),
+    },
+    Check::compiler("highlight-agreement", highlight::agreement),
+    Check::compiler("docs/readme", docs::readme),
+    Check::compiler("docs/package", docs::package),
+    Check::compiler("rust-output-determinism", integration::rust_output),
+    Check::independent(CI_WORKSPACE, |root| {
+        hygiene::ordinary(root, "ci", &["--locked"])
+    }),
+    Check::independent("hygiene/kio-ci-scheduler-rs", |root| {
+        hygiene::ordinary(root, "ci/infra/kio-ci-scheduler-rs", &["--locked"])
+    }),
+    Check::independent("hygiene/kio-gen-rs", |root| {
+        hygiene::ordinary(root, "ci/infra/kio-gen-rs", &[])
+    }),
+    Check::independent("hygiene/kio-prime-check-rs", |root| {
+        hygiene::ordinary(root, "ci/infra/kio-prime-check-rs", &[])
+    }),
+    Check::independent("hygiene/kio-repl-wasm", hygiene::repl),
+    Check::compiler("hygiene/kio-rs", hygiene::compiler::check),
+    Check::independent("hygiene/kio-test-runner-rs", hygiene::runners),
+    Check::independent("repo-lint/agent-instruction-budget", repo::instructions),
+    Check::independent("repo-lint/audit-agents-md-headings-selftest", |root| {
+        repo::tools::guidance(root, "audit-agents-md-headings-selftest")
+    })
+    .only_on("unix"),
+    Check::independent("repo-lint/backend-api-stability", repo::stability::check),
+    Check::independent("repo-lint/blog-lint", repo::blog::check),
+    Check::independent("repo-lint/clear-caches-preflight-selftest", |root| {
+        repo::tools::guidance(root, "clear-caches-preflight-selftest")
+    })
+    .only_on("unix"),
+    Check::independent("repo-lint/dep-materialization", repo::dependencies::check),
+    Check::independent(
+        "repo-lint/devcontainer-code-cli-selftest",
+        editor::resolver::check,
+    )
+    .only_on("unix"),
+    Check::independent("repo-lint/dyn-load-host-surface", repo::dynamic::hosts),
+    Check::independent("repo-lint/dyn-load-prime-coverage", repo::dynamic::coverage),
+    Check::independent("repo-lint/emissions-corpus", repo::emissions),
+    Check::independent("repo-lint/github-lint", repo::tools::github),
+    Check::independent("repo-lint/golden-bucket-exit", repo::buckets),
+    Check::independent("repo-lint/golden-reference-deps", repo::references::check),
+    Check::independent("repo-lint/handbook-inventory", repo::tools::handbook),
+    Check::independent(
+        "repo-lint/kio-gen-coverage-isolation-selftest",
+        crate::reports::coverage::delta_self_test,
+    ),
+    Check::independent("repo-lint/license-check", repo::manifests::licenses),
+    Check::independent("repo-lint/markdown-lint", repo::tools::markdown),
+    Check::independent(
+        "repo-lint/mutation-shard-selftest",
+        crate::reports::mutation::self_test,
+    ),
+    Check::independent("repo-lint/sh-lint", repo::tools::shell),
+    Check::independent("repo-lint/skill-frontmatter", repo::skills),
+    Check::independent("repo-lint/version-check", repo::manifests::versions),
+];
+
+pub const HELP: &str = "Usage: kio-ci test list [PATH]
+       kio-ci test profile [list | show NAME]
+       kio-ci test update-sources SUITE/CASE... | --committed-deps
+       kio-ci test update-expected SUITE/CASE... [--impls=HOST]
+       kio-ci test snapshots <builtin-docs|highlight-tokens> [-u] [FILTER...]
+       kio-ci test preview [--profile=NAME] [CHECK...]
+       kio-ci test run [--profile=NAME] [CHECK...]
+
+Without paths, run the standard checks for this platform. The default
+discovers hosts and samples one per case. Use --profile=linux-ci for the
+pinned sample or --profile=exhaustive for every case and both pinned endpoints.
+Explicit paths narrow a profile. Case options override its sampling defaults.
+Choose repo-lint, hygiene, builtin-docs, fmt-canonical-tree or lsp-tests.
+Use host-docs-snippets or host-docs-snippets/HOST for guide examples.
+Use scheduler-self-test for a supervised child and scheduler-tests for the crate.
+Use compiler-library for default library tests, compiler-tests to include
+integrations, or compiler-smoke to check, test and build for every host.
+Use golden-compile for the JavaScript portability
+sweep. Run builds the required tools. Preview never builds. This sweep samples
+100 successes before checking applicability. It does not run host code.
+Use test list baseline for fixed host programs. Run or preview one
+baseline/HOST/GENERATION alone. Append /lower or /upper for just one endpoint.
+Use dyn-load-prime to interpret marked Kio′ images through the Kio loader.
+Use kio-prime to run eligible goldens on the reduced compiler with JavaScript.
+Goldens include both fixed verifiers unless you name a host list with --impls.
+  --impl-verification=kio-prime             Add direct Kio′ to a named pool.
+  --impl-verification=dyn-load-prime        Add dynamic Kio′ to a named pool.
+Use --case-coverage=dyn-load-prime:smoke for the dynamic smoke set.
+Use goldens for all regular cases. Sampling caps each exit-code bucket
+at 100 by default and retains all source checks. Append /source to a case
+for its source checks or /full to include them with the suite verdict.
+Use kiodoc for the documentation cases or kiodoc/NAME for one.
+Use castle-contract-selftest to verify the castle input rule without host tools.
+Use castles or contrib for up to ten cases each, or SUITE/NAME for one case.
+Use poc for all proof-of-concept packages or poc/NAME for one.
+All three keep source checks outside the draw and compare direct and Kio′
+output. Use SUITE/NAME/source for source checks. Contributions use upper pins.
+Use emissions for independent host clients and artifact checks, or
+emissions/HOST/NAME for one. Sampling selects one per backend and keeps
+format and warning checks for the other cases of each selected backend.
+For corpus checks KIO_BIN and KIO_PRIME_BIN override the two compiler builds.
+Use test preview to inspect the selected checks before running them.
+
+  --all-cases | --sample-cases[=N]          Set the global case policy.
+  --case-coverage=SUITE:POLICY              Override golden-compile, goldens, kio-prime, dyn-load-prime, castles, poc, emissions or contrib with all, sample or N.
+  --exclude=PATH                            Omit a selected check or group.
+  --jobs=N                                  Set the shared work limit.
+  --compiler-jobs=N                         Limit compiler jobs (adaptive by default).
+  --memory=auto|normal|low                  Request lower memory use from supported runners.
+  --cache-base=DIR                          Use a custom runner cache for one suite.
+  --keep-failed                             Retain failed scripted case directories for inspection.
+  --keep-logs[=DIR]                         Keep run and check logs and the final exit status.
+  --no-history                              Run without reading or updating scheduling history.
+  --no-live                                 Show results only at the end of a run.
+  --show-output                             Print captured case streams and exit status in case order.
+  --gen-count=N --gen-seed=N                Reproduce generative-tests (default 200 programs)
+                                            or fmt-comment-conservation (default 8).
+  --case-seed=STRING                        Repeat a sample in preview or run.
+
+For a frontend golden, use goldens/BUCKET/CASE without a runner.
+Check the compiler exit status, stdout and diagnostics once per case.
+For target builds use goldens/BUCKET/CASE. Libraries and expected compiler
+errors need no runner. In 90_runtime_exit, only the host program can supply
+the expected exit code. Defaults come first.
+  --discover-impls | --impls=js,python | --pinned-impls
+  --sample-impls | --all-impls             One or every applicable host per case.
+  --impl-version=any|sample|lower|upper|both   Pinned pools default to sample.
+  --impl-seed=N                            Repeat host and version draws.
+Name exact versions with --impls=python@3.10.22,js@es2020. The version
+policy applies to unversioned names. JS runs in QuickJS. TS checks
+declarations with tsc before running JavaScript in QuickJS.
+KIO_RUNNER can override the executable for a single backend.
+Omit paths to run the standard suite for this platform.";
+
+enum Task {
+    Repository(Operation<generated::Batch>),
+    Case(cases::Job),
+}
+
+fn select(
+    root: &Path,
+    options: &mut options::Options<'_>,
+    names: Vec<&str>,
+    preview: bool,
+) -> Result<(BTreeMap<String, Task>, history::Scope), String> {
+    let selection::Request {
+        checks,
+        suites,
+        exclusions,
+    } = selection::Request::resolve(&names, options)?;
+    for reason in exclusions {
+        eprintln!("EXCLUDE {reason}");
+    }
+    options.validate(&suites)?;
+    if matches!(suites.get(&Suite::Generated), Some(Cases::Named(_))) && options.gen_seed.is_none()
+    {
+        return Err("selecting generated cases requires --gen-seed".into());
+    }
+    if (options.gen_count.is_some() || options.gen_seed.is_some())
+        && !suites.contains_key(&Suite::Generated)
+        && !checks
+            .values()
+            .any(|c| matches!(c.operation, Operation::FormatComments(())))
+    {
+        return Err(
+            "generator options require generative-tests or fmt-comment-conservation".into(),
+        );
+    }
+    let mut selected = BTreeMap::new();
+    for (id, check) in checks {
+        selected.insert(id, check.plan(options)?);
+    }
+    let scope = if suites.values().any(|cases| matches!(cases, Cases::Group)) {
+        history::Scope::Broad
+    } else {
+        history::Scope::Focused
+    };
+    for (id, job) in cases::prepare(root, &suites, options, preview)? {
+        selected.insert(id, Task::Case(job));
+    }
+    if options.cache_base.is_some()
+        && !selected
+            .values()
+            .any(|task| matches!(task, Task::Case(job) if job.uses_runner_cache()))
+    {
+        eprintln!("No selected case uses the runner cache. Leaving --cache-base untouched.");
+    }
+    if selected.is_empty()
+        && !(preview && suites.contains_key(&Suite::Generated))
+        && !matches!(suites.get(&Suite::Contrib), Some(Cases::Group))
+    {
+        return Err("no checks selected".into());
+    }
+    Ok((selected, scope))
+}
+
+pub fn test(root: &Path, args: &[String]) -> Result<i32, String> {
+    let Some((action, names)) = args.split_first() else {
+        return Err(HELP.into());
+    };
+    match action.as_str() {
+        "-h" | "--help" if names.is_empty() => println!("{HELP}"),
+        "run" | "preview" if matches!(names, [flag] if matches!(flag.as_str(), "-h" | "--help")) => {
+            println!("{HELP}");
+        }
+        "profile" => profile::describe(names)?,
+        "snapshots" => return snapshots::run(root, names),
+        "update-sources" => return source::update::run(root, names),
+        "update-expected" => return refresh::run(root, names),
+        "list" if matches!(names, [group] if group == "baseline") => {
+            baseline::list(&crate::git::worktree(root)?)?
+        }
+        "list" if names.is_empty() => {
+            println!("baseline");
+            let groups: std::collections::BTreeSet<_> = CHECKS
+                .iter()
+                .map(|check| check.id.split('/').next().unwrap())
+                .collect();
+            for name in groups {
+                println!("{name}");
+            }
+            for suite in Suite::ALL {
+                println!("{}", suite.name());
+            }
+        }
+        "list"
+            if names.len() == 1
+                && (Suite::named(&names[0]).is_some() || names[0] == host::GROUP) =>
+        {
+            if Suite::named(&names[0]) == Some(Suite::Generated) {
+                println!("generative-tests");
+            } else {
+                cases::list(&crate::git::worktree(root)?, &names[0])?;
+            }
+        }
+        "list" if names.len() == 1 => {
+            let mut entries: Vec<_> = selection::registered(&names[0]).collect();
+            entries.sort_unstable_by_key(|check| check.id);
+            if entries.is_empty() {
+                return Err(format!("unknown native check {:?}", names[0]));
+            }
+            for check in entries {
+                println!("{}", check.id);
+            }
+        }
+        "run" | "preview" => {
+            let worktree = crate::git::worktree(root)?;
+            if let [path] = names
+                && path.starts_with("baseline/")
+            {
+                return baseline::check(&worktree, path, action == "preview");
+            }
+            let original = names;
+            let names = profile::expand(original)?;
+            let (mut options, checks) = options::Options::parse(&names)?;
+            options.inherited_hosts = !options.implementations.is_empty()
+                && !original
+                    .iter()
+                    .any(|arg| options::HostOption::of(arg).is_some());
+            if options.output == options::Output::Show && (action == "preview" || options.no_live) {
+                return Err("--show-output requires test run without --no-live".into());
+            }
+            if options.no_live && action == "preview" {
+                return Err("--no-live only applies to test run".into());
+            }
+            if options.no_history && action == "preview" {
+                return Err("--no-history only applies to test run".into());
+            }
+            if options.limits.is_set() {
+                if action == "preview" {
+                    return Err("--jobs and --compiler-jobs only apply to test run".into());
+                }
+                if let Some(status) = options.limits.install(args)? {
+                    return Ok(status);
+                }
+            }
+            if options.keep_failed && action == "preview" {
+                return Err("--keep-failed only applies to test run".into());
+            }
+            if options.logs.is_some() && action == "preview" {
+                return Err("--keep-logs only applies to test run".into());
+            }
+            return logs::record(&worktree, options.logs.take(), |logs| {
+                let (mut plan, scope) =
+                    select(&worktree, &mut options, checks, action == "preview")?;
+                if options.output == options::Output::Show {
+                    let mut displays = 0;
+                    for (id, task) in &mut plan {
+                        if let Task::Case(job) = task
+                            && let Some(expected) = job.expected_mut()
+                        {
+                            expected.show_as(id);
+                            displays += 1;
+                        }
+                    }
+                    if displays == 0 {
+                        return Err("--show-output needs a case with an output comparison".into());
+                    }
+                }
+                // An empty, structurally valid contribution directory is optional.
+                if plan.is_empty() {
+                    return Ok(0);
+                }
+                if action == "preview" {
+                    for (id, task) in plan {
+                        match task {
+                            Task::Repository(Operation::FormatComments(batch)) => {
+                                println!("{id}\t{}", batch.description())
+                            }
+                            Task::Repository(_) => println!("{id}"),
+                            Task::Case(job) => println!("{id}\t{}", job.description()),
+                        }
+                    }
+                } else {
+                    if let Some(seed) = options.gen_seed {
+                        eprintln!("Generator seed: {seed}");
+                    }
+                    let replay = options.replay(&names);
+                    let scope = (!options.no_history).then_some(scope);
+                    return execute(&worktree, &plan, &options, &replay, scope, logs);
+                }
+                Ok(0)
+            });
+        }
+        _ => return Err(format!("invalid test request {args:?}\n{HELP}")),
+    }
+    Ok(0)
+}
+
+// Selection and reporting use the canonical plan. Only the workers
+// see the parallel dispatch order. Preserve ties within each tier.
+fn dispatch<'a>(
+    plan: &'a BTreeMap<String, Task>,
+    workers: usize,
+    predicted: Option<&BTreeMap<&str, u64>>,
+) -> std::vec::IntoIter<(&'a String, &'a Task)> {
+    let mut jobs = plan.iter().collect::<Vec<_>>();
+    if workers > 1 {
+        let tier = |task: &Task| usize::from(!matches!(task, Task::Case(job) if job.run_early));
+        let time = |id: &str| {
+            predicted
+                .and_then(|map| map.get(id))
+                .copied()
+                .unwrap_or_default()
+        };
+        // A job longer than a worker's share of the observed work can
+        // determine the finish time alone. Leave shorter jobs together
+        // so adjacent cases can share compilation results.
+        let mut total = [0u128; 2];
+        if predicted.is_some_and(|p| !p.is_empty()) {
+            for (id, task) in &jobs {
+                total[tier(task)] += u128::from(time(id));
+            }
+        }
+        jobs.sort_by_cached_key(|(id, task)| {
+            let group = tier(task);
+            let duration = time(id);
+            let priority = if u128::from(duration) > total[group] / workers as u128 {
+                duration
+            } else {
+                0
+            };
+            (group, std::cmp::Reverse(priority))
+        });
+    }
+    jobs.into_iter()
+}
+
+fn execute(
+    root: &Path,
+    plan: &BTreeMap<String, Task>,
+    options: &options::Options<'_>,
+    replay: &[String],
+    scope: Option<history::Scope>,
+    mut logs: Option<&mut logs::Logs>,
+) -> Result<i32, String> {
+    use std::time::Instant;
+    let live = !options.no_live;
+    if let Some(logs) = &mut logs {
+        logs.replay(replay)?;
+    }
+    let started = Instant::now();
+    let mut results = Results::new(plan.keys().map(String::as_str))?;
+    let launcher = plan
+        .contains_key(CI_WORKSPACE)
+        .then(|| launcher::Snapshot::capture(root))
+        .transpose()?;
+    let compilers = hygiene::compiler::Build::default();
+    let runs = cases::Run::prepare(
+        root,
+        &compilers,
+        options.keep_failed,
+        plan.values().filter_map(|task| match task {
+            Task::Case(job) => Some(job),
+            _ => None,
+        }),
+    )?;
+    // Serial dispatch preserves the canonical order without changing the
+    // shared admission limits or buffering a whole run of output in memory.
+    let workers = if options.output != options::Output::Compare {
+        1
+    } else {
+        kio_ci_scheduler::Work::parallelism()?.min(plan.len())
+    };
+    if live {
+        eprintln!(
+            "Selected {}. Workers: {workers}. Compiler limit: {}",
+            results::count(plan.len()),
+            limits::compiler_limit()
+        );
+    }
+    let mut history = scope.and_then(|scope| {
+        match history::History::open(root, scope, plan, runs.values(), workers) {
+            Ok(history) => Some(history),
+            Err(error) => {
+                eprintln!("Scheduling history unavailable: {error}");
+                None
+            }
+        }
+    });
+    let measure = history.is_some();
+    let jobs = dispatch(
+        plan,
+        workers,
+        history.as_ref().map(history::History::predictions),
+    );
+    workers::run(
+        workers,
+        jobs.map(|(id, task)| (id.as_str(), task)),
+        |task| {
+            if let Some(launcher) = &launcher {
+                launcher.bind();
+            }
+            match task {
+                Task::Repository(check) => {
+                    let start = measure.then(Instant::now);
+                    workers::Attempt::Finished(
+                        check.run(root, &compilers),
+                        start.map(|t| t.elapsed()),
+                    )
+                }
+                Task::Case(job) => job.run(&runs[&job.compiler], measure),
+            }
+        },
+        |receive| {
+            results.collect(
+                receive,
+                history.as_mut(),
+                live,
+                started,
+                logs.as_deref_mut(),
+            )
+        },
+    )?;
+    let status = results.report(plan, live, started.elapsed(), replay)?;
+    if let Some(history) = history
+        && let Err(e) = history.save()
+    {
+        eprintln!("Cannot save scheduling history: {e}");
+    }
+    Ok(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_early_changes_parallel_dispatch_only() {
+        let root = std::env::temp_dir().join(format!("kio-dispatch-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let names = [
+            "goldens/b/a",
+            "goldens/b/b",
+            "goldens/b/c",
+            "goldens/b/d",
+            "goldens/b/other",
+        ];
+        for (i, name) in names.iter().enumerate() {
+            let dir = root.join("test-data").join(name);
+            std::fs::create_dir_all(dir.join("workdir")).unwrap();
+            for file in [
+                "run.check-only",
+                "expected.stdout",
+                "expected.stderr",
+                "workdir/test.pkg.kio",
+            ] {
+                std::fs::write(dir.join(file), "").unwrap();
+            }
+            std::fs::write(dir.join("expected.exit"), "0").unwrap();
+            if matches!(i, 1 | 3 | 4) {
+                std::fs::write(dir.join("RUN_EARLY"), "").unwrap();
+            }
+        }
+        let plan = select(
+            &root,
+            &mut options::Options::default(),
+            names[..4].to_vec(),
+            false,
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+        let (plan, scope) = plan.unwrap();
+        assert_eq!(scope, history::Scope::Focused);
+        let order = |workers| {
+            dispatch(&plan, workers, None)
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(1), names[..4]);
+        assert_eq!(order(2), [names[1], names[3], names[0], names[2]]);
+        let times = BTreeMap::from([(names[2], 800u64), (names[3], 100)]);
+        let timed = |workers| {
+            dispatch(&plan, workers, Some(&times))
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(timed(1), names[..4]);
+        assert_eq!(timed(2), [names[3], names[1], names[2], names[0]]);
+        // Small differences cannot justify disrupting locality.
+        let plain = names
+            .iter()
+            .zip(CHECKS)
+            .take(4)
+            .map(|(id, check)| {
+                (
+                    id.to_string(),
+                    check.plan(&mut options::Options::default()).unwrap(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let close = BTreeMap::from([(names[0], 8), (names[1], 7), (names[2], 10), (names[3], 11)]);
+        let stable = dispatch(&plain, 2, Some(&close))
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(stable, names[..4]);
+        assert_eq!(
+            plan.keys().map(String::as_str).collect::<Vec<_>>(),
+            names[..4]
+        );
+    }
+}

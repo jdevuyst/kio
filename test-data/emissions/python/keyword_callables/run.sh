@@ -2,10 +2,7 @@
 # SUBJECT: Python host and export keyword-stem callables retain distinct typed methods and execute through the public interface.
 # CONTRACT: specs/backends/python.md § Host record contract, Typed stub, and Item naming.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-keyword.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 cd "$scratch/host"

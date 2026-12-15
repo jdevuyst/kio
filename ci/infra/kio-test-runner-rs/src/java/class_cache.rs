@@ -13,7 +13,10 @@ use crate::compiler_admission::{CompilerAdmission, NativeCompileInput};
 use crate::compiler_observer::CompilerObserver;
 use crate::runner_cache_env::RunnerCacheConfig;
 
+pub(super) const SERIAL_GC: &[&str] = &["-J-XX:+UseSerialGC"];
+
 pub struct JavaCompiler {
+    vm_args: &'static [&'static str],
     admission: CompilerAdmission,
     observer: CompilerObserver,
     cache: Option<(PathBuf, Option<u64>)>,
@@ -22,6 +25,9 @@ pub struct JavaCompiler {
 impl JavaCompiler {
     pub fn new(admission: CompilerAdmission, observer: CompilerObserver) -> Result<Self, String> {
         let mut result = Self::direct(admission, observer);
+        if env::var_os("KIO_TEST_RUNNER_JAVAC_SERIAL_GC").as_deref() == Some("1".as_ref()) {
+            result.vm_args = SERIAL_GC;
+        }
         if env::var_os("KIO_TEST_RUNNER_BUILD_CACHE_DIR").is_some()
             && let RunnerCacheConfig::Persistent {
                 cache_dir,
@@ -42,6 +48,7 @@ impl JavaCompiler {
             admission,
             observer,
             cache: None,
+            vm_args: &[],
         }
     }
 
@@ -51,7 +58,16 @@ impl JavaCompiler {
         files: &[PathBuf],
         input: NativeCompileInput,
     ) -> Result<(), String> {
-        let direct = || crate::compile_classes(dir, files, &self.observer, &self.admission, input);
+        let direct = || {
+            crate::compile_classes(
+                dir,
+                files,
+                &self.observer,
+                &self.admission,
+                input,
+                self.vm_args,
+            )
+        };
         let Some((root, size)) = &self.cache else {
             return direct();
         };
@@ -76,6 +92,7 @@ impl JavaCompiler {
             input,
             observer: &self.observer,
             jdk: &jdk,
+            vm_args: self.vm_args,
         };
         let archive = cache.resolve(&artifact).map_err(|e| e.to_string())?;
         // A miss has already compiled Driver in this invocation's fresh source tree.
@@ -84,7 +101,7 @@ impl JavaCompiler {
             extract
                 .current_dir(dir)
                 .args(["--extract", "--file"])
-                .arg(archive);
+                .arg(&archive);
             run_jar(&mut extract)?;
         }
         Ok(())
@@ -230,22 +247,29 @@ struct JavaClasses<'a> {
     input: NativeCompileInput,
     observer: &'a CompilerObserver,
     jdk: &'a Jdk,
+    vm_args: &'a [&'a str],
 }
 
 impl CompilerAdapter for JavaClasses<'_> {
     type Error = String;
 
     fn request(&self) -> ArtifactRequest {
+        let mut key_inputs = vec![
+            InputField::Str(self.jdk.identity.clone()),
+            InputField::KvPairs(self.jdk.locale.clone()),
+            InputField::Files(self.sources.clone()),
+        ];
+        key_inputs.extend(
+            self.vm_args
+                .iter()
+                .map(|s| InputField::Str((*s).to_owned())),
+        );
         ArtifactRequest {
             kind: "java".into(),
             subroot_rel: PathBuf::from(format!("jdk-{}", id_segment(&self.jdk.identity))),
             namespace: "classes".into(),
             role: "jar".into(),
-            key_inputs: vec![
-                InputField::Str(self.jdk.identity.clone()),
-                InputField::KvPairs(self.jdk.locale.clone()),
-                InputField::Files(self.sources.clone()),
-            ],
+            key_inputs,
             hash_domain: Some(b"javac-class-files-v1\0".to_vec()),
             artifact_name: "classes.jar".into(),
             staged_name: None,
@@ -266,6 +290,7 @@ impl CompilerAdapter for JavaClasses<'_> {
             self.observer,
             ctx.compiler_admission,
             self.input,
+            self.vm_args,
         )?;
         let class_tree = ctx.out_dir.join("classes");
         stage_class_files(self.dir, self.files, &class_tree)

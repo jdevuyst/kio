@@ -2,10 +2,7 @@
 # SUBJECT: Go's public generic facade compiles and crosses every field and arm at the recorded Product257 and Sum513 capacities.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 
 product_arity=$(cat "$scratch/host/product_arity")

@@ -2,10 +2,7 @@
 # SUBJECT: Go generic product and sum shells stay source-stable under unrelated additions and nominally distinct across namespaces.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 rm -rf \
   "$scratch/workdir/out" \
   "$scratch/workdir/namespace_alpha_extended/out" \

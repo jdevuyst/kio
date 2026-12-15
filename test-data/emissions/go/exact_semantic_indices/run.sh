@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/go.md, Package API and FFI surface.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.go-indices.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cp "$scratch/host/go.mod" "$scratch/workdir/"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" test >/dev/null

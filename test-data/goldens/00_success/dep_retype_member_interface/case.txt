@@ -1,0 +1,2 @@
+Compatible public/scoped roles preserve selective and qualified callers;
+This is a frontend case.

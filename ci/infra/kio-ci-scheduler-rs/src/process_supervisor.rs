@@ -1,8 +1,75 @@
+use std::process::{Command, Output, Stdio};
+
+pub(crate) fn output(command: &mut Command) -> std::io::Result<Output> {
+    capture(command, None).map_err(CaptureError::into_io)
+}
+
+#[derive(Debug)]
+pub(crate) enum CaptureError {
+    Launch(std::io::Error),
+    Wait(std::io::Error),
+}
+
+impl CaptureError {
+    pub(crate) fn into_io(self) -> std::io::Error {
+        match self {
+            Self::Launch(e) | Self::Wait(e) => e,
+        }
+    }
+}
+
+// Configure all three streams before platform-specific spawning. The
+// Windows Job supervisor must spawn suspended, so it cannot rely on
+// Command::output to choose the pipes.
+pub(crate) fn capture(
+    command: &mut Command,
+    input: Option<std::fs::File>,
+) -> Result<Output, CaptureError> {
+    command
+        .stdin(input.map_or_else(Stdio::null, Stdio::from))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    return windows::capture(command);
+    #[cfg(not(windows))]
+    command
+        .spawn()
+        .map_err(CaptureError::Launch)?
+        .wait_with_output()
+        .map_err(CaptureError::Wait)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn memory_refusal_survives_command_capture() {
+    use std::os::unix::process::CommandExt;
+    let mut child = Command::new("true");
+    // SAFETY: the child constructs a raw OS error without allocating
+    // or running any non-async-signal-safe functions after fork.
+    unsafe {
+        child.pre_exec(|| Err(std::io::Error::from_raw_os_error(libc::ENOMEM)));
+    }
+    assert!(matches!(capture(&mut child, None),
+        Err(CaptureError::Launch(e)) if e.kind() == std::io::ErrorKind::OutOfMemory));
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn captured_child_receives_the_selected_fixture() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let mut command = Command::new("cat");
+    let child = capture(&mut command, Some(std::fs::File::open(&path).unwrap())).unwrap();
+    assert!(child.status.success());
+    assert_eq!(child.stdout, std::fs::read(path).unwrap());
+    let empty = output(&mut command).unwrap();
+    assert!(empty.status.success() && empty.stdout.is_empty());
+}
+
 #[cfg(unix)]
 mod unix {
     use std::io;
     use std::os::unix::process::CommandExt;
-    use std::process::{Command, ExitStatus, Output};
+    use std::process::{Command, ExitStatus};
 
     pub(crate) fn isolate_process_group(command: &mut Command) {
         configure_process_group(command, None, false);
@@ -200,10 +267,6 @@ mod unix {
 
     pub(crate) fn status(command: &mut Command, _stdin_was_open: bool) -> io::Result<ExitStatus> {
         command.status()
-    }
-
-    pub(crate) fn output(command: &mut Command) -> io::Result<Output> {
-        command.output()
     }
 
     pub(crate) fn readiness_status(command: &mut Command) -> io::Result<ExitStatus> {
@@ -459,14 +522,10 @@ mod unix {
 #[cfg(all(not(unix), not(windows)))]
 mod fallback {
     use std::io;
-    use std::process::{Command, ExitStatus, Output};
+    use std::process::{Command, ExitStatus};
 
     pub(crate) fn status(command: &mut Command, _stdin_was_open: bool) -> io::Result<ExitStatus> {
         command.status()
-    }
-
-    pub(crate) fn output(command: &mut Command) -> io::Result<Output> {
-        command.output()
     }
 
     pub(crate) fn readiness_status(command: &mut Command) -> io::Result<ExitStatus> {
@@ -512,7 +571,7 @@ mod windows {
     pub(crate) fn status_cancellable(
         command: &mut Command,
         stdin_was_open: bool,
-        cancellation: &std::path::Path,
+        cancellation: crate::Cancellation<'_>,
     ) -> io::Result<(ExitStatus, bool)> {
         if !stdin_was_open {
             command.stdin(Stdio::null());
@@ -520,13 +579,11 @@ mod windows {
         spawn(command)?.wait_cancellable(cancellation)
     }
 
-    pub(crate) fn output(command: &mut Command) -> io::Result<Output> {
-        // Manual spawning bypasses `Command::output`'s default pipe selection.
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        spawn(command)?.wait_with_output()
+    pub(super) fn capture(command: &mut Command) -> Result<Output, super::CaptureError> {
+        spawn(command)
+            .map_err(super::CaptureError::Launch)?
+            .wait_with_output()
+            .map_err(super::CaptureError::Wait)
     }
 
     pub(crate) fn readiness_status(command: &mut Command) -> io::Result<ExitStatus> {
@@ -577,7 +634,7 @@ mod windows {
 
         fn wait_cancellable(
             mut self,
-            cancellation: &std::path::Path,
+            cancellation: crate::Cancellation<'_>,
         ) -> io::Result<(ExitStatus, bool)> {
             let mut status = None;
             let mut cancelled = false;
@@ -585,7 +642,7 @@ mod windows {
                 if status.is_none() {
                     status = self.child.try_wait()?;
                 }
-                if !cancelled && cancellation.try_exists()? {
+                if !cancelled && cancellation.requested()? {
                     self.job.terminate()?;
                     cancelled = true;
                 }
@@ -736,7 +793,7 @@ mod windows {
     #[cfg(test)]
     mod tests {
         use super::{
-            Job, OwnedHandle, output, readiness_status, resume_suspended_process, status,
+            Job, OwnedHandle, readiness_status, resume_suspended_process, status,
             status_cancellable,
         };
         use std::fs;
@@ -764,10 +821,21 @@ mod windows {
 
             let mut prints = Command::new("cmd");
             prints.args(["/D", "/C", "echo scheduler-output"]);
-            let captured = output(&mut prints).unwrap();
+            let captured = super::super::output(&mut prints).unwrap();
             assert!(captured.status.success());
             assert_eq!(captured.stdout, b"scheduler-output\r\n");
             assert!(captured.stderr.is_empty());
+        }
+
+        #[test]
+        fn captured_job_reads_the_fixture() {
+            let input =
+                fs::File::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+                    .unwrap();
+            let mut child = fixture_process();
+            child.env(MODE, "read-input");
+            let out = super::super::capture(&mut child, Some(input)).unwrap();
+            assert!(out.status.success(), "{out:?}");
         }
 
         #[test]
@@ -778,6 +846,10 @@ mod windows {
             let finished = std::env::var_os(FINISHED).map(std::path::PathBuf::from);
             let release = std::env::var_os(RELEASE).map(std::path::PathBuf::from);
             match mode.as_str() {
+                "read-input" => {
+                    let got = std::io::read_to_string(std::io::stdin()).unwrap();
+                    assert_eq!(got, include_str!("../Cargo.toml"));
+                }
                 "root" => {
                     fixture_process()
                         .env(MODE, "descendant")
@@ -890,7 +962,9 @@ mod windows {
                 fs::write(cancel, b"cancel").unwrap();
             });
             let mut root = paths.command("kill-root");
-            let (status, cancelled) = status_cancellable(&mut root, true, &paths.cancel).unwrap();
+            let (status, cancelled) =
+                status_cancellable(&mut root, true, crate::Cancellation::File(&paths.cancel))
+                    .unwrap();
             canceller.join().unwrap();
             assert!(status.success());
             assert!(cancelled);
@@ -1061,11 +1135,11 @@ mod windows {
 }
 
 #[cfg(all(not(unix), not(windows)))]
-pub(crate) use fallback::{output, readiness_status, status};
+pub(crate) use fallback::{readiness_status, status};
 #[cfg(unix)]
 pub(crate) use unix::{
-    isolate_process_group_with_foreground_tty, output, process_group_exists, readiness_status,
+    isolate_process_group_with_foreground_tty, process_group_exists, readiness_status,
     signal_process_group, status,
 };
 #[cfg(windows)]
-pub(crate) use windows::{output, readiness_status, status, status_cancellable};
+pub(crate) use windows::{readiness_status, status, status_cancellable};

@@ -1,0 +1,3 @@
+An accumulating harness concatenates every {@NAME} member into
+one aggregate program. A later member can see earlier members'
+declarations.

@@ -20,7 +20,7 @@ For a focused editor test, set `KIO_DEBUG_VSCODE_TEST_FILTER` to a Mocha title
 pattern when running the compiled `test/out/runTest.js`; omit it for the full
 suite. `availability and recovery` selects lifecycle failure injection.
 
-Cross-tokenizer agreement with `kio debug tokens` (the reference) is verified at build time by [`ci/checks/orchestrators/highlight-agreement.sh`](../../ci/checks/orchestrators/highlight-agreement.sh).
+Cross-tokenizer agreement with `kio debug tokens` (the reference) is verified in CI by [`kio-ci test run highlight-agreement`](../../ci/src/checks/highlight.rs).
 
 ## Build
 

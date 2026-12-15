@@ -1,0 +1,1 @@
+Transparent aliases cannot form a recursive component by themselves.

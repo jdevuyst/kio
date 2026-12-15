@@ -1,0 +1,1 @@
+Quoting a token does not let a fixed operator word contain a dot.

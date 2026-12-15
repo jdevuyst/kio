@@ -1,0 +1,1 @@
+Retyping must not expose a counterpart beyond its declared visibility.

@@ -1,0 +1,2 @@
+The nearest prose hint remains useful, but an unsafe replacement is absent.
+JS only routes this frontend diagnostic; no backend artifact is consumed.

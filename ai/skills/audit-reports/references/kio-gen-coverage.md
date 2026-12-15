@@ -5,12 +5,20 @@ Anchor: [`TESTING.md`](../../../../TESTING.md) § Coverage tracking — the opti
 Run the checked-in reporting harness with a fixed implementation for comparable passes:
 
 ```sh
-sh reports/kio-gen-coverage-delta.sh --impls=kio@js --keep-work
+kio-ci report run kio-gen-coverage-delta --impls=kio@js --keep-work
 ```
 
-Pre-req: `cargo-llvm-cov` (`sh ci/impl-toolchain.sh install-report-tools`).
+The report requires `cargo-llvm-cov`. Check its availability with
+`kio-ci test run smoke-reports` before starting a campaign.
 
-The script runs the goldens once and the generated batch separately. It computes the delta between two `cargo-llvm-cov` measurements:
+With `--keep-work`, use the printed evidence directory under
+`scratchpad/reports/kio-gen-coverage-delta/run-*/`. Failed runs keep
+their isolated build for diagnosis.
+
+The runner exercises the generated batch first. A nonempty batch
+must include a successful program. A batch made up of rejections fails
+before the runner starts the authored goldens. It runs those goldens
+once and compares two `cargo-llvm-cov` measurements.
 
 1. **Baseline** — the hand-written goldens profile alone.
 2. **With kio-gen** — the exact same goldens profile combined with the freshly generated batch's profile.
@@ -20,16 +28,36 @@ The script runs the goldens once and the generated batch separately. It computes
 Useful flags:
 
 ```sh
-sh reports/kio-gen-coverage-delta.sh --impls=kio@js --count=100 --seed=42 --keep-work
-sh reports/kio-gen-coverage-delta.sh --impls=kio@js --count=25
-sh reports/kio-gen-coverage-delta.sh --impls=kio@js --seed=42 --keep-work
+kio-ci report run kio-gen-coverage-delta --impls=kio@js --count=100 --seed=42 --keep-work
+kio-ci report run kio-gen-coverage-delta --impls=kio@js --count=25
+kio-ci report run kio-gen-coverage-delta --impls=kio@js --seed=42 --keep-work
 ```
 
-The default count is 500 generated cases. Use a smaller count only to validate harness health; report the count and seed with the result. With `--count=0`, both measurements use the goldens profile alone and the delta is zero. The script currently configures only JS and Rust, even for its `--all-impls` label; do not claim all-backend evidence. Its no-flag default runs both implementations across both workloads. Review aggregate cost and obtain explicit user direction for effectively corpus-wide full-matrix work under AGENTS.md; an unqualified report invocation does not authorize it.
+The default count is 500 generated cases. Use a smaller count only to
+validate the harness. Report the count and seed. Even `--count=0` runs
+all the authored goldens. Its two measurements must match. The report
+offers JavaScript and Rust and uses both by default. Its `--all-impls`
+option covers those two hosts. Review aggregate cost and follow the
+[local coverage rules](../../../../AGENTS.md) before a broad run.
 
 `--seed` seeds the generator only. `--sample-impls` independently chooses backend assignments for each cohort. The paired measurements reuse the exact same goldens profile even under sampling. When comparing separate reports, prefer a fixed `--impls=kio@js` or another justified fixed supported subset, state the backend scope, and check the recorded execution selections. Keep `--keep-work` so logs and both cohorts' raw profiles survive for interpretation.
 
-Before accepting a real run, inspect the retained compiler identity, default-feature release build log, coverage environment, cohort wrappers, and raw profiles. The script builds one instrumented compiler in an isolated target and executes its retained snapshot in both cohorts. The selection files record both backend executions (`kio@…`) and compiler-only case bodies (`check@…`). Count the latter once per compiler regardless of the backend selection. The report requires raw data from the goldens and from any nonempty generated batch. Cohort `%m` merge pools bound raw-profile growth by binary signature. The script restores the saved goldens profile for the combined measurement and compares the source/line denominators before reporting a delta. The reduced Kio' compiler and host tools remain uninstrumented support. These checks establish workload identity and evidence integrity; source inspection and the stub self-test alone cannot substantiate a real coverage result. Failed runs preserve their isolated state and evidence for diagnosis.
+Before accepting a real run, inspect `compiler.hash`, `verified.hash`,
+`compiler.meta`, `compiler-build.log` and the recorded coverage settings.
+The runner builds one default-feature release compiler in an isolated
+target. It executes a snapshot of that binary for both workloads.
+The reduced Kio′ compiler and host tools stay uninstrumented.
+
+Review both `*-selected.txt` files. Each lists successful checks,
+including the host assignments and standalone source checks. Count a
+compiler-only case once regardless of backend selection. Check that both
+measurements use the same sources and line totals, and inspect the
+separate raw profiles. The runner reuses the exact golden profiles in
+the combined measurement. A failed run leaves its files for diagnosis.
+
+`kio-ci test run repo-lint/kio-gen-coverage-isolation-selftest` checks
+the harness with small synthetic profiles. Only a measurement on the
+production compiler supports a coverage claim.
 
 ## Interpretation
 
@@ -43,7 +71,7 @@ If the delta is unexpectedly low, inspect the preserved logs with `--keep-work` 
 
 - Did the goldens and generated batch pass?
 - Did `cargo llvm-cov` produce nonzero `*.profraw` data?
-- Is the generated batch typecheck-clean under the selected implementations?
+- Did the generated batch include successful programs and did the intentionally invalid programs produce their expected errors?
 - Did the selected implementation set cover the code areas under discussion?
 
 ## Report Shape

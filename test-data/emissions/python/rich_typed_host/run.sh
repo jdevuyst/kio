@@ -14,10 +14,7 @@ case $("$MYPY" --version) in
   *) printf 'rich_typed_host: required mypy version is 2.4.0\n' >&2; exit 2 ;;
 esac
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-rich-host.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 
 (

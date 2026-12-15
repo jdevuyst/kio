@@ -566,10 +566,10 @@ Three consumers of this contract:
    It consumes the rendered output (see § Rendered output) rather
    than parsing directives itself, so its interpretation of a
    snippet is the CLI's by construction.
-3. **CI's `ci/checks/orchestrators/kiodoc-tests.sh`** — runs the
-   `kio doc` goldens and invokes `kio doc check` plus
-   `kio doc fmt --check` on `docs/` on every CI run, failing the
-   run on any error.
+3. **CI** — `kio-ci test run kiodoc docs/package` runs the Kiodoc
+   fixtures and checks the documentation tree with `kio doc check`
+   and `kio doc fmt --check`. The Linux and macOS jobs include both
+   checks.
 
 One directive interpretation everywhere: a consumer either runs
 `kio doc` itself (1, 3) or consumes its rendered output (2). If

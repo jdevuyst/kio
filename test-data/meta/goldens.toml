@@ -1,0 +1,9 @@
+# Directory names under goldens/00_success/.
+loader-smoke = ["exec_hello_world"]
+cache-isolation = "exec_smoke"
+rust-output = [
+    "exec_expr_eval",
+    "exec_factorial",
+    "exec_functor_dictionary",
+    "exec_functor_list",
+]

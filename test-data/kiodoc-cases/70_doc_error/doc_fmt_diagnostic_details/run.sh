@@ -1,9 +1,6 @@
 #!/bin/sh
-# Kiodoc formatting preserves parser repairs and identifies their virtual
-# source without changing a Markdown file containing an invalid snippet.
 set -eu
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT HUP INT TERM
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 cp pkg.pkg.kio "$work/pkg.pkg.kio"
 for source in direct harness accumulate file_backed placeholder variant; do
     cp "$source.md" "$work/$source.md"

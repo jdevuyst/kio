@@ -11,7 +11,9 @@ Run every `audit-*` skill in this repo and combine the findings into a single pr
 
 This is the umbrella entry point: **every `audit-*` skill is intended to be invoked by `/audit`**. When a new `audit-*` skill is added, wire it into § 2 (Order) below so the umbrella keeps running it. The `audit-skills` skill cross-checks this — every `audit-*` directory under `ai/skills/` must be referenced here.
 
-Run Tiers 1–6 by default. Tier 7 runs four potentially expensive reports with pinned tools: mutation testing, fuzzing, generated-test coverage and normalizer reachability. An explicit request for all reports (or `--with-harnesses`) includes all four at their bounded defaults. Run a named subset when requested. Apply the shared [optional-check scope rule](../../topics/local-ci.md#scope-of-optional-checks) to these reports and any other applicable expensive audit checks.
+Run Tiers 1–6 by default, including for a full audit. For expensive
+optional checks, follow the [scope rule](../../topics/local-ci.md#scope-of-optional-checks).
+A full audit always accounts for omitted work in its final report.
 
 ## 1. Discover
 
@@ -27,7 +29,11 @@ Run the skills in an order where earlier findings inform later ones:
 4. `audit-spec-drift`, `audit-docs-drift`, `audit-blog-history`, `audit-host-docs-snippets`, `audit-kio-guide`, `audit-comment-quality`, `audit-prime-grammar`, `audit-cli-output`, `audit-lsp-completion`, `audit-editor-tooling` — contract / docs / chronological blog truth / Kio-authoring guide / comment / Kio'-grammar / CLI-output / editor alignment (`audit-cli-output` covers diagnostics, native fixes, general output and `--help`; `audit-lsp-completion` checks completion eligibility/identity; `audit-editor-tooling` checks remaining protocol semantics, grammar integration and editor lifecycle. Both tooling audits inspect source and existing evidence without launching harnesses by default; `audit-host-docs-snippets` covers the host-fence gate's coverage).
 5. `audit-proofs`, `audit-open-world`, `audit-generated-binder-hygiene`, `audit-surface-forms-survival`, `audit-surface-forms-usage`, `audit-spine-vs-algebraic`, `audit-refl-intrinsic-constructors`, `audit-partial-implementations`, `audit-dead-elaborator-machinery`, `audit-ir-family-coverage`, `audit-compiler-performance` — deep language-invariant and compiler-performance architecture audits.
 6. `audit-test-strategy`, `audit-runner-host-fidelity`, `audit-corpus`, `audit-backend-completeness`, `audit-package-coexistence`, `audit-poc-docs-sync`, `audit-runner-arg-safety` — corpus-shape audits; rely on the spec-drift and prime-grammar passes to know what should be covered. `audit-backend-completeness` builds the (shape × backend × direction) runtime-coverage matrix; `audit-package-coexistence` keeps the two-package coexistence witness honest; `audit-runner-arg-safety` checks the untrusted-contrib attack surface (run.args tokens reaching the runner, run.sh sandbox escapes).
-7. **Opt-in, harness-running audit** (skip in the default umbrella run): `audit-reports` selects mutation (cargo-mutants), fuzz (cargo-fuzz), generator coverage and normalizer reachability (cargo-llvm-cov). Run all four for `--with-harnesses`, or only reports named by the user. These take significant wall-clock time and require evidence triage and scope/budget review; include only when explicitly requested.
+7. **Optional reports.** `--with-harnesses` selects fuzzing, generated-test
+   coverage and normalizer reachability. Mutation testing is expensive
+   enough to require a specific request for it or for all four reports,
+   even in a full audit. Respect a named subset. [Check feasibility](../audit-reports/SKILL.md#check-feasibility)
+   before launching any report.
 
 ## 3. Run
 
@@ -53,7 +59,13 @@ Produce a single rolled-up report:
 
 ## 5. Report
 
-Output the combined report.
+Output the combined report. Include a coverage section even when
+there were no findings. Account for every optional report and any
+other check omitted, interrupted or narrowed because of cost. State
+what ran, what remains unverified and why. For expensive omissions,
+[quantify the cost](../../topics/local-ci.md#scope-of-optional-checks)
+when possible. Distinguish user exclusions from cost decisions and
+tool failures. A harness self-test does not count as a campaign.
 
 **Default: report only.** If invoked with a fix-it directive, follow [`ai/topics/audit-fix-mode.md`](../../topics/audit-fix-mode.md) — pass the directive through to each sub-skill, then produce a single combined report of what was fixed across all of them.
 

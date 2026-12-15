@@ -1,0 +1,3 @@
+variant=package routes the snippet body through the package-file
+parser. A package file with a build block validates as
+success.

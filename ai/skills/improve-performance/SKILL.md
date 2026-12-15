@@ -44,7 +44,7 @@ Choose the workflows affected by the change. Describe the starting state, what t
 | Evaluate at the REPL | In an open session, time submission to the displayed value or diagnostic. For startup, time launch to the first usable prompt. |
 | Build and use a package in a host | Time the affected stage of emitting code, compiling it with the native toolchain, or calling the generated public API. |
 | Change a backend and run its corpus | Use the same cases and native toolchain. Distinguish worker waits, native compilation, host startup and execution. Compare first and repeat builds when investigating reuse. |
-| Rerun release CI | For total gate time, compare warm runs of `ci/all.sh`. For a slower suite, replay the affected work. Match actual execution and cache reuse. |
+| Rerun release CI | For total gate time, compare warm runs of `kio-ci test run`. For a slower suite, replay the affected work. Match actual execution and cache reuse. |
 | Edit the compiler or tooling and rerun CI | Start warm, make a representative edit and time the next gate, including the resulting rebuilds and cache invalidations. |
 
 ## Repair and verify

@@ -1,0 +1,2 @@
+Render only the documented item signature, including structural forall
+brackets and the distinct binder and type-use token roles.

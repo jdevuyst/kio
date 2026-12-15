@@ -1,9 +1,6 @@
 #!/bin/sh
-# Both diagnostic consumers retain actionable parse details without turning
-# a broken package into a failed REPL process or changing the source file.
 set -eu
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT HUP INT TERM
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 cp workdir/main.kio "$work/main.kio"
 (
     cd "$work"

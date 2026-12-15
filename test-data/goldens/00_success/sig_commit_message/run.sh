@@ -1,17 +1,7 @@
 #!/bin/sh
-# `kio sig commit -m "<message>"` records the message as a `///`
-# doc-comment on the sealed version block. This case asserts: (1) the
-# sealed block carries `/// drop legacy auth`, (2) `kio sig log` shows
-# the message, and (3) the changelog round-trips (a follow-up
-# `kio sig stage` leaves the file byte-identical, so parse -> emit is
-# stable with the version-block doc present).
-#
-# The flow *mutates* the package (writes `app.sig.kio`), so it runs in a
-# private scratch copy of `workdir` rather than in `workdir` itself.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

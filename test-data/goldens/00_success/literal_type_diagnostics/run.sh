@@ -1,12 +1,8 @@
 #!/bin/sh
-# Contextual inference, explicit annotations, and literal admission are compiler-phase contracts.
-# Each isolated fixture pins a diagnostic or explicit annotation/equivalence
-# controls. The routing target does not claim generated-backend behavior.
 set -eu
 
 case_dir=$(pwd)
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 (cd workdir &&
   "$KIO_BIN" test
 ) >/dev/null

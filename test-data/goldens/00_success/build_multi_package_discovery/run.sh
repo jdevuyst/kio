@@ -1,10 +1,7 @@
 #!/bin/sh
-# A bare build recursively discovers each nested package and emits its complete
-# specified Kio' image under that package's own output root.
 set -eu
 
 scratch=$(mktemp -d "${TMPDIR:?}/golden.multi-package.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
 cp -R workdir "$scratch/workdir"
 cd "$scratch/workdir"
 "$KIO_BIN" build

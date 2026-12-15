@@ -1,0 +1,1 @@
+Public loader member signatures retain their lexical binder scopes.

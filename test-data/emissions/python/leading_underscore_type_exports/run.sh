@@ -2,10 +2,7 @@
 # SUBJECT: Python's public package re-exports an affixed nominal type and a checker-only result while keeping its implementation TypeVar private.
 # CONTRACT: specs/backends/python.md § Typed stub.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-affixed-exports.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 cd "$scratch/host"

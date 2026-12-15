@@ -3,9 +3,7 @@
 # CONTRACT: specs/backends/rust.md § Language version.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 grep -qF 'rust-version = "1.100"' out/rust/Cargo.toml

@@ -4,8 +4,7 @@ set -eu
 # The .input file deliberately omits naming. Formatting must preserve that
 # choice through a package rename; explicit strings must instead stay pinned.
 # Each artifact is exercised through the independent public-interface runner.
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 cp -R workdir/. "$work/"
 cp omitted.input "$work/before.pkg.kio"
 cd "$work"

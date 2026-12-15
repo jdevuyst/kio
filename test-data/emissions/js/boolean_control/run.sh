@@ -8,10 +8,7 @@ if command -v mise >/dev/null 2>&1; then
 else
   tsc_path=$(command -v tsc)
 fi
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.js-boolean-control.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp inspect.cjs "$scratch/inspect.cjs"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 node "$scratch/inspect.cjs" out/js/boolean_control.js "$tsc_path"

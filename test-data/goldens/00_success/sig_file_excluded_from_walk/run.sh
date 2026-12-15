@@ -1,8 +1,4 @@
 #!/bin/sh
-# A package shipping a `<name>.sig.kio` signature changelog alongside
-# its modules must `check` / `build` / `fmt` / `doc` cleanly: the sig
-# file shares the `.kio` extension. Module discovery excludes the
-# changelog, and the formatter routes it to the signature parser.
 set -u
 cd workdir || exit
 

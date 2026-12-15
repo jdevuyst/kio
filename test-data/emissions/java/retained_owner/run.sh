@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: An old provider override stays source-compatible after its owner retires, without imposing acquisition on live hosts.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-retired-owner.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

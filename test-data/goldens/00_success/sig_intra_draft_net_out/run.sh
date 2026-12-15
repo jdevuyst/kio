@@ -1,18 +1,7 @@
 #!/bin/sh
-# Intra-draft net-out advisory. When an item is added then removed within
-# the OPEN (unsealed) draft before sealing, `kio sig stage` names it in a
-# warning. The net-out itself is correct (the recompute is
-# diff(sealed, live)); the recorded draft holds no spurious change for
-# the item. The case asserts: the warning fires and names the item, the
-# recomputed draft records no change for it, and `kio sig stage` still
-# exits 0.
-#
-# The flow mutates the package, so it runs in a private scratch copy of
-# `workdir`.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

@@ -1,0 +1,5 @@
+
+A raw image must obey Kio's specified declaration-order boundary:
+an earlier local host signature or transparent alias cannot acquire meaning
+from a later local newtype. Imported and qualified provider surfaces remain
+complete and are covered by the broader exact-descriptor cases.

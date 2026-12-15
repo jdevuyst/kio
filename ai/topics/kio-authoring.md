@@ -14,12 +14,29 @@ compiler-repository obligations.
   preserve that phase boundary. For name resolution, imports, dispatch, or
   inference design, read [`open-world.md`](open-world.md) and state the
   open-world argument explicitly.
+- Use [markers for case properties and indexes for selected examples](../../test-data/README.md#how-focused-checks-choose-examples).
+  Avoid duplicating a fact that the layout or execution file already gives.
+- When adding, changing or removing a marker, index or execution file, update
+  [the corpus guide](../../test-data/README.md#how-kio-ci-finds-and-runs-cases)
+  in the same change. Follow [the discovery checks](ci-development.md#changing-corpus-discovery)
+  and the relevant suite guide. When moving a case, check its references
+  and verify that it still participates in the intended checks.
 - A golden is a cross-implementation language, diagnostic, or runtime case.
   Follow [`TESTING.md`](../../TESTING.md) and
   [`test-data/README.md`](../../test-data/README.md) for its execution contract.
-  Choose `run.args` for host execution, `run.test-only` for law discharge
-  and a target build, or `run.check-only` for a golden whose entire body is
-  frontend checking. Use `run.sh` for nonstandard CLI or language workflows. Case-owned code treats generated host files as opaque.
+  For cases with execution files, create exactly one regular `run.*` file.
+  Choose `run.args` for a program, `run.test-only` for a library that needs
+  tests and a target build, or empty `run.check-only` for just `kio check`
+  in `workdir/`. Use empty `run.doc-check` for just `kio doc check` at a
+  documentation case root. Reserve `run.observe` for generated programs.
+  Use `run.sh` when the case needs its own steps or assertions. Every emission
+  requires a script. Follow the contribution template for contributed cases.
+  It uses `README.md` for the explanation.
+  For other cases, put the reason for the case in `case.txt` beside the execution file when
+  it needs explaining. Keep routing headers, required emission metadata and
+  comments about individual commands in the script. When changing modes,
+  remove the old file and preserve the explanation and every assertion.
+  Case-owned code treats generated host files as opaque.
   Durable generated-artifact assertions and independently authored public-host
   consumers belong under [`test-data/emissions/`](../../test-data/emissions/README.md);
   private compiler invariants belong in unit or mutation tests. Kio' remains

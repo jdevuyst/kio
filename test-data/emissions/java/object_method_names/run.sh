@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: Java provider and generic member names avoid actual inherited method conflicts.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-object-names.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

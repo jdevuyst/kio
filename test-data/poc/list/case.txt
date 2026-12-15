@@ -1,0 +1,9 @@
+POC for `list` — a `List(A)` linked-list library built on Kio's native
+self-referential sum `. | (A & List(A))`, with O(1) constructors /
+destructor / accessors, ordinary sum results for the partial
+accessors, host-backed loop-driven spine walks (`length` /
+`reverse` / `foldl` / `foldr` / `map` / `filter` / `append` / `take` /
+`drop` / `elem` / `find` / `at` / `index_of` / `to_string`), and a
+small operator DSL. The library package declares the host capabilities
+it needs directly; the nested demo package imports it as a dependency
+and rehosts those requirements to the runner's `testapi/*` modules.

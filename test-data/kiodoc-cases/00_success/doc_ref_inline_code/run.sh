@@ -1,7 +1,6 @@
 #!/bin/sh
 # shellcheck disable=SC2016 # Markdown backticks are literal assertion text.
 set -eu
-trap 'rm -rf out' EXIT
 
 "$KIO_BIN" doc check
 "$KIO_BIN" doc build --html --md

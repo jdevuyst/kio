@@ -1,6 +1,4 @@
 #!/bin/sh
-# Both unsealed source projection and sealed history replay resolve bodyless
-# contracts. Their compile-time type imports do not authorize Prime execution.
 set -u
 
 fail() {
@@ -8,8 +6,7 @@ fail() {
   exit 1
 }
 
-scratch=$(mktemp -d) || fail "cannot make scratch directory"
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || fail "cannot make scratch directory"
 
 KIO_CACHE_HOME="$scratch/kio-cache"
 export KIO_CACHE_HOME

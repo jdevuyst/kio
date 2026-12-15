@@ -1,0 +1,4 @@
+Two selectors for one exact source newtype name distinct targets. Target
+choice cannot depend on source order: the second selector is invalid before
+the materializer writes dependency output. The path dependency and scratch
+copy keep the case hermetic and deterministic.

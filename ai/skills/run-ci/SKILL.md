@@ -13,13 +13,28 @@ Respect explicit coverage. For “test my changes”, use the diff and the
 smallest sufficient checks. Say why. A formatter migration and a change to
 what a case asserts need different evidence.
 
-- For the usual integrated gate, use `sh ci/all.sh --sample-impls` with local
-  discovery. Check the implementations actually drawn. Exercise affected
+- For a repository lint, look up its [native check name](../../topics/ci-development.md#run-individual-repository-checks).
+  Use the owning script for checks absent from the list.
+- To reproduce a portability build, [compile a named success case](../../topics/ci-development.md#compile-a-named-success-case).
+  Check whether the original job also ran a host or a case script.
+- To repeat a [castle check](../../topics/ci-development.md#exercise-castle-programs),
+  use `castles/NAME` for the program or `castles/NAME/source` to recheck
+  its sources without building for a host.
+- For [emissions](../../../ci/README.md#check-generated-host-code), run
+  `emissions/BACKEND/NAME` with the corresponding backend. Use `poc/NAME`
+  for a [library and its demo](../../../ci/README.md#check-proof-of-concept-packages).
+  In either suite, `/source` alone omits the executable checks.
+- For the usual integrated gate, use `kio-ci test run` with local discovery and one
+  backend per case. Reproduce hosted Linux coverage with `--profile=linux-ci`. Check the implementations actually drawn. Exercise affected
   backends explicitly and fill in missing case/backend pairs. Keep case scope,
-  backend selection and version coverage independent.
+  backend selection and version coverage independent. State all three
+  before a broad run. When preparing a push, follow the [coverage decision](../prepare-commits/SKILL.md#check-recent-validation)
+  through release and rerun checks affected by subsequent changes.
 - For a failure, read the original per-check log, revision, environment and
   seeds. Replay the failing operation first. Keep exact selectors anchored.
   Preserve the original failure and report the rerun separately.
+  For a scripted case, add `--keep-failed` on a focused native rerun to
+  inspect its files. Record the retained path and when it can be removed.
 - For container requests or missing host tools, use
   [run-container-ci](../run-container-ci/SKILL.md) with the selected scope.
   Offer only the missing coverage when that suffices. Check the full-matrix

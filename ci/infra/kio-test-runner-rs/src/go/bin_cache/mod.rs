@@ -74,7 +74,9 @@
 //!    reaped with the orphaned tempdir rather than accumulating in the
 //!    shared temp root).
 
-use crate::build_cache::{ArtifactRequest, BuildCache, CompilerAdapter, ProduceCtx, ProduceError};
+use crate::build_cache::{
+    ArtifactRequest, BuildCache, CachedArtifact, CompilerAdapter, ProduceCtx, ProduceError,
+};
 use crate::compiler_admission::{CompilerAdmission, NativeCompileInput};
 use crate::compiler_observer::CompilerObserver;
 use std::ffi::OsString;
@@ -206,7 +208,7 @@ impl GoCache {
     /// Resolve the binary for `tree`. On hit returns the existing binary
     /// path; on miss the shared cache acquires the per-key lock, runs
     /// `go build` into a tempdir, and atomic-renames into place.
-    pub fn get_or_compile_bin(&self, tree: &GoBuildTree) -> Result<PathBuf, CacheError> {
+    pub fn get_or_compile_bin(&self, tree: &GoBuildTree) -> Result<CachedArtifact, CacheError> {
         let adapter = BinArtifact {
             tree,
             compiler_observer: &self.compiler_observer,

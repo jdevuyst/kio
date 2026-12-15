@@ -32,17 +32,37 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Prepare the disposable Linux x64 Docker host
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 && "$(uname -m)" == x86_64 ]]
+          evidence="$RUNNER_TEMP/kio-container-evidence"
+          mkdir "$evidence"
+          df -h / > "$evidence/disk-before.log"
+          # Only these preinstalled SDKs on this disposable runner are expendable.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h / > "$evidence/disk-after.log"
+          task=/home/kio-release-acceptance
+          [[ ! -e "$task" && ! -L "$task" ]]
+          if ! getent passwd 1000 >/dev/null; then
+            sudo useradd --uid 1000 --create-home kio-acceptance
+          fi
+          sudo usermod -aG docker "$(id -un 1000)"
+          sudo install -d -o "$(id -un)" -g "$(id -gn)" "$task" "$task/home" "$task/tmp"
       - uses: ./.github/actions/setup-toolchains
         with:
-          selection: js
-          helpers: npm:@devcontainers/cli
+          selection: js,rust
+      - name: Build the consumer check
+        run: ./ci/target/debug/kio-ci exec cargo build --locked --manifest-path ci/Cargo.toml --bin accept-container --target-dir ci/target
       - name: Full native installed-editor acceptance
         env:
           IMAGE_DIGEST: ${{ inputs.digest }}
           VSIX_SHA256: ${{ inputs.sha256 }}
           VSIX_ARTIFACT_ID: ${{ inputs.artifact-id }}
           SOURCE_SHA: ${{ inputs.source-sha }}
-        run: sh ci/infra/release-container-accept.sh
+        run: ./ci/target/debug/accept-container --github-hosted
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
         if: always()
         with:

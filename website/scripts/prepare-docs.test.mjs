@@ -65,7 +65,7 @@ function invoke(t, expression, status = 0, entry = false, compiler = '') {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'website-cargo-test.'))
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }))
   const record = path.join(scratch, 'invocation.json')
-  for (const name of ['sh', 'cargo']) {
+  for (const name of ['sh', 'cargo', 'prepared compiler']) {
     fs.writeFileSync(path.join(scratch, name), `#!/usr/bin/env node
 const fs = require('node:fs');
 fs.writeFileSync(process.env.INVOCATION_RECORD, JSON.stringify({
@@ -76,7 +76,7 @@ process.stderr.write('command diagnostic');
 process.exit(Number(process.env.COMMAND_STATUS));
 `, { mode: 0o755 })
   }
-  if (status === null) fs.unlinkSync(path.join(scratch, 'sh'))
+  if (status === null) fs.unlinkSync(path.join(scratch, 'cargo'))
   const source = `import { runKiodocBuild, runKio } from ${JSON.stringify(helperUrl)}; ${expression}`
   let argv = ['--input-type=module', '-e', source]
   if (entry === 'stdin') argv = ['--input-type=module', '-']
@@ -91,17 +91,17 @@ process.exit(Number(process.env.COMMAND_STATUS));
     input: entry === 'stdin' ? source : undefined,
     encoding: 'utf8',
     env: { ...process.env, PATH: status === null ? scratch : `${scratch}${path.delimiter}${process.env.PATH}`,
-      INVOCATION_RECORD: record, COMMAND_STATUS: String(status), KIO_BIN: compiler }
+      INVOCATION_RECORD: record, COMMAND_STATUS: String(status), KIO_BIN: compiler ? path.join(scratch, compiler) : '' }
   })
   assert.equal(result.error, undefined)
   return { result, invocation: fs.existsSync(record) ? JSON.parse(fs.readFileSync(record, 'utf8')) : null }
 }
 
-test('Kiodoc build uses the Cargo wrapper with unchanged cwd, argv and inherited output', posixBoundary, t => {
+test('Kiodoc build invokes Cargo directly with unchanged cwd, argv and inherited output', posixBoundary, t => {
   const { result, invocation } = invoke(t, 'runKiodocBuild()')
   assert.equal(result.status, 0)
-  assert.equal(invocation.command, 'sh')
-  assert.deepEqual(invocation.args, [path.join(repoRoot, 'ci', 'cargo.sh'),
+  assert.equal(invocation.command, 'cargo')
+  assert.deepEqual(invocation.args, [
     'run', '--quiet', '--manifest-path', path.join(repoRoot, 'kio-rs/Cargo.toml'),
     '--bin', 'kio', '--', 'doc', 'build', '--html'])
   assert.equal(invocation.cwd, path.join(repoRoot, 'docs'))
@@ -109,8 +109,8 @@ test('Kiodoc build uses the Cargo wrapper with unchanged cwd, argv and inherited
   assert.equal(result.stderr, 'command diagnostic')
 })
 
-test('prepared compiler retains admission, argument boundaries and helper failures', posixBoundary, t => {
-  const compiler = path.join(os.tmpdir(), 'prepared compiler', 'kio')
+test('prepared compiler runs directly and preserves arguments and failures', posixBoundary, t => {
+  const compiler = 'prepared compiler'
   for (const status of [0, 17]) {
     for (const [expression, args, cwd] of [
       ['runKiodocBuild()', ['doc', 'build', '--html'], path.join(repoRoot, 'docs')],
@@ -118,9 +118,8 @@ test('prepared compiler retains admission, argument boundaries and helper failur
         ['debug', 'tokens', 'a file with spaces.kio'], repoRoot]
     ]) {
       const { result, invocation } = invoke(t, expression, status, false, compiler)
-      assert.equal(invocation.command, 'sh')
-      assert.deepEqual(invocation.args, [path.join(repoRoot, 'ci/schedule.sh'),
-        '--resource', 'compiler', '--', compiler, ...args])
+      assert.equal(invocation.command, compiler)
+      assert.deepEqual(invocation.args, args)
       assert.equal(invocation.cwd, cwd)
       assert.equal(result.status, status === 0 ? 0 : 1)
       if (status !== 0) {
@@ -138,8 +137,8 @@ test('Kio helper preserves spaced arguments and captured/default or inherited/cu
     const { result, invocation } = invoke(t,
       `const output = runKio(${JSON.stringify(args)}, ${JSON.stringify(options)}); console.log(JSON.stringify(output))`)
     assert.equal(result.status, 0)
-    assert.equal(invocation.command, 'sh')
-    assert.deepEqual(invocation.args, [path.join(repoRoot, 'ci', 'cargo.sh'),
+    assert.equal(invocation.command, 'cargo')
+    assert.deepEqual(invocation.args, [
       'run', '--quiet', '--manifest-path', path.join(repoRoot, 'kio-rs', 'Cargo.toml'),
       '--bin', 'kio', '--', ...args])
     assert.equal(invocation.cwd, custom ? options.cwd : repoRoot)
@@ -159,7 +158,7 @@ test('nonzero Cargo status remains a failure with original helper diagnostics', 
   }
 })
 
-test('missing shell remains a helper failure, and the CLI entry still executes preparation', posixBoundary, t => {
+test('missing Cargo remains a helper failure, and the CLI entry still executes preparation', posixBoundary, t => {
   for (const expression of ['runKiodocBuild()', "runKio(['check'])"]) {
     const { result, invocation } = invoke(t, expression, null)
     assert.equal(invocation, null)
@@ -174,7 +173,7 @@ test('missing shell remains a helper failure, and the CLI entry still executes p
   assert.equal(inert.result.stderr, '')
   for (const entry of ['direct', 'symlink']) {
     const { result, invocation } = invoke(t, '', 17, entry)
-    assert.equal(invocation.command, 'sh')
+    assert.equal(invocation.command, 'cargo')
     assert.equal(invocation.cwd, path.join(repoRoot, 'docs'))
     assert.equal(result.status, 1)
     assert.equal(result.stderr, 'command diagnosticprepare-docs: kio doc build --html failed\n')

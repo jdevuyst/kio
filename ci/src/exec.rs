@@ -1,0 +1,119 @@
+//! Run a foreground tool in the caller's directory and environment.
+//! The same repository-wide admission rules apply across worktrees.
+use crate::toolchain::Environment;
+use kio_ci_scheduler::Standalone;
+use std::env;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub fn schedule_root(repository: &Path) -> Result<PathBuf, String> {
+    let root = match env::var_os("KIO_CI_SCHEDULE_DIR").filter(|s| !s.is_empty()) {
+        Some(value) => PathBuf::from(value),
+        None => crate::git::common_dir(repository)?.join("kio-ci-schedule"),
+    };
+    std::fs::create_dir_all(&root)
+        .and_then(|()| root.canonicalize())
+        .map_err(|e| format!("cannot open scheduler directory {}: {e}", root.display()))
+}
+
+#[path = "../infra/kio-test-runner-rs/src/shared/sccache.rs"]
+mod sccache;
+
+#[derive(Debug)]
+pub enum Tool {
+    Cargo,
+    WasmPack,
+    Kio,
+    Program(OsString),
+}
+
+impl Tool {
+    fn admission(&self) -> Result<Standalone, String> {
+        if matches!(self, Self::Cargo | Self::WasmPack | Self::Program(_))
+            && let Some(value) = env::var_os("KIO_CI_SERIALIZE_CARGO").filter(|s| !s.is_empty())
+        {
+            if value != "1" {
+                return Err("KIO_CI_SERIALIZE_CARGO must be 1 or unset".into());
+            }
+            return Ok(Standalone::SerializedCargo);
+        }
+        Ok(Standalone::Compiler)
+    }
+
+    fn wrappers(&self) -> impl Iterator<Item = OsString> {
+        let cargo = [
+            "RUSTC_WRAPPER",
+            "RUSTC_WORKSPACE_WRAPPER",
+            "CARGO_BUILD_RUSTC_WRAPPER",
+            "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+        ];
+        cargo
+            .into_iter()
+            .chain(matches!(self, Self::Kio).then_some("KIO_TEST_RUNNER_COMPILER_WRAPPER"))
+            .filter_map(env::var_os)
+    }
+
+    pub fn run(
+        self,
+        repository: &Path,
+        args: impl IntoIterator<Item = OsString>,
+        environment: Option<&Environment>,
+    ) -> Result<i32, String> {
+        let admission = self.admission()?;
+        self.launch(repository, args, environment, admission)
+    }
+
+    // A custom script already holds its work slot. Only its actual
+    // compiler calls enter the compiler queue, including nested Cargo.
+    pub(crate) fn run_compiler(self, repository: &Path, args: &[OsString]) -> Result<i32, String> {
+        self.launch(repository, args.iter().cloned(), None, Standalone::Compiler)
+    }
+
+    fn launch(
+        self,
+        repository: &Path,
+        args: impl IntoIterator<Item = OsString>,
+        environment: Option<&Environment>,
+        admission: Standalone,
+    ) -> Result<i32, String> {
+        let mut command = match &self {
+            Self::Program(program) => Command::new(program),
+            Self::Cargo => Command::new("cargo"),
+            Self::WasmPack => crate::toolchain::local::wasm_pack()?,
+            Self::Kio => Command::new(
+                env::var_os("KIO_BIN")
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| "kio".into()),
+            ),
+        };
+        if let Some(env) = environment {
+            env.apply(&mut command);
+        }
+        command.args(args).env_remove("KIO_CI_SCHEDULE_READINESS");
+        let mut probes = Vec::new();
+        match env::var_os("KIO_CI_SCHEDULE_READINESS").as_deref() {
+            Some(value) if value == "SKIP" => {}
+            Some(value) if !value.is_empty() && value != "AUTO" => {
+                return Err("KIO_CI_SCHEDULE_READINESS must be AUTO, SKIP or unset".into());
+            }
+            _ => {
+                for wrapper in self.wrappers() {
+                    let Some(mut probe) = sccache::probe(&wrapper, &mut command) else {
+                        continue;
+                    };
+                    if let Some(env) = environment {
+                        env.apply(&mut probe);
+                    }
+                    probes.push(probe);
+                }
+            }
+        }
+        let root = if env::var_os("KIO_CI_SCHEDULE").is_some_and(|v| v == "DISABLE") {
+            PathBuf::new()
+        } else {
+            schedule_root(repository)?
+        };
+        admission.run(&root, command, probes)
+    }
+}

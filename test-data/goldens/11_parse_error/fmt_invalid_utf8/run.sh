@@ -1,10 +1,7 @@
 #!/bin/sh
 # ROUTING: case-binary
-# Invalid source bytes are a parse error in both formatter input modes.
-# Construct the malformed input here so source checks can read the fixture.
 set -eu
 work=$(mktemp -d "${TMPDIR:-/tmp}/kio-fmt-utf8.XXXXXX")
-trap 'rm -rf "$work"' EXIT HUP INT TERM
 cp workdir/main.kio "$work/input"
 printf '// \377\n' >>"$work/input"
 cp "$work/input" "$work/broken.kio"

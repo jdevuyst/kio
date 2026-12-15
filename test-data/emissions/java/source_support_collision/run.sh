@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: A source owner and canonical product support allocate their shared Java class scope.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-support-collision.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

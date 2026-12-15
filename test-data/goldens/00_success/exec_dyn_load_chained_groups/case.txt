@@ -1,0 +1,17 @@
+
+Dyn-load regression (chained value groups): `f[I32](x)[I32](())` on
+`fn f[A](x: I32)[B]()` instantiates A, passes x, instantiates B, then
+supplies the explicit Unit value. The loader preserves those source
+stages; its evaluator uses erased Unit applications for type stages,
+separate from the written Unit call. `id[I32]` likewise leaves its value
+function for the following call. Partial applications stored in a local
+binder or let alias retain their remaining stages.
+
+The host vendors the live test-data/poc/dyn_load_prime/workdir/ package
+(the single source of truth — no committed fork) alongside this case's
+own testapi/main host module and manifest, exactly as
+exec_dyn_load_integration does.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

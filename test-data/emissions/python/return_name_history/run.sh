@@ -2,10 +2,7 @@
 # SUBJECT: Python module and nominal selectors share history-aware native name allocation.
 # CONTRACT: specs/backends/README.md § Public-name allocation.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-return-history.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

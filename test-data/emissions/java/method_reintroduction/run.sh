@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: A reintroduced host method starts a new name allocation episode while its provider remains continuous.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-method-reintroduction.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java host/Before.java host/before.sig.kio "$scratch/"
 cd "$scratch"
 cp app.sig.kio final.sig

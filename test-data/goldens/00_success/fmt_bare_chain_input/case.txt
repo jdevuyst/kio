@@ -1,0 +1,4 @@
+Pin canonical `kio fmt` over bare same-operator chain inputs.
+Surface Kio accepts `A & B & C` and `A | B | C` as type
+expressions (no outer parens required); fmt is a no-op once
+the input is canonical bare-chain shape.

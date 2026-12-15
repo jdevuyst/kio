@@ -1,6 +1,6 @@
 # Contributed cases
 
-Driven by [`ci/checks/orchestrators/contrib-tests.sh`](../../ci/checks/orchestrators/contrib-tests.sh).
+Run reviewed cases with [`kio-ci test run contrib`](../../ci/README.md#check-contributed-examples).
 
 This corpus is the contribution lane described in
 [`CONTRIBUTING.md`](../../CONTRIBUTING.md) § Contribute an example program or library —

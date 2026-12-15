@@ -1,5 +1,4 @@
 #!/bin/sh
-# Shared REPL parsing and source diagnostics; no generated backend is consumed.
 set -eu
 cd workdir || exit
 "$KIO_BIN" test >/dev/null

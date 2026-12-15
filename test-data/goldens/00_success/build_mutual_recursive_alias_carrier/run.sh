@@ -1,9 +1,4 @@
 #!/bin/sh
-# Regression: alias-aware carrier-cycle detection must see a mutual
-# newtype recursion (Even <-> Odd) hidden behind non-parametric type
-# aliases, so the Haskell native renderer promotes a carrier instead of
-# expanding the alias body forever, and the Rust walk erases the
-# recursive leaf.
 set -u
 cd workdir || exit
 "$KIO_BIN" build "$KIO_TARGET" || exit

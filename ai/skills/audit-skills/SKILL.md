@@ -61,6 +61,18 @@ Check that final-post review requires all-link verification and actual published
 release evidence for ordinary repository file/directory links, with unresolved
 checks surfaced before sign-off. Static syntax checks cannot supply that evidence.
 
+Check that `audit-docs-drift` and `review-blog-post` both apply the
+[Kiodoc example review](../../topics/docs.md#reviewing-kiodoc-markdown). Try a guide whose
+hidden harness changes the outcome. Also try a snippet declaring
+`run_exit_code=7` whose host exits with 6, first with prose predicting 7
+and then with no exit code in the prose. Verify that both workflows require
+checking the actual status and reporting the mismatch. Matching prose and
+annotations or a successful documentation check cannot establish runtime
+behavior. Check that a different printed value from the one displayed
+also produces a finding. When the values agree, the reviewer should
+suggest matching output annotations where useful. Declining this optional
+improvement must leave a valid example eligible for sign-off.
+
 The existing-post revision policy in `docs.md` § Blog posts is checked by
 `review-blog-post` and `review-commits` for proposed changes and by
 `audit-blog-history` for available intra-post history. Verify meaning-based
@@ -98,6 +110,10 @@ For each audit skill:
 - **Drifted anchor** — the section exists but its content has materially changed since the skill was written (compare the section's recent git history against the skill's git history). Surface as a candidate, since "materially" is a judgment call.
 
 ## 4. SKILL.md hygiene
+
+Use the [native check](../../topics/ci-development.md#run-individual-repository-checks)
+`repo-lint/skill-frontmatter` for required fields and directory names.
+Compare the reported count with the number of skill files.
 
 For each `ai/skills/*/SKILL.md`:
 
@@ -160,7 +176,7 @@ This is a coverage map, not an acceptance receipt. Check each owner's actual pro
 
 **Documented carve-out: AGENTS.md § Universal rules ("Disproportionate machinery is a design-stop signal"), [`ai/topics/implementation.md`](../../topics/implementation.md) § Complexity checkpoint for compiler design, and [`ai/topics/local-tools.md`](../../topics/local-tools.md) § Script portability** — this is a per-session judgment about whether one behavior's machinery is disproportionate, which alternatives were compared, and whether the comparison happened before expansion. A repository snapshot cannot reconstruct that decision point. Line, file, or touched-phase counts are not sound proxies: a large diff may consolidate states while a small one may add a lasting exception. [`review-commits`](../review-commits/SKILL.md) checks the observable half for compiler and repository-automation changes that plausibly add disproportionate machinery, naming lasting special state, dedicated code branches or execution paths, and cross-phase or cross-consumer machinery alongside behavioral-contract authority and authorized scope. Routine maintenance that merely preserves pre-existing machinery is outside that prospective trigger; for a change that meets it, `review-commits` treats missing checkpoint evidence in the interaction record as unverified rather than inventing it. Do not add a static size threshold for this checkpoint.
 
-**Documented carve-out: the per-session approval and process gates** — AGENTS.md § Universal rules "Behavioral contracts cannot be rewritten retroactively", "Account for findings", "Builtin modules are approval-gated", "Host-backend API stability is explicit and approval-gated", "Commits, sign-off, and push", "Don't bypass or break a configured compiler cache", and "Delegated and background work remains owned until reconciled", plus [`ai/topics/language-surface-tooling.md`](../../topics/language-surface-tooling.md) § Gate 0: establish contract authority. Each governs in-session conduct; what distinguishes authorized work from unauthorized behavior or scope lives partly in the user interaction, not solely in repo state, so no static sweep can fully adjudicate it after the fact. [`review-commits`](../review-commits/SKILL.md) checks the observable half by tracing behavior changes and Host API stability transitions to their effective authorized contract and reviewing scope expansion, but treats missing interaction evidence as a blocker rather than inventing it. Delegation ownership is likewise visible in the live agent/process ledger rather than the repository snapshot. [`audit-agents-md`](../audit-agents-md/SKILL.md) covers the structural routing from AGENTS.md into the lifecycle topic, while [`audit-local-running-guidance`](../audit-local-running-guidance/SKILL.md) owns semantic and polarity enforcement for the scoped authority-wait and safe-work wording; neither static check replaces the live ledger. The other checkable halves are owned elsewhere: `ci/checks/repo-lint/backend-api-stability.sh`, `audit-backends-shape`, and `audit-docs-drift` enforce the status field, mirror, default, rollout boundary, rename/removal semantics, and explicit commit record but cannot prove user approval; `audit-backend-family-conformance` rejects family-inferred status and checks shared-artifact propagation; the DCO trailer itself is enforced by the GitHub DCO check on every PR; and compiler-cache misconfiguration surfaces through the fingerprints in [`ai/topics/local-tools.md`](../../topics/local-tools.md) § Compiler cache.
+**Documented carve-out: the per-session approval and process gates** — AGENTS.md § Universal rules "Behavioral contracts cannot be rewritten retroactively", "Account for findings", "Builtin modules are approval-gated", "Host-backend API stability is explicit and approval-gated", "Commits, sign-off, and push", "Don't bypass or break a configured compiler cache", and "Delegated and background work remains owned until reconciled", plus [`ai/topics/language-surface-tooling.md`](../../topics/language-surface-tooling.md) § Gate 0: establish contract authority. Each governs in-session conduct; what distinguishes authorized work from unauthorized behavior or scope lives partly in the user interaction, not solely in repo state, so no static sweep can fully adjudicate it after the fact. [`review-commits`](../review-commits/SKILL.md) checks the observable half by tracing behavior changes and Host API stability transitions to their effective authorized contract and reviewing scope expansion, but treats missing interaction evidence as a blocker rather than inventing it. Delegation ownership is likewise visible in the live agent/process ledger rather than the repository snapshot. [`audit-agents-md`](../audit-agents-md/SKILL.md) covers the structural routing from AGENTS.md into the lifecycle topic, while [`audit-local-running-guidance`](../audit-local-running-guidance/SKILL.md) owns semantic and polarity enforcement for the scoped authority-wait and safe-work wording; neither static check replaces the live ledger. The other checkable halves are owned elsewhere: `repo-lint/backend-api-stability`, `audit-backends-shape`, and `audit-docs-drift` enforce the status field, mirror, default, rollout boundary, rename/removal semantics, and explicit commit record but cannot prove user approval; `audit-backend-family-conformance` rejects family-inferred status and checks shared-artifact propagation; the DCO trailer itself is enforced by the GitHub DCO check on every PR; and compiler-cache misconfiguration surfaces through the fingerprints in [`ai/topics/local-tools.md`](../../topics/local-tools.md) § Compiler cache.
 
 ## How to report
 

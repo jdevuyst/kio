@@ -1,0 +1,4 @@
+A retype's semantic projection is limited to its source and target modules'
+transitive import closure. An unrelated module on disk therefore cannot make
+`dep fetch` fail merely because the retype payload checker has no reason to
+inspect it. HERMETIC + DETERMINISTIC.

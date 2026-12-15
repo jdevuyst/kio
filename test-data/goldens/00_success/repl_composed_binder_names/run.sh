@@ -1,6 +1,4 @@
 #!/bin/sh
-# Composed inferred types retain each provider's written quantified names.
-# The module is Kio'-shaped; the transcript needs the full compiler's REPL.
 set -eu
 cd workdir || exit
 printf '%s\n' \

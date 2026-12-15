@@ -1,0 +1,2 @@
+A removed export remains in history but is not a live Modify target.
+`sig status` rejects the incoherent history rather than resurrecting it.

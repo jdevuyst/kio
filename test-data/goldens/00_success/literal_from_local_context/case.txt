@@ -1,0 +1,1 @@
+Local annotations type bare literals; visible host types alone do not.

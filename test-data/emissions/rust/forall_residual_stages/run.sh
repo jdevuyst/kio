@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/rust.md § Higher-rank value parameters
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust-forall-residuals.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 
 (
   cd "$scratch/workdir"

@@ -1,0 +1,18 @@
+Git-sourced dependency, end to end, HERMETIC and DETERMINISTIC.
+
+A custom run.sh is justified here: the standard run.args path cannot
+assemble a git repository, and the consumer's `.dep.kio` URL points at
+a per-run scratch repository. This script (a) builds a bare git repo from the
+committed `library/greetlib` fixture using FIXED commit metadata so the
+resolved commit SHA is reproducible run-to-run and machine-to-machine,
+(b) writes the consumer's `greetlib.dep.kio` pointing at that repo with
+`ref "main"`, (c) builds + runs the consumer asserting it threads its
+host `String` through the re-rooted git dependency, and (d) verifies
+the produced `greetlib.lock.kio` pins the commit `ref "main"` resolved
+to. The git fetch is offline; `KIO_CACHE_HOME` is redirected into the
+scratch tree so the clone cache is isolated.
+
+`IS_KIO_PRIME` is a syntax-only assertion that the committed modules
+are Kio'-grammatical. `SKIP_KIO_PRIME_RUN` excludes direct Prime
+semantic execution because the natural surface source relies on
+universal-argument inference. The regular full-surface run remains covered.

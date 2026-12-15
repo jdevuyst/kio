@@ -1,0 +1,2 @@
+The old Rust target key `crate_name` remains a build error.
+The diagnostic includes the current `naming` syntax for the Rust crate.

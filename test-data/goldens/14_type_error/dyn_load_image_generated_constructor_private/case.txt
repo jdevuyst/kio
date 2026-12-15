@@ -1,0 +1,4 @@
+A loaded Image is authority produced by validation, so the public loader API
+keeps both its constructor and projector private.
+Each member is checked separately so one diagnostic cannot mask another.
+The case checks the live POC source rather than a copied loader fixture.

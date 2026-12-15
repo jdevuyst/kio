@@ -1,0 +1,15 @@
+
+Dyn-load regression (host-constructed callbacks): a host advertises its
+callback in the adapter inventory, supplies its behavior through the
+separate `call` capability, mints a guest value for it with the surface's
+hostfn_in, and passes it into higher-order exports. An unregistered or
+group-mismatched callback fails at minting with a diagnostic naming it.
+
+The host vendors the live test-data/poc/dyn_load_prime/workdir/ package
+(the single source of truth — no committed fork) alongside this case's
+own testapi/main host module and manifest, exactly as
+exec_dyn_load_integration does.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

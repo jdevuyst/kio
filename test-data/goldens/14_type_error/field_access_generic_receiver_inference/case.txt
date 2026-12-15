@@ -1,0 +1,1 @@
+This case checks the shared frontend inference boundary.

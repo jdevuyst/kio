@@ -1,0 +1,17 @@
+
+Dyn-load regression (diagnostics): each class of malformed image the
+loader rejects yields a structured diagnostic naming the construct —
+the owning module and fn for a body failure, the cycle's modules, the
+unresolvable import's module and item, the position of a lexical
+error — instead of the silent acceptance or the one fixed
+"malformed image" string the loader once produced. The malformed
+texts are baked by nature: they cannot be produced by `kio build`.
+
+The host vendors the live test-data/poc/dyn_load_prime/workdir/ package
+(the single source of truth — no committed fork) alongside this case's
+own testapi/main host module and manifest, exactly as
+exec_dyn_load_integration does.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

@@ -1,0 +1,1 @@
+Bare and paired headers share one exact target-name namespace.

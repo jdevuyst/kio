@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: Provider class names remain distinct under case-insensitive filename comparison while getters retain Java spelling.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-provider-casefold.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

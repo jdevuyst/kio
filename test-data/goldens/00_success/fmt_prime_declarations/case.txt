@@ -1,0 +1,1 @@
+Compare the formatted bytes of every module after each of two passes.

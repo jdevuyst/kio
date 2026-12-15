@@ -1,0 +1,1 @@
+A parameter type checks the explicitly annotated literal carrier without replacing it.

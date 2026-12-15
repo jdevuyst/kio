@@ -2,11 +2,8 @@
 # SUBJECT: The Python runtime module and typed stub expose exact branded products and three-arm sums to strict hosts.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
+scratch=$PWD
 
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
 rm -rf "$scratch/workdir/out"
 
 (

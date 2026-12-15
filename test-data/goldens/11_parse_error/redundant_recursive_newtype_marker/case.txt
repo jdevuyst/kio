@@ -1,0 +1,1 @@
+`rec type` is rejected when the payload does not use its own head.

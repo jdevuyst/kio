@@ -1,9 +1,4 @@
 #!/bin/sh
-# POC for optics — lens, prism, iso — as plain function pairs, with
-# the usual combinators (view/set/over/compose for lenses;
-# preview/review/over/compose for prisms; view_iso/review_iso/over/
-# compose for isos) and coercions iso → lens / iso → prism.
-#
 # Chains `kio check` + `kio test` + per-backend build + run.
 # `expected.stdout` snapshots `main`'s output only; `kio check`
 # is silent on success and `kio test`'s status lines are

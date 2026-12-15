@@ -1,0 +1,1 @@
+Compare digit strings at one opaque numeric type and truth values at Bool.

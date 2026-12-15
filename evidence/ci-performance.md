@@ -12,6 +12,80 @@ location. An omitted identifier or setting remains unrecorded; it must not be
 inferred from the current checkout. Claims apply to the stated experiment and
 assumptions, not to an unspecified current toolchain or whole-gate comparison.
 
+## Runner cache fingerprints
+
+A Java class cache hit still reads and hashes the JDK module image.
+On ARM64 macOS with Rust 1.100.1 and Temurin 21.0.13.1, the image
+was 140,960,758 bytes. Compare the runner manifest's dev setting
+with the same build at opt-level 0 for `blake3`. Build from the same
+checkout and retain the binary from each command before the next build.
+
+```sh
+runner=ci/target/debug/kio-ci
+manifest=ci/infra/kio-test-runner-rs/Cargo.toml
+"$runner" exec cargo build --manifest-path "$manifest" --locked \
+  --no-default-features --features java --bin kio-test-runner-java \
+  --config profile.dev.package.blake3.opt-level=0
+"$runner" exec cargo build --manifest-path "$manifest" --locked \
+  --no-default-features --features java --bin kio-test-runner-java
+```
+
+In a fresh copy of `test-data/goldens/00_success/exec_hello_world/workdir`,
+run `kio build java` once. Use one empty `KIO_TEST_RUNNER_BUILD_CACHE_DIR`
+and one `KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER` that records each
+compiler invocation and executes the original command. Give both
+runners `--package-name hello --protocol testapi-print out/java`.
+Verify every exit status and stdout against the golden.
+
+Warm both profiles twice, starting with the control. Then repeat
+the order 0, 2, 2, 0 four times. The median of eight complete runner
+invocations per profile fell from 2,137 ms to 244 ms. The observer
+saw a single `javac` invocation during the first warmup. Both builds
+therefore reused the same class archive. These times include JDK
+identification, archive extraction and running Java. They exclude
+building the runner and generating Java. The same hashing dependency
+also serves the Rust, Go, Swift and Haskell caches. The timing result
+applies only to this Java workload.
+
+## Java compiler memory
+
+On ARM64 macOS with Temurin 21.0.13.1, generate 250 programs with
+`kio-gen` seed 192. Build the Java targets of `prog_000097` and
+`prog_000227`. For each program, compile the sorted Java sources in
+`out/java/prog/` to a fresh directory with `javac -d DIR`. Compare
+the default invocation (A) with `javac -J-XX:+UseSerialGC -d DIR` (B).
+Run ABBA twice, recording elapsed time and maximum resident set size
+with `/usr/bin/time -l`. Compare the relative paths and SHA-256 hashes of
+every class after each compile.
+
+| Source bytes | Classes | Median peak MiB, A / B | Median seconds, A / B |
+| ---: | ---: | ---: | ---: |
+| 90,605 | 65 | 132.8 / 114.7 | 0.845 / 0.870 |
+| 352,002 | 135 | 135.6 / 120.9 | 1.135 / 0.925 |
+
+All 16 compilations produced matching classes for their inputs.
+The measured benefit was lower peak memory for these two compiler
+workloads. The elapsed times varied. These measurements exclude
+the runner's driver and program execution.
+
+## Checking the pinned manager in a development build
+
+With Rust 1.100.1 on ARM64 macOS, build the native CI launcher once
+with the default development settings and once with only `sha2` at
+optimization level 3. For each build, run `kio-ci toolchain bootstrap`
+into a disposable store with a local copy of mise 2026.10.11 as the
+download. Exclude the first run. Time four further invocations using
+that store. Each invocation reads the same 129,960,800-byte executable,
+checks its digest and queries its version.
+
+| Build | Warm wall times in seconds |
+| --- | --- |
+| Default | 1.262, 1.246, 1.246, 1.255 |
+| Optimized SHA-256 | 0.107, 0.085, 0.085, 0.085 |
+
+Keep the development override local to this dependency. These timings
+cover an existing manager, excluding compilation and network access.
+
 ## Hashing rendered packages
 
 The corpus compilers hash rendered Kio′ modules when constructing artifact
@@ -1293,3 +1367,286 @@ An execution trace of the original build showed two `dirname` processes
 and one `mkdir` ahead of native compiler admission. The revised build
 entered the same scheduler once and launched the same compiler. Formatting
 eliminated one `dirname` and continued to launch the compiler directly.
+
+## Castle checks in the native runner
+
+The native runner in `ee44907ca` was compared with `ci/run-tests.sh`
+on the same checkout. The shell runner received the exact five names
+from the native preview. Both used the same prebuilt debug compiler
+pair, JavaScript runner and independent Kio′ grammar. Each run kept
+the package caches, started a fresh shared typed cache and checked
+the sources and warnings of all 101 castles. Only the five selected
+programs ran through QuickJS and the direct versus Kio′ comparison.
+
+Run the following with `KIO_BIN`, `KIO_PRIME_BIN` and `KIO_RUNNER`
+pointing to the full compiler, reduced compiler and JavaScript runner.
+
+```sh
+ci/target/debug/kio-ci test run castles --sample-cases=5 --case-seed=portable --impls=js --no-history --no-live
+```
+
+For the shell run, use `--cases-dir=test-data/castles`, `--keep-cache`
+and the seven checks from the castle orchestrator. Set
+`KIO_PRIME_CHECK_BIN` to the standalone verifier. Pass the following
+sorted list via `--impl-case-set-file` and register only `kio@js` with
+the same compiler, runner and reduced compiler.
+
+```text
+edit_distance_audit
+gate_state_machine
+inventory_cycle_counter
+regex_nfa_determinizer
+task_dependency_toposort
+```
+
+| Order within the pair | Shell (s) | Rust (s) |
+| --- | ---: | ---: |
+| Shell first | 109.156 | 100.777 |
+| Rust first | 109.078 | 103.211 |
+| Shell first | 107.433 | 101.099 |
+
+Elapsed time includes startup and excludes the preview and tool builds.
+The median fell by 7.3%. All six runs passed. Counts were checked by name
+because the shell reports warning checks separately. This comparison
+covers a warm JavaScript castle sample. It gives no estimate for a cold
+build, native target compilation or the complete gate.
+
+## Sharing the compiler for documentation and formatting
+
+On ARM64 macOS, compare running the two shell checks in sequence with
+selecting both checks in one Rust launcher process. Use one work slot,
+one compiler slot and one Cargo build job. Keep the Git index, checkout,
+pinned Rust toolchain and build directories unchanged between runs.
+
+```sh
+sh ci/checks/orchestrators/builtin-docs.sh
+sh ci/checks/orchestrators/fmt-canonical-tree.sh
+```
+
+```sh
+ci/target/debug/kio-ci test run builtin-docs fmt-canonical-tree --no-history --no-live
+```
+
+Warm both paths once, then alternate which path starts each pair.
+Measure elapsed time from the first command through the last exit,
+including Cargo's warm lookup and copying the executables. Each path
+matched the built-in reference, checked 14 canonical files and skipped
+five parse failures among the same 19 tracked paths.
+
+| First path in pair | Shell (s) | Rust (s) |
+| --- | ---: | ---: |
+| Rust | 2.812 | 0.973 |
+| Shell | 2.802 | 0.962 |
+| Rust | 2.809 | 0.955 |
+
+The median fell from 2.809 to 0.962 seconds (65.8%). The launcher
+shares a single build and invokes the formatter directly for each file.
+This comparison covers the combined effect on these two warm checks.
+
+## Generated formatter comments
+
+On ARM64 macOS, warm each command once on the same checkout with
+one Cargo build job and one compiler slot. Time three pairs in the
+order shown. Include the generator, the compiler's seven raw-input
+tests, both formatting passes and temporary-file cleanup.
+
+```sh
+sh ci/checks/orchestrators/fmt-comment-conservation.sh --count=8 --seed=42
+ci/target/debug/kio-ci test run --no-live --no-history fmt-comment-conservation --gen-count=8 --gen-seed=42
+```
+
+| First path in pair | Shell (s) | Rust (s) |
+| --- | ---: | ---: |
+| Shell | 11.680 | 6.658 |
+| Rust | 11.079 | 6.674 |
+| Shell | 10.928 | 7.136 |
+
+Both checked 68 files from eight programs. The Rust launcher verified
+33,893 numbered comments. It inserts and compares the markers in memory
+while still running the real formatter on each input. Median wall time
+fell from 11.079 to 6.674 seconds (39.8%) for this batch.
+
+## Seeded generated programs
+
+These commands exercise the [generated program check](../ci/README.md#run-generated-programs)
+on arm64 macOS with Rust 1.100.1 and eight workers. Both use the repository
+generator, the full compiler built with the corpus settings and the same
+QuickJS runner.
+
+```sh
+sh ci/checks/orchestrators/generative-tests.sh --impls=kio@js --count=24 --seed=2
+ci/target/debug/kio-ci test run generative-tests --no-history --impls=js --gen-count=24 --gen-seed=2
+```
+
+Warm each path once before alternating the starting order. Time the
+whole command including tool preparation and generation. Compare the
+case names in each pair. All pairs agreed on 24 Kio′ marker checks,
+20 expected rejections and four host programs. One program also checked
+the returned integer against the Kio source with `kio test`.
+
+| First path | Shell (s) | Rust (s) |
+| --- | ---: | ---: |
+| Rust | 13.127 | 9.083 |
+| Shell | 12.563 | 9.365 |
+| Rust | 14.116 | 9.114 |
+| Shell | 13.516 | 9.546 |
+
+The median fell from 13.321 to 9.239 seconds (30.6%). This measures
+the complete generated batch on JavaScript. Other backends and
+different program mixes can have different costs.
+
+## A mixed run through both CI entry points
+
+On ARM64 macOS, run seven repository checks, compare the builtin
+reference, check canonical formatting and run the same batch
+of generated programs. Use Rust 1.100.1, eight work slots, one Cargo
+build job and warm caches. The shell driver’s SHA-256 was
+`59cb76b2c02803ecd23adb4ef5a771adc355784b48ac9b26afe7446a07ab971e`. Leave compiler and runner overrides unset.
+
+```sh
+export KIO_CI_SCHEDULE_JOBS=8 CARGO_BUILD_JOBS=1
+ci/target/debug/kio-ci test run --no-history --impls=js --gen-count=24 --gen-seed=2 \
+  repo-lint/agent-instruction-budget repo-lint/backend-api-stability \
+  repo-lint/golden-bucket-exit repo-lint/golden-reference-deps \
+  repo-lint/license-check repo-lint/version-check repo-lint/skill-frontmatter \
+  builtin-docs fmt-canonical-tree generative-tests
+```
+
+The shell entry point has no check selector. In a copy of `ci/all.sh`,
+replace only the three discovery lines that populate `script_list`
+with the following selection. Keep the script in `ci/` so relative paths
+resolve as usual, or use `sh -c` with `ci/all.sh` as the script name.
+
+```sh
+for check in agent-instruction-budget backend-api-stability golden-bucket-exit \
+  golden-reference-deps license-check version-check skill-frontmatter
+do
+  printf '%s\n' "$SCRIPT_DIR/checks/repo-lint/$check.sh"
+done
+for check in builtin-docs fmt-canonical-tree generative-tests
+do
+  printf '%s\n' "$SCRIPT_DIR/checks/orchestrators/$check.sh"
+done
+```
+
+Pass `--impls=kio@js --case-seed=27 --impl-seed=27 --gen-count=24 --gen-seed=2`.
+Time startup through exit. Warm each path once and discard both warmups.
+Check for a successful result for each named task. Compare the generated
+case names by outcome. The shell reports the batch as one task, while the
+Rust runner lists each generated case separately.
+
+| First path | Shell (s) | Rust (s) |
+| --- | ---: | ---: |
+| Rust | 28.089 | 10.577 |
+| Shell | 28.023 | 9.605 |
+| Rust | 27.841 | 9.119 |
+| Shell | 27.182 | 10.440 |
+
+Every run passed. Both checked 1,832 golden exit codes, 67 skill
+headers and the API stability history of eight backends. They agreed on
+14 formatted files and five parse failures. The 24 generated programs
+had the same Kio′ marker checks, 20 expected rejections and four
+QuickJS executions in every pair. One host case also checked the
+observed integer against Kio. No timed run recompiled Kio.
+
+Median elapsed time fell from 27.932 to 10.023 seconds (64.1%).
+The shell driver reported 26–27 seconds for the backend history check,
+which ran concurrently with the other checks.
+The result applies to this mix of checks. It does not estimate the
+duration of a complete gate or of a cold build.
+
+### A second workload without the history walk
+
+To test whether the result depends on the backend stability history walk,
+repeat the procedure above on ARM64 macOS without that check. Add the
+blog, dynamic host, dynamic coverage, emission corpus and handbook checks.
+Increase the batch from 24 to 100 programs, keeping seed 2. Use the same
+shell driver digest, eight work slots, one Cargo build job and Rust 1.100.1.
+
+```sh
+ci/target/debug/kio-ci test run --no-history --impls=js --gen-count=100 --gen-seed=2 \
+  repo-lint/agent-instruction-budget repo-lint/blog-lint \
+  repo-lint/dyn-load-host-surface repo-lint/dyn-load-prime-coverage \
+  repo-lint/emissions-corpus repo-lint/handbook-inventory \
+  repo-lint/golden-bucket-exit repo-lint/golden-reference-deps \
+  repo-lint/license-check repo-lint/version-check repo-lint/skill-frontmatter \
+  builtin-docs fmt-canonical-tree generative-tests
+```
+
+For the shell run, use those eleven repository checks in the first
+selection loop and the same three orchestrators as before. Pass
+`--impls=kio@js --case-seed=27 --impl-seed=27 --gen-count=100 --gen-seed=2`.
+Discard the warmups and exclude compiler rebuilds.
+
+| First path | Shell (s) | Rust (s) |
+| --- | ---: | ---: |
+| Rust | 50.068 | 22.325 |
+| Shell | 49.822 | 23.196 |
+| Rust | 47.789 | 21.940 |
+| Shell | 49.775 | 22.485 |
+
+All fourteen groups passed in each run. The two paths agreed on the
+100 Kio′ marker checks and the names of all 82 expected rejections and
+18 QuickJS executions. Both found 14 canonical sources and skipped five
+that did not parse. The Rust handbook check still invoked the Python
+inventory and its controls during this comparison. Median elapsed time
+fell from 49.798 to 22.405 seconds (55.0%). This workload measures a
+single host alongside repository checks. Full matrix performance and
+hosted job duration need separate measurements.
+
+### Warning reports in scripted cases
+
+On ARM64 macOS, compare the Python and Rust warning consumers with the
+same `KIO_BIN` and `KIO_PRIME_BIN` executables. Retain both launchers before removing the Python
+consumer. From the checkout, pass each launcher these arguments.
+
+```sh
+"$launcher" test run --jobs=2 --no-history --impls=js,java --impl-version=upper --impl-seed=27 \
+  goldens/00_success/build_skip_unsupported_present \
+  goldens/00_success/build_skip_unsupported_only \
+  goldens/00_success/check_sealed_signature_warning \
+  goldens/00_success/sig_build_staleness_warning \
+  goldens/00_success/dep_contract_projection \
+  goldens/00_success/typecheck_intrinsics \
+  goldens/00_success/typecheck_newtype_member_top_level_names \
+  goldens/80_sig_unrecorded_break \
+  goldens/00_success/build_native_name_advisory
+```
+
+The plans matched byte for byte. After one warmup per launcher, all
+nine check names and verdicts matched in each pair. Runner elapsed
+times exclude preview. The Rust path checks the reports in the existing
+worker and compiler proxy processes. It starts no Python interpreter.
+
+| First consumer | Python (s) | Rust (s) |
+| --- | ---: | ---: |
+| Rust | 3.46 | 2.46 |
+| Python | 3.04 | 2.99 |
+| Rust | 3.05 | 2.45 |
+| Python | 3.02 | 2.82 |
+
+Median elapsed time fell from 3.045 to 2.640 seconds (13.3%) for these
+cases. This sample does not measure host compilation across the corpus.
+
+## Reuse between native runner invocations
+
+On ARM64 macOS, run the same smoke program twice in separate processes
+with a single existing compiler, a fresh suite directory and an executable
+observer. The observer appends the compiler name to a log before executing
+the original argument vector. Start a new log for each invocation.
+
+```sh
+kio-ci test run --jobs=2 --compiler-jobs=1 --no-history --all-impls \
+  --cache-base="$store" --impls=rust@1.100.1,go@1.27.5,java@21.0.13.1,haskell@9.10.3,swift@6.4 \
+  goldens/00_success/exec_smoke
+```
+
+Set `KIO_BIN` to the same compiler and
+`KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER` to the observer. All five hosts
+passed both times. The runner reported 25.51 s with eight observed
+compiler commands on the empty store and 3.49 s with none on the second
+run. The first pass observed two invocations each of rustc, Cabal and
+swiftc and one each of go and javac. Repeating just the Rust case, then
+switching to `exec_hello_world` and back to `exec_smoke`, produced zero,
+two and zero compiler calls. These measurements demonstrate reuse on
+one fixture. They do not estimate whole-suite throughput.

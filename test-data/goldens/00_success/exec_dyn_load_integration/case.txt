@@ -1,0 +1,28 @@
+
+The dyn_load_prime integration golden: a host that vendors the dyn_load_prime
+package and loads a guest's emitted Prime image at runtime, end to end
+on a real target.
+
+dyn_load_prime is a library a host vendors. This run.sh performs that
+vendoring: it assembles
+the live test-data/poc/dyn_load_prime/workdir/ source (the single source
+of truth — no committed fork) alongside this golden's host module
+(workdir/testapi/main.kio, a `testapi/main` module that loads a guest
+image and calls its exports) and a manifest, builds the host package to
+the impl's target, and runs it through the impl's runner with the
+testapi-dyn-load protocol (the host env dyn_load_prime requires). Its stdout is
+diffed against expected.stdout by the harness.
+
+The runner is invoked exactly as the standard path would
+(`$KIO_RUNNER --protocol testapi-dyn-load out/$KIO_TARGET`); a custom
+run.sh is used only to assemble the vendored package, which the standard
+run.args path (building the case's own workdir) cannot express.
+
+The manifest declares every runtime target. The dyn_load_prime loader's
+`instantiate` packs the loaded surface behind an existential newtype, so
+this golden exercises each target's existential boundary and the complete
+host surface required by the `testapi-dyn-load` protocol.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

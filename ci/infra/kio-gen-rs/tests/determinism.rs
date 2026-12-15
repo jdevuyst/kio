@@ -56,18 +56,19 @@ fn batch_in_memory(seed: u64, count: u64) -> Vec<Vec<(String, String)>> {
             let mut files: Vec<(String, String)> = if mutate_it {
                 let m = mutate::pick(&mut decision);
                 let to_mutate = shrink::minimize_body(&prog);
-                let (files, exit_code, category) = mutate::apply(&to_mutate, m);
+                let (files, exit_code, category) =
+                    mutate::apply(&to_mutate, m, kio_gen::macro_sources().unwrap());
                 // Tag the program's entries with category + exit
                 // code so a regression that flips a program from
                 // (say) Parse to NameRes shows up bytewise even if
                 // the rendered .kio happens to match.
                 let mut out = files;
-                out.push(("run.check-only".into(), String::new()));
+                out.push(emit::Execution::Check.file());
                 out.insert(0, ("__category".to_string(), category.to_string()));
                 out.insert(1, ("__exit_code".to_string(), exit_code.to_string()));
                 out
             } else {
-                let mut out = emit::render_package_files(&prog);
+                let mut out = emit::render_package_files(&prog, kio_gen::macro_sources().unwrap());
                 out.push((
                     "expected.stdout".into(),
                     prog.control_probe
@@ -75,7 +76,7 @@ fn batch_in_memory(seed: u64, count: u64) -> Vec<Vec<(String, String)>> {
                         .map(kio_gen::control::expected_stdout)
                         .unwrap_or_default(),
                 ));
-                out.push(("run.args".into(), emit::program_protocol(&prog).into()));
+                out.push(emit::Execution::valid(&prog).file());
                 out.insert(0, ("__category".to_string(), "00_success".to_string()));
                 out.insert(1, ("__exit_code".to_string(), "0".to_string()));
                 out
@@ -111,14 +112,16 @@ fn batch_in_memory_par(seed: u64, count: u64, threads: usize) -> Vec<Vec<(String
                 let mut files: Vec<(String, String)> = if mutate_it {
                     let m = mutate::pick(&mut decision);
                     let to_mutate = shrink::minimize_body(&prog);
-                    let (files, exit_code, category) = mutate::apply(&to_mutate, m);
+                    let (files, exit_code, category) =
+                        mutate::apply(&to_mutate, m, kio_gen::macro_sources().unwrap());
                     let mut out = files;
-                    out.push(("run.check-only".into(), String::new()));
+                    out.push(emit::Execution::Check.file());
                     out.insert(0, ("__category".to_string(), category.to_string()));
                     out.insert(1, ("__exit_code".to_string(), exit_code.to_string()));
                     out
                 } else {
-                    let mut out = emit::render_package_files(&prog);
+                    let mut out =
+                        emit::render_package_files(&prog, kio_gen::macro_sources().unwrap());
                     out.push((
                         "expected.stdout".into(),
                         prog.control_probe
@@ -126,7 +129,7 @@ fn batch_in_memory_par(seed: u64, count: u64, threads: usize) -> Vec<Vec<(String
                             .map(kio_gen::control::expected_stdout)
                             .unwrap_or_default(),
                     ));
-                    out.push(("run.args".into(), emit::program_protocol(&prog).into()));
+                    out.push(emit::Execution::valid(&prog).file());
                     out.insert(0, ("__category".to_string(), "00_success".to_string()));
                     out.insert(1, ("__exit_code".to_string(), "0".to_string()));
                     out
@@ -351,7 +354,7 @@ fn regenerating_a_frontend_rejection_replaces_the_old_runner_protocol() {
         &[],
         (14, ""),
         false,
-        None,
+        emit::Execution::Check,
     )
     .unwrap();
 
@@ -360,6 +363,22 @@ fn regenerating_a_frontend_rejection_replaces_the_old_runner_protocol() {
         Vec::<u8>::new()
     );
     assert!(!case.join("run.args").exists());
+    emit::write_case(
+        tmp.path(),
+        "14_type_error",
+        "old",
+        &[],
+        (0, ""),
+        false,
+        emit::Execution::Observe("generated-core-main"),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(case.join("run.observe")).unwrap(),
+        "generated-core-main\n"
+    );
+    assert!(!case.join("run.sh").exists());
+    assert!(!case.join("run.check-only").exists());
 }
 
 /// Minimal tempdir helper: create a unique directory under

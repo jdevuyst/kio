@@ -1,0 +1,3 @@
+Contextual inference, explicit annotations, and literal admission are compiler-phase contracts.
+Each isolated fixture pins a diagnostic or explicit annotation/equivalence
+controls. The routing target does not claim generated-backend behavior.

@@ -6,7 +6,7 @@ allowed-tools: Read, Grep, Glob, Bash
 
 # upgrade-deps coverage audit
 
-Anchor: [`upgrade-deps` § What counts as a dependency — discover, don't hard-code](../upgrade-deps/SKILL.md#what-counts-as-a-dependency--discover-dont-hard-code). That workflow discovers the repo's dependency surface from **ecosystem handlers** (Cargo → `Cargo.toml`, npm → `package.json`, mise → tracked `mise/config*.toml [tools]`, Actions → workflow `uses:` pins) and bumps what it finds. Discovery keeps it current for new manifest *instances* automatically; what it cannot self-detect is a new manifest *kind* it has no handler for, or a handler that has gone stale. This audit pins the handler set against reality. The shape mirrors [`audit-agents-md`](../audit-agents-md/SKILL.md) §2–§3 (no-dangling + no-orphan).
+Anchor: [`upgrade-deps` § What counts as a dependency — discover, don't hard-code](../upgrade-deps/SKILL.md#what-counts-as-a-dependency--discover-dont-hard-code). That workflow discovers the repo's dependency surface from **ecosystem handlers** (Cargo → `Cargo.toml`, npm → `package.json`, mise → tracked `.mise/config*.toml [tools]`, Actions → workflow `uses:` pins) and bumps what it finds. Discovery keeps it current for new manifest *instances* automatically; what it cannot self-detect is a new manifest *kind* it has no handler for, or a handler that has gone stale. This audit pins the handler set against reality. The shape mirrors [`audit-agents-md`](../audit-agents-md/SKILL.md) §2–§3 (no-dangling + no-orphan).
 
 ## 1. No orphan — every real manifest kind is handled
 
@@ -14,7 +14,7 @@ Enumerate every dependency manifest in the repo and confirm its ecosystem is one
 
 ```sh
 git ls-files \
-  | grep -iE '(^|/)(Cargo\.toml|package\.json|mise[^/]*\.toml|mise/config[^/]*\.toml|pyproject\.toml|go\.mod|Gemfile|requirements\.txt|mix\.exs|pom\.xml|build\.gradle[^/]*)$' \
+  | grep -iE '(^|/)(Cargo\.toml|package\.json|mise[^/]*\.toml|\.mise/config[^/]*\.toml|pyproject\.toml|go\.mod|Gemfile|requirements\.txt|mix\.exs|pom\.xml|build\.gradle[^/]*)$' \
   | grep -vE '(^|/)node_modules/'
 ```
 
@@ -45,7 +45,7 @@ The reverse: each ecosystem `upgrade-deps` claims to handle must still have at l
 
 - Cargo → `git ls-files '*Cargo.toml'` non-empty.
 - npm → at least one tracked `package.json` outside `node_modules/`.
-- mise → at least one tracked `mise/config*.toml` present with a `[tools]` table.
+- mise → at least one tracked `.mise/config*.toml` present with a `[tools]` table.
 - Delegated toolchains/bootstrap → tracked pins/manifests under
   `tools/toolchains/` actually consumed by provisioning handlers. Confirm the
   update route covers both manager bootstrap and child/version metadata owners.
@@ -57,22 +57,33 @@ A handler with no surviving manifest is a **dangling finding** — the ecosystem
 
 `upgrade-deps` names canonical sources and tools. Confirm each still resolves:
 
-- The files it points at exist: `ci/checks/repo-lint/version-check.sh`, `mise/config.toml`, `mise/config.optional.toml`, `mise/mise.lock`, `mise/mise.optional.lock`, [`ai/topics/local-tools.md`](../../topics/local-tools.md).
+- The files it points at exist: `ci/src/checks/repo/manifests.rs`, `.mise/config.toml`, `.mise/config.optional.toml`, `.mise/mise.lock`, `.mise/mise.optional.lock`, [`ai/topics/local-tools.md`](../../topics/local-tools.md).
 - Exact-environment overlays have their native lock files, and bootstrap/child
   manifest references resolve. The compatibility-maintenance skill owns endpoint
   refresh evidence; it must not become a second editable copy of provisioning pins
   or silently broaden `upgrade-deps`'s reason-driven policy.
-- Trace a latest-pin upgrade through the baseline catalog and exact manifests.
+- Verify [baseline coverage](../../topics/ci-development.md#baseline-coverage)
+  and the bootstrap tables. Trace a latest-pin upgrade through the Rust
+  catalog and exact manifests. Identify which tool each pin changes.
   Check that every open-ended baseline uses the new upper pin, while all
   lower pins and bounded upper pins retain their versions unless separately
   approved. Include environments that previously shared one pin.
 - Historical compatibility endpoints remain distinct from ordinary development
   and release pins: verify that security/EOL maintenance neither silently
   replaces the tested old version nor ignores its execution exposure.
-- The tools it invokes are spelled correctly: `mise`, `npm` (with `npm audit`), `cargo` (with `cargo update`), and `cargo audit` — the last pinned as `cargo:cargo-audit` in `mise/config.optional.toml` and installed on demand through `ci/impl-toolchain.sh install-report-tools`, not assumed as a standing core binary.
-- The out-of-scope carve-out still holds: `upgrade-deps` must not touch `version-check.sh`'s mirror list — that is `audit-versioning`'s domain.
+- The tools it invokes are spelled correctly: `mise`, `npm` (with `npm audit`), `cargo` (with `cargo update`), and `cargo audit` — the last pinned as `cargo:cargo-audit` in `.mise/config.optional.toml` and installed on demand through `kio-ci toolchain install rust --helpers=cargo:cargo-audit`, not assumed as a standing core binary.
+- The out-of-scope carve-out still holds: `upgrade-deps` must not touch the shared mirror inventory — that is `audit-versioning`'s domain.
 
 ## 4. Advisory disposition and release coherence
+
+Trace [release preparation](../publish-release/SKILL.md#settle-dependency-and-tool-versions)
+from both the release and [commit preparation](../prepare-commits/SKILL.md#check-recent-validation)
+skills. Try a security patch to a development tool and a newer host
+version that warrants only a compatibility test. Expect both decisions
+and focused checks before the audit, performance comparison and agreed
+gate. Verify the upgrade does not start a second release gate. Try a
+late advisory and identify which earlier evidence it affects. Confirm
+that ordinary commit preparation and push do not repeat upstream review.
 
 Check the [unavailable upstream fix policy](../upgrade-deps/SKILL.md#no-compatible-upstream-fix-is-available)
 and its release-skill routing together. Confirm that unavailable compatible fixes

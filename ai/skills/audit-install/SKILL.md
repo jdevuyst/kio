@@ -10,8 +10,20 @@ Read [INSTALL.md](../../../INSTALL.md),
 [install-dev-env](../install-dev-env/SKILL.md),
 [local-tools.md](../../topics/local-tools.md), and
 [install-from-source.md](../../../docs/guides/install-from-source.md).
-Follow actual setup callers through `ci/impl-toolchain.sh` and
-`tools/toolchains/`; prose agreement alone does not establish correctness.
+Check [the native installer](../../../ci/README.md#install-host-tools)
+against the plan for the same checkout, store and environment. Exercise
+the [concurrent installation and failure checks](../../topics/ci-development.md#inspect-the-tool-store)
+and verify actual tool paths after installation. Compare named sets,
+per-generation endpoints and the complete sampled version pool with the
+runner's choices. Check the separate Node host and embedded engine.
+Follow the macOS and Windows jobs through each bootstrap script and
+`kio-ci toolchain install`. Check the same `--portability-set` reaches
+environment export and a subsequent check finds each expected tool.
+Trace image and lifecycle setup through the native launcher. Check the
+[filtered build inputs](../../../.devcontainer/Dockerfile.dockerignore)
+against the launcher's build and core provisioning dependencies. A full
+checkout can hide missing inputs. Verify that the terminal hint distinguishes
+the local compatible host tools from all supported backends.
 This audit is read-only: do not install tools or mutate account configuration
 unless the user separately requests setup or validation that requires it.
 
@@ -19,32 +31,46 @@ unless the user separately requests setup or validation that requires it.
 
 Check every setup path/link and code-block command against the checkout.
 Include base and optional mise configurations and locks, delegated manifests,
-`ci/install-target-language-toolchains.sh`, container lifecycle scripts, and
-native CI jobs. Confirm referenced environment IDs exist with matching
-configuration/lock pairs. Exercise non-mutating help/list/plan operations where
-prerequisites are available; identify unavailable prerequisites rather than
-calling unexecuted commands verified.
+the bootstrap scripts, container lifecycle scripts and native jobs.
+Check that the environment IDs have matching configuration and lock
+files. After bootstrap, exercise these read-only commands.
 
 ```sh
-sh ci/install-target-language-toolchains.sh
-sh ci/install-target-language-toolchains.sh --list
-sh ci/impl-toolchain.sh supported-languages
-sh ci/impl-toolchain.sh portability-languages
-sh ci/impl-toolchain.sh toolchain-environments
+ci/target/debug/kio-ci toolchain --help
+ci/target/debug/kio-ci toolchain list --format=ids
+ci/target/debug/kio-ci toolchain list --supported-set --format=ids
+ci/target/debug/kio-ci toolchain list --portability-set --format=ids
+ci/target/debug/kio-ci toolchain plan --core
+ci/target/debug/kio-ci toolchain plan --supported-set --for-tests
 ```
 
-The no-argument facade displays concise choices without installation. Help/list
-work before bootstrap. Plan inspection requires the pinned mise; the explicit
-`toolchain-bootstrap` operation installs only that verified manager. A plan must
+The [planner](../../../ci/README.md#inspect-host-tools) reads pins directly.
+Check the [manager-only operation](../../topics/ci-development.md#inspect-the-tool-store)
+on a cache hit and a miss, including corruption and concurrent setup.
+Check the cached mise and Rustup binaries before the first version
+probe, including during bootstrap. Check that the writer lock and
+staging files are released. A plan must
 not silently download or install target tools. Explicit
 language requests, supported-set, portability-set, and exact-environment selection
 must agree between help, implementation, INSTALL.md, and install-dev-env.
+
+Check `sh ci/bootstrap.sh --help` before installing anything. In a
+disposable store, compare a first build with a warm rerun. Check the
+printed executable belongs to the invoking checkout and uses the pinned
+Rust tools. A compilation failure must propagate without triggering a
+reinstall. Check a linked checkout with the primary store and an
+explicit override. Keep the manager-only operation separate. On Windows,
+check both Git Bash and `pwsh -File ci/bootstrap.ps1` from INSTALL.md.
+Exercise `test --help` on each executable. Both scripts must verify
+the pinned installer and the installed manager before running them.
+Try invalid checksums and paths containing spaces. Check that failure
+releases the setup lock and leaves the caller's environment intact.
 
 ## 2. Version and mechanism ownership
 
 Trace exact tool requests to native mise config/lock files or explicit delegated
 manifests, not a duplicated workflow/script version table. Inspect root and
-`mise/config.<environment>.toml` overlays with their locks, `tools/toolchains/mise.version`
+`.mise/config.<environment>.toml` overlays with their locks, `tools/toolchains/mise.version`
 and checksums, `rustup.toml`, and `ghcup.toml`. Check both manager and child pins,
 verified download identities, and required compiler options/components/targets.
 A manager pin alone does not identify its compiler. Installation receipts are
@@ -56,7 +82,7 @@ General helper CLIs remain mise-owned. Package-manager-backed mise entries
 (`cargo:`, `npm:`, pipx) are legitimate; direct global package-manager installs
 in setup callers are findings unless part of an explicitly owned manager route.
 Optional Cargo-backed report tools remain in the optional configuration,
-reachable through `install-report-tools`, and absent from ordinary core setup.
+selected individually through `toolchain install rust --helpers=ID`, and absent from ordinary core setup.
 Check inventory outputs against real mise entries; an inventory is not itself
 an installer. Discover new manifest kinds rather than assuming only GHCup and
 Rustup can delegate.
@@ -70,9 +96,16 @@ For installed package-manager-backed helpers, compare the selected executable
 origin with its exact mise installation. Stale binaries in `CARGO_HOME/bin` or
 another account directory must not shadow a pinned optional report/audit tool.
 
-Inspect `install-core`: Linux/macOS shared Node.js/TypeScript/Python/Rust target
-installations serve core development, while general helpers stay in ordinary
-mise storage; Windows retains its Rust/compiler route. The human facade remains
+Inspect `kio-ci toolchain install --core` and the bootstrap menu.
+Compare the advertised choices to `toolchain plan` on each platform.
+Exercise invalid input, Enter and EOF. With redirected streams or in CI,
+no choice may be read. A captured bootstrap path must stay on one line.
+Check that the combined choice adds only supported development languages
+and that optional report tools require an explicit request.
+
+Linux/macOS shared Node.js/TypeScript/Python/Rust target
+installations serve core development. Helpers have their own directory under
+the same root. Windows retains its Rust/compiler route. The human facade remains
 thin; dependency closure, setup, verification, and execution have one shared
 owner. Source builds and native SDK prerequisites are explicit.
 
@@ -91,17 +124,24 @@ authorized machine records when available.
 
 Trace mise data/cache/state/configuration roots and Rustup/Cargo/GHCup child
 roots to `.toolchains/` or an explicitly selected absolute `KIO_TOOLCHAINS_ROOT`.
-General helper storage stays separate. Check setup-writer coordination and
+Compare the [native tool store](../../topics/ci-development.md#inspect-the-tool-store)
+with the actual installation path in a linked worktree. Exercise a shared
+override and check which checkout supplies the selected locks.
+Verify helper origins in `mise/helpers/` under that root, even with an ambient
+`MISE_DATA_DIR`. Repeat with a separate `KIO_GENERAL_MISE_DATA_DIR`. Check
+that hosted cache paths and image permissions cover the selected directories.
+Check setup-writer coordination and
 idle-store cleanup guidance. No `HOME` replacement, account-default selection,
 shell-profile mutation, or discarded Cargo configuration/credentials/compiler
 cache may manufacture isolation. Follow actual child-manager invocations;
 putting a binary below `.toolchains/` alone proves none of these properties.
 
-Inspect `toolchain-exec`, shell exports, and GitHub exports. Setup cannot alter
+Inspect `kio-ci exec --toolchain=LANG`, shell exports, and GitHub exports. Setup cannot alter
 its parent's environment. Each process receives its own selection, including
 PATH, manager homes, exact environment, native SDK settings, and nested tool
-lookups. Confirm callers preserve cwd and use `--core` where general helpers
-are required. Two installed endpoints must not share a mutable selection file
+lookups. Confirm callers preserve cwd and verify each helper through `--helpers=ID` or the core exports.
+Check that a helper sees its selected language and a changed executable
+path fails verification before the command runs. Two installed endpoints must not share a mutable selection file
 that makes concurrent jobs change each other's tools.
 
 Execution verifies versions and origins before launching, rejects missing or
@@ -113,13 +153,15 @@ spelling is insufficient evidence.
 With existing installations, non-mutating verification can provide local evidence:
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-verify rust
-sh ci/impl-toolchain.sh toolchain-exec rust -- rustc --version
+ci/target/debug/kio-ci toolchain verify rust
+ci/target/debug/kio-ci exec --toolchain=rust -- rustc --version
 ```
 
 Use existing focused provisioning self-tests/receipts for configuration preservation,
 cross-directory and concurrent selection, native paths, installation reuse, and
-namespace/options handling. Separate source inspection from actual platform
+namespace/options handling. Compare the [native exports](../../topics/ci-development.md#inspect-the-tool-store)
+with direct execution. Verify a failed selection emits no assignments
+and unrelated variables stay private. Separate source inspection from actual platform
 execution; an audit does not silently commission a cold multi-platform install.
 
 ## 4. Platform sets and setup callers
@@ -132,8 +174,8 @@ setup is best-effort; set flags exclude that remainder.
 The smaller portability option remains available on Linux.
 
 Native setup and GitHub use the same compiler version authority and route.
-Windows requires Git Bash/MSYS path conversion; macOS Swift requires its SDK
-resolution. Explicit native SDK/image prerequisites do not authorize arbitrary
+Check path conversion for Git Bash, native paths for PowerShell and SDK
+resolution for macOS Swift. Explicit native SDK/image prerequisites do not authorize arbitrary
 ambient compiler fallback. System libraries route through mise bootstrap with
 manager-qualified specs and visible privilege requirements.
 
@@ -146,7 +188,10 @@ because provisioning failed.
 
 Trace ordinary CI restore/verify/save ordering: the cache key includes platform,
 exact config/locks, provisioning recipes, selected environments/tools and store-root
-compatibility. Include child stores, verify cache hits, and save after all requested
+compatibility. Compare [native keys](../../topics/ci-development.md#inspect-the-tool-store)
+in two checkouts with matching and divergent inputs. Check for one line
+on stdout and no writes, including when the store does not yet exist.
+Include child stores, verify cache hits, and save after all requested
 setup succeeds. Release preparation uses the same routes with fresh install/download
 roots and tiny native witnesses; cached success is not cold-install evidence.
 Inspect the release owner's outage handling without weakening existing gates.
@@ -157,9 +202,10 @@ Compare INSTALL.md and install-dev-env procedures by outcome: bootstrap, core
 setup, explicit language/set/environment choices, optional report tools,
 activation, cache warming, and scoped verification. Commands name the same
 operations. Detection and optional automation are allowed additions; a missing
-or contradictory core step is a finding. Build commands in tracked workspaces
-use `ci/cargo.sh`; public instructions for installed users or emitted projects
-use ordinary Cargo. Compare cwd, subcommand, and arguments across that boundary.
+or contradictory core step is a finding. Prefer [shared scheduling](../../topics/local-tools.md#scheduler-native-cargo-serialization)
+in tracked workspaces. Direct invocation is valid. Public instructions for
+installed users or emitted projects use ordinary Cargo. Compare cwd,
+subcommand, and arguments across that boundary.
 
 Baseline examples resolve through the shared baseline/endpoint mapping to exact
 environment IDs, with pins retained by provisioning. Both endpoints install

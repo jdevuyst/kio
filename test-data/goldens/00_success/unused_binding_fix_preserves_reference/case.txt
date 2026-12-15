@@ -1,0 +1,1 @@
+The suggested rename must leave the reference to the outer binding intact.

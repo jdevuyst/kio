@@ -1,16 +1,7 @@
 #!/bin/sh
-# `kio sig` package-selector validation + deduplication:
-#
-#   - a non-`*.pkg.kio` existing file (`notes.txt`) is an input error
-#     (exit 40), not a silently-accepted selector;
-#   - a `*.pkg.kio` file selector works (exit 0);
-#   - duplicate / overlapping selectors (`. .`, `. app.pkg.kio`) collapse
-#     to one package, so a mutating `commit` advances the generation
-#     exactly once instead of double-mutating.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

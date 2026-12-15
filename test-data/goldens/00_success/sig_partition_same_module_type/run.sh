@@ -1,10 +1,7 @@
 #!/bin/sh
-# Host requirements and exports occupy different verdict partitions while
-# referring to the same module-local type in one signature epoch.
 set -u
 
-scratch=$(mktemp -d) || exit 1
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || exit 1
 cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

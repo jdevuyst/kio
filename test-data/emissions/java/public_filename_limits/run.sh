@@ -1,12 +1,7 @@
 #!/bin/sh
 # SUBJECT: Public Java receiver names remain readable up to the actual native classfile component boundary.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-filename.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
-cp -R namespace-invalid "$scratch/namespace-invalid"
-cp -R max-package "$scratch/max-package"
+scratch=$PWD
 mkdir -p "$scratch/classes"
 (
   cd "$scratch/workdir"

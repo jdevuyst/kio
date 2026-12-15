@@ -1,0 +1,31 @@
+`kio dep update` across a COMPATIBLE dependency-contract change,
+HERMETIC + DETERMINISTIC.
+
+Subject: `kio dep update`'s contract-honesty gate. Before re-pinning an
+A -> B move it compares the dependency's contract surface at the old
+commit against the new commit's. A *compatible* move (here: commit B
+adds a `third` export and seals it as v2) re-pins silently — exit 0,
+the lock's `commit` and `sig` advance, and no warning is printed.
+
+This script:
+  1. Assembles the dependency repo at commit A (exports `first` +
+     `second`, with a sealed v1 `greetlib.sig.kio`) and pins the
+     consumer's lockfile to A via `kio dep fetch` (recording A's
+     contract digest in the lock's `sig`).
+  2. Advances the dependency's `main` to commit B — a compatible
+     superset (`first` + `second` + `third`) with a sealed v2 sig.
+     FIXED commit metadata keeps both SHAs reproducible.
+  3. Runs `kio dep update` and asserts it succeeded (exit 0), re-pinned
+     A -> B, advanced the recorded `sig` digest, and printed no gate
+     warning.
+
+A custom run.sh is justified: the standard run.args path cannot
+assemble a git repository or advance it across two commits, and the
+consumer's `.dep.kio` URL points at a per-run scratch repository. The
+git operations are offline; `KIO_CACHE_HOME` is redirected into the
+scratch tree so the clone cache is isolated.
+
+`IS_KIO_PRIME` is a syntax-only assertion that the committed modules
+are Kio'-grammatical. `SKIP_KIO_PRIME_RUN` excludes direct Prime
+semantic execution because the natural surface source relies on
+universal-argument inference. The regular full-surface run remains covered.

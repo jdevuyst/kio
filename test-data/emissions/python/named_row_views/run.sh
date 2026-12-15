@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/python.md, FFI surface.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-named-row.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 

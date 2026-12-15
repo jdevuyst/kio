@@ -1,8 +1,4 @@
 #!/bin/sh
-# This case deliberately combines full-Surface annotation clients (including
-# destructuring and monadic `do`) in one public diagnostic matrix. It therefore
-# carries no IS_KIO_PRIME marker; Prime planner parity is covered by the
-# focused internal policy tests.
 set -u
 
 cd workdir || exit

@@ -45,36 +45,15 @@ Findings:
 
 ## 2. Local-running guidance anchors stay present
 
-`local-ci.md` must keep the conservative scoping table that tells agents when a broad `ci/all.sh` run is not required, including the symlinked root module-file caveat for Kio corpus scoping.
-
-```sh
-grep -qiE 'discovery-based|hand-maintained scheduler|hand-maintained .*list' ai/topics/local-ci.md ||
-  echo 'local-ci.md missing ci/all.sh discovery-based broad-gate guidance'
-grep -qiE 'early-error|early error|failure reporting channel|progress/failure' ai/topics/local-ci.md ||
-  echo 'local-ci.md missing early-error/tidy-output reporting guidance'
-grep -qF '### When `ci/all.sh` is not required' ai/topics/local-ci.md ||
-  echo 'local-ci.md missing ci/all.sh scoping table'
-grep -qF 'test-data/' ai/topics/local-ci.md ||
-  echo 'local-ci.md scoping table missing test-data row'
-grep -qiE 'symlink(ed)? root module|resolve symlink' ai/topics/local-ci.md ||
-  echo 'local-ci.md scoping table missing symlinked root module-file caveat'
-grep -qiE 'docs/.+specs/.+ai/|Prose-only.+docs/.+specs/.+ai/' ai/topics/local-ci.md ||
-  echo 'local-ci.md scoping table missing prose-only docs/specs/ai guidance'
-grep -qF 'repo-lint' ai/topics/local-ci.md ||
-  echo 'local-ci.md scoping table missing repo-lint config guidance'
-grep -qiE 'kio-rs/|orchestrators|per-case|ci/infra' ai/topics/local-ci.md ||
-  echo 'local-ci.md scoping table missing harness/compiler escalation guidance'
-grep -qiE 'boundary is unclear|choose broader coverage|unclear.*broader' ai/topics/local-ci.md ||
-  echo 'local-ci.md scoping table missing uncertainty defaults broader guidance'
-grep -qF 'emissions-tests.sh' ai/topics/local-ci.md ||
-  echo 'local-ci.md missing emissions orchestrator guidance'
-grep -qiE 'emissions?.*(all cases|default.*all)|default.*all.*emissions?' ai/topics/local-ci.md ||
-  echo 'local-ci.md missing local-all emissions default'
-grep -qiE '(one|1).*(case )?per (available )?backend|per (available )?backend.*(one|1)' ai/topics/local-ci.md ||
-  echo 'local-ci.md missing GitHub one-emission-per-backend sampling contract'
-grep -qiE 'emissions?.*(never|does not).*(runtime|backend-completeness)|runtime.*(never|does not).*emissions?' ai/topics/local-ci.md ||
-  echo 'local-ci.md missing emissions-do-not-satisfy-runtime-coverage boundary'
-```
+Read the [scoping table](../../topics/local-ci.md#when-focused-checks-suffice).
+Check its advice for a symlinked root module, prose-only changes,
+repository lint configuration, a compiler change and an uncertain
+boundary. Verify that focused commands select the intended work, the
+default gate discovers tools, and failed checks remain visible during
+a long run. Compare [the local and hosted selections](../../../TESTING.md#selecting-native-checks)
+with the actual profile expansions and previews. In particular, local
+emissions cover all cases for selected backends, hosted Linux samples
+one per backend and neither replaces runtime golden coverage.
 
 `local-performance.md` must keep advisory machine/session guidance for warmup, contention, failure handling, and multi-session fan-in.
 
@@ -86,9 +65,9 @@ grep -qiE 'constrained CPU|constrained .*memory|many-core' ai/topics/local-perfo
 { grep -qF 'KIO_CI_SERIALIZE_CARGO' ai/topics/local-performance.md &&
     grep -qF 'CARGO_BUILD_JOBS' ai/topics/local-performance.md; } ||
   echo 'local-performance.md missing scheduler-native Cargo serialization / CARGO_BUILD_JOBS guidance'
-grep -qiE 'CPU.*wall|wall.*CPU' ai/topics/local-performance.md ||
+grep -qiE 'CPU.*(wall|elapsed)|(wall|elapsed).*CPU' ai/topics/local-performance.md ||
   echo 'local-performance.md missing CPU/wall contention-reading guidance'
-grep -qF 'ci/watch-builds.sh' ai/topics/local-performance.md ||
+grep -qF 'kio-ci watch-builds' ai/topics/local-performance.md ||
   echo 'local-performance.md missing watch-builds warmup guidance'
 grep -qiE 'broad hygiene.*warmup|warmup.*broad hygiene' ai/topics/local-performance.md ||
   echo 'local-performance.md missing broad-hygiene warmup warning'
@@ -150,14 +129,14 @@ grep -qF 'work -> cargo -> compiler' ai/topics/local-ci.md ||
   echo 'local-ci.md missing scheduler resource-order guidance'
 grep -qF 'KIO_CI_SERIALIZE_CARGO=1' ai/topics/local-ci.md ||
   echo 'local-ci.md missing scheduler-native Cargo serialization guidance'
-grep -qiE 'native `?self-test`?' ai/topics/local-ci.md ||
+grep -qF 'kio-ci test run scheduler-self-test' ai/topics/local-ci.md ||
   echo 'local-ci.md missing native scheduler self-test guidance'
 grep -qiE 'macOS.+Windows|Windows.+macOS' ai/topics/local-ci.md ||
   echo 'local-ci.md missing macOS/Windows native scheduler evidence'
 { grep -qiF 'Cross-target compilation' ai/topics/local-ci.md &&
     grep -qiF 'cannot prove' ai/topics/local-ci.md; } ||
   echo 'local-ci.md missing cross-target evidence limitation'
-grep -qiE 'generic.+readiness hook|readiness hook.+generic' ai/topics/local-ci.md ||
+grep -qiF 'generic readiness hook' ai/topics/local-ci.md ||
   echo 'local-ci.md missing generic readiness-hook contract'
 { grep -qiF 'sccache' ai/topics/local-ci.md &&
     grep -qiF 'adapter' ai/topics/local-ci.md; } ||
@@ -179,7 +158,7 @@ Findings:
 Each file owns a distinct kind of information:
 
 - `local-tools.md` explains third-party tooling and local entry-point mechanics. It may show how to configure `sccache`, inspect wrapper state, or enable the scheduler-native Cargo resource; it should not advise when a workflow should use those tools beyond brief cross-links.
-- `local-ci.md` explains check infrastructure mechanics. It may say `ci/all.sh --all-impls` is heavier than `--sample-impls` and explain selector semantics; it should not carry broader local performance strategy.
+- `local-ci.md` explains check infrastructure mechanics. It may say `kio-ci test run --all-impls` is heavier than `--sample-impls` and explain selector semantics; it should not carry broader local performance strategy.
 - `local-performance.md` carries the local strategy and coordination advice. It should link back to the tools and CI mechanics rather than restating setup or selector details at length.
 
 Detection — surface likely ownership drift:
@@ -234,16 +213,26 @@ Findings:
 
 - **Rows resolve** — every owning-doc citation in the index (file § heading) points at a file and heading that exist; verify with anchor greps like § 2's.
 - **No orphan caches** — every cache the owning homes document has a row: the two cache layers plus sccache in `local-tools.md` § Compiler cache, `local-ci.md` § Kio-semantic caches, the on-disk rows of `implementation.md` § Compiler performance architecture's inventory, the `clear-caches` skill's § What it clears table, and `kio cache` in `specs/cli.md`. A cache documented in an owning home but missing from the index is a finding; so is an index row no owning home still documents.
+- **Separate Cargo workspaces** — check the target directories of distribution and test tools as well as the main compiler. Trace `kio-rs/dist/target/` to [distribution builds](../clear-caches/SKILL.md#distribution-builds). Verify that a disposable build is reclaimable and that the bulk wipe leaves release evidence intact.
 - **The index stays an index** — no env-var recipes, no clearing procedures, no keying mechanics beyond naming a knob. A row that starts teaching is a finding; the content belongs in the owning doc (the same routing discipline [`audit-kio-guide`](../audit-kio-guide/SKILL.md) enforces for `kio-authoring.md`).
-- **Runner toolchain caches stay pinned and accounted-for** — the doc-to-reality half the index alone can't see. A cache-backed runner adapter that runs a compiler pins that compiler's default toolchain caches under its staging tempdir (Go's `GOCACHE`, Haskell's Cabal configuration and store, and swiftc's `-module-cache-path`); left unpinned it writes to a machine-shared default (`~/.cache/go-build`, `~/.cache/clang/ModuleCache`) — the leak class the swiftc clang module cache was, invisible to a doc-to-doc audit because it lived in no doc. The index's "Transient runner compiler caches and emission builds" row and accompanying note must account for each such pin, and the mechanical sweep [`ci/checks/orchestrators/runner-cache-hermeticity.sh`](../../../ci/checks/orchestrators/runner-cache-hermeticity.sh) must probe every cache-backed standard runner. Check that the gate iterates
+- **Runner toolchain caches stay pinned and accounted-for** — the doc-to-reality half the index alone can't see. A cache-backed runner adapter that runs a compiler pins that compiler's default toolchain caches under its staging tempdir (Go's `GOCACHE`, Haskell's Cabal configuration and store, and swiftc's `-module-cache-path`); left unpinned it writes to a machine-shared default (`~/.cache/go-build`, `~/.cache/clang/ModuleCache`) — the leak class the swiftc clang module cache was, invisible to a doc-to-doc audit because it lived in no doc. Compare the transient-cache inventory in `caches.md` with
+  [runner-cache-hermeticity](../../../ci/src/checks/cases/hermeticity.rs).
+  Check that the probe uses
   the same inventory as the golden metadata, and compare the inventory to the
   adapters' shared cache registrations. A custom host script owns its own
   build path. For Java cache coverage, use a selected native JDK that meets the
-  runner's documented cache trust rules. A direct `javac` invocation alone
+  runner's documented cache trust rules. Compare `--memory=normal`
+  and `--memory=low` under HotSpot, confirm separate cache misses and
+  hits and verify that existing JVM options take precedence. Confirm
+  the runtime JVM and test selection stay unchanged. A direct `javac` invocation alone
   does not establish artifact-cache coverage. The redirected XDG tree can
   detect only defaults that honor that location. Inspect other native state
   paths in the adapters as well.
-- **Emission scratch stays temporary** — emission scripts copy their immutable `workdir/` below the harness-provided `TMPDIR`, build only from that copy, and the orchestrator pins `--cache-base` below its temporary root. The caches index must account for that state as non-persistent and the [`clear-caches`](../clear-caches/SKILL.md) skill must not invent a checked-in emission `out/` tree or claim emissions use the shared runner artifact cache.
+- **Emission scratch stays temporary** — verify that an emission script
+  builds from a private copy. Check the temporary directory and cache
+  on both success and failure. The caches index and
+  [clear-caches](../clear-caches/SKILL.md) must distinguish those files
+  from shared runner artifacts and record how to find retained failures.
 
 ```sh
 grep -qF 'GOCACHE' ci/infra/kio-test-runner-rs/src/go/bin_cache/mod.rs ||
@@ -254,20 +243,11 @@ grep -qF 'CABAL_DIR' ci/infra/kio-test-runner-rs/src/haskell/bin_cache/mod.rs ||
   echo 'haskell runner adapter no longer pins the Cabal directory'
 grep -qiE 'GOCACHE.*Cabal.*module cache' ai/topics/caches.md ||
   echo 'caches.md no longer accounts for the pinned runner toolchain caches'
-# Compare the cache-backed runner owners with the shared probe inventory.
-runner_cache_owners=$(
-  for adapter in ci/infra/kio-test-runner-rs/src/bin/kio-test-runner-*.rs; do
-    grep -qF '../shared/build_cache/mod.rs' "$adapter" || continue
-    target=${adapter##*/kio-test-runner-}
-    printf '%s\n' "${target%.rs}"
-  done | sort
-)
-. ci/checks/orchestrators/lib/common.sh
-runner_cache_targets=$(runner_artifact_cache_inventory | cut -d ' ' -f 1 | sort)
-[ "$runner_cache_targets" = "$runner_cache_owners" ] ||
-  echo 'runner cache probe inventory disagrees with the standard cache-owning runners'
-grep -qF '$(runner_artifact_cache_inventory)' ci/checks/orchestrators/runner-cache-hermeticity.sh ||
-  echo 'runner-cache-hermeticity.sh does not use the shared runner cache inventory'
+# Check each runner using the shared artifact cache against its registration.
+for adapter in ci/infra/kio-test-runner-rs/src/bin/kio-test-runner-*.rs; do
+  if grep -qF '../shared/build_cache/mod.rs' "$adapter"; then printf '%s\n' "$adapter"; fi
+done
+grep -B1 'runner_cache: Some' ci/src/toolchain/catalog.rs
 grep -qiE 'emission.*(temporary|TMPDIR)|temporary.*emission' ai/topics/caches.md ||
   echo 'caches.md no longer accounts for transient emission builds'
 grep -qiE 'emission.*(no|never|leave no).*(out/|shared runner artifact cache)' ai/skills/clear-caches/SKILL.md ||
@@ -275,6 +255,11 @@ grep -qiE 'emission.*(no|never|leave no).*(out/|shared runner artifact cache)' a
 ```
 
 ### Cleanup coverage
+
+On Unix run `kio-ci test run repo-lint/clear-caches-preflight-selftest`.
+Check that the simulated process list includes the current CI executable
+and that the shared cache examples preview only the selected backend
+and suite. Exercise these examples with stand-ins for destructive commands.
 
 Apply [registration](../../topics/caches.md#registration) in two directions.
 
@@ -337,8 +322,110 @@ Check discovery of [run-ci](../run-ci/SKILL.md) and
 the ordinary gate, a missing backend and an exhaustive request. Verify
 coverage, durable status and language reporting. Follow local and SSH
 container launch, disconnection, failure, cancellation, evidence transfer
-and teardown. Record untested hosts. Check preparation offers missing
-coverage while preserving applicable results and stronger release gates.
+and teardown. Record untested hosts. Walk a preparation decision through
+push and release. Test an accepted broad run, a declined one and recent
+applicable results. No path should repeat the question or silently start
+another broad run. Verify that the proposed commands match the stated
+case, backend, version and verifier coverage.
+
+Compare the platform and sample a [hosted timeout](../../topics/ci-development.md#set-hosted-test-timeouts)
+covers with the command actually executed. Check manual and scheduled
+defaults and both mixed Linux coverage choices. Walk a release through
+[closeout](../publish-release/SKILL.md#review-hosted-ci-timeouts).
+Check the rounding boundary, a longer existing limit and an unmeasured
+workload. The review should use existing job results and change only
+the next release's limits.
+
+### CI dependencies
+
+Check [the boundary](../../topics/ci-development.md#check-the-dependency-boundary)
+in both directions. Trace local dependency edges through manifests,
+test targets, includes, imports, generated code and linked files. Inspect
+build and launch commands for indirect calls, sourced helpers and checks
+for files under `ci/`. Include repository-root entry points. For workflows
+and development environment setup, verify each CI call uses a documented
+entry point.
+
+Trace the [highlighting check](../../../tools/highlight-agreement-js/check.mjs)
+from the orchestrator to the real editor modules. Check the Node package
+location in the container setup and acceptance tests, version and license
+inventories and cache cleanup instructions.
+
+Check the [generator's runtime inputs](../../../ci/infra/kio-gen-rs/src/fixtures.rs)
+from a working directory outside the checkout. Confirm that the crate
+builds without the POC, that missing data fails before a batch is written
+and that all workers receive one snapshot from the intended checkout.
+
+Check [website version coverage](../../../ci/tests/checks/manifests.rs)
+and compare the [actual npm sequence](../../../ci/tests/checks/website.rs)
+with the [website job](../../../ci/src/checks/website.rs),
+including the retained compiler, ordering and release of resources.
+Try dropping an operation even if the same number of commands would run.
+Check that the website build and audit work without CI. Exercise both
+Cargo and a prebuilt compiler. Verify compiler admission in the CI caller
+and direct execution in the standalone build.
+
+Check the [manual packer](../audit-bundled-docs/SKILL.md) with both compiler
+manifests present and all of CI absent from the fixture index. Ensure a
+standalone source package ignores unrelated sibling files.
+
+For affected components, build CI tooling with product sources absent and
+exercise the product with CI absent. Supply declared fixtures as data.
+Check a changed expectation independently, for example by breaking one
+side of a namespace mapping and requiring the runner to reject it.
+A matching pair of results from one shared implementation proves nothing
+about the independence of the check. Report each edge with its caller,
+callee, phase and the coverage that must survive its removal.
+
+### CI workspace
+
+Follow the [workspace checks](../../topics/ci-development.md#validate-the-ci-workspace).
+Check that replacing the bootstrap executable during the CI workspace tests
+cannot change which launcher runs later checks. Include the replacement
+regression and verify cleanup of the private launcher.
+Verify that the broad gate still reaches the workspace tests, that a new
+workspace or target directory appears in the version, license and cache
+inventories where applicable, and that the independent tools and archived
+artifacts keep their own build contexts.
+
+Follow the [store inspection checks](../../topics/ci-development.md#inspect-the-tool-store).
+Compare linked and main checkouts, an explicit override and an absent
+store. Confirm that listing reports only discovery, planning reads
+the checkout's locks and verification respects platform restrictions.
+None of those commands may install tools. Check a combined
+`exec --toolchain=js,ts` against one verified environment and a deliberately
+incomplete reply. A missing executable must prevent launch even if another
+copy is on PATH. Check the working directory, arguments and exit status.
+
+Follow the [pinned selection check](../../topics/ci-development.md#check-pinned-selections).
+Compare the reported executable and environment with a worker invocation.
+Repeat with a missing pin and a matching version on PATH. Confirm that
+strict selection fails and that a mixed request leaves exact versions
+alone. Compare [independent hosts](../../topics/ci-development.md#check-independent-hosts)
+with the full compiler inventory. Require one fixture for every concrete
+generation. Check its manifest, actual host source and driver requirements.
+Confirm the JS runtime and TS checker pins independently. A plan, an
+embedded JS run or a check of just the newer Node version cannot count
+as execution of the historical Node fixture.
+
+Follow the [case discovery checks](../../topics/ci-development.md#check-case-discovery)
+on both a mixed corpus and a host-only corpus. Compare individual cases
+and their order. Include names whose byte and path component ordering
+differ. Replay the same inputs in a different scheduling order and check
+that the draws stay fixed. When a sampling algorithm changes, compare
+eligibility and coverage and verify repeatability within each revision.
+Verify that filtering cannot turn a symlink or a known failure
+into a candidate for rewriting. Check the draw against an independent
+ranking per bucket, including a flat corpus. A narrowed body selection
+must retain known failures and leave compiler checks in scope. Test
+an empty cohort and a named set containing an unknown case. Compare
+actual execution with the applicable subset of the draw.
+
+For the JavaScript compile sweep, compare the complete and sampled
+plans against the portability jobs. Include regular and Prime builds,
+target-free scripts, check-only cases, host scripts and missing
+JavaScript targets. Require a reason for every exclusion. Reject
+replacing an inapplicable draw with another name to reach the cap.
 
 ### CI feature discovery
 
@@ -358,34 +445,37 @@ even when every flag below still matches.
 
 ## 6. The CI command-line surface stays paired with the instructions
 
-`ci/all.sh` is the command agents are *instructed* to run, so its flags are documentation ([`ai/topics/local-ci.md`](../../topics/local-ci.md) § Changing the CI command-line surface updates the instructions with it). A flag that exists in the script but in none of the guidance is a flag an agent will never use; a flag documented but no longer accepted is worse — it makes a documented command exit 2.
-
-Both halves are mechanically checkable. Extract the long flags from `ci/all.sh`'s usage text and require each to appear in `TESTING.md` or `local-ci.md`; then take every long flag the guidance and the corpus READMEs *name* for an orchestrator and require the script to still accept it.
-
-`--help` is excluded throughout: every script takes it and no script prints it in its own body.
+Read the [change checklist](../../topics/local-ci.md#changing-the-ci-command-line-surface-updates-the-instructions-with-it).
+Check flags in both directions with the launcher from this checkout.
+The command below checks help against the guides and simple standalone
+examples against help. Investigate every reported flag. Also check
+inline examples, continued lines, profiles and workflow arguments
+against the command that consumes them.
 
 ```sh
-# Every ci/all.sh flag reaches the guidance.
-for f in $(sh ci/all.sh --help | grep -oE '^  --[a-z-]+' | tr -d ' ' | grep -v '^--help$'); do
-  grep -qF -- "$f" TESTING.md ai/topics/local-ci.md ||
-    echo "ci/all.sh flag undocumented in TESTING.md / local-ci.md: $f"
+ci=ci/target/debug/kio-ci
+usage=$("$ci" test run --help) || exit 1
+flags=$(printf '%s\n' "$usage" | grep -E '^  --|kio-ci test (run|preview) ' |
+  grep -oE -- '--[a-z][a-z0-9-]*' | sort -u)
+test -n "$flags" || exit 1
+for flag in $flags; do
+  grep -qF -- "$flag" TESTING.md ai/topics/local-ci.md ci/README.md ||
+    echo "Missing from the guides $flag"
 done
-
-# Every orchestrator flag the docs hand a reader is still accepted. A flag
-# the script rejects makes a copy-pasteable documented command exit 2.
-for o in golden emissions poc castle contrib; do
-  accepted=$(sh "ci/checks/orchestrators/$o-tests.sh" --help)
-  for f in $(grep -ohE -- "$o-tests\.sh[^\`]*" TESTING.md ai/topics/local-ci.md \
-               test-data/README.md test-data/emissions/README.md \
-               test-data/castles/README.md ai/skills/*/SKILL.md 2>/dev/null |
-             grep -oE -- '--[a-z-]+' | grep -v '^--help$' | sort -u); do
-    printf '%s' "$accepted" | grep -qF -- "$f" ||
-      echo "$o-tests.sh: documented flag no longer accepted: $f"
+grep -hE '^(ci/target/debug/)?kio-ci test (run|preview) ' \
+  TESTING.md ai/topics/local-ci.md ci/README.md test-data/README.md \
+  test-data/*/README.md ai/skills/*/SKILL.md |
+  grep -oE -- '--[a-z][a-z0-9-]*' | sort -u |
+  while IFS= read -r flag; do
+    printf '%s\n' "$flags" | grep -qxF -- "$flag" ||
+      echo "Missing from test run help $flag"
   done
-done
 ```
 
-Report a hit either way. Then read the prose around each surviving reference: a mechanical check confirms a flag *exists*, never that the sentence describing it is still true (a corpus whose default flipped from whole to sampled keeps every flag name valid while every claim about its coverage goes stale).
+Use `test preview` on documented selections. Inspect the actual paths,
+host pool, version policy and source checks. For each profile, compare
+`test profile show NAME` with its documented defaults and exercise a
+scoped override. A valid flag can still give the wrong coverage.
 
 Check [host language reporting](../../topics/local-ci.md#reporting-host-languages)
 against a sampled run. Compare the available toolchains, selected implementations
@@ -400,8 +490,10 @@ passed on Swift, the guidance must require the regression on Swift and keep
 the gap visible until that run passes.
 
 Exercise [commit preparation](../prepare-commits/SKILL.md#check-recent-validation)
-in three situations.
+in the following situations.
 
+- For release preparation, follow the [dependency and compatibility review](../audit-upgrade-deps/SKILL.md#4-advisory-disposition-and-release-coherence)
+  first. Check the tool versions behind earlier results before reusing them.
 - With no recent results, expect an offer of a full audit with optional reports
   left out by default. For a compiler change, expect a performance comparison
   after audit fixes and a local gate on the resulting tree. Allow an earlier
@@ -416,12 +508,386 @@ in three situations.
 
 ## 7. Check the shared launcher on its supported platforms
 
+Compare `kio-ci test list hygiene` with the documented
+[workspace checks](../../../ci/README.md#check-a-rust-workspace).
+Verify the runner feature list against the manifest, including the
+interpreter. Check the Node test after the WebAssembly build and the
+separate lock policies. A failing tool must fail its workspace.
+Check that the compiler test uses the two binaries from one build,
+rejects negative test gates and failed searches, verifies every baseline
+and checks the packaged manual even when using warm build outputs.
+Exercise the five reduced feature builds with warnings denied.
+Follow [corpus tool preparation](../../topics/ci-development.md#check-corpus-tool-preparation).
+Verify automatic builds, per-tool overrides, separate reduced features
+and cleanup of the retained copies after a failing run.
+Select the builtins, tracked formatting, LSP and Rust determinism checks
+together. Confirm one build supplies all four. Change a guide, introduce
+formatting drift and vary one generated Rust file on the second cold
+build. Verify independent failures and unchanged fixture outputs.
+Check `docs/readme` with independent complete modules and one truncated
+fence. Fail `docs/package` on an otherwise valid unformatted example.
+Exercise [generated programs](../../../ci/README.md#run-generated-programs)
+with a rejection, a regular program and an observed integer. Inject a
+missing case, a false Kio′ marker, a changed trace and an incorrect value
+independently. Replay a failing case by name with the same generator
+seed, count and host. Check that preview builds nothing.
+
+Exercise the [formatter comment check](../../../ci/README.md#check-formatter-comments)
+with a fixed seed. Check raw input, a missing or renumbered marker, a
+second parse failure and a batch of entirely unformattable files.
+Mix a failing check with a passing check and replay the printed command.
+Exercise [editor startup](../../../ci/README.md#test-the-editor-extension)
+on Linux. Check the mock, real and outdated compiler separately. Make
+one launch fail and verify that the others still run. Check failed display
+startup, cleanup after failure and loss of the thread owning the display.
+On unsupported platforms, verify a named request cannot report success.
+
+Verify [highlighting](../../../ci/README.md#compare-highlighting) with the
+real driver. In a private fixture change a parser header and require a
+failure before the WebAssembly build and tokenizer comparison.
+
+For [individual repository checks](../../topics/ci-development.md#run-individual-repository-checks),
+compare the listed checks with their owners. Compare the `repo-lint` listing
+with preview and execution by name. Include a group and a member in both
+orders and verify the member runs once. Repeat with two `--exclude` paths.
+Check the omissions and retained prerequisites. Reject a partial name, an
+unselected exclusion and an empty result. A removed suite must not require
+its compiler or fixtures. Verify that a preview never
+runs a check. Request two checks and break one. Confirm the failed check
+is named, the other result is retained, and the exit status is nonzero.
+Reject missing, duplicate and unexpected results even when counts agree.
+Compare from a nested directory and from the checkout root.
+
+Compare the selected work, parallel queue and serial order on a sample
+with marked and unmarked cases. A `RUN_EARLY` marker on an omitted case
+cannot add it to the sample. Check order within each priority tier and
+compare the final report with canonical order.
+
+Exercise [scheduling history](../../topics/ci-development.md#scheduling-history)
+with missing, incompatible and concurrent records. Compare repeat runs
+with and without `--no-history`. Verify no access or pruning when disabled,
+including on a focused retry. Check elapsed work against admission waits,
+incompatible tool versions and interrupted jobs. Confirm that retention
+separates broad and focused runs, never removes unrelated files and is
+covered by [scratchpad cleanup](../clear-scratchpad-output/SKILL.md).
+
+Check that the local timing summary distinguishes a countdown from a
+revision of the predicted finish. Compare redirected and interactive
+runs. Check a missing load reading and a change in available CPUs.
+A gap must not count as a quiet interval. Confirm that the summary
+cannot change admission or a verdict, and that `--no-history` disables it.
+
+Run two checks with explicit `--jobs` and `--compiler-jobs` that
+differ from the inherited limits. Inspect the worker count, nested
+environment and focused failure command. Reject zero, overflow and
+repeated flags before starting work. Verify that the default still
+uses adaptive compiler admission. For Linux test a worker without a
+local limit under a constrained parent and a worker with its own lower
+limit. Check sibling consumption, group pressure, an invalid path and a
+missing usage counter. Label simulated readings separately from a native
+container run.
+
+Exercise the [recovery rule](../../../ci/README.md#when-a-compiler-cannot-start)
+with an injected launch refusal. Check that serial work, a wait error,
+an earlier subprocess, a diagnostic and an ambiguous exit stay ineligible.
+Verify one retry after every parallel worker finishes, unchanged inputs,
+both attempts in the logs, a single verdict and no timing sample.
+Retain the original failure on a second refusal. An interrupted retry
+must leave the result incomplete.
+
+Exercise both [editor attach paths](../../topics/ci-development.md#check-the-linux-editor-jobs)
+with a path containing spaces. Verify that a standalone hook bootstraps
+the checkout launcher, that the lifecycle test reuses its executable
+without a second bootstrap and that a failed build fails the hook.
+Check the installed extension list on Linux.
+
+Run two isolated compiler scripts or documentation cases with one
+worker. Check that the second starts after the first private typed
+cache disappears. Repeat with a failed first case. Check that shared
+cache entries and retained diagnostics survive until their last reader.
+Review new outputs, retries and comparisons for changes to ownership
+and update the [cleanup instructions](../clear-worktrees/SKILL.md).
+
+Check [progress and failure commands](../../topics/ci-development.md#follow-a-run-and-repeat-failures)
+with a slow last job, a missing result and two concurrent failing runs.
+Verify counts and timings without sleeps. Repeat a seeded selection
+with matching tools, then change the worker limit or tool selection.
+Check that the estimate accounts for an unusually slow final job and
+disappears with insufficient history, a retry or an overrun. Compare
+the estimated range with the observed finish. Check that `--no-live` keeps
+the summary and failures. Replay a quoted case name and a host failure
+with the same tools. Verify the exact name and edition without a stored
+run or unrelated cases. Check that grouped commands reproduce only the
+failed combinations. If all checks fail, replay the original command
+with its resolved seed and compare the entire selection.
+
+Check that `repo-lint/golden-reference-deps` detects tracked links to
+the reference library both as links and as files on a checkout without
+symlink support. Keep ordinary re-rooted dependencies valid.
+
+Exercise `--keep-logs` with `--no-history`, `--no-live` and an explicit
+empty directory with spaces. Check that retries preserve earlier evidence,
+temporary work drains, and completed verdicts agree with the summary.
+Interrupt a run or fail a log write. Neither may publish a successful
+status. Reject nonempty directories and links as log destinations.
+
+Check the [external linters](../../../ci/README.md#select-repository-checks)
+with literal globs, paths containing spaces and enough scripts for at
+least two batches. Compare the union of arguments with the original
+files. Fail actionlint and a release self-test together. Require both
+diagnostics and verify that the remaining tools still ran.
+
+Compare the [emissions lint](../../topics/ci-development.md#run-individual-repository-checks)
+with the structural checks in the orchestrator. Test a bucket without a
+host client, a script that enters the tracked package, and a nested
+manifest selecting another target. Check that both sides of a named
+target match the bucket.
+
+Exercise both [dynamic loader lints](../../topics/ci-development.md#run-individual-repository-checks).
+Change a protocol to one without an interpreter adapter, then to an
+unknown name. Check that both make the marker stale. Add an unsupported
+module to the scripted host bridge. Confirm that a missing manifest or
+a different loader source cannot silently remove a case from the lint.
+
+For version and license checks, compare every listed mirror with the
+[versioning audit](../audit-versioning/SKILL.md). Change a single
+package field while keeping the same value in a dependency. Verify that
+the check names the file and fails. Test an unregistered tracked package.
+
+Compare [optional reports](../../topics/ci-development.md#verify-optional-reports)
+with the audit procedures, CLI inventory and available harnesses. Check
+single-report argument and exit handling. Fail one report in a synthetic
+bulk run and verify that the others still run. Ensure ordinary tests
+exercise the harnesses without starting a campaign.
+
+Check `WARM_REBUILD_STABLE` using a compiler stub that changes the exit
+code, stdout or stderr only on the second invocation. Each difference
+must fail. Verify a failed cache clear prevents the probe, a stable
+nonzero diagnostic passes, and the original worktree stays intact.
+
+Exercise the [native compile path](../../topics/ci-development.md#compile-a-named-success-case)
+with a frontend check, a Prime build, and a surface package that fetches
+dependencies. Match case names, compiler arguments, working directories
+and emitted bytes against the portability harness. Inject a failed test
+and a malformed argument list. Verify worker bounds, compiler permits,
+the reported failure and [scratch cleanup](../clear-worktrees/SKILL.md).
+Keep execution of host code separate in coverage and performance claims.
+
+Check that agents are encouraged to use shared scheduling where supported.
+Check that standalone builds still work without CI.
+Direct Cargo, Lean and other tool invocations are valid. Flag claims of
+shared coordination for a direct command and missing resource handling
+inside managed jobs. Check for recursive acquisition by subprocesses.
+
+For [scheduler builds](../../topics/ci-development.md#validate-the-ci-workspace),
+check compiler output on a core macOS installation without optional
+LLVM tools. Verify that the build needs no failing post-link helper,
+even if the compiler returns success.
+
+Follow the [standalone checks](../../topics/ci-development.md#verify-standalone-commands).
+Compare scheduled and direct launches from linked worktrees. Verify work, Cargo and compiler claim ordering, cache
+readiness after queueing and cancellation. Check forwarded arguments
+and streams, failed probes and actual child status. Distinguish a
+direct launch from a child that inherits an existing compiler lease.
+Exercise `exec -- PROGRAM` with a path containing spaces, literal arguments,
+a failed child and optional Cargo serialization. Reject an empty program.
+Test `exec wasm-pack` with and without Cargo serialization. On Apple
+Silicon, check native Clang selection and both an explicit and a missing
+SDK path. Verify that the real tool and a failing stand-in receive the
+same arguments through both entry points.
+
 Follow [Script portability](../../topics/local-tools.md#script-portability)
 through the actual task launch, status reporting and cancellation paths in
-`ci/all.sh`, `ci/schedule.sh` and `ci/run-tests.sh`. Check existing dependencies
+`kio-ci test run`, `kio-ci exec` and the scheduler. Check existing dependencies
 as well as changes. Trace platform-specific commands, flags and process data
 to a capability check and an equivalent fallback or to a platform-specific
 caller. Optional telemetry may be unavailable without preventing work.
+
+For [named hosts](../../topics/ci-development.md#run-a-named-host-golden),
+compare the actual runner environment with the selected tools. Test
+a multi-host case with dependencies. Check that fetch and package tests
+run once, each host uses its own runner and a partial failure retries
+only the failed host. Exercise both seeded draws and all selected hosts,
+missing explicitly requested tools and a frontend-only selection. Exercise
+an interpreter and a compiled host with two distinct pins. Check both
+versions get the same fresh build, separate caches and input from the
+beginning. Make one version fail and ensure the other still runs. Verify
+a single shared endpoint runs once and a missing target cannot pass.
+
+Try a `run.test-only` library without any runner executables. Compare the
+builds with preview for several targets. Check for one package test on
+surface Kio and none on Prime. Assert that a failed test prevents builds,
+each build failure counts and successful emission makes no runtime claim.
+Verify that removing a runner still fails the corresponding `run.args` case.
+
+Exercise a rejected package test, a rejected Prime build and a running
+program with a nonzero exit. Compare the last command in preview with
+the observed process. Check the status and both streams. Make the build
+return the expected runtime code and verify that the case fails. Check
+that an unexpected success fails the rejection case without running a
+host program.
+
+For a [named JS golden](../../topics/ci-development.md#run-a-named-javascript-golden),
+compare preview with the actual package identity, protocol, namespace,
+standard input and runner arguments. In a disposable fixture change the
+expected output, then the diagnostics, and check that each mismatch fails.
+For [frontend verdicts](../../topics/ci-development.md#check-a-named-frontend-verdict),
+verify that both accepted and rejected programs run once without a host
+or runner. Preserve the expected status even when stderr is ignored.
+Exercise literal patterns, anchors, alternation, character classes and
+invalid expressions. Require all matches and report every missing one.
+Compare the results with the corpus matcher, including a non-ASCII
+diagnostic. Verify temporary diagnostics disappear after failures too.
+Verify that a missing runner or unsupported host cannot silently select
+a compile check. Check the edition against the running engine.
+
+For a [named TS golden](../../topics/ci-development.md#run-a-named-typescript-golden),
+include a TS-only case in the list. Match the version of each actual
+checker and the QuickJS edition against the preview. With both endpoints
+selected, check declarations twice and execute the same build once.
+Try a stale declaration, an invalid fresh declaration, incorrect runtime
+output and a fixture link outside `test-data/`. Verify that each fails,
+the source stays intact and the private stage disappears.
+
+[Check Python stubs](../../../ci/README.md#check-python-declarations)
+with an interpreter above the generation floor. Verify the strict
+configuration, runtime, stub entry point, shard list and re-exports.
+Make a checker fail on a fresh build. Test both Python and TypeScript
+on a library without a host runner and on an executable case.
+
+Check `kio-ci cache info` and `cache path` against isolated default
+and custom suite roots. Test nested baseline and version directories,
+Rust libraries and drivers, foreign files, empty artifacts, staging
+and links. Check that inspection neither creates files nor enters
+the dependency store. Verify that the help and [cleanup skill](../clear-caches/SKILL.md#shared-test-runner-artifact-cache)
+point to each other and exercise the current examples.
+
+Exercise eviction in temporary stores. Protect the current entry, two
+readers of one artifact, a waiting publisher and a locked writer. After
+release, verify that the oldest idle entry goes first. Place an unrelated
+file in a parent and inside a key. Check linked roots and subdirectories
+where supported. Verify that a sweep leaves all of those files alone.
+Compare [gc and clear](../../../ci/README.md#reclaim-runner-artifacts)
+previews with actual cleanup in an isolated suite. Test the default and
+a custom root, a separate toolchain budget, a missing selector and a
+locked entry. Check partial status and verify that no command writes
+during preview or touches another store.
+
+Check that `test run --cache-base=DIR` and `cache info` agree for a
+single suite, including a relative directory containing spaces. Repeat
+a named host case in another process and verify that the runner reuses
+the host artifact. Change the input to exercise a miss. Check a focused
+failure command, a host without a cache and an ambiguous multi-suite
+request. A private cold check must still compile with a warm shared
+store.
+
+Run `kio-ci test run runner-cache-hermeticity`. Compare its reported
+hosts against the installed cache-backed toolchains. Verify a file
+under a nested directory in the redirected `XDG_CACHE_HOME` fails
+the check, as do missing artifacts and an empty host pool. Confirm the
+ordinary runner keeps its wrapper and cache settings.
+
+Compare the [runner cache checks](../../../ci/README.md#check-runner-cache-behavior)
+with the advertised cache kinds. Leave only bookkeeping in a cold cache,
+fail a rebuild and vary the warm exit status, stdout and stderr separately.
+Verify failure on each change, independent stdin and complete cleanup.
+Confirm that an uncached runner still gets its ordinary verdict.
+Check that a captured child reads its fixture through the Windows Job
+supervisor as well as on Unix. Repeat without a fixture and verify EOF.
+
+[Select castles](../../topics/ci-development.md#exercise-castle-programs)
+alone and with a compile sweep. Check the two limits in either argument
+order, with global and scoped overrides. A seed must select the same
+castle names in both runs. Compare the actual runner, input and verdict
+for each assigned host with the preview. Try a named case, an invalid
+case outside the sample and a whole group excluded before discovery.
+Run `castle-contract-selftest` in an empty checkout and confirm the
+probe retires its private fixture. Also exercise the actual selector.
+Remove `expected.exit` from a case outside the selection and make sure
+the directory still triggers an error. Verify that a reader declared only
+by a dependency needs no input. Move it to a nested consumer module and
+require `input.stdin`. Check for one source verdict per castle regardless
+of the number of hosts. Introduce a formatting difference outside the
+draw and replay the printed `castles/NAME/source` command without a host.
+Test a failed refresh with no drift and a successful refresh that
+changes, adds or deletes a module. Check dependency order, cycle rejection
+and both skip markers. Check missing and incorrect `IS_KIO_PRIME`
+markers, a tracked dependency and an untracked partial fetch. A failed
+directory walk must fail even when a module already failed to parse.
+Compare with the integrated per-case checks.
+
+For a selected castle, change one byte after a NUL in an output,
+add an empty directory and introduce a link. Each must fail the
+comparison with the reduced build. Reject malformed Kio′ before
+starting the reduced compiler. Fail each compiler separately too.
+Verify the Python checker sees the full source inventory on a source-only
+retry without a reduced compiler. Omit a successful check's report,
+change an operational warning from emitted Kio′ and remove the emitted
+report. Each must fail. Check a declared warning, a stale expectation
+and an unreported authored root in a multi-host run. The last host
+must account for all reports without counting an emitted build as
+evidence for original sources.
+
+Run the [compiler proxy controls](../../topics/ci-development.md#check-corpus-tool-preparation).
+Exercise both compiler names from a nested process with a changed directory.
+Check argument boundaries, stdin, admission and the compiler's status.
+A caught warning failure must still fail the inventory. Test help, a wrong
+status and an unrelated package with a different law under the same filename
+must leave the case's law check outstanding. Exercise a compiler calling
+another compiler with one slot and a direct version query with extra
+arguments. Check both forms of explicit `--package-name`, a default and
+a case without a unique package. No explicit name may be replaced.
+
+Run the [scheduler portability checks](../../topics/ci-development.md#check-scheduler-portability).
+Verify the self-test leaves the shared schedule directory untouched.
+Compare the locked crate test invocation with the hosted command.
+
+For every listed profile, compare its seeded preview with the ordinary
+command printed by `test profile show`. Verify the selected checks and
+counts against the corresponding hosted job independently. Replace an
+inherited cap with a global option, then with an explicit scoped choice.
+Check both argument orders, conflicting user options and an excluded
+suite. Run the Windows profile without a shell helper. Check that the
+scheduler exercises cancellation of the entire Windows job, including
+descendants, before releasing resources.
+
+Check the [compiler portability commands](../../topics/ci-development.md#reproduce-compiler-portability-checks).
+Request `compiler-smoke` and a named `golden-compile` case together.
+Without a compiler override, check that they use one default-feature
+build and neither requires a second binary. Include a separate
+all-features consumer to detect accidental sharing across configurations.
+Confirm the library-only and full Cargo arguments separately. Omit one
+emitter’s output in a successful smoke build and fail the package test
+before the build. Both must fail the check. Keep this evidence separate
+from runs of generated host code.
+
+Compare a seeded `golden-compile` preview and run by case name. Check
+that the draw precedes target and script exclusions, that counts reconcile
+and that an inapplicable draw cannot pass. Reverse the global and scoped
+options, replay a printed seed and preview the full sweep. Verify that
+compile coverage is never reported as host execution.
+
+For each `run.*` mode, check its suite restrictions, routing, expected
+results and [authoring instructions](../../topics/kio-authoring.md).
+Test a missing file, a misspelling alone and beside a valid mode, a directory,
+an invalid marker body and every conflicting pair. Verify that `case.txt`
+does not select a mode. For native frontend scripts, exercise success and
+rejection without a host. Fail a guarded fetch and check its diagnostics.
+Append `false` to a passing script and require failure. Verify that the
+runner never substitutes an inferred operation for the complete script.
+Check paths to shared packages, including transitive dependencies, and
+confirm writes in the private copy cannot alter the source packages.
+Check that copies, child temporary files and private caches disappear
+after workers drain, including on failure. With `--keep-failed`, compare
+a matching expected rejection and a diagnostic mismatch. Only the latter
+leaves its own files. Check that the printed path works after the run,
+including when `--keep-logs` is absent.
+
+For `kiodoc`, compare the listed names and reported custom scripts
+against every discovered case. Check that direct `doc check` invocations
+start in the case root and retain the expected diagnostics. A script
+with a directory change or a second command must never pass as a single
+invocation. Account for the independent `docs/package` checks too.
 
 Compare what each hosted job invokes with the entry points contributors
 run locally. A job that calls a child directly leaves its parent untested.
@@ -440,7 +906,7 @@ Group findings by severity:
 4. **Prescriptive drift** — `local-performance.md` hardens an advisory performance heuristic into a mandate.
 5. **Machine leak** — a local-* topic pins concrete machine/worktree detail.
 6. **Caches-index drift** — an index row whose owning-doc citation doesn't resolve, a cache documented in an owning home with no row, index content teaching mechanics instead of routing, or a runner toolchain cache left unpinned / unaccounted-for / unprobed (the hermeticity static half).
-7. **CI CLI / instruction drift** — a `ci/all.sh` flag no guidance names, a documented orchestrator flag the script no longer accepts, or a prose claim about coverage (including local-all / GitHub one-per-backend emissions) that the scripts' current defaults contradict.
+7. **CI CLI / instruction drift** — a launcher flag no guidance names, a documented option the launcher rejects, or a prose claim about coverage (including local-all / GitHub one-per-backend emissions) that the current profiles contradict.
 8. **Platform coverage** — shared scripts assume a particular OS or the available evidence bypasses a supported path.
 9. **Scheduler-contract drift** — more than one scheduling authority, a stale external-lock/platform-bypass claim, a hidden tool-name special case, or native platform behavior credited only from cross-target compilation.
 

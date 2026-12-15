@@ -1,0 +1,6 @@
+`kio fmt --check` on a non-canonical file lists the dirty path on
+stdout and exits 60 (specs/exit-codes.md, fmt-check tier).
+Pairs with `fmt_check_clean` (which exits 0 with empty stdout).
+The case's source on disk is deliberately squeezed (no spaces
+around `,` / `:` / `.>` / `{}`), so the formatter would rewrite
+it; --check is what reports that without writing.

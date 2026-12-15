@@ -1,0 +1,2 @@
+Long decimal coefficients can cancel a large exponent before IEEE rounding.
+Generate the ordinary source to keep this exact regression compact on disk.

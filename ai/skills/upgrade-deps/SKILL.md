@@ -1,31 +1,29 @@
 ---
 name: upgrade-deps
-description: Reason-driven dependency bumps (Cargo, npm, mise toolchains, GitHub Actions) — security advisory, EOL/unmaintained line, or deprecation going fatal; absorbs the mechanical fallout keeping ci/all.sh green; stops and reports when a fix would be more than mechanical
+description: Reason-driven dependency bumps (Cargo, npm, mise toolchains, GitHub Actions) — security advisory, EOL/unmaintained line, or deprecation going fatal; absorbs the mechanical fallout keeping CI green; stops and reports when a fix would be more than mechanical
 allowed-tools: Read, Grep, Glob, Bash, Edit, Write, Skill
 ---
 
 # Upgrade dependencies (kio)
 
-Bump the repo's *pinned* dependencies and absorb the fallout, keeping `ci/all.sh` green. A doer, not an `audit-*` — those ask "is the checkout self-consistent?" against in-repo ground truth; this reconciles the checkout against the *outside world* (what's been superseded, gone EOL, or deprecated upstream), so its verdict changes when reality moves, not when the checkout does.
+Bump the repo's *pinned* dependencies and absorb the fallout, keeping `kio-ci test run` green. A doer, not an `audit-*` — those ask "is the checkout self-consistent?" against in-repo ground truth; this reconciles the checkout against the *outside world* (what's been superseded, gone EOL, or deprecated upstream), so its verdict changes when reality moves, not when the checkout does.
 
-Run builds and tests in the provisioned development environment through
-`ci/impl-toolchain.sh toolchain-exec <languages> --core -- COMMAND` so project
-language tools and ordinary mise helpers share explicit selection; see
-[local-tools.md](../../topics/local-tools.md). Stable report/audit commands use
-`toolchain-exec rust --environment optional --reports -- COMMAND` after
-`install-report-tools`.
+Use `kio-ci exec --toolchain=LANGUAGES -- COMMAND` with the selected languages
+and add `--helpers=ID,...` before `--` for tools the command needs. See
+[local tools](../../topics/local-tools.md). For example, after installing
+the Cargo audit helper, run `kio-ci exec --toolchain=rust --helpers=cargo:cargo-audit -- cargo audit`.
 Do not let missing selected tools fall back to account compilers. Mise upstream
 discovery and lock regeneration need the tracked configuration and online
 maintenance context, rather than verified execution's offline configuration
-snapshot; keep these operations outside `toolchain-exec`.
+snapshot. Keep these operations outside `kio-ci exec`.
 
 For native mise discovery/lock commands, start an ordinary fresh shell without
-`toolchain-env` exports or an enclosing `toolchain-exec`, then run from the
+`kio-ci toolchain env` exports or an enclosing `kio-ci exec`, then run from the
 checkout root:
 
 ```sh
-repo_mise=$(sh ci/impl-toolchain.sh toolchain-bootstrap)
-"$repo_mise" trust mise/config.toml
+repo_mise=$(kio-ci toolchain bootstrap)
+"$repo_mise" trust .mise/config.toml
 MISE_AUTO_INSTALL=0 MISE_EXEC_AUTO_INSTALL=0 "$repo_mise" outdated --bump --local
 MISE_AUTO_INSTALL=0 MISE_EXEC_AUTO_INSTALL=0 "$repo_mise" -E optional outdated --bump --local
 ```
@@ -42,7 +40,12 @@ through the shared owner before returning to verified build/test execution.
 
 ## The invariant
 
-Every upgrade leaves the tree green under `ci/all.sh`, or it doesn't land. That is the whole point of the skill — not "bump and let CI catch it later," but "bump, keep it green, and prove it." Iterate the fix loop with the narrowest gating coverage (see [`local-ci.md`](../../topics/local-ci.md) and [`TESTING.md`](../../../TESTING.md) § Local iteration); run **full `ci/all.sh` as the final gate** before the work is done.
+Validate each upgrade on its affected consumers with the
+[narrowest relevant checks](../../topics/local-ci.md#local-gate-coverage).
+For a release, [settle versions](../publish-release/SKILL.md#settle-dependency-and-tool-versions)
+before the audit and performance comparison. Use the agreed release gate
+for the resulting tree. Do not start a separate broad run for the upgrade.
+For a standalone upgrade, retain the [final integration check](../../topics/local-ci.md#local-gate-coverage). Confirm broad coverage with the maintainer first.
 
 For toolchain bumps the invariant has teeth: emitted code must behave per spec
 on the actual selected runtime. Run backend goldens under the affected tools
@@ -57,13 +60,13 @@ Don't trust a baked-in list; *discover* the surface each run, so a newly-added c
 
 | Ecosystem | Find | Bump |
 | --- | --- | --- |
-| Cargo | every tracked `Cargo.toml` | edit the manifest, then run `sh <repo-root>/ci/cargo.sh update -p <crate>` from that workspace |
+| Cargo | every tracked `Cargo.toml` | edit the manifest, then run `kio-ci exec cargo update -p <crate>` from that workspace |
 | npm | every tracked `package.json` (outside `node_modules/`) | edit the manifest, regenerate `package-lock.json` |
-| mise | tracked `mise/config*.toml [tools]` files | edit the mise config, then `mise lock` or the matching `mise -E <env> lock` |
+| mise | tracked `.mise/config*.toml [tools]` files | edit the mise config, then `mise lock` or the matching `mise -E <env> lock` |
 | Delegated toolchains and bootstrap | tracked manifests and bootstrap pins under `tools/toolchains/` | update the owning native manager/child request and verified upstream artifact or metadata identities; use the shared provisioning handler |
 | GitHub Actions | `uses:` pins in `.github/workflows/*.yml` | repin the SHA / tag |
 
-Discover with e.g. `git ls-files '*Cargo.toml' '*package.json' 'mise/config*.toml' 'tools/toolchains/*'`, each mise `[tools]` table, delegated handlers' manifest reads, and the workflows' `uses:` lines — never a hard-coded path list. Include exact native environment overlays and their locks. The handler set above is all that's fixed, and [`audit-upgrade-deps`](../audit-upgrade-deps/SKILL.md) pins it against reality: every real manifest *kind* has a handler, and every handler still resolves to a real manifest.
+Discover with e.g. `git ls-files '*Cargo.toml' '*package.json' '.mise/config*.toml' 'tools/toolchains/*'`, each mise `[tools]` table, delegated handlers' manifest reads, and the workflows' `uses:` lines — never a hard-coded path list. Include exact native environment overlays and their locks. The handler set above is all that's fixed, and [`audit-upgrade-deps`](../audit-upgrade-deps/SKILL.md) pins it against reality: every real manifest *kind* has a handler, and every handler still resolves to a real manifest.
 
 Mise's manager pin does not cover delegated child tools: discover those
 requests and their metadata/checksum owners separately, including GHCup/GHC/cabal-install and
@@ -87,7 +90,7 @@ descriptors. The canonical owner is `kio-rs/src/cmd/build/native_package.rs`.
 The [compatibility refresh](../refresh-target-language-compatibility/SKILL.md)
 maintains lower and upper endpoint evidence. A justified upgrade can advance
 the implementation's latest pin. Run
-`sh ci/infra/baseline-environments.sh catalog` before and after the upgrade.
+`kio-ci toolchain list` and `kio-ci test list baseline` before and after the upgrade.
 Preserve every lower pin and every explicit ceiling pin.
 If an endpoint shares the old latest environment, give it a separate
 environment before advancing the latest pin. Verify both endpoints on affected
@@ -108,7 +111,7 @@ rules; if safe execution is unavailable, report the evidence gap rather than
 silently updating or skipping the endpoint. Ordinary development and release
 tools remain subject to the upgrade policy below.
 
-Out of scope: Kio's *own* repo-wide version (the mirror list in `ci/checks/repo-lint/version-check.sh`) — not a dependency, and `audit-versioning`'s domain. Leave it alone.
+Out of scope: Kio's *own* repo-wide version (the mirror list in `ci/src/checks/repo/manifests.rs`) — not a dependency, and `audit-versioning`'s domain. Leave it alone.
 
 ## Upgrade needs a reason
 
@@ -122,7 +125,7 @@ When a reason *does* force a move, prefer the **LTS** line where the toolchain h
 
 Explicitly **don't**: routinely bump a patch/minor of an otherwise-fine maintained dep, or chase a new *major* while your current line is still maintained — *unless* a reason (almost always Security) calls for it.
 
-Discover candidates with the mise commands above, `npm outdated`, and `sh <repo-root>/ci/cargo.sh update --dry-run` from each Cargo workspace, plus the advisory / EOL sources above — then filter to the ones with a reason. Security and unmaintained advisories come from `npm audit` (built into npm) and Cargo's `cargo audit`, invoked from the relevant workspace as `sh <repo-root>/ci/cargo.sh audit`. `cargo audit` isn't part of cargo and isn't a standing core toolchain tool; it is pinned as `cargo:cargo-audit` in `mise/config.optional.toml` and installed on demand with the optional Cargo-backed tools ([`local-tools.md`](../../topics/local-tools.md) § Toolchain provisioning policy): `sh ci/impl-toolchain.sh install-report-tools`. It runs *only* here, never as a CI gate — a security advisory is external, time-varying state, so gating `ci/all.sh` on it would redden unrelated PRs the day an advisory drops.
+Discover candidates with the mise commands above, `npm outdated`, and `kio-ci exec cargo update --dry-run` from each Cargo workspace, plus the advisory / EOL sources above — then filter to the ones with a reason. Security and unmaintained advisories come from `npm audit` (built into npm) and Cargo's `cargo audit`, invoked from the relevant workspace as `kio-ci exec --toolchain=rust --helpers=cargo:cargo-audit -- cargo audit`. `cargo audit` isn't part of cargo and isn't a standing core toolchain tool; it is pinned as `cargo:cargo-audit` in `.mise/config.optional.toml` and installed on demand with the optional Cargo-backed tools ([`local-tools.md`](../../topics/local-tools.md) § Toolchain provisioning policy): `kio-ci toolchain install rust --helpers=cargo:cargo-audit`. It runs *only* here, never as a CI gate — a security advisory is external, time-varying state, so gating `kio-ci test run` on it would redden unrelated PRs the day an advisory drops.
 
 **"No reason" is a checked conclusion, not a default.** It means *no reason detected after running every detector you have* (the audits, `endoflife.date` / the release-policy page, the deprecation linters) — never a proof of safety. "`npm audit` clean" is "no *published* advisory," not "secure"; `endoflife.date` silence is "maintained" *or* "not tracked." A detector that's missing or inconclusive (no EOL data, an unqueryable advisory source, a transitive dep's unknown maintenance) is an **unknown** — it routes to the blind-spot fallback or gets flagged, it does *not* count as clear. So the per-candidate check is mandatory, and the report names which detectors ran — a "stayed put" must mean "checked and clear," not "didn't look."
 
@@ -130,7 +133,7 @@ Discover candidates with the mise commands above, `npm outdated`, and `sh <repo-
 
 Trace the [storage impact](../../topics/caches.md#registration), including delegated downloads and installed versions. Update the [machine record](../../topics/scratchpad.md#ci-machines) within the authorized scope.
 
-Apply the bump, regenerate the lock (`sh <repo-root>/ci/cargo.sh update -p <crate>` from the affected Cargo workspace, the npm lock, `mise lock`), and fix what breaks — **mechanically**. A fix adapts the consumer to the dependency's changed API or behavior (a rename, a changed signature, a moved import, a clippy adaptation). It never reshapes Kio to dodge a failure:
+Apply the bump, regenerate the lock (`kio-ci exec cargo update -p <crate>` from the affected Cargo workspace, the npm lock, `mise lock`), and fix what breaks — **mechanically**. A fix adapts the consumer to the dependency's changed API or behavior (a rename, a changed signature, a moved import, a clippy adaptation). It never reshapes Kio to dodge a failure:
 
 - If a bump surfaces a *real* bug — a clippy promotion exposes a genuine issue, a runtime release makes emitted code violate spec — **fix the bug and land a focused regression golden**, per `AGENTS.md` § Universal rules ("Bugs surface; never hide them"; a bug fix lands with a dedicated golden). Don't silence the lint or loosen the golden.
 - Don't reshape source or goldens to pass — `AGENTS.md` § Universal rules, "Goldens demonstrate behavior, not workarounds."

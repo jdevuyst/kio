@@ -2,13 +2,10 @@
 # SUBJECT: A source row and a retained callback use their own Haskell types after a nominal becomes a row.
 # CONTRACT: specs/backends/haskell.md, item naming and boundary views.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.haskell-episode.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
+scratch=$PWD
 CABAL_DIR="$scratch/cabal"
 export CABAL_DIR
 unset CABAL_CONFIG
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
 cp -R reintroduced "$scratch/next"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

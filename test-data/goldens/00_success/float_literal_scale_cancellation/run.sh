@@ -1,9 +1,6 @@
 #!/bin/sh
-# Long decimal coefficients can cancel a large exponent before IEEE rounding.
-# Generate the ordinary source to keep this exact regression compact on disk.
 set -eu
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 cp workdir/float_literal_scale_cancellation.pkg.kio "$work/"
 cd "$work"
 awk 'BEGIN {

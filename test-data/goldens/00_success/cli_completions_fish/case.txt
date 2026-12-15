@@ -1,0 +1,11 @@
+`kio completions fish` prints a fish completion script to stdout
+and exits 0. The script's exact text is implementation-specific
+(same convention `specs/exit-codes.md` applies to tool output), so
+the case pins behavior, not bytes: a non-empty script, the
+load-bearing `complete -c kio` directive, and a `__fish_use_sub-
+command` offer for every subcommand the bare `kio` usage
+advertises. When a `fish` is on PATH, the script is additionally
+syntax-checked with `fish --no-execute`.
+
+Success emits nothing on stdout/stderr — the assertions are the
+contract; expected.stdout / expected.stderr are empty.

@@ -1,0 +1,1 @@
+SUBJECT: Type declarations follow the same letter-then-digit word boundary.

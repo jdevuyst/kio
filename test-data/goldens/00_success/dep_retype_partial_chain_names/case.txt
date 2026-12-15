@@ -1,0 +1,3 @@
+A module-form retype may feed a later per-type retype. Only that named
+newtype continues through the later edge; its siblings remain bound to the
+intermediate module. HERMETIC + DETERMINISTIC.

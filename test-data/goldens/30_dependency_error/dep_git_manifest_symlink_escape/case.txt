@@ -1,0 +1,5 @@
+A symlinked manifest outside the checkout is rejected.
+A custom script supplies a hermetic local Git repository. Selection fails
+before a first lock or materialized tree is written, in preview and on fetch.
+This witness requires real filesystem symlinks; copying a link's contents
+cannot count as containment evidence, including on Windows shell routes.

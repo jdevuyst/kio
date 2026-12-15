@@ -1,10 +1,7 @@
 #!/bin/sh
-# The nearest prose hint remains useful, but an unsafe replacement is absent.
-# JS only routes this frontend diagnostic; no backend artifact is consumed.
 set -eu
 cd workdir
-capture=$(mktemp)
-trap 'rm -f "$capture"' EXIT HUP INT TERM
+capture=$(mktemp "${TMPDIR:?}/capture.XXXXXXXX")
 status=0
 "$KIO_BIN" check 2>"$capture" || status=$?
 cat "$capture" >&2

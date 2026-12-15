@@ -1,9 +1,7 @@
 #!/bin/sh
-# A visibility fact is useful context, but it is not itself a concrete fix.
 set -u
 
 scratch=$(mktemp -d "${TMPDIR:?}/private-member-fact.XXXXXX") || exit 1
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
 
 cd workdir || exit 1
 "$KIO_BIN" check >"$scratch/stdout" 2>"$scratch/stderr"

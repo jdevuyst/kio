@@ -1,0 +1,1 @@
+JS is only a routing target: this case checks source parsing and typing.

@@ -1,8 +1,4 @@
 #!/bin/sh
-# POC for `dict` -- an ordered key-value map backed by a red-black
-# balanced tree. The root package is the reusable comparator-explicit
-# library; `demo/` imports it as a dependency and supplies runner-facing
-# host adapters plus I32 demo operators.
 set -u
 cd workdir || exit
 "$KIO_BIN" dep fetch >/dev/null || exit

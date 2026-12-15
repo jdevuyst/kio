@@ -1,9 +1,4 @@
 #!/bin/sh
-# The git-dependency commands compute an unsealed dependency's contract from
-# signatures alone. This case pins the real CLI path: body-only imports of
-# surface declarations do not enter the digest, alpha-renaming universal and
-# existential binders keeps it stable, and invalid signature declarations
-# reject a later re-pin before the lock moves.
 set -u
 
 fail() {
@@ -13,8 +8,7 @@ fail() {
 
 command -v git >/dev/null 2>&1 || fail "git is required for this test"
 
-scratch=$(mktemp -d) || fail "cannot make scratch directory"
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || fail "cannot make scratch directory"
 
 KIO_CACHE_HOME="$scratch/kio-cache"
 export KIO_CACHE_HOME

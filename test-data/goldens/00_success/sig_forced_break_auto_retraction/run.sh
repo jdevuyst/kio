@@ -1,24 +1,7 @@
 #!/bin/sh
-# Forced-break auto-retraction: a break force-recorded into the OPEN
-# (unsealed) draft disappears once the source is reconciled back to the
-# last sealed contract — the draft is recomputed from scratch every run
-# as `diff(sealed, live)`, so a no-longer-present break is no longer
-# recorded.
-#
-# Seal v(1) with `pub fn serve`. Drop `serve` and `stage --force` the
-# break into the open v(2) draft (status 82). Then RESTORE the sealed
-# shape (re-add `pub fn serve`) and re-stage:
-#
-#   (1) `kio sig status` returns to 0; and
-#   (2) the open draft no longer carries a `v(2)` block at all (and so no
-#       `breaking { }` section) — the forced break self-retracted.
-#
-# The flow mutates (rewrites `api.kio`, writes `app.sig.kio`), so it runs
-# in a private scratch copy of `workdir`.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

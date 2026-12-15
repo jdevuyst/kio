@@ -1,0 +1,461 @@
+//! Completed observations inform dispatch and live estimates only.
+//! No cache hit or verdict can come from here.
+use super::{
+    Task,
+    observations::{Monitor, Observations},
+};
+use crate::scratch;
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    hash::{DefaultHasher, Hash, Hasher},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+const LIMIT: u64 = 2 * 1024 * 1024;
+const LIFETIME: Duration = Duration::from_secs(30 * 86400);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Scope {
+    Broad,
+    Focused,
+}
+
+type Timings = BTreeMap<u64, u64>;
+
+struct Store(PathBuf);
+struct Record {
+    timestamp: Duration,
+    scope: Scope,
+    path: PathBuf,
+}
+
+impl Record {
+    fn from_file(path: PathBuf) -> Option<Self> {
+        let name = path.file_name()?.to_str()?;
+        let (time, rest) = name.strip_suffix(".json")?.split_once('-')?;
+        let (pid, scope) = rest.split_once('-')?;
+        if time.len() != 20
+            || !time.bytes().all(|b| b.is_ascii_digit())
+            || pid.parse::<u32>().is_err()
+        {
+            return None;
+        }
+        let scope = match scope {
+            "broad" => Scope::Broad,
+            "focused" => Scope::Focused,
+            _ => return None,
+        };
+        Some(Self {
+            timestamp: Duration::from_nanos(time.parse().ok()?),
+            scope,
+            path,
+        })
+    }
+
+    fn load(&self) -> Option<Timings> {
+        let meta = self.path.symlink_metadata().ok()?;
+        if !meta.is_file() || meta.len() > LIMIT {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        File::open(&self.path)
+            .ok()?
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > LIMIT {
+            return None;
+        }
+        let mut json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        if json["file"].as_str() != self.path.file_name()?.to_str() {
+            return None;
+        }
+        match (json["format"].as_str()?, json.as_object()?.len()) {
+            ("kio-ci-service-v1", 3) => (),
+            ("kio-ci-service-v2", 4) => {
+                serde_json::from_value::<Observations>(json["observations"].take()).ok()?;
+            }
+            _ => return None,
+        }
+        serde_json::from_value(json["us"].take()).ok()
+    }
+}
+
+impl Store {
+    fn visit(&self, now: Duration, prune: bool, mut visit: impl FnMut(Timings)) -> io::Result<()> {
+        let mut records = fs::read_dir(&self.0)?
+            .filter_map(|item| Record::from_file(item.ok()?.path()))
+            .collect::<Vec<_>>();
+        records.sort_unstable_by(|a, b| {
+            b.timestamp
+                .cmp(&a.timestamp)
+                .then_with(|| b.path.cmp(&a.path))
+        });
+        let (mut broad, mut focused) = (10, 20);
+        // Bound work even after failed cleanup. Partial writes and files
+        // in another format never count toward either quota.
+        for record in records.into_iter().take(96) {
+            let Some(age) = now.checked_sub(record.timestamp) else {
+                continue;
+            };
+            let left = match record.scope {
+                Scope::Broad => &mut broad,
+                Scope::Focused => &mut focused,
+            };
+            let expired = age > LIFETIME || *left == 0;
+            if expired && !prune {
+                continue;
+            }
+            let Some(data) = record.load() else { continue };
+            if expired {
+                // Published names are immutable. Two collectors can retire
+                // the same completed file without touching any writer.
+                if let Err(e) = fs::remove_file(&record.path)
+                    && e.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(e);
+                }
+            } else {
+                *left -= 1;
+                visit(data);
+            }
+        }
+        Ok(())
+    }
+
+    fn publish(
+        &self,
+        now: Duration,
+        scope: Scope,
+        times: Timings,
+        observations: Observations,
+    ) -> io::Result<()> {
+        let kind = match scope {
+            Scope::Broad => "broad",
+            Scope::Focused => "focused",
+        };
+        let name = format!("{:020}-{}-{kind}.json", now.as_nanos(), std::process::id());
+        let path = self.0.join(&name);
+        let tmp = path.with_extension("tmp");
+        let data = serde_json::to_vec(
+            &serde_json::json!({"format":"kio-ci-service-v2","file":name,"us":times,"observations":observations}),
+        )?;
+        if data.len() as u64 > LIMIT {
+            return Err(io::Error::other("run too large for scheduling history"));
+        }
+        let mut file = File::create_new(&tmp)?;
+        // Linking the fully written file never replaces another result.
+        let write = file.write_all(&data);
+        drop(file);
+        let publish = write.and_then(|()| fs::hard_link(&tmp, &path));
+        let cleanup = fs::remove_file(&tmp);
+        publish.and(cleanup)?;
+        self.visit(now, true, |_| {})
+    }
+}
+
+fn clock() -> io::Result<Duration> {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(io::Error::other)
+}
+
+pub(super) struct Forecast<'a> {
+    pub workers: usize,
+    // Minimum, lower median and maximum service time in microseconds.
+    pub times: BTreeMap<&'a str, [u64; 3]>,
+}
+
+pub(super) struct History<'a> {
+    pub monitor: Monitor,
+    pub forecast: Forecast<'a>,
+    root: &'a Path,
+    scope: Scope,
+    keys: BTreeMap<&'a str, u64>,
+    predicted: BTreeMap<&'a str, u64>,
+    measured: Timings,
+}
+
+impl<'a> History<'a> {
+    pub(super) fn open<'r>(
+        root: &'a Path,
+        scope: Scope,
+        plan: &'a BTreeMap<String, Task>,
+        runs: impl IntoIterator<Item = &'r super::cases::Run>,
+        workers: usize,
+    ) -> Result<Self, String> {
+        let store = Store(scratch::machine_directory(root, "scheduling")?);
+        let mut environment = DefaultHasher::new();
+        (
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            workers,
+            std::env::var_os("KIO_CI_SCHEDULE_COMPILER_JOBS"),
+        )
+            .hash(&mut environment);
+        for run in runs {
+            run.hash_tools(&mut environment)
+        }
+        let keys = plan
+            .iter()
+            .map(|(id, task)| {
+                // These hashes are disposable matching hints, never evidence
+                // that an input, artifact or tool can be reused.
+                let mut key = environment.clone();
+                match task {
+                    Task::Repository(super::Operation::FormatComments(batch)) => {
+                        (id, batch.count).hash(&mut key)
+                    }
+                    Task::Repository(_) => id.hash(&mut key),
+                    Task::Case(job) => (job.case_name(id), job.description()).hash(&mut key),
+                }
+                (id.as_str(), key.finish())
+            })
+            .collect::<BTreeMap<_, _>>();
+        // Multiple jobs can share a service key. A completed run must
+        // contribute at most one observation per key.
+        let mut observations = keys
+            .values()
+            .map(|&key| (key, Vec::<u64>::new()))
+            .collect::<BTreeMap<_, _>>();
+        let now = clock().map_err(|e| e.to_string())?;
+        store
+            .visit(now, false, |times| {
+                for (key, time) in times {
+                    if let Some(samples) = observations.get_mut(&key)
+                        && time != 0
+                    {
+                        samples.push(time);
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        for samples in observations.values_mut() {
+            samples.sort_unstable();
+        }
+        let mut predicted = BTreeMap::new();
+        let mut forecast = Forecast {
+            workers,
+            times: BTreeMap::new(),
+        };
+        for (&id, key) in &keys {
+            let samples = &observations[key];
+            if let (Some(&lo), Some(&hi)) = (samples.first(), samples.last()) {
+                let median = samples[(samples.len() - 1) / 2];
+                predicted.insert(id, median);
+                if samples.len() >= 3 {
+                    forecast.times.insert(id, [lo, median, hi]);
+                }
+            }
+        }
+        Ok(Self {
+            root,
+            scope,
+            keys,
+            predicted,
+            forecast,
+            monitor: Monitor::default(),
+            measured: Timings::new(),
+        })
+    }
+
+    pub(super) fn predictions(&self) -> &BTreeMap<&'a str, u64> {
+        &self.predicted
+    }
+
+    pub(super) fn record(&mut self, id: &str, duration: Duration) {
+        self.measured
+            .insert(self.keys[id], duration.as_micros().max(1) as u64);
+    }
+
+    pub(super) fn save(self) -> Result<(), String> {
+        let store = Store(scratch::machine_directory(self.root, "scheduling")?);
+        let now = clock().map_err(|e| e.to_string())?;
+        store
+            .publish(now, self.scope, self.measured, self.monitor.summary)
+            .map_err(|e| e.to_string())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Fixture(Store);
+    impl Fixture {
+        fn new() -> Self {
+            static ID: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "kio-ci-history-{}-{}",
+                std::process::id(),
+                ID.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(Store(path))
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0.0).unwrap()
+        }
+    }
+
+    #[test]
+    fn only_retire_owned_complete_runs_with_separate_quotas() {
+        let fixture = Fixture::new();
+        let store = &fixture.0;
+        for i in 1..=34 {
+            store
+                .publish(
+                    Duration::from_secs(i),
+                    if i <= 12 {
+                        Scope::Broad
+                    } else {
+                        Scope::Focused
+                    },
+                    Timings::from([(i, 25)]),
+                    Observations::default(),
+                )
+                .unwrap();
+        }
+        let mut seen = Vec::new();
+        let time = Duration::from_secs(34);
+        store
+            .visit(time, false, |times| seen.extend(times.into_keys()))
+            .unwrap();
+        let wanted = (3..=12).chain(15..=34).rev().collect::<Vec<_>>();
+        assert_eq!(seen, wanted);
+        assert_eq!(store.0.read_dir().unwrap().count(), 30);
+        let sample = store.0.read_dir().unwrap().next().unwrap().unwrap().path();
+        let other = store.0.join("00000000000000000004-3-broad.json");
+        fs::copy(&sample, &other).unwrap();
+        let bad = store.0.join("00000000000000000005-3-broad.json");
+        fs::write(&bad, "not JSON").unwrap();
+        let future = store.0.join("00000000000000000006-3-broad.json");
+        fs::write(&future, r#"{"format":"other"}"#).unwrap();
+        let large = store.0.join("00000000000000000007-3-broad.json");
+        File::create_new(&large)
+            .unwrap()
+            .set_len(LIMIT + 1)
+            .unwrap();
+        let pending = bad.with_extension("tmp");
+        fs::write(&pending, "unfinished").unwrap();
+        let note = store.0.join("notes.md");
+        fs::write(&note, "preserve").unwrap();
+        #[cfg(unix)]
+        let link = store.0.join("00000000000000000008-3-broad.json");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&bad, &link).unwrap();
+        let stale = time + LIFETIME + Duration::from_secs(1);
+        store.visit(stale, false, |_| panic!("expired")).unwrap();
+        assert!(sample.exists());
+        store.visit(stale, true, |_| panic!("expired")).unwrap();
+        assert!(!sample.exists());
+        for file in [other, bad, future, large, pending, note] {
+            assert!(file.exists())
+        }
+        #[cfg(unix)]
+        assert!(link.is_symlink());
+    }
+
+    #[test]
+    fn older_timings_remain_readable_and_unrecognized_diagnostics_are_preserved() {
+        let fixture = Fixture::new();
+        let store = &fixture.0;
+        let now = Duration::from_secs(10);
+        let legacy = "00000000001000000000-1-broad.json";
+        let path = store.0.join(legacy);
+        let data = serde_json::json!({"format":"kio-ci-service-v1","file":legacy,"us":{"7":23}});
+        fs::write(&path, data.to_string()).unwrap();
+        let future = "00000000002000000000-1-broad.json";
+        let other = store.0.join(future);
+        let mut summary = serde_json::to_value(Observations::default()).unwrap();
+        summary["future"] = true.into();
+        let data = serde_json::json!({"format":"kio-ci-service-v2","file":future,"us":{"7":87},"observations":summary});
+        fs::write(&other, data.to_string()).unwrap();
+        let mut samples = Vec::new();
+        store
+            .visit(now, false, |times| samples.push(times[&7]))
+            .unwrap();
+        assert_eq!(samples, [23]);
+        store
+            .visit(now + LIFETIME, true, |_| panic!("expired"))
+            .unwrap();
+        assert!(!path.exists());
+        assert!(other.exists());
+    }
+
+    #[test]
+    fn dispatch_uses_completed_observations_with_matching_capacity() {
+        let fixture = Fixture::new();
+        let root = &fixture.0.0;
+        let plan = super::super::CHECKS
+            .iter()
+            .take(4)
+            .map(|check| {
+                (
+                    check.id.to_string(),
+                    check.plan(&mut Default::default()).unwrap(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let open = |workers| History::open(root, Scope::Focused, &plan, None, workers).unwrap();
+        let id = plan.last_key_value().unwrap().0.as_str();
+        let mut cancelled = open(2);
+        cancelled.record(id, Duration::from_secs(100));
+        drop(cancelled);
+        assert!(open(2).predictions().is_empty());
+        let mut completed = open(2);
+        completed.record(id, Duration::from_micros(300));
+        completed.save().unwrap();
+        let repeated = open(2);
+        assert_eq!(repeated.predictions()[id], 300);
+        assert!(open(3).predictions().is_empty());
+        let mut dispatched = super::super::dispatch(&plan, 2, Some(repeated.predictions()));
+        assert_eq!(dispatched.next().unwrap().0, id);
+        assert_eq!(dispatched.count() + 1, plan.len());
+        assert!(repeated.forecast.times.is_empty());
+        for value in [400, 200] {
+            let mut sample = open(2);
+            sample.record(id, Duration::from_micros(value));
+            sample.save().unwrap();
+        }
+        assert_eq!(open(2).forecast.times[id], [200, 300, 400]);
+        assert!(open(3).forecast.times.is_empty());
+    }
+
+    #[test]
+    fn concurrent_publication_never_replaces_a_record() {
+        let fixture = Fixture::new();
+        let store = &fixture.0;
+        let timestamp = Duration::from_secs(17);
+        std::thread::scope(|scope| {
+            let workers = (0..4)
+                .map(|id| {
+                    scope.spawn(move || {
+                        store.publish(
+                            timestamp,
+                            Scope::Focused,
+                            Timings::from([(42, id)]),
+                            Observations::default(),
+                        )
+                    })
+                })
+                .collect::<Vec<_>>();
+            let successes = workers
+                .into_iter()
+                .map(|w| w.join().unwrap())
+                .filter(Result::is_ok)
+                .count();
+            assert_eq!(successes, 1);
+        });
+        let mut ids = Vec::new();
+        store
+            .visit(timestamp, false, |data| ids.push(data[&42]))
+            .unwrap();
+        assert_eq!(ids.len(), 1);
+        assert_eq!(store.0.read_dir().unwrap().count(), 1);
+    }
+}

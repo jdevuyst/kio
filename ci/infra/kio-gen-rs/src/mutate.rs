@@ -88,19 +88,23 @@ pub fn pick<R: Rng>(rng: &mut R) -> Mutation {
 
 /// Apply a mutation to a valid program. Returns the mutated package
 /// files alongside the labeled exit code and category.
-pub fn apply(prog: &Program, mutation: Mutation) -> (Vec<(String, String)>, u32, &'static str) {
+pub fn apply(
+    prog: &Program,
+    mutation: Mutation,
+    sources: &crate::MacroSources,
+) -> (Vec<(String, String)>, u32, &'static str) {
     let mut prog_for_render = match mutation {
         Mutation::NameRes => wrap_with_unbound_let(prog),
         Mutation::Type => wrap_with_type_mismatch_let(prog),
         Mutation::Parse | Mutation::Import | Mutation::Macro => prog.clone(),
     };
     prog_for_render.control_probe = None;
-    let mut files = emit::render_package_files(&prog_for_render);
+    let mut files = emit::render_package_files(&prog_for_render, sources);
 
     match mutation {
         Mutation::Parse => corrupt_parse(&mut files),
         Mutation::Import => corrupt_import(&mut files),
-        Mutation::Macro => corrupt_macro(&mut files),
+        Mutation::Macro => corrupt_macro(&mut files, sources),
         Mutation::NameRes | Mutation::Type => {}
     }
 
@@ -188,7 +192,7 @@ fn corrupt_parse(files: &mut [(String, String)]) {
     source.push_str("\n@\n");
 }
 
-fn corrupt_macro(files: &mut Vec<(String, String)>) {
+fn corrupt_macro(files: &mut Vec<(String, String)>, sources: &crate::MacroSources) {
     // Append a top-level `fn` whose body is `into("…")` checked
     // against an `I32` return type. The fn-return position is a
     // check site for `into`, and there is no `String → I32`
@@ -206,7 +210,7 @@ fn corrupt_macro(files: &mut Vec<(String, String)>) {
     // time, and this mutation appends the `into` call to the raw text,
     // so inject the import and support files when absent. Otherwise the
     // call would fail before the intended exit 15 no-coercion error.
-    emit::add_macro_support_files(files);
+    emit::add_macro_support_files(files, sources);
     // Of the bundled support modules only `testapi` declares `host`
     // items; it is reachable from the bridged `prog` module through the
     // injected `algebraic_macros` import, so the bridge-
@@ -307,11 +311,13 @@ mod tests {
         for surface_mode in [false, true] {
             let prog = program(surface_mode);
             for candidate in [prog.clone(), shrink::minimize_body(&prog)] {
-                let mut original = emit::render_package_files(&candidate);
+                let mut original =
+                    emit::render_package_files(&candidate, kio_gen::macro_sources().unwrap());
                 let original_package = package_kio_mut(&mut original);
                 let (prefix, _) = original_package.split_once("bridge {\n").unwrap();
                 for mutation in [Mutation::Import, Mutation::Macro] {
-                    let (mut files, exit, category) = apply(&candidate, mutation);
+                    let (mut files, exit, category) =
+                        apply(&candidate, mutation, kio_gen::macro_sources().unwrap());
                     assert_eq!(
                         (exit, category),
                         (mutation.exit_code(), mutation.category())
@@ -346,7 +352,11 @@ mod tests {
         for surface_mode in [false, true] {
             let prog = program(surface_mode);
             for candidate in [prog.clone(), shrink::minimize_body(&prog)] {
-                let (files, exit, category) = apply(&candidate, Mutation::Import);
+                let (files, exit, category) = apply(
+                    &candidate,
+                    Mutation::Import,
+                    kio_gen::macro_sources().unwrap(),
+                );
                 assert_eq!((exit, category), (12, "12_import_error"));
                 assert!(Mutation::Import.preserves_kio_prime_grammar());
                 let source = root(&files);
@@ -366,7 +376,8 @@ mod tests {
     fn macro_mutation_prepares_its_failure_inputs() {
         for surface_mode in [false, true] {
             let prog = shrink::minimize_body(&program(surface_mode));
-            let (files, exit, category) = apply(&prog, Mutation::Macro);
+            let (files, exit, category) =
+                apply(&prog, Mutation::Macro, kio_gen::macro_sources().unwrap());
             assert_eq!((exit, category), (15, "15_macro_error"));
             assert!(!Mutation::Macro.preserves_kio_prime_grammar());
             let source = root(&files);

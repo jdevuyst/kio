@@ -1,10 +1,7 @@
 #!/bin/sh
 # SUBJECT: Saturated nominal and parameterized-host value carriers are their own descriptors.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust-direct-carrier.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 rustc --edition=2024 -F unsafe-code --crate-name direct_carrier --crate-type=rlib out/rust/src/lib.rs -o "$scratch/libdirect_carrier.rlib"

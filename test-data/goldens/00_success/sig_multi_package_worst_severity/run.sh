@@ -1,25 +1,7 @@
 #!/bin/sh
-# Multi-package `kio sig status` reports the *worst* severity across the
-# discovered packages (the CI gate wants the loudest verdict), per the
-# rank `80 > 82 > 81 > 0` in `more_severe_status` / `status_rank`.
-#
-# With no selector, `kio sig` fans out over every package in the cwd
-# subtree (here `pkg_a` + `pkg_b`) and combines each per-package code.
-# Two pairings pin the rank:
-#
-#   (1) A = 82 (recorded-unsealed-break) vs B = 81 (stale-but-
-#       compatible) -> overall 82, NOT 81 (unsealed-break outranks
-#       stale).
-#   (2) A = 80 (unrecorded break) vs B = 82 (recorded-unsealed-break)
-#       -> overall 80, NOT 82 (unrecorded incompatibility is the top of
-#       the order).
-#
-# The flow rewrites each package's `*.sig.kio` + source to stand up the
-# two pairings, so it runs in a private scratch copy of `workdir`.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp -R workdir/pkg_a workdir/pkg_b "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

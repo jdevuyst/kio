@@ -3,10 +3,7 @@
 # CONTRACT: specs/backends/ts.md § Deprecated host items
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.ts-deprecated-host.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 mkdir -p "$scratch/host-check"
 

@@ -2,9 +2,7 @@
 # SUBJECT: Signature bytes partition Rust artifact-cache entries before sealed removals change emitted host declarations.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 rm -rf "$scratch/out"
 cd "$scratch"
 

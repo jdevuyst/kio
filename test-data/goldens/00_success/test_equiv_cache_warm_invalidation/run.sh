@@ -1,8 +1,7 @@
 #!/bin/sh
 set -eu
 
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
 
 mkdir "$scratch/pkg"
 cp -R workdir/. "$scratch/pkg/"

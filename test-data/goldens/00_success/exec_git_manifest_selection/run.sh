@@ -1,18 +1,11 @@
 #!/bin/sh
-# Two nested packages share a Git checkout and internal names but remain
-# independent aliases. A shallow decoy must not affect explicit selection.
-# Runtime output proves fetch pinning, update, and same-commit selector
-# change/removal/addition. A missing selected manifest aborts all staged locks.
-# Custom scripting supplies the hermetic local Git repository and moving ref.
-# Direct Prime execution is excluded because ordinary calls infer type arguments.
 set -u
 
 fail() {
   printf '%s\n' "$*" >&2
   exit 1
 }
-scratch=$(mktemp -d) || fail "cannot make fixture directory"
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || fail "cannot make fixture directory"
 cp -R workdir "$scratch/consumer" || fail "copy consumer"
 cp -R library "$scratch/repository" || fail "copy repository"
 KIO_CACHE_HOME="$scratch/cache"

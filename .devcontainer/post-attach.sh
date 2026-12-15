@@ -42,7 +42,7 @@ sh "$SCRIPT_DIR/refresh-kio.sh"
 # package` locally.
 #
 # $KIO_DEVCONTAINER_VSIX overrides the location. The lifecycle check at
-# ci/checks/orchestrators/devcontainer-lifecycle.sh runs this hook for
+# The devcontainer lifecycle check runs this hook for
 # real — a VS Code Server it staged, a .vsix it built — and it has no
 # image to read /opt from.
 VSIX=${KIO_DEVCONTAINER_VSIX:-/opt/kio-extension/kio.vsix}

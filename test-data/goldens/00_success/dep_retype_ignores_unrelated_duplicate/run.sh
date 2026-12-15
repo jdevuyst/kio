@@ -1,8 +1,4 @@
 #!/bin/sh
-# A retype's semantic projection is limited to its source and target modules'
-# transitive import closure. An unrelated module on disk therefore cannot make
-# `dep fetch` fail merely because the retype payload checker has no reason to
-# inspect it. HERMETIC + DETERMINISTIC.
 set -u
 
 fail() {
@@ -10,8 +6,7 @@ fail() {
   exit 1
 }
 
-scratch=$(mktemp -d) || fail "cannot make scratch directory"
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || fail "cannot make scratch directory"
 
 cp -R workdir "$scratch/consumer" || fail "cannot copy consumer fixture"
 cp -R library "$scratch/library" || fail "cannot copy dependency fixture"

@@ -632,7 +632,7 @@ fn surface_forms_appear_in_corpus() {
         .iter()
         .filter(|p| p.surface_mode && !p.user_macros.is_empty())
     {
-        let pkg = kio_gen::emit::render_package_files(p);
+        let pkg = kio_gen::emit::render_package_files(p, kio_gen::macro_sources().unwrap());
         let generated = pkg
             .iter()
             .find(|(n, _)| n.ends_with("kio_gen_macros.kio"))
@@ -754,7 +754,7 @@ fn surface_forms_appear_in_corpus() {
     // Spot-check the equiv block is actually written out by rendering
     // one surface_mode program to its package files.
     if let Some(p) = progs.iter().find(|p| p.surface_mode) {
-        let pkg = kio_gen::emit::render_package_files(p);
+        let pkg = kio_gen::emit::render_package_files(p, kio_gen::macro_sources().unwrap());
         let root = pkg
             .iter()
             .find(|(n, _)| n == "workdir/prog.kio")

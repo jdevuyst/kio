@@ -91,7 +91,7 @@ For other paths it records tagged Unix bytes or Windows UTF-16 code units.
 The corpus checker reconstructs paths with the host's filesystem encoding.
 [Key and cache round-trip tests](../../../kio-rs/src/cache/package_check.rs) ·
 [Path codec](../../../kio-rs/src/native_path.rs) ·
-[Report consumer](../../../ci/infra/corpus-warnings.py)
+[Report consumer](../../../ci/src/diagnostics.rs)
 
 The argument assumes honest cache writers, unchanged inputs throughout each
 check, no collision for the compared digests, and a complete source map and
@@ -110,7 +110,7 @@ Verus begins with the fingerprint and the decoded diagnostic vector. Its
 claim excludes file I/O, concurrent directory mutation, correctness of warning
 analysis and editor diagnostics.
 [Unix CLI control](../../../kio-rs/tests/package_check_cache_skip.rs) ·
-[Harness path controls](../../../ci/checks/repo-lint/kio-prime-roundtrip-batching-selftest.sh)
+[Harness path controls](../../../ci/src/diagnostics.rs)
 
 ## Source eligibility and documentation locations
 
@@ -220,11 +220,12 @@ Changing the sole remaining receipt's source identity forces ordinary
 validation again. The final refresh agrees with a cache-disabled check.
 [Compiler comparison](native.py)
 
-The Python corpus harness has its own check using a recording compiler. It
-exercises cache permission for the authored workdir, uncached helper and
-explicit-oracle checks, and rejection of a successful run without its warning
-report. That check covers harness policy separately from the Rust proof.
-[Harness self-test](../../../ci/checks/repo-lint/kio-prime-roundtrip-batching-selftest.sh)
+The corpus harness checks which packages need warning reports and
+whether each command produced the expected evidence. Its tests distinguish
+authored inputs from generated packages and exercise missing reports.
+These checks cover harness policy separately from the Rust proof.
+[Package inventory](../../../ci/src/checks/warnings/inventory.rs) ·
+[Report controls](../../../ci/tests/exec/proxy.rs)
 
 Run `sh verification/check.sh` to use the ordinary proof entry. To run just
 this subject, set `TMPDIR` and `VERUS` to the pinned verifier environment and

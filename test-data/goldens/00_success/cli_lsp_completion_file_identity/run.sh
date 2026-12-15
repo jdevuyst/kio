@@ -1,5 +1,4 @@
 #!/bin/sh
-# These requests exercise syntax-backed identity, independent of typed readiness.
 set -eu
 cd workdir
 node --input-type=module <<'JS'

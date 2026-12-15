@@ -1,0 +1,2 @@
+JS only routes this shared build-preflight diagnostic; no emitted host file
+is consumed. The subject is preservation of the compiler's own source input.

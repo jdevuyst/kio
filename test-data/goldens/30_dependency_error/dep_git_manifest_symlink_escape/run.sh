@@ -1,16 +1,10 @@
 #!/bin/sh
-# A symlinked manifest outside the checkout is rejected.
-# A custom script supplies a hermetic local Git repository. Selection fails
-# before a first lock or materialized tree is written, in preview and on fetch.
-# This witness requires real filesystem symlinks; copying a link's contents
-# cannot count as containment evidence, including on Windows shell routes.
 set -u
 fail() {
   printf '%s\n' "$*" >&2
   exit 1
 }
-scratch=$(mktemp -d) || fail "create fixture directory"
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || fail "create fixture directory"
 cp -R workdir "$scratch/consumer" || fail "copy consumer"
 cp -R library "$scratch/repository" || fail "copy repository"
 repository="$scratch/repository"

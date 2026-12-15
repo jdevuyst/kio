@@ -1,0 +1,1 @@
+A standalone dot is native structure, not a fixed operator word.

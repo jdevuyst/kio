@@ -1,0 +1,2 @@
+Both unsealed source projection and sealed history replay resolve bodyless
+contracts. Their compile-time type imports do not authorize Prime execution.

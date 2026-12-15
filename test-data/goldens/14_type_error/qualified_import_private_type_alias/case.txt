@@ -1,0 +1,1 @@
+A qualified module alias does not expose a private transparent type alias.

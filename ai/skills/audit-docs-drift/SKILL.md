@@ -25,7 +25,7 @@ For each file under `docs/` (`tutorials/`, `guides/`, `hosts/`):
   an adjacent link to the shared contract. Neither may assign the backend a
   version, maturity tier, or other stability label, and any concrete
   known-caveat banner must appear in both with the same breakage and host
-  action. Run `sh ci/checks/repo-lint/backend-api-stability.sh` for exact
+  action. Run `kio-ci test run repo-lint/backend-api-stability` for exact
   values, complete backend/guide coverage, the new-backend `evolving` default,
   rename semantics, timely field introduction, and transition records.
 
@@ -33,16 +33,16 @@ For each file under `docs/` (`tutorials/`, `guides/`, `hosts/`):
 
 `docs/` snippets use Kiodoc (GitHub-flavored Markdown + fence attributes for runnable / validatable Kio snippets). The default expectation is that docs snippets are checked by `kio doc check`; `{ignore}` is a last resort, not a convenience flag.
 
-- Find every Kio code block in `docs/**/*.md`.
-- Apply `ai/topics/docs.md`'s "Examples make their relevant dependencies
-  visible" rule across tutorials, guides, case studies, and host guides,
-  including their host-language examples. Compare rendered reader content
-  with hidden Kiodoc harnesses. Flag semantic helpers or setup essential to
-  understanding an example or reproducing its advertised task that appear
-  only in hidden validation code, without a visible explanation or direct
-  prerequisite link. Distinguish incidental validation scaffolding and clearly
-  labeled illustrative fragments; do not require every snippet to be a
-  standalone program. Passing snippets do not establish reader completeness.
+- Apply the [Kiodoc example review](../../topics/docs.md#reviewing-kiodoc-markdown) to every
+  example in `docs/**/*.md`, including blog posts, or to each document
+  selected for a focused audit. Follow the visible steps and reconstruct
+  what Kiodoc actually checks. Verify both against observed behavior.
+  Check a declared exit code against the actual process even when the
+  prose omits it and `kio doc check` passes.
+- Check that essential setup is visible or directly linked. Allow incidental
+  harness scaffolding and clearly identified fragments. Report missing
+  prerequisites, discrepancies and limits on reproduction. Preserve the
+  [blog rules](../../topics/docs.md#blog-posts) for protected posts.
 - For each page, compare its first use of each library with the imports in
   hidden harnesses, file fences and the package's `support` roots. Follow the
   link a reader sees. A catalogue below the setup steps cannot supply them.
@@ -55,7 +55,7 @@ For each file under `docs/` (`tutorials/`, `guides/`, `hosts/`):
   Record the page, first use, steps and result, including any untested paths.
   Where network access is unavailable, verify a local source separately and
   identify the Git steps that remain unchecked.
-- Run `kio doc check` from `docs/` when the working tree has a `kio` binary; report any failures. If no binary is available, inspect snippets manually against the current spec and implementation.
+- If a required tool is unavailable, inspect the examples against the spec and implementation and identify the checks that remain unverified.
 - Count every `kio {ignore}` fence. For each ignored snippet, decide whether a Kiodoc feature could validate it: hidden/visible harnesses, document-scoped `{file}` fences plus a file-backed harness for multi-file context, `variant=KIND`, `check_exit_code=N`, or `placeholder={"...":"valid_replacement()"}` for display-only placeholders.
 - Flag any ignored snippet that appears compilable, or that uses placeholder text such as `...` without a `placeholder=JSON_OBJECT` substitution when a valid replacement is apparent.
 - Accept `{ignore}` only for true syntax/type fragments or examples that still cannot be made meaningful under Kiodoc. `variant=KIND ignore` is acceptable for skipped file-kind fragments.
@@ -186,7 +186,9 @@ Group findings into:
 1. **Docs contradict spec** — the most serious; user-visible incorrect information.
 2. **Stale references** — names / features that have moved on.
 3. **Drift candidates** — spec changes whose docs weren't updated.
-4. **Broken snippets** — Kio code blocks that no longer build.
+4. **Broken examples** — missing steps or harnesses that change the example's
+   meaning. Include actual results, output, diagnostics or exit codes that
+   contradict the prose or annotations.
 5. **Unjustified ignored snippets** — ignored Kio fences that should be validated with Kiodoc.
 6. **Backend publication drift** — Host API stability field shape/value/parity,
    default, or transition-record failures; backend versions, maturity/ad hoc
@@ -199,6 +201,9 @@ Group findings into:
     inaccurate explanation, competing definition, or unnecessary reference material.
 11. **Missing or inconsistent series conventions** — name the series and the
     convention an author needs, or show where a reader loses their bearings.
+
+Summarize example coverage, including unverified outcomes. Keep optional
+annotation suggestions separate from defects.
 
 For each finding, cite the affected doc pages and the governing evidence: the relevant spec section for correctness drift, or the description, destination, ordering context, and `ai/topics/docs.md` contract for learning-path, coverage, reachability, and link-structure findings.
 

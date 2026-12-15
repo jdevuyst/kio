@@ -38,13 +38,19 @@ reads the exact bundled source.
 
 ## Freshness and packaging
 
+Verify that checkout detection uses tracked repository markers and
+both compiler manifests. Remove CI files in the fixture and check
+that the manual still comes from the selected index. With only the
+source crate in an unrelated project, require the packaged snapshot.
+An untracked distribution manifest must not change that result.
+
 Inspect the ordinary CI freshness check and its shared packer implementation.
 Verify add/edit/rename/remove rebuild evidence. Switch a warm build to a relative
 `GIT_INDEX_FILE`, add and remove a manual file only in that index, then switch
 back. Check the bundled bytes after each change and freshness on an unchanged
-repeat. [The packaging self-test](../../../ci/checks/repo-lint/manual-package-selftest.sh)
-accepts an existing CLI-enabled compiler build-script executable as its sole
-argument to check the selected index path and environment watch directly.
+repeat. Run the [package checks](../../../ci/src/checks/hygiene/package.rs) through
+`kio-ci test run hygiene/kio-rs`. Inspect the build script's selected
+index and environment watch directly in a CLI-enabled build.
 Packaging regenerates
 the Git-ignored crate snapshot before Cargo's file inventory; explicit package
 inclusion must retain both generated files without shipping caches or unrelated

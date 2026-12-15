@@ -1,5 +1,4 @@
 #!/bin/sh
-# Import-style selectors keep operator and type alias identities distinct from values.
 set -eu
 cd workdir || exit
 printf '%s\n' \

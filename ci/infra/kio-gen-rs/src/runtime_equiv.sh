@@ -1,11 +1,11 @@
 #!/bin/sh
 set -eu
 
+protocol=$(awk '
+  NR == 1 && /^[a-zA-Z0-9][a-zA-Z0-9-]*$/ { name=$0 }
+  END { if (NR != 1 || name == "") exit 1; print name }
+' run.observe) || { echo 'run.observe requires one runner protocol name' >&2; exit 1; }
 observed_work=$(mktemp -d "${TMPDIR:?}/kio-observed.XXXXXX")
-trap 'rm -rf "$observed_work"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
 find -L workdir -path workdir/out -prune -o -type f -name '*.kio' -print |
   while IFS= read -r source; do
     relative=${source#workdir/}
@@ -14,7 +14,7 @@ find -L workdir -path workdir/out -prune -o -type f -name '*.kio' -print |
   done
 cd "$observed_work"
 "$KIO_BIN" build "$KIO_TARGET"
-"$KIO_RUNNER" --protocol @PROTOCOL@ "out/$KIO_TARGET" >runtime.stdout
+"$KIO_RUNNER" --protocol "$protocol" "out/$KIO_TARGET" >runtime.stdout
 
 result=$(tail -n 1 runtime.stdout)
 case "$result" in

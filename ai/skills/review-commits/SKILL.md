@@ -28,6 +28,12 @@ Cluster the commits by coherent outcome, using area and dependencies to guide in
 
 ## 2. Commit hygiene
 
+For publication review, run the [release history check](../prepare-commits/SKILL.md#check-release-history)
+on the whole candidate, even when reviewing a smaller repair. Block any
+merge in the outgoing history or loss of a published ancestor. During
+development review, account for both parents and conflict resolutions
+when planning consolidation. Local merges are allowed.
+
 For each commit in the window:
 
 - **Authorship** — Check the Git author and co-author trailers against the people and agent types that authored the change. For consolidated work, compare each commit with the attribution in its approved group and archived inputs, grouping model variants under their agent type. Verify that the final outgoing commits still carry those credits after signing.
@@ -193,7 +199,7 @@ AGENTS.md ties many implementation changes to specific spec / docs / tooling upd
 - **Exit codes** (any `process::exit` change) ↔ `specs/exit-codes.md`.
 - **Backends** (`kio-rs/src/backends/<lang>*`) ↔ `specs/backends/<lang>.md`.
 - **Package files** (`kio-rs/src/package*`) ↔ `specs/package.md`.
-- **New manifest** (any `Cargo.toml`/`package.json`/etc. added) ↔ `ci/checks/repo-lint/version-check.sh` mirror list.
+- **New manifest** (any `Cargo.toml`/`package.json`/etc. added) ↔ `ci/src/checks/repo/manifests.rs` mirror inventory.
 - **New `.github/workflows/*.yml`** ↔ ai/topics/repo-layout.md naming.
 - **New `specs/backends/*.md`** ↔ ai/topics/specs.md.
 - **New `specs/backends/*.md`** ↔ matching `docs/hosts/*.md` with equal `Host
@@ -208,6 +214,13 @@ AGENTS.md ties many implementation changes to specific spec / docs / tooling upd
 
 For each commit cluster, list the *expected* pairings and the *observed* ones. Mismatches are the primary finding.
 
+For changes affecting Kiodoc Markdown examples, apply the
+[Kiodoc example review](../../topics/docs.md#reviewing-kiodoc-markdown). Check the evidence
+for the visible instructions and Kiodoc annotations against observed
+behavior, including any setup supplied by the reviewer. Verify exit codes
+against the relevant process. A passing documentation check alone cannot
+confirm runtime behavior.
+
 ### Instruction and audit coherence
 
 For each change cluster, assess whether authoring guidance, workflow skills,
@@ -218,6 +231,8 @@ they were updated, already sufficient or inapplicable. Use the existing review,
 not a new registry, mandatory matrix or blanket instruction-editing requirement.
 
 For CI changes, follow [CI development](../../topics/ci-development.md).
+Check the affected [CI design principles](../audit-design/SKILL.md#4-ci-design)
+and verify approval for changes or departures.
 Check that an agent starting from the task can find the feature and
 verify its effects, including automatic behavior without a new flag.
 

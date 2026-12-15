@@ -22,33 +22,25 @@ _kio_devcontainer_target_help() {
     fi
   fi
 
-  script=
-  search_dir=${PWD:-.}
-  while [ "$search_dir" != "/" ]; do
-    if [ -f "$search_dir/ci/impl-toolchain.sh" ]; then
-      script=$search_dir/ci/impl-toolchain.sh
-      break
-    fi
-    search_dir=$(dirname -- "$search_dir")
-  done
-
+  checkout=$(git rev-parse --show-toplevel 2>/dev/null) || checkout=
+  ci=$checkout/ci/target/debug/kio-ci
   installed=
   available=
-  if [ -f "$script" ]; then
-    installed=$(sh "$script" installed-impls 2>/dev/null || true)
-    available=$(sh "$script" impls 2>/dev/null || true)
+  if [ -n "$checkout" ] && [ -x "$ci" ]; then
+    installed=$("$ci" toolchain list --format=local-ids 2>/dev/null) || installed=
+    available=$("$ci" toolchain list --format=ids 2>/dev/null) || available=
   fi
 
-  [ -n "$installed" ] || installed="run: sh ci/impl-toolchain.sh installed-impls"
-  [ -n "$available" ] || available="run: sh ci/impl-toolchain.sh impls"
-
-  printf '\n'
-  printf 'Kio devcontainer: core tooling is installed; backend extras are on demand.\n'
-  printf 'Currently runnable implementation selectors: %s\n' "$installed"
-  printf 'All accepted implementation selectors: %s\n' "$available"
-  printf 'Install backend extras from the repo root, for example:\n'
-  printf '  sh ci/install-target-language-toolchains.sh go java\n'
-  printf '  sh ci/impl-toolchain.sh toolchain-exec go,java -- go version\n'
+  printf '\nKio devcontainer: core tools are installed. Add other backends as needed.\n'
+  if [ -n "$available" ]; then
+    printf 'Compatible local host tools: %s\n' "${installed:-check with kio-ci toolchain list}"
+    printf 'Available backends: %s\n' "$available"
+  else
+    printf 'Build the launcher with sh ci/bootstrap.sh and run ci/target/debug/kio-ci toolchain list.\n'
+  fi
+  printf 'From the repository root, for example:\n'
+  printf '  ci/target/debug/kio-ci toolchain install go,java\n'
+  printf '  ci/target/debug/kio-ci exec --toolchain=go,java -- go version\n'
   printf 'Set KIO_DEVCONTAINER_HIDE_TARGET_HELP=1 to hide this message.\n'
   printf '\n'
 }

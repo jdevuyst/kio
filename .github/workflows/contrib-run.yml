@@ -9,8 +9,8 @@ name: Contrib Case Runner
 # pr-policy-check strips `test-contrib` on every push, so a stale
 # approval never runs code the maintainer didn't review.
 #
-# The run steps invoke repo scripts (ci/impl-toolchain.sh, contrib-tests.sh)
-# from the PR checkout, so a PR touching anything outside test-data/contrib/
+# The run steps build kio-ci from the PR checkout.
+# A PR touching anything outside test-data/contrib/
 # could run attacker-controlled code with the base-repo token. Two gates in
 # the identify step prevent that: (1) the PR must already carry the
 # `contrib case` label, which pr-policy-check applies only after validating
@@ -125,11 +125,9 @@ jobs:
             }
 
             // Gate 2 — re-assert lane confinement at the exact commit we're
-            // about to check out and execute. The run steps invoke repo
-            // scripts (ci/impl-toolchain.sh, contrib-tests.sh) from the PR
-            // checkout, so a PR touching anything outside the contrib lane
-            // could run attacker-controlled code. Belt-and-suspenders on top
-            // of gate 1, closing the window where a label lags a push.
+            // about to check out and execute. A PR that changes the runner
+            // could execute arbitrary code before the test starts. The
+            // label alone can lag a push.
             const outside = files.filter(f =>
               !(typeof f.filename === 'string' && f.filename.startsWith(prefix) &&
                 (f.status !== 'renamed' || typeof f.previous_filename === 'string') &&
@@ -140,7 +138,7 @@ jobs:
               core.setFailed(
                 `PR touches ${outside.length} file(s) outside ${prefix} ` +
                 `(e.g. ${outside[0].filename}); refusing to run. The contrib ` +
-                `runner executes repo scripts from the PR checkout, so it ` +
+                `runner builds kio-ci from the PR checkout, so it ` +
                 `runs only lane-confined PRs.`);
               return;
             }
@@ -154,6 +152,10 @@ jobs:
                 `Expected exactly one ${prefix}<case>/ directory in the PR, ` +
                 `found ${dirs.length}. The test-contrib label runs a single ` +
                 `contrib case.`);
+              return;
+            }
+            if (!/^[a-z0-9][a-z0-9-]*-[0-9]+$/.test(dirs[0])) {
+              core.setFailed('Expected a single contribution name in the form owner-number.');
               return;
             }
             core.setOutput('name', dirs[0]);
@@ -175,4 +177,4 @@ jobs:
         shell: bash
         env:
           CASE: ${{ steps.case.outputs.name }}
-        run: sh ci/checks/orchestrators/contrib-tests.sh --all-impls -- --toolchain-environment=development "^${CASE}$"
+        run: ./ci/target/debug/kio-ci test run "contrib/$CASE" --pinned-impls --all-impls --impl-version=upper

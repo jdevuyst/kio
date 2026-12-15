@@ -1,7 +1,4 @@
 #!/bin/sh
-# Public LSP edits own only the misspelled qualifier, not its member suffix.
-# The clean disk fixture still runs ordinary package checks and invariants.
-# JS only routes this compiler-tool test; no backend artifact is consumed.
 set -eu
 cd workdir
 "$KIO_BIN" test >/dev/null

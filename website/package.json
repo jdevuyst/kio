@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "npm run prepare:docs && vitepress dev --host 127.0.0.1",
-    "build:wasm": "sh ../ci/wasm-pack.sh build ../kio-repl-wasm --target web --out-dir ../website/.vitepress/public/wasm",
+    "build:wasm": "node scripts/build-wasm.mjs build ../kio-repl-wasm --target web --out-dir ../website/.vitepress/public/wasm",
     "postbuild:wasm": "node scripts/check-repl-wasm.mjs",
     "check:examples": "sh scripts/check-examples.sh",
     "prepare:docs": "node scripts/prepare-docs.mjs",

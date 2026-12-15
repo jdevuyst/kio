@@ -1,0 +1,15 @@
+
+Dyn-load regression (`pub(a/b)` scoped visibility): a guest item whose
+visibility is sealed to a module subtree still scans (the runtime
+loader records it as exported; the scoping is a compile-time concern
+already discharged by the guest's own `kio build`). The loader once
+rejected `pub` followed by `(`.
+
+The host vendors the live test-data/poc/dyn_load_prime/workdir/ package
+(the single source of truth — no committed fork) alongside this case's
+own testapi/main host module and manifest, exactly as
+exec_dyn_load_integration does.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

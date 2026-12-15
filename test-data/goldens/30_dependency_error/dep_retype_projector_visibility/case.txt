@@ -1,0 +1,1 @@
+A target projector restricted to a smaller subtree loses scoped member access.

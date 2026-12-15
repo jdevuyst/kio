@@ -2,10 +2,10 @@
 #
 # The Linux gate runs directly on the hosted Ubuntu runner. mise installs
 # the core tools from the same root pins used by the dev container;
-# ci/impl-toolchain.sh installs the backend sampling pool and its
+# kio-ci installs the backend sampling pool and its
 # mise-brokered system packages. The job does not consume the published
 # dev container image. Optional Cargo-backed audit/report tools stay in
-# mise/config.optional.toml and are installed only when a deep audit needs them.
+# .mise/config.optional.toml and are installed only when a deep audit needs them.
 # Ordinary runs sample implementations per case and cases per corpus.
 # workflow_dispatch can request either coverage axis in full.
 #
@@ -72,16 +72,13 @@ concurrency:
 jobs:
   # Linux runs every check category with sampled implementation/case coverage;
   # workflow_dispatch can request either axis in full.
-  # `ci/all.sh` discovers every script under ci/checks/orchestrators,
-  # ci/checks/repo-lint, and ci/checks/hygiene.
   linux-ci-all:
     name: checks / Linux
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'linux' }}
     # Swift 6.3.3 and the development toolchain both ship Ubuntu 24.04 archives.
     runs-on: ubuntu-24.04
-    # Cap at 6h, the GitHub-hosted-runner maximum: the full ci/all.sh
-    # suite is very long-running (generative and golden tests dominate).
-    timeout-minutes: 360
+    # Only the default sample has measured timings for both axes.
+    timeout-minutes: ${{ (inputs.case_coverage == 'full' || inputs.implementation_coverage == 'full') && 360 || 150 }}
     # Runs directly on the host, not inside the devcontainer image: a
     # container job can't free the runner's ~30G of preinstalled bloat,
     # and the shared 72G disk fills before the build even starts (/mnt is
@@ -90,7 +87,7 @@ jobs:
     # portability jobs.
     env:
       # We install what the gate needs explicitly; don't let mise
-      # auto-install the rest of mise/config.toml (all backend extras) at
+      # auto-install the rest of .mise/config.toml (all backend extras) at
       # harness runtime.
       MISE_AUTO_INSTALL: "0"
     steps:
@@ -120,15 +117,45 @@ jobs:
             libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 \
             libdbus-1-3 libdbus-glib-1-2 libxtst6 fonts-liberation
 
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32  # v2
+        with:
+          key: ${{ runner.arch }}-${{ hashFiles('.mise/config.toml', 'tools/toolchains/rustup.toml') }}
+          workspaces: |
+            ci
+            kio-rs
+            kio-rs/fuzz
+            kio-repl-wasm
+            ci/infra/kio-ci-scheduler-rs
+            ci/infra/kio-gen-rs
+            ci/infra/kio-prime-check-rs
+            ci/infra/kio-test-runner-rs
+
+      # Bootstrap needs Rust before the launcher can compute its complete
+      # toolchain key. Restore just the pinned Rust tools at this point.
+      - name: Identify the bootstrap toolchain
+        id: bootstrap-key
+        shell: bash
+        env:
+          RUST_INPUTS: ${{ hashFiles('ci/bootstrap.sh', '.mise/config*.toml', 'tools/toolchains/rustup.toml', 'ci/src/toolchain/catalog.rs', 'ci/src/toolchain/delegated.rs') }}
+        run: printf 'key=rust-%s-%s-%s\n' "$ImageOS" "$RUNNER_ARCH" "$RUST_INPUTS" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        id: rust-cache
+        with:
+          path: |
+            .toolchains/rustup
+            .toolchains/cargo-manager
+          key: ${{ steps.bootstrap-key.outputs.key }}
+
+      - name: Bootstrap kio-ci on Linux
+        run: sh ci/bootstrap.sh
+
       - name: Resolve owned toolchain cache key
         id: toolchain-cache-key
         shell: bash
         run: |
-          printf 'image=%s\n' "${ImageOS:?missing runner image identifier}" >>"$GITHUB_OUTPUT"
-          languages=$(sh ci/impl-toolchain.sh supported-languages | tr '\n' ',')
-          printf 'key=toolchains-%s-%s-%s\n' "$ImageOS" "$(sh ci/impl-toolchain.sh toolchain-key "$languages")" "$COMPATIBILITY_POOL" >>"$GITHUB_OUTPUT"
-        env:
-          COMPATIBILITY_POOL: ${{ hashFiles('ci/infra/baseline-environments.tsv', 'ci/infra/baseline-implementations.tsv', 'ci/infra/baseline-catalog.awk', 'ci/infra/baseline-environments.sh', 'ci/install-target-language-toolchains.sh') }}
+          key=$(./ci/target/debug/kio-ci toolchain key --core --supported-set)
+          printf 'key=toolchains-%s\n' "$key" >>"$GITHUB_OUTPUT"
 
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         id: mise-cache
@@ -140,15 +167,7 @@ jobs:
             .toolchains/npm
             .toolchains/downloads
             .toolchains/swift
-            ~/.local/share/mise
           key: ${{ steps.toolchain-cache-key.outputs.key }}-mise
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
-        id: rust-cache
-        with:
-          path: |
-            .toolchains/rustup
-            .toolchains/cargo-manager
-          key: ${{ steps.toolchain-cache-key.outputs.key }}-rust
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         id: ghc-cache
         with:
@@ -157,34 +176,17 @@ jobs:
             .toolchains/cabal
           key: ${{ steps.toolchain-cache-key.outputs.key }}-ghc
 
-      - uses: ./.github/actions/setup-toolchains
-        with:
-          selection: supported
-          core: 'true'
-
-      - name: Select implementation sample
-        id: impls
+      # Both coverage choices draw from the full supported set. Install
+      # the additional test versions without activating them globally.
+      - name: Install Linux development and test tools
         shell: bash
         env:
-          IMPLEMENTATION_COVERAGE: ${{ inputs.implementation_coverage || 'sampled' }}
+          MISE_GITHUB_TOKEN: ${{ github.token }}
         run: |
-          case "$IMPLEMENTATION_COVERAGE" in
-            sampled) impls=sampled ;;
-            full) impls=full ;;
-            *) printf 'error: unknown implementation coverage: %s\n' "$IMPLEMENTATION_COVERAGE" >&2; exit 2 ;;
-          esac
-          # Sampling draws from every configured backend, so both modes
-          # need the complete pinned pool, not a separate toolchain shard.
-          tool_impls=$(sh ci/impl-toolchain.sh impls)
-          tool_impls=$(sh ci/impl-toolchain.sh tooling-impls "$tool_impls")
-          printf 'impls=%s\n' "$impls" >>"$GITHUB_OUTPUT"
-          printf 'tool_impls=%s\n' "$tool_impls" >>"$GITHUB_OUTPUT"
-          printf 'selected impls: %s\n' "$impls"
-          printf 'tooling impls: %s\n' "$tool_impls"
-
-      - name: Prepare sampled compatibility test environments
-        shell: bash
-        run: sh ci/install-target-language-toolchains.sh --supported-set --for-tests
+          ci=./ci/target/debug/kio-ci
+          "$ci" toolchain install --core --supported-set
+          "$ci" toolchain install --supported-set --for-tests
+          "$ci" toolchain env --core --supported-set --format=github >>"$GITHUB_ENV"
 
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         if: steps.mise-cache.outputs.cache-hit != 'true'
@@ -196,7 +198,6 @@ jobs:
             .toolchains/npm
             .toolchains/downloads
             .toolchains/swift
-            ~/.local/share/mise
           key: ${{ steps.toolchain-cache-key.outputs.key }}-mise
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         if: steps.rust-cache.outputs.cache-hit != 'true'
@@ -204,7 +205,7 @@ jobs:
           path: |
             .toolchains/rustup
             .toolchains/cargo-manager
-          key: ${{ steps.toolchain-cache-key.outputs.key }}-rust
+          key: ${{ steps.bootstrap-key.outputs.key }}
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         if: steps.ghc-cache.outputs.cache-hit != 'true'
         with:
@@ -219,79 +220,41 @@ jobs:
           # `tree-sitter build --wasm` downloads a wasi-sdk into
           # ~/.cache/tree-sitter on first use. highlight-agreement,
           # devcontainer-lifecycle and vscode-e2e each drive that build, and
-          # ci/all.sh runs checks in parallel, so on a cold cache they race to
+          # kio-ci runs checks in parallel, so on a cold cache they race to
           # populate one directory and a check can compile against a
           # half-extracted SDK (clang present, wasi-sysroot headers not).
           # Populate it once, serially, so a genuine fetch failure surfaces
           # here instead of as a missing `stdlib.h` deep inside a check.
           ( cd tools/tree-sitter-kio && tree-sitter build --wasm -o "$RUNNER_TEMP/ts-warm.wasm" )
 
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32  # v2
-        with:
-          prefix-key: ${{ steps.toolchain-cache-key.outputs.image }}
-          workspaces: |
-            kio-rs
-            kio-rs/fuzz
-            kio-repl-wasm
-            ci/infra/kio-ci-scheduler-rs
-            ci/infra/kio-gen-rs
-            ci/infra/kio-prime-check-rs
-            ci/infra/kio-test-runner-rs
-
-      - name: Probe rustc version
-        id: rustc
-        shell: bash
-        run: echo "version=$(rustc --version)" >>"$GITHUB_OUTPUT"
-
-      # Persist the test-runner artifact cache (per-case compiled
-      # Rust/Go/Haskell/Swift driver + package builds) across runs. Each
-      # orchestrator's shared_cache_base() writes these under
-      # ~/.cache/kio/<suite> (XDG_CACHE_HOME is unset in CI), so the cache
-      # paths track that location rather than the workspace.
+      # Restore compiled runners for authored suites with matching tools.
+      # Keep the dynamic loader driver with the golden runners. Fresh random
+      # programs reuse local artifacts during the job only.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
-          # golden-tests.sh also assembles the dyn-load-prime driver under the
-          # workspace-relative .kio-cache/goldens; persist it alongside.
           path: |
             ~/.cache/kio/goldens
             .kio-cache/goldens
-          key: goldens-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/goldens/**/*.kio') }}
-          restore-keys: |
-            goldens-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-
-            goldens-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-
-
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
-        with:
-          path: ~/.cache/kio/kio-gen
-          key: kio-gen-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('ci/infra/kio-gen-rs/Cargo.toml', 'ci/infra/kio-gen-rs/Cargo.lock', 'ci/infra/kio-gen-rs/src/**/*.rs') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            kio-gen-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('ci/infra/kio-gen-rs/Cargo.toml', 'ci/infra/kio-gen-rs/Cargo.lock', 'ci/infra/kio-gen-rs/src/**/*.rs') }}-
-            kio-gen-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-
-            kio-gen-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-
+          key: runner-goldens-${{ runner.arch }}-${{ steps.toolchain-cache-key.outputs.key }}-${{ hashFiles('test-data/goldens/**/*.kio') }}
+          restore-keys: runner-goldens-${{ runner.arch }}-${{ steps.toolchain-cache-key.outputs.key }}-
 
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: ~/.cache/kio/poc
-          key: poc-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/poc/**/*.kio') }}
-          restore-keys: |
-            poc-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-
-            poc-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-
+          key: runner-poc-${{ runner.arch }}-${{ steps.toolchain-cache-key.outputs.key }}-${{ hashFiles('test-data/poc/**/*.kio') }}
+          restore-keys: runner-poc-${{ runner.arch }}-${{ steps.toolchain-cache-key.outputs.key }}-
 
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: ~/.cache/kio/castles
-          key: castles-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/castles/**/*.kio') }}
-          restore-keys: |
-            castles-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-
-            castles-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-
+          key: runner-castles-${{ runner.arch }}-${{ steps.toolchain-cache-key.outputs.key }}-${{ hashFiles('test-data/castles/**/*.kio') }}
+          restore-keys: runner-castles-${{ runner.arch }}-${{ steps.toolchain-cache-key.outputs.key }}-
 
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: ~/.cache/kio/contrib
-          key: contrib-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/contrib/**/*.kio') }}
-          restore-keys: |
-            contrib-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-${{ steps.rustc.outputs.version }}-
-            contrib-runner-build-cache-${{ steps.toolchain-cache-key.outputs.image }}-
+          key: runner-contrib-${{ runner.arch }}-${{ steps.toolchain-cache-key.outputs.key }}-${{ hashFiles('test-data/contrib/**/*.kio') }}
+          restore-keys: runner-contrib-${{ runner.arch }}-${{ steps.toolchain-cache-key.outputs.key }}-
 
       - name: Enable test-runner compiler wrapper
         shell: bash
@@ -310,25 +273,25 @@ jobs:
       - name: Run CI suite with selected coverage
         shell: bash
         env:
-          IMPLS: ${{ steps.impls.outputs.impls }}
+          IMPLEMENTATION_COVERAGE: ${{ inputs.implementation_coverage || 'sampled' }}
           CASE_COVERAGE: ${{ inputs.case_coverage || 'sampled' }}
           CASE_SEED: ${{ inputs.case_seed }}
         run: |
-          set -eu
-          set -- --all-impls --impl-version=sample
-          if [ "$IMPLS" = sampled ]; then
-            set -- "$@" --sample-impls
-          fi
+          set -- --profile=linux-ci --no-history
+          case "$IMPLEMENTATION_COVERAGE" in
+            sampled) ;;
+            full) set -- "$@" --all-impls ;;
+            *) echo "Unknown implementation coverage" >&2; exit 2 ;;
+          esac
+          case "$CASE_COVERAGE" in
+            sampled) ;;
+            full) set -- "$@" --all-cases ;;
+            *) echo "Unknown case coverage" >&2; exit 2 ;;
+          esac
           if [ -n "$CASE_SEED" ]; then
             set -- "$@" "--case-seed=$CASE_SEED"
           fi
-          if [ "$CASE_COVERAGE" = full ]; then
-            sh ci/all.sh "$@" --all-cases
-          else
-            sh ci/all.sh "$@" --sample-cases \
-              --impl-verification=dyn-load-prime \
-              --case-coverage=dyn-load-prime:10
-          fi
+          ./ci/target/debug/kio-ci test run "$@"
 
   # macOS / Windows portability is intentionally narrower than the Linux
   # gate. It reuses one checkout and target directory per OS while
@@ -338,17 +301,14 @@ jobs:
     name: checks / ${{ matrix.os == 'macos-latest' && 'macOS' || 'Windows' }}
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms != 'linux' }}
     runs-on: ${{ matrix.os }}
-    # Bound the sampled portability check while allowing an explicit full
-    # case-coverage run enough time for its larger compile sweep.
-    timeout-minutes: ${{ inputs.case_coverage == 'full' && 180 || 90 }}
-    # mise's auto_install (default on) reconciles the whole mise/config.toml
-    # when the harness runs under mise activation, pulling in tools
-    # beyond `install_args` — including `pipx` (aqua:pypa/pipx), which
-    # has no Windows build and hard-fails the run. `install_args` below
-    # already provisions every toolchain these checks use, so disable
-    # the run-time reconcile.
+    # Implementation coverage applies only to Linux. The macOS sample
+    # includes castles and editor checks in addition to the compile sweep.
+    timeout-minutes: ${{ inputs.case_coverage == 'full' && 180 || matrix.os == 'macos-latest' && 120 || 90 }}
+    # Do not activate unrelated tools from the full mise configuration.
     env:
       MISE_AUTO_INSTALL: "0"
+      CASE_COVERAGE: ${{ inputs.case_coverage || 'sampled' }}
+      CASE_SEED: ${{ inputs.case_seed }}
     strategy:
       fail-fast: false
       matrix:
@@ -363,188 +323,80 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/setup-toolchains
-        with:
-          selection: portability
-
+      # Restore build dependencies before compiling the launcher. The
+      # runner image supplies the initial Cargo. The checkout pins the
+      # compiler used by bootstrap and all subsequent steps.
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32  # v2
         with:
+          key: ${{ runner.arch }}-${{ hashFiles('.mise/config.toml', 'tools/toolchains/rustup.toml') }}
           workspaces: |
+            ci
             kio-rs
             ci/infra/kio-ci-scheduler-rs
             ci/infra/kio-gen-rs
             ci/infra/kio-prime-check-rs
             ci/infra/kio-test-runner-rs
 
-      - name: Probe rustc version
-        id: rustc
-        shell: bash
-        run: echo "version=$(rustc --version)" >>"$GITHUB_OUTPUT"
+      - name: Bootstrap kio-ci on macOS
+        if: runner.os == 'macOS'
+        run: sh ci/bootstrap.sh
 
-      - name: Prepare CI scheduler
+      - name: Bootstrap kio-ci on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./ci/bootstrap.ps1
+
+      - name: Install portability tools
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+        run: ./ci/target/debug/kio-ci toolchain install --portability-set
+
+      - name: Activate macOS tools
+        id: portability-tools
+        if: runner.os == 'macOS'
         shell: bash
         run: |
-          scheduler=$(sh ci/schedule.sh --prepare)
-          printf 'KIO_CI_SCHEDULER_BIN=%s\n' "$scheduler" >>"$GITHUB_ENV"
+          ci=./ci/target/debug/kio-ci
+          "$ci" toolchain env --portability-set --format=github >>"$GITHUB_ENV"
+          key=$("$ci" toolchain key --portability-set)
+          printf 'key=%s\n' "$key" >>"$GITHUB_OUTPUT"
 
-      - name: CI scheduler self-test
-        shell: bash
-        run: sh ci/schedule.sh --self-test
+      - name: Activate Windows tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./ci/target/debug/kio-ci toolchain env --portability-set --format=github >> $env:GITHUB_ENV
 
-      - name: Shell signal trap self-test
-        shell: bash
-        run: >-
-          KIO_TEST_REQUIRE_TRAPPABLE_INT=1
-          sh ci/checks/repo-lint/shell-signal-trap-selftest.sh
-
-      - name: CI scheduler crate tests
-        shell: bash
-        run: >-
-          sh ci/cargo.sh test --locked
-          --manifest-path ci/infra/kio-ci-scheduler-rs/Cargo.toml
-          -- --nocapture
-
-      # The macOS castle sample writes its runner artifacts under
-      # ~/.cache/kio/castles (shared_cache_base in the orchestrators);
-      # persist that across runs rather than the empty workspace path.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        if: runner.os == 'macOS'
         with:
           path: ~/.cache/kio/castles
-          key: castles-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('test-data/castles/**/*.kio') }}
-          restore-keys: |
-            castles-runner-build-cache-${{ runner.os }}-${{ steps.rustc.outputs.version }}-
-            castles-runner-build-cache-${{ runner.os }}-
+          key: runner-castles-${{ runner.arch }}-${{ steps.portability-tools.outputs.key }}-${{ hashFiles('test-data/castles/**/*.kio') }}
+          restore-keys: runner-castles-${{ runner.arch }}-${{ steps.portability-tools.outputs.key }}-
 
-      - name: kio-rs unit tests
+      - name: Run macOS checks
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          # Full cargo test (lib + integration); the LSP integration
-          # smoke passes on macOS, unlike Windows where it is scoped out.
-          sh ci/cargo.sh test --manifest-path kio-rs/Cargo.toml
-
-      - name: Castle contract checks
-        if: runner.os == 'macOS'
-        shell: bash
-        run: sh ci/checks/repo-lint/castle-contract-selftest.sh
-
-      - name: Castle sample
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          CASE_SEED: ${{ inputs.case_seed }}
-        run: |
-          set -eu
-          set --
-          if [ -n "$CASE_SEED" ]; then
-            set -- "--case-seed=$CASE_SEED"
-          fi
-          sh ci/checks/orchestrators/castle-tests.sh --impls="kio@js,kio@ts,kio@rust,kio@swift" --impl-version=upper --case-count=5 "$@"
-
-      - name: Kiodoc checks
-        if: runner.os == 'macOS'
-        shell: bash
-        run: sh ci/checks/orchestrators/kiodoc-tests.sh
-
-      - name: LSP checks
-        if: runner.os == 'macOS'
-        shell: bash
-        run: sh ci/checks/orchestrators/lsp-tests.sh
-
-      - name: kio-rs unit tests (--lib)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          # --lib scopes to the library unit tests; the integration tests
-          # under kio-rs/tests/ (the LSP server smoke) assume a POSIX
-          # environment and async timing, and run on the Linux + macOS
-          # gates. The rquickjs/C-binding runner crate also depends on the
-          # POSIX runner route and is excluded from this Windows lane.
-          sh ci/cargo.sh test --manifest-path kio-rs/Cargo.toml --lib
-
-      - name: Compiler smoke — check / test / build all targets
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          # The pure-Rust compiler must build, and check / test / build
-          # (parse, typecheck, equiv discharge, and every backend emitter)
-          # must work. Running emitted output additionally needs each
-          # host-language toolchain and runner integration, so this Windows
-          # lane stops at compile-only evidence; runtime goldens run on Linux
-          # and the macOS lane supplies its native castle sample.
-          set -eu
-          printf 'smoke: Cargo build starting at %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-          sh ci/cargo.sh build --manifest-path kio-rs/Cargo.toml --bin kio
-          printf 'smoke: Cargo build complete at %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-          kio="$PWD/kio-rs/target/debug/kio"
-          [ -f "$kio.exe" ] && kio="$kio.exe"
-          work=$(mktemp -d)
-          cd "$work" || exit 1
-          printf 'smoke: init starting at %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-          "$kio" init smoke
-          printf 'smoke: init complete at %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-          # Declare every target so `kio build` exercises all emitters
-          # (pure-Rust emit; running the output is intentionally skipped).
-          printf '%s\n' \
-            'pkg smoke;' \
-            '' \
-            'build {' \
-            '  cache "out/.kio-cache/";' \
-            '  target js { out "out/js/"; };' \
-            '  target ts { out "out/ts/"; };' \
-            '  target python { out "out/python/"; };' \
-            '  target java { out "out/java/"; };' \
-            '  target rust { out "out/rust/"; };' \
-            '  target go { out "out/go/"; };' \
-            '  target swift { out "out/swift/"; };' \
-            '  target haskell { out "out/haskell/"; };' \
-            '}' \
-            '' \
-            'bridge {' \
-            '  main;' \
-            '}' \
-            > smoke.pkg.kio
-          sh "$GITHUB_WORKSPACE/ci/schedule.sh" \
-            --resource compiler -- "$kio" check
-          printf 'smoke: check complete at %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-          sh "$GITHUB_WORKSPACE/ci/schedule.sh" \
-            --resource compiler -- "$kio" test
-          printf 'smoke: test complete at %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-          sh "$GITHUB_WORKSPACE/ci/schedule.sh" \
-            --resource compiler -- "$kio" build
-          printf 'smoke: all-target build complete at %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-
-      - name: Golden compile checks — test + build, no run
-        shell: bash
-        env:
-          CASE_COVERAGE: ${{ inputs.case_coverage || 'sampled' }}
-          CASE_SEED: ${{ inputs.case_seed }}
-        run: |
-          # Compile selected 00_success goldens with `kio test` and
-          # `kio build js` without executing the emitted output, via
-          # run-tests' runner=SKIP impl (kio test then kio build, then stop
-          # — no runner, run.sh cases skipped). `kio build js` is pure-Rust
-          # emit, so it needs no host-language toolchain and works on Windows. Kept
-          # inline here rather than under ci/checks/orchestrators/, which
-          # ci/all.sh (and the Linux gate) would auto-run — redundant, since
-          # Linux already does test + build + run for these cases.
-          set -eu
-          set --
-          if [ -n "$CASE_SEED" ]; then
-            set -- "--case-seed=$CASE_SEED"
-          fi
+          set -- --profile=macos-ci --no-history
           case "$CASE_COVERAGE" in
-            sampled) sample_cases=100 ;;
-            full) sample_cases=all ;;
-            *) printf 'error: invalid case coverage: %s\n' "$CASE_COVERAGE" >&2; exit 2 ;;
+            sampled) ;;
+            full) set -- "$@" --case-coverage=golden-compile:all ;;
+            *) echo "Unknown case coverage" >&2; exit 2 ;;
           esac
-          sh ci/cargo.sh build --manifest-path kio-rs/Cargo.toml --bin kio
-          kio="$PWD/kio-rs/target/debug/kio"
-          [ -f "$kio.exe" ] && kio="$kio.exe"
-          work=$(mktemp -d)
-          sh ci/run-tests.sh \
-            --cases-dir=test-data/goldens/00_success \
-            --cache-base="$work/cache" \
-            --impl-def="name=kio,kio=$kio,runner=SKIP,target=js" \
-            --sample-cases="$sample_cases" \
-            --keep-cache "$@"
+          if [ -n "$CASE_SEED" ]; then
+            set -- "$@" "--case-seed=$CASE_SEED"
+          fi
+          ./ci/target/debug/kio-ci test run "$@"
+
+      - name: Run Windows checks
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $options = @('--profile=windows-ci', '--no-history')
+          switch ($env:CASE_COVERAGE) {
+            sampled {}
+            full { $options += '--case-coverage=golden-compile:all' }
+            default { throw 'Unknown case coverage' }
+          }
+          if ($env:CASE_SEED) { $options += "--case-seed=$env:CASE_SEED" }
+          ./ci/target/debug/kio-ci test run @options

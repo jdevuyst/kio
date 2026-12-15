@@ -1,7 +1,4 @@
 #!/bin/sh
-# Surface Kio may infer the complete `[A] A -> A` type argument from the
-# polymorphic value, while Kio' requires that same argument explicitly.
-# Check the explicit Kio' control before exercising the omitted rejection.
 set -u
 cd workdir || exit
 if [ "$(basename "$KIO_BIN")" = kio ]; then

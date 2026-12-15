@@ -2,11 +2,8 @@
 # SUBJECT: Generated Python stub methods and nominal classes expose actual native docstrings, with private prose excluded.
 # CONTRACT: specs/backends/python.md § Boundary documentation
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-native-docs.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cp -R workdir "$scratch/original"
-cp inspect.py "$scratch/inspect.py"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 python3 "$scratch/inspect.py" out/python/src

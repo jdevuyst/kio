@@ -1,16 +1,4 @@
 #!/bin/sh
-# `kio completions bash` prints a bash completion script to stdout
-# and exits 0. The script's exact text is implementation-specific
-# (same convention `specs/exit-codes.md` applies to tool output), so
-# the case pins behavior, not bytes: a non-empty script, the
-# load-bearing `complete -F _kio kio` registration line, and a
-# `compgen -W` offer for every subcommand the bare `kio` usage
-# advertises (so a new subcommand that forgets to extend the
-# completion grammar is caught here). When a `bash` is on PATH, the
-# script is additionally syntax-checked with `bash -n`.
-#
-# Success emits nothing on stdout/stderr — the assertions are the
-# contract; expected.stdout / expected.stderr are empty.
 set -u
 
 fail() {

@@ -1,0 +1,3 @@
+A missing explicit manifest is rejected despite a valid shallow decoy.
+A custom script supplies a hermetic local Git repository. Selection fails
+before a first lock or materialized tree is written, in preview and on fetch.

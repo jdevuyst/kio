@@ -107,7 +107,7 @@ fn declaration(name: &str, first: Descriptor, second: Descriptor, label: &str) -
     )
 }
 
-pub fn files(probe: &ControlProbe) -> Vec<(String, String)> {
+pub fn files(probe: &ControlProbe, sources: &crate::MacroSources) -> Vec<(String, String)> {
     if let ControlProbe::Surface {
         control,
         types,
@@ -115,7 +115,7 @@ pub fn files(probe: &ControlProbe) -> Vec<(String, String)> {
         rows,
     } = probe
     {
-        let mut files = files(control);
+        let mut files = files(control, sources);
         let runtime = &mut files
             .iter_mut()
             .find(|(path, _)| path == "workdir/kio_gen_control.kio")
@@ -283,10 +283,7 @@ fn nested_consumer(first: . -> String)(second: . -> String) { io.print("consumer
     vec![
         ("workdir/kio_gen_control.kio".into(), runtime),
         ("workdir/kio_gen_control_blocks.kio".into(), declarations),
-        (
-            "workdir/sequence.kio".into(),
-            include_str!("../../../../test-data/poc/macros/workdir/sequence.kio").into(),
-        ),
+        ("workdir/sequence.kio".into(), sources.sequence.clone()),
         (
             "workdir/testapi/io.kio".into(),
             "mod testapi/io;\nimport testapi { type String }\nhost fn print(s: String) -> .;\n"

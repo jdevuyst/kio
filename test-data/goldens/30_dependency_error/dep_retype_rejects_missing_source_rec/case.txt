@@ -1,0 +1,1 @@
+Retyping cannot erase a source declaration's required recursive marker.

@@ -1,8 +1,6 @@
 #!/bin/sh
-# Static Bash completion leaves build name slots empty, including under errexit.
 set -eu
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
 "$KIO_BIN" completions bash >"$scratch/completion.bash"
 touch "$scratch/path_not_a_target"
 cd "$scratch"

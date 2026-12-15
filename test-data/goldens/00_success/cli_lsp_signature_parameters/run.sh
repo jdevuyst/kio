@@ -1,9 +1,6 @@
 #!/bin/sh
-# Selected public-type packets determine which source-spelled parameter
-# regions ordinary signature help highlights, including product packing.
 set -eu
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT HUP INT TERM
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 cp workdir/*.kio "$work/"
 cd "$work"
 for signature_offsets in false true; do

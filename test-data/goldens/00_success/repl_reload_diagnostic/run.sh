@@ -1,6 +1,4 @@
 #!/bin/sh
-# Shared REPL diagnostics and retained session state; no backend is consumed.
-# Module syntax is Kio', but the REPL command belongs to the full compiler.
 set -eu
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict';

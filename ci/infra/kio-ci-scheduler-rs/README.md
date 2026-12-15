@@ -4,17 +4,11 @@ This private Rust crate is the one scheduling authority used by Kio's local
 and GitHub CI entry points. It schedules work; it does not discover checks or
 decide which corpus cases and implementations run.
 
-Ordinary shell callers use `ci/schedule.sh`. That file is a compatibility
-facade: it captures whether the caller's standard input is open, discovers the
-Git common directory, resolves the immutable scheduler binary, maps its stable
-shell syntax onto the native CLI, and explicitly registers any readiness hook.
-On Windows the facade and bootstrap run in the repository's POSIX `sh`
-environment and require `cygpath` to bridge shell and native paths; the
-resolved scheduler is still a native Windows executable. Resource policy,
-queue state, locking, held-resource validation, and
-process-tree supervision live here. Native test runners link this crate so
-shell-launched and runner-launched compilers use the same compiler policy and
-disk protocol.
+`kio-ci test run` and `kio-ci exec` use this crate directly. Both resolve
+the shared scheduling directory through Git. Native test runners link the
+same crate, so a Rust compile on a cache miss competes for capacity with a
+Cargo build in another worktree. Resource policy, queue state, locking,
+held-resource validation and process-tree supervision live here.
 
 ## Resources and acquisition order
 
@@ -42,7 +36,7 @@ source closure, including the sources behind linked local artifacts and the
 driver, excluding the pinned toolchain and standard library. One shared cutoff
 of 6 MiB selects the precaution for known totals at or above that size. Smaller
 inputs and missing inventories retain ordinary fixed/adaptive admission.
-Direct shell compiler requests retain ordinary admission without an inventory;
+Direct compiler requests retain ordinary admission without an inventory;
 the scheduler does not infer input size from program names or parse host dependencies.
 
 At most one independently admitted precaution-class tree is active. Ordinary
@@ -59,7 +53,7 @@ and interactive GHC stay ordinary; their descendants are outside the additional
 native-tree bound. This policy does not count individual compiler processes,
 limit compiler-internal fan-out or guarantee against memory exhaustion.
 
-`KIO_CI_SERIALIZE_CARGO=1` opts a top-level `ci/cargo.sh` invocation into the
+`KIO_CI_SERIALIZE_CARGO=1` opts a top-level `kio-ci exec cargo` invocation into the
 Git-common `cargo` resource. It replaces the old arbitrary-path external Cargo
 lock: it intentionally coordinates this repository and its sibling worktrees,
 not unrelated repositories. Cargo invoked inside emitted projects or fixture
@@ -161,19 +155,12 @@ inventory nor `KIO_CI_SCHEDULE_HELD`. On Windows it alone is launched with
 breakaway semantics and waits only for the hook leader, allowing a daemon it
 starts to outlive the hook without pinning a Kio Job.
 
-The Rust scheduler does not recognize sccache or match executable basenames.
-`ci/infra/sccache.sh` is the explicit tooling adapter: it owns wrapper
-recognition, sets the daemon's idle-lifetime policy, and registers this hook
-only when the current command can use that wrapper. The semantic Kio compiler
-proxy supplies the generic private `KIO_CI_SCHEDULE_READINESS=SKIP` proof
-because it typechecks and emits source without invoking the test runner's
-native compiler wrapper. The shell facade consumes and removes that marker
-before target launch, so it cannot suppress readiness for a nested command.
-Adding another daemon-aware tool requires an equally explicit adapter and
-documentation; no tool-specific behavior belongs in the scheduler core.
-For its small declared tool vocabulary, the adapter accepts either path
-separator, strips `.exe`, and normalizes ASCII case so native Windows command
-paths do not silently miss the hook.
+The caller knows which tools can start a daemon. The
+[shared sccache adapter](../kio-test-runner-rs/src/shared/sccache.rs)
+prepares `sccache --dist-status` for `kio-ci exec` and Rust runner cache
+misses. The scheduler runs the supplied probe in isolation after admission.
+An explicit library hook takes responsibility for the probe when configured.
+Keep executable recognition and tool-specific arguments in the caller.
 
 ## Omitted compiler capacity
 
@@ -203,8 +190,16 @@ The CPU ceiling comes from
 spare capacity inside a smaller reported CPU domain, so a scope mismatch uses
 the fallback rather than extrapolating.
 
-Linux reads bounded aggregate CPU/memory counters and exposed local cgroup
-memory limits, with optional memory PSI. macOS uses native CPU counters,
+Linux reads bounded aggregate CPU and memory counters. For each visible
+[cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory)
+limit it subtracts that group's current usage, including siblings at
+parent levels, then takes the least available memory. The walk stops at
+the mounted root. Invalid paths and paths deeper than 32 levels fall
+back to one compiler. Memory pressure readings, where available, apply
+both system-wide and within each group. A pressure reading alone cannot
+identify a failed worker.
+
+macOS uses native CPU counters,
 the kernel's available-memory percentage (`kern.memorystatus_level`) and
 its pressure signal (`kern.memorystatus_vm_pressure_level`). Only normal
 pressure permits growth. A missing reading limits admission to one compiler.
@@ -264,33 +259,15 @@ Enabling the probe does not change admission policy.
 
 ## Bootstrap, self-test, and platform evidence
 
-The scheduler cannot schedule its own first build. `bootstrap.sh` therefore
-has one narrow exception: it hashes scheduler sources, lockfile, applicable
-Cargo configuration, selected Rust host/toolchain, Cargo identity, and
-output-affecting flags; builds exactly this binary into a keyed private target;
-and publishes an immutable executable with a hard-link race. A hot lookup
-validates `--build-id` and performs no Cargo work. Debug info and incremental
-state are disabled for this small bootstrap artifact so compiling the scheduler
-does not become a recurring gate bottleneck.
+Follow [the setup instructions](../../../INSTALL.md) to build `kio-ci`,
+including the scheduler. The bootstrap scripts invoke Cargo directly for
+that first build.
 
-Direct environment wrapper settings receive an additional resolved-path and
-executable-content identity. Scheduler sources, Cargo configuration, direct
-wrappers, and Cargo's resolved executable identity are rechecked after a cold
-build before publication. The selected rustc is identified by its command and
-complete `rustc -vV` report; that compiler and the bootstrap's other external
-tool references must remain stable during one resolution. The bootstrap does
-not parse Cargo's layered configuration language or recursively hash tools
-named only inside Cargo config/build flags, nor a wrapper's interpreter or
-other transitive dependencies. After replacing one in place without changing
-its recorded identity, change the owning config/flag identity or remove the
-Git-common scheduler cache before resolving the binary again.
-
-`ci/all.sh` resolves the binary once, runs the native `self-test`, obtains
-default work capacity through `available-parallelism`, and only then fans out.
-The hot self-test uses isolated scheduler state and exercises native resource
-locks and supervised process behavior without invoking Cargo or hashing
-sources. The macOS and Windows portability jobs run that same self-test plus
-the crate tests natively. The Windows-only
+Run `kio-ci test run scheduler-self-test scheduler-tests` to exercise both
+checks. The self-test uses isolated state, takes each kind of permit and
+supervises a child that prints the test command's help. The second check
+runs this crate's tests. The macOS and Windows profiles select both checks.
+The Windows-only
 `scheduler_job_nests_inside_an_outer_job` test creates a real outer Job before
 exercising the scheduler's inner Job. Cross-target checks remain useful compile
 evidence, but cannot prove advisory-lock semantics, inherited Unix descriptors,
@@ -298,6 +275,5 @@ suspended Windows spawn/assignment, nested Jobs, breakaway, or complete Job
 draining.
 
 See [`TESTING.md` § Local iteration](../../../TESTING.md#local-iteration) for
-operator-facing concurrency controls, [`ci/cargo.sh`](../../cargo.sh) for the
-repository Cargo entry point, and [`INSTALL.md` § Build and check](../../../INSTALL.md#build-and-check)
+operator-facing concurrency controls and [`INSTALL.md` § Build and check](../../../INSTALL.md#build-and-check)
 for compiler-cache setup.

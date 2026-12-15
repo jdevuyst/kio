@@ -8,9 +8,8 @@
 ;
 ; Captures use tree-sitter's standard `@kind` syntax. Editor
 ; integrations (Neovim, Helix, Zed, …) consume the `@`-prefixed
-; capture names; the C.1 agreement check
-; (`ci/checks/orchestrators/highlight-agreement.sh`) maps each capture back to the
-; canonical dot-separated kind.
+; capture names. `kio-ci test run highlight-agreement` maps
+; each capture back to the canonical dot-separated kind.
 
 (let_statement (keyword_let) @keyword.declaration)
 (incomplete_numbered_binding (keyword_let) @keyword.declaration)

@@ -1,0 +1,1 @@
+The inspector renders operator visibility as a separate declaration token.

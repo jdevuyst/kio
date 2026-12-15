@@ -1,0 +1,1 @@
+A callable newtype member cannot bind through a declaration below its use.

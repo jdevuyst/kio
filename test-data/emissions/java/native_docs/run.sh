@@ -3,9 +3,7 @@
 # CONTRACT: specs/backends/java.md, Doc comments.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.native-docs.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cd "$scratch/workdir"
 python3 - <<'PY'
 from pathlib import Path

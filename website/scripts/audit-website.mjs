@@ -29,14 +29,6 @@ function exists(relative) {
   return fs.existsSync(path.join(repoRoot, relative))
 }
 
-function executable(relative) {
-  try {
-    return (fs.statSync(path.join(repoRoot, relative)).mode & 0o111) !== 0
-  } catch {
-    return false
-  }
-}
-
 function expectedTokenClasses() {
   const source = read('kio-rs/src/tokens.rs')
   return [...source.matchAll(/=>\s*(?:\{\s*)?"(kio-[^"]+)"/g)].map((match) => match[1]).sort()
@@ -130,15 +122,6 @@ function walkMarkdownFiles(dir = docsDir, out = []) {
     }
   }
   return out.sort()
-}
-
-function checkVersionMirrors() {
-  const versionCheck = read('ci/checks/repo-lint/version-check.sh')
-  for (const manifest of ['website/package.json', 'kio-repl-wasm/Cargo.toml']) {
-    if (!versionCheck.includes(manifest)) {
-      add(`version-check.sh does not mirror ${manifest}`)
-    }
-  }
 }
 
 function checkLanguageCount() {
@@ -306,23 +289,6 @@ function checkDeployWorkflow() {
   }
   if (!/uses: [^@\s]+@[0-9a-f]{40}/.test(workflow)) {
     add('Pages workflow does not appear to use pinned action SHAs')
-  }
-}
-
-function checkE2E() {
-  const script = 'ci/checks/orchestrators/website-e2e.sh'
-  if (!exists(script)) {
-    add('website-e2e.sh is missing')
-    return
-  }
-  if (!executable(script)) {
-    add('website-e2e.sh is not executable')
-  }
-  const source = read(script)
-  for (const expected of ['--help', 'npm ci', 'npm run check:examples', 'npm run build', 'npm run audit', 'npm run smoke', 'npm run browser:smoke', 'npm run browser:history', 'wasm-pack']) {
-    if (!source.includes(expected)) {
-      add(`website-e2e.sh is missing ${expected}`)
-    }
   }
 }
 
@@ -538,13 +504,11 @@ function readText(file) {
   return fs.readFileSync(file, 'utf8')
 }
 
-checkVersionMirrors()
 checkLanguageCount()
 checkGeneratedData()
 checkNavigation()
 checkGitignore()
 checkDeployWorkflow()
-checkE2E()
 checkHelloExample()
 checkReplLazyLoad()
 checkTokenCss()

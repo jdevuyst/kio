@@ -1,0 +1,1 @@
+A same-named private target constructor cannot preserve a public constructor.

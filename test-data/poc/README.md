@@ -94,13 +94,14 @@ Private helpers do not need `///`. If a declaration is not worth documenting for
 
 ## Running
 
-The orchestrator at `ci/checks/orchestrators/poc-tests.sh` walks `test-data/poc/*/` and runs each case against every applicable emitter. Flags match `golden-tests.sh`: `--all-impls`, `--sample-impls`, `--impls=<name>[,<name>...]`, `--jobs=<N>`, and positional EREs after `--` filter cases.
+Use `kio-ci test run poc` to run the libraries and examples with one
+applicable host each. To exercise every applicable pinned host or focus
+on a package, use
 
 ```sh
-sh ci/checks/orchestrators/poc-tests.sh
-sh ci/checks/orchestrators/poc-tests.sh --impls=kio@js
-sh ci/checks/orchestrators/poc-tests.sh --impls=kio@js -- macros
-sh ci/checks/orchestrators/poc-tests.sh -- optics
+kio-ci test run poc --pinned-impls --all-impls
+kio-ci test run poc/macros --impls=js
+kio-ci test run poc/optics
 ```
 
 ## Editing a POC other cases depend on
@@ -108,13 +109,12 @@ sh ci/checks/orchestrators/poc-tests.sh -- optics
 A POC package is reusable, so other cases declare it as a dependency and
 commit the re-rooted module tree `kio dep fetch` materializes from it —
 comments included. Changing a single character of a POC's library source
-therefore stales every consumer's committed tree, and `dep-canonical`
+therefore stales every consumer's committed tree, and the dependency check
 fails those cases until the trees are regenerated. Regenerate and commit
 them in the same change:
 
 ```sh
-(cd kio-rs && sh ../ci/cargo.sh build --bin kio)
-sh ci/checks/repo-lint/dep-materialization.sh --write
+kio-ci test update-sources --committed-deps
 ```
 
 `git grep -l 'poc/<topic>' -- '*.dep.kio'` names the consumers.

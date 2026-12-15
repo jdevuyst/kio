@@ -1,0 +1,3 @@
+The first discovery already supplies declaration identities when a provider
+body fails. Later edits, alias buffers, invalid headers and removal never
+authorize stale provider declarations or documentation.

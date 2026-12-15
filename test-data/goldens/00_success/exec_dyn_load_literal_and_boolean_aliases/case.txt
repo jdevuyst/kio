@@ -1,0 +1,1 @@
+Check alias resolution for literal annotations and conditional Boolean types.

@@ -1,0 +1,2 @@
+Both diagnostic consumers retain actionable parse details without turning
+a broken package into a failed REPL process or changing the source file.

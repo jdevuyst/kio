@@ -3,9 +3,7 @@
 # CONTRACT: Recorded statement-lowering measurement in aa3f0d9fde2a87b5d2c651ea2e99aa97ecc4938c.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.go-wide-label.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

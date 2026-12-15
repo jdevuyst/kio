@@ -1,0 +1,1 @@
+A private helper reached through a second recursive group member is used.

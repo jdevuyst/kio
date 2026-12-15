@@ -3,9 +3,7 @@
 # CONTRACT: The 4/32-export witness measured 58968/145028 source bytes with shared typed-stage plans.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-value-plan-size.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cp large/api.kio "$scratch/large.kio"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

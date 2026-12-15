@@ -1,0 +1,2 @@
+A typo near a private newtype projector must not expose that projector as
+guidance to an outside caller; only the accessible constructor may appear.

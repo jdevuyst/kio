@@ -1,6 +1,6 @@
 ---
 name: review-blog-post
-description: Review hand-written blog posts for objective editorial errors, Kio facts, commit-pinned links and Kiodoc validation; suggest compilation fixes and harnesses without editing the post or replacing its author's voice
+description: Review hand-written blog posts for objective errors, Kio facts and pinned links. Check Kiodoc, try the examples as a reader would and suggest fixes without editing the post.
 allowed-tools: Read, Grep, Glob, Bash
 ---
 
@@ -69,13 +69,13 @@ approval, authorial voice and the report-only boundary still apply.
 Run the CI checks that cover blog posts first, so the editorial pass never
 re-litigates mechanical issues the pipeline already gates:
 
-- `sh ci/checks/repo-lint/blog-lint.sh` — the blog authoring contract (filename
+- `kio-ci test run repo-lint/blog-lint` — the blog authoring contract (filename
   shape and valid date, a single H1, a standard byline linking to a GitHub
   profile, commit-pinned links to repository files and directories, straight
   quotation marks and apostrophes in the Markdown source).
 - `markdownlint-cli2 <post>` for each reviewed post — Markdown mechanics, the
   same tool and `.markdownlint.json` config that
-  `ci/checks/repo-lint/markdown-lint.sh` runs repo-wide.
+  `repo-lint/markdown-lint` runs repo-wide.
 
 Also validate every selected post with a compiler matching the reviewed
 checkout, following [`local-tools.md`](../../topics/local-tools.md) for local
@@ -96,8 +96,17 @@ it does not execute snippets or verify displayed runtime output. Report those
 limits and any ignored or otherwise unvalidated Kio examples.
 
 If a mechanical check fails, report it and skip the prose-editorial pass for
-that post. Still report Kiodoc results where the document can be parsed, and
-investigate compilation failures as below. No failed check authorizes an edit.
+that post. Still review its examples and report Kiodoc results wherever the
+document can be parsed. No failed check authorizes an edit.
+
+### Try the examples as a reader would
+
+Apply the [Kiodoc example review](../../topics/docs.md#reviewing-kiodoc-markdown)
+to every example, including the [exit code checks](../../topics/docs.md#verify-documented-exit-codes)
+and [annotation suggestions](../../topics/docs.md#suggest-useful-kiodoc-annotations).
+Use the post checks above for the Kiodoc results. Compare the visible
+walkthrough with the assembled examples and verify what each program does.
+Keep proposed changes to visible code and hidden harnesses in the review.
 
 ### Verify every link before sign-off
 
@@ -183,8 +192,9 @@ For each failing example, explain the diagnostic and distinguish missing
 surrounding context from incorrect visible code or a language-contract conflict.
 Suggest a concrete fix for the author, including ready-to-apply hidden Kiodoc
 harness declarations and fence attributes when those supply genuine omitted
-imports, host declarations, wrappers or support files. Use the existing
-[`Kiodoc contract`](../../../specs/kiodoc.md), not a second testing mechanism.
+imports, host declarations, wrappers or support files. Keep proposed post
+edits within the [Kiodoc contract](../../../specs/kiodoc.md). A temporary
+host used during review need not appear in the post.
 Validate a proposed harness in a disposable package with the required context
 when possible, and distinguish tested suggestions from unverified ones.
 
@@ -212,9 +222,13 @@ Produce a per-post findings list. Make no edits to the `.md`. For each post:
 - link verification results, exact release correspondence for repository
   content links, proposed moving-ref replacements and newer-content warnings,
   and any unresolved destination or fragment;
-- the Kiodoc check/format results, compilation fixes or harness suggestions,
-  and which proposed fixes and visible examples were actually validated;
-- then, cordoned off and clearly labelled optional, the sparse clarity notes.
+- the Kiodoc check and format results, suggested fixes or harnesses and
+  which suggestions were tested;
+- for each example, compare the visible claims, Kiodoc annotations and
+  observed behavior. Include any extra setup, expected and actual exit
+  codes, discrepancies and unverified results;
+- then, clearly labelled optional, useful Kiodoc annotations and any
+  clarity suggestions.
 
 If a post has no objective findings, say so plainly rather than reaching for
 something to comment on.
@@ -223,9 +237,10 @@ something to comment on.
 
 A commit introducing or changing a post may receive DCO sign-off only after this
 review succeeds for its final text, code and harnesses. Report readiness
-explicitly: mechanical, Kiodoc and link checks pass, objective findings are resolved,
-and validation limits are disclosed. Optional editorial suggestions may be
-declined. Record the reviewed post's blob ID or content hash and compiler
+explicitly. Confirm that the mechanical, Kiodoc and link checks passed,
+that you reviewed the examples and that all objective findings are resolved.
+Disclose validation limits. Authors may decline optional suggestions.
+Record the reviewed post's blob ID or content hash and compiler
 revision with the review result; later edits invalidate affected review/checks.
 An existing trailer is not proof of review. Successful review supplies neither
 DCO certification authority nor permission to edit, push or deploy.

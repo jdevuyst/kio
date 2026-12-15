@@ -1,0 +1,10 @@
+`kio --version` (and its `-V` alias) print a single version line to
+stdout and exit 0, per specs/cli.md § Global options.
+
+The version *number* is deliberately not pinned here: that would make
+this case an untracked version mirror, and version-check.sh already owns
+the repo-version agreement. This case pins the line's *shape* and the
+`-V` / `--version` equivalence instead.
+
+Success emits nothing on stdout/stderr — the assertions are the
+contract; expected.stdout / expected.stderr are empty.

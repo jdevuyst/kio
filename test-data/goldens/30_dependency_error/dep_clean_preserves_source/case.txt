@@ -1,0 +1,1 @@
+A dependency declares its own original package inside the tree it would clean.

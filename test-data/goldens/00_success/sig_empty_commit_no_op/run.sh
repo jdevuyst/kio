@@ -1,13 +1,7 @@
 #!/bin/sh
-# `kio sig commit` of an empty draft must be a no-op: an empty draft
-# records nothing, so there is nothing to seal. Sealing it would mint a
-# phantom version generation with no block (a non-contiguous changelog).
-# The pinned bug advanced the generation anyway; the fix prints a
-# nothing-to-seal message, exits 0, and writes no `*.sig.kio`.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

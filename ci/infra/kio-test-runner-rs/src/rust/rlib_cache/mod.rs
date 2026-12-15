@@ -32,7 +32,9 @@
 //! the cheap path, and the design's wall-clock budget assumes no
 //! Cargo machinery on the call path.
 
-use crate::build_cache::{ArtifactRequest, BuildCache, CompilerAdapter, ProduceCtx, ProduceError};
+use crate::build_cache::{
+    ArtifactRequest, BuildCache, CachedArtifact, CompilerAdapter, ProduceCtx, ProduceError,
+};
 use crate::compiler_admission::{CompilerAdmission, NativeCompileInput};
 use crate::compiler_observer::CompilerObserver;
 use crate::path_display::DisplayPath;
@@ -41,6 +43,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub mod key;
+#[path = "../../shared/sccache.rs"]
+mod sccache;
 
 #[cfg(test)]
 mod tests;
@@ -137,7 +141,7 @@ impl RlibCache {
         &self,
         input: &RlibInput,
         crate_root: &Path,
-    ) -> Result<PathBuf, CacheError> {
+    ) -> Result<CachedArtifact, CacheError> {
         let adapter = RlibArtifact {
             input,
             crate_root,
@@ -160,7 +164,7 @@ impl RlibCache {
         crate_root: &Path,
         driver_path: &Path,
         bin_input: &BinInput,
-    ) -> Result<PathBuf, CacheError> {
+    ) -> Result<CachedArtifact, CacheError> {
         let rlib_path = self.get_or_compile_rlib(rlib_input, crate_root)?;
         let adapter = BinArtifact {
             rlib_input,
@@ -328,20 +332,7 @@ fn do_rustc_rlib(
         cmd.arg(flag);
     }
     cmd.arg(&lib_rs);
-    let program = rustc_program_name(&cmd);
-    let admitted = ctx
-        .compiler_admission
-        .acquire_native_for(&mut cmd, native_input(input, None))
-        .map_err(CacheError::Admission)?;
-    let status = admitted
-        .status()
-        .map_err(|e| CacheError::RustcSpawn { program, source: e })?;
-    if !status.success() {
-        return Err(CacheError::RustcFailed {
-            diagnostic: status.to_string(),
-        });
-    }
-    Ok(())
+    run_rustc(ctx, cmd, native_input(input, None))
 }
 
 fn do_rustc_bin(
@@ -377,11 +368,25 @@ fn do_rustc_bin(
         cmd.arg(flag);
     }
     cmd.arg(driver_path);
+    run_rustc(ctx, cmd, native_input(rlib_input, Some(bin_input)))
+}
+
+fn run_rustc(
+    ctx: &ProduceCtx<'_>,
+    mut cmd: Command,
+    input: NativeCompileInput,
+) -> Result<(), CacheError> {
     let program = rustc_program_name(&cmd);
-    let admitted = ctx
-        .compiler_admission
-        .acquire_native_for(&mut cmd, native_input(rlib_input, Some(bin_input)))
-        .map_err(CacheError::Admission)?;
+    let probe = ctx
+        .compiler_wrapper
+        .and_then(|wrapper| sccache::probe(wrapper, &mut cmd));
+    let admitted = match probe {
+        Some(probe) => ctx
+            .compiler_admission
+            .acquire_native_with_probe(&mut cmd, input, probe),
+        None => ctx.compiler_admission.acquire_native_for(&mut cmd, input),
+    }
+    .map_err(CacheError::Admission)?;
     let status = admitted
         .status()
         .map_err(|e| CacheError::RustcSpawn { program, source: e })?;

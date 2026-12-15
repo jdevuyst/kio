@@ -2,10 +2,7 @@
 # SUBJECT: Typed named product aliases share exact canonical representations through generic boundaries.
 # CONTRACT: specs/backends/ts.md § Named product aliases.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.ts-named-rows.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 python3 - <<'PYTHON'

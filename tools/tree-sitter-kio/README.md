@@ -4,7 +4,7 @@ Tree-sitter grammar for Kio. One of the three grammar-derived highlighters descr
 
 ## What this grammar does
 
-Lexical-layer tokenization of Kio source plus a permissive structural skeleton for the forms that affect highlighting: Kio-family file headers, package blocks, module-first imports, declaration heads, signatures, label entries, calls, UFCS, and simple block forms. The token-kind vocabulary is the [`TokenKind`](../../kio-rs/src/tokens.rs) enum (the source of truth, written out by `kio debug tokens`); the agreement check at [`ci/checks/orchestrators/highlight-agreement.sh`](../../ci/checks/orchestrators/highlight-agreement.sh) verifies — over the curated fixtures at [`test-data/highlight-corpus/`](../../test-data/highlight-corpus/) — that every positive tree-sitter classification matches `kio debug tokens`. Square brackets are structural leaves; adjacent ordinary symbol words retain their own lexical spans.
+Lexical-layer tokenization of Kio source plus a permissive structural skeleton for the forms that affect highlighting: Kio-family file headers, package blocks, module-first imports, declaration heads, signatures, label entries, calls, UFCS, and simple block forms. The token-kind vocabulary is the [`TokenKind`](../../kio-rs/src/tokens.rs) enum (the source of truth, written out by `kio debug tokens`); the agreement check at [`kio-ci test run highlight-agreement`](../../ci/src/checks/highlight.rs) verifies — over the curated fixtures at [`test-data/highlight-corpus/`](../../test-data/highlight-corpus/) — that every positive tree-sitter classification matches `kio debug tokens`. Square brackets are structural leaves; adjacent ordinary symbol words retain their own lexical spans.
 
 Imports carry their own complete operator grammar; highlighting never reads a
 provider to recover it. Selective lists retain token quotation and
@@ -33,7 +33,7 @@ tree-sitter test -p .
 
 Tree-sitter's parser-correctness corpus lives at `test/corpus/` (the path tree-sitter's `test` subcommand walks). `tree-sitter test -p .` runs every case and diffs the produced parse tree against the recorded one.
 
-The lexical-agreement corpus at [`test-data/highlight-corpus/`](../../test-data/highlight-corpus/) is a separate concern — those fixtures verify cross-tokenizer agreement (tree-sitter ↔ `kio debug tokens` ↔ TextMate) and are run by [`ci/checks/orchestrators/highlight-agreement.sh`](../../ci/checks/orchestrators/highlight-agreement.sh).
+The lexical-agreement corpus at [`test-data/highlight-corpus/`](../../test-data/highlight-corpus/) is a separate concern — those fixtures verify cross-tokenizer agreement (tree-sitter ↔ `kio debug tokens` ↔ TextMate) and are run by [`kio-ci test run highlight-agreement`](../../ci/src/checks/highlight.rs).
 
 ## Distribution
 

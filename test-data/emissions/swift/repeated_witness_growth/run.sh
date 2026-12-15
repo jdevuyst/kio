@@ -3,9 +3,7 @@
 # CONTRACT: Measured source growth for repeated, lexically captured function witnesses.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/swift-witness-growth.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cd "$scratch/workdir"
 
 measure() {

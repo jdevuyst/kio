@@ -1,6 +1,4 @@
 #!/bin/sh
-# Kio' is a strict syntactic subset of Kio, so neither compiler admits an
-# artifact-only visibility bypass. Both invocations must reject the same source.
 set -u
 
 kio_prime="$(dirname "$KIO_BIN")/kio-prime"

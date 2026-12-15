@@ -48,8 +48,11 @@ use std::path::{Path, PathBuf};
 
 use crate::compiler_admission::CompilerAdmission;
 
+pub mod budget;
+mod eviction;
 pub mod io;
 pub mod key;
+mod schema;
 
 #[cfg(test)]
 mod tests;
@@ -219,7 +222,7 @@ impl BuildCache {
     pub fn resolve<A: CompilerAdapter>(
         &self,
         adapter: &A,
-    ) -> Result<PathBuf, ProduceError<A::Error>> {
+    ) -> Result<CachedArtifact, ProduceError<A::Error>> {
         let request = adapter.request();
         self.get_or_produce(&request, |ctx| adapter.produce(ctx))
     }
@@ -237,7 +240,7 @@ impl BuildCache {
         &self,
         request: &ArtifactRequest,
         produce: impl FnOnce(&ProduceCtx<'_>) -> Result<(), E>,
-    ) -> Result<PathBuf, ProduceError<E>> {
+    ) -> Result<CachedArtifact, ProduceError<E>> {
         let hex = request.key();
         let ns = io::namespace_dir(
             &self.root,
@@ -247,17 +250,19 @@ impl BuildCache {
         )
         .map_err(ProduceError::Cache)?;
         io::reap_orphan_tempdirs(&ns.tmp).map_err(ProduceError::Cache)?;
+        // A sweep must not unlink a key while another client opens or
+        // waits on its lock. Hand off to the entry's own reader lock
+        // before releasing this shared namespace guard.
+        let access = read_guard(&ns.artifacts.join(".access")).map_err(ProduceError::Cache)?;
         let key_dir = ns.artifacts.join(&hex);
         let final_artifact = key_dir.join(&request.artifact_name);
         if is_regular_file_nonempty(&final_artifact) {
-            mark_used(&key_dir);
-            return Ok(final_artifact);
+            return CachedArtifact::acquire(final_artifact).map_err(ProduceError::Cache);
         }
         // Miss: acquire lock, re-probe, produce if still miss.
         let _lock = io::acquire_lock(&key_dir).map_err(ProduceError::Cache)?;
         if is_regular_file_nonempty(&final_artifact) {
-            mark_used(&key_dir);
-            return Ok(final_artifact);
+            return CachedArtifact::acquire(final_artifact).map_err(ProduceError::Cache);
         }
         let tempdir =
             io::make_tempdir(&ns.tmp, &request.role, &hex).map_err(ProduceError::Cache)?;
@@ -290,10 +295,12 @@ impl BuildCache {
                 })();
                 match publish {
                     Ok(()) => {
-                        mark_used(&key_dir);
-                        self.prune_lru(&request.kind, &key_dir);
                         io::cleanup_tempdir(&tempdir);
-                        Ok(final_artifact)
+                        let artifact =
+                            CachedArtifact::acquire(final_artifact).map_err(ProduceError::Cache)?;
+                        drop(access);
+                        self.prune_lru(&request.kind, &key_dir);
+                        Ok(artifact)
                     }
                     Err(e) => {
                         io::cleanup_tempdir(&tempdir);
@@ -358,8 +365,64 @@ fn is_regular_file_nonempty(path: &Path) -> bool {
     }
 }
 
-fn mark_used(key_dir: &Path) {
-    let _ = fs::write(key_dir.join(".last_used"), b"");
+/// Keep the artifact resident until the driver exits or the consumer
+/// finishes linking or extracting it. Copying the path loses that guarantee.
+#[derive(Debug)]
+pub struct CachedArtifact {
+    path: PathBuf,
+    _reader: fs::File,
+}
+
+impl CachedArtifact {
+    fn acquire(path: PathBuf) -> Result<Self, CacheError> {
+        let stamp = path.with_file_name(".last_used");
+        let reader = read_guard(&stamp)?;
+        reader
+            .set_modified(std::time::SystemTime::now())
+            .map_err(|e| io::io_err(&stamp, e))?;
+        Ok(Self {
+            path,
+            _reader: reader,
+        })
+    }
+}
+
+impl std::ops::Deref for CachedArtifact {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<Path> for CachedArtifact {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for CachedArtifact {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.path.as_os_str()
+    }
+}
+
+#[cfg(test)]
+impl PartialEq for CachedArtifact {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+}
+
+fn read_guard(path: &Path) -> Result<fs::File, CacheError> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|e| io::io_err(path, e))?;
+    file.lock_shared().map_err(|e| io::io_err(path, e))?;
+    Ok(file)
 }
 
 fn set_executable(path: &Path) {
@@ -374,123 +437,6 @@ fn set_executable(path: &Path) {
     }
 }
 
-#[derive(Debug)]
-struct LruEntry {
-    path: PathBuf,
-    bytes: u64,
-    used: std::time::SystemTime,
-}
-
 fn prune_lru_cache(root: &Path, kind: &str, max_bytes: u64, protected: &Path) {
-    let mut entries = Vec::new();
-    let mut total = 0_u64;
-    collect_cache_entries(root, kind, &mut entries, &mut total);
-    if total <= max_bytes {
-        return;
-    }
-    entries.sort_by_key(|entry| entry.used);
-    for entry in entries {
-        if total <= max_bytes {
-            break;
-        }
-        if entry.path == protected {
-            continue;
-        }
-        if fs::remove_dir_all(&entry.path).is_ok() {
-            total = total.saturating_sub(entry.bytes);
-        }
-    }
-}
-
-/// Walk every published key-entry under a cache kind and gather its
-/// size + last-used time for the LRU sweep.
-///
-/// The walk is **structural**, not name-driven: a directory that
-/// directly holds the artifact (a non-empty regular file, past the
-/// `.lock` / `.last_used` bookkeeping) is a key-entry — measured and
-/// recorded; any other directory is an intermediate segment to descend
-/// into. So the sweep covers the Rust adapter's `…/<triple>/rlibs/<hex>/`
-/// and `…/bins/<hex>/` entries and a one-level adapter's
-/// `…/bin/<hex>/` entries alike, with no namespace-name list to keep in
-/// sync. The `tmp/` staging namespace is skipped: a half-written
-/// compile lives there and must never be evicted as if published.
-fn collect_cache_entries(root: &Path, kind: &str, entries: &mut Vec<LruEntry>, total: &mut u64) {
-    let schema = io::schema_root(root, kind);
-    collect_subtree(&schema, entries, total);
-}
-
-fn collect_subtree(dir: &Path, entries: &mut Vec<LruEntry>, total: &mut u64) {
-    if dir_has_nonempty_file(dir) {
-        // This directory is a published key-entry (`<hex>/` holding the
-        // artifact). Record it; do not descend further.
-        let bytes = dir_size(dir);
-        *total = total.saturating_add(bytes);
-        entries.push(LruEntry {
-            used: entry_used_at(dir),
-            path: dir.to_path_buf(),
-            bytes,
-        });
-        return;
-    }
-    let Ok(read) = fs::read_dir(dir) else {
-        return;
-    };
-    for child in read.filter_map(Result::ok) {
-        let path = child.path();
-        if !path.is_dir() {
-            continue;
-        }
-        if child.file_name() == "tmp" {
-            // Staging namespace — a half-written compile, never a
-            // publishable entry.
-            continue;
-        }
-        collect_subtree(&path, entries, total);
-    }
-}
-
-/// Whether a key dir holds at least one non-empty regular file other
-/// than the bookkeeping `.lock` / `.last_used`. Mirrors the read
-/// path's "an entry exists iff its artifact is a non-empty regular
-/// file" rule without hard-coding the artifact's name.
-fn dir_has_nonempty_file(dir: &Path) -> bool {
-    let Ok(read) = fs::read_dir(dir) else {
-        return false;
-    };
-    for entry in read.filter_map(Result::ok) {
-        let name = entry.file_name();
-        if name == ".lock" || name == ".last_used" {
-            continue;
-        }
-        if is_regular_file_nonempty(&entry.path()) {
-            return true;
-        }
-    }
-    false
-}
-
-fn entry_used_at(path: &Path) -> std::time::SystemTime {
-    path.join(".last_used")
-        .metadata()
-        .and_then(|md| md.modified())
-        .or_else(|_| path.metadata().and_then(|md| md.modified()))
-        .unwrap_or(std::time::UNIX_EPOCH)
-}
-
-fn dir_size(path: &Path) -> u64 {
-    let Ok(entries) = fs::read_dir(path) else {
-        return 0;
-    };
-    let mut total = 0_u64;
-    for entry in entries.filter_map(Result::ok) {
-        let Ok(md) = entry.metadata() else {
-            continue;
-        };
-        if md.is_dir() {
-            total = total.saturating_add(dir_size(&entry.path()));
-        } else if md.is_file() {
-            total = total.saturating_add(md.len());
-        }
-    }
-    total
+    eviction::sweep(root, kind, max_bytes, Some(protected), false);
 }

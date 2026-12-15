@@ -22,7 +22,7 @@ git grep -n -iE 'future extension|not yet supported|future work|(^|[^[:alnum:]_]
 Also reject backend maturity and ad hoc stability labels directly. The exact
 `Host API stability: evolving|stable` field is an admissible current
 compatibility policy and is validated separately by
-`ci/checks/repo-lint/backend-api-stability.sh`:
+`repo-lint/backend-api-stability`:
 
 ```sh
 git grep -n -iE '(status|maturity|stability):.*(v[0-9]+|experimental|may evolve)|v[0-9]+, may evolve|before .*marked stable' \

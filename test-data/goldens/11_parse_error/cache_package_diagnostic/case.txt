@@ -1,0 +1,2 @@
+Each pkg operation diagnoses the malformed package before touching its
+cache. The parse category and source context do not depend on the operation.

@@ -1,0 +1,1 @@
+Static Bash completion leaves build name slots empty, including under errexit.

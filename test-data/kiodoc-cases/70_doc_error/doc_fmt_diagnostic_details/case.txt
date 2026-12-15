@@ -1,0 +1,2 @@
+Kiodoc formatting preserves parser repairs and identifies their virtual
+source without changing a Markdown file containing an invalid snippet.

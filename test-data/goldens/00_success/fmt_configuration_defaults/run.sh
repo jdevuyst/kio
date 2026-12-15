@@ -5,8 +5,7 @@ set -eu
 # and removes grouping without evaluating configuration expressions.
 # The routing target is incidental: this case observes only the compiler CLI.
 "$KIO_BIN" test >/dev/null
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT INT TERM HUP
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 
 cp thread_safety.input "$work/pkg.pkg.kio"
 "$KIO_BIN" fmt "$work/pkg.pkg.kio" >/dev/null

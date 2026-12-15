@@ -1,0 +1,1 @@
+Explicit type application keeps the fixture in the Kio' subset.

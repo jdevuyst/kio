@@ -1,16 +1,10 @@
 #!/bin/sh
-# One source package is built into two separately loaded artifacts. Native
-# naming differs where the backend exposes a code namespace override; JS and
-# TS use their source-derived module names in two separate output directories.
-# Go uses distinct module paths and the same package clause.
-# One host calls both and checks facade and instance isolation.
 set -u
 
-scratch=$(mktemp -d) || {
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || {
   printf 'cannot make scratch dir\n' >&2
   exit 1
 }
-trap 'rm -rf "$scratch"' EXIT
 
 cp -R workdir/. "$scratch/" || exit 1
 (

@@ -1,0 +1,27 @@
+`kio dep fetch` against a git dependency, HERMETIC and DETERMINISTIC.
+
+Subject: `kio dep fetch` runs the dependency materialization a build
+performs implicitly, but on its own and *without* a build — it fetches
+the git dependency into the cache, resolves its `ref` to a commit,
+writes the committed `<local>.lock.kio` pin, checks the commit out, and
+re-roots the dependency's modules under `greetlib/`. This script
+asserts `dep fetch` (a) produces the lockfile pinning the deterministic
+resolved commit and (b) materializes the re-rooted module on disk —
+*before* any `kio build` runs. It then builds + runs the consumer to
+confirm the fetched-and-re-rooted modules are consumable.
+
+A custom run.sh is justified: the standard run.args path cannot
+assemble a git repository, and the consumer's `.dep.kio` URL points at
+a per-run scratch repository. The git fetch is offline, and
+`KIO_CACHE_HOME` is redirected into the scratch tree so the clone
+cache is isolated and never touches the user's real cache.
+
+The dependency is built from the committed `library/greetlib` fixture
+with FIXED commit metadata (identity + both timestamps), so the
+resolved commit SHA is reproducible run-to-run and machine-to-machine
+and the lockfile assertion is exact.
+
+`IS_KIO_PRIME` is a syntax-only assertion that the committed modules
+are Kio'-grammatical. `SKIP_KIO_PRIME_RUN` excludes direct Prime
+semantic execution because the natural surface source relies on
+universal-argument inference. The regular full-surface run remains covered.

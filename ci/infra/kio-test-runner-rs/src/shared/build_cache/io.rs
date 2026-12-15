@@ -9,7 +9,8 @@
 //!     v1/                           schema version (owned here)
 //!       [<subroot…>]/               toolchain/target partition
 //!         [<namespace>]/            artifact namespace (e.g. "rlibs")
-//!           <hex>/{<artifact>, meta.json, .lock}
+//!           .access
+//!           <hex>/{<artifact>, meta.json, .lock, .last_used}
 //!         tmp/
 //!           <pid>-<counter>-<role>-<hex>/
 //! ```
@@ -29,10 +30,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use fs2::FileExt;
 
-/// On-disk schema version segment. Bumping requires a key-derivation
-/// or layout change (paired with the [`super::key::SCHEMA_TAG`] bump);
-/// the user clears the stale tree with `rm -rf <cache>/<kind>/v<N-1>/`.
-pub const CACHE_SCHEMA_VERSION: &str = "v1";
+pub use super::schema::CACHE_SCHEMA_VERSION;
 
 /// Twenty-four hours, in seconds. Tempdir orphans older than this
 /// are reaped at the namespace's first use so a crashed prior
@@ -71,7 +69,7 @@ impl std::fmt::Display for CacheError {
 
 impl std::error::Error for CacheError {}
 
-fn io_err(path: &Path, source: std::io::Error) -> CacheError {
+pub(super) fn io_err(path: &Path, source: std::io::Error) -> CacheError {
     CacheError::Io {
         path: path.to_path_buf(),
         source,
@@ -153,6 +151,7 @@ pub fn namespace_dir(
 
 /// The `<cache>/<kind>/v1` schema root, used by the LRU sweep to walk
 /// every subroot under a cache kind.
+#[cfg(test)]
 pub fn schema_root(cache_root: &Path, kind: &str) -> PathBuf {
     cache_root.join(kind).join(CACHE_SCHEMA_VERSION)
 }

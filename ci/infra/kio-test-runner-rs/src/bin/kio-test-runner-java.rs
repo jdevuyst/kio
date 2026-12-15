@@ -83,6 +83,9 @@ Environment:
                  Optional per-cache size limit in bytes or K/M/G/T.
   KIO_TEST_RUNNER_CACHE_DISABLE
                  Set to 1 to compile directly on every invocation.
+  KIO_TEST_RUNNER_JAVAC_SERIAL_GC
+                 Set to 1 to use Serial GC for javac on HotSpot.
+                 This leaves the runtime JVM unchanged.
   KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER
                  Optional internal debug executable placed outermost
                  around each actual `javac` compile. The value is one
@@ -437,8 +440,9 @@ fn compile_classes(
     observer: &CompilerObserver,
     compiler_admission: &compiler_admission::CompilerAdmission,
     input: compiler_admission::NativeCompileInput,
+    vm_args: &[&str],
 ) -> Result<(), String> {
-    let mut compile = javac_compile_command(observer);
+    let mut compile = javac_compile_command(observer, vm_args);
     for f in java_files {
         compile.arg(f);
     }
@@ -459,8 +463,10 @@ fn compile_classes(
     Ok(())
 }
 
-fn javac_compile_command(compiler_observer: &CompilerObserver) -> Command {
-    compiler_observer.command(std::ffi::OsStr::new(javac_command()), None)
+fn javac_compile_command(compiler_observer: &CompilerObserver, vm_args: &[&str]) -> Command {
+    let mut cmd = compiler_observer.command(std::ffi::OsStr::new(javac_command()), None);
+    cmd.args(vm_args);
+    cmd
 }
 
 struct JavaRunner {
@@ -2964,9 +2970,19 @@ mod tests {
     #[test]
     fn javac_uses_the_shared_outer_observer_shape() {
         let observer = CompilerObserver::for_test("observe");
-        let command = javac_compile_command(&observer);
+        let command = javac_compile_command(&observer, &[]);
         assert_eq!(command.get_program(), "observe");
         assert_eq!(command.get_args().collect::<Vec<_>>(), [javac_command()]);
+        let tuned = javac_compile_command(&observer, class_cache::SERIAL_GC);
+        assert_eq!(
+            tuned.get_args().collect::<Vec<_>>(),
+            ["javac", "-J-XX:+UseSerialGC"]
+        );
+        assert!(
+            !java_command()
+                .get_args()
+                .any(|arg| arg == "-J-XX:+UseSerialGC")
+        );
     }
 
     #[test]

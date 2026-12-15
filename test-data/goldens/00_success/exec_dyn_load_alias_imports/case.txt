@@ -1,0 +1,17 @@
+
+Dyn-load regression (module-alias imports): a guest whose modules use
+`import m as a;` aliases — an alias-qualified guest-fn call, an
+alias-qualified host-fn call, and a module-qualified export lookup —
+loads and runs through dyn_load_prime. Pins the emitted alias grammar
+the loader once rejected as unbound names. Also the canonical
+build-at-test-time round-trip case: the guest is compiled to its Kio'
+image by $KIO_BIN in this very run.
+
+The host vendors the live test-data/poc/dyn_load_prime/workdir/ package
+(the single source of truth — no committed fork) alongside this case's
+own testapi/main host module and manifest, exactly as
+exec_dyn_load_integration does.
+
+kio-ci supplies KIO_BIN for the compiler, KIO_RUNNER for the runner, and KIO_TARGET for the selected backend.
+
+POSIX sh only.

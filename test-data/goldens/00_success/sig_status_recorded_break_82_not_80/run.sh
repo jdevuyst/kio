@@ -1,21 +1,7 @@
 #!/bin/sh
-# `kio sig status` must report 82 (recorded-break-pending), not a false
-# 80 (unrecorded incompatibility), in two design-sanctioned cases:
-#
-#   (1) a recorded break whose draft was hand-edited / merge-reordered
-#       into non-canonical module-section order — the `recorded` flag
-#       must be order-insensitive (the emitter canonicalizes both sides
-#       before the text compare);
-#   (2) a fully-recorded break with a *later, still-unrecorded
-#       compatible* add — the 80-vs-82 discriminator must key on the
-#       breaking portion specifically, not whole-draft equality.
-#
-# Both pinned bugs flipped 82 -> 80, a wrong CI gate on realistic input.
-# The case also asserts `commit` succeeds on the reordered recorded break.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp workdir/app.pkg.kio workdir/api.kio workdir/core.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

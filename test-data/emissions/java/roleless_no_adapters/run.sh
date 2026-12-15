@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: Roleless and parameterized host types need no unused adapters; role adapters and opaque storage remain usable.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-roleless-adapters.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/*.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

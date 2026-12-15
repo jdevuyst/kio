@@ -18,6 +18,14 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Build the CI launcher
+      if: runner.os != 'Windows'
+      shell: sh
+      run: sh ci/bootstrap.sh
+    - name: Build the Windows CI launcher
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: ./ci/bootstrap.ps1
     - name: Install and verify selected environments
       id: setup
       shell: bash
@@ -27,21 +35,25 @@ runs:
         TOOLCHAIN_HELPERS: ${{ inputs.helpers }}
         MISE_GITHUB_TOKEN: ${{ github.token }}
       run: |
-        set -efu
+        set -euo pipefail
+        ci=./ci/target/debug/kio-ci
         case "$TOOLCHAIN_SELECTION" in
-          supported) languages=$(sh ci/impl-toolchain.sh supported-languages | tr '\n' ',') ;;
-          portability) languages=$(sh ci/impl-toolchain.sh portability-languages | tr '\n' ',') ;;
-          *) languages=$TOOLCHAIN_SELECTION ;;
+          supported) selection=--supported-set ;;
+          portability) selection=--portability-set ;;
+          ''|-*) echo "Expected a language list or platform selection" >&2; exit 2 ;;
+          *) selection=$TOOLCHAIN_SELECTION ;;
         esac
-        if [ "$TOOLCHAIN_CORE" = true ]; then sh ci/impl-toolchain.sh install-core; fi
-        sh ci/impl-toolchain.sh toolchain-install "$languages"
-        if [ -n "$TOOLCHAIN_HELPERS" ]; then
-          helpers=$(printf '%s' "$TOOLCHAIN_HELPERS" | tr ',' ' ')
-          sh ci/impl-toolchain.sh toolchain-general-install "$languages" -- $helpers
+        languages=$("$ci" toolchain list "$selection" --format=ids)
+        tools=("$languages")
+        case "$TOOLCHAIN_CORE" in
+          true) tools+=(--core) ;;
+          false) ;;
+          *) echo "Expected core to be true or false" >&2; exit 2 ;;
+        esac
+        if [[ -n "$TOOLCHAIN_HELPERS" ]]; then
+          tools+=("--helpers=$TOOLCHAIN_HELPERS")
         fi
-        set --
-        if [ "$TOOLCHAIN_CORE" = true ]; then set -- --core; fi
-        if [ -n "$TOOLCHAIN_HELPERS" ]; then set -- "$@" --helpers "$TOOLCHAIN_HELPERS"; fi
-        sh ci/impl-toolchain.sh toolchain-github-env "$languages" "$@"
-        printf 'languages=%s\n' "$languages" >>"$GITHUB_OUTPUT"
-        printf 'key=%s\n' "$(sh ci/impl-toolchain.sh toolchain-key "$languages")" >>"$GITHUB_OUTPUT"
+        "$ci" toolchain install "${tools[@]}"
+        "$ci" toolchain env "${tools[@]}" --format=github >>"$GITHUB_ENV"
+        key=$("$ci" toolchain key "${tools[@]}")
+        printf 'languages=%s\nkey=%s\n' "$languages" "$key" >>"$GITHUB_OUTPUT"

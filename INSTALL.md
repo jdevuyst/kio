@@ -17,15 +17,50 @@ The fastest full environment is the dev container at
 Linux CI runs directly on hosted Ubuntu, using the same provisioning entry
 points as local development.
 
-For a local setup without the dev container, run
-`sh ci/impl-toolchain.sh install-core`. It bootstraps and verifies the pinned
-[mise](https://mise.jdx.dev) automatically.
+For a local setup, install the [native prerequisites](#native-prerequisites)
+and run one command from the checkout root. On Linux or macOS, run
+
+```sh
+sh ci/bootstrap.sh
+```
+
+On Windows, use [PowerShell or Git Bash](#build-the-ci-launcher-on-windows).
+Both scripts build `kio-ci` with the pinned Rust compiler. In a terminal,
+choose the core tools or add all supported backends for your OS. Press
+Enter to finish with just the launcher. You can return to the menu with
+`./ci/target/debug/kio-ci toolchain setup`.
+
+In CI or with redirected input or output, the scripts print the launcher
+path on stdout and the next commands on stderr. Use an explicit
+[installation command](#install-the-core-development-environment)
+to install additional tools.
+
+### Build the CI launcher on Windows
+
+Install the [native prerequisites](#native-prerequisites). From the
+checkout root, run the following in PowerShell 7.
+
+```powershell
+.\ci\bootstrap.ps1
+.\ci\target\debug\kio-ci.exe test --help
+```
+
+Alternatively, use Git Bash.
+
+```sh
+launcher=$(sh ci/bootstrap.sh) && "$launcher" test --help
+```
+
+Both scripts use the same Rust version from [the tool configuration](.mise/config.toml)
+and check Rustup against the [platform checksum](tools/toolchains/rustup.toml)
+before running it. They share the checkout's tool store. Neither requires
+a prior installation of Rust or mise.
 
 ## Tool ownership and storage
 
-`mise/config.toml`, `mise/config.optional.toml`, `mise/mise.lock`, and
-`mise/mise.optional.lock` own exact tool requests and resolved downloads.
-Additional exact environments use `mise/config.<environment>.toml` and their
+`.mise/config.toml`, `.mise/config.optional.toml`, `.mise/mise.lock`, and
+`.mise/mise.optional.lock` own exact tool requests and resolved downloads.
+Additional exact environments use `.mise/config.<environment>.toml` and their
 matching lock files. `development` selects the base configuration.
 These exact environments are distinct from a generated-code baseline.
 
@@ -33,18 +68,21 @@ Swift uses native mise archive selection, not a checked-in per-archive digest.
 Linux setup supplies system GnuPG and requires upstream signature verification
 with a project-owned keyring; macOS uses the native package route.
 
-Target-language toolchains live under the gitignored project directory
-`.toolchains/`. This includes languages also used to build or check Kio:
-Node.js, TypeScript, Python, and Rust are reused by core development and
-backend checks. General helper CLIs stay in ordinary mise storage.
+Linked worktrees share the main worktree's gitignored `.toolchains/`
+directory by default. Core development and backend checks share
+Node.js, TypeScript, Python and Rust. Mise keeps pinned helpers in
+`.toolchains/mise/helpers/` and language tools in `.toolchains/mise/data/`.
+An activated mise session does not redirect these installs. To reuse a separate
+helper store, set `KIO_GENERAL_MISE_DATA_DIR` to its absolute path for both
+installation and use.
 
 Mise installs direct tools where suitable. Delegated managers have explicit
 owners under `tools/toolchains/`: `mise.version` and `mise.sha256` pin the
 bootstrap, `rustup.toml` pins Rustup and its bootstrap checksums, and
 `ghcup.toml` pins child GHC and cabal-install versions and verified upstream metadata. GHCup
 itself is pinned in mise. A manager version alone does not pin its compiler.
-The scripts in that directory implement these routes; `ci/impl-toolchain.sh`
-owns language selection, setup, verification, and execution.
+The [native installer](ci/README.md#install-host-tools) selects, installs
+and verifies these tools. Use `kio-ci exec` to run a command with them.
 
 Tools installed by a mise-managed package-manager backend count as
 mise-owned: `cargo:*` entries use Cargo, `npm:*` entries use npm, and
@@ -83,15 +121,16 @@ to share an explicitly chosen store across worktrees. Keep that value consistent
 for its users. Installations can coexist, and each command selects its own exact
 environment. Remove or replace a store only while none of its tools are running.
 Deleting `.toolchains/` removes project tool installations and download caches;
-the tracked pins remain available for reinstalling. General mise helpers are
-unaffected.
+the tracked pins remain available for reinstalling. A helper directory outside
+the project store stays intact.
 
 ## Native prerequisites
 
-Run the repository's `sh ci/...` entry points from a POSIX shell on Linux/macOS
-or Git Bash on Windows. Windows setup requires the `sh` and `cygpath` supplied
-by Git for Windows/MSYS to bridge shell paths to native tools. Downloads require
-`curl`, and verification requires `sha256sum` or `shasum`.
+Run `ci/bootstrap.sh` from a POSIX shell on Linux or macOS. On Windows,
+choose PowerShell 7 or Git Bash. The shell bootstrap uses `curl` and either `sha256sum`
+or `shasum`. On Windows it also uses `cygpath` to translate file paths.
+The PowerShell bootstrap uses native paths and PowerShell's download
+and checksum commands.
 
 Rust builds also need the platform's native compiler/linker environment. On
 Debian/Ubuntu, provide the C/C++ compiler, linker, and development headers
@@ -106,14 +145,15 @@ is required. Existing mise sessions can continue to manage general tools.
 
 ## Install the core development environment
 
-From the checkout root (Git Bash on Windows):
+After building the launcher, you can inspect the plan before installing.
 
 ```sh
-sh ci/impl-toolchain.sh install-core
+./ci/target/debug/kio-ci toolchain plan --core
+./ci/target/debug/kio-ci toolchain install --core
 ```
 
 The core command installs Node.js, TypeScript, Python, and Rust into the
-project store, plus the general development helpers through ordinary mise.
+project store along with the development helpers.
 It does not install every target language or optional report tool. On Windows,
 the same command selects the supported Rust/compiler development environment
 without the unsupported general helper pool. The Linux dev container already
@@ -121,7 +161,9 @@ carries its core environment.
 
 On macOS, core setup includes Python for helper dependencies and warns that this
 additional setup is best-effort. For the supported native portability tools alone,
-use `sh ci/install-target-language-toolchains.sh --portability-set`.
+use `./ci/target/debug/kio-ci toolchain install --portability-set`.
+Use `--core --supported-set` together for the core tools and all supported
+development languages. This is the second menu choice where it adds tools.
 
 Development setup supports all eight target languages on the supported Linux
 environment. The macOS supported set is JavaScript, TypeScript, Rust, and Swift;
@@ -143,16 +185,23 @@ an instruction to disable the sandbox or skip the browser check.
 Install optional report/audit harness tools only when you need them:
 
 ```sh
-sh ci/impl-toolchain.sh install-report-tools
+ci/target/debug/kio-ci toolchain install rust --helpers=cargo:cargo-fuzz,cargo:cargo-mutants,cargo:cargo-llvm-cov,cargo:cargo-audit
 ```
 
-This prepares the pinned development Rust and Python toolchains and installs
+This prepares the pinned development Rust toolchain and installs
 `cargo-fuzz`, `cargo-mutants`, `cargo-llvm-cov`, and `cargo-audit` via mise's
 `cargo:` backend. It is separate from core setup because those CLIs may
-source-build. Use
-`toolchain-exec rust --environment optional --reports -- COMMAND`
-for report and audit commands. `reports/fuzz.sh` selects the stable Rust and
-Python toolchains and the pinned cargo-fuzz helper.
+source-build. To list the reports and inspect one without starting it,
+run these commands at the repository root.
+
+```sh
+ci/target/debug/kio-ci report list
+ci/target/debug/kio-ci report run fuzz --help
+```
+
+Each report activates the helpers it needs. For a standalone audit, use
+`kio-ci exec --toolchain=rust --helpers=cargo:cargo-audit -- cargo audit`
+from the crate directory with the launcher's full path.
 
 If mise reports GitHub API rate-limit errors while resolving release
 metadata, authenticate with the GitHub CLI (`gh auth login`) or set
@@ -160,30 +209,23 @@ metadata, authenticate with the GitHub CLI (`gh auth login`) or set
 
 ## Select target-language toolchains
 
-Inspect the choices without installing anything:
+List all language IDs, then inspect the tools available on this machine.
+The third command reads the checkout's pins and prints an installation
+plan without installing anything.
 
 ```sh
-sh ci/install-target-language-toolchains.sh
-sh ci/install-target-language-toolchains.sh --list
+ci/target/debug/kio-ci toolchain list --format=ids
+ci/target/debug/kio-ci toolchain list
+ci/target/debug/kio-ci toolchain plan swift,haskell
 ```
 
-Plan inspection reads the native mise configuration. If the pinned mise is not
-already available, bootstrap that manager alone before inspecting a plan:
+Choose one of the following commands. The first requests two languages.
+The others use the supported set for this OS or the portability set.
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-bootstrap
-sh ci/install-target-language-toolchains.sh swift haskell --plan
-```
-
-`--plan` itself does not download or install target-language tools.
-
-With no arguments the installer displays help. Request individual languages,
-the supported set for this OS, or its smaller portability set:
-
-```sh
-sh ci/install-target-language-toolchains.sh swift haskell
-sh ci/install-target-language-toolchains.sh --supported-set
-sh ci/install-target-language-toolchains.sh --portability-set
+ci/target/debug/kio-ci toolchain install swift,haskell
+ci/target/debug/kio-ci toolchain install --supported-set
+ci/target/debug/kio-ci toolchain install --portability-set
 ```
 
 The Linux portability set is JavaScript, TypeScript, and Rust; macOS adds
@@ -196,8 +238,8 @@ To sample pinned versions, prepare the compatibility endpoints with
 `--for-tests`. Local discovery can use tools you already have.
 
 ```sh
-sh ci/install-target-language-toolchains.sh --supported-set --for-tests --plan
-sh ci/install-target-language-toolchains.sh --supported-set --for-tests
+ci/target/debug/kio-ci toolchain plan --supported-set --for-tests
+ci/target/debug/kio-ci toolchain install --supported-set --for-tests
 ```
 
 The modifier also works with `--portability-set` or explicit languages. It
@@ -212,53 +254,32 @@ and versions. Missing or mismatched tools fail; ambient account tools are not
 a substitute. On Linux, the shared owner installs needed distro libraries with
 `mise bootstrap packages apply` and manager-qualified package specs such as
 `apt:libgmp-dev`. This can require administrative privileges. On macOS, Swift
-requires Xcode's command-line tools and SDK. Git Bash is required on Windows;
-it does not supply every ecosystem's native build prerequisite.
-
-`ci/impl-toolchain.sh` also maps corpus implementation selectors to their
-required tools. Inspect that separate test-selection interface with:
-
-All accepted impl selectors:
-
-```sh
-sh ci/impl-toolchain.sh impls
-```
-
-Impl selectors whose runner tools are currently on `PATH` (an inventory,
-not permission to reduce requested test coverage):
-
-```sh
-sh ci/impl-toolchain.sh installed-impls
-```
+requires Xcode's command-line tools and SDK. Windows needs the native build tools for each selected language.
 
 ## Execute in an exact environment
 
-```sh
-sh ci/impl-toolchain.sh toolchain-verify python
-sh ci/impl-toolchain.sh toolchain-exec python -- python3 --version
-```
-
-An installer cannot change the calling shell's environment. Run checks through
-`toolchain-exec` so PATH, manager homes, native SDK settings, and nested mise
-execution select the same tools. It preserves the working directory and does
-not install tools while executing. Repository build/check commands also pass
-`--core` to verify and activate the general helper pool; plain tool witnesses
-and the Windows Rust-only route do not need it. On Windows the Python executable
-is `python`.
-
-To select another tracked exact environment, pass its ID to both setup and
-execution:
+`kio-ci exec` checks the tools before launching the command and leaves the
+parent shell unchanged. It keeps the current working directory and never
+installs missing tools. For example, after installing Python, run
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-environments
-sh ci/install-target-language-toolchains.sh python --environment ENVIRONMENT --plan
-sh ci/install-target-language-toolchains.sh python --environment ENVIRONMENT
-sh ci/impl-toolchain.sh toolchain-exec python --environment ENVIRONMENT -- python3 --version
+ci/target/debug/kio-ci toolchain verify python
+ci/target/debug/kio-ci exec --toolchain=python -- python3 --version
 ```
 
-Replace `ENVIRONMENT` with a listed ID. Separate processes can select different
-installed environments concurrently; installing another environment does not
-change a running command's selection.
+On Windows the Python executable is `python`. To prepare a different
+version, use the same environment ID for planning, installation and
+execution. The [baseline catalog](ci/src/toolchain/catalog.rs) lists the
+environments for each language.
+
+```sh
+ci/target/debug/kio-ci toolchain plan python --environment=python3_10
+ci/target/debug/kio-ci toolchain install python --environment=python3_10
+ci/target/debug/kio-ci exec --toolchain=python --environment=python3_10 -- python3 --version
+```
+
+Separate processes can select different installed environments concurrently.
+For several commands in a shell, see [environment exports](ci/README.md#inspect-host-tools).
 
 ## Generation baselines and test endpoints
 
@@ -267,9 +288,9 @@ an exact environment selects installed tools. To prepare Python's `v3_10`
 baseline test endpoints:
 
 ```sh
-sh ci/install-target-language-toolchains.sh python --baseline v3_10
-sh ci/install-target-language-toolchains.sh python --baseline v3_10 --endpoint lower
-sh ci/install-target-language-toolchains.sh python --baseline v3_10 --endpoint both
+ci/target/debug/kio-ci toolchain install python --baseline=v3_10
+ci/target/debug/kio-ci toolchain install python --baseline=v3_10 --endpoint=lower
+ci/target/debug/kio-ci toolchain install python --baseline=v3_10 --endpoint=both
 ```
 
 A baseline request defaults to `upper`. That installs the version pinned for
@@ -279,14 +300,13 @@ patch establishes evidence for that patch alone. `both` prepares each distinct
 pin side by side. Select one environment per process.
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-exec python --environment python3_10 -- python3 --version
-sh ci/impl-toolchain.sh toolchain-exec python --environment development -- python3 --version
+ci/target/debug/kio-ci exec --toolchain=python --environment=python3_10 -- python3 --version
+ci/target/debug/kio-ci exec --toolchain=python --environment=development -- python3 --version
 ```
 
-The [baseline catalog](ci/infra/baseline-environments.tsv) refers to named
-environments. Each [implementation](ci/infra/baseline-implementations.tsv)
-has one latest environment. Native mise locks and delegated manifests own
-the exact versions.
+The [baseline catalog](ci/src/toolchain/catalog.rs) names one latest
+environment per implementation.
+Native mise locks and delegated manifests own the exact versions.
 Ordinary language/set setup installs the development environment without every
 retained endpoint. A baseline request applies to one explicit language.
 
@@ -299,46 +319,50 @@ runtime; a TypeScript checker pass supplies a different kind of evidence.
 
 The Python backend's test runner imports emitted packages with the local
 Python interpreter: `python3` on Linux/macOS, `python` on Windows.
-`mise/config.toml` pins Python. Core development and Python-backend execution reuse
-that project-owned installation through `toolchain-exec`.
+`.mise/config.toml` pins Python. Core development and Python-backend execution reuse
+that project-owned installation through `kio-ci exec --toolchain=python`.
 
 GHCup is an explicit delegated route: GHC and cabal-install versions are pinned
-in `tools/toolchains/ghcup.toml`, and `toolchain-exec haskell -- COMMAND` supplies
+in `tools/toolchains/ghcup.toml`, and `kio-ci exec --toolchain=haskell -- COMMAND` supplies
 the selected compiler and Cabal CLI. No `~/.ghcup/bin` profile edit is needed.
 
 ## Warm caches
 
-The dev container pre-warms build caches. On a local checkout you can
-reuse the container lifecycle scripts:
-
-```sh
-sh ci/impl-toolchain.sh toolchain-exec js,ts,python,rust --core -- sh .devcontainer/on-create.sh
-sh ci/impl-toolchain.sh toolchain-exec js,ts,python,rust --core -- sh .devcontainer/update-content.sh
-```
-
-`on-create.sh` fetches Cargo and npm dependencies. `update-content.sh`
-builds the Rust test binaries used by the checks. Both scripts are
-POSIX sh, guarded, and idempotent.
+The dev container fetches Cargo and npm dependencies and builds the Rust
+test binaries. To repeat these steps in the container, run
+`sh .devcontainer/on-create.sh` and `sh .devcontainer/update-content.sh`.
+For a local build you can skip this step.
 
 ## Build and check
 
-Run a smoke build and the baseline local gate:
+With the core tools installed, activate them in a POSIX shell. Check
+the export command succeeded before applying its output.
 
 ```sh
-sh ci/impl-toolchain.sh toolchain-exec rust --core -- sh ci/cargo.sh build --manifest-path kio-rs/Cargo.toml
-sh ci/install-target-language-toolchains.sh --supported-set --for-tests
-sh ci/impl-toolchain.sh toolchain-exec js,ts,python,rust,go,java,swift,haskell --core -- sh ci/all.sh --all-impls --impl-version=sample --sample-impls
+ci=./ci/target/debug/kio-ci
+settings=$("$ci" toolchain env --core --format=sh) && eval "$settings"
+"$ci" exec cargo build --locked --manifest-path kio-rs/Cargo.toml
+"$ci" test run goldens/00_success/exec_hello_world --impls=js
 ```
 
-The example uses the complete pinned pool and the core helpers. For a local
-run, `sh ci/all.sh --sample-impls` discovers installed versions on `PATH` and
-in mise and reports which backends it can use. Use `--impls=kio@js,kio@rust`
-to require those backends. Checks outside the matrix still need their own
-tools. See [tool versions](TESTING.md#tool-versions) for the selection rules.
+For broader coverage, run `"$ci" test preview` and `"$ci" test run`.
+The runner reports the backends it discovers. To require a particular
+pool, pass `--impls=js,rust`. Other checks can require additional tools.
+See [tool versions](TESTING.md#tool-versions) and the
+[runner guide](ci/README.md#select-repository-checks).
 
-For focused backend validation, prepare the selected languages with `--for-tests`
-and use the bounded checks described in TESTING.md. A partial implementation
-list does not remove the broader gate's other tool requirements.
+To reproduce the Linux job on a supported Linux machine, prepare all
+development tools and the test versions. The job samples cases,
+backends and versions. Run the preview first to see its coverage.
+
+```sh
+ci=./ci/target/debug/kio-ci
+"$ci" toolchain install --core --supported-set
+"$ci" toolchain install --supported-set --for-tests
+settings=$("$ci" toolchain env --core --supported-set --format=sh) && eval "$settings"
+"$ci" test preview --profile=linux-ci
+"$ci" test run --profile=linux-ci
+```
 
 For repeated Rust-heavy builds you can optionally wire in the
 [sccache](https://github.com/mozilla/sccache) compiler cache — mise
@@ -349,7 +373,7 @@ the daemon once per shell session:
 ```sh
 export RUSTC_WRAPPER=sccache
 export SCCACHE_IDLE_TIMEOUT=0
-sh ci/impl-toolchain.sh toolchain-exec rust --core -- sccache --dist-status >/dev/null
+sccache --dist-status >/dev/null
 ```
 
 The pre-start matters once the wrapper is set: if the first `rustc`
@@ -375,10 +399,10 @@ The main Kio-owned caches that build up as you work are:
   `$XDG_CACHE_HOME/kio/<suite>/` (else `~/.cache/kio/<suite>/`). It is
   the largest Kio-owned thing on a dev machine's disk, and self-bounds
   through a per-impl-target LRU cap, so it rarely needs manual clearing.
-- The **CI scheduler bootstrap cache** stores immutable helper binaries and
-  keyed Cargo targets below `<git-common-dir>/kio-ci-scheduler/`. Sibling
-  worktrees share it. It is fully rebuildable and normally stays warm; clearing
-  it deliberately forces the next scheduler command to rebuild the helper.
+  Use [`kio-ci cache info`](ci/README.md#inspect-shared-runner-caches)
+  to see the paths and sizes.
+- The launcher and its build dependencies live in `ci/target/`. If you
+  remove that directory, run the bootstrap script again.
 
 ## Troubleshooting
 
@@ -386,12 +410,11 @@ The main Kio-owned caches that build up as you work are:
   checkout before using that account session. Project setup and execution use
   their verified controlled configuration.
 - A target-language executable is missing or has the wrong version: rerun the
-  selected installer and `toolchain-verify`, then launch through
-  `toolchain-exec`. Do not fall back to an OS compiler or interpreter.
+  selected installer and `kio-ci toolchain verify`, then launch through
+  `kio-ci exec --toolchain=LANG -- COMMAND`. Do not fall back to an OS compiler or interpreter.
 - `ghc` is missing: install `haskell` and execute through
-  `toolchain-exec haskell`; a general mise shim does not select child GHC.
+  `kio-ci exec --toolchain=haskell -- ghc --version`. A general mise shim does not select child GHC.
 - Swift or Haskell backend runs fail on missing shared libraries: run
-  `sh ci/impl-toolchain.sh install <impls>` for the impl list you are
-  testing. That routes Linux system packages through mise bootstrap.
+  `kio-ci toolchain install` with the language you are testing. That routes Linux system packages through mise bootstrap.
 - A Cargo-backed mise tool takes a while to install: that is expected
   when mise's `cargo:` backend compiles the CLI from source.

@@ -1,7 +1,6 @@
 # Deploy the static Kio website to GitHub Pages.
 #
-# This is a deploy workflow, not a replacement for the `ci/all.sh`
-# Linux gate. The local mirror is `ci/checks/orchestrators/website-e2e.sh`.
+# Run `kio-ci test run website-e2e` to check the site locally.
 
 name: Deploy Pages
 

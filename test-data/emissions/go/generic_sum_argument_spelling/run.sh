@@ -2,9 +2,7 @@
 # SUBJECT: Go documentation shows the written generic row and its actual native type arguments in sum constructors.
 # CONTRACT: specs/backends/go.md § Structural and nominal types.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.go-sum-parameters.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 cd out/go

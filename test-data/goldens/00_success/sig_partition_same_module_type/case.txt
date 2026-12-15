@@ -1,0 +1,2 @@
+Host requirements and exports occupy different verdict partitions while
+referring to the same module-local type in one signature epoch.

@@ -417,18 +417,11 @@ fn lru_prune_keeps_protected_entry_even_when_over_budget() {
 
 #[test]
 fn lru_prune_walks_one_level_bin_namespace() {
-    // A one-level adapter publishes into a single `bin/` namespace. The
-    // structural sweep must find and evict those entries too — the
-    // entry namespace, not just the two-level `rlibs`/`bins` split, is
-    // discovered by walking for a key-dir holding the artifact.
     let root = fresh_dir("lru-onelevel");
     let old = plant_cache_entry(&root, "bin", "old", 10, 60);
     let new = plant_cache_entry(&root, "bin", "new", 20, 1);
 
-    // `plant_cache_entry` plants under the `rlib` cache-kind segment;
-    // sweep that same kind. The structural walk is kind-agnostic — what
-    // it exercises here is the single-`bin/`-namespace layout.
-    prune_lru_cache(&root, "rlib", 20, &new);
+    prune_lru_cache(&root, "go", 20, &new);
 
     assert!(!old.exists(), "oldest one-level entry should be pruned");
     assert!(
@@ -469,13 +462,15 @@ fn plant_cache_entry(
     age_secs: u64,
 ) -> PathBuf {
     let dir = root
-        .join("rlib")
+        .join(if namespace == "bin" { "go" } else { "rlib" })
         .join(cache_io::CACHE_SCHEMA_VERSION)
         .join("rustc-deadbeef")
         .join("x86_64-unknown-linux-gnu")
         .join(namespace)
-        .join(key);
+        .join(blake3::hash(key.as_bytes()).to_hex().as_str());
     fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.parent().unwrap().join(".access"), b"").unwrap();
+    fs::write(dir.join(".lock"), b"").unwrap();
     let artifact = match namespace {
         "rlibs" => "lib.rlib",
         _ => "bin",
@@ -874,6 +869,7 @@ fn get_or_produce_evicts_oldest_when_budget_exceeded() {
                 fs::write(ctx.out_dir.join("bin"), &body).map_err(|e| e.to_string())
             })
             .expect("produce")
+            .to_path_buf()
     };
 
     // Two entries seated under budget; back-date so `a` is the oldest.
@@ -926,4 +922,94 @@ fn ensure_dir_is_idempotent_when_dir_exists() {
     cache_io::ensure_dir(&root).expect("create-1");
     cache_io::ensure_dir(&root).expect("create-2");
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn prune_only_recognizes_complete_entries_and_preserves_unrelated_files() {
+    let root = fresh_dir("preserve-unknown");
+    let key = plant_cache_entry(&root, "bins", &"a".repeat(64), 14, 10);
+    let foreign = key.join("local-notes");
+    fs::write(&foreign, b"keep").unwrap();
+    let parent = key.parent().unwrap().parent().unwrap();
+    let loose = parent.join("note");
+    fs::write(&loose, b"keep").unwrap();
+    let clean = plant_cache_entry(&root, "bins", &"b".repeat(64), 14, 5);
+    prune_lru_cache(&root, "rlib", 1, &PathBuf::from("none"));
+    assert!(loose.is_file(), "sweep treated a parent as a single entry");
+    assert!(foreign.is_file(), "sweep removed an unknown file");
+    assert!(
+        !clean.exists(),
+        "a separate disposable entry was not pruned"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_never_enters_a_linked_branch() {
+    let root = fresh_dir("prune-link");
+    let other = fresh_dir("separate-cache");
+    let schema = cache_io::schema_root(&root, "rlib");
+    fs::create_dir_all(&schema).unwrap();
+    let key = plant_cache_entry(&other, "bins", &"c".repeat(64), 16, 10);
+    std::os::unix::fs::symlink(cache_io::schema_root(&other, "rlib"), schema.join("link")).unwrap();
+    prune_lru_cache(&root, "rlib", 1, &PathBuf::from("none"));
+    assert!(key.join("bin").is_file(), "sweep left its own cache");
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(other).unwrap();
+}
+
+#[test]
+fn prune_never_removes_an_entry_that_is_still_being_published() {
+    let root = fresh_dir("prune-busy");
+    let entry = plant_cache_entry(&root, "bins", &"d".repeat(64), 14, 10);
+    let owner = cache_io::acquire_lock(&entry).unwrap();
+    prune_lru_cache(&root, "rlib", 1, &PathBuf::from("none"));
+    assert!(entry.join("bin").is_file(), "sweep removed a locked entry");
+    drop(owner);
+    prune_lru_cache(&root, "rlib", 1, &PathBuf::from("none"));
+    assert!(!entry.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn eviction_waits_for_the_final_reader_on_cold_and_warm_paths() {
+    let root = fresh_dir("active-reader");
+    let cache = open_cache(root.clone());
+    let req = stub_request("rlib", "rlibs", rlib_fields("p", &[("src/lib.rs", b"x")]));
+    let first = cache
+        .get_or_produce(&req, |ctx| {
+            fs::write(ctx.out_dir.join("libgreeter.rlib"), b"library")
+        })
+        .unwrap();
+    let other = open_cache(root.clone());
+    let warm = other
+        .get_or_produce(&req, |_| -> Result<(), String> {
+            panic!("reader missed the existing artifact")
+        })
+        .unwrap();
+    let path = first.to_path_buf();
+    let prune = || prune_lru_cache(&root, "rlib", 1, &PathBuf::from("none"));
+    prune();
+    assert!(path.is_file(), "removed a live artifact");
+    drop(first);
+    prune();
+    assert!(path.is_file(), "removed the second reader's artifact");
+    drop(warm);
+    prune();
+    assert!(!path.exists(), "did not reclaim the idle artifact");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_skips_linked_root() {
+    let parent = fresh_dir("linked-root");
+    let target = parent.join("real");
+    let key = plant_cache_entry(&target, "bins", "real", 16, 10);
+    let link = parent.join("link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    prune_lru_cache(&link, "rlib", 1, &PathBuf::from("none"));
+    assert!(key.join("bin").is_file());
+    fs::remove_dir_all(parent).unwrap();
 }

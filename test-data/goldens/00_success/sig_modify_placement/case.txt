@@ -1,0 +1,22 @@
+Verdict-based `modify` placement, end-to-end through the CLI. A
+retained-but-reshaped export (same name, different signature) must land
+in a `modify` block under `breaking`, and the recorded draft must
+round-trip (parse -> replay -> compare clean).
+
+Seal v(1) with `pub fn f(x: H) -> H`. Then change the live source to
+`pub fn f() -> H` (SAME name, parameter dropped) — a breaking signature
+change. Recording it (`stage --force`) must:
+
+  (1) refuse without `--force` (the change is breaking) -> exit 40;
+  (2) write a `modify { mod api { ... pub fn f() -> H } }` block
+      under v(2)'s `breaking` section (NOT an add/remove pair);
+  (3) round-trip: `commit` seals it and the next `kio sig status`
+      returns 0 — the sealed history replays to the live surface and
+      compares clean.
+
+A fresh-package (all-`Added`) flow can't reach the `Modified` placement;
+this is the only path that drives `change_set_for`'s modify filter
+through a non-empty sealed baseline.
+
+The flow mutates (rewrites `api.kio`, writes `app.sig.kio`), so it runs
+in a private scratch copy of `workdir`.

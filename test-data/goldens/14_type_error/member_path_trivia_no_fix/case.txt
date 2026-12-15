@@ -1,0 +1,2 @@
+The member diagnostic lists accessible choices without an unsafe replacement.
+JS only routes this frontend diagnostic; no backend artifact is consumed.

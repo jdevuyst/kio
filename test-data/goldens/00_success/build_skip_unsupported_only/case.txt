@@ -1,0 +1,2 @@
+Best-effort implicit selection succeeds with a warning when every selected
+target is unsupported and therefore no target is built.

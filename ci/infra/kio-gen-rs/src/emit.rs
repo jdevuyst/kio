@@ -1,5 +1,5 @@
 //! Render a generated program to package source files and write a
-//! case directory consumed by `tests/run-tests.sh`.
+//! case directory consumed by `kio-ci`.
 //!
 //! Case-directory layout:
 //!
@@ -10,7 +10,7 @@
 //!   expected.stdout          (finite control trace, otherwise empty)
 //!   run.check-only           (frontend rejection)
 //!   run.args                 (valid program using its exact runner protocol)
-//!   run.sh                   (valid I32 results: runtime observation + equiv)
+//!   run.observe              (valid I32 results: runtime observation + equiv)
 //!   workdir/
 //!     prog.pkg.kio       (`pkg prog;`, cache and five base targets;
 //!                      invoked control probes add go/swift/haskell,
@@ -158,45 +158,6 @@ import match { macro match }
 import control { type Bool; macro if; macro scope }
 ";
 
-const MACRO_SUPPORT_FILES: &[(&str, &str)] = &[
-    (
-        "workdir/macro_util.kio",
-        include_str!("../../../../test-data/poc/macros/workdir/macro_util.kio"),
-    ),
-    (
-        "workdir/spine_macros.kio",
-        include_str!("../../../../test-data/poc/macros/workdir/spine_macros.kio"),
-    ),
-    (
-        "workdir/algebraic_macros.kio",
-        include_str!("../../../../test-data/poc/macros/workdir/algebraic_macros.kio"),
-    ),
-    (
-        "workdir/match.kio",
-        include_str!("../../../../test-data/poc/macros/workdir/match.kio"),
-    ),
-    (
-        "workdir/row_macros.kio",
-        include_str!("../../../../test-data/poc/macros/workdir/row_macros.kio"),
-    ),
-    (
-        "workdir/control.kio",
-        include_str!("../../../../test-data/poc/macros/workdir/control.kio"),
-    ),
-    // `algebraic_macros` / `spine_macros` import their host
-    // role types (`String` / `I32` / `Int`) from `testapi`, so the
-    // bundle must carry a `testapi` module declaring them. The
-    // generated program references only those passthrough role types
-    // (never `testapi`'s opaque `host type Token;`), so the bundled
-    // module declares exactly the role types the macros import —
-    // all passthrough, leaving the package boundary free of opaque
-    // associated types the default (`empty`-tier) runner host doesn't
-    // supply. `testapi` declares `host` items and is reachable from the
-    // bridged `prog` module, so it is also bridged (see the
-    // surface-mode `bridge { … }` block in `render_package_files`).
-    ("workdir/testapi.kio", GENERATED_TESTAPI_KIO),
-];
-
 // The bundled `testapi` host-type module. Declares only the
 // passthrough role types the bundled macro modules import
 // (`String` / `I32` / `Int`); deliberately omits the role-less opaque
@@ -217,13 +178,21 @@ host type Bool role(bool);
 
 const GENERATED_MACROS_PATH: &str = "workdir/kio_gen_macros.kio";
 
-pub fn add_macro_support_files(files: &mut Vec<(String, String)>) {
-    for (path, content) in MACRO_SUPPORT_FILES {
-        if files.iter().any(|(existing, _)| existing == path) {
-            continue;
+pub(crate) fn add_macro_support_files(
+    files: &mut Vec<(String, String)>,
+    sources: &crate::MacroSources,
+) {
+    let mut add = |path: &str, text: &str| {
+        if !files.iter().any(|(existing, _)| existing == path) {
+            files.push((path.to_owned(), text.to_owned()));
         }
-        files.push(((*path).to_owned(), (*content).to_owned()));
+    };
+    for (path, content) in &sources.common {
+        add(path, content);
     }
+    // Bridge only the roles needed by the imported macros. The POC also
+    // exposes opaque host types that the generated host does not supply.
+    add("workdir/testapi.kio", GENERATED_TESTAPI_KIO);
 }
 
 // Flat constructor/projector wrappers match the generator's nominal
@@ -529,7 +498,10 @@ fn indent_lines(s: &str, spaces: usize) -> String {
 /// up its package. Used directly for valid cases; mutators take the
 /// same vector and edit one of the entries to produce an invalid
 /// case.
-pub fn render_package_files(prog: &Program) -> Vec<(String, String)> {
+pub fn render_package_files(
+    prog: &Program,
+    sources: &crate::MacroSources,
+) -> Vec<(String, String)> {
     assert!(prog.control_probe.is_none() || prog.surface_mode);
     // Append fixed `equiv` claims in surface mode. Per
     // `specs/language.md` § Equivalence claims, `equiv` items are
@@ -643,13 +615,13 @@ import __intrinsics__;
         ("workdir/prog.kio".to_string(), root_module),
     ];
     if prog.surface_mode {
-        add_macro_support_files(&mut files);
+        add_macro_support_files(&mut files, sources);
         if let Some(content) = render_generated_macro_module(prog) {
             files.push((GENERATED_MACROS_PATH.to_string(), content));
         }
     }
     if let Some(probe) = &prog.control_probe {
-        files.extend(crate::control_render::files(probe));
+        files.extend(crate::control_render::files(probe, sources));
     }
     files
 }
@@ -676,6 +648,32 @@ pub fn observation_call(prog: &Program) -> Option<String> {
     ))
 }
 
+#[derive(Clone, Copy)]
+pub enum Execution {
+    Check,
+    Run(&'static str),
+    Observe(&'static str),
+}
+
+impl Execution {
+    pub fn valid(prog: &Program) -> Self {
+        let protocol = program_protocol(prog);
+        if prog.ret == Type::Base(Base::I32) {
+            Self::Observe(protocol)
+        } else {
+            Self::Run(protocol)
+        }
+    }
+
+    pub fn file(self) -> (String, String) {
+        match self {
+            Self::Check => ("run.check-only".into(), String::new()),
+            Self::Run(p) => ("run.args".into(), format!("--protocol\n{p}\n")),
+            Self::Observe(p) => ("run.observe".into(), format!("{p}\n")),
+        }
+    }
+}
+
 /// Write a case directory under `<out_root>/<category>/<case_name>/`,
 /// laying down the package files plus the expected.* / IS_KIO_PRIME
 /// markers and one execution file. A frontend rejection has no runner protocol.
@@ -689,11 +687,21 @@ pub fn write_case(
     files: &[(String, String)],
     expected: (u32, &str),
     is_kio_prime: bool,
-    runner_protocol: Option<&str>,
+    execution: Execution,
 ) -> io::Result<()> {
     let (exit_code, expected_stdout) = expected;
     let case_dir = out_root.join(category).join(case_name);
     fs::create_dir_all(&case_dir)?;
+    // Never overwrite a hand-written script when reusing a destination.
+    if case_dir.join("run.sh").symlink_metadata().is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!(
+                "{} contains run.sh, generate into a fresh directory",
+                case_dir.display()
+            ),
+        ));
+    }
 
     if is_kio_prime {
         fs::write(case_dir.join("IS_KIO_PRIME"), "")?;
@@ -702,20 +710,17 @@ pub fn write_case(
     fs::write(case_dir.join("expected.exit"), format!("{exit_code}\n"))?;
     fs::write(case_dir.join("expected.stdout"), expected_stdout)?;
 
-    if let Some(protocol) = runner_protocol {
-        fs::write(
-            case_dir.join("run.args"),
-            format!("--protocol\n{protocol}\n"),
-        )?;
-    } else {
-        // Older generated rejection cases used the ordinary runner protocol.
-        match fs::remove_file(case_dir.join("run.args")) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+    let (marker, content) = execution.file();
+    for obsolete in ["run.args", "run.check-only", "run.observe"] {
+        if obsolete != marker {
+            match fs::remove_file(case_dir.join(obsolete)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
         }
-        fs::write(case_dir.join("run.check-only"), "")?;
     }
+    fs::write(case_dir.join(marker), content)?;
 
     for (rel, content) in files {
         let path = case_dir.join(rel);
@@ -729,8 +734,14 @@ pub fn write_case(
 }
 
 /// Convenience for the (overwhelmingly common) success case.
-pub fn write_valid_case(out_root: &Path, case_name: &str, prog: &Program) -> io::Result<()> {
-    let files = render_package_files(prog);
+pub fn write_valid_case(
+    out_root: &Path,
+    case_name: &str,
+    prog: &Program,
+    sources: &crate::MacroSources,
+) -> io::Result<()> {
+    let files = render_package_files(prog, sources);
+    let execution = Execution::valid(prog);
     write_case(
         out_root,
         "00_success",
@@ -745,21 +756,16 @@ pub fn write_valid_case(out_root: &Path, case_name: &str, prog: &Program) -> io:
                 .unwrap_or_default(),
         ),
         !prog.surface_mode,
-        Some(program_protocol(prog)),
+        execution,
     )?;
-    if observation_call(prog).is_some() {
-        let case_dir = out_root.join("00_success").join(case_name);
-        fs::remove_file(case_dir.join("run.args"))?;
+    if matches!(execution, Execution::Observe(_)) && !prog.surface_mode {
         fs::write(
-            case_dir.join("run.sh"),
-            include_str!("runtime_equiv.sh").replace("@PROTOCOL@", program_protocol(prog)),
+            out_root
+                .join("00_success")
+                .join(case_name)
+                .join("SKIP_KIO_PRIME_RUN"),
+            "The runtime observation is compared by the full CLI kio test; source grammar and configured phase-artifact checks remain applicable.\n",
         )?;
-        if !prog.surface_mode {
-            fs::write(
-                case_dir.join("SKIP_KIO_PRIME_RUN"),
-                "The runtime observation is compared by the full CLI kio test; source grammar and configured phase-artifact checks remain applicable.\n",
-            )?;
-        }
     }
     Ok(())
 }
@@ -876,7 +882,7 @@ build {
     #[test]
     fn generated_imports_are_module_first_and_precede_items() {
         let prog = program_with(macro_spec(Vec::new()));
-        let files = render_package_files(&prog);
+        let files = render_package_files(&prog, kio_gen::macro_sources().unwrap());
         let root = files
             .iter()
             .find(|(path, _)| path == "workdir/prog.kio")
@@ -948,7 +954,7 @@ build {
             "pub macro generated_fills : [Source] Source -> [Target] Target { impl(fills) generated_fills_impl }"
         ));
 
-        let files = render_package_files(&prog);
+        let files = render_package_files(&prog, kio_gen::macro_sources().unwrap());
         let root = files
             .iter()
             .find(|(path, _)| path == "workdir/prog.kio")
@@ -990,7 +996,7 @@ build {
             let call = observation_call(&prog).expect("integer observation");
             assert!(call.starts_with("gen("), "{call}");
             assert_eq!(call, observation_call(&prog).unwrap());
-            let files = render_package_files(&prog);
+            let files = render_package_files(&prog, kio_gen::macro_sources().unwrap());
             let root = &files
                 .iter()
                 .find(|(p, _)| p == "workdir/prog.kio")

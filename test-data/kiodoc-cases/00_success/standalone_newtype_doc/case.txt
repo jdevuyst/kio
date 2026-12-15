@@ -1,0 +1,1 @@
+Both snippet validation and published declaration prose belong to the nominal type.

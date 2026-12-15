@@ -1,0 +1,1 @@
+A retype counterpart must preserve the effective kind of every binder.

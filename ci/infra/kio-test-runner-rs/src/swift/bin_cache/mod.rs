@@ -93,7 +93,9 @@
 //! miss (a warm hit skips `swiftc` entirely); the module rebuild is a
 //! small constant per miss.
 
-use crate::build_cache::{ArtifactRequest, BuildCache, CompilerAdapter, ProduceCtx, ProduceError};
+use crate::build_cache::{
+    ArtifactRequest, BuildCache, CachedArtifact, CompilerAdapter, ProduceCtx, ProduceError,
+};
 use crate::compiler_admission::{CompilerAdmission, NativeCompileInput};
 use crate::compiler_observer::CompilerObserver;
 use crate::opt_profile::OptProfile;
@@ -245,7 +247,7 @@ impl SwiftCache {
     /// path; on miss the shared cache acquires the per-key lock, runs
     /// the two `swiftc` invocations into a tempdir, and atomic-renames
     /// into place.
-    pub fn get_or_compile_bin(&self, tree: &SwiftBuildTree) -> Result<PathBuf, CacheError> {
+    pub fn get_or_compile_bin(&self, tree: &SwiftBuildTree) -> Result<CachedArtifact, CacheError> {
         let adapter = BinArtifact {
             tree,
             compiler_observer: &self.compiler_observer,

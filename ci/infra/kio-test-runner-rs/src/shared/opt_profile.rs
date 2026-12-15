@@ -35,7 +35,7 @@
 
 use std::env;
 
-/// The environment variable the harness (`ci/run-tests.sh`) and a
+/// The environment variable the harness (`kio-ci test run`) and a
 /// developer set to pick the compile profile for a whole run. A
 /// `--profile` runner flag overrides it.
 pub const PROFILE_ENV: &str = "KIO_TEST_RUNNER_PROFILE";

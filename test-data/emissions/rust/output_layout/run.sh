@@ -2,9 +2,7 @@
 # SUBJECT: The Rust target emits the specified self-contained Cargo crate layout and Rust 2024 manifest.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 
 cd "$scratch/workdir"

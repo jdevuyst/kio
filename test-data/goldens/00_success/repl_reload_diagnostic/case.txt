@@ -1,0 +1,2 @@
+Shared REPL diagnostics and retained session state; no backend is consumed.
+Module syntax is Kio', but the REPL command belongs to the full compiler.

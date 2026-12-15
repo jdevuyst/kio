@@ -14,6 +14,10 @@ Authenticate the working-tree state, intended branch/remote and published bounda
 
 ### Check recent validation
 
+For release work, first [settle dependency and tool versions](../publish-release/SKILL.md#settle-dependency-and-tool-versions).
+Reuse recorded decisions when the inputs still match. Ordinary commit
+preparation does not start a release review.
+
 Before proposing commits, tell the user which recent checks still apply,
 what they covered and what remains open. Compare the source, tools and
 workloads with the proposed changes. Reuse applicable results without asking
@@ -28,14 +32,18 @@ in this order by default.
    the affected workflows. Compare after audit fixes. Capture the baseline
    earlier if a fix could change the workload or erase the comparison.
    Recheck the audit areas affected by performance fixes.
-3. **Local CI.** Suggest a full [local gate](../run-ci/SKILL.md) when warranted. For ordinary
-   integrated work, `sh ci/all.sh --sample-impls` samples discovered backends
-   while running all check categories. Follow [local gate coverage](../../topics/local-ci.md#local-gate-coverage)
-   for changes that need specific cases or backends.
+3. **Local CI.** Choose [coverage](../../topics/local-ci.md#local-gate-coverage)
+   here. Run the focused checks the changes require. Offer a broad local
+   run if it would add useful evidence. Explain which cases, backends and
+   versions it would exercise, including any independent verifiers. Wait
+   for the user's choice before starting an additional broad run. Honor
+   earlier choices without asking again.
 
 If a relevant compiler is unavailable locally, offer to run the affected cases
 with [run-container-ci](../run-container-ci/SKILL.md) alongside or in place of the local run. Explain which coverage
-that adds. Preserve any stronger push or release requirements.
+that adds. Record the agreed scope, tested inputs, results and remaining
+checks with the preparation plan. Carry that decision through push and
+release. Required hosted checks remain separate.
 
 ### Group the changes
 
@@ -63,6 +71,52 @@ Show the Git author and co-author trailers for each proposed commit. Collect the
 Keep a trailer for each human co-author and one per contributing agent type. Use the repository’s established identities, including `Co-authored-by: Claude <noreply@anthropic.com>` and `Co-authored-by: Codex <noreply@openai.com>`. Group model labels and instances under their agent type. A change authored by both carries both trailers. The DCO sign-off separately records certification.
 
 Identify branches/worktrees/tags and later tasks that depend on old commits; propose how their references and evidence remain usable. State the recovery archive, author/committer timestamp policy, verification plan and any uncertain merge/reorder boundary. Ask for explicit approval of this exact rewrite range/grouping/order/messages; until approved, return the proposal without creating commits, rewriting refs or changing worktrees. A proposal-only request ends here.
+
+## Check release history
+
+Local development branches may contain merges. Flatten them during approved
+consolidation. Include changes made while resolving conflicts, preserve
+attribution from both sides and verify the final tree. A first-parent log
+can hide work that needs to be included.
+
+Never propose or perform a rewrite of a published release or its ancestors.
+Keep every published tag at its original object ID and each released source
+commit in the ancestry of `main`. Correct released code in new commits.
+Only an unreleased suffix can qualify for the
+[repair procedure](../publish-release/SKILL.md#repairing-an-unreleased-candidate).
+
+For preparation, publication review, push and release, verify the complete
+candidate range. Use the authenticated source commit of the preceding release
+as the base, even when a candidate was already pushed. For a first release
+use `first-release` and inspect the entire history. For a separate development
+push check the whole outgoing range from its verified base. A new branch
+needs an explicit base. Verify the release refs and ancestry separately
+against the published records. Resolve missing history before proceeding.
+
+```sh
+check_release_history() (
+    export GIT_NO_REPLACE_OBJECTS=1
+    shallow=$(git rev-parse --is-shallow-repository) || exit 1
+    test "$shallow" = false || exit 1
+    tip=$(git rev-parse --verify --end-of-options "$2^{commit}") || exit 1
+    if test "$1" = first-release; then
+        range=$tip
+    else
+        base=$(git rev-parse --verify --end-of-options "$1^{commit}") || exit 1
+        git merge-base --is-ancestor "$base" "$tip" || exit 1
+        range=$base..$tip
+    fi
+    merges=$(git rev-list --merges "$range") || exit 1
+    test -z "$merges" || {
+        printf 'Merge commits in publication range\n%s\n' "$merges" >&2
+        exit 1
+    }
+)
+```
+
+Run `check_release_history "$base" "$tip"` on the prepared result, including
+after signing or replacing commits. A failure blocks publication. Preserve
+the original refs and return to preparation for any necessary changes.
 
 ## Preserve published blog revisions
 

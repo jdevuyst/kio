@@ -2,9 +2,7 @@
 # SUBJECT: Live and retired structural contexts survive source alias collisions and provider history.
 set -eu
 
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.swift.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
+scratch=$PWD
 rm -rf "$scratch/workdir/out"
 (
   cd "$scratch/workdir"

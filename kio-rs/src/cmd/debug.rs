@@ -36,6 +36,7 @@ Subcommands:
                  Kio' artifact round-trip check.
   build-output-plan <target>
                  Print selected target configuration as JSON without building.
+  baselines      List concrete host baselines and their JavaScript editions.
   baseline-package <file> <backend> <baseline>
                  Prepare a copied baseline-parametric test manifest.
   tokens <file>   Print the file's source tokenization as a
@@ -61,6 +62,7 @@ Subcommands:
                  Kio' artifact round-trip check.
   build-output-plan <target>
                  Print selected target configuration as JSON without building.
+  baselines      List concrete host baselines and their JavaScript editions.
   baseline-package <file> <backend> <baseline>
                  Prepare a copied baseline-parametric test manifest.
   tokens <file>   Print the file's source tokenization as a
@@ -109,6 +111,7 @@ pub fn run(args: &[String]) -> ExitCode {
         #[cfg(feature = "surface")]
         "builtin-docs" => run_builtin_docs(&args[1..]),
         "kio-prime-roundtrip-package" => run_kio_prime_roundtrip_package(&args[1..]),
+        "baselines" => run_baselines(&args[1..]),
         "tokens" => run_tokens(&args[1..]),
         other => {
             eprintln!("error: unknown debug subcommand: {other}");
@@ -117,6 +120,34 @@ pub fn run(args: &[String]) -> ExitCode {
             ExitCode::Usage
         }
     }
+}
+
+fn run_baselines(args: &[String]) -> ExitCode {
+    use crate::build_target::BuildTarget;
+
+    if !args.is_empty() {
+        eprintln!("Usage: kio debug baselines");
+        return ExitCode::Usage;
+    }
+    for &target in BuildTarget::ALL {
+        if target == BuildTarget::KioPrime {
+            continue;
+        }
+        let field = target
+            .field("baseline")
+            .expect("host target has a baseline");
+        for &baseline in field.named_choices {
+            if baseline == "latest" {
+                continue;
+            }
+            let javascript = match target {
+                BuildTarget::Js | BuildTarget::Ts => target.javascript_runtime_baseline(baseline),
+                _ => "-",
+            };
+            println!("{}\t{baseline}\t{javascript}", target.id());
+        }
+    }
+    ExitCode::Success
 }
 
 fn run_baseline_package(args: &[String]) -> ExitCode {

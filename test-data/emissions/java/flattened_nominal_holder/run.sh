@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: A module whose only nominal is rooted by the classfile limit leaves the canonical support name available.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-flat-holder.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

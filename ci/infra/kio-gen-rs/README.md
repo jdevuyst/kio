@@ -8,10 +8,17 @@ For how kio-gen plugs into the wider tests harness, see [`test-data/README.md`](
 
 ```sh
 # From ci/infra/kio-gen-rs, generate a batch into a directory of your choice.
-sh ../../cargo.sh run --release --bin kio-gen -- --output ./batch --count 500
+kio-ci exec cargo run --locked --bin kio-gen -- --output ./batch --count 500
 ```
 
 The CLI is `kio-gen --output <dir> [--seed N] [--count N] [--no-shrink] [--prime-only]`. With `--prime-only` the generator restricts emission to Kio' (skips every surface form); without it, the default is full Kio.
+
+The generator looks up `macro-library` in the [POC index](../../../test-data/meta/poc.tsv)
+in the checkout it was built from. It reads seven modules from that
+package's `workdir/` and takes one snapshot before the
+workers start. Keep that checkout available and use the same fixture
+revision when replaying a seed. A missing input stops generation before
+any case is written.
 
 ## Design
 
@@ -21,17 +28,18 @@ Naming follows the `-rs` convention from [`kio-rs/`](../../../kio-rs/): this is 
 
 ## Output format
 
-Each generated case is a directory mirroring the case-directory shape `ci/run-tests.sh` already consumes:
+Generated cases follow the [corpus layout](../../../test-data/README.md#how-kio-ci-finds-and-runs-cases).
+Each case has exactly one of the three `run.*` files shown below.
 
 ```text
 <batch>/<NN_category>/prog_<n>/
   workdir/                     # directory where the case commands run
     prog.pkg.kio               # five targets; invoked control probes declare all eight
     prog.kio                   # mod prog; generated host mirror + helpers + fn gen(...)
-    *.kio         # macro support files in surface-mode cases
+    *.kio                      # macro support files in surface-mode cases
   run.check-only               # invalid frontend input: check the predicted rejection
   run.args                     # accepted program with a generated runner protocol
-  run.sh                       # valid I32 results: capture execution, then kio test
+  run.observe                  # valid I32 results: capture execution, then kio test
   expected.stdout              # independently modelled control trace, otherwise empty
   expected.exit                # single integer exit code
   expected.stderr.ignore       # marker — error-message wording is impl-specific
@@ -50,7 +58,8 @@ standard `prog.print_i32` capability; `generated-surface-main` replaces
 `prog.Bool` with `control.Bool` and adds the four role types in the bundled
 `testapi` module. Valid functions returning `I32`
 are closed with the existing typed inhabitant construction and invoked through
-one shared `kio_gen_observed` function. Their `run.sh` captures the small
+one shared `kio_gen_observed` function. The `run.observe` file names the runner protocol.
+The harness captures the small
 nonnegative integer, validates it, and appends an ordinary `equiv` comparing
 that same call with the observed literal in an isolated source copy. The full
 CLI's `kio test` reduces the generated computation, including lambda, product,
@@ -93,11 +102,19 @@ every step, base case, pending continuation, and selected value.
 
 ## Cross-implementation agreement
 
-`ci/run-tests.sh` natively handles multiple implementations via repeated `--impl-def=` flags. Its [command reference](../../run-tests.sh) defines the implementation-descriptor schema. The script asserts every impl matches `expected.stdout`, `expected.exit`, and the case's stderr policy, and prints a divergent-cases table when impls disagree.
+Use [`generative-tests`](../../README.md#run-generated-programs) to run
+the same generated programs on several hosts. For example, from the
+repository root, run the following with JavaScript and Rust available.
 
-Cross-implementation agreement happens by **transitivity through a precise oracle**: if every impl matches its `expected.*`, they all agree. If two diverge, the table shows which case and which impl.
+```sh
+kio-ci test run generative-tests --gen-count=24 --gen-seed=2 --impls=js,rust --all-impls
+```
 
-This design assumes the oracle is **point-precise**. Both goldens and kio-gen output meet that bar (goldens are hand-written; kio-gen knows the type by construction and labels the mutator's expected exit code). If kio-gen ever introduces cases with a *class* of acceptable outputs, transitivity-via-oracle no longer suffices and a separate cross-impl diff tool would be needed — but that lives outside `run-tests.sh`.
+Each selected host must produce the expected output and exit status
+for a valid program. A `run.observe` case also checks the value reported
+by the host against the original expression. A rejection runs once
+through `kio check`. Agreement here covers the properties the case
+asserts. The generator ignores diagnostic wording.
 
 ## Strong oracle for invalid programs
 
@@ -240,12 +257,12 @@ files into each generated case that can mention a macro call surface form.
 
 ## Generator self-tests
 
-Three layers, in increasing cost and value. The first two run from this crate
-directory as ordinary `sh ../../cargo.sh test` invocations:
+Run the first two groups from this crate with `kio-ci exec cargo test --locked`.
+The coverage report is a separate measurement.
 
 1. **Self-consistency unit tests** (`tests/selfcheck.rs`). For every valid program emitted, an independent re-walk reproduces the type the generator claimed. All binders are in scope. Depth/size bounds are honored. No seed panics.
 2. **Distribution / corpus tests** (`tests/distribution.rs`). Sample N programs and assert the mix isn't degenerate: hash-collision rate is low; depth histogram isn't all-shallow; every base type appears; polymorphism and `__if_then_else__` each show up at least once; `__and__` and `__or__` appear in prime-only, default core, and default surface generation; **every coverable exit code is hit**; Kio'-body and surface-body renders are both represented (≥ 20% on each side); **every covered surface form appears in the rendered text at least once** (see § Surface coverage above); reserved-elsewhere identifiers (`class` / `default` / `def` / etc.) appear at least once.
-3. **Coverage delta.** From the repository root, `sh reports/kio-gen-coverage-delta.sh` runs the goldens once and profiles a separate kio-gen batch. It uses `cargo-llvm-cov` to report line coverage for the goldens profile, the union of both profiles, and the difference. The report records the generation seed and is informational. Review which compiler paths the generated cases add to see where the generator complements the authored corpus.
+3. **Coverage delta.** From the repository root, `kio-ci report run kio-gen-coverage-delta` runs the goldens once and profiles a separate kio-gen batch. It uses `cargo-llvm-cov` to report line coverage for the goldens profile, the union of both profiles, and the difference. The report records the generation seed and is informational. Review which compiler paths the generated cases add to see where the generator complements the authored corpus.
 
 What we explicitly aren't building: a per-file coverage table with file-by-file thresholds. Those bit-rot fast and the report is really a strategic / direction-setting signal rather than a regression signal. The trend number gives visibility, the agent audit gives interpretation.
 

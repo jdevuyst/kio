@@ -1,6 +1,4 @@
 #!/bin/sh
-# Equal scoped source and target visibility admits selective and qualified
-# dependency consumers. Fetch and check exercise the shared frontend only.
 set -u
 cd workdir || exit 1
 "$KIO_BIN" dep fetch >/dev/null || exit

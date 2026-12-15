@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: A live provider keeps its sealed collision spelling when the earlier incompatible retained owner is suppressed.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-owner-suppressed.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

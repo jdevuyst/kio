@@ -1,0 +1,1 @@
+Regression: a literal receives its carrier from an independently typed macro sibling.

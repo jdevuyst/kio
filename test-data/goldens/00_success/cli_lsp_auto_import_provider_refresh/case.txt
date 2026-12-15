@@ -1,0 +1,1 @@
+The JS target selects the full compiler. The case uses its public LSP.

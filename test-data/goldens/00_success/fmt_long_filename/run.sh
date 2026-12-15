@@ -1,8 +1,6 @@
 #!/bin/sh
-# Rewriting a legal near-limit source filename uses a bounded sibling name.
 set -eu
 scratch=$(mktemp -d "${TMPDIR:?}/fmt-long-filename.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
 stem=$(printf '%0246d' 0 | tr 0 a)
 source="$scratch/$stem.kio"
 printf 'mod %s;\npub fn run( ) { ( ) }\n' "$stem" > "$source"

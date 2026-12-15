@@ -1,9 +1,6 @@
 #!/bin/sh
-# Each pkg operation diagnoses the malformed package before touching its
-# cache. The parse category and source context do not depend on the operation.
 set -eu
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT HUP INT TERM
+work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 # Populate a real disposable entry before introducing the parse error.
 sed 's/out 17/out "generated"/' workdir/probe.pkg.kio >"$work/probe.pkg.kio"
 (cd "$work" && "$KIO_BIN" check) >/dev/null

@@ -145,3 +145,8 @@ kio-ci-scheduler = { path = "../kio-ci-scheduler-rs", optional = true }
 # debug runners as well, retaining the engine's normal stack limit.
 [profile.dev.package.rquickjs-sys]
 opt-level = 2
+
+# A warm Java cache lookup still hashes the entire JDK module image.
+# Keep the runner and its assertions in the ordinary debug profile.
+[profile.dev.package.blake3]
+opt-level = 2

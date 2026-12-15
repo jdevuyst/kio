@@ -2,10 +2,7 @@
 # SUBJECT: Rust source sum aliases name host and export types without changing the native Sum.
 # CONTRACT: specs/backends/rust.md, Structural and nominal types.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.rust-sum-alias.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 cd "$scratch"

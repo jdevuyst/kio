@@ -26,7 +26,7 @@
   "postAttachCommand": ".devcontainer/post-attach.sh",
   // Per-user cargo state lives under the vscode home so credentials
   // and plugin caches are owned by the interactive user. Target toolchains
-  // stay in the image's owned /opt pool; general helpers stay under /usr/local.
+  // and helpers stay under the image's project toolchain root in /opt.
   "containerEnv": {
     "CARGO_HOME": "/home/vscode/.cargo"
   },

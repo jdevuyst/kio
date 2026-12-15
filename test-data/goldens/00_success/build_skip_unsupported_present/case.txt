@@ -1,0 +1,2 @@
+Best-effort implicit selection warns for an unsupported target while still
+building the package's supported targets successfully.

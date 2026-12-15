@@ -15,8 +15,12 @@ Read AGENTS.md before starting.
 Run the repository gate and report its largest root-to-directory chain in bytes:
 
 ```sh
-sh ci/checks/repo-lint/agent-instruction-budget.sh
+ci/target/debug/kio-ci test run repo-lint/agent-instruction-budget
 ```
+
+Repeat the check from a subdirectory using the path to the same
+[runner](../../topics/ci-development.md#run-individual-repository-checks).
+The largest byte count should agree.
 
 [Codex discovers instructions](https://developers.openai.com/codex/guides/agents-md/)
 from the global configuration and the project root through the working directory.
@@ -108,8 +112,12 @@ ATX headings with one to six `#` markers and outside fenced code blocks count
 as section headings. Run the shared validator:
 
 ```sh
-awk -f ci/checks/repo-lint/audit-agents-md-headings.awk AGENTS.md
+awk -f ai/skills/audit-agents-md/scripts/validate-headings.awk AGENTS.md
 ```
+
+On Unix, exercise the validator with
+`kio-ci test run repo-lint/audit-agents-md-headings-selftest`.
+The fixtures include missing headings, code fences and inline citations.
 
 ## 5. Content belongs in the always-loaded layer
 

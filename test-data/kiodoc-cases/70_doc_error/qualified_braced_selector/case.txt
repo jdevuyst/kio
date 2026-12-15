@@ -1,0 +1,1 @@
+External references use ordinary qualified item and member paths.

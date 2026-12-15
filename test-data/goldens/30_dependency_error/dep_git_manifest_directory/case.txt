@@ -1,0 +1,3 @@
+A directory selector is rejected rather than searched.
+A custom script supplies a hermetic local Git repository. Selection fails
+before a first lock or materialized tree is written, in preview and on fetch.

@@ -1,10 +1,7 @@
 #!/bin/sh
-# A private fill compares the first components of two products. An imported
-# type's byte offset in the caller happens to fall on its import declaration.
 set -eu
 cd workdir
-capture=$(mktemp)
-trap 'rm -f "$capture"' EXIT HUP INT TERM
+capture=$(mktemp "${TMPDIR:?}/capture.XXXXXXXX")
 status=0
 "$KIO_BIN" check 2>"$capture" || status=$?
 cat "$capture" >&2

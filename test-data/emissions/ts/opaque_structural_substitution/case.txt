@@ -1,0 +1,1 @@
+Compound right tails must commute with generic instantiation beneath opaque Box.

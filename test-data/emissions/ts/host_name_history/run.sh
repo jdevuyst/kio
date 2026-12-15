@@ -2,10 +2,7 @@
 # SUBJECT: JS and TypeScript share retained-aware host naming and captured receivers.
 # CONTRACT: specs/backends/README.md § Public-name allocation.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.ts-host-history.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

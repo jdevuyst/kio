@@ -1,0 +1,4 @@
+POC for optics — lens, prism, iso — as plain function pairs, with
+the usual combinators (view/set/over/compose for lenses;
+preview/review/over/compose for prisms; view_iso/review_iso/over/
+compose for isos) and coercions iso → lens / iso → prism.

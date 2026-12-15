@@ -1,0 +1,1 @@
+SUBJECT: Internal word separators do not form underscore runs.

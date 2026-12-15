@@ -1,18 +1,4 @@
 #!/bin/sh
-# Fetch a pinned dependency, preview local changes, and restore the committed
-# tree from the Git cache after disconnecting its source.
-#
-# A custom run.sh is justified: the standard run.args path cannot assemble
-# a git repository, and the consumer's `.dep.kio` URL points at a per-run
-# scratch repository. The git fetch is offline, and `KIO_CACHE_HOME` is
-# redirected into the scratch tree so the clone cache is isolated and
-# never touches the user's real cache. FIXED commit metadata makes the
-# resolved commit reproducible, so the lock pin is exact run-to-run.
-#
-# `IS_KIO_PRIME` is a syntax-only assertion that the committed modules
-# are Kio'-grammatical. `SKIP_KIO_PRIME_RUN` excludes direct Prime
-# semantic execution because the natural surface source relies on
-# universal-argument inference. The regular full-surface run remains covered.
 set -u
 
 fail() {
@@ -22,8 +8,7 @@ fail() {
 
 command -v git >/dev/null 2>&1 || fail "git is required for this test"
 
-scratch=$(mktemp -d) || fail "cannot make scratch dir"
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || fail "cannot make scratch dir"
 
 # Isolate the git-clone cache so the test never touches the user's real
 # `$KIO_CACHE_HOME` / `$XDG_CACHE_HOME` and is reproducible.

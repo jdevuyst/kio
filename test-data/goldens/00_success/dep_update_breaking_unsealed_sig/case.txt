@@ -1,0 +1,34 @@
+`kio dep update` across a breaking change to an UNSEALED dependency
+contract — a warning, not an error. HERMETIC + DETERMINISTIC.
+
+Subject: `kio dep update`'s contract-honesty gate on an *unsealed*
+dependency contract. The dependency ships a `greetlib.sig.kio` still on
+its first, uncommitted draft (`v(1)`), so its contract is not sealed —
+the gate derives it from the live bridge-reachable surface. When
+re-pinning A -> B adopts a breaking change to an unsealed contract
+(here: commit B drops the `second` export from the live surface), the
+gate *warns* on stderr and proceeds: the re-pin succeeds (exit 0) and
+the lock advances. (A *sealed* contract would block; see
+dep_update_breaking_sealed_sig.)
+
+This script:
+  1. Assembles the dependency at commit A (`first` + `second`, with an
+     unsealed v(1)-draft `greetlib.sig.kio`) and pins the consumer's
+     lockfile to A.
+  2. Advances `main` to commit B — the live surface drops `second`
+     (a breaking change); the unsealed draft sig is carried unchanged.
+     FIXED commit metadata keeps both SHAs reproducible.
+  3. Asserts `kio dep update` warns about the adopted break on stderr,
+     still succeeds (exit 0), re-pins A -> B, and advances the recorded
+     `sig` digest.
+
+A custom run.sh is justified: the standard run.args path cannot
+assemble a git repository or advance it across two commits, and the
+consumer's `.dep.kio` URL points at a per-run scratch repository. The
+git operations are offline; `KIO_CACHE_HOME` is redirected into the
+scratch tree so the clone cache is isolated.
+
+`IS_KIO_PRIME` is a syntax-only assertion that the committed modules
+are Kio'-grammatical. `SKIP_KIO_PRIME_RUN` excludes direct Prime
+semantic execution because the natural surface source relies on
+universal-argument inference. The regular full-surface run remains covered.

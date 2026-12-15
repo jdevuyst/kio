@@ -1,0 +1,1 @@
+Escape permission is rejected when no ordinary closure boundary is crossed.

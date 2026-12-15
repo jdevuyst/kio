@@ -1,7 +1,5 @@
 #!/bin/sh
-# Nominal directives use their written compact declaration in the rendered site.
 set -eu
-trap 'rm -rf out/docs-md' EXIT
 
 "$KIO_BIN" doc build --md
 grep -Fq 'id="item-pkg-Foo"' out/docs-md/pkg.md

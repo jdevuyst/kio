@@ -11,7 +11,7 @@ describe what tends to work locally; none of them changes the check contracts in
 
 ## What costs locally
 
-A broad `ci/all.sh` pass is expensive because it combines a `kio-rs` build with every check bucket. Rust-heavy checks, especially `checks/hygiene/kio-rs.sh`, are dominated by `kio-rs`; the support crates under `ci/infra/` are comparatively light.
+A broad `kio-ci test run` pass is expensive because it combines a `kio-rs` build with every check bucket. Rust-heavy checks, especially `compiler-tests`, are dominated by `kio-rs`; the support crates under `ci/infra/` are comparatively light.
 
 For language/runtime codegen changes or golden edits, prefer focused golden filters with the coverage required by [`local-ci.md`](local-ci.md) § Scoping a test pass. For generated-host ABI or durable artifact-shape changes, use an exact backend-first emission selector instead. That keeps backend-divergence coverage where it matters without paying for unrelated cases; emissions still supplement and never replace runtime goldens.
 
@@ -50,63 +50,64 @@ backend mix, replay those assignments or check another representative seed.
 
 ## Machine shape and contention
 
-On constrained CPU or memory, start with the scoped checks named in [`local-ci.md`](local-ci.md) before launching a broad gate. Focused corpus commands and `ci/all.sh` share Git-common work admission; standalone Cargo does not consume work slots, while top-level Cargo invocations, compiler-producing Kio commands, and actual native compiler commands share best-effort adaptive admission. Its aggregate feedback reduces new admissions under observed memory pressure but cannot bound an arbitrary command's allocation burst. A deliberately lower fixed compiler cap can constrain concurrent producers; `CARGO_BUILD_JOBS` separately constrains one Cargo invocation's internal fan-out. Neither is an ordinary default recommendation or a universal memory guarantee.
+On constrained CPU or memory, start with the scoped checks named in [`local-ci.md`](local-ci.md) before launching a broad gate. Focused corpus commands and `kio-ci test run` share Git-common work admission; standalone Cargo does not consume work slots, while participating Cargo invocations, compiler-producing Kio commands, and actual native compiler commands share best-effort adaptive admission. Its aggregate feedback reduces new admissions under observed memory pressure but cannot bound an arbitrary command's allocation burst. A deliberately lower fixed compiler cap can constrain concurrent producers; `CARGO_BUILD_JOBS` separately constrains one Cargo invocation's internal fan-out. Neither is an ordinary default recommendation or a universal memory guarantee.
 
-On many-core machines, use the default work fan-out and automatic compiler feedback. Use the summary's total CPU vs. wall time and the per-task CPU/wall rows to investigate oversubscription: stretched wall time with modest CPU can reflect queueing, locks, I/O, memory pressure, or compiler work charged to a shared daemon. Distinguish work-unit contention (`--jobs`), cross-compiler capacity (`--compiler-jobs`), and one Cargo invocation's internal fan-out (`CARGO_BUILD_JOBS`) before changing the tests themselves. A measured numeric compiler value is an explicit fixed override, not a replacement for the ordinary adaptive path.
+On many-core machines, start with default work and compiler admission.
+When investigating oversubscription, distinguish the number of concurrent
+checks (`--jobs`), compiler capacity (`--compiler-jobs`) and parallelism
+within a Cargo invocation (`CARGO_BUILD_JOBS`). Compare CPU and elapsed
+time where available. A slow job with modest CPU usage may be waiting
+for I/O, a lock or compiler capacity.
 
 Measure the ordinary broad-gate performance target with both scheduler overrides
 omitted. A run with a numeric `--jobs` or `--compiler-jobs` value is a useful
 controlled diagnostic, but it cannot establish the performance of the default
 scheduler path.
 
-For a same-tree repeat or an A/B comparison, give every
-`sh ci/all.sh --sample-impls` run the same `--impl-seed=<S>` and keep the
-logs. Use the [replay rules](local-ci.md#flags-vs-environment)
-for the implementation pool and versions. The internal
-`KIO_DEBUG_SAMPLE_IMPL_SEED` probe also works with `--sample-impls` and
-conflicts with `--impl-seed`. Neither seed sets scheduler capacity.
+For a same-tree repeat or an A/B comparison, record the revision, command,
+environment, host pool, `--impl-seed`, `--case-seed`, `--gen-seed` and
+`--gen-count`. Use `--no-history` for comparisons unless testing the
+scheduler's use of history. Check the actual cases, verifier groups,
+backend assignments, baselines and tool versions. The same seed cannot
+guarantee the same work across runner or corpus changes. See the
+[replay rules](local-ci.md#flags-vs-environment).
 
-Compare the `sample-impl-map:` lines exactly for each corpus and phase
-(regular, direct Prime and dynamic Prime). The seed keys each backend draw
-by corpus, phase and relative case name. Compare `baseline-impl-map:`,
-`baseline-execution:` and tool identities too. The same backend can run
-different baselines or toolchains. Match the explicit `--case-seed`,
-`--gen-seed`, generated-case count and case-coverage policy. Check the
-printed case selections and `kio-gen:` seed, count and Prime mode before
-attributing a timing difference to a code change.
-
-When `sccache` is the compiler wrapper, read those per-task CPU rows with one caveat: the measurement counts only a task's own process-tree CPU, and `sccache` hands each compile to a long-lived shared daemon outside that tree. A compile-bound task — one that builds many crates, such as the golden suite's emitted-Rust cases — then reports high wall time with near-zero CPU, which is indistinguishable in the rows from a task waiting on a lock, I/O, or memory. Check whether the task is actually compiling before reading its low CPU as contention; the daemon's compile cost is real, only attributed elsewhere. Without `sccache`, `rustc` runs inside the task tree and that CPU is counted normally. The shared daemon also means per-task compile CPU cannot be cleanly attributed under a concurrent fan-out — only in a fully serial run.
+A shared `sccache` daemon can do substantial compiler work outside the
+task's process tree. Low CPU time for a job using the daemon does not
+establish that it was idle. Check cache statistics and concurrent load.
 
 ## One worktree
 
 Cargo's worktree-local `target/` cache is the main accelerator for repeated Rust checks in one worktree. `cargo build` and `cargo test` share dependency artifacts at the default `dev` profile, and a populated `target/` lets Cargo skip most local crate rebuilds and link work on reruns.
 
-The shared `build_corpus_tool_binary` helper builds full and reduced
+The native tool builder builds full and reduced
 compiler snapshots with dev opt-level 2 for `kio-lang` and `blake3`. The
 compiler hashes every rendered module for the artifact key. The
-all-features `kio-rs` hygiene test optimizes only `kio-lang`. Both paths
-keep debug assertions and overflow checks. Ordinary developer builds and
-Cargo tests, Clippy and release profiles are unchanged. Keeping
+test runner crate also optimizes `blake3` for
+[toolchain fingerprints](../../evidence/ci-performance.md#runner-cache-fingerprints).
+Include the cost of reading and hashing the toolchain in warm measurements.
+The all-features `kio-rs` hygiene test optimizes only `kio-lang`. Both paths
+keep debug assertions and overflow checks. Ordinary `kio-rs` builds and
+tests, Clippy and release profiles are unchanged. Keeping
 the dev output layout reuses each tool's existing persistent target without a
 second dependency tree. A warm target can retain package artifacts for multiple
 optimization levels, so compiler preparation still needs disk and rebuild accounting.
 
 Account for rebuild time and disk separately for the full and reduced feature
 tuples; neither cost follows from the other or from compiler execution speed.
-The profile firing controls are `schedule-entry-selftest.sh` (both compiler
-keys and admission routes, ordinary-tool negatives) and
-`lsp-executable-snapshot-selftest.sh` (exact full argv, hygiene test profile,
-ordinary LSP test negative control, and immutable lifetime).
+Compare the builds in [tool preparation](../../ci/src/checks/hygiene/tools.rs)
+with the normal developer and test profiles. Keep the full and reduced
+snapshots separate and verify their features, arguments and lifetime.
 
 For Rust-heavy editing sessions, keep shared binaries warm during editing with:
 
 ```sh
-sh ci/watch-builds.sh
+kio-ci watch-builds
 ```
 
-The watcher debounces source edits, cancels stale in-flight builds, and reruns only `cargo build` for `kio-rs`, producing ordinary developer `kio` and `kio-prime` debug binaries and warming artifacts shared with ordinary Cargo tests. Corpus checks prepare separate immutable compiler snapshots in persistent `target/kio-corpus-tools/` targets; the watcher does not populate those targets or their full/reduced feature tuples. It may still share compiler-cache work. It intentionally does not run tests, clippy, format checks, golden tests, generative tests, or support-crate builds. If a final `ci/all.sh` starts while the watcher is active, Cargo's own internal locks keep its shared package state correct; set `KIO_CI_SERIALIZE_CARGO=1` only when local CPU or memory pressure makes whole-Cargo serialization preferable.
+With `--once` the watcher builds immediately and exits with the build status. Otherwise `--poll=1` and `--debounce=2` set the scan interval and quiet period in seconds. The watcher debounces source edits, cancels stale in-flight builds, and reruns only `cargo build` for `kio-rs`, producing ordinary developer `kio` and `kio-prime` debug binaries and warming artifacts shared with ordinary Cargo tests. Corpus checks prepare separate immutable compiler snapshots in persistent `target/kio-corpus-tools/` targets; the watcher does not populate those targets or their full/reduced feature tuples. It may still share compiler-cache work. It intentionally does not run tests, clippy, format checks, golden tests, generative tests, or support-crate builds. If a final `kio-ci test run` starts while the watcher is active, Cargo's own internal locks keep its shared package state correct; set `KIO_CI_SERIALIZE_CARGO=1` only when local CPU or memory pressure makes whole-Cargo serialization preferable.
 
-Run the watcher with the same Cargo cache environment as the final gate. If a session uses `sccache` for `ci/all.sh`, use the same `RUSTC_WRAPPER` / `SCCACHE_DIR` setup for `ci/watch-builds.sh`.
+Run the watcher with the same Cargo cache environment as the final gate. If a session uses `sccache` for `kio-ci test run`, use the same `RUSTC_WRAPPER` / `SCCACHE_DIR` setup for `kio-ci watch-builds`.
 
 For one-time warmup, use a narrow build-only command matching the intended check's target, profile and features; the watcher is suitable for ordinary developer builds, not corpus snapshot preparation. A broad hygiene script is a poor warmup because it runs format, clippy, tests, and feature combinations before the gate runs them again.
 
@@ -118,7 +119,7 @@ If a launched `cargo` build, test, or `ci/` script becomes redundant, kill the s
 
 Before a broad Rust-heavy local run, make the cache state explicit using [`local-tools.md`](local-tools.md) § Compiler cache. If the wrappers are empty despite `sccache` being available, say so before starting a broad run; that makes the cold-build tradeoff visible.
 
-Rust runner-cache misses are content-key misses. Before changing runner cache policy or aggregation strategy, compare the emitted `out/rust/src/lib.rs` and adjacent support files across repeated runs. The focused, harness-owned guard for this class is `sh ci/checks/orchestrators/rust-output-determinism.sh`, which builds a small Rust-output slice twice and compares the emitted `lib.rs` hashes. A case-owned generated-file assertion belongs in an `ARTIFACT_SHAPE` emission only when a backend spec or recorded measurement makes that exact fact durable; private deterministic-emission invariants belong in unit or mutation coverage. If only alpha-renamable synthetic locals change, fix deterministic compiler emission at the source; broadening the runner cache would mask the instability. If emitted sources are stable but warm runner reruns still invoke `rustc`, count cache-miss compiles with `KIO_TEST_RUNNER_COMPILER_WRAPPER` before changing architecture. Treat aggregate runner compilation as a separate cold-compile optimization candidate, not as a substitute for stable generated bytes.
+Rust runner-cache misses are content-key misses. Before changing runner cache policy or aggregation strategy, compare the emitted `out/rust/src/lib.rs` and adjacent support files across repeated runs. The focused, harness-owned guard for this class is `kio-ci test run rust-output-determinism`, which builds a small Rust-output slice twice and compares the emitted `lib.rs` hashes. A case-owned generated-file assertion belongs in an `ARTIFACT_SHAPE` emission only when a backend spec or recorded measurement makes that exact fact durable; private deterministic-emission invariants belong in unit or mutation coverage. If only alpha-renamable synthetic locals change, fix deterministic compiler emission at the source; broadening the runner cache would mask the instability. If emitted sources are stable but warm runner reruns still invoke `rustc`, count cache-miss compiles with `KIO_TEST_RUNNER_COMPILER_WRAPPER` before changing architecture. Treat aggregate runner compilation as a separate cold-compile optimization candidate, not as a substitute for stable generated bytes.
 
 ## Failure handling
 
@@ -179,6 +180,11 @@ emission. The checks validate private scratch ownership before clearing selected
 outputs and require every applicable namespace's artifacts after a successful
 build; unrelated copied outputs cannot satisfy those obligations.
 
+`kio debug baselines` prints one tab-separated row per concrete generation
+baseline in compiler order. Columns are host ID, baseline name and emitted
+JavaScript edition (`-` for other hosts). Kio′ has no host baseline and
+`latest` aliases the last choice. See [baseline coverage](ci-development.md#baseline-coverage).
+
 `kio debug baseline-package <file> <backend> <concrete-baseline>` parses and
 validates one manifest and prints its baseline-parametric execution copy. It
 writes no source file, changes only matching backend targets, and emits no bytes
@@ -192,9 +198,6 @@ the tools installed to consume it.
 
 Cache and memo probes are deliberately opt-in because they write extra stderr:
 
-- `KIO_DEBUG_SAMPLE_IMPL_SEED=<0..4294967295>` — deterministically replay the
-  per-case implementation assignments of `--sample-impls` for matched performance
-  comparisons; see § Machine shape and contention for mapping verification.
 - `KIO_DEBUG_PACKAGE_CHECK_CACHE=1` — package-check cache hit/write status.
 - `KIO_DEBUG_TYPED_CACHE=1` — typed-module cache hit/miss status.
 - `KIO_DEBUG_TYPED_CACHE_ROOT=<absolute-path>` — route typed-module entries for
@@ -288,7 +291,7 @@ the bytes once the build or behavior has established their provenance.
 
 Sibling worktrees *do* share the test-runner **artifact** cache: the orchestrators default it to a machine-stable shared root, and because the key is path-normalized and the cached binaries are path-neutral, a golden / castle / POC binary compiled in one worktree is reused by another without recompiling. So for the backends (not the `kio-rs` toolchain build itself), a fresh worktree starts warm against whatever a sibling already built. See [`local-tools.md`](local-tools.md) § Compiler cache for the location and the size-LRU bound; clearing that shared cache is machine-wide.
 
-Concurrent Cargo across sibling worktrees is correct. Top-level `ci/cargo.sh`
+Concurrent Cargo across sibling worktrees is correct. Top-level `kio-ci exec cargo`
 commands share the Git-common compiler resource with compiler-producing Kio
 commands and native runner compilers. Adaptive feedback adjusts new admissions
 within live CPU and explicit fixed ceilings; fixed-only activity ignores the
@@ -302,7 +305,7 @@ builds can still exhaust memory in a constrained local environment. Options:
 - Let one cold `kio-rs` build finish before starting another.
 - Use `sccache` so cacheable rustc work shared across worktrees becomes fast reads.
 - Prefer the default shared compiler cap before serializing whole Cargo invocations; it bounds admitted Cargo/native-compiler work while runner-cache hits and non-compiler work continue.
-- Prefer one broad `ci/all.sh --sample-impls` gate at a time when broad runs contend on more than compiler memory; its scheduler leaves useful non-Cargo work parallel.
+- Prefer one broad `kio-ci test run --sample-impls` gate at a time when broad runs contend on more than compiler memory; its scheduler leaves useful non-Cargo work parallel.
 - Set `KIO_CI_SERIALIZE_CARGO=1` as described in [`local-tools.md`](local-tools.md) § Scheduler-native Cargo serialization when multiple launched commands or sibling worktrees should serialize whole Cargo invocations.
 - Set `CARGO_BUILD_JOBS=1` when a single heavy build's internal parallelism strains the machine. This caps one build; it does not coordinate across separate cargo processes.
 
@@ -311,7 +314,7 @@ Cargo serialization is best reserved for cold builds. Serializing incremental re
 ### Fanning out building agents
 
 Launching N background agents can still produce N build requests, but top-level
-repository Cargo commands through `ci/cargo.sh`, compiler-producing Kio
+repository Cargo commands through `kio-ci exec cargo`, compiler-producing Kio
 commands in the test harness, and native runner compiles coordinate
 automatically through the shared compiler resource. Size its capacity from
 measurement rather than discovering the ceiling through the OS out-of-memory
@@ -332,8 +335,10 @@ exact symptom is platform-specific:
 
 - **Unix inherited descriptor.** A daemon first spawned inside admitted work inherits the compiler lease descriptor. The scheduled leader can exit and its invocation can return, but later compiler-producing commands stop entering because the daemon still makes the claim live.
 - **Windows trapped Job member.** A daemon first spawned inside an ordinary admitted Job remains a member of that Job. The scheduler preserves the leader's status but deliberately waits for the complete Job to drain, so the original invocation stays blocked after the compiler leader exits.
-- **Prevention on both.** The shell, runner, and broad-gate entry points perform an early fail-fast probe and recheck an explicitly configured sccache through the generic readiness hook after any admission wait. That hook closes Unix lease descriptors or uses Windows Job breakaway before the explicit adapter runs. A wrapper configured through an uninspected Cargo config still relies on the required session-level check.
-- **Inherited progress descriptors are not a `ci/all.sh` completion dependency.** The progress reporter stops on an explicit sentinel rather than FIFO EOF, so a long-lived descendant cannot hold the final summary open merely by inheriting the FIFO. Keep that sentinel contract if the progress transport changes; compiler-lease inheritance is the remaining liveness hazard addressed here.
+- **Prevention on both.** Check readiness before the build and keep
+  [the scheduler hook](local-tools.md#readiness-hooks-and-process-lifetime)
+  separate from the admitted tree. Account for wrappers hidden in
+  Cargo configuration as well as those set through the environment.
 
 If a daemon has retained a Unix lease or kept a Windows Job nonempty, follow
 the recovery procedure in [`local-tools.md`](local-tools.md#sccache-compiler-wrapper).
@@ -352,13 +357,13 @@ the branch tip alone is not a stable measurement reference. An experiment name
 does not authorize merging, pushing, or weakening correctness checks. Keep
 unrelated repairs independently recoverable when practical.
 
-Default to one worktree per active session or feature stream, not one worktree per small topic or follow-up. Keep the session worktree under the configured sibling-worktree area, reuse it for related edits and focused checks, and run the final `ci/all.sh` gate from that same worktree. Reusing the worktree keeps its `target/` cache warm across the inevitable follow-up edits that happen after review or user feedback.
+Default to one worktree per active session or feature stream, not one worktree per small topic or follow-up. Keep the session worktree under the configured sibling-worktree area, reuse it for related edits and focused checks, and run the final `kio-ci test run` gate from that same worktree. Reusing the worktree keeps its `target/` cache warm across the inevitable follow-up edits that happen after review or user feedback.
 
 When the session genuinely ends and its branch has been fast-forwarded into `main`, it is fine to remove the session worktree. Do not remove and recreate a worktree between related follow-ups just because a subtask was merged; that discards the exact cache state the next gate needs.
 
 ## Multiple local sessions
 
-When several local sessions can work on disjoint files, let each run the scoped checks its change could break, then merge finished branches into an integration worktree off current `main` and run the final local gate once there. For Rust-heavy integration work, running `sh ci/watch-builds.sh` in that integration worktree while resolving and reviewing keeps ordinary developer build artifacts warm without turning the warmer itself into a gate. The final gate catches interactions between individually green branches before `main` moves and reuses its own persistent corpus-tool targets; the watcher does not prewarm those snapshots.
+When several local sessions can work on disjoint files, let each run the scoped checks its change could break, then merge finished branches into an integration worktree off current `main` and run the final local gate once there. For Rust-heavy integration work, running `kio-ci watch-builds` in that integration worktree while resolving and reviewing keeps ordinary developer build artifacts warm without turning the warmer itself into a gate. The final gate catches interactions between individually green branches before `main` moves and reuses its own persistent corpus-tool targets; the watcher does not prewarm those snapshots.
 
 Fan out only disjoint file sets. Several sessions rewriting the same large file hand the integration worktree a textual merge problem, and the heavy Rust build cannot truly run in parallel across those edits anyway. Sequence shared-file work on a single accumulating branch in a warm worktree.
 

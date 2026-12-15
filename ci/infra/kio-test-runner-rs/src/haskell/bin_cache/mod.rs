@@ -5,7 +5,9 @@
 //! Cabal identities, and optimization profile all participate in the key.
 //! Shared cache code owns locking, atomic publication, and eviction.
 
-use crate::build_cache::{ArtifactRequest, BuildCache, CompilerAdapter, ProduceCtx, ProduceError};
+use crate::build_cache::{
+    ArtifactRequest, BuildCache, CachedArtifact, CompilerAdapter, ProduceCtx, ProduceError,
+};
 use crate::compiler_admission::{CompilerAdmission, NativeCompileInput};
 use crate::compiler_observer::CompilerObserver;
 use crate::opt_profile::OptProfile;
@@ -124,7 +126,10 @@ impl HaskellCache {
     /// Resolve the binary for `tree`. On hit returns the existing binary
     /// path; on miss the shared cache acquires the per-key lock, runs
     /// `ghc --make` into a tempdir, and atomic-renames into place.
-    pub fn get_or_compile_bin(&self, tree: &HaskellBuildTree) -> Result<PathBuf, CacheError> {
+    pub fn get_or_compile_bin(
+        &self,
+        tree: &HaskellBuildTree,
+    ) -> Result<CachedArtifact, CacheError> {
         let adapter = BinArtifact {
             tree,
             compiler_observer: &self.compiler_observer,

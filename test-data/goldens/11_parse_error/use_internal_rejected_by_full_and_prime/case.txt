@@ -1,0 +1,2 @@
+Kio' is a strict syntactic subset of Kio, so neither compiler admits an
+artifact-only visibility bypass. Both invocations must reject the same source.

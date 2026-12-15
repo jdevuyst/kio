@@ -3,11 +3,7 @@
 # CONTRACT: specs/backends/java.md, FFI surface.
 set -eu
 
-case_dir=$(pwd)
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-source-groups.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R "$case_dir/host" "$scratch/host"
+scratch=$PWD
 mkdir -p "$scratch/classes" "$scratch/java-tmp"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" test >&2

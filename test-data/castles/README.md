@@ -1,6 +1,6 @@
 # Castles: large composed Kio program corpus
 
-Driven by [`ci/checks/orchestrators/castle-tests.sh`](../../ci/checks/orchestrators/castle-tests.sh).
+Run [`kio-ci test run castles`](../../ci/README.md#select-castle-programs).
 
 A **castle** is a larger, coherent Kio program — an algorithm, a toy
 game, a parser, a planner, a simulation, a puzzle solver, a
@@ -54,14 +54,9 @@ test-data/castles/<name>/
   input.stdin            # present iff the package reads stdin
 ```
 
-The case goes through the same [`ci/run-tests.sh`](../../ci/run-tests.sh)
-harness as goldens and POCs, so the full per-case marker menu
-(`IS_KIO_PRIME`, the three mutually-exclusive `expected.stderr*` policy
-files, `SKIP_KIO_FMT_CHECK`, …) and the per-case-check pipeline
-(`fmt-canonical`, `prime-marker`, `kio-prime-roundtrip`, the rlib-cache
-warm-hit check) apply identically. See
-[`test-data/README.md`](../README.md) § Golden test case layout for the
-shared file contract.
+Castles share the [golden file contract](../README.md#golden-test-case-layout-test-datagoldens)
+for expected results and source checks. Every selected host must also
+produce the same files through direct compilation and through Kio′.
 
 ### `run.args`-only execution
 
@@ -122,20 +117,17 @@ the Kio program's own output.
 ## Running
 
 ```sh
-sh ci/checks/orchestrators/castle-tests.sh --all-cases    # every castle
-sh ci/checks/orchestrators/castle-tests.sh                # default sample
-sh ci/checks/orchestrators/castle-tests.sh --case-count=5 --case-seed=123
-sh ci/checks/orchestrators/castle-tests.sh -- maze ledger # named castles
+kio-ci test run castles
+kio-ci test run castles --all-cases
+kio-ci test run castles --sample-cases=5 --case-seed=123
+kio-ci test run castles/array_log_compactor castles/base32_byte_codec
 ```
 
-The orchestrator samples which castles *build and run*, and prints the
-effective seed plus the selected castle names, so a sampled failure
-reproduces from its seed. `--all-cases` runs the whole corpus. A
-sampled-out castle still runs every case-binary check — `fmt-canonical`,
-`prime-marker`, and the `dep-canonical` drift check on its committed
-materialized dependency tree — so sampling trades away build-and-run
-coverage and nothing else. See `castle-tests.sh --help` for the full flag
-set and the default cap.
+By default, up to ten castles build and run. The launcher prints the
+seed and the selected names. Reuse the seed to reproduce the sample
+on the same inventory. All castles retain their source checks in a
+sampled run. Use `--all-impls` to exercise every applicable backend
+in the selected pool.
 
 ## Authoring
 

@@ -246,7 +246,7 @@ fn ufcs_directions_preserve_distinct_argument_types_and_core_order() {
 #[test]
 fn generated_support_exercises_ordinary_and_marked_type_names() {
     let prog = generate::program_from_seed(program_seed(0xC0FFEE, 0));
-    let files = emit::render_package_files(&prog);
+    let files = emit::render_package_files(&prog, kio_gen::macro_sources().unwrap());
     let root = files
         .iter()
         .find(|(path, _)| path == "workdir/prog.kio")
@@ -378,7 +378,7 @@ fn type_only_support_tracks_body_calls_and_shrinking() {
                 surface_mode,
             };
             let root = |program: &Program| {
-                emit::render_package_files(program)
+                emit::render_package_files(program, kio_gen::macro_sources().unwrap())
                     .into_iter()
                     .find(|(path, _)| path == "workdir/prog.kio")
                     .unwrap()

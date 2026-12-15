@@ -1,7 +1,4 @@
 #!/bin/sh
-# POC for `vec` -- a persistent indexed sequence backed by a fanout-2
-# digit trie. The root package is the reusable library; `demo/` imports
-# it as a dependency and supplies runner-facing host adapters.
 set -u
 cd workdir || exit
 "$KIO_BIN" dep fetch >/dev/null || exit

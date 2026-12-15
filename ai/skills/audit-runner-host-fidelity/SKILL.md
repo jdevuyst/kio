@@ -25,6 +25,42 @@ This skill checks the runner's host-construction **technique** against the two h
   documented way?
 - Whether the **emitter** behaviorally conforms to `specs/backends/<lang>.md` (spec says X, emitter does Y) — [`audit-spec-drift`](../audit-spec-drift/SKILL.md) § 7 Per-backend specs. This skill is the host-boundary complement: its § 2 below compares the mangler *transform* across runner ↔ emitter ↔ spec ↔ docs, which catches a description that is mechanically wrong yet output-equivalent on today's legal inputs (the "lower-cased" class) — a drift a behavioral spec→impl check passes over because both sides still produce `app__print`.
 
+Check [CI independence](../../topics/ci-development.md#check-the-dependency-boundary)
+before crediting agreement between a runner and the compiler. Trace
+namespace tables, ABI rules and package descriptors to their sources.
+Make sure the runner can detect a wrong emitted name even if the compiler
+uses the same wrong name everywhere. For Python, compare the
+[runner inventory](../../../ci/infra/kio-test-runner-rs/src/shared/python-stdlib.txt)
+with the union of the specified CPython inventories. Test a standard
+module name on a platform where the module is unavailable. Check that
+an explicit override still wins.
+
+Exercise the [native JS path](../../topics/ci-development.md#run-a-named-javascript-golden).
+Compare the same runner against the shell harness on identical cases.
+Verify the real invocation, including explicit namespace selection, input
+and exit status. Include a wrong expected value as a negative control.
+
+Check [baseline coverage](../../topics/ci-development.md#baseline-coverage)
+against the compiler before assessing individual runners. For each
+generation compare the declared execution method with the program that
+actually consumed the artifact. Check shared runtimes and any driver
+requirements separately. For JS and TS distinguish the emitted ECMAScript
+edition, embedded QuickJS execution, TypeScript declaration checking and
+independent Node host tests. A passing inventory check alone cannot
+establish runtime compatibility.
+
+Replay a seeded case from the [pool resolution tests](../../../ci/tests/resolution.rs).
+Remove a required pin but leave a local compiler at the same version.
+Check that strict selection fails before any draw. Compare a named
+version with the executable that actually runs the case. A matching
+version in a preview is insufficient evidence.
+
+Use the [local discovery check](../../topics/ci-development.md#check-local-discovery)
+to compare the compatible inventory with installed tools. Try a broken
+companion beside the compiler and a working one elsewhere. Confirm the
+worker can use the reported combination without shadowing the compiler.
+Check that an incompatible release is absent from the candidate list.
+
 A conforming runner can expose a poor public design. Trace a representative
 complete host workflow from capability setup through package creation, export
 calls and data/callback use, and compare its public declarations with the

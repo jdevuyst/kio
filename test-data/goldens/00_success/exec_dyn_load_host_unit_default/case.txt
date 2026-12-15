@@ -1,0 +1,2 @@
+Host result omission has the same Unit contract as an explicit result,
+including a final type group after a required value-parameter group.

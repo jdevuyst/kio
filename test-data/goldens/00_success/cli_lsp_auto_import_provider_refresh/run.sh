@@ -1,5 +1,4 @@
 #!/bin/sh
-# The JS target selects the full compiler. The case uses its public LSP.
 set -eu
 cd workdir
 python3 - <<'PY'

@@ -2,10 +2,7 @@
 # SUBJECT: Python exported keyword names preserve sealed allocation across removal and start a new episode on re-add.
 # CONTRACT: specs/backends/python.md § Item naming.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.python-export-history.XXXXXX")
-trap 'rm -rf "$scratch"' 0 HUP INT TERM
-cp -R workdir "$scratch/workdir"
-cp -R host "$scratch/host"
+scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 cd "$scratch/host"

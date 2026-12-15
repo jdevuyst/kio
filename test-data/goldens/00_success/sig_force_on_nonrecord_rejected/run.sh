@@ -1,15 +1,7 @@
 #!/bin/sh
-# `--force` is honored only on `kio sig stage` (it records a break into
-# the draft). On any other subcommand it must be a CLI usage error
-# (exit 2), NOT a silently-honored forced record — the pinned bug let
-# `--force` clobber the parsed subcommand, so `status --force` /
-# `log --force` turned a read-only command into a mutating forced
-# record. This case asserts the Usage rejection on each non-stage
-# subcommand AND that no `*.sig.kio` is written by any of them.
 set -u
 
-scratch=$(mktemp -d) || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-trap 'rm -rf "$scratch"' EXIT
+scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
 cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
 cd "$scratch" || exit 1
 

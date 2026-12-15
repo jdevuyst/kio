@@ -1,0 +1,4 @@
+
+A dynamically loaded image's visible type surface is closed over exact nominal
+and transparent-alias identities, including dependencies erased by transparent
+alias expansion.

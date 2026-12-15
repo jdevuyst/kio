@@ -1,11 +1,9 @@
 #!/bin/sh
-# Local annotations type bare literals; visible host types alone do not.
 set -eu
 
 (cd workdir && "$KIO_BIN" check)
 
-probe=$(mktemp -d)
-trap 'rm -rf "$probe"' EXIT HUP INT TERM
+probe=$(mktemp -d "${TMPDIR:?}/probe.XXXXXXXX")
 cp -R workdir "$probe/workdir"
 cp unanchored.kio "$probe/workdir/lituniq/main.kio"
 

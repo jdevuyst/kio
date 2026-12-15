@@ -1,9 +1,7 @@
 #!/bin/sh
 # SUBJECT: A new use of a retained generic callback shares its earlier published name and holder.
 set -eu
-scratch=$(mktemp -d "${TMPDIR:?}/emissions.java-callback-history.XXXXXX")
-trap 'rm -rf "$scratch"' EXIT INT TERM HUP
-cp -R workdir/. "$scratch/"
+scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

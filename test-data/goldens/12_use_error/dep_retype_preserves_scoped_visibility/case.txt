@@ -1,0 +1,1 @@
+A scoped source newtype must not become globally public after retyping.

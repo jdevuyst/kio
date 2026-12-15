@@ -1,5 +1,4 @@
 #!/bin/sh
-# Inspector selectors resolve local aliases to their provider declarations.
 set -eu
 cd workdir || exit
 printf '%s\n' \

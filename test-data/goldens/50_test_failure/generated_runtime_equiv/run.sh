@@ -2,10 +2,6 @@
 set -eu
 
 observed_work=$(mktemp -d "${TMPDIR:?}/kio-observed.XXXXXX")
-trap 'rm -rf "$observed_work"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
 find -L workdir -path workdir/out -prune -o -type f -name '*.kio' -print |
   while IFS= read -r source; do
     relative=${source#workdir/}

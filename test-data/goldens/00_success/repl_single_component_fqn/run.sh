@@ -1,6 +1,4 @@
 #!/bin/sh
-# Root-module item FQNs execute through every named-item REPL view. These
-# Kio'-shaped sources use the full compiler's inspector-only CLI.
 set -eu
 cd workdir || exit
 

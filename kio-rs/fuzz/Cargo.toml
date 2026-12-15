@@ -1,4 +1,4 @@
-# Separate workspace for the libFuzzer targets used by reports/fuzz.sh.
+# Separate workspace for the libFuzzer targets used by kio-ci report run fuzz.
 
 [package]
 name = "kio-rs-fuzz"

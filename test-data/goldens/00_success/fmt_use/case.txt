@@ -1,0 +1,6 @@
+Pin canonical `kio fmt` output for `import` shapes:
+- Two canonical blocks (`import __intrinsics__;` then every other
+  `import`) separated by exactly one blank line.
+- Within each block, ASCII codepoint sort on the rendered text.
+- Within a selective form, names sort by ASCII codepoint.
+- Selective forms keep the provider before a parenthesized name list.

@@ -47,9 +47,11 @@ Read these files before starting:
 - `ci/infra/kio-ci-scheduler-rs/src/compiler_trace.rs`
 - `ci/infra/kio-ci-scheduler-rs/src/process_supervisor.rs`
 - `ci/infra/kio-ci-scheduler-rs/src/self_test.rs`
-- `ci/infra/kio-ci-scheduler-rs/bootstrap.sh`
-- `ci/schedule.sh`
-- `ci/cargo.sh`
+- `ci/src/exec.rs`
+- `ci/src/checks/workers.rs`
+- `ci/src/checks/history.rs`
+- `ci/src/checks/hygiene/tools.rs`
+- `ci/src/checks/hygiene/compiler.rs`
 - `ai/topics/implementation.md`
 
 If the user gave a fix directive, read [`ai/topics/audit-fix-mode.md`](../../topics/audit-fix-mode.md) before editing.
@@ -61,9 +63,9 @@ Read [`ai/topics/implementation.md` § Compiler performance architecture](../../
 Check that the inventory names every substantial compiler-performance mechanism in the codebase:
 
 ```sh
-git grep -nE 'cache|Cache|memo|Memo|interner|Interner|lazy|Lazy|debounce|focused|snapshot|CancellationToken|maybe_par_iter|par_iter|frontend-timing|lsp-timing|KIO_DEBUG_(TIMING|.*TIMING|.*CACHE|CI_SCHEDULER_TRACE|SAMPLE_IMPL_SEED|TEST_RUNNER_COMPILER_OBSERVER)|compiler_observer|available_parallelism|AdmissionEvaluation|ClaimStore|readiness_hook|JobObject' -- kio-rs/src ci/infra/kio-ci-scheduler-rs/src ci/infra/kio-test-runner-rs/src ci/all.sh ci/run-tests.sh
-git grep -nE 'build_corpus_tool_binary|kio-corpus-tools' -- \
-  ci/checks/orchestrators ai/topics/implementation.md
+git grep -nE 'cache|Cache|memo|Memo|interner|Interner|lazy|Lazy|debounce|focused|snapshot|CancellationToken|maybe_par_iter|par_iter|frontend-timing|lsp-timing|KIO_DEBUG_(TIMING|.*TIMING|.*CACHE|CI_SCHEDULER_TRACE|TEST_RUNNER_COMPILER_OBSERVER)|compiler_observer|available_parallelism|AdmissionEvaluation|ClaimStore|readiness_hook|JobObject' -- kio-rs/src ci/infra/kio-ci-scheduler-rs/src ci/infra/kio-test-runner-rs/src ci/src
+git grep -nE 'retain_cargo_output|kio-corpus-tools' -- \
+  ci/src/checks/hygiene ai/topics/implementation.md
 ```
 
 Also inspect backend preparation, emitted runtime/conversion owners and measured
@@ -140,10 +142,12 @@ Findings:
 
 Check [`local-ci.md` § CI scheduling requirements](../../topics/local-ci.md#ci-scheduling-requirements)
 against the admission and measurement paths. Trace any learned per-command
-model's initialization, input provenance and lifetime: prior-run observations
-must not enter a fresh run, and missing sampled combinations must not cause
-training-only compiles. Distinguish these models from artifact caches and live
-shared coordination. Verify fallback and wait reasons are observable.
+model's initialization, input provenance and lifetime. Compare a first run,
+a repeat and a run with `--no-history`. Check that native timings can change
+dispatch within a priority tier while leaving the selected jobs, serial
+order, live resource controls and final verdicts intact. Distinguish queue
+waits from job service, and timings from artifact caches. Verify that `--no-history` bypasses reads and writes, no extra compiles
+are used to train the scheduler, and fallback and wait reasons are observable.
 
 Require deterministic controls for pressure, recovery, eligible cheap-work
 progress, eventual large-request progress, cancellation and stale-lease cleanup.
@@ -314,9 +318,8 @@ Performance work needs observable signals. Confirm timing probes still cover fro
 sed -n '1,220p' kio-rs/src/timing.rs
 grep -nE 'frontend-timing|lsp-timing|typed_hits|typed_misses|forced_modules|summary_levels|summary_max_width|total_ms|KIO_DEBUG_(TIMING|.*TIMING|.*CACHE)' \
   kio-rs/src/cmd/check.rs kio-rs/src/lsp/worker.rs kio-rs/src/cache/*.rs
-grep -nE 'KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER|CompilerObserver' \
-  ci/run-tests.sh ci/infra/kio-test-runner-rs/src/shared/compiler_observer.rs \
-  ci/infra/kio-test-runner-rs/src/bin/kio-test-runner-{rust,go,java,haskell,swift}.rs
+git grep -nE 'KIO_DEBUG_TEST_RUNNER_COMPILER_OBSERVER|CompilerObserver' -- \
+  ci/infra/kio-test-runner-rs/src
 grep -nE 'kio-ci-compiler-admission-v6|KIO_DEBUG_CI_SCHEDULER_TRACE|adaptive-cap|compiler_class|active_native|program_basename_hex|create_new' \
   ci/infra/kio-ci-scheduler-rs/src/compiler_trace.rs \
   ci/infra/kio-ci-scheduler-rs/README.md \
@@ -394,17 +397,12 @@ grep -nE 'deep_publication_closes_payloads_without_rewalking_command_shape|nonca
 test -f test-data/goldens/00_success/test_equiv_cache_warm_invalidation/run.sh
 grep -nE 'function edit|private-helper edit|alias edit|qualified-alias/local edit' \
   test-data/goldens/00_success/test_equiv_cache_warm_invalidation/run.sh
-grep -nE 'test_stable_corpus_tool_target|build_corpus_tool_binary|kio-corpus-tools' \
-  ci/checks/repo-lint/schedule-entry-selftest.sh \
-  ci/checks/orchestrators/lib/common.sh
-grep -nE 'kio-lsp-cli\|kio-prime|profile.dev.package.(kio-lang|blake3)|expected-compiler-profile|changed compiler profile' \
-  ci/checks/orchestrators/lib/common.sh \
-  ci/checks/repo-lint/schedule-entry-selftest.sh
-grep -nE 'profile.test.package.kio-lang|profile.test.debug-assertions|profile.test.overflow-checks|hygiene_test|test --test lsp_smoke' \
-  ci/checks/hygiene/kio-rs.sh \
-  ci/checks/repo-lint/lsp-executable-snapshot-selftest.sh
-grep -nE 'observer_(is_outermost|fires_for_a_cache_miss)|uses_the_shared_outer_observer_shape|disabled_cache_still_observes|test_compiler_observer_readiness_and_lease' \
-  ci/infra/kio-test-runner-rs/src ci/checks/repo-lint/schedule-entry-selftest.sh
+git grep -nE 'retain_cargo_output|kio-corpus-tools|proofs_receive_distinct_private' -- \
+  ci/src/checks/hygiene/tools.rs ci/tests/checks/hygiene.rs
+git grep -nE 'profile.dev.package.(kio-lang|blake3)|profile.test.(package.kio-lang|debug-assertions|overflow-checks)|test --test lsp_smoke' -- \
+  ci/src/checks/hygiene ci/tests/checks/hygiene.rs ci/infra/kio-test-runner-rs/Cargo.toml
+git grep -nE 'observer_(is_outermost|fires_for_a_cache_miss)|uses_the_shared_outer_observer_shape|disabled_cache_still_observes|fn probe' -- \
+  ci/infra/kio-test-runner-rs/src ci/src/exec.rs
 grep -nE 'recursive_context_partition_scan_fires_linearly_at_the_production_seam|exact_recursive_context_bypasses_the_difference_scan' \
   kio-rs/src/sig/validate.rs
 grep -nE 'canonical_type_rec_cyclic_components|TypeRecBoundNames|TYPE_REC_SCC_CANONICALIZATION_VISITS|first_extra_sorted_member' \
@@ -440,7 +438,7 @@ Findings:
 Evidence for total CI time must exercise the invocation agents are
 actually instructed to use, resolved from `AGENTS.md` and
 [`ai/topics/local-ci.md`](../../topics/local-ci.md) at measurement time. For the
-ordinary broad gate, run `ci/all.sh --sample-impls` with neither `--jobs` nor
+ordinary broad gate, check evidence for `kio-ci test run` with neither `--jobs` nor
 `--compiler-jobs`; agent log-retention and supervision requirements still
 apply. Fixed numeric overrides are useful for controlled attribution or a
 deliberate constraint, but they earn no credit for default-path performance and
@@ -450,11 +448,12 @@ default is responsible for selecting capacity automatically.
 For a same-tree repeat or A/B comparison, verify
 [matched execution](../../topics/local-performance.md#machine-shape-and-contention)
 in the retained logs. Check the actual backend, baseline and toolchain
-assignments as well as the case and generator records. When the caller
-omits both `--impl-seed` and `KIO_DEBUG_SAMPLE_IMPL_SEED`, check that
-`ci/all.sh --sample-impls` draws a fresh seed, prints the replay command
-and records the assignments in the corpus logs. Replay it with the same
-tools and case selection. Verify that supplying both seeds fails.
+assignments as well as the case and generator records. For an unseeded
+sample, check that the runner reports its implementation seed. Use
+`--impl-seed` to replay that draw. Match `--case-seed` and `--gen-seed`
+separately when sampling cases or generating programs. Duplicate values
+for the same option must fail. Verify the selected inputs and tools on
+both revisions before comparing results.
 
 ## 8. Optimization Justification
 
@@ -635,7 +634,7 @@ retain the measurement's stated limits.
   whole-check speedups or a peak-memory win.
 - **Ordered cancellable focused-module force/lower fan-out** (`cmd/check.rs`) — maps the focused request's already-selected conservative same-package dependency closure through the repository parallelism shim. Indexed collection retains sorted module order; errors are selected before target-package merge, and a cancelled or partial batch is never published; only a complete green batch is merged. This is perf-only; the closure itself and its laziness boundary are unchanged. [Recorded comparison and controls](../../../evidence/compiler-performance.md#ordered-cancellable-focused-module-forcelower-fan-out).
 
-- **Run-scoped cross-package typed-module reuse** (`cache/typed.rs`, `cmd/check.rs`, `ci/run-tests.sh`) — stores typed Prime modules under a content-addressed key made from the compiler/cache identity, pipeline, declared module path, exact source, and sorted reachable written-import and macro dependency fingerprints; operator and fold callable targets reach providers through those written imports. The package name remains only a diagnostic label: each package's file, bridge contract, build configuration, visibility edges, and assembled Prime artifact are independently rebuilt and validated before or after lookup at their owning boundaries. Ordinary harness-owned paths give already-cache-enabled packages one invocation-scoped shared typed root. A custom `run.sh` remains isolated under its per-case, per-implementation scratch directory unless the regular golden orchestrator activates a fixed harness-owned cohort ID whose canonical exact script paths and Git object IDs are validated and frozen before dispatch; only authenticated cohort members inherit the cohort's separate invocation-scoped root. Relative debug-root overrides are ignored. Package-local clears and `cache ();` / `--no-cache` remain authoritative. This is perf-only. [Recorded comparison and controls](../../../evidence/compiler-performance.md#run-scoped-cross-package-typed-module-reuse).
+- **Run-scoped cross-package typed-module reuse** (`cache/typed.rs`, `cmd/check.rs`, `ci/src/checks/cases.rs`) — stores typed Prime modules under a content-addressed key made from the compiler/cache identity, pipeline, declared module path, exact source, and sorted reachable written-import and macro dependency fingerprints; operator and fold callable targets reach providers through those written imports. The package name remains only a diagnostic label: each package's file, bridge contract, build configuration, visibility edges, and assembled Prime artifact are independently rebuilt and validated before or after lookup at their owning boundaries. Check `ci/src/checks/cases/invocation.rs` for per-invocation script isolation. Compare it with the shared typed root used by ordinary build jobs in one run. A script must never inherit the common root. Confirm the same source in two cache-enabled packages can hit without importing a result across changed dependency fingerprints. Relative debug-root overrides are ignored. Package-local clears and `cache ();` / `--no-cache` remain authoritative. This is perf-only. [Recorded comparison and controls](../../../evidence/compiler-performance.md#run-scoped-cross-package-typed-module-reuse).
 
 - **Disabled semantic-cache zero-work gates** (`cache/{artifact,emit}.rs`, `cmd/{build,check}.rs`, `backends/js/emit.rs`) — a globally disabled cache and a package-local `cache ();` keep semantic validation and uncached emission but bypass package-check whole-source hashing, artifact fingerprint rendering, and JS / Kio-prime emit-key context rendering and serialization. Active package-check caches still warm during `kio build`; active emit and artifact caches retain their original key paths. This is perf-only. [Recorded comparison and controls](../../../evidence/compiler-performance.md#disabled-semantic-cache-zero-work-gates).
 
@@ -682,93 +681,73 @@ retain the measurement's stated limits.
 
 - **`SharedRoutedPackage`** (`cmd/build.rs`) — computes the route + capability passes once and shares the result across a multi-target build via `OnceLock`. This is **correctness-primary, not perf-only**: the up-front `routed.get()` force (gated on `>1` selected target) averts a rayon-pool deadlock that a lazy `get_or_init` triggers when parked inside the parallel per-target dispatch. The compute-once sharing is a behavior-preserving side benefit of that force. Discharge: the force is load-bearing (removing it deadlocks multi-target builds — a hard failure, not a silent regression), so no separate perf measurement is required; a rot to per-target recompute would still be correct, only slower.
 - **Runner compile profiles** (`ci/infra/kio-test-runner-rs/src/shared/opt_profile.rs`) — the per-backend test runners expose selectable `unoptimized` / `default` / `optimized` optimization profiles (`--profile` / `KIO_TEST_RUNNER_PROFILE`). `default` preserves each backend's current cheap level (rustc `opt-level=1`, but ghc `-O0` / swiftc `-Onone` — their mild tiers cost real compile time, unlike rust's near-free `opt-level=1`), and `optimized` is the on-demand higher tier (rustc `opt-level=2` / ghc `-O2` / swiftc `-O`). These **change observable output** — a different opt level is a different compiled artifact, and the profile is folded into the profile-keyed artifact cache — so they are **not** perf-only and need no separate measurement. [Recorded comparison and controls](../../../evidence/ci-performance.md#runner-compile-profiles). No perf-only complexity remains from this lever; do not re-add it on an assumed win.
-- **Native resource engine and adaptive compiler feedback** (`ci/infra/kio-ci-scheduler-rs/`, reached through `ci/schedule.sh`) — one Git-common Rust state machine owns work, optional capacity-one Cargo, and compiler claims; the shell remains a facade. Immutable leases, transition markers, inherited Unix descriptors, Windows suspended spawn/Job supervision, isolated readiness, fixed-capacity minima and eligible FIFO are correctness/portability boundaries. Best-effort feedback is a performance mechanism, not a universal OOM guarantee: one bounded transient record belongs to the existing lock; only the first eligible waiter advances it; fixed-only activity bypasses it; idle and failed probes retain throttling; corrupt, stale, incomparable or unwritable state falls back conservatively. Inspect the native adapters' units, available CPU scope, memory estimate, failure paths and bounded cost. Clients honor every live adaptive CPU ceiling and explicit fixed minimum. The injected policy/store tests in § 7 require growth above two, no growth without demand/headroom, pressure resetting the target to one and blocking additional admission while holders remain, paced healthy recovery without holder cancellation, cadence shared across heads, reset, fixed-only bypass, and current-client CPU and fixed-capacity minima. Check both an explicit pressure signal and low-memory feedback with a high prior target; merely reducing that target can still admit more work. Zero active producers must retain one-producer progress. Artificially restricting the feedback target at the actual admission seam must fail the unchanged growth/admission guard. Require recorded workload evidence with exact source/tool/seed/cache identities before crediting a throughput win; classify matching, contention and uncertainty explicitly and limit causal claims accordingly. The ordinary no-override path must actually exercise feedback. Record probe/fallback behavior and aggregate resource pressure, not only largest-child RSS. Platform-independent pure tests do not establish native macOS/Windows probe or kernel behavior. The v6 trace stays outside the state lock, uses `adaptive-cap`, and emits null rather than invented targets when feedback was not consulted. Existing trace, lease, readiness, native self-test and process-tree controls remain authoritative. [Recorded comparison and controls](../../../evidence/ci-performance.md#native-resource-engine-and-adaptive-compiler-feedback).
+- **Native resource engine and adaptive compiler feedback** (`ci/infra/kio-ci-scheduler-rs/`, reached through `kio-ci` and the native runners) — one Git-common Rust state machine owns work, optional capacity-one Cargo, and compiler claims. Immutable leases, transition markers, inherited Unix descriptors, Windows suspended spawn/Job supervision, isolated readiness, fixed-capacity minima and eligible FIFO are correctness/portability boundaries. Best-effort feedback is a performance mechanism, not a universal OOM guarantee: one bounded transient record belongs to the existing lock; only the first eligible waiter advances it; fixed-only activity bypasses it; idle and failed probes retain throttling; corrupt, stale, incomparable or unwritable state falls back conservatively. Inspect the native adapters' units, available CPU scope, memory estimate, failure paths and bounded cost. Clients honor every live adaptive CPU ceiling and explicit fixed minimum. The injected policy/store tests in § 7 require growth above two, no growth without demand/headroom, pressure resetting the target to one and blocking additional admission while holders remain, paced healthy recovery without holder cancellation, cadence shared across heads, reset, fixed-only bypass, and current-client CPU and fixed-capacity minima. Check both an explicit pressure signal and low-memory feedback with a high prior target; merely reducing that target can still admit more work. Zero active producers must retain one-producer progress. Artificially restricting the feedback target at the actual admission seam must fail the unchanged growth/admission guard. Require recorded workload evidence with exact source/tool/seed/cache identities before crediting a throughput win; classify matching, contention and uncertainty explicitly and limit causal claims accordingly. The ordinary no-override path must actually exercise feedback. Record probe/fallback behavior and aggregate resource pressure, not only largest-child RSS. Platform-independent pure tests do not establish native macOS/Windows probe or kernel behavior. The v6 trace stays outside the state lock, uses `adaptive-cap`, and emits null rather than invented targets when feedback was not consulted. Existing trace, lease, readiness, native self-test and process-tree controls remain authoritative. [Recorded comparison and controls](../../../evidence/ci-performance.md#native-resource-engine-and-adaptive-compiler-feedback).
 
   Native precaution classification belongs to measured complete input closures at actual compile adapters, not scheduler tool-name heuristics. Verify the shared cutoff, exact boundary and saturating overflow; smaller or unknown inputs remain Ordinary. Count sources behind linked Rust/Swift artifacts, both coexist packages and assembled drivers; cache hits and same-key waiters still acquire none. Require causal adapter tests that fail when a production driver or upstream-package count is omitted. Verify at most one independently admitted measured-large Native tree, Ordinary progress past blocked Native waiters, and restored FIFO priority when the holder drains. Descendants retain the root class without reacquiring or upgrading it. Whole Cargo and mixed compile/run operations stay Ordinary; the restriction does not bound internal fan-out, unmeasured native work or all memory-intensive processes. Check v6 input totals/reasons against the class, including unknown-to-Ordinary, and retain readiness/inheritance controls. Require measured cheap-native throughput and heavy/light overlap before claiming an improvement. Native claim tags require drained, coherently rebuilt clients; fail-closed old readers are not rolling-upgrade compatibility.
 
-- **Standalone Cargo compiler-only admission** (`ci/cargo.sh`) — a top-level Cargo command takes the optional scheduler-native capacity-one `cargo` resource and one compiler permit without also taking `work`. Cargo invoked by an already-scheduled corpus worker retains that inherited work lease. This prevents a queue of independent top-level Cargo commands from blocking admission of corpus work while preserving `work -> cargo -> compiler` order. This is perf-only. [Recorded comparison and controls](../../../evidence/ci-performance.md#standalone-cargo-compiler-only-admission).
+- **Standalone Cargo compiler-only admission** (`kio-ci exec cargo`) — a scheduled standalone Cargo command takes the optional scheduler-native capacity-one `cargo` resource and one compiler permit without also taking `work`. Cargo invoked by an already-scheduled corpus worker retains that inherited work lease. This prevents a queue of independent top-level Cargo commands from blocking admission of corpus work while preserving `work -> cargo -> compiler` order. This is perf-only. [Recorded comparison and controls](../../../evidence/ci-performance.md#standalone-cargo-compiler-only-admission).
 
-- **Persistent corpus-tool Cargo targets** (`ci/checks/orchestrators/lib/common.sh`) — exactly four corpus orchestrators reuse dedicated worktree-local Cargo targets for the identical Prime-only compiler and grammar-verifier builds. Every normal caller still invokes Cargo, whose fingerprints remain the sole staleness authority; one explicit generic cargo lease spans build and private copy, and `ci/cargo.sh` adds compiler without giving standalone helpers a work claim. The scheduler bypass retains invocation-private targets. This is perf-only. `test_stable_corpus_tool_target` pins one actual fake construction from four normal Cargo invocations, exact stable-target identity, scheduled `work -> cargo -> compiler` and standalone `cargo -> compiler` order, copy under cargo admission into four private space-bearing paths, and the bypass no-op boundary. Replacing the stable normal target with invocation-private targets or removing explicit cargo admission makes the focused self-test fail.
-  [Recorded comparison and controls](../../../evidence/ci-performance.md#persistent-corpus-tool-cargo-targets).
+- **Persistent compiler targets and private snapshots** (`ci/src/checks/hygiene/tools.rs`).
+  Check separate full and reduced targets, reuse through Cargo fingerprints,
+  and private copies made while the Cargo lease is held. Disabling scheduling
+  must isolate targets. Run the [hygiene tests](../../../ci/tests/checks/hygiene.rs)
+  to verify that consumers receive the right binaries and cleanup removes
+  private copies. Compare warm and fresh builds against the [original measurement](../../../evidence/ci-performance.md#persistent-corpus-tool-cargo-targets).
 
-- **Bounded-pass `run-tests.sh` worklist construction and shared package
-  preflight** (`ci/run-tests.sh`) — one corpus walk inventories case markers,
-  package paths, and generated-output markers; bounded joins classify each
-  selected case's package shape and root targets once, form one canonical
-  case/implementation applicability relation, and derive implementation
-  sampling and `(case, binary)` units without per-pair filesystem probes. Exact
-  standard-runner package-shape validation is correctness-primary; the shared-
-  inventory and bounded-join realization is perf-only. It preserves target and
-  compile-only eligibility, configured implementation order, seeded case
-  sampling, implementation candidate order, filters, and unit grouping.
-  [Recorded comparison and controls](../../../evidence/ci-performance.md#bounded-pass-run-testssh-worklist-construction-and-shared-package-preflight).
+- **Corpus selection** (`ci/src/corpus.rs`, `ci/src/checks/selection.rs`,
+  `ci/src/checks/cases.rs`). Verify that preview and execution agree on host
+  eligibility, per-case source checks, exact names and replayed samples.
+  Look for filesystem walks or tool probes repeated for every backend.
+  Check the same workload against the [matched comparison](../../../evidence/ci-performance.md#a-mixed-run-through-both-ci-entry-points).
+  Keep the case inventory and sampling policy fixed.
 
-- **Exact-name selector batching** (`ci/run-tests.sh`) — conservatively classifies a complete positional-filter set as tightly anchored safe case names, matches that set with one `grep -E -f` pass, and otherwise retains the legacy per-case/per-selector matcher unchanged. Exact original case paths, discovery order, exclusions, and Prime/dynamic marker gates are preserved; classifier, matcher, staging, or remapping anomalies fail closed to the legacy path. This is perf-only. [Recorded comparison and controls](../../../evidence/ci-performance.md#exact-name-selector-batching).
-
-- **Golden Kio' roundtrip multi-target batching** (`ci/checks/per-case/kio-prime-roundtrip.sh`) — combines the producer compiler's direct-target and Kio' builds for expected-success roundtrip rows. When the combined transaction fails, the production check replays the two legacy builds fail-closed, preserving target-inapplicability skips, failure attribution, and byte-for-byte output comparison. This is perf-only and preserves golden behavior and output. [Recorded comparison and controls](../../../evidence/ci-performance.md#golden-kio-roundtrip-multi-target-batching).
+- **Golden Kio′ roundtrip batching** (`ci/src/checks/roundtrip.rs`).
+  Check the combined direct and Prime build and the direct retry after
+  failure. A direct rejection may make a comparison inapplicable. A
+  successful direct retry must expose the combined failure. Exercise
+  invalid Prime output, mismatched bytes and additional outputs in
+  `ci/tests/checks.rs`. See [the original comparison](../../../evidence/ci-performance.md#golden-kio-roundtrip-multi-target-batching).
 
 - **Streaming and reusable dynamic-loader declaration scopes** (`test-data/poc/dyn_load_prime/workdir/loader.kio`) — resolution streams the unprocessed suffix and reversed processed prefix rather than reconstructing both from a numeric position. It rebuilds the complete declaration scope for the first declaration of a module, then advances and reuses that exact scope for consecutive declarations in the same module. An owner or cutoff discontinuity, or a source-local host function becoming visible between the two declarations, falls back to the complete rebuild. Scope contents, declaration/error order, source-order visibility, and the evaluator's de Bruijn chain are unchanged. This is perf-only. [Recorded comparison and controls](../../../evidence/compiler-performance.md#streaming-and-reusable-dynamic-loader-declaration-scopes).
 
-- **Exact public bridge scope for scripted dynamic-load hosts** (`test-data/goldens/00_success/exec_dyn_load_*`) — each custom host builds the complete copied loader/interpreter package but exposes only the root `testapi` module and the seven submodules used by its fixed runner protocol. Internal implementation modules remain ordinary imports and continue through typechecking and emission; runners that invoke `kio test` retain their package `equiv` checks. Only unused generated host facades disappear. This is perf-only. [Recorded comparison and controls](../../../evidence/ci-performance.md#exact-public-bridge-scope-for-scripted-dynamic-load-hosts).
+- **Exact public bridge scope for scripted dynamic-load hosts** (`DYN_LOAD_HOST` cases in `test-data/goldens/00_success/`) — each custom host builds the complete copied loader/interpreter package but exposes only the root `testapi` module and the seven submodules used by its fixed runner protocol. Internal implementation modules remain ordinary imports and continue through typechecking and emission; runners that invoke `kio test` retain their package `equiv` checks. Only unused generated host facades disappear. This is perf-only. [Recorded comparison and controls](../../../evidence/ci-performance.md#exact-public-bridge-scope-for-scripted-dynamic-load-hosts).
 
-- **Phase-local dynamic-Prime driver preparation**
-  (`ci/checks/orchestrators/golden-tests.sh`) — prepare the selected dynamic
-  driver's existing publication immediately before dynamic execution, outside
-  the failure-catching `run_tests` function. [Recorded comparison and controls](../../../evidence/ci-performance.md#phase-local-dynamic-prime-driver-preparation).
+- **Lazy dynamic-Prime driver** (`ci/src/checks/cases/dynamic.rs`).
+  Confirm that ordinary builds never require the driver, that concurrent
+  users share the preparation result, and that a failed build cannot
+  publish a partial driver. Exercise changes to the compiler, builder,
+  and assembled source independently. See [the preparation measurements](../../../evidence/ci-performance.md#phase-local-dynamic-prime-driver-preparation).
 
-- **Authored golden warning cache reuse** (`ci/run-tests.sh`,
-  `ci/checks/orchestrators/golden-tests.sh`) — trace the regular cold clear,
-  the eligible authored fallback and the sampled-out dynamic result. Check
-  that both phases produce the strict report for the authored root, that
-  changing an authored module or a materialized dependency invalidates the
-  result, and that ineligible routes retain their checks. Compare complete
-  compiler costs and distinguish sampled gate timing from the focused cache
-  controls. [Recorded comparison and controls](../../../evidence/ci-performance.md#populate-the-authored-cache-during-regular-validation).
+- **Authored diagnostics** (`ci/src/checks/warnings/inventory.rs`).
+  Verify that the last selected host checks outstanding authored roots.
+  A private script copy or emitted Prime report cannot certify an untouched
+  original. Explicit warning expectations, auxiliary roots and scripts
+  bypass package cache reuse during fallback. Check invalidation after
+  editing a source or materialized dependency. Preserve the separate cold
+  comparison in `ci/src/checks/warm.rs`. Review [scripted warning costs](../../../evidence/ci-performance.md#warning-reports-in-scripted-cases).
 
-- **Case-marker shell directory extraction inside shared discovery**
-  (`ci/run-tests.sh`) — the combined corpus `find` prints each `expected.exit`
-  marker alongside package-discovery inputs, and POSIX shell suffix removal
-  derives its case directory without spawning one `dirname` process per marker.
-  Root and repeated-slash paths retain `dirname`-equivalent normalization;
-  selection, applicability, implementation sampling, unit grouping, and report
-  order are unchanged. This is perf-only and distinct from the package-shape
-  indexing performed by the surrounding shared inventory.
-  `run-tests-predispatch-selftest.sh` requires that combined walk to use `-print`
-  without `-exec`, pins the existing two-`find` bound, and exercises a
-  mutation-live repeated-slash path control.
-  [Recorded comparison and controls](../../../evidence/ci-performance.md#case-marker-shell-directory-extraction-inside-shared-discovery).
+- **Prime-marker discovery** (`ci/src/checks/source/prime.rs`).
+  Trace one NUL-delimited Git listing per tracked case, exact membership
+  queries for Unicode paths where needed, ordered header classification
+  and verification. Check symlinks, generated drafts, invalid input,
+  untracked files and missing or stale markers. Discovery errors must
+  remain visible during checks and updates. Compare with [the original workload](../../../evidence/ci-performance.md#batched-prime-marker-source-discovery).
 
-- **Batched Prime-marker source discovery** (`ci/checks/per-case/prime-marker.sh`)
-  — inventories tracked case paths once and classifies candidate headers in one
-  ordered awk pass, without changing the verifier loop or marker policy. Git
-  C-quoted paths use exact literal membership queries instead of a pathname
-  decoder; traversal, index and read failures stop before verification or marker
-  updates. This is perf-only for valid discovery inputs. The private
-  `prime-marker-selftest.sh` pins bounded Git/header work, literal and symlink
-  paths, generated drafts, caller locale, Unicode-normalizing Git membership,
-  relative temporary paths, ordering, early verifier rejection, marker updates
-  and discovery failures. Restoring the per-file loop makes its unchanged
-  bounded-work assertion fail. [Recorded comparison and controls](../../../evidence/ci-performance.md#batched-prime-marker-source-discovery).
+- **Runner cache fingerprints**. Check the runner manifest's `blake3`
+  optimization against the [warm Java control](../../../evidence/ci-performance.md#runner-cache-fingerprints).
+  Use the same JDK and class cache for both profiles. Verify actual
+  compiler launches, identical results and invalidation after a tool
+  change. Keep all tool identity checks and debug assertions enabled.
 
-- **CI compiler snapshots** (`ci/checks/orchestrators/lib/common.sh`) —
-  the `kio-lsp-cli` and `kio-prime` tool keys optimize `kio-lang` and `blake3`
-  at dev opt-level 2. Keep debug assertions, overflow checks, existing Cargo
-  targets and fingerprints. Check the exact overrides on both scheduled and
-  bypass routes with `schedule-entry-selftest.sh`. Dropping either optimization
-  must fail the check. The verifier, runners, other dependencies and ordinary
-  developer, test, Clippy and release profiles keep their settings.
-  Compare [artifact hashing](../../../evidence/ci-performance.md#hashing-rendered-packages)
-  and total build time on the same inputs, including the cost of rebuilding
-  each snapshot separately.
-  [Recorded comparison and controls](../../../evidence/ci-performance.md#package-only-optimization-of-ci-compiler-snapshots).
-
-- **Package-only optimization of CI hygiene tests** (`ci/checks/hygiene/kio-rs.sh`)
-  — the all-features test invocation uses opt-level 2 for `kio-lang` with
-  debug assertions and overflow checks enabled. Ordinary developer Cargo
-  tests and dependencies retain their profiles. The existing snapshot
-  selftest pins the full hygiene test argv and the ordinary LSP test negative
-  control. Check the full-suite, preparation, rebuild, memory and disk evidence
-  as well as the mutation control in [CI performance evidence](../../../evidence/ci-performance.md#package-only-optimization-of-ci-hygiene-tests).
+- **Compiler profiles** (`ci/src/checks/hygiene/tools.rs` and `compiler.rs`).
+  For both full and reduced snapshots require dev opt-level 2 for
+  `kio-lang` and `blake3`. Require test opt-level 2 only for `kio-lang`
+  in the all-features hygiene run. Keep debug assertions and overflow
+  checks enabled. Run the hygiene tests with and without scheduling,
+  including the ordinary LSP control. Dropping an override must fail its
+  guard. Review cold, warm, source-edit, memory and disk costs against
+  [snapshot](../../../evidence/ci-performance.md#package-only-optimization-of-ci-compiler-snapshots)
+  and [hygiene](../../../evidence/ci-performance.md#package-only-optimization-of-ci-hygiene-tests) evidence.
 
 For each retained performance-only realization under review, discharge both:
 
@@ -878,19 +857,19 @@ mechanism. Check its bound and causal guards explicitly:
 ```sh
 grep -nE 'PYTHON_STUB_DECLARATIONS_PER_SHARD|shard_python_stub|lower_package_to_stub_package' \
   kio-rs/src/backends/python/stub.rs kio-rs/src/cmd/build.rs
-grep -nE 'stub_sharding_bounds_modules|missing generated declaration shard|missing shard re-export|800|required mypy|mypy 2.4.0' \
-  kio-rs/src/backends/python/stub.rs \
-  ci/checks/repo-lint/pyright-strict-selftest.sh
+git grep -nE 'stub_sharding_bounds_modules|python_stubs_are_checked|declarations != 256|0\.\.800|reportAssignmentType|mypy_version' -- \
+  kio-rs/src/backends/python/stub.rs ci/src/checks/artifact/python/layout.rs \
+  ci/tests/checks.rs ci/src/toolchain/verified.rs
 ```
 
 Confirm that the public entry point re-exports every deterministic private
 shard, each declaration has one owner, cross-shard references retain that
 owner's exact identity, and the 256-declaration ceiling has not been weakened.
-The self-test must execute a greater-than-256 nominal/TypeVar cycle through
-Pyright, run the required pinned mypy 2.4.0 positive and negative replay, and
-prove that large single Protocol and TypedDict member bodies do not hide a
-second Pyright complexity
-ceiling. Recheck the portable natural-wide and narrow measurements in
+Inspect `python-stub-selftest` and its latest output. When execution
+is in scope, run `kio-ci test run python-stub-selftest`. Require Pyright
+and the pinned mypy to accept a genuine cross-file cycle and reject
+the wrong assignment for the expected reason. Check runtime imports
+and Pyright’s handling of 800-member Protocol and TypedDict bodies. Recheck the portable natural-wide and narrow measurements in
 [the typed-stub evidence](../../../evidence/compiler-performance.md#bounded-python-typed-stub-packages) when the layout, bound, or checker version
 changes.
 

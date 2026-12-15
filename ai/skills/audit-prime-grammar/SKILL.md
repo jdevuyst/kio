@@ -13,7 +13,7 @@ Kio' is the formal core. AGENTS.md requires it to be a strict subset of the surf
 3. **`kio-rs/src/pass/parser/`** — the regular-module parser used by both `kio` and `kio-prime`. `kio-prime`'s `PrimePipeline` runs the standard parser and then rejects surface-only forms in `prime::lower`; the rejection set is the parser's view of "what's in Kio'."
 4. **`ci/infra/kio-prime-check-rs/src/`** — the standalone syntactic verifier, the *second* Kio' parser in the tree. The redundancy is the point: it lets the corpus check act as an oracle on kio-rs rather than asking kio-rs to test itself.
 
-The hazard this skill catches is silent split: a construct kio-rs accepts but the verifier rejects (or vice versa), a Kio'-only form the full pipeline rejects, or a spec EBNF rule that no implementation actually exercises. Per-PR, [`ci/checks/per-case/prime-marker.sh`](../../../ci/checks/per-case/prime-marker.sh) catches *acute* breakage — a marker-case that stops parsing, or an unmarked case that suddenly does — but only against the union of currently-marked cases. This audit catches the slower drift the per-PR check can't see: both directions of the strict-subset relation, agreement-on-shape, agreement-on-edge-cases, and dead spec EBNF rules.
+For each selected golden with regular modules, [the source check](../../../ci/src/checks/source/prime.rs) compares parsing by the independent verifier with the presence of `IS_KIO_PRIME`. That comparison alone cannot establish agreement with both compilers. Audit both directions of the strict-subset relation, agreement on parse trees and edge cases, and grammar rules with no implementation or coverage.
 
 Read [`specs/prime.md`](../../../specs/prime.md) § Grammar, ai/topics/specs.md, and ai/topics/implementation.md before starting.
 
@@ -68,7 +68,7 @@ unused tokens, unreachable branches and unsupported productions separately.
 
 ## 4. Corpus probe
 
-Run `sh ci/checks/orchestrators/golden-tests.sh` if the working tree builds it, and look at the kio-prime-marked cases: every `IS_KIO_PRIME` case under `test-data/goldens/` should parse identically under full `kio`, `kio-prime`, and the verifier. Any mismatch is a hard finding. Add a focused direct probe for each identifier/import/declaration class even when the corpus harness cannot route one source through all three consumers.
+Use `kio-ci test run --impls=js goldens/BUCKET/CASE kio-prime/BUCKET/CASE` for an affected, eligible case. Review every `IS_KIO_PRIME` marker, including execution exclusions. In particular, every `IS_KIO_PRIME` case under `test-data/goldens/` should parse identically under full `kio`, `kio-prime`, and the verifier. Any mismatch is a hard finding. Add a focused direct probe for each identifier/import/declaration class even when the corpus harness cannot route one source through all three consumers.
 
 For productions that surfaced as "no implementation accepts" in § 3, check the corpus for a covering case. If none exists, that production is unexercised in the entire test surface — flag as a coverage gap (the audit's output overlaps with `audit-test-strategy` here; both should land it).
 
