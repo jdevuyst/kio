@@ -97,11 +97,11 @@ fn run_tolerant_fields_allow_edges_and_require_peer_separators() {
     module("mod sample; type { Box : . { ;; mk;; get;; } }");
     assert!(
         parse_build_block_body(
-            ";; cache ();; docs {;; md \"docs\";;}; target js {;; out \"out\";;};;"
+            ";; cache ();; docs {;; md_src \"docs\";;}; target js {;; out \"out\";;};;"
         )
         .is_ok()
     );
-    assert!(parse_build_block_body("cache () docs {md \"docs\"}").is_err());
+    assert!(parse_build_block_body("cache () docs {md_src \"docs\"}").is_err());
     assert!(parse_build_block_body("target js {} target rust {}").is_err());
     assert!(
         parse_dependency_file("dep lib; source {;; git \"url\";; ref \"main\";;};", None).is_ok()

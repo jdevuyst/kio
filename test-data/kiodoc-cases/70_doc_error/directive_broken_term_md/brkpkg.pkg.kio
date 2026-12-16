@@ -2,10 +2,11 @@ pkg brkpkg;
 
 build {
   docs {
-    md "."
-  }
+    md_src ".";
+    html_out ();
+  };
 }
 
 bridge {
-  brkpkg
+  brkpkg;
 }

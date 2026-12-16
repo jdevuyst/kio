@@ -14,6 +14,13 @@ kio doc build
 first, then writes the rendered site declared by the package's
 `build { docs { ... } }` block.
 
+Give your Markdown files a directory of their own. For example, with
+`md_src "docs"`, Kio reads guides from `docs/` and writes HTML to `out/docs/`.
+Add `md_out "out/docs-md/"` to generate Markdown too. Give generated host
+code its own directory, such as `out/js/`. Using `out/` for JavaScript
+would put the documentation inside the JavaScript output. `kio check`
+reports that conflict even if you plan to build only one target.
+
 ## Doc comments
 
 Write `///` immediately above a module item:
@@ -188,7 +195,7 @@ list that directory in the package build block:
 ```text
 build {
   docs {
-    md "docs";
+    md_src "docs";
     support "../test-data/poc/macros/workdir";
   }
 }

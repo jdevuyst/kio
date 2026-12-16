@@ -2,7 +2,7 @@ pkg pkg;
 
 build {
   docs {
-    md "input";
+    md_src "input";
   };
 
   target js {

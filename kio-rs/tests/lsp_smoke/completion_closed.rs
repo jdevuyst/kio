@@ -22,7 +22,7 @@ fn configuration_fields_publish_shared_value_descriptions() {
             "pkg app; build { docs { ".to_owned(),
             vec![
                 ("html_out", Some("() | String")),
-                ("md", Some("String")),
+                ("md_src", Some("String")),
                 ("md_out", Some("() | String")),
                 ("support", Some("String")),
             ],
@@ -184,12 +184,12 @@ fn configuration_field_hover_tracks_owner_overlay_and_parse_validity() {
             Some("String"),
         ),
         (
-            "pkg app; build { cache (()); docs { md \"docs\"; md_out \"out-md\"; html_out \"out-html\"; support \"assets\" } }",
+            "pkg app; build { cache (()); docs { md_src \"docs\"; md_out \"out-md\"; html_out \"out-html\"; support \"assets\" } }",
             "cache",
             Some("() | String"),
         ),
         (
-            "pkg app; build { docs { md \"docs\"; md_out \"out-md\"; html_out \"out-html\"; support \"assets\" } }",
+            "pkg app; build { docs { md_src \"docs\"; md_out \"out-md\"; html_out \"out-html\"; support \"assets\" } }",
             "md_out",
             Some("() | String"),
         ),
@@ -302,8 +302,8 @@ fn configuration_value_choices_insert_defaults_and_named_modes() {
     lsp.initialize(&path_to_file_uri(dir.path()));
     let cases = vec![
         (".pkg", "pkg app; build { cache | }".to_owned(), vec!["()"], "() | String"),
-        (".pkg", "pkg app; build { docs { md \"docs\"; md_out | } }".to_owned(), vec!["()"], "() | String"),
-        (".pkg", "pkg app; build { docs { md \"docs\"; html_out ((|)) } }".to_owned(), vec!["\"out/docs/\"", "()"], "() | String"),
+        (".pkg", "pkg app; build { docs { md_src \"docs\"; md_out | } }".to_owned(), vec!["()"], "() | String"),
+        (".pkg", "pkg app; build { docs { md_src \"docs\"; html_out ((|)) } }".to_owned(), vec!["\"out/docs/\"", "()"], "() | String"),
         (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety | } }".to_owned(), vec!["local", "send_sync"], "local | send_sync"),
         (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety ((|)) } }".to_owned(), vec!["local", "send_sync"], "local | send_sync"),
         (".pkg", "pkg app; build { target python { out \"out\"; runtime_checks | } }".to_owned(), vec!["()", "host_boundary"], "() | host_boundary"),
@@ -318,7 +318,7 @@ fn configuration_value_choices_insert_defaults_and_named_modes() {
         (".pkg", "pkg app; build { target js { out | } }".to_owned(), vec![], "String"),
         (".pkg", "pkg app; build { target js { naming { package ((|)) } } }".to_owned(), vec![], "String"),
         (".pkg", "pkg app; build { target rust { naming { crate | } } }".to_owned(), vec![], "String"),
-        (".pkg", "pkg app; build { docs { md | } }".to_owned(), vec![], "String"),
+        (".pkg", "pkg app; build { docs { md_src | } }".to_owned(), vec![], "String"),
         (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety \"se|nd\" } }".to_owned(), vec![], ""),
         (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety // se|nd\n } }".to_owned(), vec![], ""),
     ];
@@ -713,18 +713,21 @@ fn closed_cases() -> Vec<ClosedCase> {
         "pkg app; build { ",
         &[
             ("cache", " (); }"),
-            ("docs", " { md \"docs\"; } }"),
+            ("docs", " { md_src \"docs\"; } }"),
             ("target", " rust {} }"),
         ],
     );
     add(
         ".pkg",
         "pkg app; build { cache (); ",
-        &[("docs", " { md \"docs\"; } }"), ("target", " rust {} }")],
+        &[
+            ("docs", " { md_src \"docs\"; } }"),
+            ("target", " rust {} }"),
+        ],
     );
     add(
         ".pkg",
-        "pkg app; build { docs { md \"docs\"; }; ",
+        "pkg app; build { docs { md_src \"docs\"; }; ",
         &[("cache", " (); }"), ("target", " rust {} }")],
     );
     add(
@@ -732,7 +735,7 @@ fn closed_cases() -> Vec<ClosedCase> {
         "pkg app; build { target rust {}; ",
         &[
             ("cache", " (); }"),
-            ("docs", " { md \"docs\"; } }"),
+            ("docs", " { md_src \"docs\"; } }"),
             ("target", " js {} }"),
         ],
     );
@@ -765,7 +768,7 @@ fn closed_cases() -> Vec<ClosedCase> {
         let mut keys = vec![("out", " \"out\"; } }")];
         if target != "kio-prime" {
             keys.push(("naming", " {} } }"));
-            keys.push(("baseline", " () } }"));
+            keys.push(("baseline", " latest } }"));
             keys.push(("output", " source } }"));
             if matches!(target, "js" | "ts" | "python") {
                 keys.push(("runtime_checks", " host_boundary } }"));
@@ -798,15 +801,15 @@ fn closed_cases() -> Vec<ClosedCase> {
         ".pkg",
         "pkg app; build { docs { ",
         &[
-            ("md", " \"docs\"; } }"),
-            ("support", " \"assets\"; md \"docs\"; } }"),
-            ("md_out", " \"out\"; md \"docs\"; } }"),
-            ("html_out", " \"html\"; md \"docs\"; } }"),
+            ("md_src", " \"docs\"; } }"),
+            ("support", " \"assets\"; md_src \"docs\"; } }"),
+            ("md_out", " \"out\"; md_src \"docs\"; } }"),
+            ("html_out", " \"html\"; md_src \"docs\"; } }"),
         ],
     );
     add(
         ".pkg",
-        "pkg app; build { docs { md \"docs\"; ",
+        "pkg app; build { docs { md_src \"docs\"; ",
         &[
             ("support", " \"assets\"; } }"),
             ("md_out", " \"out\"; } }"),
@@ -815,7 +818,7 @@ fn closed_cases() -> Vec<ClosedCase> {
     );
     add(
         ".pkg",
-        "pkg app; build { docs { md \"docs\"; md_out \"out\"; html_out \"html\"; support \"assets\"; ",
+        "pkg app; build { docs { md_src \"docs\"; md_out \"out\"; html_out \"html\"; support \"assets\"; ",
         &[("support", " \"images\"; } }")],
     );
 

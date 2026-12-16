@@ -32,6 +32,19 @@ Exercise the changed paths using the [CLI output audit](../skills/audit-cli-outp
 
 ## Filesystem path conflicts
 
+Treat every package output directory as an owned tree. Register each new kind
+in the [shared layout](../../kio-rs/src/output_layout.rs) alongside its inputs.
+Resolve omitted settings from the same field defaults as the writer. Check
+all declarations, including unselected outputs, when loading a package for
+analysis. Run this check on editor overlays and before reusing cached results.
+Keep formatting available to repair a conflicting package file.
+
+Checking the layout must not create files or directories. CLI and library
+builders use the same validation and the same native directory claims before
+writing or restoring outputs. Only selected destinations can receive a probe. Test a new
+output kind against each existing kind and its inputs in both directions,
+including a conflict that becomes visible only after creating a directory.
+
 Commands that guard outputs or protect input files use the [shared filesystem
 comparison](../../kio-rs/src/path_comparison.rs) for both directory identity and portability. Preserve an undetermined
 result until the command obtains stronger evidence or reports why it could not

@@ -6,7 +6,7 @@ build {
   cache ();
 
   docs {
-    md "docs";
+    md_src "docs";
     support "first";
     support "second";
     html_out "out/docs";

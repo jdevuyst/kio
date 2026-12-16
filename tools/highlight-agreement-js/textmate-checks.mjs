@@ -150,18 +150,18 @@ fixture("nominal member words in ordinary parents", "mod members;\nfn mk(get: .)
   ["fn mk", "mk", functionName], ["get:", "get", identifier],
   ["role(", "role", functionName], ["; mk", "mk", identifier],
 ]);
-fixture("named configuration choices and optional Unit scalars", 'pkg modes;\nbuild { docs { md "docs"; md_out ((())); html_out (()) }; target rust { out "out/rust"; baseline ((latest)); thread_safety ((send_sync)) } }', [
+fixture("named configuration choices and optional Unit scalars", 'pkg modes;\nbuild { docs { md_src "docs"; md_out ((())); html_out (()) }; target rust { out "out/rust"; baseline ((latest)); thread_safety ((send_sync)) } }', [
   ["md_out ((()))", "md_out", keyword], ["md_out ((()))", "(", "punctuation.bracket.kio"],
   ["html_out (())", "html_out", keyword], ["baseline ((latest))", "baseline", identifier],
   ["baseline ((latest))", "(", "punctuation.bracket.kio"], ["((send_sync))", "send_sync", identifier],
   ["((send_sync))", "(", "punctuation.bracket.kio"],
 ]);
-fixture("grouped package configuration scalars", 'pkg app;\nbuild { cache ((())); docs { md (("guide.md")); support ("support"); md_out ("out/md"); html_out (("out/html")) }; target (rust, (("r" "s"))) { out (("out/rust")); thread_safety (((local))) } }', [
+fixture("grouped package configuration scalars", 'pkg app;\nbuild { cache ((())); docs { md_src (("guide.md")); support ("support"); md_out ("out/md"); html_out (("out/html")) }; target (rust, (("r" "s"))) { out (("out/rust")); thread_safety (((local))) } }', [
   ["cache ((()))", "cache", keyword], ["cache ((()))", "(", "punctuation.bracket.kio"],
-  ["md ((\"guide.md\"))", "md", keyword], ['"guide.md"', "guide.md", "string.quoted.double.kio"],
+  ["md_src ((\"guide.md\"))", "md_src", keyword], ['"guide.md"', "guide.md", "string.quoted.double.kio"],
   ["support (", "support", keyword], ["md_out (", "md_out", keyword], ["html_out ((", "html_out", keyword],
   ["target (rust", "target", keyword], ['"r" "s"', "r", "string.quoted.double.kio"],
-  ['"s")))', "s", "string.quoted.double.kio"], ["out ((", "out", identifier],
+  ['"s")))', "s", "string.quoted.double.kio"], ["{ out ((", "out", identifier],
   ["thread_safety (((local)))", "thread_safety", identifier],
 ]);
 fixture("grouped dependency configuration scalars", 'dep helper;\nsource { git (("https://example.com/libraries.git")); ref ((("main"))); path ( // lookup\n (())\n) }', [
@@ -195,17 +195,17 @@ for (const comment of ["", " // shared"]) {
   fixture(`fills later-line marker${comment}`, `${prefix}\n helpers.run }`, [[`(fills)${comment}`, "fills", null]]);
   fixture(`fills later-line callable${comment}`, `${prefix}\n }`, [[`(fills)${comment}`, "fills", null]]);
 }
-fixture("package fields", 'pkg cache;\nbuild { cache (); docs { md "a.md"; } target js { target "out"; docs "d"; cache "c"; } }\nbridge { cache/docs/target; }', [
+fixture("package fields", 'pkg cache;\nbuild { cache (); docs { md_src "a.md"; } target js { target "out"; docs "d"; cache "c"; } }\nbridge { cache/docs/target; }', [
   ["pkg cache", "cache", identifier], ["cache ()", "cache", keyword], ["docs {", "docs", keyword],
   ["target js", "target", keyword], ['target "out"', "target", identifier],
   ['docs "d"', "docs", identifier], ['cache "c"', "cache", identifier],
   ["cache/docs", "cache", identifier], ["/docs/", "docs", identifier], ["/target;", "target", identifier],
 ]);
-fixture("config field owner and value roles", 'pkg palette; build { docs { md html; support md; md_out "guide"; html_out "html"; }; target js { md "data"; path "data"; } }', [
-  ['md html', 'md', keyword], ['md html', 'html', identifier],
-  ['support md', 'support', keyword], ['support md', 'md', identifier],
+fixture("config field owner and value roles", 'pkg palette; build { docs { md_src html; support md_src; md_out "guide"; html_out "html"; }; target js { md_src "data"; path "data"; } }', [
+  ['md_src html', 'md_src', keyword], ['md_src html', 'html', identifier],
+  ['support md_src', 'support', keyword], ['support md_src', 'md_src', identifier],
   ['md_out "guide"', 'md_out', keyword], ['html_out "html"', 'html_out', keyword],
-  ['md "data"', 'md', identifier], ['path "data"', 'path', identifier],
+  ['md_src "data"', 'md_src', identifier], ['path "data"', 'path', identifier],
 ]);
 fixture("resolved field owner and value roles", 'lock helper; resolved { ;; git ref; ref git; path ref; commit sig; sig commit;; };', [
   ['git ref', 'git', keyword], ['git ref', 'ref', identifier],
@@ -222,10 +222,10 @@ fixture("multiline lock field owner", 'lock // header\nhelper; resolved { git "u
   ['lock //', 'lock', null], ['helper;', 'helper', identifier],
   ...['git', 'ref', 'commit', 'sig'].map(name => [name+' "', name, keyword]),
 ]);
-fixture("package multiline and incomplete", 'pkg docs;\nbuild\n{\n cache // value\n "cache";\n docs // body\n { md "index.md"; }\n target // id\n js { output "out"; }\n target rust {\n', [
+fixture("package multiline and incomplete", 'pkg docs;\nbuild\n{\n cache // value\n "cache";\n docs // body\n { md_src "index.md"; }\n target // id\n js { output "out"; }\n target rust {\n', [
   ["cache //", "cache", keyword], ["docs //", "docs", keyword], ["target //", "target", keyword], ["target rust", "target", keyword],
 ]);
-fixture("malformed package neighbor recovery", 'pkg p;\nbuild { cache ; docs { md "index.md"; } target js { output "out"; } }\nbridge { target; }', [
+fixture("malformed package neighbor recovery", 'pkg p;\nbuild { cache ; docs { md_src "index.md"; } target js { output "out"; } }\nbridge { target; }', [
   ["cache ;", "cache", keyword], ["docs {", "docs", keyword], ["target js", "target", keyword], ["{ target;", "target", identifier],
 ]);
 fixture("package field wrong parent", "mod source;\nfn build(cache: ., docs: ., target: .) -> . { cache; docs; target }", [

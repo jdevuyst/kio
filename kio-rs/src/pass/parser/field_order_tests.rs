@@ -61,7 +61,7 @@ fn named_entry_permutations_preserve_canonical_output() {
             prefix: "pkg app; build { ".into(),
             entries: vec![
                 "cache \"cache-dir\";",
-                "docs { md \"docs\"; support \"first\"; support \"second\"; };",
+                "docs { md_src \"docs\"; support \"first\"; support \"second\"; };",
                 "target rust { out \"rust-out\"; };",
             ],
             suffix: " }",
@@ -193,7 +193,7 @@ fn named_entry_permutations_preserve_canonical_output() {
 fn reordered_build_fields_preserve_repeated_entries_comments_and_spans() {
     let entries = [
         "// cache note\ncache \"cache-dir\";",
-        "// docs note\ndocs { md \"docs\"; support \"first\"; support \"second\"; };",
+        "// docs note\ndocs { md_src \"docs\"; support \"first\"; support \"second\"; };",
         "// first target\ntarget rust { out \"rust-out\"; };",
         "// second target\ntarget js { out \"js-out\"; };",
     ];
@@ -373,7 +373,7 @@ fn unordered_entries_still_require_unique_compatible_fields() {
         ),
         (
             Kind::Package,
-            "pkg app; build { docs { md \"one\"; } docs { md \"two\"; } }",
+            "pkg app; build { docs { md_src \"one\"; } docs { md_src \"two\"; } }",
         ),
         (Kind::Package, "pkg app; build {} build {}"),
         (Kind::Package, "pkg app; bridge {} bridge {}"),

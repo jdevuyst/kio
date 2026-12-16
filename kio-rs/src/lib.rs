@@ -185,6 +185,8 @@ pub mod host_descriptor;
 mod naming;
 mod native_path;
 mod numeric_literal;
+#[cfg(feature = "cli")]
+mod output_layout;
 #[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod pass;
 #[cfg(feature = "cli")]

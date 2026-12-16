@@ -4244,14 +4244,14 @@ fn doc_build_block(b: &BuildBlock, materialize_defaults: bool) -> Doc {
     )
 }
 
-/// Canonicalized layout for the `docs` block: `md` first, then
+/// Canonicalized layout for the `docs` block: `md_src` first, then
 /// repeatable `support` entries, then any written `md_out` and `html_out`
 /// keys in that fixed order, so authors who write the keys in a
 /// different order don't see spurious diffs.
 fn doc_docs_block(d: &crate::ast::BuildBlockDocs) -> Doc {
     use crate::ast::BlockFieldValue;
     let mut fields: Vec<ConfigEntry<'_>> = vec![(
-        "md",
+        "md_src",
         BlockFieldValue::Str(d.md.clone()),
         &d.md_leading_trivia,
     )];
@@ -4457,8 +4457,8 @@ mod tests {
             // docs note
             docs { ; // html note
                 html_out \"out/html\";
-                // md note
-                md \"docs\";
+                // md_src note
+                md_src \"docs\";
                 // docs closer
             };
             // target note
@@ -4478,7 +4478,7 @@ mod tests {
             "cache note",
             "docs note",
             "html note",
-            "md note",
+            "md_src note",
             "docs closer",
             "target note",
             "module note",
@@ -4491,7 +4491,9 @@ mod tests {
         ] {
             assert_eq!(formatted.matches(comment).count(), 1, "{formatted}");
         }
-        assert!(formatted.find("// md note").unwrap() < formatted.find("// html note").unwrap());
+        assert!(
+            formatted.find("// md_src note").unwrap() < formatted.find("// html note").unwrap()
+        );
         assert!(formatted.find("// out note").unwrap() < formatted.find("// module note").unwrap());
         assert!(
             formatted.contains("  };\n\n  // target note"),
@@ -8645,7 +8647,7 @@ cache // cache value
 {cache};
 docs // docs opener
 {{
-md // md value
+md_src // md_src value
 \"do\" // string chunk
 \"cs\";
 support // support value
@@ -8677,7 +8679,7 @@ bridge // bridge opener
                     previous = position;
                 }
             }
-            assert!(printed.contains("md \"docs\";"), "{printed}");
+            assert!(printed.contains("md_src \"docs\";"), "{printed}");
         }
     }
 
@@ -8868,7 +8870,7 @@ bridge // bridge opener
     #[test]
     fn configuration_preserves_omitted_and_explicit_settings() {
         let output = package_roundtrip(
-            "build { docs { md \"docs\" }; target rust { out \"out/rust\" }; target haskell { out \"out/haskell\" }; target kio-prime { out \"out/prime\" } }",
+            "build { docs { md_src \"docs\" }; target rust { out \"out/rust\" }; target haskell { out \"out/haskell\" }; target kio-prime { out \"out/prime\" } }",
         );
         for field in [
             "cache ()",
@@ -8900,7 +8902,7 @@ bridge // bridge opener
             !dependency_roundtrip("dep dep; source { path \"dep.pkg.kio\" }").contains("path ()")
         );
         let explicit = package_roundtrip(
-            "build { cache (); docs { md \"docs\"; md_out (); html_out \"out/docs/\" }; target rust { out \"out\"; naming {}; thread_safety ((send_sync)) } }",
+            "build { cache (); docs { md_src \"docs\"; md_out (); html_out \"out/docs/\" }; target rust { out \"out\"; naming {}; thread_safety ((send_sync)) } }",
         );
         for field in [
             "cache ()",
@@ -9194,18 +9196,18 @@ bridge // bridge opener
     fn build_docs_block_full() {
         let pp = build_roundtrip(
             "cache ();\n\
-             docs { md \"docs\"; support \"../support\"; md_out \"out/docs-md/\"; html_out \"out/docs/\"; };\n\
+             docs { md_src \"docs\"; support \"../support\"; md_out \"out/docs-md/\"; html_out \"out/docs/\"; };\n\
              target js { out \"out/js/\"; }",
         );
         assert!(pp.contains("docs {"), "got:\n{pp}");
-        assert!(pp.contains("md \"docs\""), "got:\n{pp}");
+        assert!(pp.contains("md_src \"docs\""), "got:\n{pp}");
         assert!(pp.contains("support \"../support\";"), "got:\n{pp}");
     }
 
     #[test]
     fn build_docs_block_md_only() {
-        let pp = build_roundtrip("cache ();\ndocs { md \"docs\"; }");
-        assert!(pp.contains("md \"docs\";\n"), "got:\n{pp}");
+        let pp = build_roundtrip("cache ();\ndocs { md_src \"docs\"; }");
+        assert!(pp.contains("md_src \"docs\";\n"), "got:\n{pp}");
         assert!(!pp.contains("md_out"), "got:\n{pp}");
         assert!(!pp.contains("html_out"), "got:\n{pp}");
     }
@@ -9214,9 +9216,9 @@ bridge // bridge opener
     fn build_docs_block_key_order_canonicalized() {
         // Author writes html_out before support and md_out; canonical output reorders.
         let pp = build_roundtrip(
-            "cache ();\ndocs { html_out \"out/docs/\"; support \"s\"; md \"d\"; md_out \"out/m/\"; };",
+            "cache ();\ndocs { html_out \"out/docs/\"; support \"s\"; md_src \"d\"; md_out \"out/m/\"; };",
         );
-        let md_at = pp.find("md \"").unwrap();
+        let md_at = pp.find("md_src \"").unwrap();
         let support_at = pp.find("support \"").unwrap();
         let md_out_at = pp.find("md_out \"").unwrap();
         let html_at = pp.find("html_out \"").unwrap();
@@ -9233,14 +9235,14 @@ bridge // bridge opener
              docs { \
                html_out \"out/docs/\"; \
                // markdown root\n\
-               md \"docs\"; \
+               md_src \"docs\"; \
                // support root\n\
                support \"support\"; \
                md_out \"out/docs-md/\"; \
             }",
         );
         let md_comment = pp.find("// markdown root").unwrap();
-        let md_at = pp.find("md \"docs\";").unwrap();
+        let md_at = pp.find("md_src \"docs\";").unwrap();
         let support_comment = pp.find("// support root").unwrap();
         let support_at = pp.find("support \"support\";").unwrap();
         let md_out_at = pp.find("md_out \"out/docs-md/\";").unwrap();

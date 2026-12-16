@@ -14,7 +14,7 @@ fn newtype type signature
 ================================================================================
 structural semicolon_owner_package_fields
 ================================================================================
-pkg palette; build { docs { md "guide.md"; support "support"; md_out "guide"; html_out "html"; }; target js { md "data"; path "data"; } }; bridge { palette/api; }
+pkg palette; build { docs { md_src "guide.md"; support "support"; md_out "guide"; html_out "html"; }; target js { md_src "data"; path "data"; } }; bridge { palette/api; }
 --------------------------------------------------------------------------------
 
 (source_file

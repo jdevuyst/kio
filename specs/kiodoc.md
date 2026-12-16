@@ -445,7 +445,9 @@ The site has one page per module, plus standing pages:
   the first paragraph of its module-level `///` doc-comment as a
   summary), links to the package-boundary page, and links to the rendered
   tutorial / guide pages.
-- **Module pages** — one per `.kio` module file. The page leads with the
+- **Module pages** — one per regular module owned by this package, including
+  those outside its `bridge`. Kio stops at nested package roots and skips
+  `out`, `target`, hidden directories and directory symlinks. The page leads with the
   module-level doc-comment (heading and body), then a per-item section
   for each top-level `fn` / `type` / `lit` / `op` declaration, in
   source declaration order. Each section shows the item's signature —
@@ -462,7 +464,7 @@ The site has one page per module, plus standing pages:
   Required recursive peers remain displayed source context, not additional
   selectable boundary declarations.
 - **Tutorial / guide pages** — the markdown source tree under the build
-  file's `docs.md` is rendered to a mirror tree under the output
+  file's `docs.md_src` is rendered to a mirror tree under the output
   directory; filenames and directory structure carry over.
 
 A sidebar on every page navigates between the index, the package-boundary
@@ -679,7 +681,7 @@ comment-parser error; that's an acceptable failure mode.
 ## What `kio doc fmt` formats
 
 `kio doc fmt` formats Kiodoc snippets in Markdown files under the
-package's configured `docs.md` tree. It is not a Markdown mode of
+package's configured `docs.md_src` tree. It is not a Markdown mode of
 `kio fmt`: it uses the Kiodoc document model so formatting sees the
 same virtual source shape that `kio doc check` validates.
 

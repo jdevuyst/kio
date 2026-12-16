@@ -202,7 +202,7 @@ pkg source; bridge {}
 ================================================================================
 structural semicolons_build_runs
 ================================================================================
-pkg source; build { ;; target rust { ;; out "out";; }; docs { ; md "guide.md"; }; cache ();; }
+pkg source; build { ;; target rust { ;; out "out";; }; docs { ; md_src "guide.md"; }; cache ();; }
 --------------------------------------------------------------------------------
 
 (source_file
@@ -1283,7 +1283,7 @@ mod source; rec { type A = .;; type B = . }
 ================================================================================
 structural semicolons_build_missing
 ================================================================================
-pkg source; build { docs { md "guide.md" } target rust { out "out" } }
+pkg source; build { docs { md_src "guide.md" } target rust { out "out" } }
 --------------------------------------------------------------------------------
 
 (source_file
@@ -1315,7 +1315,7 @@ pkg source; build { docs { md "guide.md" } target rust { out "out" } }
 ================================================================================
 structural semicolons_docs_missing
 ================================================================================
-pkg source; build { docs { md "guide.md" html_out "guide.html" } }
+pkg source; build { docs { md_src "guide.md" html_out "guide.html" } }
 --------------------------------------------------------------------------------
 
 (source_file

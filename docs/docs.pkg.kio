@@ -4,11 +4,12 @@ build {
   cache "out/.kio-cache/";
 
   docs {
-    md ".";
+    md_src ".";
     support "../test-data/poc/macros/workdir";
     support "../test-data/poc/dict/workdir";
     support "../test-data/poc/list/workdir";
     support "../test-data/poc/optics/workdir";
     support "../test-data/kiodoc-cases/00_success/materialized_loader_contracts/workdir";
+    html_out "../out/docs/";
   };
 }

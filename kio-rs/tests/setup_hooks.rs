@@ -277,7 +277,7 @@ fn git_artifacts_skips_disabled_docs_and_named_hooks_require_them() {
     repo.kio(&["init", "hello", "--git-hooks=git-artifacts"]);
     repo.write(
         "hello.pkg.kio",
-        "pkg hello;\nbuild { docs { md \"docs\"; html_out (); md_out () } }\n",
+        "pkg hello;\nbuild { docs { md_src \"docs\"; html_out (); md_out () } }\n",
     );
     repo.write("docs/intro.md", "# Hello\n");
     repo.git(&["add", "hello.pkg.kio", "main.kio", "docs"]);
@@ -295,7 +295,7 @@ fn doc_build_compares_only_selected_formats_and_honors_explicit_checks() {
     repo.kio(&["init", "hello", "--git-hooks=doc-check,doc-build-md"]);
     repo.write(
         "hello.pkg.kio",
-        "pkg hello;\nbuild { docs { md \"docs\"; html_out \"site\"; md_out \"book\" } }\n",
+        "pkg hello;\nbuild { docs { md_src \"docs\"; html_out \"site\"; md_out \"book\" } }\n",
     );
     repo.write("docs/guide.md", "# Hello\n");
     repo.write(".gitignore", "/site/\n/book/\n");

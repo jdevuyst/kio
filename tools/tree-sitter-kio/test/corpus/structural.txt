@@ -1826,7 +1826,7 @@ mod source; type { Box: . { pub mk; pub get; }; }; fn run() { mk(x) }
 ================================================================================
 structural package_fields
 ================================================================================
-pkg source; build { cache (); docs { md "docs/index.md"; }; target kio-prime { out "out"; } } bridge { api/**; }
+pkg source; build { cache (); docs { md_src "docs/index.md"; }; target kio-prime { out "out"; } } bridge { api/**; }
 --------------------------------------------------------------------------------
 
 (source_file
@@ -7726,7 +7726,7 @@ pkg app; bridge { app; } build { cache (); }
 ================================================================================
 structural order_build_0
 ================================================================================
-pkg app; build { cache (); docs { md "guide.md"; }; target rust { out "out"; } }
+pkg app; build { cache (); docs { md_src "guide.md"; }; target rust { out "out"; } }
 --------------------------------------------------------------------------------
 
 (source_file
@@ -7768,7 +7768,7 @@ pkg app; build { cache (); docs { md "guide.md"; }; target rust { out "out"; } }
 ================================================================================
 structural order_build_1
 ================================================================================
-pkg app; build { cache (); target rust { out "out"; }; docs { md "guide.md"; } }
+pkg app; build { cache (); target rust { out "out"; }; docs { md_src "guide.md"; } }
 --------------------------------------------------------------------------------
 
 (source_file
@@ -7810,7 +7810,7 @@ pkg app; build { cache (); target rust { out "out"; }; docs { md "guide.md"; } }
 ================================================================================
 structural order_build_2
 ================================================================================
-pkg app; build { docs { md "guide.md"; }; cache (); target rust { out "out"; } }
+pkg app; build { docs { md_src "guide.md"; }; cache (); target rust { out "out"; } }
 --------------------------------------------------------------------------------
 
 (source_file
@@ -7852,7 +7852,7 @@ pkg app; build { docs { md "guide.md"; }; cache (); target rust { out "out"; } }
 ================================================================================
 structural order_build_3
 ================================================================================
-pkg app; build { docs { md "guide.md"; }; target rust { out "out"; }; cache (); }
+pkg app; build { docs { md_src "guide.md"; }; target rust { out "out"; }; cache (); }
 --------------------------------------------------------------------------------
 
 (source_file
@@ -7895,7 +7895,7 @@ pkg app; build { docs { md "guide.md"; }; target rust { out "out"; }; cache (); 
 ================================================================================
 structural order_build_4
 ================================================================================
-pkg app; build { target rust { out "out"; }; cache (); docs { md "guide.md"; } }
+pkg app; build { target rust { out "out"; }; cache (); docs { md_src "guide.md"; } }
 --------------------------------------------------------------------------------
 
 (source_file
@@ -7937,7 +7937,7 @@ pkg app; build { target rust { out "out"; }; cache (); docs { md "guide.md"; } }
 ================================================================================
 structural order_build_5
 ================================================================================
-pkg app; build { target rust { out "out"; }; docs { md "guide.md"; }; cache (); }
+pkg app; build { target rust { out "out"; }; docs { md_src "guide.md"; }; cache (); }
 --------------------------------------------------------------------------------
 
 (source_file
@@ -7980,7 +7980,7 @@ pkg app; build { target rust { out "out"; }; docs { md "guide.md"; }; cache (); 
 ================================================================================
 structural order_build_interleaved_targets
 ================================================================================
-pkg app; build { target rust { out "out"; }; docs { md "guide.md"; }; target java { out "java"; }; cache (); }
+pkg app; build { target rust { out "out"; }; docs { md_src "guide.md"; }; target java { out "java"; }; cache (); }
 --------------------------------------------------------------------------------
 
 (source_file
@@ -9448,7 +9448,7 @@ pkg app; build { cache (); target rust { out "out"; } cache (); }
 ================================================================================
 structural order_build_duplicate_docs
 ================================================================================
-pkg app; build { docs { md "a"; } cache (); docs { md "b"; } }
+pkg app; build { docs { md_src "a"; } cache (); docs { md_src "b"; } }
 --------------------------------------------------------------------------------
 
 (source_file
@@ -9478,9 +9478,10 @@ pkg app; build { docs { md "a"; } cache (); docs { md "b"; } }
   (body_block
     (expression_block
       (bracket_lbrace)
-      (ERROR
+      (expression_path
         (identifier))
-      (string_literal)
+      (ERROR
+        (string_literal))
       (separator_semicolon)
       (bracket_rbrace)))
   (bracket_rbrace))

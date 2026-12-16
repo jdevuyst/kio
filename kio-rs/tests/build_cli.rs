@@ -175,7 +175,7 @@ fn doc_build_validates_each_packages_own_sources_in_a_workspace() {
     let root = tmp.path();
     let binary = test_binary!("kio");
     let package = root.join("app");
-    write_skip_package(&package, "app", r#"docs { md "docs" }"#);
+    write_skip_package(&package, "app", r#"docs { md_src "docs" }"#);
     let markdown = "docs/guide.md";
     let module = "main.kio";
     let valid_md = "# Guide\n";
@@ -214,6 +214,263 @@ fn doc_build_validates_each_packages_own_sources_in_a_workspace() {
 }
 
 #[test]
+fn doc_build_requires_disjoint_trees_before_writing_or_comparing() {
+    let binary = test_binary!("kio");
+    for (md, html, markdown) in [
+        (".", "out/docs", "../book"),
+        (".", "../site", "book"),
+        ("guide", "guide", "book"),
+        ("guide/sub", "guide", "book"),
+        ("guide", "site", "site/book"),
+        ("guide", "site/inner", "site"),
+        ("guide", "site", "other/../site"),
+    ] {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("package");
+        let input = root.join(md).join("intro.md");
+        write(&input, "# Kept\n");
+        write(
+            &root.join("app.pkg.kio"),
+            &format!(
+                r#"pkg app; build {{ cache (); docs {{ md_src "{md}"; html_out "{html}"; md_out "{markdown}" }} }}"#
+            ),
+        );
+        for flags in [
+            &["doc", "build", "--check"][..],
+            &["doc", "build", "--format=html"],
+            &["doc", "build"],
+        ] {
+            let result = run(&binary, &root, flags);
+            assert_eq!(
+                result.status.code(),
+                Some(40),
+                "{md} {html} {markdown} {result:?}"
+            );
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains("overlap"),
+                "{result:?}"
+            );
+            assert_eq!(fs::read_to_string(&input).unwrap(), "# Kept\n");
+            assert!(!root.join(html).join("index.html").exists());
+            assert!(!root.join(markdown).join("index.md").exists());
+        }
+    }
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("package");
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build { cache (); docs { md_src "."; html_out "../site"; md_out "../book" } }"#,
+    );
+    write(&root.join("intro.md"), "# Kept\n");
+    assert_success("sibling outputs", &run(&binary, &root, &["doc", "build"]));
+    assert!(tmp.path().join("site/intro.html").is_file());
+    assert!(tmp.path().join("book/intro.md").is_file());
+}
+
+#[test]
+fn build_protects_the_declared_markdown_tree_even_without_kio_files() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build { cache (); docs { md_src "guide" }; target js { out "guide/sub" } }"#,
+    );
+    write(
+        &root.join("main.kio"),
+        "mod main;\npub fn hello() -> . { () }\n",
+    );
+    let input = root.join("guide/sub/intro.md");
+    write(&input, "# Kept\n");
+    for flags in [&["build", "--check"][..], &["build"]] {
+        let result = run(&test_binary!("kio"), root, flags);
+        assert_eq!(result.status.code(), Some(40), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("overlap"),
+            "{result:?}"
+        );
+        assert_eq!(fs::read_to_string(&input).unwrap(), "# Kept\n");
+    }
+}
+
+#[test]
+fn declared_output_conflicts_cross_command_boundaries_without_creating_directories() {
+    let binary = test_binary!("kio");
+    for out in ["guide/sub", "site", "site/sub", "book", "book/inner"] {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        write(
+            &root.join("app.pkg.kio"),
+            &format!(
+                r#"pkg app; build {{ cache (); docs {{ md_src "guide"; html_out "site"; md_out "book" }}; target js {{ out "{out}" }} }}"#
+            ),
+        );
+        write(&root.join("guide/intro.md"), "# Original\n");
+        for args in [
+            &["check"][..],
+            &["test"],
+            &["doc", "fmt", "--check"],
+            &["doc", "check"],
+            &["doc", "build", "--format=html"],
+            &["build", "js"],
+            &["doc", "build", "--check"],
+        ] {
+            let result = run(&binary, root, args);
+            assert!(!result.status.success(), "{out} {args:?}: {result:?}");
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains("overlap"),
+                "{out} {args:?}: {result:?}"
+            );
+            assert!(
+                !root.join("site").exists()
+                    && !root.join("book").exists()
+                    && !root.join("guide/sub").exists()
+            );
+        }
+        assert_success(
+            "format invalid layout",
+            &run(&binary, root, &["fmt", "app.pkg.kio"]),
+        );
+    }
+}
+
+#[test]
+fn declared_output_aliases_follow_the_native_filesystem_in_both_builders() {
+    for command in [&["build", "js"][..], &["doc", "build", "--format=html"]] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("Site")).unwrap();
+        let same = root.join("site").exists();
+        fs::remove_dir(root.join("Site")).unwrap();
+        write(
+            &root.join("app.pkg.kio"),
+            r#"pkg app; build { cache (); docs { md_src "guide"; html_out "Site" }; target js { out "site" } }"#,
+        );
+        write(&root.join("guide/intro.md"), "# Hello\n");
+        let binary = test_binary!("kio");
+        assert_success("read-only", &run(&binary, root, &["check"]));
+        assert!(!root.join("Site").exists() && !root.join("site").exists());
+        let result = run(&binary, root, command);
+        if same {
+            assert_build_rejected("alias", &result, "overlap");
+            assert!(!root.join("site").exists());
+        } else {
+            assert_success("distinct", &result);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn declared_output_alias_rechecked_before_reusing_a_successful_check() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build { cache "cache"; docs { md_src "guide"; html_out "view" }; target js { out "web" } }"#,
+    );
+    write(&root.join("guide/intro.md"), "# Original\n");
+    let binary = test_binary!("kio");
+    assert_success("cold", &run(&binary, root, &["check"]));
+    assert_success("warm", &run(&binary, root, &["check"]));
+    std::os::unix::fs::symlink("web", root.join("view")).unwrap();
+    let result = run(&binary, root, &["check"]);
+    assert!(
+        !result.status.success() && String::from_utf8_lossy(&result.stderr).contains("overlap"),
+        "{result:?}"
+    );
+    assert!(!root.join("web").exists());
+}
+
+#[test]
+fn doc_build_checks_other_packages_before_writing() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    for (name, html) in [("alpha", "../beta/guide/book"), ("beta", "out/html")] {
+        let package = root.join(name);
+        write(
+            &package.join(format!("{name}.pkg.kio")),
+            &format!(
+                r#"pkg {name}; build {{ cache (); docs {{ md_src "guide"; html_out "{html}" }} }}"#
+            ),
+        );
+        write(&package.join("guide/intro.md"), "# Introduction\n");
+    }
+    let result = run(&test_binary!("kio"), root, &["doc", "build"]);
+    assert_eq!(result.status.code(), Some(40), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("overlap"),
+        "{result:?}"
+    );
+    assert!(!root.join("beta/guide/book").exists());
+    assert!(!root.join("beta/out").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn doc_build_only_publishes_markdown_in_the_validated_tree() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build { cache (); docs { md_src "guide" } }"#,
+    );
+    write(&root.join("guide/intro.md"), "# Kept\n");
+    write(&root.join("other/extra.md"), "# Outside\n");
+    std::os::unix::fs::symlink("../other", root.join("guide/alias")).unwrap();
+    assert_success("build", &run(&test_binary!("kio"), root, &["doc", "build"]));
+    assert!(!root.join("out/docs/alias/extra.html").exists());
+}
+
+#[test]
+fn doc_build_observes_module_ownership_even_without_a_bridge() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let binary = test_binary!("kio");
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build { cache (); docs { md_src "guide" } }"#,
+    );
+    write(&root.join("guide/sub/intro.md"), "# Introduction\n");
+    write(&root.join("other.md"), "```kio {outside}\n()\n```\n");
+    let module = root.join("internal.kio");
+    write(
+        &module,
+        "mod internal;\n/// Private.\nfn helper() -> . { () }\n",
+    );
+    let nested = root.join("examples/child");
+    write(&nested.join("child.pkg.kio"), "pkg child;\n");
+    let child = nested.join("example.kio");
+    write(&child, "mod example;\n/// Child.\nfn child() -> . { () }\n");
+    assert_success("build", &run(&binary, root, &["doc", "build"]));
+    let site = root.join("out/docs");
+    assert!(site.join("internal.html").is_file());
+    assert!(site.join("sub/intro.html").is_file());
+    assert!(!site.join("example.html").exists());
+    write(
+        &child,
+        "mod example;\n/// See [`missing`].\nfn child() -> . { () }\n",
+    );
+    assert_success("check", &run(&binary, root, &["doc", "check"]));
+    assert_success("compare", &run(&binary, root, &["doc", "build", "--check"]));
+    let selected = run(
+        &binary,
+        root,
+        &["doc", "check", "examples/child/example.kio"],
+    );
+    assert_eq!(selected.status.code(), Some(2), "{selected:?}");
+    write(
+        &module,
+        "mod internal;\n/// See [`missing`].\nfn helper() -> . { () }\n",
+    );
+    let own = run(&binary, root, &["doc", "check"]);
+    assert_eq!(own.status.code(), Some(70), "{own:?}");
+    assert!(
+        String::from_utf8_lossy(&own.stderr).contains("missing"),
+        "{own:?}"
+    );
+}
+
+#[test]
 fn doc_build_only_writes_enabled_formats_and_preflights_explicit_requests() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
@@ -225,7 +482,7 @@ fn doc_build_only_writes_enabled_formats_and_preflights_explicit_requests() {
         command.extend_from_slice(args);
         run(&binary, root, &command)
     };
-    write_skip_package(&app, "app", r#"docs { md "docs" }"#);
+    write_skip_package(&app, "app", r#"docs { md_src "docs" }"#);
     write(&app.join("docs/intro.md"), "# Hello\n");
     for args in [
         &["--format=md"][..],
@@ -255,7 +512,7 @@ fn doc_build_only_writes_enabled_formats_and_preflights_explicit_requests() {
     write_skip_package(
         &book,
         "book",
-        r#"docs { md "docs"; html_out (); md_out "manual" }"#,
+        r#"docs { md_src "docs"; html_out (); md_out "manual" }"#,
     );
     write(&book.join("docs/intro.md"), "# Intro\n");
     write(&app.join("out/docs/index.html"), "untouched");
@@ -274,7 +531,7 @@ fn doc_build_only_writes_enabled_formats_and_preflights_explicit_requests() {
     write_skip_package(
         &book,
         "book",
-        r#"docs { md "docs"; html_out (); md_out () }"#,
+        r#"docs { md_src "docs"; html_out (); md_out () }"#,
     );
     write(&book.join("docs/intro.md"), "```kio {broken}\n()\n```\n");
     assert_eq!(invoke(&[]).status.code(), Some(70));
@@ -299,7 +556,7 @@ fn doc_build_comparison_includes_assets_and_only_selected_formats() {
     write_skip_package(
         root,
         "app",
-        r#"docs { md "docs"; html_out "site"; md_out "book" }"#,
+        r#"docs { md_src "docs"; html_out "site"; md_out "book" }"#,
     );
     write(&root.join("docs/guide.md"), "# Hello\n");
     write(&root.join("docs/_assets/style.css"), "custom");
@@ -938,7 +1195,7 @@ fn every_backend_rejects_output_containing_source_before_writes() {
 }
 
 #[test]
-fn selected_output_overlap_is_global_but_unselected_targets_are_ignored() {
+fn declared_output_overlap_fails_even_when_only_one_target_is_requested() {
     for (label, binary) in binaries() {
         for second in ["out", "out/nested", "out/unused/../nested/.."] {
             let package = TempDir::new().unwrap();
@@ -957,8 +1214,31 @@ fn selected_output_overlap_is_global_but_unselected_targets_are_ignored() {
                 fs::read_to_string(package.path().join("out/sentinel.txt")).unwrap(),
                 "keep me"
             );
-            assert_success(label, &run(&binary, package.path(), &["build", "js", "js"]));
-            assert!(package.path().join("out/app.js").is_file());
+            for args in [&["build", "js", "js"][..], &["build", "--check", "rust"]] {
+                assert_build_rejected(
+                    label,
+                    &run(&binary, package.path(), args),
+                    "conflicting output directories",
+                );
+            }
+            let commands: &[&str] = if label == "kio" {
+                &["check", "test"]
+            } else {
+                &["check"]
+            };
+            for &command in commands {
+                let result = run(&binary, package.path(), &[command]);
+                assert!(!result.status.success(), "{label}: {result:?}");
+                assert!(
+                    String::from_utf8_lossy(&result.stderr)
+                        .contains("conflicting output directories"),
+                    "{label}: {result:?}"
+                );
+            }
+            assert_eq!(
+                fs::read(package.path().join("out/sentinel.txt")).unwrap(),
+                b"keep me"
+            );
         }
     }
 }
@@ -994,9 +1274,14 @@ fn selected_outputs_follow_the_destination_filesystem_even_on_cache_hits() {
         fs::remove_dir(&upper).unwrap();
         for (name, dir) in [("upper", &upper), ("lower", &lower)] {
             let only = run(&binary, root, &["build", name]);
-            assert_success(label, &only);
-            assert!(!String::from_utf8_lossy(&only.stderr).contains("portable build"));
-            fs::remove_dir_all(dir).unwrap();
+            if same {
+                assert_build_rejected(label, &only, "conflicting output directories");
+                assert!(!dir.exists());
+            } else {
+                assert_success(label, &only);
+                assert!(!String::from_utf8_lossy(&only.stderr).contains("nonportable-output-path"));
+                fs::remove_dir_all(dir).unwrap();
+            }
         }
         let together = Command::new(&binary)
             .current_dir(root)
@@ -1145,8 +1430,17 @@ fn existing_dangling_output_link_cannot_be_activated_by_an_earlier_build() {
             !work.path().join("shared").exists(),
             "a selected target wrote before preflight"
         );
+        assert_build_rejected(
+            label,
+            &run(&binary, &package, &["build", "first"]),
+            "conflicting output directories",
+        );
+        assert!(!work.path().join("shared").exists());
+        fs::remove_file(package.join("alias_target")).unwrap();
+        symlink("../separate", package.join("alias_target")).unwrap();
         assert_success(label, &run(&binary, &package, &["build", "first"]));
-        assert!(package.join("alias/main.kio").is_file());
+        assert!(work.path().join("shared/main.kio").is_file());
+        assert!(!work.path().join("separate").exists());
     }
 }
 

@@ -2,13 +2,13 @@ pkg render_pkg;
 
 build {
   docs {
-    md "docs";
+    md_src "docs";
     md_out "out/docs-md/";
-    html_out "out/docs/"
-  }
+    html_out "out/docs/";
+  };
 }
 
 bridge {
   render_pkg;
-  render_pkg/**
+  render_pkg/**;
 }

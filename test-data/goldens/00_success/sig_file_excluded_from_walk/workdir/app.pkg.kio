@@ -2,7 +2,7 @@ pkg app;
 
 build {
   docs {
-    md ".";
+    md_src "docs";
   };
 
   target js {

@@ -1001,7 +1001,7 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
 
         let source =
-            "pkg app; build { target | {} cache (); docs { md \"docs\"; } target rust {} }";
+            "pkg app; build { target | {} cache (); docs { md_src \"docs\"; } target rust {} }";
         let cursor = source.find('|').unwrap();
         let source = source.replace('|', "");
         let probe = probe_tooling(&source, Some(Package), Some(cursor as u32), None);
@@ -1813,10 +1813,10 @@ mod tests {
             (
                 "pkg app; build { docs { ",
                 KioFileKind::Package,
-                vec!["md", "support", "md_out", "html_out"],
+                vec!["md_src", "support", "md_out", "html_out"],
             ),
             (
-                "pkg app; build { docs { md \"docs\"; ",
+                "pkg app; build { docs { md_src \"docs\"; ",
                 KioFileKind::Package,
                 vec!["support", "md_out", "html_out"],
             ),
@@ -1879,7 +1879,11 @@ mod tests {
     fn tooling_context_revision_field_keyword_survives_unfinished_value() {
         use crate::ast::KioFileKind;
         for (source, kind, keyword) in [
-            ("pkg app; build { docs { md ", KioFileKind::Package, "md"),
+            (
+                "pkg app; build { docs { md_src ",
+                KioFileKind::Package,
+                "md_src",
+            ),
             ("dep app; source { path ", KioFileKind::Dependency, "path"),
             ("lock app; resolved { ref ", KioFileKind::Lock, "ref"),
         ] {
@@ -2002,7 +2006,7 @@ mod tests {
         let source = "f()";
         let probe = probe_tooling(source, None, Some(source.len() as u32), None);
         assert!(probe.facts.cursor.is_none(), "{:?}", probe.facts.cursor);
-        let source = "pkg app; build { docs { md \"docs\"; } }";
+        let source = "pkg app; build { docs { md_src \"docs\"; } }";
         let cursor = source.find(" } }").unwrap() as u32 + 2;
         let probe = probe_tooling(
             source,
@@ -2523,7 +2527,7 @@ mod tests {
             ("pkg app; build { ", vec!["cache", "docs", "target"]),
             ("pkg app; build { cache (); ", vec!["docs", "target"]),
             (
-                "pkg app; build { docs { md \"docs\"; } ",
+                "pkg app; build { docs { md_src \"docs\"; } ",
                 vec!["cache", "target"],
             ),
             (
@@ -2531,7 +2535,7 @@ mod tests {
                 vec!["cache", "docs", "target"],
             ),
             (
-                "pkg app; build { target rust {} docs { md \"docs\"; } cache (); ",
+                "pkg app; build { target rust {} docs { md_src \"docs\"; } cache (); ",
                 vec!["target"],
             ),
         ] {
@@ -10423,9 +10427,26 @@ op_var [* *] {{ foldr cons nil; }};"
     }
 
     #[test]
+    fn docs_require_exactly_one_markdown_source() {
+        let docs = pb(r#"docs { md_src "guide" }"#).docs.unwrap();
+        assert_eq!(docs.md, "guide");
+        for (source, reason) in [
+            (r#"docs { md "guide" }"#, "unknown key `md`"),
+            (r#"docs { md_out "book" }"#, "requires an `md_src` key"),
+            (
+                r#"docs { md_src "a"; md_src "b" }"#,
+                "duplicate `md_src` key",
+            ),
+        ] {
+            let message = pb_err(source);
+            assert!(message.contains(reason), "{source}: {message}");
+        }
+    }
+
+    #[test]
     fn build_block_docs_value_kind_error_precedes_missing_semicolon() {
-        let msg = pb_err("cache ();\ndocs { md () }");
-        assert_eq!(msg, "expected String for `md`");
+        let msg = pb_err("cache ();\ndocs { md_src () }");
+        assert_eq!(msg, "expected String for `md_src`");
     }
 
     #[test]
@@ -10437,7 +10458,7 @@ op_var [* *] {{ foldr cons nil; }};"
     #[test]
     fn configuration_grouping_preserves_field_values_and_restrictions() {
         let build = pb(
-            r#"cache (((()))); docs { md (("do" "cs")); html_out ("html") };
+            r#"cache (((()))); docs { md_src (("do" "cs")); html_out ("html") };
             target rust { out (("rust")); thread_safety ((local)) }"#,
         );
         assert!(matches!(
@@ -10464,7 +10485,7 @@ op_var [* *] {{ foldr cons nil; }};"
             "target rust { thread_safety () }",
             "target rust { thread_safety \"local\" }",
             "target rust { naming { crate () } }",
-            "docs { md (()) }",
+            "docs { md_src (()) }",
         ] {
             assert!(parse_build_block_body(source).is_err(), "{source}");
         }

@@ -1,6 +1,6 @@
 pkg pkg;
 build {
-  docs { md (("do" "cs")); md_out ((())); html_out "out/docs/" };
+  docs { md_src (("do" "cs")); md_out ((())); html_out "out/docs/" };
   target js { out ("out/js/") };
   target ts { out "out/ts/"; naming { package (("pin" "ned")) } };
   target go { out "out/go/" };

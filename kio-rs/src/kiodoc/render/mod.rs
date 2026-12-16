@@ -9,7 +9,7 @@
 //! ## Pipeline
 //!
 //! 1. [`site::build_site`] walks the package's `.kio` modules, the
-//!    `*.pkg.kio` file, and the markdown tree under `docs.md`,
+//!    `*.pkg.kio` file, and the markdown tree under `docs.md_src`,
 //!    producing the [`site::Site`] model and a symbol index.
 //! 2. For each page, [`rewrite::rewrite`] turns the Kiodoc
 //!    directives and intra-doc links in every doc-comment / tutorial
@@ -57,7 +57,7 @@ impl std::fmt::Display for RenderError {
 
 /// Render the package rooted at `package_root` to a documentation
 /// site. `md_dir` is the markdown source tree (the build block's
-/// `docs.md`). When `html_out` is `Some`, an HTML site is written
+/// `docs.md_src`). When `html_out` is `Some`, an HTML site is written
 /// there; when `md_out` is `Some`, a Markdown site is written there.
 /// The CLI skips rendering when both formats are disabled.
 pub fn build(
@@ -66,7 +66,26 @@ pub fn build(
     html_out: Option<&Path>,
     md_out: Option<&Path>,
 ) -> Result<(), RenderError> {
-    render(package_root, md_dir, html_out, md_out, None)
+    let absolute =
+        |path: &Path| std::path::absolute(path).map_err(|error| RenderError::Io(error.to_string()));
+    let paths = crate::output_layout::DocPaths {
+        md_src: absolute(md_dir)?,
+        html_out: html_out.map(absolute).transpose()?,
+        md_out: md_out.map(absolute).transpose()?,
+    };
+    let mut layout = crate::output_layout::Layout::default();
+    layout
+        .collect_docs(&paths, crate::span::Span::new(0, 0))
+        .and_then(|()| layout.validate())
+        .map_err(|(_, message)| RenderError::Io(message))?;
+    let _admission = super::admit_docs(&layout, [&paths]).map_err(RenderError::Io)?;
+    render(
+        package_root,
+        &paths.md_src,
+        paths.html_out.as_deref(),
+        paths.md_out.as_deref(),
+        None,
+    )
 }
 
 pub(super) fn render(
@@ -711,6 +730,27 @@ fn md_skeleton(body: &str, nav: &[NavSection], url_stem: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_render_protects_the_source_and_other_outputs() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let source = root.join("guide");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("intro.md"), "# Authored\n").unwrap();
+        let html = root.join("site");
+        for markdown in [&source, &source.join("book"), &html.join("book")] {
+            let result = build(root, &source, Some(&html), Some(markdown));
+            assert!(
+                matches!(result,Err(RenderError::Io(ref message)) if message.contains("overlap")),
+                "{result:?}"
+            );
+            assert_eq!(fs::read(source.join("intro.md")).unwrap(), b"# Authored\n");
+            assert!(!html.exists());
+        }
+        build(root, &source, Some(&html), None).unwrap();
+        assert!(html.join("intro.html").is_file());
+    }
 
     #[test]
     fn boundary_item_comments_keep_their_distinct_module_scopes() {

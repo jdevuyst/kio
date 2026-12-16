@@ -1,2 +1,2 @@
 pkg app;
-build { cache ((())); docs { md (("guide.md")); support ("support"); md_out ("out/md"); html_out (("out/html")) }; target (rust, (("r" "s"))) { out (("out/rust")); thread_safety (((local))) }; target ts { out ("out/ts"); naming { package (("App")) } } }
+build { cache ((())); docs { md_src (("guide.md")); support ("support"); md_out ("out/md"); html_out (("out/html")) }; target (rust, (("r" "s"))) { out (("out/rust")); thread_safety (((local))) }; target ts { out ("out/ts"); naming { package (("App")) } } }

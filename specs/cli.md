@@ -442,13 +442,17 @@ name has a known conflict in its host's ordinary import or loading workflow.
 The warning identifies the target, field and reason. A build that restores
 cached output reports the same warning. See the [backend naming contract](backends/README.md#the-package-namespace).
 
-Before replacing any selected output contents, the build prepares the selected
-output directories and checks them together for overlaps with one another and
-with known input paths. It removes its temporary claim files before emission
-or cache restore. A confirmed conflict returns build error `40` and preserves
-the existing contents of all selected outputs. Only selected, supported targets
-participate. Independent later package failures still do not roll back
-successful packages. See [Build target files](package.md#build-target-files).
+Package loading checks [directory separation](package.md#build-target-files)
+for every declared output. `kio check`, `kio test` and the editor report
+conflicts even if no build is requested. The check creates no directories
+or probe files. `kio fmt` can still format a package file with a conflict.
+
+Before writing, `kio build` and `kio doc build` prepare only the selected
+destinations. They use temporary files to identify aliases on the actual
+filesystem, then remove those files before emission or cache restore.
+A confirmed conflict returns build error `40` and preserves the existing
+contents of the outputs. Independent later package failures still do not
+roll back successful packages.
 
 ## `kio test [<module>...]`
 
@@ -518,13 +522,16 @@ rendered-output structure.
 Validates the Kiodoc directives, embedded Kio snippets, intra-doc
 links, and `///` doc-comments in the package, without rendering.
 
-With no positional argument, every markdown file under `docs.md` and every regular module file's doc-comments are validated. With one or more `<path>` arguments, only the matching files are validated — each `<path>` must point at a markdown file under the docs tree or a regular module file under the package. Unknown paths exit at the CLI-usage tier (code `2`) with a diagnostic naming the available files.
+With no positional argument, Kio checks Markdown under the directory named
+by `docs.md_src` and doc-comments in the package's regular modules. This includes
+private modules. A module belongs to the nearest enclosing package, so a
+nested package supplies its own module documentation. With one or more `<path>` arguments, only the matching files are validated — each `<path>` must point at a markdown file under the docs tree or a regular module file under the package. Unknown paths exit at the CLI-usage tier (code `2`) with a diagnostic naming the available files.
 
 `kio doc check` accepts **paths only** (not module names): the two surfaces it validates — markdown files and `.kio` doc-comments — are file-keyed, not module-keyed, and a single dispatch surface keeps the contract obvious. (`kio test`, where the natural unit *is* a module, also accepts module-name selectors.)
 
 **What it validates.** `kio doc check`:
 
-1. Walks the `docs.md` directory recursively, validating every
+1. Walks the `docs.md_src` directory recursively, validating every
    `.md` file. For each: parse Markdown fences (visible
    ` ```LANG {attrs}\n…\n``` ` and the hidden HTML-comment form
    `<!--LANG {attrs}\n<body>\n-->`), build the document model
@@ -557,10 +564,10 @@ output is not compared.
 ### `kio doc fmt [--check] [<path>...]`
 
 Formats formattable Kiodoc `kio` snippet fences in Markdown files
-under the package's `docs.md` tree. It does not format `///`
+under the package's `docs.md_src` tree. It does not format `///`
 doc-comments; those are module-source input, not Markdown files.
 
-With no positional argument, every markdown file under `docs.md`
+With no positional argument, every markdown file under `docs.md_src`
 is visited. With one or more `<path>` arguments, each path must
 point at a markdown file or directory under the configured docs
 tree; directories are walked recursively. Unknown paths, paths
@@ -602,6 +609,11 @@ By default, build every enabled format in each package. A `docs` block
 enables HTML at `out/docs/` unless you choose another directory or disable
 it with `html_out ()`. To enable Markdown, set `md_out` to a directory.
 Omitting `md_out` or writing `md_out ()` disables Markdown.
+
+Kio checks [directory separation](package.md#build-target-files) across
+the workspace before rendering or comparing files. Selecting one format
+does not permit writing over the other format's directory. Overlap is a
+build error (status 40).
 
 Use `--format=html` or `--format=md` to select one format. The value can
 also follow a space. Repeat the option to request both. Each requested

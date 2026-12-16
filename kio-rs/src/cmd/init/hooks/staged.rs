@@ -275,6 +275,10 @@ pub(super) fn run(checks: Checks, prefix: &str) -> Result<ExitCode> {
         if let Some(message) = requested.missing_from(config.formats()) {
             return Err(Error::usage(message));
         }
+        if let Some(block) = &block {
+            crate::output_layout::Layout::check(&package, block)
+                .map_err(|(_, message)| Error::usage(message))?;
+        }
         if !auto {
             config.select(requested);
         }

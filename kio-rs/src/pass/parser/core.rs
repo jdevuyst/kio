@@ -3311,8 +3311,8 @@ impl<'a> Parser<'a> {
     }
 
     /// Parse the optional
-    /// `docs { md "…"; support "…"; md_out "…"; html_out "…"; };`
-    /// block. `md` is mandatory inside the block; `support` is
+    /// `docs { md_src "…"; support "…"; md_out "…"; html_out "…"; };`
+    /// block. `md_src` is mandatory inside the block; `support` is
     /// repeatable; `md_out` and `html_out` are optional. Per
     /// [`specs/package.md` § Build target files](../../../../specs/package.md#build-target-files).
     fn docs_decl(
@@ -3352,21 +3352,21 @@ impl<'a> Parser<'a> {
                 self.parse_block_field_head(key_trivia, false, crate::config_fields::DOCS_FIELDS)?;
             let Some(descriptor) = crate::config_fields::ConfigFieldOwner::Docs.field(&key) else {
                 return Err(self.err(key_span, format!(
-                    "unknown key `{key}` in `docs` block — expected `md`, `support`, `md_out`, or `html_out`"
+                    "unknown key `{key}` in `docs` block — expected `md_src`, `support`, `md_out`, or `html_out`"
                 )));
             };
             self.validate_config_field_kind(&value, value_span, descriptor)?;
             pending_separator_trivia =
-                self.block_separator(true, false, &["md", "support", "md_out", "html_out"])?;
+                self.block_separator(true, false, &["md_src", "support", "md_out", "html_out"])?;
             match key.as_str() {
-                "md" => {
+                "md_src" => {
                     if md.is_some() {
-                        return Err(self.err(key_span, "duplicate `md` key in `docs` block"));
+                        return Err(self.err(key_span, "duplicate `md_src` key in `docs` block"));
                     }
                     md = Some(self.string_block_field_value(
                         value,
                         value_span,
-                        "`md` requires a string-literal path",
+                        "`md_src` requires a string-literal path",
                     )?);
                     md_leading_trivia = leading_trivia;
                 }
@@ -3401,7 +3401,7 @@ impl<'a> Parser<'a> {
         let Some(md) = md else {
             return Err(self.err(
                 Span::new(kw_span.start, close.end),
-                "the `docs` block requires an `md` key naming the markdown source tree",
+                "the `docs` block requires an `md_src` key naming the markdown source tree",
             ));
         };
         Ok(crate::ast::BuildBlockDocs {
@@ -3423,7 +3423,7 @@ impl<'a> Parser<'a> {
         self.config_field_keywords(
             crate::config_fields::ConfigFieldOwner::Docs,
             &[
-                ("md", !md),
+                ("md_src", !md),
                 ("support", true),
                 ("md_out", !md_out),
                 ("html_out", !html),

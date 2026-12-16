@@ -18,7 +18,7 @@ build {
     ;;
     html_out "out/docs";
     support "first";
-    md "docs";
+    md_src "docs";
     support "second" // docs tail
     ;; // docs close
   };

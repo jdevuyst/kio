@@ -2,11 +2,11 @@ pkg pkg;
 
 build {
   docs {
-    md ".";
-    md_out "out/docs-md/"
-  }
+    md_src "docs";
+    md_out "out/docs-md/";
+  };
 }
 
 bridge {
-  pkg
+  pkg;
 }

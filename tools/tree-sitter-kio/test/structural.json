@@ -16,9 +16,9 @@
         ]
       },
       {
-        "start": 140,
+        "start": 135,
         "end": 144,
-        "text": "sync",
+        "text": "send_sync",
         "kind": "identifier",
         "owners": [
           "target_block"
@@ -789,7 +789,7 @@
   },
   {
     "name": "configuration_scalar_grouping_package",
-    "source": "pkg app;\nbuild { cache ((())); docs { md ((\"guide.md\")); support (\"support\"); md_out (\"out/md\"); html_out ((\"out/html\")) }; target (rust, ((\"r\" \"s\"))) { out ((\"out/rust\")); thread_safety (((local))) }; target ts { out (\"out/ts\"); naming { package ((\"App\")) } } }\n",
+    "source": "pkg app;\nbuild { cache ((())); docs { md_src ((\"guide.md\")); support (\"support\"); md_out (\"out/md\"); html_out ((\"out/html\")) }; target (rust, ((\"r\" \"s\"))) { out ((\"out/rust\")); thread_safety (((local))) }; target ts { out (\"out/ts\"); naming { package ((\"App\")) } } }\n",
     "targets": [
       {
         "start": 17,
@@ -889,8 +889,8 @@
       },
       {
         "start": 38,
-        "end": 40,
-        "text": "md",
+        "end": 44,
+        "text": "md_src",
         "kind": "keyword.declaration",
         "owners": [
           "config_field"
@@ -900,8 +900,8 @@
         ]
       },
       {
-        "start": 41,
-        "end": 42,
+        "start": 45,
+        "end": 46,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -912,8 +912,8 @@
         ]
       },
       {
-        "start": 42,
-        "end": 43,
+        "start": 46,
+        "end": 47,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -924,8 +924,8 @@
         ]
       },
       {
-        "start": 43,
-        "end": 53,
+        "start": 47,
+        "end": 57,
         "text": "\"guide.md\"",
         "kind": "literal.string",
         "owners": [
@@ -934,32 +934,32 @@
         ]
       },
       {
-        "start": 53,
-        "end": 54,
-        "text": ")",
-        "kind": "punctuation.bracket",
-        "owners": [
-          "build_block"
-        ],
-        "textmate": [
-          "punctuation.bracket.kio"
-        ]
-      },
-      {
-        "start": 54,
-        "end": 55,
-        "text": ")",
-        "kind": "punctuation.bracket",
-        "owners": [
-          "build_block"
-        ],
-        "textmate": [
-          "punctuation.bracket.kio"
-        ]
-      },
-      {
         "start": 57,
-        "end": 64,
+        "end": 58,
+        "text": ")",
+        "kind": "punctuation.bracket",
+        "owners": [
+          "build_block"
+        ],
+        "textmate": [
+          "punctuation.bracket.kio"
+        ]
+      },
+      {
+        "start": 58,
+        "end": 59,
+        "text": ")",
+        "kind": "punctuation.bracket",
+        "owners": [
+          "build_block"
+        ],
+        "textmate": [
+          "punctuation.bracket.kio"
+        ]
+      },
+      {
+        "start": 61,
+        "end": 68,
         "text": "support",
         "kind": "keyword.declaration",
         "owners": [
@@ -970,8 +970,8 @@
         ]
       },
       {
-        "start": 65,
-        "end": 66,
+        "start": 69,
+        "end": 70,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -982,8 +982,8 @@
         ]
       },
       {
-        "start": 66,
-        "end": 75,
+        "start": 70,
+        "end": 79,
         "text": "\"support\"",
         "kind": "literal.string",
         "owners": [
@@ -992,8 +992,8 @@
         ]
       },
       {
-        "start": 75,
-        "end": 76,
+        "start": 79,
+        "end": 80,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1004,8 +1004,8 @@
         ]
       },
       {
-        "start": 78,
-        "end": 84,
+        "start": 82,
+        "end": 88,
         "text": "md_out",
         "kind": "keyword.declaration",
         "owners": [
@@ -1016,8 +1016,8 @@
         ]
       },
       {
-        "start": 85,
-        "end": 86,
+        "start": 89,
+        "end": 90,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1028,8 +1028,8 @@
         ]
       },
       {
-        "start": 86,
-        "end": 94,
+        "start": 90,
+        "end": 98,
         "text": "\"out/md\"",
         "kind": "literal.string",
         "owners": [
@@ -1038,8 +1038,8 @@
         ]
       },
       {
-        "start": 94,
-        "end": 95,
+        "start": 98,
+        "end": 99,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1050,8 +1050,8 @@
         ]
       },
       {
-        "start": 97,
-        "end": 105,
+        "start": 101,
+        "end": 109,
         "text": "html_out",
         "kind": "keyword.declaration",
         "owners": [
@@ -1062,8 +1062,8 @@
         ]
       },
       {
-        "start": 106,
-        "end": 107,
+        "start": 110,
+        "end": 111,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1074,8 +1074,8 @@
         ]
       },
       {
-        "start": 107,
-        "end": 108,
+        "start": 111,
+        "end": 112,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1086,8 +1086,8 @@
         ]
       },
       {
-        "start": 108,
-        "end": 118,
+        "start": 112,
+        "end": 122,
         "text": "\"out/html\"",
         "kind": "literal.string",
         "owners": [
@@ -1096,8 +1096,8 @@
         ]
       },
       {
-        "start": 118,
-        "end": 119,
+        "start": 122,
+        "end": 123,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1108,8 +1108,8 @@
         ]
       },
       {
-        "start": 119,
-        "end": 120,
+        "start": 123,
+        "end": 124,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1120,8 +1120,8 @@
         ]
       },
       {
-        "start": 131,
-        "end": 132,
+        "start": 135,
+        "end": 136,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1132,32 +1132,32 @@
         ]
       },
       {
-        "start": 138,
-        "end": 139,
-        "text": "(",
-        "kind": "punctuation.bracket",
-        "owners": [
-          "build_block"
-        ],
-        "textmate": [
-          "punctuation.bracket.kio"
-        ]
-      },
-      {
-        "start": 139,
-        "end": 140,
-        "text": "(",
-        "kind": "punctuation.bracket",
-        "owners": [
-          "build_block"
-        ],
-        "textmate": [
-          "punctuation.bracket.kio"
-        ]
-      },
-      {
-        "start": 140,
+        "start": 142,
         "end": 143,
+        "text": "(",
+        "kind": "punctuation.bracket",
+        "owners": [
+          "build_block"
+        ],
+        "textmate": [
+          "punctuation.bracket.kio"
+        ]
+      },
+      {
+        "start": 143,
+        "end": 144,
+        "text": "(",
+        "kind": "punctuation.bracket",
+        "owners": [
+          "build_block"
+        ],
+        "textmate": [
+          "punctuation.bracket.kio"
+        ]
+      },
+      {
+        "start": 144,
+        "end": 147,
         "text": "\"r\"",
         "kind": "literal.string",
         "owners": [
@@ -1166,8 +1166,8 @@
         ]
       },
       {
-        "start": 144,
-        "end": 147,
+        "start": 148,
+        "end": 151,
         "text": "\"s\"",
         "kind": "literal.string",
         "owners": [
@@ -1176,8 +1176,8 @@
         ]
       },
       {
-        "start": 147,
-        "end": 148,
+        "start": 151,
+        "end": 152,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1188,8 +1188,8 @@
         ]
       },
       {
-        "start": 148,
-        "end": 149,
+        "start": 152,
+        "end": 153,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1200,8 +1200,8 @@
         ]
       },
       {
-        "start": 149,
-        "end": 150,
+        "start": 153,
+        "end": 154,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1212,8 +1212,8 @@
         ]
       },
       {
-        "start": 157,
-        "end": 158,
+        "start": 161,
+        "end": 162,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1224,8 +1224,8 @@
         ]
       },
       {
-        "start": 158,
-        "end": 159,
+        "start": 162,
+        "end": 163,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1236,8 +1236,8 @@
         ]
       },
       {
-        "start": 159,
-        "end": 169,
+        "start": 163,
+        "end": 173,
         "text": "\"out/rust\"",
         "kind": "literal.string",
         "owners": [
@@ -1246,8 +1246,8 @@
         ]
       },
       {
-        "start": 169,
-        "end": 170,
+        "start": 173,
+        "end": 174,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1258,8 +1258,8 @@
         ]
       },
       {
-        "start": 170,
-        "end": 171,
+        "start": 174,
+        "end": 175,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1270,8 +1270,8 @@
         ]
       },
       {
-        "start": 187,
-        "end": 188,
+        "start": 191,
+        "end": 192,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1282,8 +1282,8 @@
         ]
       },
       {
-        "start": 188,
-        "end": 189,
+        "start": 192,
+        "end": 193,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1294,8 +1294,8 @@
         ]
       },
       {
-        "start": 189,
-        "end": 190,
+        "start": 193,
+        "end": 194,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1306,8 +1306,8 @@
         ]
       },
       {
-        "start": 195,
-        "end": 196,
+        "start": 199,
+        "end": 200,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1318,8 +1318,8 @@
         ]
       },
       {
-        "start": 196,
-        "end": 197,
+        "start": 200,
+        "end": 201,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1330,8 +1330,8 @@
         ]
       },
       {
-        "start": 197,
-        "end": 198,
+        "start": 201,
+        "end": 202,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1342,8 +1342,8 @@
         ]
       },
       {
-        "start": 218,
-        "end": 219,
+        "start": 222,
+        "end": 223,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1354,8 +1354,8 @@
         ]
       },
       {
-        "start": 219,
-        "end": 227,
+        "start": 223,
+        "end": 231,
         "text": "\"out/ts\"",
         "kind": "literal.string",
         "owners": [
@@ -1364,8 +1364,8 @@
         ]
       },
       {
-        "start": 227,
-        "end": 228,
+        "start": 231,
+        "end": 232,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1376,8 +1376,8 @@
         ]
       },
       {
-        "start": 247,
-        "end": 248,
+        "start": 251,
+        "end": 252,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1388,8 +1388,8 @@
         ]
       },
       {
-        "start": 248,
-        "end": 249,
+        "start": 252,
+        "end": 253,
         "text": "(",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1400,8 +1400,8 @@
         ]
       },
       {
-        "start": 249,
-        "end": 254,
+        "start": 253,
+        "end": 258,
         "text": "\"App\"",
         "kind": "literal.string",
         "owners": [
@@ -1411,8 +1411,8 @@
         ]
       },
       {
-        "start": 254,
-        "end": 255,
+        "start": 258,
+        "end": 259,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1423,8 +1423,8 @@
         ]
       },
       {
-        "start": 255,
-        "end": 256,
+        "start": 259,
+        "end": 260,
         "text": ")",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1435,8 +1435,8 @@
         ]
       },
       {
-        "start": 230,
-        "end": 236,
+        "start": 234,
+        "end": 240,
         "text": "naming",
         "kind": "keyword.declaration",
         "owners": [
@@ -1447,8 +1447,8 @@
         ]
       },
       {
-        "start": 237,
-        "end": 238,
+        "start": 241,
+        "end": 242,
         "text": "{",
         "kind": "punctuation.bracket",
         "owners": [
@@ -1459,8 +1459,8 @@
         ]
       },
       {
-        "start": 239,
-        "end": 246,
+        "start": 243,
+        "end": 250,
         "text": "package",
         "kind": "identifier",
         "owners": [
@@ -1472,8 +1472,8 @@
         ]
       },
       {
-        "start": 257,
-        "end": 258,
+        "start": 261,
+        "end": 262,
         "text": "}",
         "kind": "punctuation.bracket",
         "owners": [
@@ -4339,7 +4339,7 @@
   },
   {
     "name": "package_fields",
-    "source": "pkg source; build { cache (); docs { md \"docs/index.md\"; }; target kio-prime { out \"out\"; } } bridge { api/**; }",
+    "source": "pkg source; build { cache (); docs { md_src \"docs/index.md\"; }; target kio-prime { out \"out\"; } } bridge { api/**; }",
     "partial": false,
     "targets": [
       {
@@ -4361,8 +4361,8 @@
         ]
       },
       {
-        "start": 60,
-        "end": 66,
+        "start": 64,
+        "end": 70,
         "text": "target",
         "kind": "keyword.declaration",
         "owners": [
@@ -8276,7 +8276,7 @@
   },
   {
     "name": "order_build_0",
-    "source": "pkg app; build { cache (); docs { md \"guide.md\"; }; target rust { out \"out\"; } }",
+    "source": "pkg app; build { cache (); docs { md_src \"guide.md\"; }; target rust { out \"out\"; } }",
     "partial": false,
     "targets": [
       {
@@ -8302,8 +8302,8 @@
       },
       {
         "text": "target",
-        "start": 52,
-        "end": 58,
+        "start": 56,
+        "end": 62,
         "kind": "keyword.declaration",
         "owners": []
       }
@@ -8312,7 +8312,7 @@
   },
   {
     "name": "order_build_1",
-    "source": "pkg app; build { cache (); target rust { out \"out\"; }; docs { md \"guide.md\"; } }",
+    "source": "pkg app; build { cache (); target rust { out \"out\"; }; docs { md_src \"guide.md\"; } }",
     "partial": false,
     "targets": [
       {
@@ -8348,7 +8348,7 @@
   },
   {
     "name": "order_build_2",
-    "source": "pkg app; build { docs { md \"guide.md\"; }; cache (); target rust { out \"out\"; } }",
+    "source": "pkg app; build { docs { md_src \"guide.md\"; }; cache (); target rust { out \"out\"; } }",
     "partial": false,
     "targets": [
       {
@@ -8360,8 +8360,8 @@
       },
       {
         "text": "cache",
-        "start": 42,
-        "end": 47,
+        "start": 46,
+        "end": 51,
         "kind": "keyword.declaration",
         "owners": []
       },
@@ -8374,8 +8374,8 @@
       },
       {
         "text": "target",
-        "start": 52,
-        "end": 58,
+        "start": 56,
+        "end": 62,
         "kind": "keyword.declaration",
         "owners": []
       }
@@ -8384,7 +8384,7 @@
   },
   {
     "name": "order_build_3",
-    "source": "pkg app; build { docs { md \"guide.md\"; }; target rust { out \"out\"; }; cache (); }",
+    "source": "pkg app; build { docs { md_src \"guide.md\"; }; target rust { out \"out\"; }; cache (); }",
     "partial": false,
     "targets": [
       {
@@ -8396,8 +8396,8 @@
       },
       {
         "text": "cache",
-        "start": 70,
-        "end": 75,
+        "start": 74,
+        "end": 79,
         "kind": "keyword.declaration",
         "owners": []
       },
@@ -8410,8 +8410,8 @@
       },
       {
         "text": "target",
-        "start": 42,
-        "end": 48,
+        "start": 46,
+        "end": 52,
         "kind": "keyword.declaration",
         "owners": []
       }
@@ -8420,7 +8420,7 @@
   },
   {
     "name": "order_build_4",
-    "source": "pkg app; build { target rust { out \"out\"; }; cache (); docs { md \"guide.md\"; } }",
+    "source": "pkg app; build { target rust { out \"out\"; }; cache (); docs { md_src \"guide.md\"; } }",
     "partial": false,
     "targets": [
       {
@@ -8456,7 +8456,7 @@
   },
   {
     "name": "order_build_5",
-    "source": "pkg app; build { target rust { out \"out\"; }; docs { md \"guide.md\"; }; cache (); }",
+    "source": "pkg app; build { target rust { out \"out\"; }; docs { md_src \"guide.md\"; }; cache (); }",
     "partial": false,
     "targets": [
       {
@@ -8468,8 +8468,8 @@
       },
       {
         "text": "cache",
-        "start": 70,
-        "end": 75,
+        "start": 74,
+        "end": 79,
         "kind": "keyword.declaration",
         "owners": []
       },
@@ -8492,7 +8492,7 @@
   },
   {
     "name": "order_build_interleaved_targets",
-    "source": "pkg app; build { target rust { out \"out\"; }; docs { md \"guide.md\"; }; target java { out \"java\"; }; cache (); }",
+    "source": "pkg app; build { target rust { out \"out\"; }; docs { md_src \"guide.md\"; }; target java { out \"java\"; }; cache (); }",
     "partial": false,
     "targets": [
       {
@@ -8511,8 +8511,8 @@
       },
       {
         "text": "cache",
-        "start": 99,
-        "end": 104,
+        "start": 103,
+        "end": 108,
         "kind": "keyword.declaration",
         "owners": []
       }
@@ -9291,7 +9291,7 @@
   },
   {
     "name": "order_build_duplicate_docs",
-    "source": "pkg app; build { docs { md \"a\"; } cache (); docs { md \"b\"; } }",
+    "source": "pkg app; build { docs { md_src \"a\"; } cache (); docs { md_src \"b\"; } }",
     "partial": true,
     "error": true,
     "targets": [],
@@ -13832,12 +13832,12 @@
   },
   {
     "name": "semicolons_build_runs",
-    "source": "pkg source; build { ;; target rust { ;; out \"out\";; }; docs { ; md \"guide.md\"; }; cache ();; }",
+    "source": "pkg source; build { ;; target rust { ;; out \"out\";; }; docs { ; md_src \"guide.md\"; }; cache ();; }",
     "targets": [
       {
         "text": "cache",
-        "start": 82,
-        "end": 87,
+        "start": 86,
+        "end": 91,
         "kind": "keyword.declaration",
         "owners": [
           "cache_declaration"
@@ -14137,14 +14137,14 @@
   },
   {
     "name": "semicolons_build_missing",
-    "source": "pkg source; build { docs { md \"guide.md\" } target rust { out \"out\" } }",
+    "source": "pkg source; build { docs { md_src \"guide.md\" } target rust { out \"out\" } }",
     "partial": true,
     "error": true,
     "targets": []
   },
   {
     "name": "semicolons_docs_missing",
-    "source": "pkg source; build { docs { md \"guide.md\" html_out \"guide.html\" } }",
+    "source": "pkg source; build { docs { md_src \"guide.md\" html_out \"guide.html\" } }",
     "partial": true,
     "error": true,
     "targets": []
@@ -14228,7 +14228,7 @@
   },
   {
     "name": "semicolon_owner_package_fields",
-    "source": "pkg palette; build { docs { md \"guide.md\"; support \"support\"; md_out \"guide\"; html_out \"html\"; }; target js { md \"data\"; path \"data\"; } }; bridge { palette/api; }",
+    "source": "pkg palette; build { docs { md_src \"guide.md\"; support \"support\"; md_out \"guide\"; html_out \"html\"; }; target js { md_src \"data\"; path \"data\"; } }; bridge { palette/api; }",
     "targets": [
       {
         "text": "palette",
@@ -14240,9 +14240,9 @@
         ]
       },
       {
-        "text": "md",
+        "text": "md_src",
         "start": 28,
-        "end": 30,
+        "end": 34,
         "kind": "keyword.declaration",
         "owners": [
           "config_field"
@@ -14250,8 +14250,8 @@
       },
       {
         "text": "support",
-        "start": 43,
-        "end": 50,
+        "start": 47,
+        "end": 54,
         "kind": "keyword.declaration",
         "owners": [
           "config_field"
@@ -14259,8 +14259,8 @@
       },
       {
         "text": "md_out",
-        "start": 62,
-        "end": 68,
+        "start": 66,
+        "end": 72,
         "kind": "keyword.declaration",
         "owners": [
           "config_field"
@@ -14268,17 +14268,17 @@
       },
       {
         "text": "html_out",
-        "start": 78,
-        "end": 86,
+        "start": 82,
+        "end": 90,
         "kind": "keyword.declaration",
         "owners": [
           "config_field"
         ]
       },
       {
-        "text": "md",
-        "start": 110,
-        "end": 112,
+        "text": "md_src",
+        "start": 114,
+        "end": 120,
         "kind": "identifier",
         "owners": [
           "config_field"
@@ -14286,8 +14286,8 @@
       },
       {
         "text": "path",
-        "start": 121,
-        "end": 125,
+        "start": 129,
+        "end": 133,
         "kind": "identifier",
         "owners": [
           "config_field"
@@ -14295,8 +14295,8 @@
       },
       {
         "text": "palette",
-        "start": 148,
-        "end": 155,
+        "start": 156,
+        "end": 163,
         "kind": "identifier",
         "owners": [
           "bridge_glob"
@@ -14304,8 +14304,8 @@
       },
       {
         "text": "api",
-        "start": 156,
-        "end": 159,
+        "start": 164,
+        "end": 167,
         "kind": "identifier",
         "owners": [
           "bridge_glob"

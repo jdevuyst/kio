@@ -32,6 +32,7 @@
 
 use crate::package_collection::SourceOverlay;
 use crate::path_display::DisplayPath;
+#[cfg(test)]
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -737,27 +738,11 @@ fn line_col(source: &str, offset: u32) -> (usize, usize) {
 
 // ---- walker helper ----------------------------------------------------------
 
-/// Walk `dir` recursively, appending every `.kio` source file
-/// (excluding package files) to `out`. Skips
-/// build-artifact (`out`, `target`) and hidden (`.*`) directories —
-/// mirrors `collect_md_files` in `doc.rs`.
+/// Collect the regular modules owned by this package, including
+/// private modules. A nested package owns its own documentation.
 pub fn collect_kio_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        // Un-followed file type so a directory symlink is treated as a
-        // leaf, never descended — a symlink loop would otherwise recurse
-        // unbounded. Matches `package_collection`'s discipline.
-        if entry.file_type()?.is_dir() {
-            if name == "target" || name == "out" || name.starts_with('.') {
-                continue;
-            }
-            collect_kio_files(&path, out)?;
-        } else if is_regular_kio_module(&path) {
-            out.push(path);
-        }
-    }
+    let files = crate::package_collection::package_sources_in(dir, super::source_directory)?;
+    out.extend(files.into_iter().filter(|p| is_regular_kio_module(p)));
     Ok(())
 }
 

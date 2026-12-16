@@ -2,11 +2,10 @@
 """Generate a synthetic kiodoc corpus for the wall-clock sanity check.
 
 Writes a docs-only Kio package: a `pkg.pkg.kio` whose
-`build { ... }` block declares `docs { md "input" }`, plus
+`build { ... }` block declares `docs { md_src "input" }`, plus
 `input/all.md` with one shared harness and N trivial snippets that
-each typecheck cleanly. Used for the `02-per-snippet-parallelism`
-session's `kio doc check` wall-clock comparison across
-`RAYON_NUM_THREADS` settings. Not part of the goldens corpus — see
+each typecheck cleanly. Compare `kio doc check` across thread counts
+with `RAYON_NUM_THREADS`. Not part of the goldens corpus — see
 `README.md` in this directory.
 """
 
@@ -22,11 +21,11 @@ def main() -> int:
 
     # The generated corpus is itself a docs-only package: `kio doc
     # check` reads this package file's `build { ... }` block, finds
-    # `docs` `md "input"`, and walks the markdown tree there.
+    # `docs { md_src "input" }`, and walks the markdown tree there.
     with open(os.path.join(here, "pkg.pkg.kio"), "w") as f:
         f.write(
             "pkg pkg;\n\n"
-            'build {\n  cache ();\n\n  docs {\n    md "input";\n  };\n}\n'
+            'build {\n  cache ();\n\n  docs {\n    md_src "input";\n  };\n}\n'
         )
 
     tick3 = "`" * 3
@@ -61,9 +60,10 @@ def main() -> int:
     for i in range(n):
         lines.append(f"### Snippet {i}\n\n")
         lines.append(tick3 + "kio {@h}\n")
-        lines.append(f"pub fn item_{i}(s: S, n: N, b: B) -> (S & N & B) {{\n")
-        lines.append("    (id_s(s), id_n(n), id_b(b))\n")
-        lines.append("}\n")
+        lines.append(
+            f"pub fn item{i}(s: S, n: N, b: B) -> S & N & B "
+            "{ (id_s(s), id_n(n), id_b(b)) }\n"
+        )
         lines.append(tick3 + "\n\n")
 
     with open(out, "w") as f:

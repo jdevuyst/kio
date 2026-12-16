@@ -2,10 +2,11 @@ pkg tlpkg;
 
 build {
   docs {
-    md "."
-  }
+    md_src ".";
+    html_out ();
+  };
 }
 
 bridge {
-  tlpkg
+  tlpkg;
 }

@@ -752,7 +752,17 @@ fn parse_package_file_list_with_parser(
 
         if crate::file_kind::is_package_file(filename) {
             if path.parent() == Some(root) {
-                package_files.push(parse_package_manifest(path, &source)?);
+                let entry = parse_package_manifest(path, &source)?;
+                if let Some(block) = &entry.package_file.build {
+                    crate::output_layout::Layout::check(root, block).map_err(
+                        |(span, message)| WalkError::Parse {
+                            path: path.clone(),
+                            source_text: source,
+                            error: Error::parse(span, message),
+                        },
+                    )?;
+                }
+                package_files.push(entry);
             }
             continue;
         }
@@ -4267,7 +4277,7 @@ struct MaterializationPreview {
 impl MaterializationPreview {
     fn parse_package_files(&self, root: &Path) -> Result<ParsedPackage, WalkError> {
         let mut files = Vec::new();
-        collect_current_kio_files(root, root, &mut files, &self.removals)?;
+        collect_current_kio_files(root, root, &mut files, &self.removals, |_| true)?;
         files.extend(
             self.writes
                 .files
@@ -4466,7 +4476,24 @@ fn write_materialized_file(path: &Path, contents: &str) -> io::Result<()> {
 
 #[cfg(feature = "cli")]
 fn collect_kio_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), WalkError> {
-    collect_current_kio_files(root, dir, out, &BTreeSet::new())
+    collect_current_kio_files(root, dir, out, &BTreeSet::new(), |_| true)
+}
+
+/// Follow the compiler's package boundaries, pruning directories before
+/// reading them when a tool only consumes a subset of the package.
+#[cfg(all(feature = "cli", feature = "surface"))]
+pub(crate) fn package_sources_in(
+    root: &Path,
+    descend: fn(&Path) -> bool,
+) -> io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    collect_current_kio_files(root, root, &mut files, &BTreeSet::new(), descend).map_err(
+        |error| match error {
+            WalkError::Io { source, .. } => source,
+            _ => unreachable!("file discovery performs only directory and metadata reads"),
+        },
+    )?;
+    Ok(files)
 }
 
 #[cfg(feature = "cli")]
@@ -4475,6 +4502,7 @@ fn collect_current_kio_files(
     dir: &Path,
     out: &mut Vec<PathBuf>,
     removed: &BTreeSet<PathBuf>,
+    descend: fn(&Path) -> bool,
 ) -> Result<(), WalkError> {
     #[cfg(test)]
     if dir == root {
@@ -4518,7 +4546,9 @@ fn collect_current_kio_files(
             source,
         })?;
         if file_type.is_dir() {
-            collect_current_kio_files(root, &path, out, removed)?;
+            if descend(&path) {
+                collect_current_kio_files(root, &path, out, removed, descend)?;
+            }
         } else if (file_type.is_file()
             || (file_type.is_symlink()
                 && fs::metadata(&path)

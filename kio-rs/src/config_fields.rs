@@ -125,7 +125,7 @@ impl ConfigField {
         }
     }
 
-    #[cfg(all(feature = "surface", feature = "cli"))]
+    #[cfg(feature = "cli")]
     pub fn resolve_path(self, value: Option<&BlockFieldValue>) -> Option<&str> {
         match value {
             Some(BlockFieldValue::Str(path)) => Some(path),
@@ -146,7 +146,7 @@ pub(crate) const HTML_OUT: ConfigField =
     ConfigField::optional("html_out", FieldDefault::String("out/docs/")).with_unit();
 pub(crate) const GIT_PATH: ConfigField = ConfigField::optional("path", FieldDefault::Unit);
 pub(crate) const DOCS_FIELDS: &[ConfigField] = &[
-    ConfigField::string("md"),
+    ConfigField::string("md_src"),
     ConfigField::string("support"),
     MD_OUT,
     HTML_OUT,

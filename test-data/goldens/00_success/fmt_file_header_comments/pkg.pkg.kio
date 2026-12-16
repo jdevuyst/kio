@@ -10,14 +10,14 @@ build // build opener
 
   docs // docs opener
   {
-    md // md value
+    md_src // md_src value
     "do" // string chunk
     "cs";
     support // support value
     "support";
     md_out // md_out value
     "out/md/";
-    html // html value
+    html_out // html_out value
     "out/html/"
   };
 

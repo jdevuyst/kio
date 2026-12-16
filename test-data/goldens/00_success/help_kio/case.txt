@@ -23,7 +23,7 @@ Two further conformance layers beyond the four structural elements:
     here (lowercase; drop backticks / brackets / angle-brackets / dots;
     spaces become dashes), so a footer pointing at a renamed or deleted
     heading is caught as a dangling link.
-  - Container children: `kio doc`, `kio cache`, `kio dep`, and `kio sig`
+  - Container children: `kio doc`, `kio cache`, `kio dep`, `kio sig` and `kio manual`
     each dispatch to child subcommands; their `kio <container> <child>
     --help` surfaces get the same §C2 + anchor checks, so a child's
     footer (e.g. `#kio-dep-fetch---dry-run-name`) is conformance-checked
@@ -31,5 +31,4 @@ Two further conformance layers beyond the four structural elements:
 
 <BASE> (the pinned KIO_DOCS_BASE_URL) is read from the top-level footer
 rather than hardcoded, so this case tracks the base across a version bump
-instead of becoming an untracked version mirror — version-check.sh already
-pins the literal value against the repo version.
+instead of becoming an untracked version mirror.

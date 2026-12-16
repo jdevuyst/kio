@@ -84,14 +84,14 @@ See {base}/specs/cli.md#kio-doc-subcommand and {base}/specs/kiodoc.md.";
 const HELP_CHECK_TEMPLATE: &str = "Usage: kio doc check [<path>...]
 
 Validate the current package's Kiodoc content: every `kio` fence in
-the markdown tree under the build block's `docs.md`, every `///`
+the markdown tree under the build block's `docs.md_src`, every `///`
 doc-comment in the package's .kio source files, every intra-doc link,
 and every @signature / @source / @type directive.
 
 Reads the `docs` field of the `build { ... }` block in the package's
 <name>.pkg.kio.
 
-With no positional argument, every markdown file under `docs.md` and
+With no positional argument, every markdown file under `docs.md_src` and
 every `.kio` module's doc-comments are validated. With one or more
 <path> arguments, only the matching files are validated. Each <path>
 must point at a markdown file under the docs tree or a `.kio` source
@@ -110,9 +110,9 @@ See {base}/specs/cli.md#kio-doc-check-path for full command behavior.";
 const HELP_FMT_TEMPLATE: &str = "Usage: kio doc fmt [--check] [<path>...]
 
 Format formattable Kiodoc `kio` snippet fences in the markdown tree
-under the build block's `docs.md`.
+under the build block's `docs.md_src`.
 
-With no positional argument, every markdown file under `docs.md` is
+With no positional argument, every markdown file under `docs.md_src` is
 visited. With one or more <path> arguments, each path must point at a
 markdown file or directory under the docs tree; directories are walked
 recursively.
@@ -150,8 +150,9 @@ Set either path to () to disable it. Repeat --format to require both
 formats. Each requested format must be enabled in at least one package.
 To check individual source files, use kio doc check <path>.
 
-Exit codes: 0 for success, 2 for usage errors, 40 for build or selection
-errors, 41 for output differences and 70 for documentation errors.
+Exit codes (per {base}/specs/exit-codes.md): 0 for success, 2 for usage
+errors, 40 for build or selection errors, 41 for output differences
+and 70 for documentation errors.
 
 See {base}/specs/cli.md#kio-doc-build for full command behavior.";
 
@@ -201,20 +202,15 @@ pub fn run(args: &[String]) -> ExitCode {
 pub(crate) struct DocsConfig {
     /// Absolute path to the package root.
     package_root: PathBuf,
-    /// Absolute path to the markdown source tree (`docs.md`).
-    md_dir: PathBuf,
+    paths: crate::output_layout::DocPaths,
     /// Absolute paths to additional root module support-file directories.
     support_dirs: Vec<PathBuf>,
-    /// Absolute path the HTML site renders to (`docs.html_out`).
-    html_out: Option<PathBuf>,
-    /// Absolute path the Markdown site renders to (`docs.md_out`).
-    md_out: Option<PathBuf>,
 }
 
 /// Resolve the package's `docs` configuration from the `build { ... }`
 /// block in its package file. Returns `Err(exit_code)` with a
 /// diagnostic already printed when the package file is missing, its
-/// build block declares no `docs` field, or the `docs.md` directory
+/// build block declares no `docs` field, or the `docs.md_src` directory
 /// doesn't exist.
 fn resolve_docs_config() -> Result<DocsConfig, ExitCode> {
     let package_root = match std::env::current_dir() {
@@ -224,8 +220,13 @@ fn resolve_docs_config() -> Result<DocsConfig, ExitCode> {
             return Err(ExitCode::Internal);
         }
     };
-    match resolve_docs_config_at(&package_root, true) {
+    let mut layout = crate::output_layout::Layout::default();
+    match resolve_docs_config_at(&package_root, true, &mut layout) {
         Ok(Some(config)) => {
+            if let Err((_, message)) = layout.validate() {
+                eprintln!("error: kio doc: {message}");
+                return Err(ExitCode::Build);
+            }
             if let Some(message) = config.input_error() {
                 eprintln!("error: kio doc: {message}");
                 return Err(ExitCode::Build);
@@ -251,6 +252,7 @@ fn resolve_docs_config() -> Result<DocsConfig, ExitCode> {
 fn resolve_docs_config_at(
     package_root: &Path,
     require_docs: bool,
+    layout: &mut crate::output_layout::Layout,
 ) -> Result<Option<DocsConfig>, ExitCode> {
     let package_root = package_root.to_path_buf();
 
@@ -287,12 +289,20 @@ fn resolve_docs_config_at(
             return Err(ExitCode::Build);
         }
     };
+    if let Some(block) = &package.build {
+        layout
+            .collect(&package_root, block)
+            .map_err(|(_, message)| {
+                eprintln!("error: kio doc: {message}");
+                ExitCode::Build
+            })?;
+    }
     let docs = match package.build.and_then(|b| b.docs) {
         Some(docs) => docs,
         None => {
             if require_docs {
                 eprintln!(
-                    "error: kio doc: package file {} declares no `docs` field in its `build {{ … }}` block — add `docs {{ md \"<path>\"; }}` to the build block (see {})",
+                    "error: kio doc: package file {} declares no `docs` field in its `build {{ … }}` block — add `docs {{ md_src \"<path>\"; }}` to the build block (see {})",
                     DisplayPath(&package_path),
                     crate::documentation_help("{base}/specs/package.md#build-target-files")
                 );
@@ -309,23 +319,18 @@ fn resolve_docs_config_at(
 
 impl DocsConfig {
     pub fn from_block(root: &Path, docs: &crate::ast::BuildBlockDocs) -> Self {
+        let paths = crate::output_layout::DocPaths::new(root, docs);
         Self {
             package_root: root.to_path_buf(),
-            md_dir: root.join(&docs.md),
+            paths,
             support_dirs: docs.support.iter().map(|dir| root.join(dir)).collect(),
-            html_out: crate::config_fields::HTML_OUT
-                .resolve_path(docs.html.as_ref())
-                .map(|dir| root.join(dir)),
-            md_out: crate::config_fields::MD_OUT
-                .resolve_path(docs.md_out.as_ref())
-                .map(|dir| root.join(dir)),
         }
     }
 
     // A format selection can exclude this package. Only check source
     // directories once we know we will read them.
     fn input_error(&self) -> Option<String> {
-        std::iter::once(("docs.md", &self.md_dir))
+        std::iter::once(("docs.md_src", &self.paths.md_src))
             .chain(self.support_dirs.iter().map(|dir| ("docs.support", dir)))
             .find(|(_, dir)| !dir.is_dir())
             .map(|(key, dir)| format!("the `{key}` directory {} does not exist", DisplayPath(dir)))
@@ -497,11 +502,12 @@ fn run_build(args: &[String]) -> ExitCode {
 
     // Resolve each manifest once before writing. In a workspace an explicit
     // format can be enabled by just one of the selected packages.
+    let mut layout = crate::output_layout::Layout::default();
     let mut plans = std::collections::BTreeMap::new();
     let mut found = Formats::default();
     let mut status = ExitCode::Success;
     for root in roots {
-        let mut config = match resolve_docs_config_at(&root.dir, false) {
+        let config = match resolve_docs_config_at(&root.dir, false, &mut layout) {
             Ok(Some(config)) => config,
             Ok(None) => continue,
             Err(code) => {
@@ -509,24 +515,43 @@ fn run_build(args: &[String]) -> ExitCode {
                 continue;
             }
         };
-        if requested.any() {
-            config.select(requested);
-            if !config.formats().any() {
-                continue;
-            }
-        }
-        found.html |= config.html_out.is_some();
-        found.md |= config.md_out.is_some();
+        found.html |= config.paths.html_out.is_some();
+        found.md |= config.paths.md_out.is_some();
         plans.insert(root.dir, config);
     }
     if let Some(message) = requested.missing_from(found) {
         eprintln!("error: kio doc build: {message}");
         return crate::cmd::output_check::combine(status, ExitCode::Build);
     }
+    // Unselected trees still contain inputs and outputs that must survive
+    // the selected build. Resolve conflicts before any package can publish.
+    if let Err((_, message)) = layout.validate() {
+        eprintln!("error: kio doc build: {message}");
+        return crate::cmd::output_check::combine(status, ExitCode::Build);
+    }
+    if requested.any() {
+        plans.retain(|_, config| {
+            config.select(requested);
+            config.formats().any()
+        });
+    }
     let dirs = plans.keys().cloned().collect::<Vec<_>>();
     if dirs.is_empty() {
         return status;
     }
+    // Hold any newly created directories through publication. A comparison
+    // reads existing files without creating either directories or probes.
+    let _admission = if check {
+        None
+    } else {
+        match admit_docs(&layout, plans.values().map(|config| &config.paths)) {
+            Ok(admission) => Some(admission),
+            Err(message) => {
+                eprintln!("error: kio doc build: {message}");
+                return crate::cmd::output_check::combine(status, ExitCode::Build);
+            }
+        }
+    };
     let result = crate::cmd::package_fanout::run(
         &dirs,
         "kio doc build",
@@ -534,6 +559,26 @@ fn run_build(args: &[String]) -> ExitCode {
         crate::cmd::output_check::combine,
     );
     crate::cmd::output_check::combine(status, result)
+}
+
+fn admit_docs<'a>(
+    layout: &crate::output_layout::Layout,
+    plans: impl IntoIterator<Item = &'a crate::output_layout::DocPaths>,
+) -> Result<crate::output_layout::Admission, String> {
+    let mut outputs = Vec::new();
+    for plan in plans {
+        for (name, path) in plan.outputs() {
+            let label = format!("`{name}` ({})", DisplayPath(path));
+            let path = crate::path_comparison::normalize(path)
+                .map_err(|e| format!("cannot resolve {label}: {e}"))?;
+            outputs.push(crate::output_layout::Destination { label, path });
+        }
+    }
+    let admission = layout.admit(&outputs, &std::collections::BTreeMap::new())?;
+    if let Some(error) = admission.failures.values().next() {
+        return Err(error.clone());
+    }
+    Ok(admission)
 }
 
 #[derive(Default, Clone, Copy)]
@@ -561,25 +606,26 @@ impl Formats {
 impl DocsConfig {
     pub fn formats(&self) -> Formats {
         Formats {
-            html: self.html_out.is_some(),
-            md: self.md_out.is_some(),
+            html: self.paths.html_out.is_some(),
+            md: self.paths.md_out.is_some(),
         }
     }
 
     pub fn select(&mut self, formats: Formats) {
         if !formats.html {
-            self.html_out = None;
+            self.paths.html_out = None;
         }
         if !formats.md {
-            self.md_out = None;
+            self.paths.md_out = None;
         }
     }
 
     pub fn required_paths(&self, formats: Formats) -> impl Iterator<Item = PathBuf> + '_ {
-        self.html_out
+        self.paths
+            .html_out
             .iter()
             .filter(move |_| formats.html)
-            .chain(self.md_out.iter().filter(move |_| formats.md))
+            .chain(self.paths.md_out.iter().filter(move |_| formats.md))
             .cloned()
     }
 }
@@ -603,7 +649,7 @@ pub(crate) fn doc_build_one_package(
     // exercise. So `kio doc build` is whole-package by design.
     let check_code = check_docs(
         &config.package_root,
-        &config.md_dir,
+        &config.paths.md_src,
         &config.support_dirs,
         &[],
         cap,
@@ -612,8 +658,8 @@ pub(crate) fn doc_build_one_package(
         return check_code;
     }
 
-    let html_out = config.html_out.as_deref();
-    let md_out = config.md_out.as_deref();
+    let html_out = config.paths.html_out.as_deref();
+    let md_out = config.paths.md_out.as_deref();
     if !config.formats().any() {
         cap_outln!(cap, "No documentation outputs enabled.");
         return ExitCode::Success;
@@ -621,7 +667,7 @@ pub(crate) fn doc_build_one_package(
     let expected = check.then(crate::cmd::output_check::Generated::default);
     match render::render(
         &config.package_root,
-        &config.md_dir,
+        &config.paths.md_src,
         html_out,
         md_out,
         expected.as_ref(),
@@ -734,7 +780,7 @@ fn run_check(args: &[String]) -> ExitCode {
     let code = crate::cmd::progress::during("Checking documentation", || {
         check_docs(
             &config.package_root,
-            &config.md_dir,
+            &config.paths.md_src,
             &config.support_dirs,
             &selectors,
             &mut cap,
@@ -785,10 +831,10 @@ fn run_fmt(args: &[String]) -> ExitCode {
     };
 
     let mut md_files = Vec::new();
-    if let Err(e) = collect_md_files(&config.md_dir, &mut md_files) {
+    if let Err(e) = collect_md_files(&config.paths.md_src, &mut md_files) {
         eprintln!(
             "error: kio doc fmt: walking {}: {}",
-            DisplayPath(&config.md_dir),
+            DisplayPath(&config.paths.md_src),
             e
         );
         return ExitCode::Internal;
@@ -797,7 +843,7 @@ fn run_fmt(args: &[String]) -> ExitCode {
     md_files.dedup();
 
     if !paths.is_empty() {
-        match apply_doc_fmt_selectors(&config.md_dir, &md_files, &paths) {
+        match apply_doc_fmt_selectors(&config.paths.md_src, &md_files, &paths) {
             Ok(selected) => md_files = selected,
             Err(code) => return code,
         }
@@ -912,7 +958,7 @@ fn apply_doc_fmt_selectors(
         let canonical = std::fs::canonicalize(&path).unwrap_or(path.clone());
         if !canonical.starts_with(&docs_root) {
             eprintln!(
-                "error: kio doc fmt: {} is not under the configured docs.md tree {}",
+                "error: kio doc fmt: {} is not under the configured docs.md_src tree {}",
                 DisplayPath(&path),
                 DisplayPath(&docs_root)
             );
@@ -1286,7 +1332,7 @@ fn check_docs(
 
 /// Validate one markdown file end to end — a single-file convenience
 /// wrapper. `kio doc check` itself goes through [`check_docs`], which
-/// walks the package's `docs.md` tree and `.kio` sources; this entry
+/// walks the package's `docs.md_src` tree and `.kio` sources; this entry
 /// validates a single `.md` file in isolation.
 ///
 /// The cache is resolved from the process's current working
@@ -1427,7 +1473,7 @@ fn collect_module_support_files_from_dir(
     seen_roots: &mut std::collections::BTreeSet<String>,
 ) -> std::io::Result<()> {
     let mut paths = Vec::new();
-    collect_support_module_files(dir, dir, &mut paths)?;
+    doc_comments::collect_kio_files(dir, &mut paths)?;
     paths.sort();
     let mut added_roots = std::collections::BTreeSet::new();
     for path in paths {
@@ -1456,40 +1502,6 @@ fn collect_module_support_files_from_dir(
         });
     }
     seen_roots.extend(added_roots);
-    Ok(())
-}
-
-fn collect_support_module_files(
-    root: &Path,
-    dir: &Path,
-    out: &mut Vec<PathBuf>,
-) -> std::io::Result<()> {
-    let entries = fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
-    if dir != root
-        && entries.iter().any(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(crate::file_kind::is_package_file)
-        })
-    {
-        return Ok(());
-    }
-    for entry in entries {
-        let path = entry.path();
-        let file_type = entry.file_type()?;
-        let name = entry.file_name();
-        let name = name.to_str().unwrap_or("");
-        if file_type.is_dir() {
-            if name != "out" && name != "target" && !name.starts_with('.') {
-                collect_support_module_files(root, &path, out)?;
-            }
-        } else if crate::file_kind::is_module_file(name)
-            && (file_type.is_file() || (file_type.is_symlink() && path.is_file()))
-        {
-            out.push(path);
-        }
-    }
     Ok(())
 }
 
@@ -1773,7 +1785,7 @@ fn gather_bridged_boundary(
     }
 
     let mut kio_files: Vec<PathBuf> = Vec::new();
-    if collect_kio_module_files(package_dir, &mut kio_files).is_err() {
+    if doc_comments::collect_kio_files(package_dir, &mut kio_files).is_err() {
         return boundary;
     }
 
@@ -1801,29 +1813,9 @@ fn gather_bridged_boundary(
     boundary
 }
 
-/// Walk `dir` recursively, appending every `.kio` module file (not a
-/// `*.pkg.kio` package file) to `out`. Skips build-artifact (`out`,
-/// `target`) and hidden (`.*`) directories — mirrors
-/// [`collect_md_files`].
-fn collect_kio_module_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        // Branch on the *un-followed* file type so a directory symlink
-        // is treated as a leaf, never descended — a `docs/self -> docs`
-        // loop would otherwise recurse unbounded. Matches
-        // `package_collection`'s symlink discipline.
-        if entry.file_type()?.is_dir() {
-            if name == "target" || name == "out" || name.starts_with('.') {
-                continue;
-            }
-            collect_kio_module_files(&path, out)?;
-        } else if crate::file_kind::is_module_file(name) {
-            out.push(path);
-        }
-    }
-    Ok(())
+fn source_directory(path: &Path) -> bool {
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    !matches!(name, "target" | "out") && !name.starts_with('.')
 }
 
 /// Walk `dir` recursively, appending every `.md` file to `out`.
@@ -1833,14 +1825,10 @@ fn collect_md_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        // Un-followed file type so a directory symlink is a leaf, never
-        // descended (a symlink loop would otherwise recurse unbounded).
         if entry.file_type()?.is_dir() {
-            if name == "target" || name == "out" || name.starts_with('.') {
-                continue;
+            if source_directory(&path) {
+                collect_md_files(&path, out)?;
             }
-            collect_md_files(&path, out)?;
         } else if path.extension().and_then(|s| s.to_str()) == Some("md") {
             out.push(path);
         }
@@ -2038,7 +2026,7 @@ pub fn exported(value: .) -> . { recur scoped(value) }
         let mut out = Vec::new();
         // The load-bearing assertion is that this returns at all (no
         // unbounded recursion / stack overflow).
-        collect_kio_module_files(root, &mut out).expect("walk terminates");
+        doc_comments::collect_kio_files(root, &mut out).expect("walk terminates");
         assert!(
             out.iter().any(|p| p.ends_with("m.kio")),
             "the real module file is still collected"

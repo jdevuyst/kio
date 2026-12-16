@@ -510,8 +510,8 @@ fn block_field_missing_peer_separators_offer_exact_reparsable_insertions() {
         ),
         (
             KioFileKind::Package,
-            "pkg app; build { docs { md \"out/docs\" support \"assets\" } }",
-            "md \"out/docs\"",
+            "pkg app; build { docs { md_src \"out/docs\" support \"assets\" } }",
+            "md_src \"out/docs\"",
         ),
         (
             KioFileKind::Package,

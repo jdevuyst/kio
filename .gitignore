@@ -23,6 +23,7 @@ test-data/poc/**/out/
 test-data/castles/**/out/
 test-data/contrib/**/out/
 docs/out/
+/out/docs/
 
 # rlib cache root, populated by the test runner via --cache.
 # See kio-ci test run --cache-base and kio-ci cache info.

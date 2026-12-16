@@ -2,7 +2,7 @@ pkg pkg;
 
 build {
   docs {
-    md "docs";
+    md_src "docs";
     md_out ();
     html_out "out/docs/";
   };

@@ -3,7 +3,7 @@ set -eu
 
 scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
 
-cp pkg.pkg.kio input.md "$scratch/"
+cp -R pkg.pkg.kio docs "$scratch/"
 cd "$scratch" || exit
 
 probe() {
@@ -14,7 +14,7 @@ KIO_DEBUG_DOC_CACHE=1 "$KIO_BIN" doc check >/dev/null 2>cold.err
 
 KIO_DEBUG_DOC_CACHE=1 "$KIO_BIN" doc check >/dev/null 2>warm.err
 
-perl -0pi -e 's/pub fn alpha\(\) -> T \{ "alpha" \}/pub fn alpha() -> T { "ALPHA" }/' input.md
+perl -0pi -e 's/pub fn alpha\(\) -> T \{ "alpha" \}/pub fn alpha() -> T { "ALPHA" }/' docs/input.md
 KIO_DEBUG_DOC_CACHE=1 "$KIO_BIN" doc check >/dev/null 2>edit.err
 
 printf 'warm cache log:\n'

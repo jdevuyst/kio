@@ -2,10 +2,10 @@ pkg pkg;
 
 build {
   docs {
-    md "docs"
-  }
+    md_src "docs";
+  };
 }
 
 bridge {
-  api
+  api;
 }

@@ -3,7 +3,7 @@
 //! [`Site`] is the format-agnostic intermediate that `kio doc build`
 //! produces from a package: an index page, one page per `.kio`
 //! module, a package-boundary page (the `*.pkg.kio` surface), and the
-//! mirrored tutorial tree under the build block's `docs.md`. The HTML
+//! mirrored tutorial tree under the build block's `docs.md_src`. The HTML
 //! and Markdown emitters ([`super::html`], [`super::md`]) consume a
 //! `Site`; the model itself does no rendering.
 //!
@@ -83,7 +83,7 @@ pub struct ItemSection {
     pub doc: Option<String>,
 }
 
-/// One tutorial / guide markdown page, mirrored from `docs.md`.
+/// One tutorial / guide markdown page, mirrored from `docs.md_src`.
 pub struct TutorialPage {
     /// Page URL stem, relative to the site root, no extension.
     pub url_stem: String,
@@ -187,32 +187,6 @@ fn tutorial_title(source: &str, stem: &str) -> String {
     stem.replace(['-', '_'], " ")
 }
 
-/// Recursively collect `.md` files under `dir`, returning
-/// `(relative_path, absolute_path)` pairs. Skips build-artifact
-/// (`out`, `target`), hidden (`.*`), and the `_assets` override
-/// directory.
-fn collect_md_tree(
-    root: &Path,
-    dir: &Path,
-    out: &mut Vec<(PathBuf, PathBuf)>,
-) -> std::io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if path.is_dir() {
-            if name == "target" || name == "out" || name == "_assets" || name.starts_with('.') {
-                continue;
-            }
-            collect_md_tree(root, &path, out)?;
-        } else if path.extension().and_then(|s| s.to_str()) == Some("md") {
-            let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-            out.push((rel, path));
-        }
-    }
-    Ok(())
-}
-
 /// A failure while building the [`Site`] model.
 #[derive(Debug)]
 pub enum SiteError {
@@ -310,11 +284,17 @@ pub fn build_site(package_root: &Path, md_dir: &Path) -> Result<Site, SiteError>
     // ---- Walk the markdown tutorial tree ----
     let mut tutorials: Vec<TutorialPage> = Vec::new();
     if md_dir.is_dir() {
-        let mut md_files: Vec<(PathBuf, PathBuf)> = Vec::new();
-        collect_md_tree(md_dir, md_dir, &mut md_files)
+        let mut md_files = Vec::new();
+        crate::kiodoc::collect_md_files(md_dir, &mut md_files)
             .map_err(|e| SiteError::Io(format!("walking {}: {e}", md_dir.display())))?;
         md_files.sort();
-        for (rel, abs) in &md_files {
+        for abs in &md_files {
+            let rel = abs
+                .strip_prefix(md_dir)
+                .expect("source collected under docs.md_src");
+            if rel.components().any(|part| part.as_os_str() == "_assets") {
+                continue;
+            }
             let source = fs::read_to_string(abs)
                 .map_err(|e| SiteError::Io(format!("reading {}: {e}", abs.display())))?;
             let stem = rel.with_extension("");

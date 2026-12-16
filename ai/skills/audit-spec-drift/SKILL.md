@@ -127,6 +127,19 @@ on the actual filesystem protect the affected entry, and that inconclusive
 lookups have the same meaning across callers. Verify that a read-only preview
 keeps its no-write contract when a comparison needs a probe.
 
+Inventory every package output directory from the commands and library
+entry points that write or restore files. Trace each kind to the [shared layout](../../../kio-rs/src/output_layout.rs)
+and its [ownership rule](../../topics/implementation.md#filesystem-path-conflicts).
+Check omitted defaults, disabled outputs and unselected targets. Exercise
+equal and nested paths in both directions, aliases through symlinks, and
+missing names that coincide only on some filesystems. Verify rejection by
+package checks, tests, editor analysis and both builders, including warm
+cache hits. Keep package formatting usable. Check that failed writes leave
+inputs and existing outputs intact and that the shared probe leaves no files.
+For each kind, find both the early registration and the writer's call to
+shared admission. Exercise the reduced Kio′ CLI independently when package
+settings are shared across feature sets.
+
 Check the [package compatibility rules](../../../specs/versioning.md) against
 the `kio sig` goldens. Starting from a sealed contract, verify that a
 compatible addition can be staged normally and that a breaking change

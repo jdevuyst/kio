@@ -2,7 +2,8 @@ pkg pkg;
 
 build {
   docs {
-    md ".";
-    support "support"
-  }
+    md_src ".";
+    support "support";
+    html_out ();
+  };
 }

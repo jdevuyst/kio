@@ -6,19 +6,8 @@ fail() {
   exit 1
 }
 
-# --- Locate specs/cli.md (walk up from the case's working directory) ------
-# This run.sh executes in place inside the repo checkout, so the repo's
-# specs/cli.md sits at some ancestor's `specs/cli.md`.
-cli=
-walk=$(pwd)
-while [ "$walk" != / ]; do
-  if [ -f "$walk/specs/cli.md" ]; then
-    cli="$walk/specs/cli.md"
-    break
-  fi
-  walk=$(dirname "$walk")
-done
-[ -n "$cli" ] || fail "cannot locate specs/cli.md from $(pwd) (repo root not found)"
+cli="${KIO_TEST_ROOT:?}/specs/cli.md"
+[ -f "$cli" ] || fail "cannot locate $cli"
 
 # --- Valid heading slugs of specs/cli.md ----------------------------------
 # GitHub renders a `##`/`###` heading to an anchor slug: lowercase the
@@ -69,6 +58,7 @@ check_surface() {
   cs_codes=
   case "$cs_words" in
     fmt) cs_codes='1 2' ;;
+    'doc build') cs_codes='0 2 40 41 70' ;;
     check) cs_codes='1 2 20 90' ;;
     build | sig | 'sig '*) cs_codes='1 2 20 40' ;;
     test)

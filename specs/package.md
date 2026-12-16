@@ -672,7 +672,7 @@ build {
   cache "out/.kio-cache/";
 
   docs {
-    md "docs";
+    md_src "docs";
     support "poc-macros";
     md_out "out/docs-md/";
     html_out "out/docs/"
@@ -705,11 +705,16 @@ entries retain their relative order; [`style.md`](style.md) specifies canonical
 placement of the different entry kinds.
 
 `docs` is optional and points `kio doc` at the package documentation tree.
-`md` is required when the docs block is present; `support` is repeatable;
+`md_src` is required when the docs block is present; `support` is repeatable;
 `md_out` and `html_out` control the output formats. A directory path enables
 that format. The value `()` disables it. Omitting `md_out` leaves Markdown
 disabled. Omitting `html_out` enables HTML at `out/docs/`. The formatter
 preserves both omitted fields and explicit settings.
+
+Keep the Markdown source tree separate from every output directory.
+For example, `md_src "guide"` works with the default
+HTML output at `out/docs/`. With `md_src "."`, direct the outputs outside the
+package or disable them.
 
 Each target block names one backend and has one target name. A bare header
 such as `target js { ... }` uses `js` for both. A paired header separates them:
@@ -722,7 +727,7 @@ target (js, "worker") { out "out/worker/" }
 The backend comes first; the target name is a string literal. Names must be
 unique within the build block, including bare/paired collisions. Multiple
 targets may use the same backend, even with the same artifact namespace,
-provided their selected outputs do not conflict. `kio build web` selects the
+provided their output directories are separate. `kio build web` selects the
 target named `web`, not every target using the JavaScript backend. Target
 names select builds. Each host target derives its native names from the Kio
 package and accepts the overrides listed below. There is no `backend` field inside a target body.
@@ -736,12 +741,20 @@ it is the universally meaningful target key, and other keys are
 backend-specific. `out` must be a path **relative** to the package root —
 an absolute path is rejected as a build error.
 
-Selected targets must have separate output directories, including across selected
-packages. An output must also be separate from every known input in those
-packages’ ordinary source inventories, including package, dependency, lock,
-and signature files. An output that contains an input or physically equals or
-contains another selected output is a build error. These checks cover cache
-restores. Only selected, supported targets contribute output directories.
+Every package output directory must be separate from every other one.
+This includes all declared code targets and every enabled documentation
+format, including its default path. Directories overlap if they are equal
+or one contains the other. Selecting a single target or format does not
+relax this rule. For example, a package cannot use `out/` for JavaScript
+and `out/docs/` for HTML.
+
+Package analysis checks the declarations before reusing cached results.
+It can reject a conflict without creating the directories. A builder also
+checks the layout across the packages in the build and verifies any aliases
+that only become visible when it creates the selected directories. These
+checks cover cache restores. A code output must also protect the known
+input files of the selected packages, including package, dependency, lock
+and signature files.
 
 Path comparison resolves existing filesystem prefixes and normalizes remaining
 relative components. Both the access path and resolved referent of an input
@@ -758,7 +771,8 @@ A successful build warns when two selected output paths are equal or nested
 under component-wise Unicode canonical caseless matching, even on a filesystem
 that stores them separately. For example, `out/Report` and `out/report`
 produce a portability warning on a case-sensitive filesystem and conflict on
-one that equates the two spellings. Selecting either target alone is quiet.
+one that equates the two spellings. Selecting just one target suppresses
+the portability warning. An actual conflict still fails the build.
 The spelling comparison follows the [filesystem path rules](#filesystem-path-conflicts).
 
 Other content under an output directory remains the programmer’s responsibility.

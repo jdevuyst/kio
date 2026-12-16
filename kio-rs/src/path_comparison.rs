@@ -16,6 +16,19 @@ pub(crate) fn normalize(path: &Path) -> std::io::Result<PathBuf> {
     resolve_prefixes(path, &mut BTreeSet::new())
 }
 
+/// Paths have been normalized, including dangling symlinks. Existing
+/// ancestors can give further evidence once a destination has been created.
+pub(crate) fn trees_overlap(left: &Path, right: &Path) -> bool {
+    fn contains(root: &Path, path: &Path) -> bool {
+        path.starts_with(root)
+            || file_identity(root).is_some_and(|id| {
+                path.ancestors()
+                    .any(|parent| file_identity(parent) == Some(id))
+            })
+    }
+    contains(left, right) || contains(right, left)
+}
+
 fn resolve_prefixes(path: &Path, following: &mut BTreeSet<PathBuf>) -> std::io::Result<PathBuf> {
     // In particular, a Windows drive-relative prefix can replace the absolute
     // package root when joined; it must not escape absolute-path comparison.

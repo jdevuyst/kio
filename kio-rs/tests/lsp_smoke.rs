@@ -10869,3 +10869,30 @@ fn cached_macro_result_diagnostics_use_each_callers_import() {
         assert_eq!(lsp.shutdown(), 0);
     }
 }
+
+#[test]
+fn declared_output_conflict_in_unsaved_package_clears_on_repair() {
+    let dir = TempDir::new("output-layout");
+    let valid = r#"pkg app; build { docs { md_src "guide" }; target js { out "web" } }"#;
+    let uri = path_to_file_uri(&dir.write("app.pkg.kio", valid));
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    lsp.send_notification("textDocument/didOpen", json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": valid.replace("web","out/docs")}}));
+    let report = wait_for_publish_version(&mut lsp, &uri, 1);
+    assert!(
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("overlap")),
+        "{report:?}"
+    );
+    send_full_text_change(&mut lsp, &uri, 2, valid);
+    let fixed = wait_for_publish_version(&mut lsp, &uri, 2);
+    assert_eq!(fixed["diagnostics"], json!([]), "{fixed:?}");
+    assert!(!dir.path().join("out").exists());
+    assert_eq!(lsp.shutdown(), 0);
+}

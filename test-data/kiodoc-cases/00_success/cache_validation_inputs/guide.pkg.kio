@@ -4,6 +4,7 @@ build {
   cache "out/.kio-cache/";
 
   docs {
-    md "."
-  }
+    md_src ".";
+    html_out ();
+  };
 }

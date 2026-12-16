@@ -27,6 +27,6 @@ The eight-thread run should finish noticeably faster on a
 multi-core machine; that's the wall-clock sanity check this
 fixture exists to demonstrate. The corpus is deliberately not
 committed to the goldens corpus: each snippet is trivially valid
-(`pub fn item_N(...)` whose body returns its arguments) and the
+(`pub fn item0(...)`, for example, calls the three host functions) and the
 test would just measure the typer's tiny constant overhead, not
 the per-snippet path.

@@ -5887,9 +5887,9 @@ pub struct BuildBlock {
     pub span: Span,
 }
 
-/// The resolved `docs { md …; support …; md_out …; html_out …; };` block.
+/// The resolved `docs { md_src …; support …; md_out …; html_out …; };` block.
 ///
-/// `md` is the markdown source tree (required when `docs` is
+/// `md_src` is the markdown source tree (required when `docs` is
 /// present). `support` names additional root module support-file
 /// directories for snippet validation. `md_out` / `html_out` name the
 /// output directories relative to the package root. An explicit unit
@@ -5898,7 +5898,7 @@ pub struct BuildBlock {
 pub struct BuildBlockDocs {
     pub trailing_trivia: Vec<crate::pass::lexer::Trivia>,
     pub leading_trivia: Vec<crate::pass::lexer::Trivia>,
-    /// `md "<path>";` — the markdown source tree. Required.
+    /// `md_src "<path>";` — the markdown source tree. Required.
     pub md: String,
     pub md_leading_trivia: Vec<crate::pass::lexer::Trivia>,
     /// `support "<path>";` — root module support-file directory.

@@ -18,9 +18,10 @@ fn package(source: &str) -> TempDir {
     let dir = TempDir::new().expect("create documentation package");
     fs::write(
         dir.path().join("pkg.pkg.kio"),
-        "pkg pkg;\nbuild { cache (); docs { md \".\"; md_out \"out/docs-md/\"; } }\nbridge { pkg; }\n",
+        "pkg pkg;\nbuild { cache (); docs { md_src \"guide\"; md_out \"out/docs-md/\"; } }\nbridge { pkg; }\n",
     )
     .unwrap();
+    fs::create_dir(dir.path().join("guide")).unwrap();
     fs::write(dir.path().join("pkg.kio"), source).unwrap();
     dir
 }
@@ -190,7 +191,11 @@ fn kiodoc_recursive_group_private_names_do_not_enter_package_scope() {
         let dir = package(
             "mod pkg;\nrec { type Hidden = Node; type { Node: . | Hidden { mk; get; }; }; }\n",
         );
-        fs::write(dir.path().join("input.md"), format!("[`{directive}`]\n")).unwrap();
+        fs::write(
+            dir.path().join("guide/input.md"),
+            format!("[`{directive}`]\n"),
+        )
+        .unwrap();
         let output = doc(dir.path(), &["check"]);
         if output.status.success() {
             escaped.push(directive);

@@ -165,6 +165,17 @@ pub(super) fn validate(plans: &BTreeMap<PathBuf, PackagePlan>) -> Result<OutputG
         }
     }
     let mut guard = OutputGuard::new(outputs)?;
+    for plan in plans.values() {
+        if let PackagePlan::Ready { inputs, .. } = plan
+            && let Some(block) = &inputs.manifest.package_file.build
+        {
+            guard
+                .layout
+                .collect(&inputs.root, block)
+                .map_err(|(_, message)| message)?;
+        }
+    }
+    guard.layout.validate().map_err(|(_, message)| message)?;
     let mut seen = BTreeSet::new();
     for plan in plans.values() {
         for path in plan.paths() {
@@ -300,7 +311,11 @@ mod tests {
                 conflict,
                 "{targets}"
             );
-            assert!(validate(&plans(&[dir.path()], &["js", "js"])).is_ok());
+            assert_eq!(
+                validate(&plans(&[dir.path()], &["js", "js"])).is_err(),
+                conflict,
+                "{targets}"
+            );
             let plan = prepare(dir.path(), &["js".to_owned(), "js".to_owned()]);
             assert!(matches!(plan, PackagePlan::Ready { selected, .. } if selected == [0]));
         }
@@ -334,6 +349,15 @@ mod tests {
             validate(&plans(&[dir.path()], &[]))
                 .unwrap_err()
                 .contains("conflicting output")
+        );
+        assert!(
+            validate(&plans(&[dir.path()], &["web", "web"]))
+                .unwrap_err()
+                .contains("conflicting output")
+        );
+        package(
+            dir.path(),
+            r#"target (js, "web") { out "out/web" }; target (js, "worker") { out "out/worker" }"#,
         );
         assert!(validate(&plans(&[dir.path()], &["web", "web"])).is_ok());
         assert!(

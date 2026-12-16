@@ -24,9 +24,9 @@ cp pkg.pkg.kio "$work/pkg.pkg.kio"
 for comment in 'file note' keyword slash segment terminator; do
   test "$(printf '%s\n' "$formatted" | grep -F -c "// $comment")" -eq 1
 done
-for comment in 'package name' 'package terminator' 'build opener' 'cache value' 'cache interior' 'docs opener' 'md value' 'string chunk' 'support value' 'md_out value' 'html value' 'target value' 'bridge opener'; do
+for comment in 'package name' 'package terminator' 'build opener' 'cache value' 'cache interior' 'docs opener' 'md_src value' 'string chunk' 'support value' 'md_out value' 'html_out value' 'target value' 'bridge opener'; do
   test "$(grep -F -c "// $comment" "$work/pkg.pkg.kio")" -eq 1
 done
-grep -F 'md "docs";' "$work/pkg.pkg.kio" >/dev/null
+grep -F 'md_src "docs";' "$work/pkg.pkg.kio" >/dev/null
 grep -F 'out "out/rust/"' "$work/pkg.pkg.kio" >/dev/null
 printf '%s\n' 'file-header and configuration comments preserved'

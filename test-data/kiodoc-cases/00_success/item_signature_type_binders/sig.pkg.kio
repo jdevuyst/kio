@@ -2,11 +2,11 @@ pkg sig;
 
 build {
   docs {
-    md ".";
-    html_out "out/"
-  }
+    md_src "docs";
+    html_out "out/";
+  };
 }
 
 bridge {
-  sig
+  sig;
 }

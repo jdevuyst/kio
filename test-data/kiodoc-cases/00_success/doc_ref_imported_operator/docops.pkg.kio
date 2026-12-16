@@ -2,11 +2,12 @@ pkg docops;
 
 build {
   docs {
-    md "."
-  }
+    md_src ".";
+    html_out ();
+  };
 }
 
 bridge {
   docops;
-  docops/**
+  docops/**;
 }

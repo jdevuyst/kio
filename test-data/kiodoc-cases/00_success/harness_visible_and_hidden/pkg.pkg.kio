@@ -2,6 +2,7 @@ pkg pkg;
 
 build {
   docs {
-    md ".";
+    md_src ".";
+    html_out ();
   };
 }

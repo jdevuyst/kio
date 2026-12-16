@@ -200,7 +200,7 @@ fn structured_doc_imported_operator_edit_passes_batch_checker() {
     let dir = TempDir::new("doc-completion-operator");
     dir.write(
         "app.pkg.kio",
-        "pkg app; build { cache (); docs { md \".\" } } bridge { app; app/** }",
+        "pkg app; build { cache (); docs { md_src \".\"; html_out () } } bridge { app; app/** }",
     );
     let provider = "mod app/provider; pub fn pair(a: ., b: .) -> . { a } pub fn identity(value: .) -> . { value } pub op _ + _ { impl pair }; pub op + _ { impl identity }; op _ - _ { impl pair };";
     let provider_path = dir.write("app/provider.kio", provider);
