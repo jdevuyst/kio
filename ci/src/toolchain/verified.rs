@@ -13,6 +13,13 @@ pub(crate) fn mypy_version(root: &Path) -> Result<String, String> {
 }
 
 impl Helper {
+    fn id(self) -> String {
+        match self {
+            Self::Cargo(name) => format!("cargo:{name}"),
+            Self::Mypy => "pipx:mypy".into(),
+        }
+    }
+
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Cargo(name) => name,
@@ -67,6 +74,42 @@ impl Pin {
     }
 }
 
+/// The printed commands use the same environment IDs and helper store
+/// as the failed probes. Helpers are installed in the development environment.
+pub(crate) fn install_pins(
+    repo: &Path,
+    missing: std::collections::BTreeSet<(Pin, Option<Helper>)>,
+    problem: &str,
+) -> Result<(), String> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut helpers = BTreeSet::new();
+    for (pin, helper) in missing {
+        if let Some(reason) = pin.restriction() {
+            return Err(format!("{problem}\n{reason}"));
+        }
+        groups.entry(pin.id).or_default().insert(pin.host);
+        if let Some(helper) = helper {
+            groups.entry("development").or_default().insert(pin.host);
+            helpers.insert(helper.id());
+        }
+    }
+    let mut commands = Vec::new();
+    for (id, hosts) in groups {
+        let mut args = vec![hosts.into_iter().collect::<Vec<_>>().join(",")];
+        if id != "development" {
+            args.push(format!("--environment={id}"));
+        } else if !helpers.is_empty() {
+            args.push(format!(
+                "--helpers={}",
+                helpers.iter().cloned().collect::<Vec<_>>().join(",")
+            ));
+        }
+        commands.push(args);
+    }
+    super::install_missing(repo, &commands, problem)
+}
+
 /// Verify the report plugin in the helper directory and select its compiler
 /// from the pinned Rust installation.
 pub(crate) fn cargo_helper(repo: &Path, helper: &'static str) -> Result<Environment, String> {
@@ -85,11 +128,7 @@ fn prepare(
     pins: &[Pin],
     helper: Option<Helper>,
 ) -> Result<Environment, String> {
-    let name = match helper {
-        Some(Helper::Cargo(name)) => Some(super::helpers::known(&format!("cargo:{name}"))?),
-        Some(Helper::Mypy) => Some("pipx:mypy"),
-        None => None,
-    };
+    let name = helper.map(|h| super::helpers::known(&h.id())).transpose()?;
     let recipe = super::recipe::Recipe::load(repo, pins, name.as_slice())?;
     from_recipe(repo, store, pins, &recipe)
 }
@@ -143,6 +182,25 @@ pub fn devcontainer(repo: &Path) -> Result<Environment, String> {
         repo,
         &["js".into(), "--helpers=npm:@devcontainers/cli".into()],
     )
+}
+
+/// Resolve the same development environment as an explicit toolchain
+/// request. The check itself never acquires an installer or reads stdin.
+pub(crate) fn for_check(from: &Path, args: &[&str]) -> Result<Environment, String> {
+    let selection = args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+    let request = super::request::Request::parse("env", &selection)?;
+    let repo = super::store::checkout(from)?;
+    let store = super::store::resolve(&repo)?;
+    let pins = &request.groups[0];
+    let recipe = super::recipe::Recipe::load(&repo, pins, &request.helpers)?;
+    let verify = || from_recipe(&repo, &store, pins, &recipe);
+    match verify() {
+        Ok(setup) => Ok(setup),
+        Err(problem) => {
+            super::install_missing(&repo, &[selection], &problem)?;
+            verify()
+        }
+    }
 }
 
 pub fn for_command(from: &Path, args: &[String]) -> Result<Environment, String> {

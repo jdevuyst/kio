@@ -12,7 +12,7 @@
 # last (specific pinned tool versions) so an unrelated tool bump
 # invalidates the smallest tail of layers.
 
-FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04 AS core
+FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04 AS minimal
 
 # Microsoft base ships: non-root `vscode` user with passwordless sudo,
 # git, curl, gnupg, ca-certificates, build-essential, locale wiring,
@@ -21,7 +21,7 @@ FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04 AS core
 
 # ----- git safe.directory ---------------------------------------------
 #
-# CI jobs run the container as root (see trailing USER directive); the
+# Website jobs start as root (see USER below). The
 # workspace mounted at `/__w/kio/kio` is owned by the runner host UID,
 # not root. Modern git refuses to operate on a repo whose top-level
 # dir is owned by a different user with "dubious ownership in
@@ -90,36 +90,42 @@ RUN apt-get update \
 
 # ----- mise-managed toolchains ---------------------------------------
 #
-# The image installs only core development tools. Language tools and helpers
+# The image uses the minimal development profile. Language tools and helpers
 # share the project root. Caller Cargo configuration remains in CARGO_HOME.
 #
 # The build-push workflow passes the GitHub token as a BuildKit secret
 # so GitHub-backed release metadata can authenticate without baking a
 # token into an image layer.
 
-ENV KIO_TOOLCHAINS_ROOT=/opt/kio-toolchain/.toolchains \
+# Dev Containers can remap the editor UID and adjust files under its home.
+ENV KIO_TOOLCHAINS_ROOT=/home/vscode/.toolchains \
     CARGO_HOME=/usr/local/cargo \
     BASH_ENV=/opt/kio-toolchain/activate.sh
 
+RUN install -d -o vscode -g vscode /opt/kio-toolchain "$CARGO_HOME"
 WORKDIR /opt/kio-toolchain
 COPY .mise/ .mise/
 COPY tools/toolchains tools/toolchains
 COPY .devcontainer/activate.sh activate.sh
-# Build the launcher in a writable context mount. The build tree and
-# downloaded Cargo registry stay out of the published image.
+# Install as the editor user. BuildKit mounts take numeric IDs. Keep the
+# registry, temporary launcher build and mise downloads out of the image.
+USER vscode
 ARG TARGETARCH
-RUN --mount=type=bind,source=ci,target=/opt/kio-toolchain/ci,rw \
-    --mount=type=cache,id=kio-cargo-$TARGETARCH,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=secret,id=github_token,required=false \
+RUN --mount=type=bind,source=ci,target=/tmp/kio-ci-src \
+    --mount=type=cache,id=kio-cargo-vscode-$TARGETARCH,target=/usr/local/cargo/registry,uid=1000,gid=1000,sharing=locked \
+    --mount=type=secret,id=github_token,uid=1000,required=false \
     set -eu; \
+    test "$(id -u)" = 1000; \
+    cp -R /tmp/kio-ci-src ci; \
     if [ -f /run/secrets/github_token ]; then \
         export MISE_GITHUB_TOKEN="$(cat /run/secrets/github_token)"; \
     fi; \
     ci=$(CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 sh ci/bootstrap.sh); \
-    "$ci" toolchain install --core; \
-    "$ci" toolchain env --core --format=sh > /opt/kio-toolchain/environment.sh; \
-    mkdir -p "$CARGO_HOME"; \
-    chmod -R a+rwX "$KIO_TOOLCHAINS_ROOT" "$CARGO_HOME"
+    "$ci" toolchain install --minimal; \
+    "$ci" toolchain env --minimal --format=sh > /opt/kio-toolchain/environment.sh; \
+    rm -rf -- ci "$KIO_TOOLCHAINS_ROOT/mise/cache"
+
+USER root
 
 # ----- interactive terminal guidance ---------------------------------
 #
@@ -131,6 +137,7 @@ RUN --mount=type=bind,source=ci,target=/opt/kio-toolchain/ci,rw \
 
 COPY .devcontainer/terminal-help.sh /usr/local/share/kio-devcontainer/terminal-help.sh
 RUN set -eu; \
+    chown root:root /opt/kio-toolchain /opt/kio-toolchain/environment.sh; \
     printf '%s\n' \
         '. /opt/kio-toolchain/activate.sh' \
         '[ -r /usr/local/share/kio-devcontainer/terminal-help.sh ] && . /usr/local/share/kio-devcontainer/terminal-help.sh' \
@@ -156,28 +163,10 @@ RUN set -eu; \
 # from `/opt/kio-extension/kio.vsix` rather than rebuilding the
 # extension from source.
 
-FROM core AS development
+FROM minimal AS development
 COPY .devcontainer/kio.vsix /opt/kio-extension/kio.vsix
 
-# Image default user is root (no trailing USER directive). Two
-# consumers, two contexts:
-#
-#   - Dev containers (Codespaces / local "Reopen in Container") —
-#     the dev container CLI honours `remoteUser: vscode` in
-#     `.devcontainer/devcontainer.json` and attaches as the vscode
-#     user. The Microsoft base image already creates that user with
-#     passwordless sudo, so interactive work runs as vscode without
-#     a Dockerfile USER directive.
-#
-#   - CI jobs (`.github/workflows/ci.yml`'s `container:` directive)
-#     — no devcontainer.json applies, so the image default user is
-#     used. Running as root lets `actions/checkout` and the rest of
-#     the runner tooling write to GitHub's `/__w/_temp/` mounts
-#     (owned by the runner host UID, not 1000); a trailing
-#     `USER vscode` directive made `actions/checkout` fail with
-#     `EACCES: permission denied`.
-#
-# An explicit trailing `USER root` makes this unambiguous to both
-# BuildKit (cache-key includes USER directives) and to a reader.
-
+# Pages and release website jobs need root to write GitHub's checkout
+# mounts. Dev Containers and Codespaces use remoteUser: vscode for
+# lifecycle hooks, editor processes and terminals.
 USER root

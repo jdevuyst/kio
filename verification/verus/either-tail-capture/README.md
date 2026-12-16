@@ -71,6 +71,12 @@ and the abstract checks.
   This proof does not verify address uniqueness, Rust lifetimes, or the
   validator's lexical-resolution rules. Production resolves ordinary local
   paths in [routing](../../../kio-rs/src/pass/route.rs).
+- **Capture map.** The proof requires a well-formed map on entry and
+  establishes that it stays well formed after each local step. The
+  production scan starts with an empty memo. It only reads the memo and
+  inserts flags keyed by stable node addresses. Neither the key nor its
+  hash changes while stored. The child and fresh-scan contracts carry this
+  property through the same induction as the capture flags.
 - **Map and iterator operations.** The adapters use native `HashMap`
   operations. Their contracts specify lookup, removal, insertion, and
   restoring the removed entries via `extend`. The ordinary function's

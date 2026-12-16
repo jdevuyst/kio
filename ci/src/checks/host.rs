@@ -52,6 +52,7 @@ impl Profile {
     pub fn prepare(
         self,
         probes: &mut crate::plan::Probes<'_>,
+        preview: bool,
         options: &Options<'_>,
     ) -> Result<(Selection<'static>, Inventory), String> {
         if let Some((witness, endpoints)) = &options.witness {
@@ -59,7 +60,7 @@ impl Profile {
                 return Err("baseline tools require an independent host client".into());
             }
             let selection = witness.selection(*endpoints);
-            let inventory = probes.inventory(&selection)?;
+            let inventory = probes.for_checks(&selection, preview)?;
             return Ok((selection, inventory));
         }
         let mut selection = Selection::parse(
@@ -86,7 +87,7 @@ impl Profile {
                 }
             }
         }
-        let inventory = probes.inventory(&selection)?;
+        let inventory = probes.for_checks(&selection, preview)?;
         for (host, version) in exact {
             if !inventory
                 .installed

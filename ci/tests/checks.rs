@@ -2238,6 +2238,44 @@ fn tool_plan_reads_current_checkout_with_no_installed_manager() {
             String::from_utf8_lossy(&output.stderr)
         )
     };
+    let core = plan(&["--core"], 0);
+    for (helper, file) in [
+        ("lean", "verification/lean/lean-toolchain"),
+        ("verus", "verification/verus/verus-version"),
+    ] {
+        let pin = fs::read_to_string(fixture.join(file)).unwrap();
+        let version = pin.trim().trim_start_matches("leanprover/lean4:v");
+        let expected = format!("Helper: http:kio-{helper}@{version}");
+        assert_eq!(
+            core.lines().any(|line| line == expected),
+            !cfg!(windows),
+            "{core}"
+        );
+    }
+    #[cfg(unix)]
+    {
+        let refusal = p
+            .command(env!("CARGO_BIN_EXE_kio-ci"))
+            .env("KIO_TOOLCHAINS_ROOT", &store)
+            .env_remove("CI")
+            .args(["test", "run", "verify-proofs"])
+            .output()
+            .unwrap();
+        assert_eq!(refusal.status.code(), Some(2), "{refusal:?}");
+        let text = String::from_utf8(refusal.stderr).unwrap();
+        let command = text
+            .lines()
+            .find_map(|line| {
+                line.trim()
+                    .strip_prefix("./ci/target/debug/kio-ci toolchain install ")
+            })
+            .expect(&text);
+        let recovery = plan(&command.split_whitespace().collect::<Vec<_>>(), 0);
+        for tool in ["http:kio-lean", "http:kio-verus"] {
+            assert!(recovery.contains(tool), "{recovery}");
+        }
+        assert!(!text.contains("[y/N]") && !store.exists(), "{text}");
+    }
     let current = plan(&["js,ts,python,rust,java,swift,go,haskell"], 0);
     for name in [
         "mise",

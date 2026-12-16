@@ -68,7 +68,7 @@ pub(super) fn select(
         let path = root.join("config");
         if !path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             return Err(format!(
-                "missing toolchain configuration at {}. Run kio-ci toolchain install first",
+                "missing toolchain configuration at {}",
                 path.display()
             ));
         }
@@ -95,9 +95,7 @@ pub(super) fn select(
             }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let writer = writer.ok_or(
-                "missing configuration snapshot. Run kio-ci toolchain install for this environment",
-            )?;
+            let writer = writer.ok_or("missing configuration snapshot for this environment")?;
             let stage = directory(writer.staging(), "configuration")?;
             let result = (|| -> io::Result<()> {
                 for (name, bytes) in files {

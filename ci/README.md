@@ -330,7 +330,7 @@ with curl and tar, packages the extension in a separate directory,
 runs the checkout's post-attach hook and asks the server to list its
 extensions. This uses the development container's Rust and Node.js
 tools. If the checkout's tool configuration has changed since the
-image was built, run `ci/target/debug/kio-ci toolchain install --core`
+image was built, run `ci/target/debug/kio-ci toolchain install --minimal`
 in the container before testing. The attach hook reuses the launcher
 that started the test. It does not need a graphical display.
 
@@ -361,7 +361,11 @@ redirected streams, setup only prints the commands. Use `toolchain plan`
 with the same selection to inspect the versions before installation.
 
 - `toolchain install --core` installs Node, TypeScript, Python, Rust and
-  development helpers on Linux and macOS. Windows core provides Rust.
+  development helpers including Lean, Lake and Verus on Linux and macOS.
+  Windows core provides Rust.
+- `toolchain install --minimal` omits only the proof tools. The development
+  image and editor hooks use this profile. Run `test run --exclude=verify-proofs`
+  to exercise the other checks with available backends.
 - `toolchain install --core --supported-set` adds all development
   backends supported on this OS. Use `--for-tests` separately to add
   baseline versions.
@@ -369,6 +373,14 @@ with the same selection to inspect the versions before installation.
   general helper. For several helpers, separate mise IDs with commas.
   Include the language used by the helper, such as `rust` for Cargo tools.
   `toolchain env`, `verify` and `key` accept the same helper selections.
+
+If a selected check needs a missing managed tool, `test run` shows the
+`toolchain install` command before asking for permission in a terminal.
+Only `y` or `yes` starts setup. Declining, pressing Enter, running in CI
+or redirecting a standard stream leaves the installation untouched and
+stops the run. A successful installation is verified before work starts.
+Preview never installs tools. Discovery can skip optional backends and
+an exact local version still has to be available locally.
 
 You can also choose individual languages. For example, install the pinned
 TypeScript checker and its matching Node runtime with

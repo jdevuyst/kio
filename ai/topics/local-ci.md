@@ -491,8 +491,8 @@ not require running a deliberately excluded dynamic stress row.
 Start ordinary checks natively. Use `kio-ci test run` to draw one
 available backend per case, or add `--all-impls` to run every available
 backend. Check the reported tools and cover each affected backend explicitly.
-Before a broad run, verify that `lean --version` and `${VERUS:-verus} --version`
-match the repository pins in the environment that will run the gate.
+Before a broad run, use `kio-ci toolchain verify --core` in the gate
+environment. This includes the pinned Lean and Verus releases.
 
 Use `--keep-logs=DIR` and retain the revision, command and seeds. After a
 disconnect, check whether the original run is alive before restarting it. Use

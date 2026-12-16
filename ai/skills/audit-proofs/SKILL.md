@@ -13,6 +13,8 @@ Follow claims to their owners, including library arguments in the
 [evidence](../../../evidence/README.md).
 
 1. Start with the [proof index](../../../PROOFS.md) and follow each entry to its evidence. Check the written arguments and the executable Lean and Verus subjects in the reverse direction as well.
+   Confirm that the standalone suite and CI check the same releases and
+   that setup owns provisioning. Exercise missing-tool behavior after changes.
    Record one entry for each obligation, including ones whose proof is missing.
    Independently read the current contracts and inspect the implementation for
    decisions that rely on an invariant, such as skipping evaluation on a cache

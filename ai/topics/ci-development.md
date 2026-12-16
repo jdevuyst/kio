@@ -49,6 +49,12 @@ fixture and run the displayed client against its own generated files.
 Verify that a changed example or missing required tool fails. Check the
 reported coverage separately for pages with optional tools.
 
+When adding a check that needs managed tools, register its selection with
+the planner. Use the shared toolchain installer and recheck the selection
+after installation. Never download or install a tool in a test worker.
+Test a missing store and a declined prompt. Preview, redirected streams
+and CI must never start installation. Preserve optional host discovery.
+
 For `kio-ci test run verify-proofs`, pass the retained all-features Kio
 and reduced Kio′ binaries to the standalone verification suite. Keep
 corpus overrides out of this check. Exercise both the independent command

@@ -156,9 +156,19 @@ function terminalCompiler(directory, login = false, options = {}) {
   return parts[1].trim();
 }
 
+// mise can hard-link cached files into a new installation. Write access
+// alone does not allow the editor user to change executable permissions.
+function checkToolchainStore(directory, uid) {
+  assert.ok(directory && path.isAbsolute(directory), 'expected an absolute toolchain store path');
+  fs.accessSync(directory, fs.constants.W_OK);
+  const foreign = command('find', [directory, '!', '-uid', String(uid), '-print', '-quit']);
+  assert.equal(foreign, '', `toolchain path belongs to another user: ${foreign}`);
+}
+
 function tools(commit) {
   nonroot(process.getuid());
   assert.equal(command('id', ['-un']), 'vscode');
+  checkToolchainStore(process.env.KIO_TOOLCHAINS_ROOT, process.getuid());
   assert.equal(process.env.KIO_BIN, `${workspace}/kio-rs/target/debug/kio`);
   assert.equal(process.env.CARGO_HOME, '/home/vscode/.cargo');
   const versions = {};
@@ -555,6 +565,12 @@ async function selftest(compiler) {
   const scratch = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'kio-acceptance-selftest-'));
   try {
     if (process.platform === 'linux') {
+      const store = path.join(scratch, 'toolchain store');
+      const cache = path.join(store, 'mise', 'cache');
+      fs.mkdirSync(cache, { recursive: true });
+      fs.writeFileSync(path.join(cache, 'tool'), 'tool');
+      checkToolchainStore(store, process.getuid());
+      assert.throws(() => checkToolchainStore(store, process.getuid() + 1), /another user/);
       const checkout = path.join(scratch, 'terminal-checkout');
       const home = path.join(scratch, 'terminal-home');
       const compiler = path.join(checkout, 'kio-rs/target/debug/kio');

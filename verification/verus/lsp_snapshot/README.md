@@ -23,9 +23,11 @@ or that every LSP operation uses this guard.
 
 `prepare_focused.py` extracts the actual focused-result publication predicate,
 `document`, `Snapshot::id`, and `OpenDocument::version` from production Rust.
-Verus checks the resulting code with modeled scalar URIs/paths and standard
-BTreeMap specifications: a closed document, missing focused lifecycle, wrong
-path, or older watermark rejects. `Snapshot::covers` remains an external
+Verus checks this code with scalar URI and path identities. It requires
+well-formed `BTreeMap` values for documents and focused analyses. Production
+uses the standard map operations with owned URI keys whose ordering stays
+fixed while stored. The guard rejects a closed document, a missing focused
+lifecycle, a wrong path or an older watermark. `Snapshot::covers` remains an external
 body in that proof, so version coverage itself is not verified by it. The
 watermark-deletion control must fail the intended postcondition. Unique,
 monotonic snapshot IDs and lifecycle ownership remain premises.

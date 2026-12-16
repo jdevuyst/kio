@@ -83,7 +83,9 @@ proof fn refresh_lineage(chain: Seq<Publication>, i: int)
     requires
         0 <= i < chain.len(),
         forall|j: int| 0 <= j <= i ==> matches_snapshot(chain[j].header, chain[j].identity),
-        forall|j: int| 0 < j <= i ==> valid_receipt(chain[j-1].header, (#[trigger] chain[j]).identity,
+        // Trigger on the receipt being checked. A trigger on chain[j] also
+        // asks for chain[j-1], recursively instantiating earlier receipts.
+        forall|j: int| 0 < j <= i ==> #[trigger] valid_receipt(chain[j-1].header, chain[j].identity,
             chain[j-1].identity.key, chain[j-1].identity.body, chain[j-1].mask, chain[j].mask,
             chain[j-1].decoded),
     ensures

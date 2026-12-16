@@ -1,15 +1,15 @@
 # Dev container
 
-This directory defines the Kio dev container: a core image consumed by
+This directory defines the Kio dev container: an image used by
 local VS Code "Reopen in Container", GitHub Codespaces, and the Pages build.
 The Linux test gate instead installs the shared mise tool pins directly
 on its hosted runner.
 The shared owner verifies the pinned mise bootstrap; the project configuration `.mise/config.toml` and
-`.mise/mise.lock` pin both the core tools the image installs and the target
+`.mise/mise.lock` pin both the tools the image installs and the target
 extras CI installs on demand. The lifecycle hooks wired in
 `devcontainer.json` (`on-create.sh`, `update-content.sh`,
-`post-attach.sh`) reconcile the mounted checkout's core environment with the image's
-owned `/opt/kio-toolchain/.toolchains` pool, warm Cargo
+`post-attach.sh`) use the editor user's tools in
+`/home/vscode/.toolchains`, warm Cargo
 registries, install npm dependencies, build the `kio` binary the editor's
 language server runs (`refresh-kio.sh`), and install the baked vscode-kio
 extension into the editor (`find-code-cli.sh` locates the CLI that
@@ -116,7 +116,7 @@ actually builds the Dockerfile. The other pulls the result.
 
 | | Triggered by | Produces | Consumed by |
 | --- | --- | --- | --- |
-| `.github/workflows/devcontainer-candidate.yml`, called by release publication or `devcontainer-publish.yml` | a release, monthly schedule or `workflow_dispatch` after image inputs change | An accepted Docker image at `ghcr.io/jdevuyst/kio-devcontainer` containing the core toolchain **and** the inspected vscode-kio `kio.vsix` at `/opt/kio-extension/kio.vsix` | The Pages build job (via `container:`); local "Reopen in Container"; Codespaces (both regular launches and prebuilds, via the `image:` field in `devcontainer.json`) |
+| `.github/workflows/devcontainer-candidate.yml`, called by release publication or `devcontainer-publish.yml` | a release, monthly schedule or `workflow_dispatch` after image inputs change | An accepted Docker image at `ghcr.io/jdevuyst/kio-devcontainer` containing the minimal toolchain and the inspected vscode-kio `kio.vsix` at `/opt/kio-extension/kio.vsix` | The Pages build job (via `container:`); local "Reopen in Container"; Codespaces (both regular launches and prebuilds, via the `image:` field in `devcontainer.json`) |
 | Codespaces prebuild (configured in the UI — see below) | the path-filter list below, plus the schedule chosen in the UI | A Codespaces snapshot stored by GitHub's Codespaces service (not a Docker image) | Codespace launches |
 
 `devcontainer.json` references the published image via `"image":
@@ -126,20 +126,35 @@ flows: publish workflow rebuilds the image → next Codespaces
 prebuild pulls the new `:latest` and re-runs the lifecycle scripts
 on top of it. One Dockerfile build per change, not two.
 
-The GHCR image carries the mise-managed core toolchain (`cargo`, `node`,
-Python, tree-sitter, lints, etc.) **plus** the pre-built vscode-kio
-extension (`.vsix`). Go, Swift, Java, and Haskell stay pinned in
-`.mise/config.toml` and `.mise/mise.lock` as backend extras. Linux CI selects them
-with `kio-ci toolchain install` before invoking `kio-ci test run`. When those extras
-need distro shared libraries, the launcher installs them through
-`mise bootstrap packages apply apt:...`.
-Interactive terminals print a one-time hint listing compatible local tools,
-available backends and the command to install more. Image shells load a fixed core selection;
-explicit `kio-ci exec --toolchain=…` selections take precedence, including in child shells.
-The owner reconciles changed checkout pins without editing a user's global mise
-configuration or Cargo configuration. The non-root `vscode` user can update
-both languages and helpers under `KIO_TOOLCHAINS_ROOT`. Set
-`KIO_DEVCONTAINER_HIDE_TARGET_HELP=1` to suppress that hint.
+The image builds the launcher and installs `--minimal` as `vscode`. The editor
+hooks use the same profile. It includes Node.js, TypeScript, Python, Rust
+and the development helpers for checks outside `verify-proofs`. The image
+also carries the pre-built editor extension.
+
+For the proof tools, run `ci/target/debug/kio-ci toolchain install --core`.
+To run the other checks with the available backends, use
+`ci/target/debug/kio-ci test run --exclude=verify-proofs`.
+
+Add Go, Java, Swift or Haskell from the checkout root as needed.
+For example, to install Go and check the selected compiler, run
+
+```sh
+ci/target/debug/kio-ci toolchain install go
+ci/target/debug/kio-ci exec --toolchain=go -- go version
+```
+
+Use `toolchain install --supported-set` for all supported languages.
+Add `--for-tests` to prepare the pinned test versions. Setup can request
+administrator access for system libraries. The editor user owns the
+language tools and helpers under `KIO_TOOLCHAINS_ROOT`.
+
+Interactive terminals show the available backends and compatible local tools
+once. Set `KIO_DEVCONTAINER_HIDE_TARGET_HELP=1` to hide that hint.
+Image shells load the minimal profile. An explicit `kio-ci exec --toolchain=…`
+selection takes precedence, including in child shells. Setup uses the
+checkout's pins and leaves the user's global mise and Cargo configuration
+alone.
+
 The Codespaces snapshot adds the repo cloned and the lifecycle scripts
 already run (`cargo fetch` done, `npm ci` done, the extension installed
 into the editor from the baked `.vsix`), so a Codespace boots in seconds

@@ -372,6 +372,8 @@ def verify(verus, root, name, model, valid, *, expected_goal=None):
             sys.exit(f"{name}: proof failed\n{result.stdout}")
         print(next(line for line in result.stdout.splitlines() if line.startswith("verification results::")))
     else:
+        if "resource limit (rlimit) exceeded" in result.stdout:
+            sys.exit(f"{name}: solver ran out of resources\n{result.stdout}")
         if result.returncode == 0 or "postcondition not satisfied" not in result.stdout:
             sys.exit(f"{name}: expected a failed postcondition\n{result.stdout}")
         if expected_goal and expected_goal not in result.stdout:

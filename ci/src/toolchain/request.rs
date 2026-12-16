@@ -1,7 +1,9 @@
 //! Resolve the entire request before taking any installation locks.
 //! All tools that share an environment can be installed together.
 use super::{
-    CATALOG, Endpoints, Host, languages,
+    CATALOG, Endpoints, Host,
+    helpers::Profile,
+    languages,
     verified::{Pin, selection},
 };
 use std::collections::BTreeMap;
@@ -37,7 +39,7 @@ impl Request {
     pub fn parse(action: &str, args: &[String]) -> Result<Self, String> {
         let (mut choice, mut environment, mut baseline, mut endpoint, mut tests) =
             (None, None, None, None, false);
-        let mut core = false;
+        let mut profile = None;
         let mut extra = None;
         for arg in args {
             match arg.as_str() {
@@ -45,7 +47,9 @@ impl Request {
                 "--portability-set" if choice.is_none() => {
                     choice = Some(Choice::Set(Set::Portability))
                 }
-                "--core" if !core => core = true,
+                "--minimal" if profile.is_none() => profile = Some(Profile::Minimal),
+                "--core" if profile.is_none() => profile = Some(Profile::Core),
+                "--minimal" | "--core" => return Err("select --minimal or --core once".into()),
                 value if value.starts_with("--helpers=") && extra.is_none() => {
                     extra = value.strip_prefix("--helpers=")
                 }
@@ -74,7 +78,7 @@ impl Request {
         }
         let os = std::env::consts::OS;
         let explicit = matches!(choice, Some(Choice::Explicit(_)));
-        if (core || extra.is_some())
+        if (profile.is_some() || extra.is_some())
             && (tests || baseline.is_some() || environment.is_some() || action == "list")
         {
             return Err("helpers require a single development environment".into());
@@ -82,7 +86,7 @@ impl Request {
         let mut hosts = match choice {
             Some(Choice::Explicit(names)) => languages(names.split(','))?,
             Some(Choice::Set(set)) => platform(os, set)?,
-            None if core => Vec::new(),
+            None if profile.is_some() => Vec::new(),
             None if matches!(action, "install" | "env") => {
                 return Err(format!("{action} requires languages or an explicit set"));
             }
@@ -90,7 +94,7 @@ impl Request {
             None => platform(os, Set::Supported)?,
         };
         let mut helpers = Vec::new();
-        if core {
+        if let Some(profile) = profile {
             let names = if os == "windows" {
                 "rust"
             } else {
@@ -102,7 +106,7 @@ impl Request {
                 }
             }
             if os != "windows" {
-                helpers.extend_from_slice(super::helpers::CORE);
+                helpers.extend(profile.helpers());
             }
         }
         if let Some(names) = extra {
@@ -199,12 +203,19 @@ mod tests {
 
     #[test]
     fn export_and_key_use_the_same_selection_as_install() {
-        for set in ["--portability-set", "--supported-set", "rust"] {
+        for set in [
+            "--portability-set",
+            "--supported-set",
+            "rust",
+            "--minimal",
+            "--core",
+        ] {
             let args = [set.to_owned()];
             let install = Request::parse("install", &args).unwrap();
-            for action in ["key", "env"] {
+            for action in ["plan", "key", "env", "verify"] {
                 let request = Request::parse(action, &args).unwrap();
                 assert_eq!(request.groups, install.groups);
+                assert_eq!(request.helpers, install.helpers);
                 assert_eq!(request.groups.len(), 1);
             }
         }
@@ -237,6 +248,35 @@ mod tests {
     }
 
     #[test]
+    fn minimal_omits_only_the_proof_helpers() {
+        let minimal = Request::parse("install", &["--minimal".into()]).unwrap();
+        let core = Request::parse("install", &["--core".into()]).unwrap();
+        assert_eq!(minimal.groups, core.groups);
+        if cfg!(windows) {
+            assert!(minimal.helpers.is_empty());
+        } else {
+            let mut combined = minimal.helpers.clone();
+            for id in ["http:kio-lean", "http:kio-verus"] {
+                assert!(!combined.contains(&id));
+                combined.push(id);
+            }
+            assert_eq!(combined, core.helpers);
+            for id in ["http:kio-firefox", "pipx:mypy", "yamllint"] {
+                assert!(minimal.helpers.contains(&id));
+            }
+        }
+        for flags in [
+            ["--minimal", "--core"],
+            ["--core", "--minimal"],
+            ["--minimal", "--minimal"],
+            ["--minimal", "--for-tests"],
+            ["--minimal", "--environment=development"],
+        ] {
+            assert!(Request::parse("install", &flags.map(String::from)).is_err());
+        }
+    }
+
+    #[test]
     fn core_includes_only_the_common_tools_and_combines_without_duplicates() {
         let core = Request::parse("install", &["--core".into()]).unwrap();
         let names = core.hosts.iter().map(|h| h.name).collect::<Vec<_>>();
@@ -245,7 +285,8 @@ mod tests {
             assert!(core.helpers.is_empty());
         } else {
             assert_eq!(names, ["js", "ts", "python", "rust"]);
-            assert_eq!(core.helpers, super::super::helpers::CORE);
+            assert!(core.helpers.contains(&"http:kio-lean"));
+            assert!(core.helpers.contains(&"http:kio-verus"));
         }
         let all = Request::parse("env", &["--core".into(), "--supported-set".into()]).unwrap();
         let names = all

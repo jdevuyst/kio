@@ -78,20 +78,80 @@ fn choose(
     }
 }
 
+fn interactive() -> bool {
+    env::var_os("CI").is_none()
+        && io::stdin().is_terminal()
+        && io::stdout().is_terminal()
+        && io::stderr().is_terminal()
+}
+
+// Print the complete, repeatable request before asking. Both refusal and
+// noninteractive failure leave the same recovery instructions on screen.
+fn confirm_install(
+    commands: &[Vec<String>],
+    input: Option<impl BufRead>,
+    mut out: impl Write,
+) -> io::Result<bool> {
+    for args in commands {
+        writeln!(
+            out,
+            "  ./ci/target/debug/kio-ci toolchain install {}",
+            args.join(" ")
+        )?;
+    }
+    let Some(mut input) = input else {
+        return Ok(false);
+    };
+    if cfg!(target_os = "linux") {
+        writeln!(
+            out,
+            "Linux setup may request administrator access for system packages."
+        )?;
+    }
+    write!(out, "Install the required tools now? [y/N] ")?;
+    out.flush()?;
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
+}
+
+pub(crate) fn install_missing(
+    repo: &std::path::Path,
+    commands: &[Vec<String>],
+    problem: &str,
+) -> Result<(), String> {
+    eprintln!("Required tools unavailable. {problem}\nTo install them, run");
+    if !confirm_install(
+        commands,
+        interactive().then(|| io::stdin().lock()),
+        io::stderr().lock(),
+    )
+    .map_err(|e| format!("toolchain selection: {e}"))?
+    {
+        return Err("required tools unavailable, no checks started".into());
+    }
+    for args in commands {
+        let command = std::iter::once("install".to_owned())
+            .chain(args.iter().cloned())
+            .collect::<Vec<_>>();
+        super::inspect(repo, &command)?;
+    }
+    Ok(())
+}
+
 pub(super) fn prompt() -> Result<Option<Vec<String>>, String> {
     let core = Choice::new(&["--core"])?;
     let mut all = Choice::new(&["--core", "--supported-set"])?;
     all.languages.retain(|name| !core.languages.contains(name));
     all.helpers -= core.helpers;
     let all = (!all.languages.is_empty()).then_some(all);
-    let terminal = env::var_os("CI").is_none()
-        && io::stdin().is_terminal()
-        && io::stdout().is_terminal()
-        && io::stderr().is_terminal();
     choose(
         core,
         all,
-        terminal.then(|| io::stdin().lock()),
+        interactive().then(|| io::stdin().lock()),
         io::stderr().lock(),
     )
     .map_err(|e| format!("toolchain selection: {e}"))
@@ -100,6 +160,32 @@ pub(super) fn prompt() -> Result<Option<Vec<String>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_needs_a_terminal_and_explicit_consent() {
+        let commands = [
+            vec!["--core".to_owned()],
+            vec!["rust".to_owned(), "--for-tests".to_owned()],
+        ];
+        for (input, expected) in [
+            (None, false),
+            (Some(""), false),
+            (Some("\n"), false),
+            (Some("no\n"), false),
+            (Some("yesterday\n"), false),
+            (Some("y\n"), true),
+            (Some(" YES \n"), true),
+        ] {
+            let mut out = Vec::new();
+            assert_eq!(
+                confirm_install(&commands, input.map(str::as_bytes), &mut out).unwrap(),
+                expected
+            );
+            let text = String::from_utf8(out).unwrap();
+            assert!(text.starts_with("  ./ci/target/debug/kio-ci toolchain install --core\n  ./ci/target/debug/kio-ci toolchain install rust --for-tests\n"));
+            assert_eq!(text.ends_with("[y/N] "), input.is_some());
+        }
+    }
 
     #[test]
     fn no_implicit_install_or_hidden_choice() {

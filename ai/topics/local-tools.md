@@ -18,7 +18,9 @@ process semantics used on each platform. See [CI development](ci-development.md)
 
 For each changed script, review its actual callers, state applicable platforms, and provide focused evidence there. ShellCheck verifies shell syntax, not the portability of external utilities. Existing non-portable paths remain repair work rather than authority for more platform-specific machinery.
 
-`.devcontainer/` is the canonical core build and test environment for Kio.
+The image and editor hooks in `.devcontainer/` use `--minimal`. This keeps
+the development tools for checks outside `verify-proofs`, including Firefox
+and Python. Install `--core` before a full gate to include the proof tools.
 The container and hosted CI use the shared provisioning owner described below.
 Exact tool requests remain in the project mise configuration and locks; optional Cargo-backed
 audit/report tools use [`.mise/config.optional.toml`](../../.mise/config.optional.toml) so they
@@ -136,8 +138,8 @@ PATH or in mise. It cannot establish that a pinned environment works.
 
 Run `kio-ci toolchain plan --core` to inspect ordinary development
 setup and `kio-ci toolchain install --core` to install it. On Linux
-and macOS this includes Node.js, TypeScript, Python, Rust and general
-helpers. Windows selects Rust. Use `--supported-set` to select the
+and macOS this includes Node.js, TypeScript, Python, Rust, Lean, Lake,
+Verus and general helpers. Windows selects Rust. Use `--supported-set` to select the
 supported development languages or `--portability-set` to reproduce
 the native compiler jobs. Use explicit names for a subset.
 
@@ -157,6 +159,11 @@ requests and route-specific download identities belong to `.mise/config.toml`/`.
 `kio-ci toolchain` owner maps languages and implementation selectors to
 dependencies; its handlers own setup and verification. Do not introduce another
 language/version table in a facade, workflow, or documentation.
+
+Declare each required managed tool through this same owner, including tools
+used only by a single check. Keep installation out of test drivers. Offer the
+verified install request before scheduling work, with explicit consent in a
+terminal and a printable recovery command for declined or unattended runs.
 
 `tools/toolchains/mise.version` and `mise.sha256` pin and verify the provisioning
 bootstrap. `rustup.toml` owns the exact Rustup bootstrap; the mise Rust request

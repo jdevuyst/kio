@@ -43,6 +43,6 @@ ci=${KIO_DEVCONTAINER_CI:-}
 if [ -z "$ci" ]; then
   ci=$(sh ci/bootstrap.sh)
 fi
-toolchain_exports=$("$ci" toolchain env --core --format=sh)
+toolchain_exports=$("$ci" toolchain env --minimal --format=sh)
 eval "$toolchain_exports"
 ( cd kio-rs && "$ci" exec cargo build --bin kio )

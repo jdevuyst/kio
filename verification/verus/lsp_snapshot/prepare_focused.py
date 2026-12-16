@@ -18,6 +18,7 @@ assert document.count("-> Option<&OpenDocument> {") == 1
 document = document.replace(
     "-> Option<&OpenDocument> {",
     """-> (ret: Option<&OpenDocument>)
+        requires btree_map_wf(&self.documents),
         ensures
             ret is Some <==> self.documents@.contains_key(*uri),
     {""",
@@ -29,6 +30,9 @@ assert extract(snapshot, "id").count("-> SnapshotId {") == 1
 focus = focus.replace(
     "-> bool {",
     """-> (obsolete: bool)
+        requires
+            btree_map_wf(&self.documents),
+            btree_map_wf(&self.focused_by_uri),
         ensures
             !self.documents@.contains_key(*uri) ==> obsolete,
             !self.focused_by_uri@.contains_key(*uri) ==> obsolete,
@@ -45,7 +49,7 @@ for name, check in [("original", focus), ("negative", focus.replace(watermark, "
     text = r"""
 use std::collections::BTreeMap;
 use vstd::prelude::*;
-use vstd::std_specs::btree::group_btree_axioms;
+use vstd::std_specs::btree::{btree_map_wf, group_btree_axioms};
 
 verus! {
 broadcast use group_btree_axioms;

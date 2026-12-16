@@ -32,6 +32,45 @@ impl Selection<'_> {
         pins
     }
 
+    /// Offer only environments required to make this selection runnable.
+    /// Optional discoveries and exact local versions are outside the
+    /// installer's control. A named sample may omit the lower endpoint.
+    fn missing(&self, installed: &[Installation]) -> BTreeSet<(Pin, Option<Helper>)> {
+        let mut needs = BTreeSet::new();
+        if self.pool == Pool::Discover {
+            return needs;
+        }
+        for request in &self.requests {
+            let Versions::Policy(policy) = request.versions else {
+                continue;
+            };
+            for baseline in request.baselines() {
+                let Some(range) = request.support(baseline) else {
+                    continue;
+                };
+                if request.choices(range, installed, self.pool).is_ok() {
+                    continue;
+                }
+                let endpoints = match policy {
+                    Policy::Lower => Endpoints::Lower,
+                    Policy::Both => Endpoints::Both,
+                    Policy::Sample if self.pool == Pool::Pinned => Endpoints::Both,
+                    Policy::Any | Policy::Sample | Policy::Upper => Endpoints::Upper,
+                };
+                for pin in endpoints.pins(request.host, range) {
+                    let present = installed.iter().any(|tool| {
+                        tool.host == pin.host
+                            && matches!(tool.origin, Origin::Verified {id, ..} if id == pin.id)
+                    });
+                    if !present {
+                        needs.insert((pin, request.helper()));
+                    }
+                }
+            }
+        }
+        needs
+    }
+
     pub fn inventory(&self, store: &Path, repo: &Path) -> Result<Inventory, String> {
         Probes::new(repo, store).inventory(self)
     }
@@ -89,6 +128,31 @@ impl<'a> Probes<'a> {
             local: BTreeMap::new(),
             pinned: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn for_checks(
+        &mut self,
+        selection: &Selection<'_>,
+        preview: bool,
+    ) -> Result<Inventory, String> {
+        let inventory = self.inventory(selection)?;
+        if !preview && let Err(problem) = selection.resolve(&inventory.installed) {
+            let missing = selection.missing(&inventory.installed);
+            if !missing.is_empty() {
+                let details = inventory
+                    .failures
+                    .iter()
+                    .chain(std::iter::once(&problem))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                crate::toolchain::verified::install_pins(self.repo, missing, &details)?;
+                // Installation changes PATH discovery and cached failures alike.
+                *self = Self::new(self.repo, self.store);
+                return self.inventory(selection);
+            }
+        }
+        Ok(inventory)
     }
 
     pub fn inventory(&mut self, selection: &Selection<'_>) -> Result<Inventory, String> {
@@ -281,6 +345,31 @@ impl Request<'_> {
 mod probe_tests {
     use super::*;
     use crate::toolchain::{CATALOG, Environment};
+
+    #[test]
+    fn install_offers_respect_the_pool_and_the_consumer() {
+        let missing = |args: &[&str]| {
+            Selection::parse(&CATALOG, args)
+                .unwrap()
+                .missing(&[])
+                .into_iter()
+                .map(|(pin, _)| pin.id)
+                .collect::<Vec<_>>()
+        };
+        assert!(missing(&["--discover-impls", "--impl-version=both"]).is_empty());
+        assert!(missing(&["--impls=js"]).is_empty());
+        assert!(missing(&["--impls=python@3.10.22"]).is_empty());
+        assert_eq!(missing(&["--impls=python"]), ["development"]);
+        assert_eq!(
+            missing(&["--impls=python", "--impl-version=sample"]),
+            ["development"]
+        );
+        assert_eq!(
+            missing(&["--impls=python", "--impl-version=both"]),
+            ["development", "python3_10"]
+        );
+        assert!(missing(&["--pinned-impls"]).contains(&"python3_10"));
+    }
 
     #[test]
     fn reusing_a_probe_preserves_version_and_helper_requirements() {

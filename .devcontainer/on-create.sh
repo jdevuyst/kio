@@ -26,10 +26,10 @@ REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 
 cd "$REPO_ROOT"
 
-# Reconcile a mounted checkout with the baked core pool, without account config.
+# Reconcile a mounted checkout with the image's minimal toolchain, without account config.
 ci=$(sh ci/bootstrap.sh)
-"$ci" toolchain install --core
-toolchain_exports=$("$ci" toolchain env --core --format=sh)
+"$ci" toolchain install --minimal
+toolchain_exports=$("$ci" toolchain env --minimal --format=sh)
 eval "$toolchain_exports"
 
 cargo_fetch_workspace() {

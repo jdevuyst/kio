@@ -149,6 +149,52 @@ url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/158
 checksum = "sha256:fd1406b99d4e02ebcb199caf2263680fb9fb761fe1a5f8953b5217ee467b9ec3"
 url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1586/firefox-win64.zip"
 
+[[tools."http:kio-lean"]]
+version = "4.36.0"
+backend = "http:kio-lean"
+
+[tools."http:kio-lean".options]
+strip_components = "1"
+
+[tools."http:kio-lean"."platforms.linux-arm64"]
+checksum = "sha256:35471998152191ef809418ce5bf61f8fc5f209e5e3be05b48bdc4949fdb3e726"
+url = "https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux_aarch64.tar.zst"
+
+[tools."http:kio-lean"."platforms.linux-x64"]
+checksum = "sha256:2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb"
+url = "https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst"
+
+[tools."http:kio-lean"."platforms.macos-arm64"]
+checksum = "sha256:49acada8749ad1343eff1224a3d2510ac61ed53363d37b5e738e8c587e7deabd"
+url = "https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-darwin_aarch64.tar.zst"
+
+[tools."http:kio-lean"."platforms.macos-x64"]
+checksum = "sha256:476f9dcf7bee6a070e39a6b15cab7ada48b0086bd91d6e61aa1a454d3da409ce"
+url = "https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-darwin.tar.zst"
+
+[[tools."http:kio-verus"]]
+version = "0.2026.12.13.c2ee748"
+backend = "http:kio-verus"
+
+[tools."http:kio-verus".options]
+strip_components = "1"
+
+[tools."http:kio-verus"."platforms.linux-arm64"]
+checksum = "sha256:5911851bd2a2083bf4072359f14d06c57f92c31ab17237f6e75506f3d4dfc5ac"
+url = "https://github.com/verus-lang/verus/releases/download/release/0.2026.12.13.c2ee748/verus-0.2026.12.13.c2ee748-arm64-linux.zip"
+
+[tools."http:kio-verus"."platforms.linux-x64"]
+checksum = "sha256:89abcab3d7c28414c3f6b8a438e67a5d1f45d4432e67a6f565130be60d76e865"
+url = "https://github.com/verus-lang/verus/releases/download/release/0.2026.12.13.c2ee748/verus-0.2026.12.13.c2ee748-x86-linux.zip"
+
+[tools."http:kio-verus"."platforms.macos-arm64"]
+checksum = "sha256:cd4dadc450ecead8bc9b52a7e14f8da43d9d38d4fc57f157a23fc06a08afa6e3"
+url = "https://github.com/verus-lang/verus/releases/download/release/0.2026.12.13.c2ee748/verus-0.2026.12.13.c2ee748-arm64-macos.zip"
+
+[tools."http:kio-verus"."platforms.macos-x64"]
+checksum = "sha256:70042d176161d91590d1fc5ba785dcc510ae02ffeec040948108c99a96d2c4ef"
+url = "https://github.com/verus-lang/verus/releases/download/release/0.2026.12.13.c2ee748/verus-0.2026.12.13.c2ee748-x86-macos.zip"
+
 [[tools.java]]
 version = "temurin-21.0.13.1+2.0.LTS"
 backend = "core:java"

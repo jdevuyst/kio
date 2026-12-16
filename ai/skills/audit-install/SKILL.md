@@ -21,7 +21,7 @@ Follow the macOS and Windows jobs through each bootstrap script and
 environment export and a subsequent check finds each expected tool.
 Trace image and lifecycle setup through the native launcher. Check the
 [filtered build inputs](../../../.devcontainer/Dockerfile.dockerignore)
-against the launcher's build and core provisioning dependencies. A full
+against the launcher's build and minimal profile dependencies. A full
 checkout can hide missing inputs. Verify that the terminal hint distinguishes
 the local compatible host tools from all supported backends.
 This audit is read-only: do not install tools or mutate account configuration
@@ -102,6 +102,12 @@ For installed package-manager-backed helpers, compare the selected executable
 origin with its exact mise installation. Stale binaries in `CARGO_HOME/bin` or
 another account directory must not shadow a pinned optional report/audit tool.
 
+Trace required tool requests from registration through installation and
+verification. Check the command shown on refusal against the install plan.
+Redirected streams and CI must never prompt or install during tests.
+Check that accepting revalidates the selection, missing optional hosts stay
+optional and no test driver maintains an installer of its own.
+
 Inspect `kio-ci toolchain install --core` and the bootstrap menu.
 Compare the advertised choices to `toolchain plan` on each platform.
 Exercise invalid input, Enter and EOF. With redirected streams or in CI,
@@ -110,7 +116,7 @@ Check that the combined choice adds only supported development languages
 and that optional report tools require an explicit request.
 
 Linux/macOS shared Node.js/TypeScript/Python/Rust target
-installations serve core development. Helpers have their own directory under
+installations and the verified Lean, Lake and Verus helpers serve core development. Helpers have their own directory under
 the same root. Windows retains its Rust/compiler route. The human facade remains
 thin; dependency closure, setup, verification, and execution have one shared
 owner. Source builds and native SDK prerequisites are explicit.
@@ -136,6 +142,20 @@ override and check which checkout supplies the selected locks.
 Verify helper origins in `mise/helpers/` under that root, even with an ambient
 `MISE_DATA_DIR`. Repeat with a separate `KIO_GENERAL_MISE_DATA_DIR`. Check
 that hosted cache paths and image permissions cover the selected directories.
+Compare `--minimal` and `--core` across planning, installation, verification
+and activation. The only difference should be the proof tools. Check that
+the image and each editor hook use `--minimal` throughout, including on
+reattach. Run the launcher integration test
+`editor_refresh_uses_the_active_launcher_or_bootstraps_once` against the
+actual lifecycle scripts after changing the selected profile. Opening
+an editor must not fetch the proof tools. Verify that
+bootstrap still offers `--core` and the full gate provisions it.
+
+Check that the development image installs tools as the editor user,
+keeps installer downloads out of the image and leaves that user owning
+the toolchain store. Look for evidence that they can add a second pinned
+version of an installed tool. A writable directory alone does not let that
+user change permissions on hard links to files owned by the builder.
 Check setup-writer coordination and
 idle-store cleanup guidance. No `HOME` replacement, account-default selection,
 shell-profile mutation, or discarded Cargo configuration/credentials/compiler

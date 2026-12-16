@@ -51,6 +51,14 @@ fn rust(
     within(toolchain, &owned)?;
     programs.add("rustc", path.clone(), toolchain)?;
     programs.siblings(bin, &["rustdoc", "cargo"], toolchain)?;
+    if recipe
+        .helpers
+        .iter()
+        .any(|tool| tool.id == "http:kio-verus")
+    {
+        // Verus invokes rustup to locate the libraries of its release Rust.
+        programs.add("rustup", rustup.clone(), &root.join("cargo-manager"))?;
+    }
     let suffix = if recipe.environment == "development" {
         String::new()
     } else {

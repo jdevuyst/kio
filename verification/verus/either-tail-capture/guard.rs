@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use vstd::prelude::*;
+use vstd::std_specs::hash::hash_map_wf;
 
 verus! {
 
@@ -114,7 +115,7 @@ spec fn entries_view(entries: Seq<(NameId, NodeId)>) -> Scope
 struct Scan {
     active: Active,
     captures: HashMap<NodeId, bool>,
-    ghost trace: Seq<(NodeId, Scope)>,
+    trace: Ghost<Seq<(NodeId, Scope)>>,
 }
 
 impl Scan {
@@ -123,9 +124,11 @@ impl Scan {
     // for other nodes. A tracked ancestor is outside its descendant tree.
     #[verifier::external_body]
     fn visit(&mut self, child: &Node)
+        requires hash_map_wf(&old(self).captures),
         ensures
+            hash_map_wf(&final(self).captures),
             final(self).active@ == old(self).active@,
-            final(self).trace == old(self).trace.push((child.0, old(self).active@)),
+            final(self).trace@ == old(self).trace@.push((child.0, old(self).active@)),
             forall|name: NameId| old(self).active@.contains_key(name)
                 ==> final(self).captures@.contains_key(old(self).active@[name]),
             forall|name: NameId| old(self).active@.contains_key(name) ==>
@@ -138,9 +141,11 @@ impl Scan {
     }
 
     fn visit_path(&mut self, segment: Option<&Name>)
+        requires hash_map_wf(&old(self).captures),
         ensures
+            hash_map_wf(&final(self).captures),
             final(self).active@ == old(self).active@,
-            final(self).trace == old(self).trace,
+            final(self).trace@ == old(self).trace@,
             final(self).captures@ == match segment {
                 Some(segment) if old(self).active@.contains_key(segment.0) =>
                     old(self).captures@.insert(old(self).active@[segment.0], true),
@@ -151,9 +156,11 @@ impl Scan {
     }
 
     fn visit_function(&mut self, sig: &Signature, body: &Node)
+        requires hash_map_wf(&old(self).captures),
         ensures
+            hash_map_wf(&final(self).captures),
             final(self).active@ == old(self).active@,
-            final(self).trace == old(self).trace
+            final(self).trace@ == old(self).trace@
                 .push((body.0, old(self).active@.remove_keys(sig.names@.to_set()))),
     {
         /* PRODUCTION_FUNCTION */
@@ -164,38 +171,46 @@ impl Scan {
     // The production expression is included verbatim.
     #[verifier::external_body]
     fn mask_parameters(&mut self, sig: &Signature) -> (shadowed: Vec<(NameId, NodeId)>)
+        requires hash_map_wf(&old(self).captures),
         ensures
+            hash_map_wf(&final(self).captures),
             final(self).active@ == old(self).active@.remove_keys(sig.names@.to_set()),
             entries_view(shadowed@) == old(self).active@.restrict(sig.names@.to_set()),
-            final(self).trace == old(self).trace,
+            final(self).trace@ == old(self).trace@,
     {
         /* PRODUCTION_MASK */
         shadowed
     }
 
     fn visit_callee(&mut self, callee: &Node)
+        requires hash_map_wf(&old(self).captures),
         ensures
+            hash_map_wf(&final(self).captures),
             final(self).active@ == old(self).active@,
-            final(self).trace == old(self).trace.push((callee.0, old(self).active@)),
+            final(self).trace@ == old(self).trace@.push((callee.0, old(self).active@)),
     {
         /* PRODUCTION_CALLEE */
     }
 
     fn visit_argument(&mut self, arg: &CallArg)
+        requires hash_map_wf(&old(self).captures),
         ensures
+            hash_map_wf(&final(self).captures),
             final(self).active@ == old(self).active@,
-            final(self).trace == match arg {
-                CallArg::Value(value) => old(self).trace.push((value.0, old(self).active@)),
-                CallArg::Type => old(self).trace,
+            final(self).trace@ == match arg {
+                CallArg::Value(value) => old(self).trace@.push((value.0, old(self).active@)),
+                CallArg::Type => old(self).trace@,
             },
     {
         /* PRODUCTION_ARGUMENT */
     }
 
     fn visit_let(&mut self, name: &Name, value: &Node, body: &Node)
+        requires hash_map_wf(&old(self).captures),
         ensures
+            hash_map_wf(&final(self).captures),
             final(self).active@ == old(self).active@,
-            final(self).trace == old(self).trace
+            final(self).trace@ == old(self).trace@
                 .push((value.0, old(self).active@))
                 .push((body.0, old(self).active@.remove(name.0))),
     {
@@ -204,9 +219,11 @@ impl Scan {
     }
 
     fn visit_sequence(&mut self, value: &Node, body: &Node)
+        requires hash_map_wf(&old(self).captures),
         ensures
+            hash_map_wf(&final(self).captures),
             final(self).active@ == old(self).active@,
-            final(self).trace == old(self).trace
+            final(self).trace@ == old(self).trace@
                 .push((value.0, old(self).active@))
                 .push((body.0, old(self).active@)),
     {
@@ -216,9 +233,11 @@ impl Scan {
     fn visit_candidate(
         &mut self, expr: &Node, param: NameId, left: &Node, right: &Node,
     )
+        requires hash_map_wf(&old(self).captures),
         ensures
+            hash_map_wf(&final(self).captures),
             final(self).active@ == old(self).active@,
-            final(self).trace == old(self).trace
+            final(self).trace@ == old(self).trace@
                 .push((left.0, old(self).active@.insert(param, expr.0)))
                 .push((right.0, old(self).active@.insert(param, expr.0))),
             final(self).captures@.contains_key(expr.0),
@@ -304,8 +323,11 @@ impl Recovery {
     // Abstract the fresh scan after establishing the local transfer cases.
     #[verifier::external_body]
     fn scan_from_empty(&mut self, node: &Node)
-        requires recognized(node.0),
+        requires
+            hash_map_wf(&old(self).either_tail_captures),
+            recognized(node.0),
         ensures
+            hash_map_wf(&final(self).either_tail_captures),
             final(self).either_tail_captures@.contains_key(node.0),
             final(self).either_tail_captures@[node.0] == captures_tail(node.0),
     {
@@ -314,21 +336,27 @@ impl Recovery {
 
     fn either_tail_is_captured(&mut self, continuation: &Node) -> (captured: bool)
         requires
+            hash_map_wf(&old(self).either_tail_captures),
             recognized(continuation.0),
             old(self).either_tail_captures@.contains_key(continuation.0) ==>
                 old(self).either_tail_captures@[continuation.0] == captures_tail(continuation.0),
-        ensures captured == captures_tail(continuation.0),
+        ensures
+            hash_map_wf(&final(self).either_tail_captures),
+            captured == captures_tail(continuation.0),
     {
         /* PRODUCTION_QUERY */
     }
 
     fn can_flatten(&mut self, fr: &Node, right_ty: &Type) -> (flatten: bool)
         requires
+            hash_map_wf(&old(self).either_tail_captures),
             old(self).either_tail_captures@.contains_key(fr.0) ==>
                 old(self).either_tail_captures@[fr.0] == captures_tail(fr.0),
-        ensures flatten == (
-            recognized(fr.0) && matches!(right_ty, Type::Sum { .. }) && !captures_tail(fr.0)
-        ),
+        ensures
+            hash_map_wf(&final(self).either_tail_captures),
+            flatten == (
+                recognized(fr.0) && matches!(right_ty, Type::Sum { .. }) && !captures_tail(fr.0)
+            ),
     {
         /* PRODUCTION_GUARD */
     }

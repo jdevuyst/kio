@@ -14,8 +14,8 @@ with them. [audit-install](../audit-install/SKILL.md) checks the pairing.
 ## Select the setup scope
 
 Inspect existing tools and the requested checks before installing. Linux/macOS
-core setup provides Node.js, TypeScript, Python, and Rust plus general helper
-CLIs; it does not implicitly install every target language. Windows core setup
+core setup includes Node.js, TypeScript, Python, Rust, Lean, Lake, Verus and
+the general helper CLIs. Verify the core selection before a proof run. Windows core setup
 provides the supported Rust/compiler development route. Select only the additional
 languages the task needs. The Linux `kio-ci test run --profile=linux-ci` job needs all eight
 languages even though each case executes one implementation. Do not choose an
@@ -31,6 +31,10 @@ The plan reads checkout pins without installing any tools.
 ci/target/debug/kio-ci toolchain plan --core
 ci/target/debug/kio-ci toolchain plan swift,haskell
 ```
+
+The image and editor hooks use `--minimal`, which omits only proof tools.
+Use `--core` for ordinary compiler development and full gates, including
+inside a dev container. Both profiles reuse the same store.
 
 `--supported-set` selects development languages for this OS.
 `--portability-set` selects the smaller portability set on Linux.

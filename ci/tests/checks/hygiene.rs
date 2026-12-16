@@ -208,6 +208,7 @@ if [ "$1" = "$FAIL" ]; then echo 'forced failure' >&2; exit 4; fi
 fn proofs_receive_distinct_private_full_and_reduced_builds() {
     use std::{env, os::unix::fs::PermissionsExt};
     let p = Project::new();
+    super::bootstrap::proof_tools(&p);
     p.put("kio-rs/Cargo.toml", "");
     p.put(
         "bin/cargo",
@@ -227,6 +228,9 @@ printf '%s' "$1" > "$dest/debug/kio-prime"
         r#"#!/bin/sh
 set -eu
 test "$1" = --compilers
+test "$KIO_LEAN" = "$KIO_TOOLCHAINS_ROOT/mise/helpers/installs/http-kio-lean/bin/lean"
+test "$VERUS" = "$KIO_TOOLCHAINS_ROOT/mise/helpers/installs/http-kio-verus/bin/verus"
+test "$(command -v rustup)" = "$KIO_TOOLCHAINS_ROOT/cargo-manager/bin/rustup"
 test "$(cat "$2")" = full
 test "$(cat "$3")" = --no-default-features
 printf '%s\n' "$2" "$3" > inputs
@@ -965,8 +969,8 @@ printf '%s\n' "$PWD/test launcher"
         "test launcher",
         r#"#!/bin/sh
 case "$*" in
-  'toolchain install --core') echo install >> setup; exit "${INSTALL_EXIT:-0}" ;;
-  'toolchain env --core --format=sh') echo env >> setup; echo 'export CHECKED_RUST=1'; exit "${ENV_EXIT:-0}" ;;
+  'toolchain install --minimal') echo install >> setup; exit "${INSTALL_EXIT:-0}" ;;
+  'toolchain env --minimal --format=sh') echo env >> setup; echo 'export CHECKED_RUST=1'; exit "${ENV_EXIT:-0}" ;;
 esac
 test "$CHECKED_RUST" = 1 && test -f Cargo.toml || exit 20
 printf '%s\n' "$@" >> ../invocations

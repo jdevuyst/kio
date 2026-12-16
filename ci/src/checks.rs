@@ -44,6 +44,10 @@ type Verdict = Result<String, String>;
 // Registration leaves settings unbound. Selection resolves the generator
 // and test build before either preview or execution sees the plan.
 enum Operation<Batch, Tests> {
+    Managed {
+        tools: &'static [&'static str],
+        run: fn(&Path, &hygiene::compiler::Build, &crate::toolchain::Environment) -> Verdict,
+    },
     FormatComments(Batch),
     CompilerTests(Tests),
     SchedulerProbe,
@@ -120,6 +124,7 @@ impl Check {
                 Operation::CompilerTests(options.memory.unwrap_or_default().compiler_tests())
             }
             Operation::SchedulerProbe => Operation::SchedulerProbe,
+            Operation::Managed { tools, run } => Operation::Managed { tools, run },
             Operation::Builds(run) => Operation::Builds(run),
             Operation::Independent(run) => Operation::Independent(run),
             Operation::Compiler(run) => Operation::Compiler(run),
@@ -130,14 +135,25 @@ impl Check {
     }
 }
 
+type Environments = BTreeMap<&'static [&'static str], crate::toolchain::Environment>;
+
 impl Operation<generated::Batch, memory::TestBuild> {
-    fn run(&self, root: &Path, tools: &hygiene::compiler::Build) -> Verdict {
+    fn run(
+        &self,
+        root: &Path,
+        tools: &hygiene::compiler::Build,
+        environments: &Environments,
+    ) -> Verdict {
         match self {
             Operation::FormatComments(batch) => batch.comments(root, tools.get(root)?),
             Operation::CompilerTests(build) => {
                 hygiene::compiler::check(root, tools.get(root)?, *build)
             }
             Operation::SchedulerProbe => hygiene::portability::scheduler(root),
+            Operation::Managed {
+                tools: selection,
+                run,
+            } => run(root, tools, &environments[selection]),
             Operation::Builds(run) => run(root, tools),
             Operation::Independent(run) => run(root),
             Operation::Compiler(run) => run(root, tools.get(root)?),
@@ -182,7 +198,10 @@ const CHECKS: &[Check] = &[
     Check {
         id: "verify-proofs",
         scope: Scope::Platform("unix"),
-        operation: Operation::Builds(hygiene::compiler::proofs),
+        operation: Operation::Managed {
+            tools: &["python,rust", "--helpers=http:kio-lean,http:kio-verus"],
+            run: hygiene::compiler::proofs,
+        },
     },
     Check::compiler("runner-cache-hermeticity", cases::hermeticity::check),
     Check::compiler("builtin-docs", snapshots::builtin_docs),
@@ -331,7 +350,10 @@ Name exact versions with --impls=python@3.10.22,js@es2020. The version
 policy applies to unversioned names. JS runs in QuickJS. TS checks
 declarations with tsc before running JavaScript in QuickJS.
 KIO_RUNNER can override the executable for a single backend.
-Omit paths to run the standard suite for this platform.";
+Omit paths to run the standard suite for this platform.
+Run prints a setup command for missing required managed tools. In an interactive
+terminal, answer yes to install them and continue. Enter declines. Preview and
+noninteractive runs never install tools.";
 
 enum Task {
     Repository(Operation<generated::Batch, memory::TestBuild>),
@@ -599,6 +621,16 @@ fn execute(
     mut logs: Option<&mut logs::Logs>,
 ) -> Result<i32, String> {
     use std::time::Instant;
+    // Verify each distinct request before entering the scheduler. Neither
+    // preview nor a worker thread can prompt or start an installation.
+    let mut environments = Environments::new();
+    for task in plan.values() {
+        if let Task::Repository(Operation::Managed { tools, .. }) = task
+            && let std::collections::btree_map::Entry::Vacant(slot) = environments.entry(tools)
+        {
+            slot.insert(crate::toolchain::verified::for_check(root, tools)?);
+        }
+    }
     let live = !options.no_live;
     if let Some(logs) = &mut logs {
         logs.replay(replay)?;
@@ -705,7 +737,7 @@ fn execute(
                 Task::Repository(check) => {
                     let start = measure.then(Instant::now);
                     workers::Attempt::Finished(
-                        check.run(root, &compilers),
+                        check.run(root, &compilers, &environments),
                         start.map(|t| t.elapsed()),
                     )
                 }

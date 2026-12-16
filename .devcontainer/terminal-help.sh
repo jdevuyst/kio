@@ -31,7 +31,7 @@ _kio_devcontainer_target_help() {
     available=$("$ci" toolchain list --format=ids 2>/dev/null) || available=
   fi
 
-  printf '\nKio devcontainer: core tools are installed. Add other backends as needed.\n'
+  printf '\nKio devcontainer: the minimal toolchain is installed. Add proof tools or other backends as needed.\n'
   if [ -n "$available" ]; then
     printf 'Compatible local host tools: %s\n' "${installed:-check with kio-ci toolchain list}"
     printf 'Available backends: %s\n' "$available"
@@ -39,6 +39,7 @@ _kio_devcontainer_target_help() {
     printf 'Build the launcher with sh ci/bootstrap.sh and run ci/target/debug/kio-ci toolchain list.\n'
   fi
   printf 'From the repository root, for example:\n'
+  printf '  ci/target/debug/kio-ci toolchain install --core\n'
   printf '  ci/target/debug/kio-ci toolchain install go,java\n'
   printf '  ci/target/debug/kio-ci exec --toolchain=go,java -- go version\n'
   printf 'Set KIO_DEVCONTAINER_HIDE_TARGET_HELP=1 to hide this message.\n'

@@ -77,8 +77,11 @@ of the client. Record its ID and verify the actual gate process separately.
 Keep host credentials and the engine socket outside the container.
 
 Follow [installation](../../../INSTALL.md)
-in the selected checkout. Verify the core helpers, browser prerequisites,
-proof tools and required test environments. Use the checkout's plan before
+in the selected checkout. The development image uses `--minimal`. For the
+full gate install `--core --supported-set` and prepare the pinned versions
+with `--supported-set --for-tests`. Verify the core helpers, browser prerequisites,
+proof tools and required test environments. On Linux, verify Lean and
+Verus through `kio-ci toolchain verify --core` on the chosen architecture. Use the checkout's plan before
 installing missing tools. For example, on a supported Linux runner inspect
 `ci/target/debug/kio-ci toolchain plan --supported-set --for-tests`.
 Confirm it includes every requested backend and endpoint. The image can

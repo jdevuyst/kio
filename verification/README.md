@@ -9,14 +9,19 @@ Kio compiler and the standalone Kio′ compiler, checks the proofs and their
 deliberately incorrect variants, and compares both compilers with the Lean model.
 The hosted macOS and Windows jobs run their native portability checks.
 
-The script uses the [pinned Lean](lean/lean-toolchain) with its bundled Lake and
-[Verus](verus/verus-version) releases when they are already on `PATH`.
-`VERUS` can select an explicit executable. On x86-64 Linux it downloads
-missing releases, verifies their [checksums](proofs-linux.sha256), and keeps
-them under `verification/` in the repository toolchain store. Verus uses the
-Rust toolchain named by its release. On other platforms, install matching
-native proof tools before running the script. `TMPDIR` selects the working
-directory for temporary files.
+On Linux and macOS (x86-64 and ARM64), run `kio-ci toolchain install --core`
+to install [Lean](lean/lean-toolchain), its bundled Lake and
+[Verus](verus/verus-version) with the development tools. The
+[release archives](../.mise/config.toml) and their
+[checksums](../.mise/mise.lock) are pinned per platform. The Verus launcher
+needs its release Rust toolchain. Core setup verifies that it can run.
+
+The runner selects the verified tools before scheduling the check. For a
+standalone run, use the [core environment](../INSTALL.md#install-the-core-development-environment)
+or provide matching executables on `PATH`. The core environment sets
+`KIO_LEAN` and `VERUS` to absolute executable paths. Only the Lean steps add
+Lean's tools to `PATH`. The proof scripts install nothing. `TMPDIR` selects
+the working directory for temporary files.
 
 Lake reuses compiled Lean imports from `target/verification/lean-cache/`.
 `LAKE_CACHE_DIR` selects another trusted local cache. Each run restores the imports of
@@ -26,7 +31,7 @@ to produce their axiom lists and examples. The [import cache check](lean/check_i
 exercises warm reuse, a transitive edit with its timestamp preserved, a removed
 source and an object supplied by the caller’s `LEAN_PATH`.
 
-To run one suite, use `sh verification/lean/check.sh` with `KIO` and
-`KIO_PRIME` selecting the two compiler binaries, or
+To run one suite, use `sh verification/lean/check.sh` with Lean on `PATH` and
+`KIO` and `KIO_PRIME` selecting the two compiler binaries, or
 `sh verification/verus/check.sh` with the pinned verifier and its Rust
 toolchain available.

@@ -31,8 +31,8 @@ REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 cd "$REPO_ROOT"
 
 ci=$(sh ci/bootstrap.sh)
-"$ci" toolchain install --core
-toolchain_exports=$("$ci" toolchain env --core --format=sh)
+"$ci" toolchain install --minimal
+toolchain_exports=$("$ci" toolchain env --minimal --format=sh)
 eval "$toolchain_exports"
 
 cargo_build_tests_workspace() {

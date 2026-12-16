@@ -25,13 +25,13 @@ Bootstrap installs only the pinned mise manager and prints its path.
 Smoke verifies installed tools, then compiles and runs small native examples.
 Test-install installs all supported tools twice in a new KIO_TOOLCHAINS_ROOT.
 Provide absolute paths for the new store and the receipt directory.
-Select languages with a comma-separated list, --core, --supported-set or
---portability-set.
+Select languages with a comma-separated list, --supported-set or --portability-set.
 Install requires an explicit selection and verifies the selected tools.
-  --core            Include the core languages and helpers for this OS
+  --minimal         Development languages and helpers without proof tools
+  --core            The same tools plus Lean and Verus on Linux and macOS
   --helpers=ID,...  Include named development or optional mise helpers
-Use --core alone or add it to a development selection. Combine it with
---supported-set for the core plus every supported language on this OS.
+Choose one profile alone or add it to a development selection.
+For example, --core --supported-set includes every supported language on this OS.
 For plan, install and verify, choose one of
   --environment=ID               Select a named environment
   --for-tests                    Include the distinct ordinary test versions

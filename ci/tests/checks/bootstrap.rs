@@ -360,6 +360,93 @@ fn helpers_honor_an_explicit_store_override() {
     exercise_helper_store(true);
 }
 
+/// An offline store exercises the normal proof selection, including the
+/// compiler that the Verus launcher finds through the managed rustup.
+pub(super) fn proof_tools(p: &Project) {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = |relative: &str, source: &str| {
+        let file = format!(".toolchains/{relative}");
+        p.put(&file, source);
+        fs::set_permissions(p.0.join(file), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let manager = r#"#!/bin/sh
+set -eu
+case "$1" in
+  --version) echo '2026.1.2 test' ;;
+  install|bootstrap) test -z "${MISE_OFFLINE-}" ;;
+  where) echo "$MISE_DATA_DIR/installs/${2%@*}" | tr : - ;;
+  which) echo "$MISE_DATA_DIR/installs/${4%@*}/bin/$2" | tr : - ;;
+  *) exit 41 ;;
+esac
+"#;
+    pin(p, manager);
+    p.put("tools/toolchains/mise.version", "2026.1.2");
+    executable("bootstrap/2026.1.2/mise", manager);
+    let rustup = r#"#!/bin/sh
+set -eu
+case "$1" in
+  --version) echo 'rustup 1.0.0 test' ;;
+  set) test "$2" = auto-self-update ;;
+  which) echo "$RUSTUP_HOME/toolchains/test/bin/rustc" ;;
+  *) exit 42 ;;
+esac
+"#;
+    let mut manifest = String::from("version='1.0.0'\n");
+    for platform in ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64"] {
+        manifest.push_str(&format!(
+            "[platform.{platform}]\ntriple='test'\nsha256='{}'\n",
+            sha256(rustup)
+        ));
+    }
+    p.put("tools/toolchains/rustup.toml", &manifest);
+    executable("cargo-manager/bin/rustup", rustup);
+    for name in ["rustc", "rustdoc", "cargo"] {
+        executable(
+            &format!("rustup/toolchains/test/bin/{name}"),
+            "#!/bin/sh\necho rustc 1.0.0 test\n",
+        );
+    }
+    let mut config = String::from("[tools]\n");
+    let mut lock = String::new();
+    for (id, exe, output) in [
+        ("node", "node", "v1.0.0"),
+        ("npm:pyright", "pyright", "pyright 1.0.0"),
+        ("python", "python3", "Python 1.0.0"),
+        ("http:kio-lean", "lean", "Lean (version 1.0.0, test)"),
+        ("http:kio-verus", "verus", "Version: 1.0.0"),
+        ("rust", "rustc", "rustc 1.0.0 test"),
+    ] {
+        config.push_str(&format!("'{id}'='1.0.0'\n"));
+        lock.push_str(&format!("[[tools.'{id}']]\nversion='1.0.0'\n"));
+        let store = if id.starts_with("http:") {
+            "helpers"
+        } else {
+            "data"
+        };
+        executable(
+            &format!("mise/{store}/installs/{}/bin/{exe}", id.replace(':', "-")),
+            &format!("#!/bin/sh\necho '{output}'\n"),
+        );
+    }
+    executable(
+        "mise/helpers/installs/http-kio-lean/bin/lake",
+        "#!/bin/sh\nexit 0\n",
+    );
+    p.put(".mise/config.toml", &config);
+    p.put(".mise/mise.lock", &lock);
+    let setup = p
+        .command(env!("CARGO_BIN_EXE_kio-ci"))
+        .args([
+            "toolchain",
+            "install",
+            "python,rust",
+            "--helpers=http:kio-lean,http:kio-verus",
+        ])
+        .output()
+        .unwrap();
+    assert!(setup.status.success(), "{setup:?}");
+}
+
 fn exercise_helper_store(use_override: bool) {
     use std::os::unix::fs::PermissionsExt;
     let p = Project::new();

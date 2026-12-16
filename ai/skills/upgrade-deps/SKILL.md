@@ -98,7 +98,8 @@ baselines. Changing a compatibility bound requires its own approval.
 
 Proof tools have native release pins in `verification/lean/lean-toolchain` and
 `verification/verus/verus-version`. For a justified update, refresh the matching
-official Linux archive checksums in `verification/proofs-linux.sha256`. The
+Linux and macOS archive URLs and checksums for x86-64 and ARM64 in
+`.mise/config.toml` and regenerate `.mise/mise.lock`. Verify core setup. The
 Verus release also selects a matching Rust compiler. Run the proofs, axiom
 checks, deliberate mutations and compiler correspondence checks with those
 exact releases.

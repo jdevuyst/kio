@@ -9,7 +9,7 @@ use super::{
 };
 use std::{path::Path, process::Command};
 
-pub(super) const CORE: &[&str] = &[
+const MINIMAL: &[&str] = &[
     "tree-sitter",
     "actionlint",
     "zizmor",
@@ -23,6 +23,7 @@ pub(super) const CORE: &[&str] = &[
     "npm:markdownlint-cli2",
     "http:kio-firefox",
 ];
+const PROOFS: &[&str] = &["http:kio-lean", "http:kio-verus"];
 const OPTIONAL: &[&str] = &[
     "cargo:cargo-fuzz",
     "cargo:cargo-mutants",
@@ -31,6 +32,21 @@ const OPTIONAL: &[&str] = &[
     "aqua:axodotdev/cargo-dist",
     "npm:@devcontainers/cli",
 ];
+
+pub(super) enum Profile {
+    Minimal,
+    Core,
+}
+
+impl Profile {
+    pub(super) fn helpers(self) -> impl Iterator<Item = &'static str> {
+        let extra: &[&str] = match self {
+            Self::Minimal => &[],
+            Self::Core => PROOFS,
+        };
+        MINIMAL.iter().chain(extra).copied()
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct Tool {
@@ -43,6 +59,8 @@ impl Tool {
         match self.id {
             "ripgrep" => "rg",
             "http:kio-firefox" => "firefox",
+            "http:kio-lean" => "lean",
+            "http:kio-verus" => "verus",
             "aqua:axodotdev/cargo-dist" => "dist",
             "npm:@devcontainers/cli" => "devcontainer",
             other => other.rsplit([':', '/']).next().unwrap(),
@@ -54,16 +72,16 @@ impl Tool {
 }
 
 pub(super) fn known(name: &str) -> Result<&'static str, String> {
-    CORE.iter()
-        .chain(OPTIONAL)
-        .copied()
+    Profile::Core
+        .helpers()
+        .chain(OPTIONAL.iter().copied())
         .find(|&id| id == name)
         .ok_or_else(|| format!("unknown helper {name:?}"))
 }
 
 pub(super) fn validate(tools: &[&str], languages: &[&str]) -> Result<(), String> {
     for &tool in tools {
-        let required = if tool.starts_with("cargo:") {
+        let required = if tool.starts_with("cargo:") || tool == "http:kio-verus" {
             "rust"
         } else if tool.starts_with("npm:") {
             "node"
@@ -94,12 +112,12 @@ pub(super) fn resolve(
     names
         .iter()
         .map(|&id| {
-            let config = if CORE.contains(&id) {
-                base
-            } else {
+            let config = if OPTIONAL.contains(&id) {
                 optional
                     .as_ref()
                     .ok_or("missing optional helper configuration")?
+            } else {
+                base
             };
             Ok(Tool {
                 id,
@@ -161,16 +179,52 @@ pub(super) fn activate(
 ) -> Result<(), String> {
     let installations = general_store(setup)?.join("installs");
     let mut tools = Programs::new(&installations)?;
+    // Lean also ships a C toolchain. Its bin directory must never select
+    // the compiler for an unrelated host or for the Kio build.
+    let mut proof_tools = Programs::new(&installations)?;
     let query = |args: &[&str]| output(manager(setup, store, config, recipe)?.args(args));
     for tool in &recipe.helpers {
         let id = tool.spec();
         let name = tool.executable();
         let owner = query(&["where", &id]).map_err(|e| format!("missing {id}: {e}"))?;
         let path = query(&["which", name, "--tool", &id])?;
-        tools.add(name, path.into(), Path::new(&owner))?;
+        let owner = Path::new(&owner);
+        match name {
+            "lean" | "verus" => {
+                proof_tools.add(name, path.into(), owner)?;
+                if name == "lean" {
+                    proof_tools.siblings(&owner.join("bin"), &["lake"], owner)?;
+                }
+            }
+            _ => tools.add(name, path.into(), owner)?,
+        }
     }
     programs.include_helpers(&tools, setup)?;
     for tool in &recipe.helpers {
+        if matches!(tool.id, "http:kio-lean" | "http:kio-verus") {
+            let name = tool.executable();
+            let reply = proof_tools.probe(setup, name, &["--version"])?;
+            let (key, correct) = if name == "lean" {
+                (
+                    "KIO_LEAN",
+                    reply.starts_with(&format!("Lean (version {},", tool.version)),
+                )
+            } else {
+                (
+                    "VERUS",
+                    reply.lines().any(|line| {
+                        line.split_whitespace()
+                            .eq(["Version:", tool.version.as_str()])
+                    }),
+                )
+            };
+            if !correct {
+                return Err(format!("expected {}, got {reply}", tool.spec()));
+            }
+            setup
+                .variables
+                .insert(key.into(), Some(proof_tools.path(name)?.into()));
+        }
         if tool.id == "pipx:mypy" {
             let name = tool.executable();
             let reply = tools.probe(setup, name, &["--version"])?;
@@ -202,6 +256,7 @@ mod tests {
     fn helpers_cannot_use_an_ambient_language() {
         for (id, required) in [
             ("cargo:cargo-fuzz", "rust"),
+            ("http:kio-verus", "rust"),
             ("npm:@devcontainers/cli", "node"),
             ("pipx:mypy", "python"),
         ] {

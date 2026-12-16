@@ -431,7 +431,7 @@ pub(super) fn prepare(
         let store = crate::toolchain::store::resolve(root)?;
         let mut probes = crate::plan::Probes::new(root, &store);
         for profile in profiles {
-            inventories.insert(profile, profile.prepare(&mut probes, options)?);
+            inventories.insert(profile, profile.prepare(&mut probes, preview, options)?);
         }
     }
     options.memory.unwrap_or_default().prepare(

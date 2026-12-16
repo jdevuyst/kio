@@ -28,9 +28,10 @@ version. Cargo, npm, mise, delegated toolchains/bootstrap, and GitHub Actions
 are handled; any other real kind needs a handler or a stated exemption.
 
 Check the Lean and Verus release pins under `verification/` against
-`verification/proofs-linux.sha256`. Confirm that `verification/check.sh`
-selects those versions, checks downloaded archives against their digests and
-runs Verus with the Rust toolchain declared by its release.
+`.mise/config.toml` and `.mise/mise.lock`. Verify official archive digests
+for both architectures on Linux and macOS. Check that core setup selects
+matching tools and the Rust compiler required by Verus. Verify that the
+standalone proof suite and the launcher agree on the versions.
 
 Inspect generated native package descriptors for external build-tool
 requirements that tracked-manifest discovery cannot see. Verify the

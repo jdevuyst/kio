@@ -116,13 +116,18 @@ impl Build {
     }
 }
 
-pub(in crate::checks) fn proofs(root: &Path, builds: &Build) -> Verdict {
+pub(in crate::checks) fn proofs(
+    root: &Path,
+    builds: &Build,
+    environment: &crate::toolchain::Environment,
+) -> Verdict {
     // The all-features build also produces a kio-prime. Only the reduced
     // build demonstrates that the verifier works without the surface compiler.
     let full = &builds.get(root)?.full;
     let reduced = builds.reduced_binary(root)?;
     let scratch = Scratch::create(root)?;
     let mut suite = Command::new(root.join("verification/check.sh"));
+    environment.apply(&mut suite);
     suite
         .current_dir(root)
         .env("TMPDIR", scratch.work())

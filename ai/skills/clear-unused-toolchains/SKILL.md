@@ -32,6 +32,8 @@ older roots no longer selected by the current shell.
   `mise ls --installed` with the matching executable and store settings.
   Resolve shims and aliases. A bare invocation can miss isolated installs.
 - Follow delegated installations to the configured Rustup and GHCup roots.
+  Check `http-kio-lean` and `http-kio-verus` in the helper store. Earlier
+  checkouts may still use `verification/` in the project toolchain store.
   Include the manager executables, GHC and Cabal, proof tools, the Rust
   version used by Verus, browser downloads used as installed tools and
   optional audit helpers. Check direct installs against their actual paths

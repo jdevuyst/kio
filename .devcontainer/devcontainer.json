@@ -9,7 +9,7 @@
 // point: it uses the repository provisioning owner and native mise pins.
 //
 // Lifecycle hooks (onCreateCommand / updateContentCommand /
-// postAttachCommand) reconcile the mounted checkout's core environment, warm Cargo
+// postAttachCommand) reconcile the mounted checkout's minimal environment, warm Cargo
 // registries, install npm dependencies, and install the baked
 // vscode-kio extension into the editor. Paths are resolved from the
 // workspace root (`${containerWorkspaceFolder}`), not from
@@ -26,7 +26,7 @@
   "postAttachCommand": ".devcontainer/post-attach.sh",
   // Per-user cargo state lives under the vscode home so credentials
   // and plugin caches are owned by the interactive user. Target toolchains
-  // and helpers stay under the image's project toolchain root in /opt.
+  // and helpers share the image's toolchain store under the same home.
   "containerEnv": {
     "CARGO_HOME": "/home/vscode/.cargo"
   },

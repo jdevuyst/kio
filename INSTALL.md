@@ -106,7 +106,7 @@ The pinned inventory includes:
   `http:` backend, with the same pinned Playwright browser revision on every OS.
 
 The Cargo-backed report/audit tools may still compile from source, so
-the core dev container and baseline local setup do not install them.
+the dev container and baseline local setup do not install them.
 They stay pinned in mise and are installed only when a deep report,
 audit, or dependency-upgrade pass needs them.
 
@@ -153,11 +153,26 @@ After building the launcher, you can inspect the plan before installing.
 ```
 
 The core command installs Node.js, TypeScript, Python, and Rust into the
-project store along with the development helpers.
+project store along with the development helpers. On Linux and macOS
+(x86-64 and ARM64) these include [Lean, Lake and Verus](verification/README.md).
+Allow several GiB for the proof tools.
 It does not install every target language or optional report tool. On Windows,
 the same command selects the supported Rust/compiler development environment
-without the unsupported general helper pool. The Linux dev container already
-carries its core environment.
+without the unsupported general helper pool.
+
+The Linux dev container and its editor hooks use
+`ci/target/debug/kio-ci toolchain install --minimal`. This selects the same
+tools as `--core` except Lean, Lake and Verus. It keeps the Python checks,
+workflow lints and Firefox website tests available. Use
+`ci/target/debug/kio-ci test run --exclude=verify-proofs` to run the other
+checks with the available backends. Run the core install above to add the
+proof tools. Both profiles use the same store and reuse installed versions.
+
+If a required managed tool is missing, `kio-ci test run` prints the install
+command. In an interactive terminal, answer `y` to install the tools and
+continue. Enter or `no` stops the run. In CI or with redirected input or
+output, the command fails without waiting for a response. Automatic backend
+discovery still skips unavailable optional tools.
 
 On macOS, core setup includes Python for helper dependencies and warns that this
 additional setup is best-effort. For the supported native portability tools alone,

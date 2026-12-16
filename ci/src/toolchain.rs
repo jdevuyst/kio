@@ -14,6 +14,7 @@ mod manager;
 mod recipe;
 mod request;
 mod setup;
+pub(crate) use setup::install_missing;
 mod smoke;
 mod snapshot;
 pub mod store;
