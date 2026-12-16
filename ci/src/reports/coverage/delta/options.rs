@@ -1,21 +1,27 @@
+use crate::{
+    plan::{Selection, Versions},
+    toolchain::CATALOG,
+};
 use std::{
     ffi::OsString,
     time::{SystemTime, UNIX_EPOCH},
 };
 
+const HOSTS: [&str; 2] = ["js", "rust"];
+
 pub(super) const HELP: &str = "Usage: kio-ci report run kio-gen-coverage-delta [options]
   --count=N                  Generated cases (500 by default, zero for a control)
   --seed=N                   Repeat a batch (default current Unix time)
-  --impls=kio@js,kio@rust    Select JavaScript, Rust or both
+  --impls=js,rust             Select JavaScript, Rust or both
   --all-impls                Include both hosts (default)
   --sample-impls             Draw one applicable host per program
-  --jobs=N|auto              Limit concurrent work
+  --jobs=N|auto              Limit checks running at once in this report
   --keep-work                Retain the compiler, profiles, selections and reports";
 
 pub(super) struct Options {
     pub count: usize,
     pub seed: u64,
-    pub hosts: String,
+    hosts: String,
     pub sample: bool,
     pub jobs: Option<usize>,
     pub keep: bool,
@@ -65,34 +71,16 @@ impl Options {
                         ),
                     })
                 }
-                "--impls" if hosts.is_none() => {
-                    let mut selected = Vec::new();
-                    for name in value()?.split(',') {
-                        let host = match name {
-                            "kio@js" => "js",
-                            "kio@rust" => "rust",
-                            _ => {
-                                return Err(format!(
-                                    "unknown report implementation {name:?}\n{HELP}"
-                                ));
-                            }
-                        };
-                        if selected.contains(&host) {
-                            return Err(format!("duplicate implementation {name}"));
-                        }
-                        selected.push(host);
-                    }
-                    hosts = Some(selected.join(","));
-                }
+                "--impls" if hosts.is_none() => hosts = Some(value()?.to_owned()),
                 "--all-impls" if inline.is_none() && hosts.is_none() => {
-                    hosts = Some("js,rust".to_owned())
+                    hosts = Some(HOSTS.join(","))
                 }
                 "--sample-impls" if inline.is_none() && !sample => sample = true,
                 "--keep-work" if inline.is_none() && !keep => keep = true,
                 _ => return Err(format!("unexpected or repeated option {arg:?}\n{HELP}")),
             }
         }
-        Ok(Self {
+        let options = Self {
             count: count.unwrap_or(500),
             seed: match seed {
                 Some(seed) => seed,
@@ -101,20 +89,32 @@ impl Options {
                     .map_err(|e| e.to_string())?
                     .as_secs(),
             },
-            hosts: hosts.unwrap_or_else(|| "js,rust".into()),
+            hosts: hosts.unwrap_or_else(|| HOSTS.join(",")),
             sample,
             jobs: jobs.flatten(),
             keep,
-        })
+        };
+        // Validate the exact argument that both test runs receive before
+        // preparing an instrumented compiler or creating a report directory.
+        let selection = Selection::parse(&CATALOG, &[&options.impls_arg()])?;
+        for request in selection.requests {
+            if !HOSTS.contains(&request.host.name)
+                || !matches!(request.versions, Versions::Policy(_))
+            {
+                return Err(format!(
+                    "coverage supports unversioned js and rust only\n{HELP}"
+                ));
+            }
+        }
+        Ok(options)
+    }
+
+    pub fn impls_arg(&self) -> String {
+        format!("--impls={}", self.hosts)
     }
 
     pub fn describe(&self) -> String {
-        let mut hosts = self
-            .hosts
-            .split(',')
-            .map(|s| format!("kio@{s}"))
-            .collect::<Vec<_>>()
-            .join(",");
+        let mut hosts = self.hosts.clone();
         if self.sample {
             hosts.push_str(" (sampled)");
         }
@@ -131,17 +131,26 @@ mod tests {
             |s: &str| Options::parse(&s.split_whitespace().map(OsString::from).collect::<Vec<_>>());
         let default = parse("").unwrap();
         assert_eq!(default.count, 500);
-        assert_eq!(default.describe(), "kio@js,kio@rust");
-        let o = parse("--count=0 --seed 42 --jobs=auto --sample-impls --impls kio@js --keep-work")
-            .unwrap();
+        assert_eq!(default.describe(), "js,rust");
+        let o =
+            parse("--count=0 --seed 42 --jobs=auto --sample-impls --impls js --keep-work").unwrap();
         assert_eq!((o.count, o.seed, o.jobs, o.keep), (0, 42, None, true));
-        assert_eq!(o.describe(), "kio@js (sampled)");
+        assert_eq!(o.describe(), "js (sampled)");
+        for names in ["js", "rust", "js,rust", "rust,js"] {
+            let report = parse(&format!("--impls={names}")).unwrap();
+            assert_eq!(report.describe(), names);
+        }
         for bad in [
+            "--impls=kio@js",
+            "--impls=kio@rust",
+            "--impls=js@es2020",
+            "--impls=js,",
+            "--impls=js,rust,js",
             "--count=-1",
             "--jobs=0",
-            "--impls=kio@ts",
-            "--all-impls --impls=kio@js",
-            "--impls=kio@js,kio@js",
+            "--impls=ts",
+            "--all-impls --impls=js",
+            "--impls=js,js",
             "--seed",
             "--keep-work=false",
             "--count=3 --count=3",

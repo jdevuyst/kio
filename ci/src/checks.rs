@@ -281,11 +281,11 @@ format and warning checks for the other cases of each selected backend.
 For corpus checks KIO_BIN and KIO_PRIME_BIN override the two compiler builds.
 Use test preview to inspect the selected checks before running them.
 
-  --all-cases | --sample-cases[=N]          Set the global case policy.
+  --all-cases | --sample-cases[=N]          Set the default case policy for all suites in this run.
   --case-coverage=SUITE:POLICY              Override golden-compile, goldens, kio-prime, dyn-load-prime, castles, poc, emissions or contrib with all, sample or N.
   --exclude=PATH                            Omit a selected check or group.
-  --jobs=N                                  Set the shared work limit.
-  --compiler-jobs=N                         Limit compiler jobs (adaptive by default).
+  --jobs=N                                  Limit checks running at once in this run.
+  --shared-compiler-jobs=N                  Limit compiler jobs across worktrees of this repository (adaptive by default).
   --memory=auto|normal|low                  Request lower memory use from supported runners.
   --cache-base=DIR                          Use a custom runner cache for one suite.
   --keep-failed                             Retain failed scripted case directories for inspection.
@@ -458,9 +458,9 @@ pub fn test(root: &Path, args: &[String]) -> Result<i32, String> {
             }
             if options.limits.is_set() {
                 if action == "preview" {
-                    return Err("--jobs and --compiler-jobs only apply to test run".into());
+                    return Err("--jobs and --shared-compiler-jobs only apply to test run".into());
                 }
-                if let Some(status) = options.limits.install(args)? {
+                if let Some(status) = options.limits.install_compiler_limit(args)? {
                     return Ok(status);
                 }
             }
@@ -579,11 +579,11 @@ fn execute(
     let workers = if options.output != options::Output::Compare {
         1
     } else {
-        kio_ci_scheduler::Work::parallelism()?.min(plan.len())
+        options.limits.workers(plan.len())?
     };
     if live {
         eprintln!(
-            "Selected {}. Workers: {workers}. Compiler limit: {}",
+            "Selected {}. Workers: {workers}. Shared compiler limit: {}",
             results::count(plan.len()),
             limits::compiler_limit()
         );

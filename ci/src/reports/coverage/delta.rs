@@ -170,7 +170,7 @@ fn collect(
         .env_remove("KIO_PRIME_BIN")
         .arg(cohort.suite())
         .arg(cache)
-        .arg(format!("--impls={}", options.hosts))
+        .arg(options.impls_arg())
         .arg(if options.sample {
             "--sample-impls"
         } else {

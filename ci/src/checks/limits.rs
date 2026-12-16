@@ -1,14 +1,12 @@
-//! The shared scheduler and standalone children read the same two
-//! limits. Install explicit overrides once before planning or acquiring
-//! permits. Never mutate the process environment under running threads.
+//! The worker limit belongs to this run. Only the compiler limit changes
+//! shared admission for the launcher and the programs it starts.
 use std::{env, num::NonZeroUsize, process::Command};
 
-const JOBS: &str = "KIO_CI_SCHEDULE_JOBS";
 const COMPILER: &str = "KIO_CI_SCHEDULE_COMPILER_JOBS";
 
 #[derive(Default)]
 pub(super) struct Limits {
-    work: Option<NonZeroUsize>,
+    workers: Option<NonZeroUsize>,
     compiler: Option<NonZeroUsize>,
 }
 
@@ -18,8 +16,8 @@ impl Limits {
             return Ok(false);
         };
         let slot = match flag {
-            "--jobs" => &mut self.work,
-            "--compiler-jobs" => &mut self.compiler,
+            "--jobs" => &mut self.workers,
+            "--shared-compiler-jobs" => &mut self.compiler,
             _ => return Ok(false),
         };
         if slot.is_some() {
@@ -36,26 +34,26 @@ impl Limits {
     }
 
     pub fn is_set(&self) -> bool {
-        self.work.is_some() || self.compiler.is_some()
+        self.workers.is_some() || self.compiler.is_some()
     }
 
-    // Only explicit differences need a new environment. Reusing the
-    // original arguments keeps the overrides in reproduction commands.
-    pub fn install(&self, args: &[String]) -> Result<Option<i32>, String> {
-        let mut overrides = Vec::new();
-        for (var, value) in [(JOBS, self.work), (COMPILER, self.compiler)] {
-            if let Some(count) = value {
-                let n = count.to_string();
-                if env::var(var).ok().as_ref() != Some(&n) {
-                    overrides.push((var, n));
-                }
-            }
-        }
-        if overrides.is_empty() {
+    pub fn workers(&self, tasks: usize) -> Result<usize, String> {
+        let capacity = kio_ci_scheduler::Work::parallelism()?.min(tasks);
+        Ok(self.workers.map_or(capacity, |n| capacity.min(n.get())))
+    }
+
+    // Set the shared compiler limit before acquiring permits or starting
+    // threads. Reuse the arguments so reproduction commands retain both flags.
+    pub fn install_compiler_limit(&self, args: &[String]) -> Result<Option<i32>, String> {
+        let Some(limit) = self.compiler else {
+            return Ok(None);
+        };
+        let value = limit.to_string();
+        if env::var(COMPILER).ok().as_ref() == Some(&value) {
             return Ok(None);
         }
         let mut child = Command::new(env::current_exe().map_err(|e| e.to_string())?);
-        child.arg("test").args(args).envs(overrides);
+        child.arg("test").args(args).env(COMPILER, value);
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;

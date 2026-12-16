@@ -255,6 +255,15 @@ fn test_help_precedes_platform_and_tool_selection() {
     let project = Project::new();
     let help = project.test(&["--help"], 0);
     assert!(help.contains("--all-impls") && help.contains("--all-cases"));
+    assert!(
+        help.lines()
+            .any(|line| line.contains("--jobs=N") && line.contains("this run"))
+    );
+    assert!(
+        help.lines()
+            .any(|line| line.contains("--shared-compiler-jobs=N")
+                && line.contains("across worktrees"))
+    );
     for command in ["run", "preview"] {
         for flag in ["-h", "--help"] {
             assert_eq!(project.test(&[command, flag], 0), help);
@@ -562,7 +571,7 @@ fn compiler_probe_is_silent_and_records_exactly_one_action() {
         .current_dir(&p.0)
         .env("KIO_DEBUG_TYPED_CACHE_ROOT", &p.0)
         .env("KIO_CI_SCHEDULE_HELD", "work,compiler")
-        .env("KIO_CI_EXPECTED_WORKERS", "2")
+        .env("KIO_CI_EXPECTED_SHARED_JOBS", "2")
         .env("KIO_CI_SCHEDULE_JOBS", "2")
         .env("KIO_CI_SCHEDULE_COMPILER_JOBS", "1")
         .args(["build", "js"])
@@ -606,7 +615,7 @@ fn compile_cases_require_ordered_steps_and_drain_siblings_on_failure() {
     let compiler = p.compiler_probe();
     let run = |names: &[&str], jobs: &str| {
         let mut cmd = p.command(env!("CARGO_BIN_EXE_kio-ci"));
-        cmd.env("KIO_CI_EXPECTED_WORKERS", jobs)
+        cmd.env("KIO_CI_EXPECTED_SHARED_JOBS", jobs)
             .env("KIO_BIN", &compiler)
             .env("KIO_CI_SCHEDULE_JOBS", jobs)
             .env("KIO_CI_SCHEDULE_COMPILER_JOBS", "1")
@@ -1027,24 +1036,24 @@ fn work_limits_are_positive_unique_and_retained_on_reruns() {
             SKILLS,
             BUDGET,
             "--jobs=1",
-            "--compiler-jobs=2",
+            "--shared-compiler-jobs=2",
             "--memory=low",
             "--no-history",
         ],
         1,
     );
     assert!(log.contains("Workers: 1"), "{log}");
-    assert!(log.contains("Compiler limit: 2"), "{log}");
+    assert!(log.contains("Shared compiler limit: 2"), "{log}");
     assert!(
         log.contains(&format!(
-            "kio-ci test run {SKILLS} --jobs=1 --compiler-jobs=2 --memory=low --no-history"
+            "kio-ci test run {SKILLS} --jobs=1 --shared-compiler-jobs=2 --memory=low --no-history"
         )),
         "{log}"
     );
     p.test(&["run", BUDGET, "--memory="], 2);
     p.test(&["run", BUDGET, "--memory=lower"], 2);
     p.test(&["run", BUDGET, "--memory=normal", "--memory=low"], 2);
-    for flag in ["--jobs", "--compiler-jobs"] {
+    for flag in ["--jobs", "--shared-compiler-jobs"] {
         for n in ["", "+1", "-1", "0", "1.5", "18446744073709551616"] {
             p.test(&["run", BUDGET, &format!("{flag}={n}")], 2);
         }
@@ -1055,42 +1064,73 @@ fn work_limits_are_positive_unique_and_retained_on_reruns() {
 }
 
 #[test]
-fn work_limits_override_inherited_values_for_the_entire_run() {
+fn local_jobs_do_not_throttle_a_sibling_run() {
     let p = Project::new();
     p.put("AGENTS.md", "instructions");
-    let case = "test-data/goldens/00_success/limits";
-    for (name, text) in [
-        ("workdir/main.pkg.kio", "build {\n target js {\n }\n}\n"),
-        ("run.args", ""),
-        ("expected.stdout", ""),
-        ("expected.stderr", ""),
-        ("expected.exit", "0\n"),
-    ] {
-        p.put(&format!("{case}/{name}"), text);
+    for name in ["one", "two"] {
+        for (path, text) in [
+            ("workdir/main.pkg.kio", "build {\n target js {\n }\n}\n"),
+            ("workdir/lib.dep.kio", ""),
+            ("run.args", ""),
+            ("expected.stdout", ""),
+            ("expected.stderr", ""),
+            ("expected.exit", "0\n"),
+        ] {
+            p.put(&format!("test-data/goldens/00_success/{name}/{path}"), text);
+        }
     }
-    let output = p
+    let compiler = p.compiler_probe();
+    // Each fetch holds a work slot until the other one has started.
+    // Both must fit under the inherited capacity, even with serial workers.
+    let runs = [("one", "two"), ("two", "one")].map(|(name, peer)| {
+        p.command(env!("CARGO_BIN_EXE_kio-ci"))
+            .env("KIO_BIN", &compiler)
+            .env("KIO_CI_EXPECTED_SHARED_JOBS", "2")
+            .env("KIO_CI_SCHEDULE_JOBS", "2")
+            .env("KIO_CI_SCHEDULE_COMPILER_JOBS", "3")
+            .env("FETCH_READY", p.0.join(name))
+            .env("PEER_READY", p.0.join(peer))
+            .args([
+                "test",
+                "run",
+                BUDGET,
+                "--shared-compiler-jobs=1",
+                &format!("golden-compile/{name}"),
+                "--jobs=1",
+                "--no-history",
+            ])
+            .stderr(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    });
+    for result in runs.map(|child| child.wait_with_output().unwrap()) {
+        assert!(result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("Workers: 1"),
+            "{result:?}"
+        );
+    }
+    assert!(p.0.join("one").is_file() && p.0.join("two").is_file());
+}
+
+#[test]
+fn local_jobs_respect_a_lower_shared_capacity() {
+    let p = Project::new();
+    p.put("AGENTS.md", "instructions");
+    p.put("test-data/goldens/00_success/first/expected.exit", "0");
+    p.git(&["add", "test-data"]);
+    let result = p
         .command(env!("CARGO_BIN_EXE_kio-ci"))
-        .env("KIO_BIN", p.compiler_probe())
-        .env("KIO_CI_EXPECTED_WORKERS", "2")
         .env("KIO_CI_SCHEDULE_JOBS", "1")
-        .env("KIO_CI_SCHEDULE_COMPILER_JOBS", "3")
-        .args([
-            "test",
-            "run",
-            BUDGET,
-            "--compiler-jobs=1",
-            "golden-compile/limits",
-            "--jobs=2",
-        ])
+        .args(["test", "run", BUDGET, BUCKETS, "--jobs=2"])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    assert!(result.status.success(), "{result:?}");
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("Workers: 2"),
-        "{output:?}"
+        String::from_utf8_lossy(&result.stderr).contains("Workers: 1"),
+        "{result:?}"
     );
-    let log = p.0.join(case).join("workdir/actions");
-    assert_eq!(fs::read_to_string(log).unwrap(), "test\nbuild js\n");
 }
 
 #[test]
@@ -1706,7 +1746,11 @@ fn reports_are_explicit_and_keep_single_and_bulk_exit_semantics() {
     assert!(help.contains("--timeout"));
     assert!(!runs.exists());
     let help = project.invoke("report", &["run", "kio-gen-coverage-delta", "--help"], 0);
-    assert!(help.contains("--count"));
+    assert!(help.contains("--count") && help.contains("--impls=js,rust"));
+    for invalid in ["--impls=js,js", "--impls=swift", "--impls=js@es2020"] {
+        project.invoke("report", &["run", "kio-gen-coverage-delta", invalid], 2);
+        assert!(!runs.exists());
+    }
     project.invoke(
         "report",
         &["run", "kio-gen-coverage-delta", "a b", ";echo surprise", ""],

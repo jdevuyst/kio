@@ -167,7 +167,7 @@ measure library tests, the selected goldens and every POC. The report
 prints the evidence directory before the build. A failed run leaves
 its isolated build there for diagnosis.
 
-Use `kio-ci report run kio-gen-coverage-delta --impls=kio@js --keep-work`
+Use `kio-ci report run kio-gen-coverage-delta --impls=js --keep-work`
 to measure what 500 generated programs add to JavaScript golden coverage.
 The report runs the generated batch first. It measures the authored
 goldens alone, then adds the generated profiles to the same golden
@@ -791,12 +791,16 @@ ci/target/debug/kio-ci test run goldens/15_macro_error/warm_recheck_user_macro_d
 
 ## Scheduling history
 
-Use `kio-ci test run --jobs=4 --compiler-jobs=1 CHECK...` to allow
-four work slots but only one compiler job at a time. These are positive
-limits on shared resources. A run with fewer checks uses fewer workers.
-Without overrides, the scheduler uses available parallelism and adaptive
-compiler admission. These flags also apply to child commands and appear
-in the commands printed for failed checks.
+`kio-ci test run --jobs=4 CHECK...` runs up to four checks at once.
+The limit belongs to this run. Other runs can use the remaining work slots.
+Omit `--jobs` to use as many slots as the scheduler makes available.
+
+Use `--shared-compiler-jobs=1` when only one compiler at a time fits
+in memory. This limit applies across worktrees of this repository.
+The smallest limit among waiting and active compiler requests wins.
+Already running compilers can finish. By default, the scheduler adjusts
+compiler concurrency to CPU and memory pressure. Both flags appear in
+the commands printed for failed checks.
 
 Use `--memory=low` to request smaller compiler working sets or
 `--memory=normal` to keep the toolchain defaults. With `--memory=auto`

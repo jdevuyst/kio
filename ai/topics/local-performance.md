@@ -54,13 +54,14 @@ On constrained CPU or memory, start with the scoped checks named in [`local-ci.m
 
 On many-core machines, start with default work and compiler admission.
 When investigating oversubscription, distinguish the number of concurrent
-checks (`--jobs`), compiler capacity (`--compiler-jobs`) and parallelism
+checks in this run (`--jobs`), compiler capacity across worktrees
+(`--shared-compiler-jobs`) and parallelism
 within a Cargo invocation (`CARGO_BUILD_JOBS`). Compare CPU and elapsed
 time where available. A slow job with modest CPU usage may be waiting
 for I/O, a lock or compiler capacity.
 
 Measure the ordinary broad-gate performance target with both scheduler overrides
-omitted. A run with a numeric `--jobs` or `--compiler-jobs` value is a useful
+omitted. A run with a numeric `--jobs` or `--shared-compiler-jobs` value is a useful
 controlled diagnostic, but it cannot establish the performance of the default
 scheduler path.
 
@@ -298,7 +299,7 @@ within live CPU and explicit fixed ceilings; fixed-only activity ignores the
 feedback record; see the [policy](../../ci/infra/kio-ci-scheduler-rs/README.md#omitted-compiler-capacity).
 Warm runner-artifact hits take no permit; Cargo admission covers the whole top-level
 invocation, including an incremental no-op. A newly started lower
-`--compiler-jobs` request takes effect while active producers drain. If
+`--shared-compiler-jobs` request takes effect while active producers drain. If
 additional commands deliberately bypass this protocol, several cold `kio-rs`
 builds can still exhaust memory in a constrained local environment. Options:
 
@@ -320,8 +321,8 @@ automatically through the shared compiler resource. Size its capacity from
 measurement rather than discovering the ceiling through the OS out-of-memory
 killer:
 
-- With ample memory and cores, keep the conservative adaptive compiler admission unless measurement justifies an explicit fixed `--compiler-jobs` value; concurrent cross-worktree builds are correct, and warm runner-cache hits consume no permit.
-- On a memory-constrained machine, lower `--compiler-jobs` for participating commands before serializing whole Cargo invocations. An OOM-killed `rustc` surfaces as a spurious build or golden failure, not a compiler finding; re-verify it, and never reshape a golden to dodge it.
+- With ample memory and cores, keep the conservative adaptive compiler admission unless measurement justifies an explicit fixed `--shared-compiler-jobs` value; concurrent cross-worktree builds are correct, and warm runner-cache hits consume no permit.
+- On a memory-constrained machine, lower `--shared-compiler-jobs` for participating commands before serializing whole Cargo invocations. An OOM-killed `rustc` surfaces as a spurious build or golden failure, not a compiler finding; re-verify it, and never reshape a golden to dodge it.
 - Direct compiler commands and `KIO_CI_SCHEDULE=DISABLE` are outside this protection. Use them only at an intentional boundary, and account for their memory alongside admitted producers.
 
 The optional `cargo` resource remains the stronger option: it serializes whole

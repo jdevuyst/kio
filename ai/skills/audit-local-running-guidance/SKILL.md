@@ -584,9 +584,11 @@ runs. Check a missing load reading and a change in available CPUs.
 A gap must not count as a quiet interval. Confirm that the summary
 cannot change admission or a verdict, and that `--no-history` disables it.
 
-Run two checks with explicit `--jobs` and `--compiler-jobs` that
-differ from the inherited limits. Inspect the worker count, nested
-environment and focused failure command. Reject zero, overflow and
+Run two `--jobs=1` commands sharing two work slots. Check that each uses
+one worker and both can hold a slot together. An inherited single slot
+must still constrain `--jobs=2`. Verify that `--shared-compiler-jobs` reaches
+child compiler requests and contributes to the shared limit. Check focused
+replays retain both flags. Reject zero, overflow and
 repeated flags before starting work. Verify that the default still
 uses adaptive compiler admission. For Linux test a worker without a
 local limit under a constrained parent and a worker with its own lower

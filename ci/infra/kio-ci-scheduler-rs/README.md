@@ -16,7 +16,8 @@ The scheduler owns three independent resources:
 
 - `work` limits corpus and broad-gate work units. A barrier still consumes one
   work slot, but blocks fresh normal admission until every earlier active unit
-  has drained.
+  has drained. The launcher’s `--jobs` limits its own worker count. It never
+  changes the work capacity claimed here.
 - `cargo` is an optional capacity-one serialization resource for top-level
   repository Cargo invocations across sibling worktrees.
 - `compiler` covers top-level Cargo, compiler-producing Kio commands, and
@@ -209,7 +210,7 @@ accounting of hidden resource domains or future allocation bursts. Even one
 arbitrary compiler command can exhaust memory; this policy makes no universal
 OOM guarantee.
 
-`--compiler-jobs=<N>` remains an explicit fixed override, never inferred from
+`--shared-compiler-jobs=<N>` remains an explicit fixed override, never inferred from
 a command name. Admission stays prospective and lease-based: pressure neither
 suspends nor terminates already-admitted commands.
 

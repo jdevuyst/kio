@@ -92,7 +92,7 @@ fn main() {
         .unwrap();
         return;
     }
-    let expected_jobs = std::env::var("KIO_CI_EXPECTED_WORKERS").unwrap();
+    let expected_jobs = std::env::var("KIO_CI_EXPECTED_SHARED_JOBS").unwrap();
     let args = match argv
         .iter()
         .map(String::as_str)
@@ -120,6 +120,15 @@ fn main() {
         expected_jobs
     );
     assert_eq!(std::env::var("KIO_CI_SCHEDULE_COMPILER_JOBS").unwrap(), "1");
+    if args == "dep fetch" && let Some(marker) = std::env::var_os("FETCH_READY") {
+        let peer = std::path::PathBuf::from(std::env::var_os("PEER_READY").unwrap());
+        fs::write(marker, []).unwrap();
+        let start = std::time::Instant::now();
+        while !peer.is_file() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(60), "other fetch never started");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
     let mut log = fs::OpenOptions::new()
         .append(true)
         .create(true)

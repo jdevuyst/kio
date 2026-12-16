@@ -406,8 +406,10 @@ the JavaScript host with the upper Node pin.
 | `--impls=js,rust` | One applicable host from the pair | Both where applicable |
 
 Work-unit and compiler concurrency are separate native scheduler resources.
-`--jobs=<N>` controls how many scheduled corpus/CI units may be active; omission
-uses `std::thread::available_parallelism`. `--compiler-jobs=<N>` caps top-level
+`--jobs=<N>` limits concurrent checks in this run. The default is the
+available work capacity, normally `std::thread::available_parallelism`.
+With eight slots, `--jobs=1` lets this run use one and leaves up to
+seven for other runs. `--shared-compiler-jobs=<N>` caps top-level
 Cargo, compiler-producing Kio commands, and native-runner, host-doc, and
 custom-`run.sh` compiler invocations across participating sibling worktrees.
 It does not count Cargo's individual `rustc` children. With no compiler
@@ -415,7 +417,7 @@ override, the scheduler uses paced, best-effort CPU/memory feedback within
 live CPU and explicit fixed-capacity limits. This is adaptive admission, not
 a per-command memory reservation or an OOM guarantee; see the
 [omitted-capacity policy](ci/infra/kio-ci-scheduler-rs/README.md#omitted-compiler-capacity).
-Pass `--compiler-jobs=N` to `kio-ci test run` for a fixed hard cap.
+The smallest compiler cap applies while its requests are waiting or running.
 `KIO_CI_SERIALIZE_CARGO=1` requests an additional capacity-one Cargo
 permit for standalone `kio-ci exec cargo` invocations. Acquire resources
 in order from work to Cargo to compiler. These options constrain concurrency

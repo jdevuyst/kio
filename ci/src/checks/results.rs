@@ -363,7 +363,7 @@ impl<'a> Results<'a> {
                 let settings = replay.iter().map(String::as_str).filter(|s| {
                     matches!(*s, "--no-history" | "--keep-logs" | "--keep-failed")
                         || s.starts_with("--jobs=")
-                        || s.starts_with("--compiler-jobs=")
+                        || s.starts_with("--shared-compiler-jobs=")
                         || s.starts_with("--memory=")
                 });
                 print_command(

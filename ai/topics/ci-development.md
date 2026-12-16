@@ -367,12 +367,15 @@ behavior. See the [corpus audit](../skills/audit-corpus/SKILL.md).
 
 ### Follow a run and repeat failures
 
-Use `--jobs=N` to limit concurrent work and `--compiler-jobs=N` to
-limit compiler admissions for a run. Explicit flags override the
-corresponding `KIO_CI_SCHEDULE_JOBS` and `KIO_CI_SCHEDULE_COMPILER_JOBS`
-for the invocation and its children. A worker already holding a work
-permit cannot use these flags to multiply it. Keep the selected limits
-in focused retries. Reducing concurrency does not change the workload.
+Use `--jobs=N` for a per-run worker limit. Keep the scheduler's inherited
+`KIO_CI_SCHEDULE_JOBS` unchanged. Test two serial runs in the same queue
+with two work slots and verify both can hold a slot simultaneously.
+A child already holding a work permit can only reuse that permit.
+
+`--shared-compiler-jobs=N` overrides `KIO_CI_SCHEDULE_COMPILER_JOBS`
+for the invocation and its children. Each compiler request contributes its
+cap to the shared scheduler. Keep both flags in focused retries. Reducing
+concurrency does not change the workload.
 
 Test compiler admission with a single slot and a child that requests it
 again. The child must finish while its parent holds the slot.
@@ -909,14 +912,12 @@ host behavior, source invariants and the full warning inventory.
 In a parallel run, selected cases with a regular `RUN_EARLY` file
 enter the queue first. The marker leaves case selection, host draws,
 preview and final report order unchanged. Run with
-`KIO_CI_SCHEDULE_JOBS=1` to execute in canonical order.
+`--jobs=1` to execute in canonical order.
 
 Each active case holds one work slot. Its compiler calls also acquire
 compiler permits. A dependency fetch needs only work capacity.
-`KIO_CI_SCHEDULE_JOBS=1` requests serial execution. A child under a
-work permit cannot multiply its parent's capacity. Compare serial and
-parallel results by name. Check that a failed package test prevents the
-corresponding build and leaves unrelated cases runnable.
+Compare serial and parallel results by name. Check that a failed package
+test prevents the corresponding build and leaves unrelated cases runnable.
 
 The runner prints the compiler and the private work directory. It keeps
 package caches and removes the per-run typed cache after workers finish.

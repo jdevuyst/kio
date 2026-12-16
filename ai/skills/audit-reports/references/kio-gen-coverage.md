@@ -5,7 +5,7 @@ Anchor: [`TESTING.md`](../../../../TESTING.md) § Coverage tracking — the opti
 Run the checked-in reporting harness with a fixed implementation for comparable passes:
 
 ```sh
-kio-ci report run kio-gen-coverage-delta --impls=kio@js --keep-work
+kio-ci report run kio-gen-coverage-delta --impls=js --keep-work
 ```
 
 The report requires `cargo-llvm-cov`. Check its availability with
@@ -28,19 +28,22 @@ once and compares two `cargo-llvm-cov` measurements.
 Useful flags:
 
 ```sh
-kio-ci report run kio-gen-coverage-delta --impls=kio@js --count=100 --seed=42 --keep-work
-kio-ci report run kio-gen-coverage-delta --impls=kio@js --count=25
-kio-ci report run kio-gen-coverage-delta --impls=kio@js --seed=42 --keep-work
+kio-ci report run kio-gen-coverage-delta --impls=js --count=100 --seed=42 --keep-work
+kio-ci report run kio-gen-coverage-delta --impls=js --count=25
+kio-ci report run kio-gen-coverage-delta --impls=js --seed=42 --keep-work
 ```
 
 The default count is 500 generated cases. Use a smaller count only to
 validate the harness. Report the count and seed. Even `--count=0` runs
 all the authored goldens. Its two measurements must match. The report
 offers JavaScript and Rust and uses both by default. Its `--all-impls`
-option covers those two hosts. Review aggregate cost and follow the
+option covers those two hosts. Check that `--impls` uses the same parser
+as `test run`, that each cohort receives the validated selection, and that
+duplicates and unsupported versions fail before any build starts.
+Review aggregate cost and follow the
 [local coverage rules](../../../../AGENTS.md) before a broad run.
 
-`--seed` seeds the generator only. `--sample-impls` independently chooses backend assignments for each cohort. The paired measurements reuse the exact same goldens profile even under sampling. When comparing separate reports, prefer a fixed `--impls=kio@js` or another justified fixed supported subset, state the backend scope, and check the recorded execution selections. Keep `--keep-work` so logs and both cohorts' raw profiles survive for interpretation.
+`--seed` seeds the generator only. `--sample-impls` independently chooses backend assignments for each cohort. The paired measurements reuse the exact same goldens profile even under sampling. When comparing separate reports, prefer a fixed `--impls=js` or another justified fixed supported subset, state the backend scope, and check the recorded execution selections. Keep `--keep-work` so logs and both cohorts' raw profiles survive for interpretation.
 
 Before accepting a real run, inspect `compiler.hash`, `verified.hash`,
 `compiler.meta`, `compiler-build.log` and the recorded coverage settings.

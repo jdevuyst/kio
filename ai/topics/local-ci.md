@@ -227,7 +227,7 @@ The native scheduler state lives under the Git common directory, so sibling
 worktrees coordinate even when a focused corpus command or top-level
 `kio-ci exec cargo` invocation starts outside `kio-ci test run`. Default work capacity is
 the host's `std::thread::available_parallelism`; omit `--jobs` in ordinary use.
-Compiler capacity is adaptive unless `--compiler-jobs=<N>` supplies a fixed
+Compiler capacity is adaptive unless `--shared-compiler-jobs=<N>` supplies a fixed
 hard cap. Omitted capacity uses shared, paced CPU/memory feedback rather than
 a fixed producer count; see the scheduler's
 [policy](../../ci/infra/kio-ci-scheduler-rs/README.md#omitted-compiler-capacity).
@@ -258,7 +258,7 @@ The scheduler has three independent resources:
   host-doc, or custom-script compiler command consumes one permit. A top-level
   Cargo invocation consumes one permit around Cargo as a whole; admission does
   not count or cap Cargo's individual `rustc` children.
-  Omission selects conservative adaptive admission; `--compiler-jobs=<N>` is
+  Omission selects conservative adaptive admission; `--shared-compiler-jobs=<N>` is
   a fixed hard cap.
 
 Resources are acquired only in `work -> cargo -> compiler` order; omitted
@@ -267,9 +267,13 @@ cap. Admission uses the smallest fixed cap among active and pending clients, so
 starting a run with a lower setting stops new admission immediately and lets
 existing work drain to the smaller limit. An adaptive client publishes its
 available CPU ceiling; feedback selects the target within live CPU and fixed
-ceilings. A numeric fixed client retains its explicit positive capacity. This is why
-`--jobs` and `--compiler-jobs` are capacities rather than private per-command
-fan-out settings.
+ceilings.
+
+`--jobs=N` limits workers in this run only. Use `--jobs=1` to run a
+series of checks one at a time while sibling runs keep using the other
+slots. `--shared-compiler-jobs=N` limits compiler work across participating
+worktrees while a compiler request is pending or active. Check for other
+runs before setting that limit.
 
 Native compile adapters classify their complete local source closure before
 admission. Known inputs of at least 6 MiB request the extra one-tree precaution;
@@ -289,8 +293,6 @@ directory. Leave `KIO_CI_SCHEDULE_DIR` unset unless coordinating an
 explicit shared root or isolating a test. Do not edit claims or delete
 live state to unblock a queue.
 
-Use `--jobs=N` and `--compiler-jobs=N` on `kio-ci test run` only when a
-specific limit is needed. They constrain the run and its descendants.
 A parent holding a permit can delegate work inside its budget. Check
 one-slot reentry and cancellation in [scheduler tests](../../ci/README.md#check-the-scheduler).
 For scheduling and process lifetime details see the
@@ -301,7 +303,7 @@ run the same case with `--memory=normal` and `--memory=low`. Check
 the reported compiler settings and cache state. The Java runner can
 reduce the footprint of `javac` on HotSpot. Other phases keep their
 usual settings. Automatic selection samples pressure during planning.
-Use `--compiler-jobs` separately to limit concurrent compilers.
+Use `--shared-compiler-jobs` separately to limit concurrent compilers.
 
 Keep the foreground runner responsible for supervision. Cancellation
 must reach descendants, including commands launched by custom scripts.
@@ -372,7 +374,7 @@ Adaptive compiler admission starts conservatively, grows with queued demand
 and observed aggregate headroom, and stops additional admission under observed
 memory pressure while a compiler lease remains active. Clients honor the
 minimum live CPU ceiling, feedback target, and explicit fixed capacity. A numeric
-`--compiler-jobs=<N>` remains an operator-selected fixed override. Feedback is
+`--shared-compiler-jobs=<N>` remains an operator-selected fixed override. Feedback is
 best effort, not a per-command memory reservation or an OOM guarantee. The
 scheduler neither classifies compiler names nor suspends or terminates holders
 in response to pressure.
