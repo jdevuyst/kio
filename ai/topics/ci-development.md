@@ -918,9 +918,12 @@ to scripted and declarative cases.
 A named case with no applicable target fails planning. Keep ordinary golden runs for
 host behavior, source invariants and the full warning inventory.
 
-In a parallel run, selected cases with a regular `RUN_EARLY` file
-enter the queue first. The marker leaves case selection, host draws,
-preview and final report order unchanged. Run with
+In a parallel run, [case hints](../../test-data/README.md) identify
+long jobs and high memory use independently. Use
+[update-ci-scheduling-hints](../skills/update-ci-scheduling-hints/SKILL.md)
+when measurements reveal recurring exceptions or earlier advice may
+have gone stale. Keep selection, host draws, preview and final report
+order unchanged. Run with
 `--jobs=1` to execute in canonical order.
 
 Each active case holds one work slot. Its compiler calls also acquire
@@ -946,8 +949,9 @@ Rerun the failed names with the same compiler and inputs.
 After selection, `kio-ci test run` reads a snapshot of
 [completed runs](scratchpad.md#ci-machines) in this checkout. A
 `golden-compile` sweep counts as broad. Named jobs count as focused.
-Use `--no-history` to bypass history reads, job sampling, writes and
-pruning. Keep it on hosted jobs, controlled timings and their retries.
+Use `--no-history` to bypass history reads, writes and pruning.
+Explicit `--scheduler-stats` still measures the current run and can
+write named job measurements to the requested logs. Keep it on hosted jobs, controlled timings and their retries.
 Preview, listing and standalone tools leave these records alone.
 
 Hosted runs also request [scheduler statistics](../../ci/README.md#scheduler-statistics).
@@ -968,11 +972,15 @@ planned steps including tool versions. Rebuilding a tool can leave
 a job without a match. The order remains advisory even when cache
 warmth or the contents of a case change.
 
-The [live estimate](../../ci/README.md#time-remaining) uses the existing
-observations. Each run contributes at most one sample per key. Require
-three or more samples per job and at least as many completions as
-workers. Compare the remaining work per worker with the longest
-remaining job. Use completed work per elapsed second since dispatch
+The [live estimate](../../ci/README.md#time-remaining) uses the time a
+worker spends on a job, including waits during the job. Take this from
+the same measurement as the worker totals. When checks share setup,
+keep a worker time for each successful first attempt, even if a worker
+ran no commands itself. Give dispatch credit for setup only to the job
+that ran it. Each run contributes at most one sample per key to each
+measure. Require three or more worker times per job and at least as many
+completions as workers. Compare the remaining work per worker with
+the longest remaining job. Use completed work per elapsed second since dispatch
 to widen the range for a slow queue. With only active jobs left, use
 the longest remaining span. Omit uncertain ranges after an overrun,
 failure or retry. Never use estimates to decide coverage or admission.

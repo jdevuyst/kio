@@ -47,9 +47,9 @@ compiler checks the resulting bounds. These witnesses do not establish
 thread safety for arbitrary host code.
 
 [BuildTarget](../kio-rs/src/build_target.rs) selects fields by backend.
-Kio′ has no host interface for either option. Reassess both tasks for a
-new host using the [authoring guidance](../ai/topics/emit.md#target-options)
-and the [family audit](../ai/skills/audit-backend-family-conformance/SKILL.md).
+Kio′ has no host interface for either option. For each new host, check
+whether its type system enforces the call boundary and whether its
+ownership rules allow callbacks and captured values to cross threads.
 
 ## Host-language constraints and reconsideration
 

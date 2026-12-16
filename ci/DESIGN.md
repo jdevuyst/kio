@@ -12,7 +12,7 @@ Represent required work and its results together so that missing, interrupted or
 
 ## Use the machine well
 
-CI should finish reliably and keep the machine responsive, including on the first run. Consider CPU cores and available memory independently. A machine with many cores may have room for only a few compilers. A machine with few cores may still have ample memory. Evaluate performance across all four combinations of few or many cores and little or ample memory.
+CI should finish reliably and keep the machine responsive, including on the first run. Aim to keep every available core doing useful work while staying within the machine’s memory budget. Consider CPU cores and available memory independently. A machine with many cores may have room for only a few compilers. A machine with few cores may still have ample memory. Evaluate performance across all four combinations of few or many cores and little or ample memory.
 
 Scheduling can change the order of work. It must preserve coverage and the meaning of the results. Prevent memory exhaustion where possible. If it interrupts a check, preserve completed work and retry safely with less concurrency. A successful recovery counts as a pass. Report the interruption, the retry and any work left unfinished.
 

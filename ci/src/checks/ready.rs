@@ -1,5 +1,6 @@
 //! Preserve dispatch priority within the work that fits. Predictions
 //! only delay overlap. The first remaining job always makes progress.
+use crate::corpus::Hints;
 use kio_ci_scheduler::Memory;
 use std::{
     collections::VecDeque,
@@ -10,7 +11,7 @@ use std::{
 pub(super) struct Entry<'a, T> {
     pub id: &'a str,
     pub task: &'a T,
-    pub early: bool,
+    pub hints: Hints,
     pub bytes: u64,
 }
 
@@ -21,6 +22,7 @@ struct Pending<'a, T> {
     capacity: Option<u64>,
     sampled: Instant,
     current: Option<Memory>,
+    launched_high: bool,
 }
 
 pub(super) struct Ready<'a, T> {
@@ -45,6 +47,7 @@ impl<T> Drop for Permit<'_, '_, T> {
 impl<'a, T> Pending<'a, T> {
     fn refresh(&mut self, sample: Option<Memory>) {
         self.current = sample;
+        self.launched_high = false;
         if let Some(m) = sample {
             // The machine may have been busy at startup. Keep a high
             // watermark for projected overlap, bounded by live headroom
@@ -77,11 +80,21 @@ impl<'a, T> Pending<'a, T> {
             return None;
         }
         let free = room.min(u128::from(headroom));
-        let early = self.jobs.front()?.early;
+        // A high-memory hint carries no portable byte count. Until we
+        // have a local peak, space these starts by one observation and
+        // require the same recovery margin as the compiler queue.
+        let defer_high = self.launched_high || sample.available < sample.total / 5;
+        let long = self.jobs.front()?.hints.long;
         self.jobs
             .iter()
-            .take_while(|job| job.early == early)
-            .position(|job| u128::from(job.bytes) <= free)
+            .take_while(|job| job.hints.long == long)
+            .position(|job| {
+                if job.bytes > 0 {
+                    u128::from(job.bytes) <= free
+                } else {
+                    !job.hints.high_memory || !defer_high
+                }
+            })
     }
 }
 
@@ -97,6 +110,7 @@ impl<'a, T> Ready<'a, T> {
                 capacity: current.map(|s| s.available.saturating_sub(s.total / 10)),
                 sampled: Instant::now(),
                 current,
+                launched_high: false,
             }),
             changed: Condvar::new(),
         }
@@ -118,8 +132,12 @@ impl<'a, T> Ready<'a, T> {
             }
             if let Some(index) = queue.select() {
                 let Entry {
-                    id, task, bytes, ..
+                    id,
+                    task,
+                    bytes,
+                    hints,
                 } = queue.jobs.remove(index).expect("selected ready job");
+                queue.launched_high |= hints.high_memory && bytes == 0;
                 queue.active += 1;
                 queue.reserved += u128::from(bytes);
                 return Some((id, task, Permit { queue: self, bytes }));
@@ -142,9 +160,54 @@ mod tests {
         Entry {
             id,
             task: &(),
-            early: false,
+            hints: Hints::default(),
             bytes,
         }
+    }
+
+    #[test]
+    fn high_memory_hints_space_cold_starts_but_local_peaks_take_precedence() {
+        let heavy = |id, bytes| Entry {
+            hints: Hints {
+                high_memory: true,
+                long: false,
+            },
+            ..job(id, bytes)
+        };
+        let ready = Ready::new(
+            [
+                heavy("first", 0),
+                heavy("second", 0),
+                heavy("measured", 3),
+                job("ordinary", 0),
+            ]
+            .into_iter(),
+        );
+        let healthy = || {
+            Some(Memory {
+                total: 100,
+                available: 70,
+                constrained: false,
+            })
+        };
+        let mut q = ready.queue.lock().unwrap();
+        q.refresh(healthy());
+        drop(q);
+        let (name, _, _running) = ready.next_with(healthy).unwrap();
+        assert_eq!(name, "first");
+        let mut q = ready.queue.lock().unwrap();
+        assert_eq!(q.select(), Some(1), "the measured job fits");
+        q.jobs.remove(1);
+        assert_eq!(q.select(), Some(1), "fill a gap with light work");
+        q.refresh(Some(Memory {
+            available: 15,
+            ..healthy().unwrap()
+        }));
+        assert_eq!(q.select(), Some(1), "wait for recovery");
+        q.refresh(healthy());
+        assert_eq!(q.select(), Some(0));
+        q.refresh(None);
+        assert_eq!(q.select(), Some(0));
     }
 
     #[test]
@@ -179,11 +242,17 @@ mod tests {
         let ready = Ready::new(
             [
                 Entry {
-                    early: true,
+                    hints: Hints {
+                        long: true,
+                        ..Hints::default()
+                    },
                     ..job("first", 2)
                 },
                 Entry {
-                    early: true,
+                    hints: Hints {
+                        long: true,
+                        ..Hints::default()
+                    },
                     ..job("second", 3)
                 },
                 job("ordinary", 0),

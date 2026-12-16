@@ -92,6 +92,13 @@ impl Logs {
         }
     }
 
+    pub fn timing(&mut self, row: &impl serde::Serialize) {
+        if self.error.is_none() {
+            let json = serde_json::to_string(row).expect("serializable job measurements");
+            self.error = writeln!(self.run, "TIMING {json}").err();
+        }
+    }
+
     fn message(&self, e: io::Error) -> String {
         format!("cannot retain logs in {}: {e}", self.dir.display())
     }

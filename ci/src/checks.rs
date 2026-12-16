@@ -339,8 +339,15 @@ enum Task {
 }
 
 impl Task {
-    fn early(&self) -> bool {
-        matches!(self, Self::Case(job) if job.run_early)
+    fn hints(&self) -> crate::corpus::Hints {
+        match self {
+            Self::Case(job) => job.hints,
+            Self::Repository(Operation::CompilerTests(_)) => crate::corpus::Hints {
+                long: true,
+                high_memory: true,
+            },
+            Self::Repository(_) => crate::corpus::Hints::default(),
+        }
     }
 }
 
@@ -550,7 +557,7 @@ fn dispatch<'a>(
 ) -> std::vec::IntoIter<(&'a String, &'a Task)> {
     let mut jobs = plan.iter().collect::<Vec<_>>();
     if workers > 1 {
-        let tier = |task: &Task| usize::from(!task.early());
+        let tier = |task: &Task| usize::from(!task.hints().long);
         let time = |id: &str| {
             predicted
                 .and_then(|map| map.get(id))
@@ -670,7 +677,7 @@ fn execute(
             }
         }
     });
-    let measure = history.is_some();
+    let measure = history.is_some() || options.scheduler_stats;
     let jobs = dispatch(
         plan,
         workers,
@@ -681,14 +688,14 @@ fn execute(
         ready::Entry {
             id,
             task,
-            early: task.early(),
+            hints: task.hints(),
             bytes: peak,
         }
     }));
     let mut run = observations::Run::new(live, started, options.scheduler_stats);
     let usage = workers::run(
         workers,
-        measure || options.scheduler_stats,
+        measure,
         jobs,
         |task| {
             if let Some(launcher) = &launcher {
@@ -717,7 +724,7 @@ fn execute(
     )?;
     let elapsed = run.dispatch.elapsed();
     let status = results.report(plan, live, started.elapsed(), replay)?;
-    let summary = run.finish(elapsed, workers, usage);
+    let summary = run.finish(elapsed, workers, usage, plan, logs);
     monitor.refresh(live);
     if history.is_some() && !monitor.unchanged() {
         if live {
@@ -779,7 +786,7 @@ mod tests {
     }
 
     #[test]
-    fn run_early_changes_parallel_dispatch_only() {
+    fn duration_hints_change_parallel_dispatch_only() {
         let root = std::env::temp_dir().join(format!("kio-dispatch-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         let names = [
@@ -801,9 +808,12 @@ mod tests {
                 std::fs::write(dir.join(file), "").unwrap();
             }
             std::fs::write(dir.join("expected.exit"), "0").unwrap();
-            if matches!(i, 1 | 3 | 4) {
-                std::fs::write(dir.join("RUN_EARLY"), "").unwrap();
-            }
+            let hint = match i {
+                0 => r#"{"memory":"high"}"#,
+                1 | 3 | 4 => r#"{"duration":"long"}"#,
+                _ => continue,
+            };
+            std::fs::write(dir.join("scheduling.json"), hint).unwrap();
         }
         let plan = select(
             &root,
@@ -814,6 +824,11 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         let (plan, scope) = plan.unwrap();
         assert_eq!(scope, history::Scope::Focused);
+        for (i, name) in names[..4].iter().enumerate() {
+            let hints = plan[*name].hints();
+            assert_eq!(hints.high_memory, i == 0);
+            assert_eq!(hints.long, matches!(i, 1 | 3));
+        }
         let order = |workers| {
             dispatch(&plan, workers, None)
                 .map(|(id, _)| id.as_str())

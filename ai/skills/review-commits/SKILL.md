@@ -311,7 +311,7 @@ Look at the diff for the window:
 
 ## 6. Issue scope and authority
 
-Apply the [proposal review](../implement-issue/SKILL.md#proposal-review) to the actual range, including subsequent decisions and omissions. Check implementation and validation before treating the work as complete. Publication of a proposal alone establishes no authority to implement a disputed contract.
+Apply the [proposal review](../implement-issue/SKILL.md#proposal-review) to each issue associated with the requested changes, including partial work and issues identified outside commit messages. Read the live discussion and private notes. Check implementation and validation before treating the work as complete. Publication of a proposal alone establishes no authority to implement a disputed contract.
 
 For issue-backed commits, verify the number, contribution or completion status, and retention through consolidation against the original groups and net released changes. Flag premature closing keywords. See [issue trailers](../implement-issue/SKILL.md#commit-references).
 

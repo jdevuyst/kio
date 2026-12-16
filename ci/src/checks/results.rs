@@ -54,7 +54,7 @@ pub(super) enum Event<'a> {
     Started(&'a str, Instant, Option<kio_ci_scheduler::JobProbe>),
     Deferred(&'a str, String),
     Retrying(&'a str, Instant),
-    Finished(&'a str, Verdict, Option<Duration>),
+    Finished(&'a str, Verdict, Option<super::workers::Timing>),
 }
 
 enum State {
@@ -138,7 +138,7 @@ impl<'a> Results<'a> {
         line
     }
 
-    // Service observations exclude some waits. Use current throughput for
+    // Worker times include waits after dispatch. Use current throughput for
     // the queue and keep the longest active job visible in both bounds.
     fn remaining(
         &self,
@@ -170,7 +170,7 @@ impl<'a> Results<'a> {
                 return None;
             }
             // A long running job is already doing part of the work.
-            // Bound its credit by the shortest observed service time.
+            // Bound its credit by the shortest observed worker time.
             progress += age.min(u128::from(low));
             for (i, value) in [low, high].into_iter().enumerate() {
                 let left = u128::from(value).saturating_sub(age);
@@ -239,7 +239,7 @@ impl<'a> Results<'a> {
                 Ok(Event::Started(id, time, probe)) => {
                     self.start(id, time)?;
                     if let Some(probe) = probe
-                        && history.is_some()
+                        && (run.stats || history.is_some())
                     {
                         probes.insert(id, (probe, super::observations::Resources::default()));
                     }
@@ -268,16 +268,23 @@ impl<'a> Results<'a> {
                         eprintln!("RETRY {id} in isolation");
                     }
                 }
-                Ok(Event::Finished(id, result, duration)) => {
+                Ok(Event::Finished(id, result, timing)) => {
                     let observation = probes.remove(id);
                     if result.is_ok()
-                        && let (Some(history), Some(duration)) = (history.as_deref_mut(), duration)
+                        && let Some(timing) = timing
+                        && let Some((job, mut resources)) = observation
                     {
-                        if let Some((job, mut resources)) = observation {
-                            resources.queue_us = job.waited().as_micros() as u64;
-                            history.observe(id, resources);
+                        resources.queue_us = job.waited().as_micros() as u64;
+                        resources.occupied_us = timing.occupied.as_micros().max(1) as u64;
+                        if run.stats {
+                            run.measured(id, &timing, resources);
                         }
-                        history.record(id, duration);
+                        if let Some(history) = history.as_deref_mut() {
+                            history.observe(id, resources);
+                            if let Some(service) = timing.service {
+                                history.record(id, service);
+                            }
+                        }
                     }
                     last = Instant::now();
                     if live && let Err(reason) = &result {

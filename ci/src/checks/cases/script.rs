@@ -118,7 +118,7 @@ impl Script {
             generated: None,
             recheck: (!entry.case.prime && entry.dir.join("WARM_REBUILD_STABLE").is_file())
                 .then_some(ordinal),
-            run_early: entry.dir.join("RUN_EARLY").is_file(),
+            hints: entry.case.hints,
             shared: None,
             dir: entry.dir.join("workdir"),
             task: Task::HostScript(Box::new(script)),

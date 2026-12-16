@@ -8,7 +8,8 @@ allowed-tools: Read, Grep, Glob, Bash, Edit, Write
 
 ## Proposal review
 
-When starting or resuming work, fetch the current title, body and discussion
+When starting, resuming or reviewing work, fetch the current title, body
+and discussion
 with `gh issue view NUMBER --repo OWNER/REPO --json title,body,comments`.
 Read the contract, maintainer decisions, handoff and relevant
 [private material](../../topics/scratchpad.md#notes-about-issues), including
@@ -33,6 +34,14 @@ suggestions as they arise.
   Only the maintainer can drop a requirement or defer it to a named destination.
 - **Superseded** explains how a replacement meets the original need. Follow
   the replacement through verification.
+
+When reviewing work, derive the requested outcomes from the issue and
+private notes before consulting any completion checklist.
+Check each against the implementation, its tests and the evidence for
+continued maintenance. For example, a working feature and a way to detect
+when it needs updating are separate obligations if both were requested.
+State any missing sources or unresolved findings. Keep read-only reviews
+read-only.
 
 Before claiming completion, using `Issue-complete` or recommending closure,
 reread the sources independently of the list. Match each suggestion to a

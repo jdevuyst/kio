@@ -725,8 +725,8 @@ kio-ci cache path --suite=goldens --backend=rust
 The inspection commands are read-only. They use `$XDG_CACHE_HOME/kio/<suite>/`
 or `~/.cache/kio/<suite>/`. For a custom suite directory, add
 `--cache-base=DIR` to the command with `--suite`. Sibling checkouts can
-use the same files. The [clear-caches skill](../ai/skills/clear-caches/SKILL.md#shared-test-runner-artifact-cache)
-covers cleanup and checks for active users.
+use the same files. Before removing a cache, use `kio-ci cache path`
+to locate it and check that no runner in any checkout is using it.
 
 Sizes sum regular file lengths. Rust libraries and compiled drivers
 have separate totals. Other files include metadata, incomplete writes
@@ -847,9 +847,19 @@ keep the compiler settings unchanged. Check the reported choice in
 `test preview` or `test run`. Other runners keep their normal settings.
 This option imposes no memory cap and changes no test selection.
 
-Parallel runs start selected `RUN_EARLY` cases first. Within each group,
-the runner starts unusually long jobs early when previous runs identify
-them. If a job's recent peak would exceed available memory alongside
+Parallel runs give the first places to compiler tests and selected
+cases marked `"duration":"long"` in [scheduling.json](../test-data/README.md).
+Within each group the runner starts unusually long jobs early when
+previous runs identify them.
+
+For compiler tests and cases marked `"memory":"high"`, the runner uses a
+recent local peak when available. Without one, it allows one such start
+per memory reading. While another job is running, it starts such a job
+only if at least 20% of memory is available. It checks again after 250 milliseconds.
+If the system cannot report memory, dispatch follows the queue order.
+Duration and memory hints are independent.
+
+If a job's recent peak would exceed available memory alongside
 active jobs, the runner can start a smaller job in the same group
 first. With no headroom or under memory pressure, workers wait before
 overlapping more jobs, even on a first run without measurements.
@@ -861,9 +871,16 @@ Local records store measured time and memory under the same job key.
 A script contributes one duration for the whole script, including its
 children. Concurrent commands in a pipeline contribute to the same
 memory sample.
-`observations.jobs` records direct permit waits in microseconds
-(`queue_us`), successful memory readings (`samples`) and the highest
-sampled process-tree usage (`peak_bytes`). Waits in separate child
+
+When two jobs share a setup step, only the job that runs it records
+its cost for scheduling (`us`). Both jobs record how long they occupied
+a worker (`observations.jobs`, in microseconds under `occupied_us`).
+This lets the runner estimate when a waiting worker will become free
+without counting the setup twice when it decides what to start first.
+
+Each job also records direct permit waits in microseconds (`queue_us`),
+successful memory readings (`samples`) and the highest sampled
+process-tree usage (`peak_bytes`). Waits in separate child
 schedulers may be included in elapsed time. Short jobs can finish
 between samples. A missing peak means unknown. Shared pages can count
 more than once. These estimates help order work and provide no
@@ -891,6 +908,19 @@ failed run or with `--no-live`.
 - **Memory** shows the share of valid samples under pressure and the
   lowest available percentage during checks. The runner samples every
   five seconds. Short runs may have no reading.
+- **Peak** identifies the largest sampled process tree when a reading
+  exists. **Finished last** shows how long the last worker ran alone
+  in a parallel run with complete measurements. **CPU** describes
+  system activity, including other programs.
+
+With `--scheduler-stats --keep-logs=DIR`, each `TIMING` line in
+`DIR/run.log` gives a successful first attempt as JSON. Look up the
+check by `id`. The `long` and `high_memory` fields show the hints in
+effect. Times are in microseconds. Add `occupied_us` to `start_us`
+for the finish time relative to dispatch. A job that waits for shared
+work can have a `null` value for `service_us`. `queue_us` measures
+direct permit waits. Check `samples` before comparing `peak_bytes`.
+These logs work with `--no-history` and never train future runs.
 
 Compare the same workload and tool versions on the same kind of runner.
 Check cache hits before attributing a change in preparation time to
@@ -905,7 +935,7 @@ has started at this point. Preparation counts toward total run time.
 The estimate uses only work after dispatch.
 
 Live progress includes an approximate range when every selected job has
-at least three matching timings and enough work has finished to estimate
+at least three matching worker times and enough work has finished to estimate
 throughput. A long job can determine the finish even when most checks are
 done. The estimate disappears if a job runs longer than its previous
 range, a check fails or a retry becomes necessary. Counts and elapsed
@@ -924,8 +954,8 @@ Check the sample counts before interpreting the lowest available memory
 percentage, the number of constrained samples or the highest observed
 CPU utilization between samples. Readings describe the system visible
 to the runner. In a VM, they cannot show how busy the physical host is.
-Unavailable readings stay unknown. `--no-history` disables recorded
-observations. `--scheduler-stats` can still request an in-memory summary.
+Unavailable readings stay unknown. `--no-history` disables persistent
+scheduling history. Explicit statistics and retained logs still work.
 
 ### When a compiler cannot start
 

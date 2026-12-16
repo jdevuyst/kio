@@ -171,9 +171,17 @@ fn clock() -> io::Result<Duration> {
         .map_err(io::Error::other)
 }
 
+// Only the worker that performs shared setup should get dispatch credit.
+// Every worker it occupies needs a time estimate, even if it only waited.
+#[derive(Default)]
+struct Samples {
+    service: Vec<u64>,
+    occupied: Vec<u64>,
+}
+
 pub(super) struct Forecast<'a> {
     pub workers: usize,
-    // Minimum, lower median and maximum service time in microseconds.
+    // Minimum, lower median and maximum worker time in microseconds.
     pub times: BTreeMap<&'a str, [u64; 3]>,
 }
 
@@ -238,11 +246,11 @@ impl<'a> History<'a> {
                 (id.as_str(), key.finish())
             })
             .collect::<BTreeMap<_, _>>();
-        // Multiple jobs can share a service key. A completed run must
-        // contribute at most one observation per key.
+        // Multiple jobs can share a key. Each completed run contributes
+        // at most one sample per key to each distribution.
         let mut observations = keys
             .values()
-            .map(|&key| (key, Vec::<u64>::new()))
+            .map(|&key| (key, Samples::default()))
             .collect::<BTreeMap<_, _>>();
         let now = clock().map_err(|e| e.to_string())?;
         let mut peaks = BTreeMap::<u64, u64>::new();
@@ -252,22 +260,30 @@ impl<'a> History<'a> {
                     if let Some(samples) = observations.get_mut(&key)
                         && time != 0
                     {
-                        samples.push(time);
-                        // A low sample can be a cache hit or a missed peak.
-                        // It must never erase a larger recent observation.
-                        if let Some(job) = run.jobs.get(&key)
-                            && job.samples > 0
-                            && let Some(bytes) = job.peak_bytes
-                        {
-                            let peak = peaks.entry(key).or_default();
-                            *peak = (*peak).max(bytes);
-                        }
+                        samples.service.push(time);
+                    }
+                }
+                for (key, job) in run.jobs {
+                    let Some(samples) = observations.get_mut(&key) else {
+                        continue;
+                    };
+                    if job.occupied_us != 0 {
+                        samples.occupied.push(job.occupied_us);
+                    }
+                    // A cache hit or a missed peak cannot erase a larger
+                    // recent observation.
+                    if job.samples > 0
+                        && let Some(bytes) = job.peak_bytes
+                    {
+                        let peak = peaks.entry(key).or_default();
+                        *peak = (*peak).max(bytes);
                     }
                 }
             })
             .map_err(|e| e.to_string())?;
         for samples in observations.values_mut() {
-            samples.sort_unstable();
+            samples.service.sort_unstable();
+            samples.occupied.sort_unstable();
         }
         let mut predicted = BTreeMap::new();
         let mut forecast = Forecast {
@@ -276,12 +292,19 @@ impl<'a> History<'a> {
         };
         for (&id, key) in &keys {
             let samples = &observations[key];
-            if let (Some(&lo), Some(&hi)) = (samples.first(), samples.last()) {
-                let median = samples[(samples.len() - 1) / 2];
-                predicted.insert(id, median);
-                if samples.len() >= 3 {
-                    forecast.times.insert(id, [lo, median, hi]);
-                }
+            if !samples.service.is_empty() {
+                predicted.insert(id, samples.service[(samples.service.len() - 1) / 2]);
+            }
+            let times = &samples.occupied;
+            if times.len() >= 3 {
+                forecast.times.insert(
+                    id,
+                    [
+                        times[0],
+                        times[(times.len() - 1) / 2],
+                        times[times.len() - 1],
+                    ],
+                );
             }
         }
         Ok(Self {
@@ -306,6 +329,7 @@ impl<'a> History<'a> {
 
     pub(super) fn observe(&mut self, id: &str, resources: super::observations::Resources) {
         let entry = self.jobs.entry(self.keys[id]).or_default();
+        entry.occupied_us = entry.occupied_us.max(resources.occupied_us);
         entry.peak_bytes = entry.peak_bytes.max(resources.peak_bytes);
         entry.samples = entry.samples.saturating_add(resources.samples);
         entry.queue_us = entry.queue_us.saturating_add(resources.queue_us);
@@ -465,12 +489,13 @@ mod tests {
         drop(cancelled);
         assert!(open(2).predictions().is_empty());
         let mut completed = open(2);
-        let observed = |peak| super::super::observations::Resources {
+        let observed = |peak, occupied_us| super::super::observations::Resources {
+            occupied_us,
             peak_bytes: Some(peak),
             samples: 1,
             queue_us: 900,
         };
-        completed.observe(id, observed(600));
+        completed.observe(id, observed(600, 1200));
         completed.observe(id, Default::default());
         completed.record(id, Duration::from_micros(300));
         completed.save(Observations::default()).unwrap();
@@ -485,13 +510,80 @@ mod tests {
         assert!(repeated.forecast.times.is_empty());
         for value in [400, 200] {
             let mut sample = open(2);
-            sample.observe(id, observed(200));
+            sample.observe(id, observed(200, value + 900));
             sample.record(id, Duration::from_micros(value));
             sample.save(Observations::default()).unwrap();
         }
-        assert_eq!(open(2).forecast.times[id], [200, 300, 400]);
+        assert_eq!(open(2).forecast.times[id], [1100, 1200, 1300]);
+        assert_eq!(open(2).predictions()[id], 300);
         assert_eq!(open(2).peak(id), 600);
         assert!(open(3).forecast.times.is_empty());
+    }
+
+    #[test]
+    fn sharing_setup_counts_worker_time_without_inventing_service_time() {
+        use crate::checks::{observations, ready, results::Results, workers};
+
+        let fixture = Fixture::new();
+        let plan = super::super::CHECKS
+            .iter()
+            .take(2)
+            .map(|check| {
+                (
+                    check.id.to_string(),
+                    check.plan(&mut Default::default()).unwrap(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let ids = || plan.keys().map(String::as_str);
+        let open = || {
+            History::open(
+                &fixture.0.0,
+                Scope::Focused,
+                &plan,
+                None,
+                2,
+                None,
+                Default::default(),
+            )
+            .unwrap()
+        };
+        let owner = ids().next().unwrap();
+        // Older runs only measured service. They can still inform dispatch.
+        for _ in 0..3 {
+            let mut old = open();
+            old.record(owner, Duration::from_micros(40));
+            old.save(Observations::default()).unwrap();
+        }
+        assert_eq!(open().predictions()[owner], 40);
+        for _ in 0..3 {
+            let mut history = open();
+            assert!(history.forecast.times.is_empty());
+            let mut results = Results::new(ids()).unwrap();
+            let mut run = observations::Run::new(false, std::time::Instant::now(), false);
+            let queue = ready::Ready::new(plan.keys().map(|id| ready::Entry {
+                id,
+                task: id,
+                hints: Default::default(),
+                bytes: 0,
+            }));
+            workers::run(
+                2,
+                true,
+                queue,
+                |id| {
+                    let service = (id == owner).then_some(Duration::from_micros(40));
+                    workers::Attempt::Finished(Ok(String::new()), service)
+                },
+                |rx| results.collect(rx, Some(&mut history), None, &mut run, None),
+            )
+            .unwrap();
+            history.save(Observations::default()).unwrap();
+        }
+        let repeated = open();
+        assert_eq!(repeated.predictions(), &BTreeMap::from([(owner, 40)]));
+        assert_eq!(repeated.forecast.times.len(), 2);
+        assert!(repeated.forecast.times.values().all(|range| range[0] > 0));
     }
 
     #[test]

@@ -6,6 +6,11 @@ allowed-tools: Read, Grep, Glob, Bash
 
 # Corpus audit
 
+Check [scheduling hints](../update-ci-scheduling-hints/SKILL.md) in the
+selected corpus. Verify each property has independent evidence, challenge
+stale hints and check rejection of malformed, empty and unknown fields.
+Check that a case with no remaining exception has no hint file.
+
 This skill audits the five behavioral Kio corpora under `test-data/`, each with its own contract but sharing one spine of anti-evasion rules:
 
 - **`test-data/goldens/`** — hand-written, minimized cases pinning one observable behavior each, bucketed by exit-code category.

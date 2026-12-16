@@ -2,7 +2,12 @@
 //! only to the worker that observed them. Neither affects verdicts.
 use kio_ci_scheduler::LoadSample;
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+
+mod timing;
 
 /// Live accounting spans both the initial pass and any isolated retries.
 /// Publishing scheduling history is independent of reporting this run.
@@ -12,6 +17,7 @@ pub(super) struct Run {
     pub started: Instant,
     pub dispatch: Instant,
     pub monitor: Monitor,
+    timings: BTreeMap<String, timing::Job>,
 }
 
 impl Run {
@@ -22,15 +28,35 @@ impl Run {
             stats,
             dispatch: Instant::now(),
             monitor: Monitor::default(),
+            timings: BTreeMap::new(),
         }
     }
 
-    pub fn finish(mut self, elapsed: Duration, workers: usize, usage: Usage) -> Observations {
+    pub fn measured(&mut self, id: &str, timing: &super::workers::Timing, resources: Resources) {
+        let job = timing::Job::new(self.dispatch, timing, resources);
+        self.timings.insert(id.to_owned(), job);
+    }
+
+    pub fn finish(
+        mut self,
+        elapsed: Duration,
+        workers: usize,
+        usage: Usage,
+        plan: &BTreeMap<String, super::Task>,
+        logs: Option<&mut super::logs::Logs>,
+    ) -> Observations {
         self.monitor.finish(elapsed);
         let summary = self.monitor.summary;
         if self.stats {
             let preparation = self.dispatch.duration_since(self.started);
             eprintln!("{}", summary.describe(preparation, elapsed, workers, usage));
+            if let Some(mean) = self.monitor.total_busy.checked_div(summary.cpu_intervals) {
+                eprintln!(
+                    "CPU        {mean}% busy on the visible system over {} sampled intervals",
+                    summary.cpu_intervals
+                );
+            }
+            timing::report(&self.timings, plan, workers, logs);
         }
         summary
     }
@@ -96,9 +122,12 @@ pub(super) struct Observations {
     total_shift_ms: u64,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Resources {
+    // Zero means this record predates worker timings.
+    #[serde(default)]
+    pub occupied_us: u64,
     pub queue_us: u64,
     pub peak_bytes: Option<u64>,
     pub samples: u32,
@@ -121,6 +150,7 @@ impl Prediction {
 #[derive(Default)]
 pub(super) struct Monitor {
     previous: Option<LoadSample>,
+    total_busy: u64,
     pub summary: Observations,
 }
 
@@ -139,6 +169,7 @@ impl Monitor {
                 .and_then(|from| current.busy_percent_since(from))
             {
                 stats.cpu_intervals += 1;
+                self.total_busy += u64::from(busy);
                 stats.peak_busy_pct = Some(stats.peak_busy_pct.unwrap_or(busy).max(busy));
             }
         }

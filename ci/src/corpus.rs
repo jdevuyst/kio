@@ -14,8 +14,10 @@ pub(crate) mod emissions;
 mod inputs;
 pub use inputs::{Stderr, arguments};
 mod package;
+mod scheduling;
 mod selection;
 pub use package::{Shape, Targets};
+pub(crate) use scheduling::Hints;
 pub use selection::{Body, Coverage, Entry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +138,7 @@ pub enum Baselines {
 
 #[derive(Debug)]
 pub struct Case {
+    pub(crate) hints: Hints,
     pub mode: Mode,
     pub status: u8,
     pub shape: Shape,
@@ -283,6 +286,7 @@ impl Index {
             Baselines::Preserve
         };
         Ok(Case {
+            hints: Hints::read(dir)?,
             mode,
             status,
             shape,

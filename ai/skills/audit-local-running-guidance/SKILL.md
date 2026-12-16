@@ -566,9 +566,13 @@ Reject missing, duplicate and unexpected results even when counts agree.
 Compare from a nested directory and from the checkout root.
 
 Compare the selected work, parallel queue and serial order on a sample
-with marked and unmarked cases. A `RUN_EARLY` marker on an omitted case
-cannot add it to the sample. Check order within each priority tier and
-compare the final report with canonical order.
+with and without [case hints](../update-ci-scheduling-hints/SKILL.md).
+A hint on an omitted case cannot add it to the sample. Verify that
+retained statistics distinguish direct waits, unmeasured service and
+unsampled peaks. Exclude failed and retried work from individual
+timings and check the final worker interval with out-of-order events.
+Check order within each priority tier and compare the final report with
+canonical order.
 
 Exercise [scheduling history](../../topics/ci-development.md#scheduling-history)
 with missing, incompatible and concurrent records. Compare repeat runs
@@ -583,7 +587,7 @@ revision of the predicted finish. Compare redirected and interactive
 runs. Check a missing load reading and a change in available CPUs.
 A gap must not count as a quiet interval. Confirm that the summary
 cannot change admission or a verdict, and that `--no-history` disables
-recording. Test `--scheduler-stats` on a passing and a failing run with
+persistent history. Test `--scheduler-stats` on a passing and a failing run with
 history disabled. Include unavailable readings, retries, direct compiler
 waits and `--no-live`. Ensure hosted commands request the same summary
 without writing machine history or changing coverage.
@@ -593,7 +597,7 @@ scheduler changes, compare the same work under the old and new defaults.
 Separate first use, cache state, competing work and queue waits. Treat a
 manual limit as a diagnostic, and check the defaults again after repairs.
 Check that the runner can fill gaps beside large jobs, recover from low
-headroom at startup, preserve `RUN_EARLY` and finish an oversized job
+headroom at startup, respect duration hints and finish an oversized job
 alone. Compare sampled process trees with independent measurements,
 including compressed or swapped memory. Check unavailable readings and
 that a cache hit cannot erase a larger recent peak.

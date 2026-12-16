@@ -283,10 +283,14 @@ Each case is a directory containing:
   implementation/case sampling, case-binary checks, and the custom-script
   exclusion from compile-only implementations. Never use it to bypass a valid
   target's applicability or a missing build block.
-- `RUN_EARLY` *(optional)* — dispatch a long-running case first when
-  multiple workers are available. The marker changes neither selection
-  nor the recorded results. [Scheduling history](../ci/README.md#scheduling-history)
-  can affect ordering within a priority group.
+- `scheduling.json` *(optional)* — describe an exceptional case for a
+  [cold start](../ci/README.md#scheduling-history). For example,
+  `{"duration":"long","memory":"high"}` requests early dispatch and
+  cautious overlap. Either property can stand alone. Use an optional
+  nonempty `reason` string to explain why. Use a regular file and omit
+  unknown properties, machine sizes and timings. Reassess each property
+  when the case changes. Delete the file when neither property applies.
+  These hints leave selection, verdicts and report order unchanged.
 - `SKIP_KIO_FMT_CHECK` *(optional)* — empty marker opting out of the
   per-case canonical-format check. Use only when the case's subject is
   deliberately non-canonical input, such as formatter round-trip or

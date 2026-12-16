@@ -130,7 +130,7 @@ pub(super) struct Job {
     sources: Option<Arc<Sources>>,
     generated: Option<Arc<Programs>>,
     recheck: Option<usize>,
-    pub(super) run_early: bool,
+    pub(super) hints: crate::corpus::Hints,
     shared: Option<(String, Arc<Setup>)>,
     dir: PathBuf,
     task: Task,
@@ -591,7 +591,7 @@ pub(super) fn prepare(
                     generated: None,
                     sources: None,
                     recheck: None,
-                    run_early: entry.dir.join("RUN_EARLY").is_file(),
+                    hints: entry.case.hints,
                     shared: None,
                     dir: entry.dir.join("workdir"),
                     task: Task::Source(Arc::clone(&source)),
@@ -843,7 +843,7 @@ impl Job {
             generated: None,
             sources: None,
             recheck: None,
-            run_early: dir.join("RUN_EARLY").is_file(),
+            hints: entry.case.hints,
             shared: None,
             dir: dir.to_owned(),
             task: Task::Isolated {
@@ -954,7 +954,7 @@ impl Job {
             task,
             recheck,
             shared: None,
-            run_early: case.join("RUN_EARLY").is_file(),
+            hints: entry.case.hints,
         })
     }
 

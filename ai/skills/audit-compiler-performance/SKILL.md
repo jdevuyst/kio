@@ -140,13 +140,24 @@ Findings:
 
 ### CI scheduling
 
+Review [cold-start advice](../update-ci-scheduling-hints/SKILL.md).
+Check that the review covers ordinary cases that became exceptional
+and exceptions that became ordinary. Exercise independent duration
+and memory hints. Verify recovery, missing readings, precedence of
+measured peaks, and forward progress with only high-memory jobs.
+Challenge advice tied to one backend, competing load or a cache miss.
+
 Check [`local-ci.md` § CI scheduling requirements](../../topics/local-ci.md#ci-scheduling-requirements)
 against the admission and measurement paths. Trace any learned per-command
 model's initialization, input provenance and lifetime. Compare a first run,
 a repeat and a run with `--no-history`. Check that native timings can change
 dispatch within a priority tier while leaving the selected jobs, serial
-order, live resource controls and final verdicts intact. Distinguish queue
-waits from job service, and timings from artifact caches. Verify that `--no-history` bypasses reads and writes, no extra compiles
+order, live resource controls and final verdicts intact. Check a case
+where two jobs share setup. Only its owner should charge the work for
+dispatch. Both workers should contribute to finish estimates after
+three matching runs. Exclude failures and isolated retries. Distinguish
+queue waits from job service, and timings from artifact caches.
+Verify that `--no-history` bypasses reads and writes, no extra compiles
 are used to train the scheduler, and fallback and wait reasons are observable.
 
 Require deterministic controls for pressure, recovery, eligible cheap-work

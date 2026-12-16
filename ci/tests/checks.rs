@@ -372,6 +372,14 @@ fn history_is_local_optional_and_cannot_hide_failures() {
     let json = fs::read_to_string(&files[0]).unwrap();
     let data: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(data["us"].as_object().unwrap().len(), 1);
+    let jobs = data["observations"]["jobs"].as_object().unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert!(
+        jobs.values().next().unwrap()["occupied_us"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
     assert!(data["observations"]["elapsed_ms"].is_u64());
     assert_eq!(data["observations"]["predictions"], 0);
     assert!(data["observations"]["first"].is_null());
@@ -4495,6 +4503,42 @@ fi
 }
 
 #[test]
+fn retained_statistics_identify_completed_work_without_persistent_history() {
+    let p = Project::new();
+    p.put("AGENTS.md", "instructions");
+    let out = p.test(
+        &[
+            "run",
+            "--no-history",
+            "--no-live",
+            "--scheduler-stats",
+            "--keep-logs=timed",
+            BUDGET,
+            SKILLS,
+        ],
+        1,
+    );
+    let text = fs::read_to_string(p.0.join("timed/run.log")).unwrap();
+    let samples = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("TIMING "))
+        .map(|json| serde_json::from_str::<serde_json::Value>(json).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(samples.len(), 1, "{text}");
+    let row = &samples[0];
+    assert_eq!(row["id"], BUDGET);
+    assert_eq!(row["long"], false);
+    assert_eq!(row["high_memory"], false);
+    assert!(row["service_us"].as_u64().unwrap() > 0);
+    assert!(row["occupied_us"].as_u64().unwrap() > 0);
+    assert!(row["queue_us"].is_u64());
+    assert!(row["start_us"].is_u64());
+    assert_eq!(row["peak_bytes"].is_null(), row["samples"] == 0);
+    assert!(!out.contains("Finished last"));
+    assert!(!p.0.join("scratchpad/ci").exists());
+}
+
+#[test]
 fn retained_run_records_live_results_and_never_reuses_a_destination() {
     let p = Project::new();
     p.put("AGENTS.md", "instructions");
@@ -4505,6 +4549,7 @@ fn retained_run_records_live_results_and_never_reuses_a_destination() {
     assert!(out.contains("logs with spaces"));
     let read = |name: &str| fs::read_to_string(dir.join(name)).unwrap();
     let log = read("run.log");
+    assert!(!log.contains("TIMING "));
     for msg in [
         "START",
         &format!("PASS {BUDGET}"),

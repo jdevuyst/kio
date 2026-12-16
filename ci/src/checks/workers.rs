@@ -9,6 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) struct Timing {
+    pub start: Instant,
+    pub occupied: Duration,
+    pub service: Option<Duration>,
+}
+
 pub(super) enum Attempt {
     Finished(Verdict, Option<Duration>),
     Refused(String),
@@ -34,7 +40,7 @@ pub(super) fn run<'a, T: Sync + 'a>(
     let totals = Mutex::new(Usage::default());
     let execute = &|task: &T, probe: Option<kio_ci_scheduler::JobProbe>| {
         let Some(probe) = probe else {
-            return execute(task);
+            return (execute(task), None);
         };
         // Include failed attempts and retries, excluding time spent
         // waiting for dispatch or reporting a result.
@@ -45,7 +51,7 @@ pub(super) fn run<'a, T: Sync + 'a>(
         totals.occupied += occupied;
         totals.waiting += probe.waited();
         totals.compiler += probe.waited_for_compiler();
-        result
+        (result, Some((start, occupied)))
     };
     std::thread::scope(|scope| {
         let (send, receive) = sync_channel(workers);
@@ -66,7 +72,7 @@ pub(super) fn run<'a, T: Sync + 'a>(
                         {
                             break;
                         }
-                        let attempt = execute(task, probe);
+                        let (attempt, occupied) = execute(task, probe);
                         let event = match attempt {
                             Attempt::Refused(reason) if workers > 1 => {
                                 refused.lock().expect("retry queue poisoned").push((
@@ -77,7 +83,15 @@ pub(super) fn run<'a, T: Sync + 'a>(
                                 Event::Deferred(id, reason)
                             }
                             Attempt::Refused(reason) => Event::Finished(id, Err(reason), None),
-                            Attempt::Finished(verdict, time) => Event::Finished(id, verdict, time),
+                            Attempt::Finished(verdict, service) => Event::Finished(
+                                id,
+                                verdict,
+                                occupied.map(|(start, occupied)| Timing {
+                                    start,
+                                    occupied,
+                                    service,
+                                }),
+                            ),
                         };
                         if send.send(event).is_err() {
                             break;
@@ -100,15 +114,14 @@ pub(super) fn run<'a, T: Sync + 'a>(
                         if send.send(Event::Retrying(id, Instant::now())).is_err() {
                             break;
                         }
-                        let verdict =
-                            match execute(task, measure.then(kio_ci_scheduler::JobProbe::default))
-                                .verdict()
-                            {
-                                Ok(detail) => Ok(format!(
-                                    "recovered on serial retry after {reason}\n{detail}"
-                                )),
-                                Err(e) => Err(format!("{reason}\nserial retry failed: {e}")),
-                            };
+                        let (attempt, _) =
+                            execute(task, measure.then(kio_ci_scheduler::JobProbe::default));
+                        let verdict = match attempt.verdict() {
+                            Ok(detail) => Ok(format!(
+                                "recovered on serial retry after {reason}\n{detail}"
+                            )),
+                            Err(e) => Err(format!("{reason}\nserial retry failed: {e}")),
+                        };
                         // Neither attempt represents normal service time.
                         if send.send(Event::Finished(id, verdict, None)).is_err() {
                             break;
@@ -172,7 +185,7 @@ mod tests {
                             .map(|(id, task)| crate::checks::ready::Entry {
                                 id,
                                 task,
-                                early: false,
+                                hints: Default::default(),
                                 bytes: 0,
                             }),
                     ),

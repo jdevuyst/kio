@@ -89,7 +89,7 @@ Read the linked topic before acting.
 | Editing under `docs/poc/` or `test-data/poc/<x>/` | [`ai/topics/docs.md`](ai/topics/docs.md) § Keeping a case study paired with its POC — keep the pair in sync |
 | Editing `README.md`, `kio-rs/src/cmd/init/package-readme.md`, `website/.vitepress/theme/components/Landing.vue`, `website/examples/`, or editor marketplace links | [`ai/topics/readme.md`](ai/topics/readme.md) — paired content checks, exact-wording protection, visual review and listing links |
 | Editing `DESIGN.md` | [`ai/topics/design.md`](ai/topics/design.md) |
-| Implementing work tracked by a GitHub issue | [Implement an issue](ai/skills/implement-issue/SKILL.md) |
+| Implementing or reviewing issue-backed work | [Check the live issue and private notes](ai/skills/implement-issue/SKILL.md#proposal-review) |
 | Drafting, publishing or labeling a project issue on GitHub | [Issue guidance](ai/topics/issues.md) |
 | Editing `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/workflows/pr-auto-close.yml`, `.github/workflows/pr-policy-check.yml`, `.github/workflows/contrib-run.yml`, or `test-data/contrib/README.md` | [`ai/topics/contributing.md`](ai/topics/contributing.md) |
 | Editing under `scratchpad/`, or naming a scratchpad path in a checked-in file | [`ai/topics/scratchpad.md`](ai/topics/scratchpad.md) |

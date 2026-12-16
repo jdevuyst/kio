@@ -39,7 +39,17 @@ The original case. Search the public artifacts for the gitignored notes director
 git grep -n 'scratchpad' -- $PUB
 ```
 
-Every hit is a finding (the directory is gitignored — any reference is broken for external readers and leaks internal naming). Also watch for the softer forms: "see notes" / "see design" / "deferred design" / "draft" / "WIP design" without an in-repo anchor — if the notes are actually in `scratchpad/`, the reference is implicitly broken. Classify each: direct path reference (remove or migrate), prose word-use (judgment — generic word vs. naming the directory), code comment (remove; comments must never reference scratchpad content).
+Classify each hit using the [leak classes](../../topics/no-leak.md#leak-classes).
+Flag any dependency on a local note, reference to a private file or
+link to an individual run. Include comments and indirect references
+such as “see the draft” without an accessible source.
+
+Only allow an output path in `kio-ci`, its tests or its documentation.
+Trace the producer and verify that `kio-ci` itself creates the location
+in a fresh checkout. Use placeholders. Reject a path produced by
+another tool, even if CI runs it. Reject a specific machine name,
+run identifier or link to local evidence even under a directory
+that `kio-ci` creates.
 
 ## 2. Worktree / filesystem paths
 
@@ -102,7 +112,7 @@ git grep -nE '(^|[^A-Za-z0-9_-])AGENTS\.md|ai/topics/|ai/skills/' -- \
   ':(glob)specs/**/*.md' ':(glob)docs/**/*.md' \
   ':(glob)evidence/**/*.md' \
   ':(exclude,glob)docs/blog/*.md' \
-  ':(glob)test-data/**/*.md' ':(glob)ci/infra/**/*.md'
+  ':(glob)test-data/**/*.md' ':(glob)ci/**/*.md'
 ```
 
 Findings: links from public docs, specs, README / CONTRIBUTING / TESTING, test-data READMEs, or public crate READMEs to agent instructions. If the target material is genuinely public, move or summarize it in a public artifact and link there; otherwise remove the link. Judgment: generated fixtures or tests may include these strings only when the string itself is the subject under test; contribution-policy pages may name agent-only paths when the path itself is the policy subject.
