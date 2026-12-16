@@ -5,12 +5,8 @@ import testapi/arith { fn add_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
 
-// Exercises the `thread_safety = "send"` build-block key. The emitted
-// crate uses the `Arc<dyn … + Send + Sync>` wrap shape — Rust's
-// `Arc<T>` is `Send` only when `T: Send + Sync`, so `send` realizes
-// the same shape as `send_sync` (see `specs/backends/rust.md`
-// § Output layout, thread safety). Two patterns drive the bound
-// propagation:
+// Check that `thread_safety send_sync` reaches both erased payloads
+// and higher-rank callbacks.
 //
 //   1. A polymorphic-newtype payload with an existential type-param
 //      (`Boxed`), reached through the CPS-projector apply path — the

@@ -777,7 +777,7 @@ member. This dependency relation determines whether a group is genuinely mutual.
 
   Scalar configuration field keys describe their accepted source forms in
   completion detail and hover. A field in `naming { … }` has `String`,
-  and Rust's `thread_safety` has `() | send | sync | send_sync`. These are
+  and Rust's `thread_safety` has `local | send_sync`. These are
   configuration value contracts, not inferred Kio types. Optional fields also
   describe their default. In a field-value position, completion offers its
   finite named choices, `()` when admitted, and any concrete default string.

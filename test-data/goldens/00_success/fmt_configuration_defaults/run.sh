@@ -18,7 +18,7 @@ for kind in pkg dep lock; do
   "$KIO_BIN" fmt --check "$work/pkg.$kind.kio" >/dev/null
 done
 
-for mode in send sync send_sync; do
+for mode in local send_sync; do
   sed "s/send_sync/$mode/g" pkg.input > "$work/pkg.pkg.kio"
   "$KIO_BIN" fmt "$work/pkg.pkg.kio" >/dev/null
   grep -q "thread_safety $mode" "$work/pkg.pkg.kio"
@@ -28,5 +28,10 @@ for mode in send sync send_sync; do
   "$KIO_BIN" fmt "$work/pkg.pkg.kio" >/dev/null 2>&1 || status=$?
   test "$status" -eq 11
 done
+
+sed 's/send_sync/()/g' pkg.input > "$work/pkg.pkg.kio"
+status=0
+"$KIO_BIN" fmt "$work/pkg.pkg.kio" >/dev/null 2>&1 || status=$?
+test "$status" -eq 11
 
 printf '%s\n' 'configuration presence and grouping are canonical'

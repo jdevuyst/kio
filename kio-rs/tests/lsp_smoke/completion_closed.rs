@@ -96,7 +96,7 @@ fn configuration_fields_publish_shared_value_descriptions() {
             ));
         }
         if target == "rust" {
-            expected.push(("thread_safety", Some("() | send | sync | send_sync")));
+            expected.push(("thread_safety", Some("local | send_sync")));
         }
         cases.push((
             ".pkg",
@@ -123,7 +123,8 @@ fn configuration_fields_publish_shared_value_descriptions() {
             assert_eq!(item["kind"], 14, "{source}: {item}");
             assert_eq!(item["detail"].as_str(), detail, "{source}: {item}");
             let default = match label {
-                "cache" | "runtime_checks" | "thread_safety" | "path" => Some("()"),
+                "cache" | "runtime_checks" | "path" => Some("()"),
+                "thread_safety" => Some("local"),
                 "baseline" => detail.unwrap().rsplit(" | ").next(),
                 "output" => Some("package"),
                 "md_out" => Some("()"),
@@ -303,8 +304,8 @@ fn configuration_value_choices_insert_defaults_and_named_modes() {
         (".pkg", "pkg app; build { cache | }".to_owned(), vec!["()"], "() | String"),
         (".pkg", "pkg app; build { docs { md \"docs\"; md_out | } }".to_owned(), vec!["()"], "() | String"),
         (".pkg", "pkg app; build { docs { md \"docs\"; html_out ((|)) } }".to_owned(), vec!["\"out/docs/\"", "()"], "() | String"),
-        (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety | } }".to_owned(), vec!["()", "send", "send_sync", "sync"], "() | send | sync | send_sync"),
-        (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety ((|)) } }".to_owned(), vec!["()", "send", "send_sync", "sync"], "() | send | sync | send_sync"),
+        (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety | } }".to_owned(), vec!["local", "send_sync"], "local | send_sync"),
+        (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety ((|)) } }".to_owned(), vec!["local", "send_sync"], "local | send_sync"),
         (".pkg", "pkg app; build { target python { out \"out\"; runtime_checks | } }".to_owned(), vec!["()", "host_boundary"], "() | host_boundary"),
         (".pkg", "pkg app; build { target js { out \"out\"; output ((|)) } }".to_owned(), vec!["package", "source"], "package | source"),
         (".pkg", "pkg app; build { target kio-prime { out \"out\"; output | } }".to_owned(), vec![], ""),
@@ -365,10 +366,7 @@ fn configuration_value_choices_insert_defaults_and_named_modes() {
         assert!(!inserted.contains("sync_sync"), "{item}: {inserted}");
         insertion_parses(".pkg", &inserted).expect("complete replacement remains a field value");
     }
-    assert_eq!(
-        completion_labels(&result),
-        ["()", "send", "send_sync", "sync"]
-    );
+    assert_eq!(completion_labels(&result), ["local", "send_sync"]);
     send_full_text_change(&mut lsp, &uri, 100, &source);
     wait_for_analysis_event(&lsp.analysis_events, &uri, 100);
     assert_eq!(lsp.shutdown(), 0);
@@ -774,7 +772,7 @@ fn closed_cases() -> Vec<ClosedCase> {
             }
         }
         if target == "rust" {
-            keys.push(("thread_safety", " send; } }"));
+            keys.push(("thread_safety", " local; } }"));
         }
         add(
             ".pkg",

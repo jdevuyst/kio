@@ -156,13 +156,13 @@ fixture("named configuration choices and optional Unit scalars", 'pkg modes;\nbu
   ["baseline ((latest))", "(", "punctuation.bracket.kio"], ["((send_sync))", "send_sync", identifier],
   ["((send_sync))", "(", "punctuation.bracket.kio"],
 ]);
-fixture("grouped package configuration scalars", 'pkg app;\nbuild { cache ((())); docs { md (("guide.md")); support ("support"); md_out ("out/md"); html_out (("out/html")) }; target (rust, (("r" "s"))) { out (("out/rust")); thread_safety ((())) } }', [
+fixture("grouped package configuration scalars", 'pkg app;\nbuild { cache ((())); docs { md (("guide.md")); support ("support"); md_out ("out/md"); html_out (("out/html")) }; target (rust, (("r" "s"))) { out (("out/rust")); thread_safety (((local))) } }', [
   ["cache ((()))", "cache", keyword], ["cache ((()))", "(", "punctuation.bracket.kio"],
   ["md ((\"guide.md\"))", "md", keyword], ['"guide.md"', "guide.md", "string.quoted.double.kio"],
   ["support (", "support", keyword], ["md_out (", "md_out", keyword], ["html_out ((", "html_out", keyword],
   ["target (rust", "target", keyword], ['"r" "s"', "r", "string.quoted.double.kio"],
   ['"s")))', "s", "string.quoted.double.kio"], ["out ((", "out", identifier],
-  ["thread_safety ((()))", "thread_safety", identifier],
+  ["thread_safety (((local)))", "thread_safety", identifier],
 ]);
 fixture("grouped dependency configuration scalars", 'dep helper;\nsource { git (("https://example.com/libraries.git")); ref ((("main"))); path ( // lookup\n (())\n) }', [
   ["source {", "source", keyword], ["git ((", "git", keyword], ["ref (((", "ref", keyword],

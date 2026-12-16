@@ -5,14 +5,8 @@ import testapi/arith { fn add_i32 }
 import testapi/fmt { fn int_to_string }
 import testapi/io { fn print }
 
-// Exercises the `thread_safety = "sync"` build-block key. Like the
-// `send` case, the emitted crate uses the `Arc<dyn … + Send + Sync>`
-// wrap shape — Rust's `Arc<T>` is `Sync` only when `T: Send + Sync`,
-// so `sync` realizes the same shape as `send_sync` (see
-// `specs/backends/rust.md` § Output layout, thread safety). The package
-// source drives the same two bound-propagation patterns: a
-// polymorphic-newtype payload (existential erasure) and a rank-N
-// Church-numeral value, both reaching a host function callback.
+// Pass an existential payload and a Church numeral to host callbacks
+// with `thread_safety send_sync` enabled.
 type { Boxed[A] <U>: A & U }
 
 fn box_value[A](v: A) -> Boxed[A] { Boxed.mk((v, v)) }

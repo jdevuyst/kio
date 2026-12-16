@@ -72,8 +72,8 @@ impl BuildTarget {
                         OUT,
                         OUTPUT,
                         baseline(&["latest", "v1_100"]),
-                        ConfigField::optional("thread_safety", FieldDefault::Unit)
-                            .with_named_choices(&["send", "sync", "send_sync"]),
+                        ConfigField::optional("thread_safety", FieldDefault::Word("local"))
+                            .with_named_choices(&["local", "send_sync"]),
                     ]
                 }
             }
@@ -391,12 +391,7 @@ mod tests {
             BuildTarget::Ts.javascript_runtime_baseline("v5_0")
         );
         for (backend, field, invalid, expected) in [
-            (
-                "rust",
-                "thread_safety",
-                "v1_100",
-                "() | send | sync | send_sync",
-            ),
+            ("rust", "thread_safety", "v1_100", "local | send_sync"),
             ("js", "baseline", "v5_0", "latest | es2020"),
             ("ts", "baseline", "v9_9", "latest | v5_0"),
         ] {

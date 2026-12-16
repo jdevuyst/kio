@@ -475,7 +475,7 @@ mod tests {
 build {
   target (ts, "first") { out "out/first"; baseline ((latest)) };
   target (ts, "second") { out "out/second" };
-  target rust { out "out/rust"; baseline latest; thread_safety sync };
+  target rust { out "out/rust"; baseline latest; thread_safety send_sync };
   target python { out "out/python" };
   target go { out "out/go"; baseline v1_27 };
   target swift { out "out/swift"; baseline v6_3 }
@@ -508,7 +508,7 @@ build {
                 .value,
             crate::ast::BlockFieldValue::Word("latest".to_owned())
         );
-        assert!(rendered.contains("thread_safety sync"));
+        assert!(rendered.contains("thread_safety send_sync"));
         assert!(
             targets[3]
                 .entries

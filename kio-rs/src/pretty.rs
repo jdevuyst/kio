@@ -8656,7 +8656,7 @@ html_out // html value
 \"out/html/\"
 }};
 target rust {{ out // target value
-\"out/rust/\"; baseline v1_100; naming {{ package \"pkg\" }}; thread_safety () }}
+\"out/rust/\"; baseline v1_100; naming {{ package \"pkg\" }}; thread_safety local }}
 }}
 bridge // bridge opener
 {{ main }}"
@@ -8875,7 +8875,7 @@ bridge // bridge opener
             "md_out \"out/docs-md/\"",
             "html_out \"out/docs/\"",
             "naming {",
-            "thread_safety ()",
+            "thread_safety local",
         ] {
             assert!(!output.contains(field), "invented {field}:\n{output}");
         }
@@ -8921,13 +8921,21 @@ bridge // bridge opener
     #[test]
     fn configuration_grouping_canonicalizes_without_losing_comments() {
         let sources = [
-            "build { cache (); target (rust, \"native\") { out \"out/rust\"; thread_safety () } }",
-            "build { cache (((()))); target (rust, ((\"na\" \"tive\"))) { out ((\"out/\" \"rust\")); thread_safety ((())) } }",
+            "build { cache (); target (rust, \"native\") { out \"out/rust\"; thread_safety local } }",
+            "build { cache (((()))); target (rust, ((\"na\" \"tive\"))) { out ((\"out/\" \"rust\")); thread_safety ((local)) } }",
         ];
         assert_eq!(package_roundtrip(sources[0]), package_roundtrip(sources[1]));
-        let source = "build { cache ( // outer\n( // inner\n) // close\n); target (rust, ( // name\n\"native\")) { out ( // output\n\"out\" // end\n); thread_safety ( // absent\n()) } }";
+        let source = "build { cache ( // outer\n( // inner\n) // close\n); target (rust, ( // name\n\"native\")) { out ( // output\n\"out\" // end\n); thread_safety ( // local mode\nlocal) } }";
         let output = package_roundtrip(source);
-        for comment in ["outer", "inner", "close", "name", "output", "end", "absent"] {
+        for comment in [
+            "outer",
+            "inner",
+            "close",
+            "name",
+            "output",
+            "end",
+            "local mode",
+        ] {
             assert_eq!(
                 output.matches(&format!("// {comment}\n")).count(),
                 1,

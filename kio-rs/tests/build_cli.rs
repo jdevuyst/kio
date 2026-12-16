@@ -1466,6 +1466,28 @@ fn source_output_preserves_all_non_packaging_files_and_switches_in_place() {
 }
 
 #[test]
+fn rust_thread_safety_rejects_unknown_and_duplicate_modes_before_emission() {
+    for (label, binary) in binaries() {
+        let work = TempDir::new().unwrap();
+        let root = work.path();
+        for (setting, cause) in [
+            ("send", "unknown thread_safety"),
+            ("sync", "unknown thread_safety"),
+            ("other", "unknown thread_safety"),
+            ("local; thread_safety send_sync", "duplicate"),
+        ] {
+            write_skip_package(
+                root,
+                "app",
+                &format!(r#"target rust {{ out "out"; thread_safety {setting} }}"#),
+            );
+            assert_build_rejected(label, &run(&binary, root, &["build"]), cause);
+            assert!(!root.join("out").exists());
+        }
+    }
+}
+
+#[test]
 fn source_output_validates_names_and_reports_only_relevant_warnings() {
     for (label, binary) in binaries() {
         let work = TempDir::new().unwrap();

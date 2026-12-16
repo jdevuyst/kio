@@ -49,6 +49,6 @@ build {
     out "out/rust/";
     baseline v1_100;
     naming {};
-    thread_safety ()
+    thread_safety local
   }
 }

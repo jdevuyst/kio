@@ -9,6 +9,6 @@ build {
     naming {
       crate "pkg"
     };
-    thread_safety ()
+    thread_safety local
   }
 }

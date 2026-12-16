@@ -62,10 +62,13 @@ A Rust keyword takes a trailing underscore in the crate name, so
 For `pkg std`, write `std_::create(host)` and leave the Cargo dependency
 name as `std`.
 
-Omitting `thread_safety`, or writing `thread_safety ()`, uses a local,
-single-threaded value representation. The bare modes `send`, `sync`, and
-`send_sync` select the thread-safe
-representation described in the [thread-safety contract](../../specs/backends/rust.md#thread-safety).
+Keep the default `thread_safety local` when the package stays on one
+thread. Your host can then use local mutable state such as `Rc<Cell<T>>`.
+To pass a handle or callback to another thread, set `thread_safety send_sync`.
+Rust will check that your host and the values it supplies implement both
+`Send` and `Sync`. In either mode, calls run on the caller’s thread and
+callbacks keep their original host alive. See the
+[thread-safety contract](../../specs/backends/rust.md#thread-safety).
 
 `kio build` or `kio build rust` writes a self-contained Cargo crate under `out/rust/`:
 

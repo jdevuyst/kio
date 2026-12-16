@@ -10438,7 +10438,7 @@ op_var [* *] {{ foldr cons nil; }};"
     fn configuration_grouping_preserves_field_values_and_restrictions() {
         let build = pb(
             r#"cache (((()))); docs { md (("do" "cs")); html_out ("html") };
-            target rust { out (("rust")); thread_safety ((())) }"#,
+            target rust { out (("rust")); thread_safety ((local)) }"#,
         );
         assert!(matches!(
             build.cache,
@@ -10447,8 +10447,8 @@ op_var [* *] {{ foldr cons nil; }};"
         assert_eq!(build.docs.unwrap().md, "docs");
         assert_eq!(build.targets[0].entries[0].string_value(), "rust");
         assert!(matches!(
-            build.targets[0].entries[1].value,
-            crate::ast::BlockFieldValue::Unit
+            &build.targets[0].entries[1].value,
+            crate::ast::BlockFieldValue::Word(value) if value == "local"
         ));
         for source in [
             "cache (\"a\", \"b\")",
@@ -10461,6 +10461,8 @@ op_var [* *] {{ foldr cons nil; }};"
             "cache ( }",
             "target js { out ((())) }",
             "target js { thread_safety () }",
+            "target rust { thread_safety () }",
+            "target rust { thread_safety \"local\" }",
             "target rust { naming { crate () } }",
             "docs { md (()) }",
         ] {

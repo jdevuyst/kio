@@ -4,6 +4,12 @@ host type I32 role(i32);
 
 host fn read(value: I32) -> I32;
 
+pub type { Rc: I32 { pub mk; pub get } }
+
+pub type { Arc: I32 { pub mk; pub get } }
+
+pub fn relay(value: Rc) -> Arc { Arc.mk(Rc.get(value)) }
+
 pub fn direct() -> I32 { read(0) }
 
 pub fn callback() -> I32 -> I32 {

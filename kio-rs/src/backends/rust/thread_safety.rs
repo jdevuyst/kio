@@ -7,9 +7,8 @@
 //! `Rc` is single-threaded: an emitted package value cannot cross a
 //! thread boundary. The `thread_safety` build-block key opts a crate
 //! into the thread-safe `Arc<dyn …>` shape with the matching marker
-//! bounds. Each accepted opt-in value (`send`, `sync`, or `send_sync`)
-//! selects that full `Send + Sync` representation, which permits package
-//! values to be moved between threads, shared between threads, or both.
+//! bounds. With `thread_safety send_sync` a package and its callbacks
+//! can be moved between threads and shared by multiple callers.
 //!
 //! The opt-in is realized as a **single post-emit transform** over
 //! the emitted crate's source strings ([`ThreadSafety::transform_crate`]).
@@ -30,7 +29,7 @@
 //! wrap-shape swap. See [`insert_dyn_markers`].
 //!
 //! The runtime-support file (`src/__kio_runtime.rs`) is transformed from the
-//! same canonical source by [`runtime_arc`]. The shared lifetime-bound pass
+//! same canonical source as the other files. The shared lifetime-bound pass
 //! covers its `as_any<T: 'static>` payload as well as generated marker,
 //! callable, forall, and host-storage bounds.
 //!
@@ -44,19 +43,9 @@ use super::emit::RustCrate;
 /// (the single-threaded default).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThreadSafety {
-    /// No key set. `Rc<dyn …>` wrap, `Clone + 'static` bounds. The
-    /// emitted package value is single-threaded; the transform is the
-    /// identity.
+    /// The default `local` representation uses `Rc` and permits local host state.
     #[default]
     RcLocal,
-    /// The `thread_safety send` opt-in. Uses the shared
-    /// `Arc<dyn … + Send + Sync>` representation; a host may move
-    /// package values between threads.
-    Send,
-    /// The `thread_safety sync` opt-in. Uses the shared
-    /// `Arc<dyn … + Send + Sync>` representation; a host may share
-    /// package values between threads.
-    Sync,
     /// The `thread_safety send_sync` opt-in. Uses the shared
     /// `Arc<dyn … + Send + Sync>` representation; a host may both move
     /// and share package values between threads.
@@ -64,59 +53,6 @@ pub enum ThreadSafety {
 }
 
 impl ThreadSafety {
-    /// Parse the `thread_safety` build-block value. The value is one of
-    /// the three opt-in tokens; anything else is an **input error**
-    /// (bad build-block value) the caller surfaces with a span. The
-    /// absent-key case is the caller's responsibility (it never calls
-    /// this) and maps to [`ThreadSafety::RcLocal`].
-    ///
-    /// The accepted spellings are bare named choices in the shared target
-    /// field catalog; they are not strings or resolved Kio value references.
-    pub fn parse(value: &str) -> Result<Self, String> {
-        let field = crate::build_target::BuildTarget::Rust
-            .field("thread_safety")
-            .expect("the Rust target declares thread_safety");
-        if !field.accepts_word(value) {
-            return Err(format!(
-                "unknown value `{value}` for the `thread_safety` key on the `rust` backend \
-                 (recognized: {})",
-                field
-                    .named_choices
-                    .iter()
-                    .map(|choice| format!("`{choice}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-        match value {
-            "send" => Ok(ThreadSafety::Send),
-            "sync" => Ok(ThreadSafety::Sync),
-            "send_sync" => Ok(ThreadSafety::SendSync),
-            _ => unreachable!("every thread_safety choice has a Rust representation"),
-        }
-    }
-
-    /// The marker bound list this setting adds, as the `+`-joined
-    /// suffix that follows a `dyn` trait object / a `Clone` / a
-    /// lifetime bound. Empty string for the default (no markers).
-    ///
-    /// Every opt-in value yields the same `+ Send + Sync` suffix. The
-    /// resulting representation satisfies the `send`, `sync`, and
-    /// `send_sync` selections and gives each selection the same bounds
-    /// on wrapped contents, including captures and erased type parameters.
-    fn marker_suffix(self) -> &'static str {
-        match self {
-            ThreadSafety::RcLocal => "",
-            // All accepted opt-ins select the shared full marker set.
-            ThreadSafety::Send | ThreadSafety::Sync | ThreadSafety::SendSync => " + Send + Sync",
-        }
-    }
-
-    /// True for any opt-in (non-default) setting.
-    fn opts_in(self) -> bool {
-        !matches!(self, ThreadSafety::RcLocal)
-    }
-
     /// Rewrite an emitted [`RustCrate`]'s source strings in place to
     /// the `Arc`-flavored, marker-bounded shape this setting selects.
     /// The default ([`ThreadSafety::RcLocal`]) is a no-op — the crate
@@ -126,7 +62,7 @@ impl ThreadSafety {
     /// `ffi_rs`, `runtime_rs`) get the wrap-swap + marker transform.
     /// `Cargo.toml` carries no `Rc` / `dyn` text and is untouched.
     pub fn transform_crate(self, krate: &mut RustCrate) {
-        if !self.opts_in() {
+        if self == Self::RcLocal {
             return;
         }
         krate.lib_rs = transform_emitted_source(&krate.lib_rs, self);
@@ -137,7 +73,7 @@ impl ThreadSafety {
         // in lockstep with `shapes.rs`.
         krate.ffi_rs = transform_emitted_source(&krate.ffi_rs, self);
         // Render the runtime's Arc flavor from its canonical embedded source.
-        krate.runtime_rs = runtime_arc(self);
+        krate.runtime_rs = transform_emitted_source(super::RUNTIME_SUPPORT_FILE_CONTENT, self);
     }
 }
 
@@ -147,40 +83,39 @@ impl ThreadSafety {
 /// `dyn`-marker scanner sees `Arc<dyn …>` wrappers, then add the
 /// `dyn` markers, then add the lifetime / `Clone` bound markers.
 fn transform_emitted_source(src: &str, ts: ThreadSafety) -> String {
-    if !ts.opts_in() {
+    if ts == ThreadSafety::RcLocal {
         return src.to_owned();
     }
     let swapped = swap_rc_to_arc(src);
-    let with_dyn = insert_dyn_markers(&swapped, ts.marker_suffix());
-    insert_bound_markers(&with_dyn, ts.marker_suffix())
+    const MARKERS: &str = " + Send + Sync";
+    let with_dyn = insert_dyn_markers(&swapped, MARKERS);
+    insert_bound_markers(&with_dyn, MARKERS)
 }
 
-/// Swap every emitted Rust-code spelling of the `Rc` reference-counted wrapper
-/// for its `Arc` counterpart. The emitter spells `Rc` four ways in
-/// generated source:
-///
-/// - `::std::rc::Rc` — the fully-qualified path the body / shape /
-///   trait emit uses at type and `::new` positions.
-/// - `std::rc::Rc` — the same path without the leading `::` (the
-///   runtime file's `use std::rc::Rc;` — but the runtime file is
-///   rendered separately, so this is belt-and-suspenders).
-/// - `Rc::new` / `Rc::ptr_eq` / bare `Rc<` — short forms after a
-///   `use std::rc::Rc;`.
-///
-/// Replacing the fully-qualified path covers every emit.rs site; the
-/// short-form replacements are harmless on emit.rs output (it uses no
-/// short `Rc`) and keep the function reusable for any future short-form
-/// emit.
+/// The emitter and runtime spell the standard wrapper with an absolute path.
+/// Bare `Rc` and paths such as `crate::shapes::nominal::std::rc::Rc` can
+/// denote types exported by the package.
 fn swap_rc_to_arc(src: &str) -> String {
-    rewrite_rust_code_spans(src, swap_rc_to_arc_in_code)
-}
-
-fn swap_rc_to_arc_in_code(src: &str) -> String {
-    src.replace("::std::rc::Rc", "::std::sync::Arc")
-        .replace("std::rc::Rc", "std::sync::Arc")
-        .replace("Rc::new", "Arc::new")
-        .replace("Rc::ptr_eq", "Arc::ptr_eq")
-        .replace("Rc<", "Arc<")
+    rewrite_rust_code_spans(src, |code| {
+        const RC: &str = "::std::rc::Rc";
+        let mut result = String::with_capacity(code.len());
+        let mut start = 0;
+        for (offset, _) in code.match_indices(RC) {
+            let prefix = &code[..offset];
+            if prefix.ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let tail = &code[offset + RC.len()..];
+            if !tail.starts_with('<') && !tail.starts_with("::") {
+                continue;
+            }
+            result.push_str(&code[start..offset]);
+            result.push_str("::std::sync::Arc");
+            start = offset + RC.len();
+        }
+        result.push_str(&code[start..]);
+        result
+    })
 }
 
 /// Insert the marker suffix at the end of every emitted code-position `dyn` trait
@@ -285,9 +220,8 @@ fn matching_angle(bytes: &[u8], open: usize) -> Option<usize> {
 /// nested block comments are copied byte-for-byte, so Kio literal values and
 /// generated documentation cannot acquire marker text by coincidence.
 ///
-/// The marker is always `Send + Sync` (without a leading `+ ` —
-/// [`ThreadSafety::marker_suffix`] includes the leading `+ `, which we strip
-/// here since these splices sit mid-list).
+/// A marker suffix starts with ` + `. Strip it when splicing the bounds
+/// into the middle of an existing list.
 fn insert_bound_markers(src: &str, marker_suffix: &str) -> String {
     if marker_suffix.is_empty() {
         return src.to_owned();
@@ -402,42 +336,9 @@ fn nested_block_comment_end(bytes: &[u8], start: usize) -> usize {
     bytes.len()
 }
 
-/// Render the `Arc`-flavored runtime-support file for an opt-in
-/// setting. Produced from the canonical `Rc` source by swapping the
-/// wrap shape, adding the `dyn` markers, and marking the bound forms
-/// the runtime helpers carry so the produced `Arc<dyn Any + markers>`
-/// is well-formed.
-///
-/// The runtime source uses the same two `'static` grammar shapes as emitted
-/// crate source, so the shared bound transform covers both `as_any` and
-/// `from_any` without a runtime-only exception.
-fn runtime_arc(ts: ThreadSafety) -> String {
-    let marker = ts.marker_suffix();
-    let src = super::RUNTIME_SUPPORT_FILE_CONTENT;
-    // 1. Wrap shape + `dyn` markers (shared with emitted files).
-    let s = swap_rc_to_arc(src);
-    let s = insert_dyn_markers(&s, marker);
-    // 2. Bound forms shared with emitted files.
-    insert_bound_markers(&s, marker)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parse_accepts_the_three_opt_ins() {
-        assert_eq!(ThreadSafety::parse("send"), Ok(ThreadSafety::Send));
-        assert_eq!(ThreadSafety::parse("sync"), Ok(ThreadSafety::Sync));
-        assert_eq!(ThreadSafety::parse("send_sync"), Ok(ThreadSafety::SendSync));
-    }
-
-    #[test]
-    fn parse_rejects_unknown_values() {
-        assert!(ThreadSafety::parse("Send").is_err());
-        assert!(ThreadSafety::parse("threadsafe").is_err());
-        assert!(ThreadSafety::parse("").is_err());
-    }
 
     #[test]
     fn default_is_rc_local() {
@@ -455,17 +356,13 @@ mod tests {
         let s = "::std::rc::Rc<dyn ::std::any::Any>";
         let got = transform_emitted_source(s, ThreadSafety::SendSync);
         assert_eq!(got, "::std::sync::Arc<dyn ::std::any::Any + Send + Sync>");
-        // All three opt-ins select the same representation.
-        assert_eq!(transform_emitted_source(s, ThreadSafety::Send), got);
-        assert_eq!(transform_emitted_source(s, ThreadSafety::Sync), got);
     }
 
     #[test]
     fn nested_dyn_each_gets_its_own_marker() {
         let s = "::std::rc::Rc<dyn Fn(::std::rc::Rc<dyn ::std::any::Any>) \
                  -> ::std::rc::Rc<dyn ::std::any::Any>>";
-        // Every opt-in selects `Send + Sync` (see `marker_suffix`).
-        let got = transform_emitted_source(s, ThreadSafety::Send);
+        let got = transform_emitted_source(s, ThreadSafety::SendSync);
         // Each of the three `Arc<dyn …>` wrappers gets `+ Send + Sync`
         // before its own close.
         assert_eq!(
@@ -473,9 +370,17 @@ mod tests {
             "::std::sync::Arc<dyn Fn(::std::sync::Arc<dyn ::std::any::Any + Send + Sync>) \
              -> ::std::sync::Arc<dyn ::std::any::Any + Send + Sync> + Send + Sync>"
         );
-        // `sync` and `send_sync` select the same output.
-        assert_eq!(transform_emitted_source(s, ThreadSafety::Sync), got);
-        assert_eq!(transform_emitted_source(s, ThreadSafety::SendSync), got);
+    }
+
+    #[test]
+    fn switching_wrappers_preserves_user_type_names() {
+        let source = "type Rc<A> = crate::shapes::nominal::std::rc::Rc<A>;\n\
+                      type HostRc<A> = Rc<A>;\n\
+                      fn create() { Rc::new(0); Rc::ptr_eq(a, b); }";
+        assert_eq!(
+            transform_emitted_source(source, ThreadSafety::SendSync),
+            source
+        );
     }
 
     #[test]
@@ -604,9 +509,12 @@ const BYTE_RAW: &[u8] = br#"Rc<dyn ByteRaw>"#;
 
     #[test]
     fn runtime_arc_is_valid_shape() {
-        let r = runtime_arc(ThreadSafety::SendSync);
+        let r = transform_emitted_source(
+            super::super::RUNTIME_SUPPORT_FILE_CONTENT,
+            ThreadSafety::SendSync,
+        );
         // The erase primitives ride `Arc<dyn Any + Send + Sync>`.
-        assert!(r.contains("use std::sync::Arc;"));
+        assert!(r.contains("::std::sync::Arc::new(v)"));
         assert!(r.contains("Arc<dyn Any + Send + Sync>"));
         // `as_any`'s payload bound gains the marker; `from_any`'s
         // `Clone + 'static` bound is marked by the shared pass.

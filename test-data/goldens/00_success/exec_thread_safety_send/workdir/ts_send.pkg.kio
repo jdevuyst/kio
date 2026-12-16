@@ -26,7 +26,7 @@ build {
   target rust {
     out "out/rust/";
     baseline v1_100;
-    thread_safety send;
+    thread_safety send_sync;
   };
 
   target go {

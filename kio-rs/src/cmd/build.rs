@@ -3322,16 +3322,15 @@ fn emit_kio_prime_module_cached(
     Ok(source)
 }
 
-fn rust_thread_safety(
-    value: &crate::ast::BlockFieldValue,
-) -> Result<backends::rust::ThreadSafety, BackendError> {
-    match value {
-        crate::ast::BlockFieldValue::Unit => Ok(backends::rust::ThreadSafety::RcLocal),
-        crate::ast::BlockFieldValue::Word(value) => {
-            backends::rust::ThreadSafety::parse(value).map_err(BackendError::Build)
-        }
-        _ => unreachable!("the parser validates the thread_safety field kind"),
-    }
+fn rust_thread_safety(target: &TargetBlock) -> Result<backends::rust::ThreadSafety, BackendError> {
+    let choice = BuildTarget::Rust
+        .resolve_choice(target, "thread_safety")
+        .map_err(BackendError::Build)?;
+    Ok(match choice {
+        Some("local") => backends::rust::ThreadSafety::RcLocal,
+        Some("send_sync") => backends::rust::ThreadSafety::SendSync,
+        _ => unreachable!("the Rust target declares a concrete thread_safety choice"),
+    })
 }
 
 /// Emit a self-contained Rust crate under the configured output and namespace.
@@ -3350,19 +3349,7 @@ fn rust_backend(
         .expect("kio build passes skip_ok = false, so the root is always typechecked");
     let package_label = build_timing::package_label(root_package.package());
     let mut out_dir: Option<&str> = None;
-    // The `thread_safety` build-block key. Absent ⇒ the historical
-    // single-threaded `Rc<dyn …>` default; the three opt-in values
-    // (`send` / `sync` / `send_sync`) select the `Arc`-flavored shape.
-    // Validating the value is the Rust backend's responsibility per
-    // `specs/package.md` § Per-target keys ("the backend validates
-    // keys and values"). An unknown value is an input error (a bad
-    // build-block value), surfaced as `BackendError::Build`.
-    let default_thread_safety = BuildTarget::Rust
-        .field("thread_safety")
-        .and_then(|field| field.default_value())
-        .expect("the Rust thread_safety field has a default");
-    let mut thread_safety = rust_thread_safety(&default_thread_safety)?;
-    let mut thread_safety_set = false;
+    let thread_safety = rust_thread_safety(target)?;
     for entry in &target.entries {
         match BuildTarget::Rust.key(&entry.key) {
             Some("out") => {
@@ -3371,16 +3358,7 @@ fn rust_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline" | "output") => {}
-            Some("thread_safety") => {
-                if thread_safety_set {
-                    return Err(BackendError::Build(
-                        "duplicate key `thread_safety`".to_owned(),
-                    ));
-                }
-                thread_safety = rust_thread_safety(&entry.value)?;
-                thread_safety_set = true;
-            }
+            Some("naming" | "baseline" | "output" | "thread_safety") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Rust.unknown_key_message(&entry.key),
@@ -3582,21 +3560,18 @@ mod tests {
     }
 
     #[test]
-    fn rust_thread_safety_named_choices_and_unit_follow_the_field_catalog() {
-        let field = BuildTarget::Rust.field("thread_safety").unwrap();
-        for value in field.named_choices {
-            assert!(
-                rust_thread_safety(&crate::ast::BlockFieldValue::Word((*value).to_owned())).is_ok()
-            );
+    fn rust_thread_safety_resolves_omission_and_both_explicit_modes() {
+        use backends::rust::ThreadSafety::{RcLocal, SendSync};
+        for (setting, expected) in [
+            ("", RcLocal),
+            ("thread_safety local", RcLocal),
+            ("thread_safety ((send_sync))", SendSync),
+        ] {
+            let source = format!(r#"pkg app; build {{ target rust {{ out "out"; {setting} }} }}"#);
+            let package = crate::pass::parser::parse_package_file(&source, Some("app")).unwrap();
+            let target = &package.build.as_ref().unwrap().targets[0];
+            assert_eq!(rust_thread_safety(target).unwrap(), expected);
         }
-        assert_eq!(
-            rust_thread_safety(&crate::ast::BlockFieldValue::Unit).ok(),
-            Some(backends::rust::ThreadSafety::RcLocal)
-        );
-        assert!(matches!(
-            rust_thread_safety(&crate::ast::BlockFieldValue::Word("unknown".to_owned())),
-            Err(BackendError::Build(_))
-        ));
     }
 
     #[test]

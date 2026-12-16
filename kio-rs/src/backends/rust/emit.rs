@@ -343,14 +343,9 @@ pub struct LowerOptions {
     /// The Rust path prefix the emitted code uses to reach its own
     /// `host` / `shapes` modules. Defaults to `"crate"`.
     pub crate_root_prefix: String,
-    /// The crate's thread-safety setting (from the `thread_safety`
-    /// build-block key; absent ⇒ [`super::ThreadSafety::RcLocal`]). The
-    /// default is the historical single-threaded `Rc<dyn …>` shape;
-    /// an opt-in value rewrites the emitted crate to the `Arc<dyn …>`
-    /// shape with the matching marker bounds. The setting is applied
-    /// as a post-emit transform in [`lower_package_with_options`] (the
-    /// default transform is the identity, so the default path is
-    /// byte-identical). See [`super::thread_safety`].
+    /// Defaults to `local`. The `send_sync` transform runs after emission
+    /// so all generated files use the same representation and host bounds.
+    /// See [`super::thread_safety`].
     pub thread_safety: super::ThreadSafety,
     /// The package's replayed `*.sig.kio` changelog, when it ships one:
     /// the last sealed contract generation `N-1` plus the interface replayed
@@ -582,12 +577,6 @@ pub(crate) fn lower_package_with_history(
         runtime_rs: super::RUNTIME_SUPPORT_FILE_CONTENT.to_owned(),
         ffi_rs,
     };
-    // Apply the `thread_safety` build-block setting. The default
-    // (`RcLocal`) is a no-op, so the emitted crate stays byte-identical
-    // to the pre-key behavior; an opt-in value rewrites the emitted
-    // Rust source fields to the `Arc<dyn …>` shape with marker bounds.
-    // See [`super::thread_safety`] and `specs/backends/rust.md`
-    // § Output layout > Thread safety.
     opts.thread_safety.transform_crate(&mut krate);
     Ok(krate)
 }

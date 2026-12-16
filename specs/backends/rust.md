@@ -139,17 +139,14 @@ existential carriers use that token, the host trait is bounded `Clone +
 'static`, host storage types are `Clone + PartialEq + 'static` plus any
 role-specific `From<primitive>` bound, and generic value types satisfy
 `Clone + 'static` directly or through a `KioType` marker's `Facade`.
-`Rc` is not thread-safe, so an
-emitted package value cannot cross a thread boundary. This is the
-behavior when the `thread_safety` build-block key is absent or explicitly
-`thread_safety ()`. The formatter preserves omission and explicit settings.
+A local package handle and callbacks that capture it stay on one thread.
+The package can omit `thread_safety` or write `thread_safety local`.
+Formatting preserves the choice to omit or spell out the field.
 
-The `thread_safety` key (see
-[`specs/package.md` § Per-target keys](../package.md#per-target-keys))
-accepts the bare choices `send`, `sync`, and `send_sync` to opt the crate
-into a thread-safe representation. Under any opt-in
-value the emitter swaps the wrap to `Arc<dyn …>` and adds `Send +
-Sync` marker bounds throughout:
+[`thread_safety send_sync`](../package.md#per-target-keys) allows the host
+to move or share package handles and callbacks across threads. Cloning a
+handle or keeping a callback can leave several callers with access to the
+same host instance. Both `Send` and `Sync` are therefore required.
 
 - `KioStoredValue` uses `Arc<dyn Any + Send + Sync>` rather than
   `Rc<dyn Any>`, and `KioFnN::new` requires a `Send + Sync` closure;
@@ -161,22 +158,11 @@ Sync` marker bounds throughout:
 - marker-directed storage conversions and generated host carriers retain the
   same public shapes with the matching thread-safe bounds.
 
-**The host's obligation under an opt-in:** every host-side host-trait
-implementation must satisfy the marker bounds — its associated
-types and any value it supplies at a capture position must be `Send +
-Sync`. A host impl that doesn't is rejected with a standard Rust
-`Send`/`Sync` diagnostic at host-impl time; the `thread_safety`
-build-block key is the cause.
-
-**All three opt-in values select the same representation.** The
-build-block key admits `"send"`, `"sync"`, and `"send_sync"`; the Rust backend
-realizes each as the full `Arc<dyn … + Send + Sync>` shape above. That
-representation satisfies every opt-in: package values may be moved between
-threads, shared between threads, or both. Consequently, every accepted
-opt-in carries the same host obligations: host implementations, associated
-types, capture values, and erased type parameters must satisfy both `Send`
-and `Sync`. The shared marker set is applied in
-`kio-rs/src/backends/rust/thread_safety.rs` (`ThreadSafety::marker_suffix`).
+Rust checks these bounds on the host implementation, its associated
+types and the values that closures capture. Both modes preserve the
+original host instance when a handle is cloned or a callback outlives
+the handle. Calls run synchronously on the calling thread and can
+re-enter the package.
 
 ## Loading the package
 

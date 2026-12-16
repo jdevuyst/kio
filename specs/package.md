@@ -846,11 +846,11 @@ category.
   [checked host calls](backends/README.md#checked-host-calls).
   Omit the field or write `runtime_checks ()` for ordinary calls.
   This choice is independent of `output` and `baseline`.
-- **`thread_safety`** *(rust backend)* — opts the emitted crate into a
-  thread-safe value representation. Accepted values are the bare named choices
-  `send`, `sync`, and `send_sync`; `()` retains the default local representation.
-  Omission has the same meaning as `thread_safety ()`. Quoted strings are
-  rejected for this field. Named choices are configuration forms, not references
-  to Kio declarations; grouping such as `thread_safety ((send_sync))` is transparent.
+- **`thread_safety`** (Rust) accepts `local` or `send_sync`. The default,
+  `local`, permits single-threaded host state. Use `send_sync` to move
+  package handles and callbacks between threads or share them across
+  threads. This requires both `Send` and `Sync` on the host and captured
+  values. Both modes run synchronously on the calling thread. See the
+  [Rust thread-safety contract](backends/rust.md#thread-safety).
 
 Per-backend output contracts live in [`backends/`](backends/).
