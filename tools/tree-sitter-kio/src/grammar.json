@@ -3271,7 +3271,7 @@
                   "value": 2,
                   "content": {
                     "type": "STRING",
-                    "value": "html"
+                    "value": "html_out"
                   }
                 }
               },

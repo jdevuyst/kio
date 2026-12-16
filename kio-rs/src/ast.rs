@@ -5880,21 +5880,20 @@ pub struct BuildBlock {
     pub cache: Option<BuildBlockCache>,
     /// The optional `docs { … };` block — points `kio doc` at the
     /// package's documentation tree. `None` when the build block omits
-    /// it; `kio doc check` / `kio doc build` then fail with a clear
-    /// "no `docs` field" diagnostic.
+    /// it. `kio doc check` requires this block. `kio doc build` skips
+    /// packages without one.
     pub docs: Option<BuildBlockDocs>,
     pub targets: Vec<TargetBlock>,
     pub span: Span,
 }
 
-/// The resolved `docs { md …; support …; md_out …; html …; };` block.
+/// The resolved `docs { md …; support …; md_out …; html_out …; };` block.
 ///
 /// `md` is the markdown source tree (required when `docs` is
 /// present). `support` names additional root module support-file
-/// directories for snippet validation. `md_out` / `html` name the
-/// rendered-output directories; each is optional with a default
-/// (`out/docs-md/`, `out/docs/`). All filesystem paths are relative to
-/// the package root.
+/// directories for snippet validation. `md_out` / `html_out` name the
+/// output directories relative to the package root. An explicit unit
+/// disables either output.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BuildBlockDocs {
     pub trailing_trivia: Vec<crate::pass::lexer::Trivia>,
@@ -5906,10 +5905,10 @@ pub struct BuildBlockDocs {
     pub support: Vec<String>,
     pub support_leading_trivia: Vec<Vec<crate::pass::lexer::Trivia>>,
     /// `md_out "<path>";` — rendered-Markdown output directory.
-    /// `None` when the key is omitted; the default is `out/docs-md/`.
+    /// Omission disables Markdown output.
     pub md_out: Option<BlockFieldValue>,
     pub md_out_leading_trivia: Vec<crate::pass::lexer::Trivia>,
-    /// `html "<path>";` — rendered-HTML output directory. `None`
+    /// `html_out "<path>";` — rendered-HTML output directory. `None`
     /// when the key is omitted; the default is `out/docs/`.
     pub html: Option<BlockFieldValue>,
     pub html_leading_trivia: Vec<crate::pass::lexer::Trivia>,

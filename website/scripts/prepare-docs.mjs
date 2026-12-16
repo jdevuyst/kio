@@ -184,7 +184,7 @@ function buildLanguages(hostItems) {
 }
 
 export function runKiodocBuild() {
-  runKio(['doc', 'build', '--html'], { cwd: docsDir, stdio: 'inherit' })
+  runKio(['doc', 'build', '--format=html'], { cwd: docsDir, stdio: 'inherit' })
 }
 
 export function runKio(args, options = {}) {

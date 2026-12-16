@@ -3311,9 +3311,9 @@ impl<'a> Parser<'a> {
     }
 
     /// Parse the optional
-    /// `docs { md "…"; support "…"; md_out "…"; html "…"; };`
+    /// `docs { md "…"; support "…"; md_out "…"; html_out "…"; };`
     /// block. `md` is mandatory inside the block; `support` is
-    /// repeatable; `md_out` and `html` are optional. Per
+    /// repeatable; `md_out` and `html_out` are optional. Per
     /// [`specs/package.md` § Build target files](../../../../specs/package.md#build-target-files).
     fn docs_decl(
         &mut self,
@@ -3350,12 +3350,14 @@ impl<'a> Parser<'a> {
                 ..
             } =
                 self.parse_block_field_head(key_trivia, false, crate::config_fields::DOCS_FIELDS)?;
-            let descriptor = crate::config_fields::ConfigFieldOwner::Docs
-                .field(&key)
-                .unwrap_or(crate::config_fields::ConfigField::string("unknown"));
+            let Some(descriptor) = crate::config_fields::ConfigFieldOwner::Docs.field(&key) else {
+                return Err(self.err(key_span, format!(
+                    "unknown key `{key}` in `docs` block — expected `md`, `support`, `md_out`, or `html_out`"
+                )));
+            };
             self.validate_config_field_kind(&value, value_span, descriptor)?;
             pending_separator_trivia =
-                self.block_separator(true, false, &["md", "support", "md_out", "html"])?;
+                self.block_separator(true, false, &["md", "support", "md_out", "html_out"])?;
             match key.as_str() {
                 "md" => {
                     if md.is_some() {
@@ -3383,22 +3385,14 @@ impl<'a> Parser<'a> {
                     md_out = Some(value);
                     md_out_leading_trivia = leading_trivia;
                 }
-                "html" => {
+                "html_out" => {
                     if html.is_some() {
-                        return Err(self.err(key_span, "duplicate `html` key in `docs` block"));
+                        return Err(self.err(key_span, "duplicate `html_out` key in `docs` block"));
                     }
                     html = Some(value);
                     html_leading_trivia = leading_trivia;
                 }
-                other => {
-                    return Err(self.err(
-                        key_span,
-                        format!(
-                            "unknown key `{other}` in `docs` block — expected `md`, \
-                             `support`, `md_out`, or `html`"
-                        ),
-                    ));
-                }
+                _ => unreachable!("each declared documentation field has a parser"),
             }
         }
         self.docs_field_keywords(md.is_some(), md_out.is_some(), html.is_some());
@@ -3432,7 +3426,7 @@ impl<'a> Parser<'a> {
                 ("md", !md),
                 ("support", true),
                 ("md_out", !md_out),
-                ("html", !html),
+                ("html_out", !html),
             ],
         );
     }

@@ -517,14 +517,14 @@ introduces no resolution that could break the open-world guarantee.
 
 ### Static assets
 
-The HTML site is self-contained: `kio doc build --html` ships a default
+The HTML site is self-contained: `kio doc build --format=html` ships a default
 stylesheet and a sidebar script under an `_assets/` directory in the
 output, with no external dependency. An author who places a
 `docs/_assets/` directory in the markdown source tree overrides the
 built-in defaults file-for-file.
 
 Kio code is highlighted by `kio doc` itself, not by an external
-highlighter. `kio doc build --html` emits per-token
+highlighter. `kio doc build --format=html` emits per-token
 `<span class="kio-…">` markup inside both `language-kio` fenced code
 blocks and `.sig` item-signature blocks. Each span's class is the
 classifier's dotted wire string (`entity.name.function`,
@@ -562,7 +562,7 @@ Three consumers of this contract:
    `kio doc check` and `kio doc fmt --check` on `docs/`.
 2. **The website's docs pipeline**
    (`website/scripts/prepare-docs.mjs`) — runs `kio doc build
-   --html` and folds the rendered pages into the published site.
+   --format=html` and folds the rendered pages into the published site.
    It consumes the rendered output (see § Rendered output) rather
    than parsing directives itself, so its interpretation of a
    snippet is the CLI's by construction.

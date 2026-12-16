@@ -3,7 +3,7 @@
 set -eu
 
 "$KIO_BIN" doc check
-"$KIO_BIN" doc build --html --md
+"$KIO_BIN" doc build --format=html --format=md
 
 grep -F 'An operator cannot contain `[` or `]`.' out/docs-md/input.md >/dev/null
 grep -F 'Quoted `` [`missing`] `` and `` [`@signature missing`] `` are examples.' out/docs-md/input.md >/dev/null

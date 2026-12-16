@@ -182,7 +182,7 @@ Do these in order. Steps 1–3 are mandatory reading before you touch any
    trusting a fixed filename here. For other POC packages, do not require
    a hand-written `docs/poc/<name>.md` case study. Their public package
    surface is the rendered Kiodoc from `///` comments; run `kio doc build
-   --md` in the POC package workdir and use the generated
+   --format=md` in the POC package workdir and use the generated
    `out/docs-md/` pages as the builder-facing API reference.
    When you add the castle's own `<local>.dep.kio` (e.g. depending on
    `macros` or another POC package), run `kio dep fetch` in the castle

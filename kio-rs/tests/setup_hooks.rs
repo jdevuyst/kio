@@ -272,12 +272,30 @@ fn staged_rules_filter_only_missing_artifacts() {
 }
 
 #[test]
+fn git_artifacts_skips_disabled_docs_and_named_hooks_require_them() {
+    let repo = Repo::new();
+    repo.kio(&["init", "hello", "--git-hooks=git-artifacts"]);
+    repo.write(
+        "hello.pkg.kio",
+        "pkg hello;\nbuild { docs { md \"docs\"; html_out (); md_out () } }\n",
+    );
+    repo.write("docs/intro.md", "# Hello\n");
+    repo.git(&["add", "hello.pkg.kio", "main.kio", "docs"]);
+    repo.verify(true);
+    repo.kio(&["setup", "--git-hooks=doc-build-md"]);
+    assert!(repo.verify(false).contains("md_out"));
+    repo.kio(&["setup", "--remove", "--git-hooks=doc-build-md"]);
+    repo.kio(&["setup", "--git-hooks=doc-build-html"]);
+    assert!(repo.verify(false).contains("html_out"));
+}
+
+#[test]
 fn doc_build_compares_only_selected_formats_and_honors_explicit_checks() {
     let repo = Repo::new();
     repo.kio(&["init", "hello", "--git-hooks=doc-check,doc-build-md"]);
     repo.write(
         "hello.pkg.kio",
-        "pkg hello;\nbuild { docs { md \"docs\"; html \"site\"; md_out \"book\" } }\n",
+        "pkg hello;\nbuild { docs { md \"docs\"; html_out \"site\"; md_out \"book\" } }\n",
     );
     repo.write("docs/guide.md", "# Hello\n");
     repo.write(".gitignore", "/site/\n/book/\n");
@@ -289,7 +307,7 @@ fn doc_build_compares_only_selected_formats_and_honors_explicit_checks() {
     );
     repo.kio(&["setup", "--git-hooks=git-artifacts"]);
     assert!(repo.verify(false).contains("index.md"));
-    repo.kio(&["doc", "build", "--md"]);
+    repo.kio(&["doc", "build", "--format=md"]);
     repo.git(&["add", "-f", "book"]);
     repo.verify(true);
     assert!(!repo.root.join("site").exists());

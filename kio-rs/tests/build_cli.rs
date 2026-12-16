@@ -214,6 +214,84 @@ fn doc_build_validates_each_packages_own_sources_in_a_workspace() {
 }
 
 #[test]
+fn doc_build_only_writes_enabled_formats_and_preflights_explicit_requests() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let binary = test_binary!("kio");
+    let app = root.join("app");
+    let book = root.join("book");
+    let invoke = |args: &[&str]| {
+        let mut command = vec!["doc", "build"];
+        command.extend_from_slice(args);
+        run(&binary, root, &command)
+    };
+    write_skip_package(&app, "app", r#"docs { md "docs" }"#);
+    write(&app.join("docs/intro.md"), "# Hello\n");
+    for args in [
+        &["--format=md"][..],
+        &["--format=html", "--format=md"],
+        &["--check", "--format=md"],
+    ] {
+        let result = invoke(args);
+        assert_eq!(result.status.code(), Some(40), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stderr).contains("md_out"));
+        assert!(!app.join("out").exists());
+    }
+    for args in [
+        &["md"][..],
+        &["--format"],
+        &["--format=pdf"],
+        &["--md"],
+        &["--html"],
+    ] {
+        assert_eq!(invoke(args).status.code(), Some(2), "{args:?}");
+    }
+    let written = invoke(&[]);
+    assert_success("default", &written);
+    assert!(String::from_utf8_lossy(&written.stdout).contains("HTML"));
+    assert!(app.join("out/docs/index.html").is_file());
+    assert!(!app.join("out/docs-md").exists());
+
+    write_skip_package(
+        &book,
+        "book",
+        r#"docs { md "docs"; html_out (); md_out "manual" }"#,
+    );
+    write(&book.join("docs/intro.md"), "# Intro\n");
+    write(&app.join("out/docs/index.html"), "untouched");
+    let result = invoke(&["--format=md"]);
+    assert_success("only markdown", &result);
+    assert!(String::from_utf8_lossy(&result.stdout).contains("Markdown"));
+    assert_eq!(
+        fs::read(app.join("out/docs/index.html")).unwrap(),
+        b"untouched"
+    );
+    assert!(book.join("manual/index.md").is_file());
+    assert!(!book.join("out").exists());
+    assert_success("both", &invoke(&["--format=html", "--format=md"]));
+    assert_success("up to date", &invoke(&["--check"]));
+
+    write_skip_package(
+        &book,
+        "book",
+        r#"docs { md "docs"; html_out (); md_out () }"#,
+    );
+    write(&book.join("docs/intro.md"), "```kio {broken}\n()\n```\n");
+    assert_eq!(invoke(&[]).status.code(), Some(70));
+    assert_success("only enabled HTML", &invoke(&["--format=html"]));
+    assert_eq!(invoke(&["--format=md"]).status.code(), Some(40));
+    assert!(!book.join("out").exists());
+
+    // Only the selected packages need a documentation source tree.
+    fs::rename(book.join("docs"), book.join("offline")).unwrap();
+    assert_success(
+        "HTML without Markdown inputs",
+        &invoke(&["--format", "html"]),
+    );
+    assert_eq!(invoke(&[]).status.code(), Some(40));
+}
+
+#[test]
 fn doc_build_comparison_includes_assets_and_only_selected_formats() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
@@ -221,27 +299,24 @@ fn doc_build_comparison_includes_assets_and_only_selected_formats() {
     write_skip_package(
         root,
         "app",
-        r#"docs { md "docs"; html "site"; md_out "book" }"#,
+        r#"docs { md "docs"; html_out "site"; md_out "book" }"#,
     );
     write(&root.join("docs/guide.md"), "# Hello\n");
     write(&root.join("docs/_assets/style.css"), "custom");
-    let html = || run(&binary, root, &["doc", "build", "--check"]);
+    let html = || run(&binary, root, &["doc", "build", "--format=html", "--check"]);
     let both = || {
         run(
             &binary,
             root,
-            &["doc", "build", "--md", "--check", "--html"],
+            &["doc", "build", "--format", "md", "--check", "--format=html"],
         )
     };
     expect_differences(&both(), &["missing", "index.md", "index.html", "style.css"]);
     assert!(!root.join("site").exists() && !root.join("book").exists());
-    assert_success(
-        "doc build",
-        &run(&binary, root, &["doc", "build", "--html", "--md"]),
-    );
+    assert_success("doc build", &run(&binary, root, &["doc", "build"]));
     assert_success("matching", &both());
     write(&root.join("book/index.md"), "outdated");
-    assert_success("default HTML", &html());
+    assert_success("only HTML", &html());
     write(&root.join("site/old.html"), "unrelated");
     fs::remove_file(root.join("site/_assets/style.css")).unwrap();
     expect_differences(
@@ -576,6 +651,22 @@ for option in --pkg --package; do
   _kio
   test -z "${COMPREPLY[*]-}"
 done
+COMP_WORDS=(kio doc build --format m)
+COMP_CWORD=4
+_kio
+test "${COMPREPLY[*]}" = md
+COMP_WORDS=(kio doc build --format = h)
+COMP_CWORD=5
+_kio
+test "${COMPREPLY[*]}" = html
+COMP_WORDS=(kio doc build --for)
+COMP_CWORD=3
+_kio
+test "${COMPREPLY[*]}" = "--format=html --format=md"
+COMP_WORDS=(kio doc fmt --for)
+COMP_CWORD=3
+_kio
+test -z "${COMPREPLY[*]-}"
 COMP_WORDS=(kio build path)
 COMP_CWORD=2
 _kio

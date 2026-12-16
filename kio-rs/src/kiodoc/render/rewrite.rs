@@ -15,7 +15,7 @@
 //! § "Resolved-link rendering").
 //!
 //! Rewriting to Markdown rather than directly to HTML means the
-//! Markdown emitter (`kio doc build --md`) consumes the rewriter's
+//! Markdown emitter (`kio doc build --format=md`) consumes the rewriter's
 //! output verbatim, and the HTML emitter runs it through the shared
 //! [`super::markdown`] renderer — one rewriter, no format-specific
 //! escaping bugs.

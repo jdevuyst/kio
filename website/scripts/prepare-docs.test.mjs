@@ -103,7 +103,7 @@ test('Kiodoc build invokes Cargo directly with unchanged cwd, argv and inherited
   assert.equal(invocation.command, 'cargo')
   assert.deepEqual(invocation.args, [
     'run', '--quiet', '--manifest-path', path.join(repoRoot, 'kio-rs/Cargo.toml'),
-    '--bin', 'kio', '--', 'doc', 'build', '--html'])
+    '--bin', 'kio', '--', 'doc', 'build', '--format=html'])
   assert.equal(invocation.cwd, path.join(repoRoot, 'docs'))
   assert.equal(result.stdout, 'command output')
   assert.equal(result.stderr, 'command diagnostic')
@@ -113,7 +113,7 @@ test('prepared compiler runs directly and preserves arguments and failures', pos
   const compiler = 'prepared compiler'
   for (const status of [0, 17]) {
     for (const [expression, args, cwd] of [
-      ['runKiodocBuild()', ['doc', 'build', '--html'], path.join(repoRoot, 'docs')],
+      ['runKiodocBuild()', ['doc', 'build', '--format=html'], path.join(repoRoot, 'docs')],
       ["runKio(['debug', 'tokens', 'a file with spaces.kio'])",
         ['debug', 'tokens', 'a file with spaces.kio'], repoRoot]
     ]) {
@@ -153,7 +153,7 @@ test('nonzero Cargo status remains a failure with original helper diagnostics', 
     assert.equal(result.status, 1)
     assert.equal(result.stdout, 'command output')
     assert.equal(result.stderr, expression === 'runKiodocBuild()'
-      ? 'command diagnosticprepare-docs: kio doc build --html failed\n'
+      ? 'command diagnosticprepare-docs: kio doc build --format=html failed\n'
       : 'command diagnosticprepare-docs: kio check failed\n')
   }
 })
@@ -164,7 +164,7 @@ test('missing Cargo remains a helper failure, and the CLI entry still executes p
     assert.equal(invocation, null)
     assert.equal(result.status, 1)
     assert.equal(result.stdout, '')
-    assert.match(result.stderr, /^prepare-docs: kio (?:doc build --html|check) failed\n$/)
+    assert.match(result.stderr, /^prepare-docs: kio (?:doc build --format=html|check) failed\n$/)
   }
   const inert = invoke(t, '', 0, 'stdin')
   assert.equal(inert.invocation, null)
@@ -176,6 +176,6 @@ test('missing Cargo remains a helper failure, and the CLI entry still executes p
     assert.equal(invocation.command, 'cargo')
     assert.equal(invocation.cwd, path.join(repoRoot, 'docs'))
     assert.equal(result.status, 1)
-    assert.equal(result.stderr, 'command diagnosticprepare-docs: kio doc build --html failed\n')
+    assert.equal(result.stderr, 'command diagnosticprepare-docs: kio doc build --format=html failed\n')
   }
 })

@@ -6,7 +6,7 @@ build {
   docs {
     md ".";
     md_out "out/docs-md/";
-    html "out/docs/";
+    html_out "out/docs/";
   };
 
   target js {

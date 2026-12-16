@@ -260,35 +260,44 @@ pub(super) fn run(checks: Checks, prefix: &str) -> Result<ExitCode> {
     } else if auto {
         row("Skip", "build  No configured targets");
     }
-    let html = checks.has(Html) || (auto && docs.is_some());
-    let md = checks.has(Md) || (auto && docs.is_some());
-    if html || md {
-        let Some(doc) = docs else {
-            return Err(Error::usage(
-                "documentation output checks require a docs block",
-            ));
-        };
+    let requested = crate::kiodoc::Formats {
+        html: checks.has(Html),
+        md: checks.has(Md),
+    };
+    if requested.any() && docs.is_none() {
+        return Err(Error::usage(
+            "documentation output checks require a docs block",
+        ));
+    }
+    let mut build_docs = None;
+    if let Some(doc) = docs.filter(|_| requested.any() || auto) {
+        let mut config = crate::kiodoc::DocsConfig::from_block(&package, doc);
+        if let Some(message) = requested.missing_from(config.formats()) {
+            return Err(Error::usage(message));
+        }
+        if !auto {
+            config.select(requested);
+        }
+        if config.formats().any() {
+            build_docs = Some(config);
+        }
+    }
+    if let Some(config) = build_docs {
         row("Check", "doc build  Includes documentation validation");
         index.ignore_missing = auto;
-        // An explicit format always wins over the Git-aware default.
-        if checks.has(Html) {
-            index
-                .required
-                .push(package.join(crate::config_fields::HTML.resolve_string(doc.html.as_ref())));
-        }
-        if checks.has(Md) {
-            index.required.push(
-                package.join(crate::config_fields::MD_OUT.resolve_string(doc.md_out.as_ref())),
-            );
-        }
+        index.required.extend(config.required_paths(requested));
         let mut cap = cmd::package_fanout::CapturedOutput::new();
-        let next =
-            crate::kiodoc::doc_build_one_package(&package, html, md, true, Some(&index), &mut cap);
+        let next = crate::kiodoc::doc_build_one_package(&config, true, Some(&index), &mut cap);
         cap.replay_now();
         result = cmd::output_check::combine(result, next);
     } else {
         if auto {
-            row("Skip", "doc build  No docs block");
+            let reason = if docs.is_some() {
+                "doc build  No enabled documentation outputs"
+            } else {
+                "doc build  No docs block"
+            };
+            row("Skip", reason);
         }
         if checks.has(DocCheck) {
             row("Check", "doc-check");

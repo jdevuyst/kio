@@ -15,6 +15,7 @@ pub(crate) struct ConfigField {
     pub name: &'static str,
     pub default: Option<FieldDefault>,
     write_default: bool,
+    allow_unit: bool,
     pub named_choices: &'static [&'static str],
 }
 
@@ -23,6 +24,7 @@ impl ConfigField {
         Self {
             name,
             default: None,
+            allow_unit: false,
             write_default: false,
             named_choices: &[],
         }
@@ -32,6 +34,7 @@ impl ConfigField {
         Self {
             name,
             default: Some(default),
+            allow_unit: matches!(default, FieldDefault::Unit),
             write_default: false,
             named_choices: &[],
         }
@@ -54,11 +57,13 @@ impl ConfigField {
         }
     }
 
+    const fn with_unit(mut self) -> Self {
+        self.allow_unit = true;
+        self
+    }
+
     pub fn accepts_unit(self) -> bool {
-        matches!(
-            self.default,
-            Some(FieldDefault::Unit | FieldDefault::String(_))
-        )
+        self.allow_unit
     }
 
     pub const fn with_named_choices(mut self, choices: &'static [&'static str]) -> Self {
@@ -121,34 +126,30 @@ impl ConfigField {
     }
 
     #[cfg(all(feature = "surface", feature = "cli"))]
-    pub fn string_default(self) -> &'static str {
-        match self.default {
-            Some(FieldDefault::String(value)) => value,
-            _ => unreachable!("the configuration field has a concrete string default"),
-        }
-    }
-
-    #[cfg(all(feature = "surface", feature = "cli"))]
-    pub fn resolve_string(self, value: Option<&BlockFieldValue>) -> &str {
+    pub fn resolve_path(self, value: Option<&BlockFieldValue>) -> Option<&str> {
         match value {
-            Some(BlockFieldValue::Str(value)) => value,
-            None | Some(BlockFieldValue::Unit) => self.string_default(),
-            _ => unreachable!("the parser validates this string configuration field"),
+            Some(BlockFieldValue::Str(path)) => Some(path),
+            Some(BlockFieldValue::Unit) if self.accepts_unit() => None,
+            None => match self.default {
+                Some(FieldDefault::String(path)) => Some(path),
+                Some(FieldDefault::Unit) => None,
+                _ => unreachable!("optional paths declare a path or absence"),
+            },
+            _ => unreachable!("the parser validates path values"),
         }
     }
 }
 
 pub(crate) const CACHE: ConfigField = ConfigField::optional("cache", FieldDefault::Unit);
-pub(crate) const MD_OUT: ConfigField =
-    ConfigField::optional("md_out", FieldDefault::String("out/docs-md/"));
-pub(crate) const HTML: ConfigField =
-    ConfigField::optional("html", FieldDefault::String("out/docs/"));
+pub(crate) const MD_OUT: ConfigField = ConfigField::optional("md_out", FieldDefault::Unit);
+pub(crate) const HTML_OUT: ConfigField =
+    ConfigField::optional("html_out", FieldDefault::String("out/docs/")).with_unit();
 pub(crate) const GIT_PATH: ConfigField = ConfigField::optional("path", FieldDefault::Unit);
 pub(crate) const DOCS_FIELDS: &[ConfigField] = &[
     ConfigField::string("md"),
     ConfigField::string("support"),
     MD_OUT,
-    HTML,
+    HTML_OUT,
 ];
 
 pub(crate) const SOURCE_FIELDS: &[ConfigField] = &[
@@ -195,15 +196,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn optional_string_settings_select_the_same_default_for_omission_and_unit() {
-        for (field, expected) in [(MD_OUT, "out/docs-md/"), (HTML, "out/docs/")] {
+    fn documentation_paths_distinguish_omission_from_disabling_an_output() {
+        assert_eq!(HTML_OUT.resolve_path(None), Some("out/docs/"));
+        assert_eq!(MD_OUT.resolve_path(None), None);
+        for field in [HTML_OUT, MD_OUT] {
             assert!(field.accepts_unit());
-            assert_eq!(field.resolve_string(None), expected);
-            assert_eq!(field.resolve_string(Some(&BlockFieldValue::Unit)), expected);
+            assert_eq!(field.resolve_path(Some(&BlockFieldValue::Unit)), None);
             let explicit = BlockFieldValue::Str("custom".to_owned());
-            assert_eq!(field.resolve_string(Some(&explicit)), "custom");
-            let pinned = BlockFieldValue::Str(expected.to_owned());
-            assert_eq!(field.resolve_string(Some(&pinned)), expected);
+            assert_eq!(field.resolve_path(Some(&explicit)), Some("custom"));
         }
+        assert!(!ConfigField::optional("example", FieldDefault::String("default")).accepts_unit());
     }
 }

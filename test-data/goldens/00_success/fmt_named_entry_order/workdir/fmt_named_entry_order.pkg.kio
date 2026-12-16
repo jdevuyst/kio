@@ -16,7 +16,7 @@ build {
 
   docs {
     ;;
-    html "out/docs";
+    html_out "out/docs";
     support "first";
     md "docs";
     support "second" // docs tail

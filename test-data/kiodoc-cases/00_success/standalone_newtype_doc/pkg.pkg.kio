@@ -2,7 +2,8 @@ pkg pkg;
 
 build {
   docs {
-    md "."
+    md ".";
+    md_out "out/docs-md/"
   }
 }
 

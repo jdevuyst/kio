@@ -2,5 +2,5 @@
 set -eu
 
 "$KIO_BIN" doc check
-"$KIO_BIN" doc build --md --html
+"$KIO_BIN" doc build --format=md --format=html
 node check.cjs

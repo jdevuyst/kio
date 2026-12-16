@@ -675,7 +675,7 @@ build {
     md "docs";
     support "poc-macros";
     md_out "out/docs-md/";
-    html "out/docs/"
+    html_out "out/docs/"
   };
 
   target js {
@@ -706,11 +706,10 @@ placement of the different entry kinds.
 
 `docs` is optional and points `kio doc` at the package documentation tree.
 `md` is required when the docs block is present; `support` is repeatable;
-`md_out` and `html` are optional, naming the Markdown and HTML output
-directories and defaulting to `out/docs-md/` and `out/docs/` respectively.
-`md_out ()` and `html ()` select those same defaults. The formatter preserves
-omission and explicit settings, including strings equal to these defaults;
-it does not add or remove optional docs fields.
+`md_out` and `html_out` control the output formats. A directory path enables
+that format. The value `()` disables it. Omitting `md_out` leaves Markdown
+disabled. Omitting `html_out` enables HTML at `out/docs/`. The formatter
+preserves both omitted fields and explicit settings.
 
 Each target block names one backend and has one target name. A bare header
 such as `target js { ... }` uses `js` for both. A paired header separates them:

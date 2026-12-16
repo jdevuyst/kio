@@ -262,7 +262,7 @@
           "include": "#comment"
         },
         {
-          "begin": "\\b(md|support|md_out|html)\\b",
+          "begin": "\\b(md|support|md_out|html_out)\\b",
           "beginCaptures": {
             "0": {
               "name": "keyword.declaration.kio"

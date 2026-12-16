@@ -52,32 +52,31 @@ use validate::ValidationError;
 
 const HELP_TEMPLATE: &str = "Usage: kio doc <subcommand>
 
-Validate and render the current package's Kiodoc content.
+Check, format and render package documentation.
 
 Subcommands:
-  check                Validate Kiodoc directives, embedded Kio
+  check [<path>...]    Validate Kiodoc directives, embedded Kio
                        snippets, intra-doc links, and /// doc-comments.
   fmt [--check] [<path>...]
                        Format formattable Markdown Kiodoc snippets
                        using their Kiodoc harness context.
-  build [--md] [--html] [--check]
-                       Validate, then render a per-module documentation
-                       site. --html (default) renders HTML; --md renders
-                       Markdown; both may be passed.
+  build [--format=html|md]... [--check]
+                       Validate whole packages and render or compare
+                       the selected documentation sites.
 
-All subcommands read the `docs` field of the `build { ... }` block in
-the package's <name>.pkg.kio and operate on the package rooted
-at the current directory.
+Check and fmt accept input paths in the current package. Build discovers
+packages below the current directory and selects output formats.
 
 Options:
   -h, --help    Show this help and exit.
 
 Exit codes (per {base}/specs/exit-codes.md):
   0   validation/formatting passed (and, for build, rendering succeeded)
+  41  generated documentation differs from disk
   60  fmt --check found non-canonical Markdown snippets
   70  Kiodoc contract violation, snippet check exit mismatch,
       or unmappable snippet formatting result
-  40  build error (no `docs` field, rendering failure)
+  40  build error (missing package, unavailable format or rendering failure)
   2   CLI usage error
 
 See {base}/specs/cli.md#kio-doc-subcommand and {base}/specs/kiodoc.md.";
@@ -137,34 +136,24 @@ error.
 See {base}/specs/cli.md#kio-doc-fmt---check-path for full command
 behavior.";
 
-const HELP_BUILD_TEMPLATE: &str = "Usage: kio doc build [--md] [--html] [--check]
+const HELP_BUILD_TEMPLATE: &str = "Usage: kio doc build [--format=html|md]... [--check]
 
-Validate the current package's Kiodoc content (as `kio doc check`),
-then render a per-module documentation site.
+Validate whole packages and build every enabled documentation site.
+Search from the current directory and skip packages without a docs block.
 
-  --check  compare selected sites without writing them. Report missing,
-           changed and extra files. Exit 41 if they differ.
-  --html   render an HTML site to the build block's `docs.html`
-           directory (default `out/docs/`). This is the default
-           when no format flag is given.
-  --md     render a Markdown site to the build block's `docs.md_out`
-           directory (default `out/docs-md/`).
+  --format=html  Select HTML (html_out defaults to out/docs/).
+  --format=md    Select Markdown (set md_out to enable it).
+  --check        Compare without writing. List missing, changed and extra files.
+  -h, --help     Show this help and exit.
 
-Pass both format flags to render both sites. Reads the
-`docs` field of the `build { ... }` block in the package's
-<name>.pkg.kio. Validation and rendering always cover the whole
-package — `kio doc build` deliberately takes no <path> filter, because
-the rendered site's intra-doc links require a whole-package walk.
+Set either path to () to disable it. Repeat --format to require both
+formats. Each requested format must be enabled in at least one package.
+To check individual source files, use kio doc check <path>.
 
-Options:
-  -h, --help    Show this help and exit.
+Exit codes: 0 for success, 2 for usage errors, 40 for build or selection
+errors, 41 for output differences and 70 for documentation errors.
 
-Exit codes (per {base}/specs/exit-codes.md): 0 on validation pass and
-successful rendering; 70 on Kiodoc contract violation or snippet check
-exit mismatch. A missing package or rendering error returns 40.
-Packages without a `docs` field are skipped. Invalid usage returns 2.
-
-See {base}/specs/cli.md#kio-doc-build---md---html for full command behavior.";
+See {base}/specs/cli.md#kio-doc-build for full command behavior.";
 
 /// Top-level entry point for `kio doc`. Dispatches the `check`,
 /// `fmt`, and `build` subcommands; returns the process exit code per
@@ -209,17 +198,17 @@ pub fn run(args: &[String]) -> ExitCode {
 
 /// The package's resolved `docs` configuration — the markdown source
 /// directory plus the rendered-output directories.
-struct DocsConfig {
-    /// Absolute path to the package root (the cwd).
+pub(crate) struct DocsConfig {
+    /// Absolute path to the package root.
     package_root: PathBuf,
     /// Absolute path to the markdown source tree (`docs.md`).
     md_dir: PathBuf,
     /// Absolute paths to additional root module support-file directories.
     support_dirs: Vec<PathBuf>,
-    /// Absolute path the HTML site renders to (`docs.html`).
-    html_out: PathBuf,
+    /// Absolute path the HTML site renders to (`docs.html_out`).
+    html_out: Option<PathBuf>,
     /// Absolute path the Markdown site renders to (`docs.md_out`).
-    md_out: PathBuf,
+    md_out: Option<PathBuf>,
 }
 
 /// Resolve the package's `docs` configuration from the `build { ... }`
@@ -236,7 +225,13 @@ fn resolve_docs_config() -> Result<DocsConfig, ExitCode> {
         }
     };
     match resolve_docs_config_at(&package_root, true) {
-        Ok(Some(config)) => Ok(config),
+        Ok(Some(config)) => {
+            if let Some(message) = config.input_error() {
+                eprintln!("error: kio doc: {message}");
+                return Err(ExitCode::Build);
+            }
+            Ok(config)
+        }
         Ok(None) => {
             // `require_docs = true` turns the no-docs-field case into a
             // diagnostic + `Err`, so `Ok(None)` is unreachable here.
@@ -309,44 +304,32 @@ fn resolve_docs_config_at(
         }
     };
 
-    // Resolve the three paths relative to the package root.
-    let resolve = |p: &str| -> PathBuf {
-        let pb = PathBuf::from(p);
-        if pb.is_absolute() {
-            pb
-        } else {
-            package_root.join(pb)
-        }
-    };
-    let md_dir = resolve(&docs.md);
-    let support_dirs: Vec<PathBuf> = docs.support.iter().map(|p| resolve(p)).collect();
-    let html_out = resolve(crate::config_fields::HTML.resolve_string(docs.html.as_ref()));
-    let md_out = resolve(crate::config_fields::MD_OUT.resolve_string(docs.md_out.as_ref()));
+    Ok(Some(DocsConfig::from_block(&package_root, &docs)))
+}
 
-    if !md_dir.is_dir() {
-        eprintln!(
-            "error: kio doc: the `docs.md` directory {} does not exist",
-            DisplayPath(&md_dir)
-        );
-        return Err(ExitCode::Build);
-    }
-    for support_dir in &support_dirs {
-        if !support_dir.is_dir() {
-            eprintln!(
-                "error: kio doc: the `docs.support` directory {} does not exist",
-                DisplayPath(support_dir)
-            );
-            return Err(ExitCode::Build);
+impl DocsConfig {
+    pub fn from_block(root: &Path, docs: &crate::ast::BuildBlockDocs) -> Self {
+        Self {
+            package_root: root.to_path_buf(),
+            md_dir: root.join(&docs.md),
+            support_dirs: docs.support.iter().map(|dir| root.join(dir)).collect(),
+            html_out: crate::config_fields::HTML_OUT
+                .resolve_path(docs.html.as_ref())
+                .map(|dir| root.join(dir)),
+            md_out: crate::config_fields::MD_OUT
+                .resolve_path(docs.md_out.as_ref())
+                .map(|dir| root.join(dir)),
         }
     }
 
-    Ok(Some(DocsConfig {
-        package_root,
-        md_dir,
-        support_dirs,
-        html_out,
-        md_out,
-    }))
+    // A format selection can exclude this package. Only check source
+    // directories once we know we will read them.
+    fn input_error(&self) -> Option<String> {
+        std::iter::once(("docs.md", &self.md_dir))
+            .chain(self.support_dirs.iter().map(|dir| ("docs.support", dir)))
+            .find(|(_, dir)| !dir.is_dir())
+            .map(|(key, dir)| format!("the `{key}` directory {} does not exist", DisplayPath(dir)))
+    }
 }
 
 /// Apply selectors to the markdown and .kio file lists. Each
@@ -433,38 +416,40 @@ fn find_package_file(dir: &Path) -> Option<PathBuf> {
 /// `kio doc build` — validate, then render the documentation site.
 fn run_build(args: &[String]) -> ExitCode {
     let mut check = false;
-    let mut want_html = false;
-    let mut want_md = false;
-    for arg in args {
-        match arg.as_str() {
+    let mut requested = Formats::default();
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        let format = match arg {
             "-h" | "--help" => {
                 crate::help::print(HELP_BUILD_TEMPLATE, false);
                 return ExitCode::Success;
             }
-            "--check" => check = true,
-            "--html" => want_html = true,
-            "--md" => want_md = true,
-            other => {
-                eprintln!("error: kio doc build: unexpected argument: {other}");
-                eprintln!();
-                eprintln!(
-                    "{}",
-                    crate::help::render(
-                        HELP_BUILD_TEMPLATE,
-                        false,
-                        crate::diagnostic::ColorMode::for_stderr()
-                    )
-                );
+            "--check" => {
+                check = true;
+                continue;
+            }
+            "--format" => args.next(),
+            other => match other.strip_prefix("--format=") {
+                Some(value) => Some(value),
+                None => {
+                    eprintln!(
+                        "error: kio doc build: unexpected argument {other:?}. Use --format=html or --format=md."
+                    );
+                    return ExitCode::Usage;
+                }
+            },
+        };
+        match format {
+            Some("html") => requested.html = true,
+            Some("md") => requested.md = true,
+            _ => {
+                eprintln!("error: kio doc build: --format requires html or md");
                 return ExitCode::Usage;
             }
         }
     }
     if check {
         crate::cache::policy::disable_for_process();
-    }
-    // HTML is the default when no format flag is given.
-    if !want_html && !want_md {
-        want_html = true;
     }
 
     let cwd = match std::env::current_dir() {
@@ -480,7 +465,7 @@ fn run_build(args: &[String]) -> ExitCode {
     // with no docs field is skipped (not an error) so a workspace of
     // mixed library/doc packages builds the doc-bearing ones. Packages
     // are independent — a later package still builds after an earlier
-    // one fails, and the overall exit code is the first failure.
+    // one fails, and validation and rendering errors take precedence over differences.
     let roots = match crate::package_collection::discover_package_roots(&cwd) {
         Ok(roots) => roots,
         Err(crate::package_collection::WalkError::MultiplePackageFiles { root, paths }) => {
@@ -510,38 +495,106 @@ fn run_build(args: &[String]) -> ExitCode {
         return ExitCode::Build;
     }
 
-    // Each package is independent — own docs tree, own snippet
-    // validation, disjoint render output — so the fan-out runs them in
-    // parallel (`cmd::package_fanout`), buffering each package's
-    // diagnostics and replaying them in input order. First-failure is
-    // order-independent, so the overall code does not depend on which
-    // worker finished first.
-    let dirs: Vec<PathBuf> = roots.iter().map(|r| r.dir.clone()).collect();
-    crate::cmd::package_fanout::run(
+    // Resolve each manifest once before writing. In a workspace an explicit
+    // format can be enabled by just one of the selected packages.
+    let mut plans = std::collections::BTreeMap::new();
+    let mut found = Formats::default();
+    let mut status = ExitCode::Success;
+    for root in roots {
+        let mut config = match resolve_docs_config_at(&root.dir, false) {
+            Ok(Some(config)) => config,
+            Ok(None) => continue,
+            Err(code) => {
+                status = crate::cmd::output_check::combine(status, code);
+                continue;
+            }
+        };
+        if requested.any() {
+            config.select(requested);
+            if !config.formats().any() {
+                continue;
+            }
+        }
+        found.html |= config.html_out.is_some();
+        found.md |= config.md_out.is_some();
+        plans.insert(root.dir, config);
+    }
+    if let Some(message) = requested.missing_from(found) {
+        eprintln!("error: kio doc build: {message}");
+        return crate::cmd::output_check::combine(status, ExitCode::Build);
+    }
+    let dirs = plans.keys().cloned().collect::<Vec<_>>();
+    if dirs.is_empty() {
+        return status;
+    }
+    let result = crate::cmd::package_fanout::run(
         &dirs,
         "kio doc build",
-        |dir, cap| doc_build_one_package(dir, want_html, want_md, check, None, cap),
+        |dir, cap| doc_build_one_package(&plans[dir], check, None, cap),
         crate::cmd::output_check::combine,
-    )
+    );
+    crate::cmd::output_check::combine(status, result)
 }
 
-/// Build the doc site for one package rooted at `package_root`. A
-/// package with no `docs` field is skipped (returns `Success`); the
-/// multi-package fan-out treats a docs-less package as a no-op.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Formats {
+    pub html: bool,
+    pub md: bool,
+}
+
+impl Formats {
+    pub fn any(self) -> bool {
+        self.html || self.md
+    }
+
+    pub fn missing_from(self, enabled: Self) -> Option<&'static str> {
+        if self.html && !enabled.html {
+            Some("HTML output is disabled. Set html_out to a directory in the docs block.")
+        } else if self.md && !enabled.md {
+            Some("Markdown output is disabled. Set md_out to a directory in the docs block.")
+        } else {
+            None
+        }
+    }
+}
+
+impl DocsConfig {
+    pub fn formats(&self) -> Formats {
+        Formats {
+            html: self.html_out.is_some(),
+            md: self.md_out.is_some(),
+        }
+    }
+
+    pub fn select(&mut self, formats: Formats) {
+        if !formats.html {
+            self.html_out = None;
+        }
+        if !formats.md {
+            self.md_out = None;
+        }
+    }
+
+    pub fn required_paths(&self, formats: Formats) -> impl Iterator<Item = PathBuf> + '_ {
+        self.html_out
+            .iter()
+            .filter(move |_| formats.html)
+            .chain(self.md_out.iter().filter(move |_| formats.md))
+            .cloned()
+    }
+}
+
 pub(crate) fn doc_build_one_package(
-    package_root: &Path,
-    want_html: bool,
-    want_md: bool,
+    config: &DocsConfig,
     check: bool,
     index: Option<&crate::cmd::output_check::Index>,
     cap: &mut CapturedOutput,
 ) -> ExitCode {
-    let config = match resolve_docs_config_at(package_root, false) {
-        Ok(Some(c)) => c,
-        Ok(None) => return ExitCode::Success,
-        Err(code) => return code,
-    };
-
+    let package_root = &config.package_root;
+    if let Some(message) = config.input_error() {
+        cap_errln!(cap, "error: kio doc: {message}");
+        return ExitCode::Build;
+    }
     // Rendering only happens against a valid input — run `kio doc
     // check` first and abort with its exit code on failure.
     // Build's render walks the whole package; a partial check would
@@ -559,8 +612,12 @@ pub(crate) fn doc_build_one_package(
         return check_code;
     }
 
-    let html_out = want_html.then_some(config.html_out.as_path());
-    let md_out = want_md.then_some(config.md_out.as_path());
+    let html_out = config.html_out.as_deref();
+    let md_out = config.md_out.as_deref();
+    if !config.formats().any() {
+        cap_outln!(cap, "No documentation outputs enabled.");
+        return ExitCode::Success;
+    }
     let expected = check.then(crate::cmd::output_check::Generated::default);
     match render::render(
         &config.package_root,

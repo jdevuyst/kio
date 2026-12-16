@@ -175,6 +175,12 @@ Check `build --check` and `doc build --check` on matching, missing, changed
 and extra files. Check format and target selection, stable path order and
 status 41. Verify the outputs remain untouched, including a missing output
 directory. A generation or validation failure must keep its own status.
+For `doc build`, compare the default selection with explicit `--format`
+requests across packages with different outputs enabled. Check omissions
+and explicit `()` independently. A request that no package can satisfy
+must fail before any site is written. Confirm that the output identifies
+the sites written and that `git-artifacts` skips disabled formats while
+named documentation checks require them.
 
 Use the [implementation checklist](../../topics/implementation.md#cli-presentation)
 for each changed command family. Record the executable, destination streams,

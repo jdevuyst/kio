@@ -9,7 +9,7 @@ build {
     md "docs";
     support "first";
     support "second";
-    html "out/docs";
+    html_out "out/docs";
 
     // docs tail
 

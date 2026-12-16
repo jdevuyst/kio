@@ -21,7 +21,7 @@ fn configuration_fields_publish_shared_value_descriptions() {
             ".pkg",
             "pkg app; build { docs { ".to_owned(),
             vec![
-                ("html", Some("() | String")),
+                ("html_out", Some("() | String")),
                 ("md", Some("String")),
                 ("md_out", Some("() | String")),
                 ("support", Some("String")),
@@ -126,8 +126,8 @@ fn configuration_fields_publish_shared_value_descriptions() {
                 "cache" | "runtime_checks" | "thread_safety" | "path" => Some("()"),
                 "baseline" => detail.unwrap().rsplit(" | ").next(),
                 "output" => Some("package"),
-                "md_out" => Some("\"out/docs-md/\""),
-                "html" => Some("\"out/docs/\""),
+                "md_out" => Some("()"),
+                "html_out" => Some("\"out/docs/\""),
                 "artifact" | "crate" | "distribution" | "module" | "package" | "product" => {
                     Some("derived from the Kio package name")
                 }
@@ -183,12 +183,12 @@ fn configuration_field_hover_tracks_owner_overlay_and_parse_validity() {
             Some("String"),
         ),
         (
-            "pkg app; build { cache (()); docs { md \"docs\"; md_out \"out-md\"; html \"out-html\"; support \"assets\" } }",
+            "pkg app; build { cache (()); docs { md \"docs\"; md_out \"out-md\"; html_out \"out-html\"; support \"assets\" } }",
             "cache",
             Some("() | String"),
         ),
         (
-            "pkg app; build { docs { md \"docs\"; md_out \"out-md\"; html \"out-html\"; support \"assets\" } }",
+            "pkg app; build { docs { md \"docs\"; md_out \"out-md\"; html_out \"out-html\"; support \"assets\" } }",
             "md_out",
             Some("() | String"),
         ),
@@ -233,8 +233,6 @@ fn configuration_field_hover_tracks_owner_overlay_and_parse_validity() {
                     ),
                     "baseline" => format!("Configuration value: `{expected}`\n\nDefault: `es2020`"),
                     "output" => format!("Configuration value: `{expected}`\n\nDefault: `package`"),
-                    "md_out" =>
-                        format!("Configuration value: `{expected}`\n\nDefault: `\"out/docs-md/\"`"),
                     _ => format!("Configuration value: `{expected}`\n\nDefault: `()`"),
                 },
                 "{source}: {hover}"
@@ -303,8 +301,8 @@ fn configuration_value_choices_insert_defaults_and_named_modes() {
     lsp.initialize(&path_to_file_uri(dir.path()));
     let cases = vec![
         (".pkg", "pkg app; build { cache | }".to_owned(), vec!["()"], "() | String"),
-        (".pkg", "pkg app; build { docs { md \"docs\"; md_out | } }".to_owned(), vec!["\"out/docs-md/\"", "()"], "() | String"),
-        (".pkg", "pkg app; build { docs { md \"docs\"; html ((|)) } }".to_owned(), vec!["\"out/docs/\"", "()"], "() | String"),
+        (".pkg", "pkg app; build { docs { md \"docs\"; md_out | } }".to_owned(), vec!["()"], "() | String"),
+        (".pkg", "pkg app; build { docs { md \"docs\"; html_out ((|)) } }".to_owned(), vec!["\"out/docs/\"", "()"], "() | String"),
         (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety | } }".to_owned(), vec!["()", "send", "send_sync", "sync"], "() | send | sync | send_sync"),
         (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety ((|)) } }".to_owned(), vec!["()", "send", "send_sync", "sync"], "() | send | sync | send_sync"),
         (".pkg", "pkg app; build { target python { out \"out\"; runtime_checks | } }".to_owned(), vec!["()", "host_boundary"], "() | host_boundary"),
@@ -805,7 +803,7 @@ fn closed_cases() -> Vec<ClosedCase> {
             ("md", " \"docs\"; } }"),
             ("support", " \"assets\"; md \"docs\"; } }"),
             ("md_out", " \"out\"; md \"docs\"; } }"),
-            ("html", " \"html\"; md \"docs\"; } }"),
+            ("html_out", " \"html\"; md \"docs\"; } }"),
         ],
     );
     add(
@@ -814,12 +812,12 @@ fn closed_cases() -> Vec<ClosedCase> {
         &[
             ("support", " \"assets\"; } }"),
             ("md_out", " \"out\"; } }"),
-            ("html", " \"html\"; } }"),
+            ("html_out", " \"html\"; } }"),
         ],
     );
     add(
         ".pkg",
-        "pkg app; build { docs { md \"docs\"; md_out \"out\"; html \"html\"; support \"assets\"; ",
+        "pkg app; build { docs { md \"docs\"; md_out \"out\"; html_out \"html\"; support \"assets\"; ",
         &[("support", " \"images\"; } }")],
     );
 

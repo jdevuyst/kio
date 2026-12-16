@@ -377,7 +377,10 @@ fn unordered_entries_still_require_unique_compatible_fields() {
         ),
         (Kind::Package, "pkg app; build {} build {}"),
         (Kind::Package, "pkg app; bridge {} bridge {}"),
-        (Kind::Package, "pkg app; build { docs { html \"out\"; } }"),
+        (
+            Kind::Package,
+            "pkg app; build { docs { html_out \"out\"; } }",
+        ),
         (Kind::Dependency, "dep lib; rehost lib/io to app/io;"),
         (
             Kind::Dependency,

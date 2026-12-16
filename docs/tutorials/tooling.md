@@ -275,9 +275,11 @@ kio build js       # build only the target named "js"
 
 If you commit generated files, run `kio build --check` to compare them
 without rewriting them. You can narrow the check to a target with
-`kio build --check js`. For documentation use `kio doc build --check`
-for HTML or add `--md` to check the Markdown site instead. Both commands
-list missing, changed and extra files and return `41` when files differ.
+`kio build --check js`. For documentation, `kio doc build --check`
+compares every enabled site. Add `--format=html` to check just the HTML
+site, or `--format=md` if you have enabled Markdown with `md_out`.
+Both commands list missing, changed and extra files and return `41`
+when files differ.
 
 With no argument every target is emitted; giving target names builds only those (an unknown name is an error). Our package declares one `js` target, so both commands here do the same thing. The emitted JavaScript lands under `out/js/`. What the artifact looks like, and how to call into it, is backend-specific — see the host guide for your target: [JavaScript](../hosts/js.md), [TypeScript](../hosts/ts.md), [Python](../hosts/python.md), [Java](../hosts/java.md), [Rust](../hosts/rust.md), [Go](../hosts/go.md), [Swift](../hosts/swift.md), or [Haskell](../hosts/haskell.md).
 

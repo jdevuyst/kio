@@ -4,8 +4,7 @@
 //! Kiodoc content, this module *renders* it. `kio doc build` walks
 //! the package the build block's `docs` field points at, builds a
 //! [`site::Site`] model, and emits a navigable per-module
-//! documentation site — HTML by default, Markdown when `--md` is
-//! passed.
+//! documentation site for each selected output.
 //!
 //! ## Pipeline
 //!
@@ -60,7 +59,7 @@ impl std::fmt::Display for RenderError {
 /// site. `md_dir` is the markdown source tree (the build block's
 /// `docs.md`). When `html_out` is `Some`, an HTML site is written
 /// there; when `md_out` is `Some`, a Markdown site is written there.
-/// At least one is always `Some` (the caller defaults to HTML).
+/// The CLI skips rendering when both formats are disabled.
 pub fn build(
     package_root: &Path,
     md_dir: &Path,

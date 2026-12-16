@@ -374,6 +374,21 @@ fn select(
     Ok((selected, scope))
 }
 
+// The consumer of a list or preview may stop after the first few rows.
+fn write_lines(
+    mut out: impl std::io::Write,
+    rows: impl IntoIterator<Item = impl std::fmt::Display>,
+) -> Result<(), String> {
+    for row in rows {
+        match writeln!(out, "{row}") {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => break,
+            Err(e) => return Err(format!("writing check list: {e}")),
+        }
+    }
+    Ok(())
+}
+
 pub fn test(root: &Path, args: &[String]) -> Result<i32, String> {
     let Some((action, names)) = args.split_first() else {
         return Err(HELP.into());
@@ -391,24 +406,21 @@ pub fn test(root: &Path, args: &[String]) -> Result<i32, String> {
             baseline::list(&crate::git::worktree(root)?)?
         }
         "list" if names.is_empty() => {
-            println!("baseline");
             let groups: std::collections::BTreeSet<_> = CHECKS
                 .iter()
                 .map(|check| check.id.split('/').next().unwrap())
                 .collect();
-            for name in groups {
-                println!("{name}");
-            }
-            for suite in Suite::ALL {
-                println!("{}", suite.name());
-            }
+            let rows = std::iter::once("baseline")
+                .chain(groups)
+                .chain(Suite::ALL.iter().map(|s| s.name()));
+            write_lines(std::io::stdout().lock(), rows)?;
         }
         "list"
             if names.len() == 1
                 && (Suite::named(&names[0]).is_some() || names[0] == host::GROUP) =>
         {
             if Suite::named(&names[0]) == Some(Suite::Generated) {
-                println!("generative-tests");
+                write_lines(std::io::stdout().lock(), ["generative-tests"])?;
             } else {
                 cases::list(&crate::git::worktree(root)?, &names[0])?;
             }
@@ -419,9 +431,7 @@ pub fn test(root: &Path, args: &[String]) -> Result<i32, String> {
             if entries.is_empty() {
                 return Err(format!("unknown native check {:?}", names[0]));
             }
-            for check in entries {
-                println!("{}", check.id);
-            }
+            write_lines(std::io::stdout().lock(), entries.iter().map(|c| c.id))?;
         }
         "run" | "preview" => {
             let worktree = crate::git::worktree(root)?;
@@ -482,15 +492,14 @@ pub fn test(root: &Path, args: &[String]) -> Result<i32, String> {
                     return Ok(0);
                 }
                 if action == "preview" {
-                    for (id, task) in plan {
-                        match task {
-                            Task::Repository(Operation::FormatComments(batch)) => {
-                                println!("{id}\t{}", batch.description())
-                            }
-                            Task::Repository(_) => println!("{id}"),
-                            Task::Case(job) => println!("{id}\t{}", job.description()),
+                    let rows = plan.into_iter().map(|(id, task)| match task {
+                        Task::Repository(Operation::FormatComments(batch)) => {
+                            format!("{id}\t{}", batch.description())
                         }
-                    }
+                        Task::Repository(_) => id,
+                        Task::Case(job) => format!("{id}\t{}", job.description()),
+                    });
+                    write_lines(std::io::stdout().lock(), rows)?;
                 } else {
                     if let Some(seed) = options.gen_seed {
                         eprintln!("Generator seed: {seed}");
@@ -645,6 +654,28 @@ fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_lists_stop_on_closed_pipes_and_report_other_write_failures() {
+        use std::io::{self, ErrorKind};
+
+        struct Fail(ErrorKind);
+        impl io::Write for Fail {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(self.0.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let rows = std::iter::once("first").chain(std::iter::from_fn(|| panic!("read too far")));
+        write_lines(Fail(ErrorKind::BrokenPipe), rows).unwrap();
+        assert!(write_lines(Fail(ErrorKind::PermissionDenied), ["first"]).is_err());
+        let mut buf = Vec::new();
+        write_lines(&mut buf, ["first", "second"]).unwrap();
+        assert_eq!(buf, b"first\nsecond\n");
+    }
 
     #[test]
     fn run_early_changes_parallel_dispatch_only() {

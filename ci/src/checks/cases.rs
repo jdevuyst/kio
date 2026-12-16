@@ -230,22 +230,17 @@ pub(super) fn cohort<'a>(
 
 pub(super) fn list(root: &Path, group: &str) -> Result<(), String> {
     let index = index(root, group)?;
-    for entry in cohort(&index, group, Coverage::All)? {
-        if group == Suite::Kiodoc.name() {
-            match documentation(&entry) {
-                Ok(_) => println!("{group}/{}", entry.name),
-                Err(reason) => eprintln!("UNSUPPORTED {group}/{}\t{reason}", entry.name),
-            }
+    let entries = cohort(&index, group, Coverage::All)?;
+    let rows = entries.into_iter().filter_map(|entry| {
+        let support = if group == Suite::Kiodoc.name() {
+            documentation(&entry).map(|_| ())
         } else if group == Suite::Compile.name() {
             let route = route(&entry, "js");
-            println!("{group}/{}\t{route:?}", entry.name);
+            return Some(format!("{group}/{}\t{route:?}", entry.name));
         } else if entry.case.known_failing && group != Suite::Contrib.name() {
-            continue;
+            return None;
         } else if matches!(entry.case.mode, Mode::CompilerScript | Mode::HostScript) {
-            match crate::shell::validate(&entry.dir.join("run.sh")) {
-                Ok(_) => println!("{group}/{}", entry.name),
-                Err(reason) => eprintln!("UNSUPPORTED {group}/{}\t{reason}", entry.name),
-            }
+            crate::shell::validate(&entry.dir.join("run.sh"))
         } else if entry.case.mode == Mode::CheckOnly
             || (entry.case.mode.standard_build()
                 && (entry.case.status == 0 || entry.case.mode == Mode::Arguments)
@@ -253,10 +248,19 @@ pub(super) fn list(root: &Path, group: &str) -> Result<(), String> {
                     .hosts()
                     .any(|h| matches!(route(&entry, h.name), Route::Run(_))))
         {
-            println!("{group}/{}", entry.name);
+            Ok(())
+        } else {
+            return None;
+        };
+        match support {
+            Ok(()) => Some(format!("{group}/{}", entry.name)),
+            Err(reason) => {
+                eprintln!("UNSUPPORTED {group}/{}\t{reason}", entry.name);
+                None
+            }
         }
-    }
-    Ok(())
+    });
+    super::write_lines(std::io::stdout().lock(), rows)
 }
 
 fn select<'a>(

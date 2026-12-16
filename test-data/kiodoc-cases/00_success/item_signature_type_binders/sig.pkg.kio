@@ -3,7 +3,7 @@ pkg sig;
 build {
   docs {
     md ".";
-    html "out/"
+    html_out "out/"
   }
 }
 

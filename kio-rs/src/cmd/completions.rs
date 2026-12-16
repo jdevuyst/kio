@@ -221,11 +221,22 @@ fn render_bash() -> String {
             words.push((*f).to_owned());
         }
         if s.name == "doc" {
-            // `doc fmt` / `doc build` carry their own flags. Bash's
-            // simple completion path does not inspect the sub-subcommand,
-            // so offer the union in the doc slot.
-            words.extend(grammar::DOC_FMT_FLAGS.iter().map(|f| (*f).to_owned()));
-            words.extend(grammar::DOC_BUILD_FLAGS.iter().map(|f| (*f).to_owned()));
+            out.push_str(r#"        doc)
+            local choices='check fmt build -h --help'
+            case "${words[i+1]}" in
+                build)
+                    if [[ $prev = --format || ( $prev = "=" && ${words[cword-2]} = --format ) ]]; then
+                        choices='html md'
+                    else
+                        choices='--format=html --format=md --check -h --help'
+                    fi ;;
+                fmt) choices='--check -h --help' ;;
+                check) choices='-h --help' ;;
+            esac
+            COMPREPLY=( $(compgen -W "$choices" -- "$cur" || true) )
+            ;;
+"#);
+            continue;
         }
         words.push("-h".to_owned());
         words.push("--help".to_owned());
@@ -327,6 +338,23 @@ fn render_zsh() -> String {
                 s.subs.join(" "),
                 cache_names()
             ));
+            continue;
+        }
+        if s.name == "doc" {
+            out.push_str(r#"                    local di=${original_words[(i)doc]}
+                    if (( original_current == di + 1 )); then
+                        _values 'doc operation' check fmt build
+                    elif [[ $original_words[di+1] == build ]]; then
+                        words=("${original_words[@]:$di}")
+                        CURRENT=$((original_current - di))
+                        _arguments '*--format=[select a documentation format]:format:(html md)' '--check[compare generated files]' '-h[show help]' '--help[show help]'
+                    elif [[ $original_words[di+1] == fmt ]]; then
+                        _arguments '--check[check formatting]' '*:path:_files'
+                    else
+                        _files
+                    fi
+                    ;;
+"#);
             continue;
         }
         if s.name == "manual" {
@@ -497,8 +525,13 @@ fn render_fish() -> String {
             }
             for f in grammar::DOC_BUILD_FLAGS {
                 let long = f.strip_prefix("--").unwrap_or(f);
+                let argument = if long == "format" {
+                    " -r -a 'html md'"
+                } else {
+                    ""
+                };
                 out.push_str(&format!(
-                    "complete -c kio -n '__fish_seen_subcommand_from doc; and __fish_seen_subcommand_from build' -l '{long}'\n"
+                    "complete -c kio -n '__fish_seen_subcommand_from doc; and __fish_seen_subcommand_from build' -l '{long}'{argument}\n"
                 ));
             }
         }

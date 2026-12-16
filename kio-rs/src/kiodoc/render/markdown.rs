@@ -1,6 +1,6 @@
 //! A small GitHub-flavored-Markdown → HTML renderer for Kiodoc.
 //!
-//! Kiodoc's rendered HTML site (`kio doc build --html`) needs to turn
+//! Kiodoc's rendered HTML site (`kio doc build --format=html`) needs to turn
 //! the markdown body of a `///` doc-comment or a `.md` tutorial page
 //! into HTML. Rather than pull in a heavyweight markdown crate, this
 //! module implements the GFM subset Kiodoc prose actually uses:
@@ -17,7 +17,7 @@
 //! already been validated by `kio doc check`, so the renderer's job
 //! is faithful rendering, not error detection.
 //!
-//! The Markdown-output emitter (`kio doc build --md`) does *not* go
+//! The Markdown-output emitter (`kio doc build --format=md`) does *not* go
 //! through this module: a `.md` page renders to `.md` essentially
 //! verbatim (only the Kiodoc directives and intra-doc links are
 //! rewritten). HTML is the format that needs a real renderer.

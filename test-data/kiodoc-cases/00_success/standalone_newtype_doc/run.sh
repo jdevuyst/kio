@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-"$KIO_BIN" doc build --md
+"$KIO_BIN" doc build --format=md
 grep -Fq 'Validated ordinary nominal type docs.' out/docs-md/pkg.md
 grep -Fq 'fn identity' out/docs-md/pkg.md
 sed 's/<[^>]*>//g' out/docs-md/pkg.md | grep -Fq 'type { Wrapped:'

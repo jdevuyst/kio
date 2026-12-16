@@ -18,7 +18,7 @@ fn package(source: &str) -> TempDir {
     let dir = TempDir::new().expect("create documentation package");
     fs::write(
         dir.path().join("pkg.pkg.kio"),
-        "pkg pkg;\nbuild { cache (); docs { md \".\"; } }\nbridge { pkg; }\n",
+        "pkg pkg;\nbuild { cache (); docs { md \".\"; md_out \"out/docs-md/\"; } }\nbridge { pkg; }\n",
     )
     .unwrap();
     fs::write(dir.path().join("pkg.kio"), source).unwrap();
@@ -76,7 +76,7 @@ fn kiodoc_recursive_group_site_and_directives_keep_complete_context() {
           pub type { Node: . | Chain { pub mk; pub get; }; };\n\
         }\n";
     let dir = package(source);
-    success(&doc(dir.path(), &["build", "--html", "--md"]));
+    success(&doc(dir.path(), &["build", "--format=html", "--format=md"]));
     let mut copied = None;
     for path in ["out/docs/pkg.html", "out/docs-md/pkg.md"] {
         let rendered = fs::read_to_string(dir.path().join(path)).unwrap();
@@ -160,7 +160,7 @@ fn kiodoc_recursive_nominals_are_type_oriented_doc_targets() {
         /// Type [`List`]. Signature [`@signature List`]. Source [`@source List`].\n\
         rec type { List: . | List; };\n",
     );
-    success(&doc(dir.path(), &["build", "--md"]));
+    success(&doc(dir.path(), &["build", "--format=md"]));
     let rendered = fs::read_to_string(dir.path().join("out/docs-md/pkg.md")).unwrap();
     assert!(!rendered.contains("@signature"), "{rendered}");
     assert!(!rendered.contains("@source"), "{rendered}");
@@ -220,7 +220,7 @@ fn kiodoc_recursive_named_compact_type_preserves_group_and_member_ownership() {
         .output()
         .unwrap();
     success(&checked);
-    success(&doc(dir.path(), &["build", "--md"]));
+    success(&doc(dir.path(), &["build", "--format=md"]));
     let rendered = fs::read_to_string(dir.path().join("out/docs-md/pkg.md")).unwrap();
     let plain = plain_html(&rendered);
     assert_eq!(plain.matches("Grove group prose.").count(), 1, "{plain}");

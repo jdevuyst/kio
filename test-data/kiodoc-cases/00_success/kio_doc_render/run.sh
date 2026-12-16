@@ -2,7 +2,7 @@
 set -eu
 
 
-"$KIO_BIN" doc build --md --html
+"$KIO_BIN" doc build --format=md --format=html
 
 # Emit every rendered page, sorted, with a path banner before each,
 # so the run-tests diff harness byte-checks the rendered output.

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-"$KIO_BIN" doc build --md
+"$KIO_BIN" doc build --format=md
 grep -Fq 'id="item-pkg-Foo"' out/docs-md/pkg.md
 grep -Fq 'id="item-pkg-Bar"' out/docs-md/pkg.md
 grep -Fq 'type { Foo: . }' out/docs-md/pkg.md

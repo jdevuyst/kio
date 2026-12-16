@@ -1813,12 +1813,12 @@ mod tests {
             (
                 "pkg app; build { docs { ",
                 KioFileKind::Package,
-                vec!["md", "support", "md_out", "html"],
+                vec!["md", "support", "md_out", "html_out"],
             ),
             (
                 "pkg app; build { docs { md \"docs\"; ",
                 KioFileKind::Package,
-                vec!["support", "md_out", "html"],
+                vec!["support", "md_out", "html_out"],
             ),
             (
                 "dep app; source { path \"app.pkg.kio\"; ",
@@ -10436,8 +10436,10 @@ op_var [* *] {{ foldr cons nil; }};"
 
     #[test]
     fn configuration_grouping_preserves_field_values_and_restrictions() {
-        let build = pb(r#"cache (((()))); docs { md (("do" "cs")); html ("html") };
-            target rust { out (("rust")); thread_safety ((())) }"#);
+        let build = pb(
+            r#"cache (((()))); docs { md (("do" "cs")); html_out ("html") };
+            target rust { out (("rust")); thread_safety ((())) }"#,
+        );
         assert!(matches!(
             build.cache,
             Some(BuildBlockCache::Disabled { .. })

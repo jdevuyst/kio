@@ -4,7 +4,7 @@ build {
   docs {
     md "docs";
     md_out "out/docs-md/";
-    html "out/docs/"
+    html_out "out/docs/"
   }
 }
 

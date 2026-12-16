@@ -267,11 +267,11 @@ selection. Repeated checks run once. The hook runs the `kio` on Git's
 | `check` | Typechecking of the staged package. |
 | `test` | Package tests, including typechecking. With both `check` and `test`, run `test` once. |
 | `sig` | Signature status as reported by `kio sig status`. |
-| `git-artifacts` | Generated code for all configured targets and both documentation formats when a `docs` block exists, subject to staged Git ignore rules. |
+| `git-artifacts` | Generated code for all configured targets and every enabled documentation format, subject to staged Git ignore rules. |
 | `build` | Generated code for every configured target, including ignored paths. |
 | `doc-check` | Documentation validation. A documentation build includes this step. |
-| `doc-build-html` | The generated HTML site, including ignored paths. |
-| `doc-build-md` | The generated Markdown site, including ignored paths. |
+| `doc-build-html` | The generated HTML site, including ignored paths. Requires HTML output. |
+| `doc-build-md` | The generated Markdown site, including ignored paths. Requires Markdown output. |
 
 Formatting runs first. A check reads the contents Git is about to commit,
 including any unchanged inputs it needs. A partially staged file contributes
@@ -281,7 +281,7 @@ symbolic links or Git submodules in the snapshot cause an error.
 Paths used for comparison must stay inside the staged working tree. A sibling
 output inside that tree can participate even if it is outside the package.
 
-The [code](#kio-build) and [documentation](#kio-doc-build---md---html) comparisons
+The [code](#kio-build) and [documentation](#kio-doc-build) comparisons
 report missing, changed and extra files. The hook validates documentation
 once when both formats are requested. `git-artifacts` always checks tracked
 files. It skips a missing expected file only if the staged repository's
@@ -507,9 +507,9 @@ render a documentation site). All three read the `docs` field of
 the `build { ... }` block in the package's
 `<name>.pkg.kio` (see
 [`package.md` § Build target files](package.md#build-target-files))
-and operate on the package rooted at the current directory.
-Running outside a package directory, or in a package whose build
-block declares no `docs` field, is an error. See
+in each package. `check` and `fmt` require a package with a `docs` block in
+the current directory. `build` discovers packages in and below the current
+directory and skips packages without a `docs` block. See
 [`kiodoc.md`](kiodoc.md) for the directive contract and the
 rendered-output structure.
 
@@ -592,26 +592,34 @@ Modes:
   one per line, and exit `60` if any do (`0` if every file is
   already canonical).
 
-### `kio doc build [--md] [--html]`
+### `kio doc build`
 
-Validates the package (running `kio doc check` first; on a check
-failure, aborts with the check's exit code — rendering happens
-only against valid input), then renders a per-module documentation
-site.
+```sh
+kio doc build [--format=html|md]... [--check]
+```
 
-`kio doc build` deliberately takes **no `<path>` filter**: the rendered site's intra-doc links require a whole-package walk, so a "partial site" would either fabricate broken cross-references or silently drop them. The site is whole-package by design — for partial validation during edit cycles, reach for [`kio doc check`](#kio-doc-check-path).
+By default, build every enabled format in each package. A `docs` block
+enables HTML at `out/docs/` unless you choose another directory or disable
+it with `html_out ()`. To enable Markdown, set `md_out` to a directory.
+Omitting `md_out` or writing `md_out ()` disables Markdown.
 
-- `--html` renders an HTML site to the build block's `docs.html`
-  directory (default `out/docs/`). This is the default format
-  when no format flag is given.
-- `--md` renders a Markdown site to the build block's `docs.md_out`
-  directory (default `out/docs-md/`).
+Use `--format=html` or `--format=md` to select one format. The value can
+also follow a space. Repeat the option to request both. Each requested
+format must be enabled in at least one package. Otherwise the command
+reports the missing format and exits with `40` before writing any output.
+In a workspace, each package builds only the selected formats it enables.
 
-Pass both format flags to render both sites. Add `--check` to validate
-and compare each selected site using the [build comparison rules](#kio-build).
-This includes the final HTML assets after any overrides in the source tree.
-An unselected format has no effect on the comparison. The rendered site's structure, URL scheme, and anchor
-format are specified in [`kiodoc.md`](kiodoc.md) § Rendered output.
+The command validates each selected package before rendering it. Links
+can cross module and page boundaries, so a build always covers the whole
+package. To validate individual files, use [`kio doc check`](#kio-doc-check-path).
+With no format selection, a package with both outputs disabled is still
+validated. The command reports each site it writes and its destination,
+or says when a package has no enabled outputs.
+
+Add `--check` to compare the same sites without writing them. The
+[build comparison rules](#kio-build) apply to each selected directory,
+including the final HTML assets after source overrides. See
+[`kiodoc.md`](kiodoc.md) for the site structure, URLs and anchors.
 
 **Exit codes.** Per [`exit-codes.md`](exit-codes.md):
 

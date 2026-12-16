@@ -1,6 +1,6 @@
 //! Static assets shipped inside the rendered HTML site.
 //!
-//! `kio doc build --html` writes a self-contained site: no external
+//! `kio doc build --format=html` writes a self-contained site: no external
 //! CDN, no network dependency. The default stylesheet and the
 //! sidebar-toggle script are baked into the binary as the two
 //! constants here and written to `_assets/` under the output

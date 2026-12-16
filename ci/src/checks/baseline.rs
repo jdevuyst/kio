@@ -5,10 +5,13 @@ use crate::plan::{Endpoints, witness};
 use std::path::Path;
 
 pub(super) fn list(root: &Path) -> Result<(), String> {
-    for entry in witness::catalog(root)? {
-        println!("baseline/{}/{}", entry.host.name, entry.generation.name);
-    }
-    Ok(())
+    let entries = witness::catalog(root)?;
+    super::write_lines(
+        std::io::stdout().lock(),
+        entries
+            .iter()
+            .map(|entry| format!("baseline/{}/{}", entry.host.name, entry.generation.name)),
+    )
 }
 
 pub(super) fn check(root: &Path, path: &str, preview: bool) -> Result<i32, String> {
@@ -36,12 +39,13 @@ pub(super) fn check(root: &Path, path: &str, preview: bool) -> Result<i32, Strin
             return Err(format!("{case} requires a regular {name}"));
         }
     }
-    for pin in witness.pins(endpoints) {
-        println!(
+    let rows = witness.pins(endpoints).into_iter().map(|pin| {
+        format!(
             "{path}  {case}  environment={}  driver={}",
             pin.id, witness.driver
-        );
-    }
+        )
+    });
+    super::write_lines(std::io::stdout().lock(), rows)?;
     if preview {
         return Ok(0);
     }

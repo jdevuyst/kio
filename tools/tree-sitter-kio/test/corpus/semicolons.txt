@@ -1315,7 +1315,7 @@ pkg source; build { docs { md "guide.md" } target rust { out "out" } }
 ================================================================================
 structural semicolons_docs_missing
 ================================================================================
-pkg source; build { docs { md "guide.md" html "guide.html" } }
+pkg source; build { docs { md "guide.md" html_out "guide.html" } }
 --------------------------------------------------------------------------------
 
 (source_file
