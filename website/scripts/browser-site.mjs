@@ -228,6 +228,32 @@ export async function smokeRepl(page, origin) {
   const candidate = page.locator('.repl-completion-item').filter({ has: page.locator('.repl-completion-label', { hasText: 'filter' }) }).first()
   await candidate.waitFor({ state: 'visible' })
   assert.match(await candidate.locator('.repl-completion-detail').innerText(), /fn filter/)
+  await holdCompletions(page)
+  await page.keyboard.type('t')
+  assert.equal(await candidate.count(), 0, 'editing must immediately hide the old range')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Escape')
+  assert.equal((await page.evaluate(() => window.releaseCompletions())).length, 2)
+  assert.equal(await candidate.count(), 0, 'dismissed worker replies reopened the menu')
+  await page.keyboard.press('Tab')
+  await candidate.waitFor({ state: 'visible' })
+  await candidate.click()
+  await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows > div')]
+    .some(row => row.textContent.trim() === 'kio> filter'))
+  for (const _ of 'filter') await page.keyboard.press('Backspace')
+
+  // Move across a surrogate pair in each direction. The worker receives
+  // the complete line and the byte offset of the cursor in UTF-8.
+  await holdCompletions(page)
+  await page.keyboard.insertText('a😀😀z')
+  for (const key of ['ArrowLeft', 'ArrowLeft', 'Delete', 'Home', 'ArrowRight', 'ArrowRight', 'Backspace', 'Escape']) {
+    await page.keyboard.press(key)
+  }
+  const edits = await page.evaluate(() => window.releaseCompletions())
+  assert.deepEqual(edits.slice(-2), [{ input: 'a😀z', pos: 5 }, { input: 'az', pos: 1 }])
+}
+
+async function holdCompletions(page) {
   // Hold real completion requests at the worker boundary so keyboard timing
   // cannot decide whether this test exercises the old or the current range.
   await page.evaluate(() => {
@@ -249,21 +275,9 @@ export async function smokeRepl(page, origin) {
         send.call(worker, message, ...options)
       }))
       await Promise.all(replies)
-      return held.length
+      return held.map(({ message }) => message.payload)
     }
   })
-  await page.keyboard.type('t')
-  assert.equal(await candidate.count(), 0, 'editing must immediately hide the old range')
-  await page.keyboard.press('Tab')
-  await page.keyboard.press('Escape')
-  assert.equal(await page.evaluate(() => window.releaseCompletions()), 2)
-  assert.equal(await candidate.count(), 0, 'dismissed worker replies reopened the menu')
-  await page.keyboard.press('Tab')
-  await candidate.waitFor({ state: 'visible' })
-  await candidate.click()
-  await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows > div')]
-    .some(row => row.textContent.trim() === 'kio> filter'))
-  for (const _ of 'filter') await page.keyboard.press('Backspace')
 }
 
 export async function capturePage(page, url, directory, { fullPage = false } = {}) {

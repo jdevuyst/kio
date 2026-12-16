@@ -490,16 +490,25 @@ function insertText(text: string) {
   renderLine()
 }
 
+// JavaScript indexes text by UTF-16 code units. Skip the boundary
+// inside a surrogate pair when moving or removing one character.
+function adjacentCursor(direction: -1 | 1) {
+  const next = cursor + direction
+  const insidePair = (line.codePointAt(next - 1) ?? 0) > 0xffff
+  return insidePair ? next + direction : next
+}
+
 function backspace() {
   if (cursor === 0) return
-  line = line.slice(0, cursor - 1) + line.slice(cursor)
-  cursor -= 1
+  const start = adjacentCursor(-1)
+  line = line.slice(0, start) + line.slice(cursor)
+  cursor = start
   renderLine()
 }
 
 function deleteForward() {
   if (cursor >= line.length) return
-  line = line.slice(0, cursor) + line.slice(cursor + 1)
+  line = line.slice(0, cursor) + line.slice(adjacentCursor(1))
   renderLine()
 }
 
@@ -542,12 +551,12 @@ function handleEscapeSequence(data: string) {
     case '\x1b[C':
     case '\x1bOC':
       closeCompletion()
-      setCursor(cursor + 1)
+      setCursor(adjacentCursor(1))
       return
     case '\x1b[D':
     case '\x1bOD':
       closeCompletion()
-      setCursor(cursor - 1)
+      setCursor(adjacentCursor(-1))
       return
     case '\x1b[H':
     case '\x1bOH':

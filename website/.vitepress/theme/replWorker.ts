@@ -31,7 +31,7 @@ type ReplInstance = {
 }
 
 type WasmModule = {
-  default(input?: RequestInfo | URL | Response | BufferSource | WebAssembly.Module): Promise<unknown>
+  default(input: { module_or_path: string }): Promise<unknown>
   Repl: new () => ReplInstance
 }
 
@@ -99,7 +99,7 @@ async function initRepl(payload: Record<string, unknown>): Promise<ReplInitRespo
   const wasmJs = stringPayload(payload, 'wasmJs')
   const wasmBin = stringPayload(payload, 'wasmBin')
   const wasm = await import(/* @vite-ignore */ wasmJs) as WasmModule
-  await wasm.default(wasmBin)
+  await wasm.default({ module_or_path: wasmBin })
   repl = new wasm.Repl()
   return {
     banner: copyResult(repl.init_banner()),
