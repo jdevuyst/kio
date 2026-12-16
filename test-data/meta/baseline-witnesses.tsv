@@ -5,5 +5,5 @@ python v3_10 opaque_structural_substitution baseline
 rust v1_100 host_trait_surface baseline
 go v1_27 source_grouped_boundaries baseline
 java v21 retained_nominal_holders baseline
-swift v6_3 exact_host_bindings baseline
+swift v6_4 exact_host_bindings baseline
 haskell ghc9_10 generic_public_abi baseline

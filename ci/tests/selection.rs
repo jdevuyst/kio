@@ -4,7 +4,7 @@ use kio_ci::toolchain::CATALOG;
 #[test]
 fn names_and_policies_do_not_depend_on_flag_order() {
     let mut args = [
-        "--impls=swift@6.3.3,rust",
+        "--impls=swift@6.4.0,rust",
         "--impl-version=both",
         "--all-impls",
     ];
@@ -16,7 +16,7 @@ fn names_and_policies_do_not_depend_on_flag_order() {
         let hosts = &selection.requests;
         assert_eq!(hosts.len(), 2);
         assert_eq!(hosts[0].host.name, "swift");
-        assert_eq!(hosts[0].versions, Versions::Exact("6.3.3".parse().unwrap()));
+        assert_eq!(hosts[0].versions, Versions::Exact("6.4.0".parse().unwrap()));
         assert_eq!(hosts[1].host.name, "rust");
         assert_eq!(hosts[1].versions, Versions::Policy(Policy::Both));
     }
@@ -41,10 +41,10 @@ fn conflicting_and_impossible_requests_fail_before_discovery() {
         vec!["--impls=rust", "--pinned-impls"],
         vec!["--sample-impls", "--all-impls"],
         vec!["--pinned-impls", "--impl-version=any"],
-        vec!["--impls=swift@6.3.3,rust@1.100.1", "--impl-version=both"],
-        vec!["--impls=swift@6.2.9"],
+        vec!["--impls=swift@6.4.0,rust@1.100.1", "--impl-version=both"],
+        vec!["--impls=swift@6.3.3"],
         vec!["--impls=rust@"],
-        vec!["--impls=swift@6.3.3@6.3.2"],
+        vec!["--impls=swift@6.4.0@6.4.1"],
         vec!["--impls=rust,"],
         vec!["--impls=rust,rust"],
         vec!["--impls="],

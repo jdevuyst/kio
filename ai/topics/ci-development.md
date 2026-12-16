@@ -569,6 +569,12 @@ extended regular expressions. Each pattern must match a line. Errors
 in patterns fail the check. Any temporary copy of stderr belongs to the
 invocation's private work directory.
 
+Keep both compiler commands available to host scripts. Pair the full
+compiler with its own `kio-prime` through the same resource and diagnostic
+proxies. With a custom `KIO_BIN`, supply its companion as `KIO_PRIME_BIN`.
+Exercise the pair in isolation and alongside a castle. A castle always
+requires a reduced build for its independent round trip.
+
 A script with the `# ROUTING: case-binary` header can also supply
 the frontend verdict. Only use it when the whole script is independent
 of the target. Brush executes every command and the runner compares
@@ -1178,7 +1184,7 @@ tests a named mix of local and verified tools.
 
 ```sh
 ci/target/debug/kio-ci exec cargo run --locked --manifest-path ci/Cargo.toml --example discover -- --pinned-impls --all-impls --impl-version=both
-ci/target/debug/kio-ci exec cargo run --locked --manifest-path ci/Cargo.toml --example discover -- --impls=swift@6.3.3,rust --all-impls --impl-version=both
+ci/target/debug/kio-ci exec cargo run --locked --manifest-path ci/Cargo.toml --example discover -- --impls=swift@6.4.0,rust --all-impls --impl-version=both
 ```
 
 Inspect the tool paths and origins. The second command fixes Swift

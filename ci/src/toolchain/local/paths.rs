@@ -130,3 +130,59 @@ pub(super) fn jdk_bin(javac: &Path) -> Option<PathBuf> {
     (bin.ends_with("bin") && root.join("release").is_file() && root.join("lib/modules").is_file())
         .then(|| bin.to_owned())
 }
+
+/// Mise's macOS bin links put the Swift driver one directory too high to
+/// find libSwiftScan. Use the original launchers until mise supplies their
+/// native paths. Preserve argv[0] (swift and swiftc share a driver).
+pub(in crate::toolchain) fn swift_bin(bin: &Path) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") || !bin.ends_with("bin") {
+        return None;
+    }
+    let install = bin.parent()?;
+    if !install.parent()?.ends_with("installs/swift") {
+        return None;
+    }
+    let root = install.canonicalize().ok()?;
+    let native = install.join("usr/bin");
+    for name in ["swiftc", "swift", "swift-package"] {
+        let launcher = executable(bin, name)?;
+        let original = executable(&native, name)?;
+        let target = original.canonicalize().ok()?;
+        if !target.starts_with(&root) || launcher.canonicalize().ok()? != target {
+            return None;
+        }
+    }
+    Some(native)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn swift_uses_only_matching_launchers_in_the_same_mise_install() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = crate::scratch::new_directory(&env::temp_dir(), "kio-swift-").unwrap();
+    let root = dir.join("installs/swift/example");
+    let link = root.join("bin");
+    let native = root.join("usr/bin");
+    fs::create_dir_all(&link).unwrap();
+    fs::create_dir_all(&native).unwrap();
+    let driver = native.join("swift-driver");
+    fs::write(&driver, "").unwrap();
+    fs::set_permissions(&driver, fs::Permissions::from_mode(0o755)).unwrap();
+    for name in ["swiftc", "swift", "swift-package"] {
+        symlink("swift-driver", native.join(name)).unwrap();
+        symlink(native.join(name), link.join(name)).unwrap();
+    }
+    assert_eq!(swift_bin(&link).as_ref(), Some(&native));
+    assert_eq!(swift_bin(&native), None);
+    let helper = link.join("swift-package");
+    fs::remove_file(&helper).unwrap();
+    assert_eq!(swift_bin(&link), None);
+    fs::copy(&driver, &helper).unwrap();
+    assert_eq!(swift_bin(&link), None);
+    fs::remove_file(&helper).unwrap();
+    symlink(native.join("swift-package"), &helper).unwrap();
+    fs::rename(&driver, dir.join("external")).unwrap();
+    symlink(dir.join("external"), &driver).unwrap();
+    assert_eq!(swift_bin(&link), None);
+    fs::remove_dir_all(dir).unwrap();
+}

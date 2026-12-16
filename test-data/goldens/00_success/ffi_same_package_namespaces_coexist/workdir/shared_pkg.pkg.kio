@@ -91,7 +91,7 @@ build {
 
   target (swift, "swift-a") {
     out "out/swift-a/";
-    baseline v6_3;
+    baseline v6_4;
     naming {
       module "SharedA";
     };
@@ -99,7 +99,7 @@ build {
 
   target (swift, "swift-b") {
     out "out/swift-b/";
-    baseline v6_3;
+    baseline v6_4;
     naming {
       module "SharedB";
     };

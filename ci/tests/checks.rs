@@ -920,6 +920,9 @@ fn host_scripts_run_unchanged_for_the_requested_host_but_not_compile_only() {
     let p = Project::new();
     let id = "goldens/00_success/scripted";
     let probe = p.compiler_probe();
+    let prime =
+        p.0.join(format!("prime-probe{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(&probe, &prime).unwrap();
     let put = |name: &str, text: &str| p.put(&format!("test-data/{id}/{name}"), text);
     put("expected.exit", "0\n");
     put("expected.stdout", "js\n");
@@ -930,6 +933,8 @@ test -f "$KIO_BIN"
 test -f "$KIO_RUNNER"
 test -f "$KIO_ENCODE_PRIME"
 test -d "$TMPDIR"
+test "$("$KIO_BIN" --version)" = compiler-probe
+test "$(kio-prime --version)" = prime-probe
 cd workdir
 test -f greeter.pkg.kio
 "$KIO_ENCODE_PRIME" . > "$TMPDIR/guest"
@@ -943,6 +948,7 @@ printf 'private\n' > generated
         p.command(bin)
             .args(["test", "run", "--impls=js", "--no-history", id])
             .env("KIO_BIN", &probe)
+            .env("KIO_PRIME_BIN", &prime)
             .env("KIO_RUNNER", bin)
             .output()
             .unwrap()
@@ -992,6 +998,7 @@ printf 'private\n' > generated
             id,
         ])
         .env("KIO_BIN", &probe)
+        .env("KIO_PRIME_BIN", &prime)
         .env("KIO_RUNNER", bin)
         .output()
         .unwrap();

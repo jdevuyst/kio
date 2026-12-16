@@ -64,7 +64,7 @@ impl BuildTarget {
             Self::Go => const { &[OUT, OUTPUT, baseline(&["latest", "v1_27"])] },
             Self::Python => const { &[OUT, OUTPUT, CHECKS, baseline(&["latest", "v3_10"])] },
             Self::Java => const { &[OUT, OUTPUT, baseline(&["latest", "v21"])] },
-            Self::Swift => const { &[OUT, OUTPUT, baseline(&["latest", "v6_3"])] },
+            Self::Swift => const { &[OUT, OUTPUT, baseline(&["latest", "v6_4"])] },
             Self::Haskell => const { &[OUT, OUTPUT, baseline(&["latest", "ghc9_10"])] },
             Self::Rust => {
                 const {
@@ -333,7 +333,7 @@ mod tests {
             (BuildTarget::Rust, "v1_100"),
             (BuildTarget::Go, "v1_27"),
             (BuildTarget::Java, "v21"),
-            (BuildTarget::Swift, "v6_3"),
+            (BuildTarget::Swift, "v6_4"),
             (BuildTarget::Haskell, "ghc9_10"),
         ] {
             for setting in [
@@ -394,6 +394,7 @@ mod tests {
             ("rust", "thread_safety", "v1_100", "local | send_sync"),
             ("js", "baseline", "v5_0", "latest | es2020"),
             ("ts", "baseline", "v9_9", "latest | v5_0"),
+            ("swift", "baseline", "v6_3", "latest | v6_4"),
         ] {
             let source = format!(
                 "pkg app; build {{ target {backend} {{ out \"out\"; {field} ({invalid}) }} }}"

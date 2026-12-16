@@ -8,7 +8,7 @@ case "$KIO_TARGET" in
   rust) baseline=v1_100 ;;
   go) baseline=v1_27 ;;
   java) baseline=v21 ;;
-  swift) baseline=v6_3 ;;
+  swift) baseline=v6_4 ;;
   haskell) baseline=ghc9_10 ;;
   *) exit 1 ;;
 esac

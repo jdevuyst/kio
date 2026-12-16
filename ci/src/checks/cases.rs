@@ -674,6 +674,9 @@ pub(super) struct Run {
     kind: Compiler,
     pub(super) fixtures: PathBuf,
     pub(super) compiler: PathBuf,
+    // Scripts use the compiler pair from one build. Castle round trips
+    // independently require the reduced compiler, even in a mixed run.
+    script_prime: Option<PathBuf>,
     pub(super) prime: Option<PathBuf>,
     runners: BTreeMap<&'static str, PathBuf>,
     schedule: PathBuf,
@@ -703,6 +706,7 @@ impl Run {
     pub(super) fn hash_tools(&self, state: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         for path in std::iter::once(&self.compiler)
+            .chain(&self.script_prime)
             .chain(&self.prime)
             .chain(self.runners.values())
         {
@@ -745,28 +749,36 @@ impl Run {
         }
         let schedule = schedule_root(root)?;
         let scratch = Scratch::create(root)?;
+        let full = env::var_os("KIO_BIN")
+            .map(|_| executable("KIO_BIN"))
+            .transpose()?;
+        let companion = env::var_os("KIO_PRIME_BIN")
+            .filter(|_| full.is_some() || needs_prime || kind == Compiler::Reduced)
+            .map(|_| executable("KIO_PRIME_BIN"))
+            .transpose()?;
         let prime = if needs_prime || kind == Compiler::Reduced {
-            let path = if env::var_os("KIO_PRIME_BIN").is_some() {
-                executable("KIO_PRIME_BIN")?
-            } else {
-                builds.reduced_binary(root)?.to_owned()
+            let path = match &companion {
+                Some(path) => path.clone(),
+                None => builds.reduced_binary(root)?.to_owned(),
             };
             eprintln!("Reduced compiler: {}", path.display());
             Some(path)
         } else {
             None
         };
-        let full = env::var_os("KIO_BIN")
-            .map(|_| executable("KIO_BIN"))
-            .transpose()?;
-        if prime.is_some() && prime == full {
+        if let Some(path) = &full
+            && companion.as_ref().or(prime.as_ref()) == Some(path)
+        {
             return Err("KIO_PRIME_BIN must select a separate reduced compiler".into());
         }
-        let compiler = match (kind, full) {
-            (Compiler::Reduced, _) => prime.clone().expect("reduced compiler selected"),
-            (_, Some(path)) => path,
-            (Compiler::Default, None) => builds.default_binary(root)?.to_owned(),
-            (Compiler::AllFeatures, None) => builds.get(root)?.full.clone(),
+        let (compiler, script_prime) = match (kind, full) {
+            (Compiler::Reduced, _) => (prime.clone().expect("reduced compiler selected"), None),
+            (_, Some(path)) => (path, companion),
+            (Compiler::Default, None) => (builds.default_binary(root)?.to_owned(), None),
+            (Compiler::AllFeatures, None) => {
+                let pair = builds.get(root)?;
+                (pair.full.clone(), Some(pair.prime.clone()))
+            }
         };
         if kind != Compiler::Reduced && prime.as_ref() == Some(&compiler) {
             return Err("KIO_PRIME_BIN must select a separate reduced compiler".into());
@@ -787,9 +799,14 @@ impl Run {
         // Finish copying executable files before any worker forks a child.
         // An inherited writer can keep Linux from executing the copy.
         let proxy = if jobs.iter().any(|job| job.requires_script()) {
+            let launcher = crate::checks::launcher::path()?;
+            let bin = scratch.work().join("bin");
+            if let Some(prime) = &script_prime {
+                crate::proxy::install(&bin, &launcher, root, prime, true)?;
+            }
             let common = crate::proxy::CaseTools::install(
-                &scratch.work().join("bin"),
-                &crate::checks::launcher::path()?,
+                &bin,
+                &launcher,
                 root,
                 &compiler,
                 kind == Compiler::Reduced,
@@ -802,6 +819,7 @@ impl Run {
             kind,
             fixtures: root.join("test-data"),
             compiler,
+            script_prime,
             prime,
             runners,
             schedule,

@@ -60,7 +60,7 @@ pub(in crate::checks) struct Build {
 pub(in crate::checks) struct Snapshot {
     scratch: Scratch,
     pub(in crate::checks) full: PathBuf,
-    prime: PathBuf,
+    pub(in crate::checks) prime: PathBuf,
 }
 
 impl Snapshot {

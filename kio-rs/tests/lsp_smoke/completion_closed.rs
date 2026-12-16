@@ -89,7 +89,7 @@ fn configuration_fields_publish_shared_value_descriptions() {
                     "rust" => "latest | v1_100",
                     "go" => "latest | v1_27",
                     "java" => "latest | v21",
-                    "swift" => "latest | v6_3",
+                    "swift" => "latest | v6_4",
                     "haskell" => "latest | ghc9_10",
                     _ => unreachable!(),
                 }),

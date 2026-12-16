@@ -75,7 +75,6 @@ jobs:
   linux-ci-all:
     name: checks / Linux
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'linux' }}
-    # Swift 6.3.3 and the development toolchain both ship Ubuntu 24.04 archives.
     runs-on: ubuntu-24.04
     # Only the default sample has measured timings for both axes.
     timeout-minutes: ${{ (inputs.case_coverage == 'full' || inputs.implementation_coverage == 'full') && 360 || 150 }}

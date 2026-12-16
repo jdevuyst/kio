@@ -14,6 +14,12 @@ This is a **completeness** discipline, not a soundness one (like [`audit-partial
 
 Read before starting: AGENTS.md § Universal rules — Per-backend limitations: only the genuinely impossible, mutual-cited, § Backend decisions propagate by semantic applicability, and § Bugs surface; never hide them; [`specs/backends/README.md`](../../../specs/backends/README.md) §§ Language families, Structural FFI shape conventions, Higher-kinded types, Polymorphic newtype payloads; [`ai/topics/emit.md`](../../topics/emit.md) § The escape hatch (the impossibility standard), § Decision record and propagation gate, and § Runtime model (the internal-vs-boundary-crossing distinction); and the protocol catalogue in [`ci/infra/kio-test-runner-rs/README.md`](../../../ci/infra/kio-test-runner-rs/README.md) (§§ The protocol model, Exact main protocols, Roundtrip protocols). The shipping backend set and family table are read from `specs/backends/README.md` at run time — adding a backend or family is a spec edit, not an audit-code edit.
 
+Check [host version support](../../topics/specs.md#host-version-support)
+against the changes to generation baselines, supported host versions
+and emitter or fixture workarounds. Flag any that lack explicit approval.
+Verify both the approved behavior and the absence of rejected alternatives
+in the compiler, editor, docs and tests.
+
 ## 1. Enumerate the spec-admitted shape axes
 
 The rows of the matrix are the value shapes / type-formers Kio admits at the FFI boundary. Ground each in `specs/`, not in a hardcoded list — when the spec gains a shape, this enumeration grows with it. The current axes and their spec anchors:

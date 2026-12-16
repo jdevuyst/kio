@@ -300,6 +300,11 @@ impl Search {
                 };
                 kit = path;
                 kit.as_path()
+            } else if host == "swift"
+                && let Some(path) = paths::swift_bin(dir)
+            {
+                kit = path;
+                kit.as_path()
             } else {
                 dir.as_path()
             };

@@ -6,7 +6,7 @@ build {
   target rust { out "out/rust"; baseline v1_100; thread_safety send_sync };
   target go { out "out/go"; baseline v1_27 };
   target java { out "out/java"; baseline v21 };
-  target swift { out "out/swift"; baseline v6_3 };
+  target swift { out "out/swift"; baseline v6_4 };
   target haskell { out "out/haskell"; baseline ghc9_10 };
   target (js, "floating") { out "out/floating"; baseline latest };
   target (js, "implicit") { out "out/implicit"; baseline ((latest)) }

@@ -53,6 +53,20 @@ The `kio` CLI documented in [`cli.md`](../../specs/cli.md) is the *public* comma
 
 **Keep every file in `specs/` up to date alongside any change that affects its subject.** The authority baseline is the specification at the start of the user-requested unit of work, before any agent-authored spec or implementation edit for that work. The effective authorized contract adds only specific user instructions or approvals given before implementation that deliberately revise or settle that baseline; otherwise, stop before implementing a contradiction. A normative spec edit needs that prior authority and cannot bootstrap it, even when the spec and implementation are split across commits, branches, sessions, or delegated tasks. Current implementation behavior, a new test, and an audit or review finding are evidence rather than authority, and a spec change whose authority is disputed cannot authorize follow-on work. After-the-fact approval starts a newly authorized work unit; it does not erase the earlier violation or waive a fresh review of the implementation and every required paired artifact. Editorial corrections and clarifications that preserve every normative behavior are not contract changes; state that limited effect when it could be mistaken for one.
 
+## Host version support
+
+Get explicit maintainer approval before dropping support for a host-language
+version or adding, replacing or dropping a generation baseline. Updating a
+test pin within the supported range does not by itself change that range.
+
+A workaround for a specific compiler, runtime, SDK or version also needs
+explicit approval, even when it preserves the supported range. This includes
+emitters, setup, CI, runners and test fixtures. Explain the failure, the
+simpler alternatives and what would let us remove the workaround. A local
+diagnostic experiment grants no authority to adopt it. Once the maintainer
+chooses a solution, apply it across the affected surfaces and verify that
+rejected alternatives were left out.
+
 ## Proof obligations
 
 When a change introduces a guarantee, changes its premises, or replaces an

@@ -63,7 +63,11 @@ A handler with no surviving manifest is a **dangling finding** — the ecosystem
   refresh evidence; it must not become a second editable copy of provisioning pins
   or silently broaden `upgrade-deps`'s reason-driven policy.
 - Verify [baseline coverage](../../topics/ci-development.md#baseline-coverage)
-  and the bootstrap tables. Trace a latest-pin upgrade through the Rust
+  and the bootstrap tables. Compare the per-host test installation plan
+  with the selected executables and the active mise manifests and locks.
+  Flag orphaned version overlays or a host witness that used a different
+  compiler, runtime or SDK from the one recorded.
+  Trace a latest-pin upgrade through the Rust
   catalog and exact manifests. Identify which tool each pin changes.
   Check that every open-ended baseline uses the new upper pin, while all
   lower pins and bounded upper pins retain their versions unless separately

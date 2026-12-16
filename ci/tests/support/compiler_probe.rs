@@ -63,6 +63,11 @@ fn main() {
         fs::write("undrained", "late").unwrap();
         std::process::exit(99);
     }
+    if argv == ["--version"] {
+        let exe = std::env::current_exe().unwrap();
+        println!("{}", exe.file_stem().unwrap().to_str().unwrap());
+        return;
+    }
     if argv == ["check"] || argv == ["--no-cache", "check"] {
         assert_eq!(
             std::env::var("KIO_DEBUG_CORPUS_WARNING_SCOPE").unwrap(),

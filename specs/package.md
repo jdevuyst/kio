@@ -799,7 +799,7 @@ category.
   | `rust` | `v1_100` |
   | `go` | `v1_27` |
   | `java` | `v21` |
-  | `swift` | `v6_3` |
+  | `swift` | `v6_4` |
   | `haskell` | `ghc9_10` |
 
   Every host backend also accepts `latest`. Omission and

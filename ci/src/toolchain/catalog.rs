@@ -70,8 +70,8 @@ pub static CATALOG: Catalog = Catalog(&[
         runner_cache: Some("swift"),
         latest: "development",
         baselines: &[Baseline {
-            name: "v6_3",
-            execution: Compiler(Support::from_floor(&[6, 3], "swift6_3")),
+            name: "v6_4",
+            execution: Compiler(Support::from_floor(&[6, 4], "development")),
         }],
     },
     Host {

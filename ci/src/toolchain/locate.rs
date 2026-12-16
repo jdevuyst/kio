@@ -84,8 +84,15 @@ impl Programs {
             let dir = PathBuf::from(output(setup.command().args(["where", &id]))?);
             within(&dir, &self.owner.join("mise/data/installs"))?;
             for &exe in names {
-                let path = output(setup.command().args(["which", exe, "--tool", &id]))?;
-                self.add(exe, path.into(), &dir)?;
+                let mut path =
+                    PathBuf::from(output(setup.command().args(["which", exe, "--tool", &id]))?);
+                if name == "swift"
+                    && path == dir.join("bin").join(exe)
+                    && let Some(native) = super::local::paths::swift_bin(&dir.join("bin"))
+                {
+                    path = native.join(exe);
+                }
+                self.add(exe, path, &dir)?;
             }
             match name {
                 "java" => {

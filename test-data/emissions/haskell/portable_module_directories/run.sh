@@ -11,8 +11,8 @@ mkdir -p "$CABAL_DIR"
 printf 'active-repositories: :none\n' > "$CABAL_DIR/config"
 
 cp -R workdir "$scratch/generated-first"
-cp -R workdir "$scratch/source-first"
-cp source-first/app.sig.kio "$scratch/source-first/app.sig.kio"
+cp -R workdir "$scratch/source-priority"
+cp source-first/app.sig.kio "$scratch/source-priority/app.sig.kio"
 cd "$scratch/workdir"
 rm app.sig.kio
 
@@ -60,7 +60,7 @@ check_native() (
 
 check_package workdir "K'_Token'" "K'_token"
 check_package generated-first "K'_Token" "K'_token'"
-check_package source-first "K'_Token'" "K'_token"
+check_package source-priority "K'_Token'" "K'_token"
 check_native workdir
 check_native generated-first
 printf 'Haskell source and build directories are distinct\n'

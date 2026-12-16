@@ -70,14 +70,14 @@ fn rows(plan: &Resolved<'_>, case: &CaseKey<'_>) -> Vec<String> {
 #[test]
 fn named_requests_are_checked_before_drawing_and_never_substituted() {
     let tools = [
-        local("swift", "6.3.2"),
+        local("swift", "6.4.2"),
         local("swift", "6.4"),
         local("rust", "1.100.1"),
     ];
-    let err = resolve(&["--impls=rust,swift@6.3.3"], &tools).unwrap_err();
-    assert!(err.contains("swift/v6_3") && err.contains("6.3.3"), "{err}");
+    let err = resolve(&["--impls=rust,swift@6.4.1"], &tools).unwrap_err();
+    assert!(err.contains("swift/v6_4") && err.contains("6.4.1"), "{err}");
     let plan = resolve(&["--impls=swift@6.4.0"], &tools).unwrap();
-    assert_eq!(rows(&plan, &key(0, "case")), ["swift/v6_3/6.4"]);
+    assert_eq!(rows(&plan, &key(0, "case")), ["swift/v6_4/6.4"]);
     assert!(
         plan.ordinary_case(&key(0, "case"), |h| h == "rust")
             .is_none()
@@ -86,16 +86,35 @@ fn named_requests_are_checked_before_drawing_and_never_substituted() {
 }
 
 #[test]
+fn swift_uses_one_pin_for_both_endpoints_and_skips_older_local_tools() {
+    let swift = Catalog(std::slice::from_ref(CATALOG.get("swift").unwrap()));
+    let tools = [local("swift", "6.3.3"), local("swift", "6.4")];
+    let choose = Selection::parse(&swift, &[]).unwrap();
+    assert!(choose.resolve(&tools[..1]).is_err());
+    let plan = choose.resolve(&tools).unwrap();
+    for seed in 0..16 {
+        assert_eq!(rows(&plan, &key(seed, "case")), ["swift/v6_4/6.4"]);
+    }
+    let pinned = Selection::parse(&swift, &["--pinned-impls", "--impl-version=both"]).unwrap();
+    let installed = [pin("swift", "6.4", "development")];
+    assert_eq!(pinned.ordinary_pins().len(), 1);
+    assert_eq!(
+        rows(&pinned.resolve(&installed).unwrap(), &key(0, "case")),
+        ["swift/v6_4/6.4"]
+    );
+}
+
+#[test]
 fn mixed_requests_keep_exact_versions_fixed_and_expand_only_eligible_hosts() {
     let tools = [
-        local("swift", "6.3.3"),
+        local("swift", "6.4.1"),
         local("swift", "6.4"),
         pin("rust", "1.100.0", "rust1_100"),
         pin("rust", "1.100.1", "development"),
     ];
     let plan = resolve(
         &[
-            "--impls=swift@6.3.3,rust",
+            "--impls=swift@6.4.1,rust",
             "--all-impls",
             "--impl-version=both",
         ],
@@ -106,7 +125,7 @@ fn mixed_requests_keep_exact_versions_fixed_and_expand_only_eligible_hosts() {
     assert_eq!(
         rows(&plan, &case),
         [
-            "swift/v6_3/6.3.3",
+            "swift/v6_4/6.4.1",
             "rust/v1_100/1.100.0",
             "rust/v1_100/1.100.1"
         ]
@@ -118,15 +137,18 @@ fn mixed_requests_keep_exact_versions_fixed_and_expand_only_eligible_hosts() {
 
 #[test]
 fn only_non_strict_sampling_can_fall_back_to_the_upper_pin() {
-    let swift = Catalog(std::slice::from_ref(CATALOG.get("swift").unwrap()));
-    let upper = [pin("swift", "6.4", "development"), local("swift", "6.3.3")];
-    let lower = [pin("swift", "6.3.3", "swift6_3")];
-    for pool in ["--impls=swift", "--discover-impls"] {
-        let selection = Selection::parse(&swift, &[pool, "--impl-version=sample"]).unwrap();
+    let rust = Catalog(std::slice::from_ref(CATALOG.get("rust").unwrap()));
+    let upper = [
+        pin("rust", "1.100.1", "development"),
+        local("rust", "1.100.0"),
+    ];
+    let lower = [pin("rust", "1.100.0", "rust1_100")];
+    for pool in ["--impls=rust", "--discover-impls"] {
+        let selection = Selection::parse(&rust, &[pool, "--impl-version=sample"]).unwrap();
         let plan = selection.resolve(&upper).unwrap();
-        assert_eq!(rows(&plan, &key(0, "case")), ["swift/v6_3/6.4"]);
+        assert_eq!(rows(&plan, &key(0, "case")), ["rust/v1_100/1.100.1"]);
         assert_eq!(plan.notices.len(), 1);
-        assert!(plan.notices[0].contains("swift6_3"));
+        assert!(plan.notices[0].contains("rust1_100"));
         assert!(
             selection
                 .resolve(&lower)
@@ -134,17 +156,17 @@ fn only_non_strict_sampling_can_fall_back_to_the_upper_pin() {
                 .contains("development")
         );
     }
-    let strict = Selection::parse(&swift, &["--pinned-impls"]).unwrap();
-    assert!(strict.resolve(&upper).unwrap_err().contains("swift6_3"));
+    let strict = Selection::parse(&rust, &["--pinned-impls"]).unwrap();
+    assert!(strict.resolve(&upper).unwrap_err().contains("rust1_100"));
     for policy in ["--impl-version=lower", "--impl-version=both"] {
-        let automatic = Selection::parse(&swift, &[policy]).unwrap();
+        let automatic = Selection::parse(&rust, &[policy]).unwrap();
         let err = automatic.resolve(&upper).unwrap_err();
         assert!(
-            err.contains("skipping swift") && err.contains("no available"),
+            err.contains("skipping rust") && err.contains("no available"),
             "{err}"
         );
-        let named = resolve(&[policy, "--impls=swift"], &upper).unwrap_err();
-        assert!(named.contains("swift6_3") && !named.contains("skipping"));
+        let named = resolve(&[policy, "--impls=rust"], &upper).unwrap_err();
+        assert!(named.contains("rust1_100") && !named.contains("skipping"));
     }
 }
 
@@ -182,14 +204,10 @@ fn a_locked_runtime_does_not_multiply_by_node_versions() {
     let tools = [
         pin("ts", "5.0.4", "typescript5_0"),
         pin("ts", "6.0.3", "development"),
-        pin("swift", "6.4", "development"),
+        pin("rust", "1.100.1", "development"),
     ];
     let plan = resolve(&["--all-impls", "--impl-version=both"], &tools).unwrap();
-    assert!(
-        plan.notices
-            .iter()
-            .any(|msg| msg.contains("skipping swift"))
-    );
+    assert!(plan.notices.iter().any(|msg| msg.contains("skipping rust")));
     assert_eq!(plan.hosts().collect::<Vec<_>>(), ["js", "ts"]);
     assert_eq!(
         rows(&plan, &key(0, "case")),
@@ -255,7 +273,7 @@ fn a_ceiling_is_a_separate_pin_from_the_latest_release() {
 fn duplicate_paths_do_not_reweight_a_version_or_a_backend() {
     let tools = [
         local("swift", "6.4"),
-        local("swift", "6.3.3"),
+        local("swift", "6.4.1"),
         tool("swift", "6.4.0", path("second")),
     ];
     let args = ["--impls=js,swift"];
@@ -286,10 +304,10 @@ fn duplicate_paths_do_not_reweight_a_version_or_a_backend() {
 #[test]
 fn distinct_utf8_names_and_corpora_have_independent_draws() {
     let tools = [
-        pin("swift", "6.3.3", "swift6_3"),
-        pin("swift", "6.4", "development"),
+        pin("rust", "1.100.0", "rust1_100"),
+        pin("rust", "1.100.1", "development"),
     ];
-    let plan = resolve(&["--impls=swift", "--impl-version=sample"], &tools).unwrap();
+    let plan = resolve(&["--impls=rust", "--impl-version=sample"], &tools).unwrap();
     let draws = |name: &str, corpus: &str| {
         (0..32)
             .map(|seed| {
@@ -310,7 +328,6 @@ fn distinct_utf8_names_and_corpora_have_independent_draws() {
 #[test]
 fn replay_is_stable_for_the_same_inputs() {
     let tools = [
-        pin("swift", "6.3.3", "swift6_3"),
         pin("swift", "6.4", "development"),
         pin("rust", "1.100.0", "rust1_100"),
         pin("rust", "1.100.1", "development"),
@@ -322,9 +339,9 @@ fn replay_is_stable_for_the_same_inputs() {
         (7, "naïve", "rust/v1_100/1.100.0"),
         (7, "cafè", "rust/v1_100/1.100.1"),
         (42, "foo", "js/es2020/embedded"),
-        (42, "naïve", "swift/v6_3/6.3.3"),
+        (42, "naïve", "swift/v6_4/6.4"),
         (u32::MAX, "naïve", "js/es2020/embedded"),
-        (u32::MAX, "space here", "swift/v6_3/6.4"),
+        (u32::MAX, "space here", "swift/v6_4/6.4"),
     ] {
         assert_eq!(
             rows(&plan, &key(seed, &format!("00_success/{name}"))),
@@ -347,7 +364,7 @@ fn pins_are_required_once_per_environment_only_for_unversioned_external_tools() 
     assert!(pins(&[]).is_empty());
     assert_eq!(
         pins(&[
-            "--impls=js@es2020,swift@6.3.3,rust,java",
+            "--impls=js@es2020,swift@6.4,rust,java",
             "--impl-version=both"
         ]),
         [

@@ -336,6 +336,13 @@ Check the rounding boundary, a longer existing limit and an unmeasured
 workload. The review should use existing job results and change only
 the next release's limits.
 
+Review toolchain selection and execution changes in setup, workflows,
+runners and fixtures. For any compiler, runtime, SDK or version workaround,
+verify [explicit approval](../../topics/specs.md#host-version-support)
+and check its removal condition. Flag a diagnostic override that became
+a default or a fallback that substitutes a different tool for the one
+the check claims to exercise.
+
 ### CI dependencies
 
 Check [the boundary](../../topics/ci-development.md#check-the-dependency-boundary)

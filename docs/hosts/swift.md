@@ -15,12 +15,12 @@ from the host, and call its exports. See the
 > Swift contract's
 > [incompatible-retained-epochs section](../../specs/backends/swift.md#incompatible-retained-declaration-epochs-are-not-source-stable-on-swift).
 
-The generated module requires **Swift 6.3 or newer** and uses only the
+The generated module requires **Swift 6.4 or newer** and uses only the
 standard library.
 
 ## The build target
 
-The concrete generation baseline is `v6_3`. Write `baseline v6_3`
+The concrete generation baseline is `v6_4`. Write `baseline v6_4`
 to keep that compatibility contract across compiler upgrades, or `baseline latest`
 to follow the compiler's newest baseline. If you omit the field, `kio fmt`
 pins the newest baseline by writing its concrete name. See
@@ -36,7 +36,7 @@ build {
 
   target swift {
     out "out/swift/";
-    baseline v6_3;
+    baseline v6_4;
   };
 }
 
@@ -475,7 +475,7 @@ build {
 
   target swift {
     out "out/swift/";
-    baseline v6_3;
+    baseline v6_4;
   };
 }
 

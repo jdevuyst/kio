@@ -57,6 +57,21 @@ unstable feature.
   The [module-name collision case](../test-data/emissions/swift/ffi_alias_module_name)
   checks generated code with an actual Swift consumer.
 
+### Swift compiler and SDK compatibility
+
+The supported generation is `v6_4`. With the macOS 27.2 SDK, Swift
+6.3.3 rejects `-target-arch-variant` when reading the Foundation module
+interface. A host using `FileHandle.standardError.write(Data(bytes))`
+fails before calling any generated code. Swift 6.4 compiles and runs
+that host with the same SDK. The generated module still uses only the
+standard library.
+
+[Swift 6.4](https://www.swift.org/blog/swift-6.4-released/) retains
+module selectors. The baseline change leaves the public package type,
+host protocol, callback types and visibility unchanged. The row constraints
+below concern type identity and generic requirements. The compiler change
+alone gives no reason to change their representation or add a runtime shim.
+
 ### Swift row fields and generic containers
 
 Swift 6.3 supports named tuple fields. Their labels belong to the tuple

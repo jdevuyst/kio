@@ -11,6 +11,11 @@ development toolchain. Read [generation baselines](../../../specs/backends/READM
 the affected backend spec/host-guide pairs, [testing](../../../TESTING.md), and
 the native provisioning configuration before changing an endpoint.
 
+Follow the [host version decision](../../topics/specs.md#host-version-support)
+across provisioning, selection and generation. If the maintainer has
+already chosen a replacement, check that the old selector is rejected
+and the retired environment is gone from installation and test plans.
+
 ## Review and choose
 
 - Verify [baseline coverage](../../topics/ci-development.md#baseline-coverage)
@@ -20,7 +25,18 @@ the native provisioning configuration before changing an endpoint.
   of every supported baseline. Check the lower pin against the floor and
   the upper pin against the ceiling, or against the shared latest environment
   for an open-ended baseline. Verify actual executable versions and modes.
-  Keep exact pins in provisioning and delegated manifests.
+  Check the development pin in `.mise/config.toml` and `.mise/mise.lock`
+  and the corresponding `.mise/config.<id>.toml` and `.mise/mise.<id>.lock`
+  for each separate environment. Update the owning pins and locks together.
+  Remove unused overlays when a baseline retires. If the floor and latest
+  share the same pin, verify the plan installs and tests it once. Keep
+  delegated manifests in sync.
+- Run `kio-ci toolchain plan HOST --for-tests` and
+  `kio-ci toolchain verify HOST --for-tests`. Record the selected executable
+  and version. If the compiler uses an SDK supplied separately, identify the
+  actual SDK too. On macOS inspect `SDKROOT` in the selected environment or
+  `xcrun --sdk macosx --show-sdk-path` when unset. A compiler pin alone
+  cannot establish that the SDK works with it. Run a real host witness.
 - Check authoritative upstream stable releases, support policies, compatibility
   notes, and security advisories. A newer stable release can justify a separate
   compatibility endpoint even without an ordinary dependency-upgrade reason;

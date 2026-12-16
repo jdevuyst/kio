@@ -248,7 +248,7 @@ impl Client<'_> {
         write(
             dir,
             "Package.swift",
-            r#"// swift-tools-version: 6.3
+            r#"// swift-tools-version: 6.4
 import PackageDescription
 let package = Package(
     name: "ContactClient",

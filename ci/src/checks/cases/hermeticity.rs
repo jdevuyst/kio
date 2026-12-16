@@ -114,6 +114,7 @@ pub(in crate::checks) fn check(root: &Path, compiler: &Snapshot) -> Verdict {
                 kind: super::Compiler::AllFeatures,
                 fixtures: root.join("test-data"),
                 compiler: compiler.full.clone(),
+                script_prime: Some(compiler.prime.clone()),
                 prime: None,
                 runners: [(target, runner)].into(),
                 schedule: schedule_root(root)?,

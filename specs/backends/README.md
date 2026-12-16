@@ -101,8 +101,8 @@ version, generated-file checksum, private implementation layout, or binary ABI.
 The floating selection `latest` follows the fixed supported-baseline table in
 the selected Kio build. It can advance to a generation with different host
 requirements or API, including for a backend marked `stable`; host code may
-need adaptation when that selection advances. Omission and Unit float in the
-same way until formatting materializes a concrete name. A concrete selection
+need adaptation when that selection advances. Omitting `baseline` also floats until
+formatting writes the concrete name. The field does not accept `()`. A concrete selection
 does not advance automatically. The spellings and formatting rule are in
 [package.md § Per-target keys](../package.md#per-target-keys).
 

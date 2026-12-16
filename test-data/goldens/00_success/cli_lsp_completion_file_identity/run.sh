@@ -61,7 +61,7 @@ try {
   await request('initialize', { processId: process.pid, rootUri: pathToFileURL(resolve('.')).href, capabilities: {} });
   send('initialized', {});
   const cases = [
-    ['.pkg', 'pkg probe;', 'build { target js { baseline |latest } }', 'build { target js { baseline |', ['()', 'es2020', 'latest']],
+    ['.pkg', 'pkg probe;', 'build { target js { baseline |latest } }', 'build { target js { baseline |', ['es2020', 'latest']],
     ['.dep', 'dep probe;', 'source { |path "vendor.pkg.kio"; }', 'source { |', ['git', 'path', 'ref']],
     ['.lock', 'lock probe;', 'resolved { |git "url"; ref "main"; commit "sha"; sig "digest"; }', 'resolved { |', ['commit', 'git', 'path', 'ref', 'sig']],
     ['.sig', 'sig probe v(1);', '|v(1) { nonbreaking { add { mod main { pub type A = .; } } } }', 'v(1) { |', ['breaking', 'nonbreaking', 'with']],
