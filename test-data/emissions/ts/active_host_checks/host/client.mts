@@ -31,4 +31,15 @@ const pair = {_0: box, _1: {_0: null, _1: null}};
 api.visit(pair);
 reject(() => api.visit(pair), /visit.*_1._0.*changed/);
 if (box.counter !== 2) throw new Error("lost host effects");
+// Passing the same callback back and forth must not grow its call stack.
+let callsThroughHost = 0;
+let callback = api.bounce(() => { callsThroughHost++; return null; });
+let poly = api.relay({advance: () => callback});
+for (let i = 0; i < 5000; i++) {
+  callback = api.bounce(callback);
+  poly = api.relay(poly);
+}
+if (callback(null) !== null || poly.advance()(null) !== null || callsThroughHost !== 2) {
+  throw new Error("repeated crossings changed the calls");
+}
 console.log("checked");

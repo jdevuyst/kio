@@ -375,6 +375,18 @@ facades to agree on which sites are live.
   containing product or sum, the checker observes the exposed fields of
   the copy as well as those of the input.
 
+A callback can return through the boundary many times before it runs.
+The checkers visit the accumulated wrappers from outermost to innermost,
+checking each domain and recording the corresponding result check. They
+invoke the underlying function once, then check results in reverse order.
+After each descent the pending checks are exactly the return paths of the
+wrappers already visited. Each participating instance owns one observation
+frame for the call. Combining its observations preserves the condition
+that every active slot must still match. This uses stable, side-effect-free
+access to those fields. Cleanup removes each added frame on either exit.
+The emission cases exercise repeated crossings of functions and type
+stages. The Lean proof assumes the wrappers preserve the underlying call.
+
 An added call path must show how it acquires its site and reaches the
 same checks. The `active_host_checks` emission cases exercise the public
 boundary. Bypassing the wrapper on a new path could escape those examples.

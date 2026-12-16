@@ -1,5 +1,64 @@
 
 
+# Each crossing adds a contract. Traverse those contracts iteratively so
+# passing a function back and forth never consumes the Python call stack.
+class _CheckedFunction(_KioFunction):
+    __slots__ = ("_check",)
+
+    def __init__(self, check):
+        self._check = check
+        super().__init__(lambda value: _invoke_checked(check, [value]))
+
+
+class _CheckedStage(_KioPoly):
+    __slots__ = ("_check",)
+
+    def __init__(self, check):
+        self._check = check
+        super().__init__(lambda: _invoke_checked(check, []))
+
+
+def _invoke_checked(check, args):
+    frames = {}
+    returns = []
+    try:
+        while True:
+            runtime, fn, domains, result, path = check
+            if runtime not in frames:
+                runtime._verify()
+                frames[runtime] = []
+                runtime._active.append(frames[runtime])
+            returns.append((result, path))
+            if domains is None:
+                if type(fn) is _CheckedStage:
+                    check = fn._check
+                    continue
+                advance = getattr(fn, "advance", None)
+                if not callable(advance):
+                    runtime._fail(path, "expected advance()")
+                answer = advance()
+            else:
+                if len(args) != len(domains):
+                    runtime._fail(path, f"expected {len(domains)} arguments")
+                args = [
+                    domain(value, f"{path} argument {i}", frames[runtime])
+                    for i, (domain, value) in enumerate(zip(domains, args), 1)
+                ]
+                if type(fn) is _CheckedFunction:
+                    check = fn._check
+                    continue
+                answer = fn(*args)
+            break
+        for runtime in frames:
+            runtime._verify()
+        for result, path in reversed(returns):
+            answer = result(answer, path + " result", None)
+        return answer
+    finally:
+        for runtime in frames:
+            runtime._active.pop()
+
+
 # A checked runtime owns one stack per package instance. No observations
 # escape a call, even when a callback is retained or a host raises.
 class _CheckedRuntime(_PackageRuntime):
@@ -35,23 +94,6 @@ class _CheckedRuntime(_PackageRuntime):
                     self._fail(path, "shared field changed")
             frame.append(check)
         return value
-
-    def _invoke(self, fn, args, domains, result, path):
-        self._verify()
-        if len(args) != len(domains):
-            self._fail(path, f"expected {len(domains)} arguments")
-        frame = []
-        actual = [
-            check(value, f"{path} argument {i}", frame)
-            for i, (check, value) in enumerate(zip(domains, args), 1)
-        ]
-        self._active.append(frame)
-        try:
-            answer = fn(*actual)
-            self._verify()
-            return result(answer, path + " result", None)
-        finally:
-            self._active.pop()
 
     def _unit(self, value, path, frame):
         if value is not None:
@@ -127,9 +169,7 @@ class _CheckedRuntime(_PackageRuntime):
             def checked_function(fn, path, frame):
                 if not callable(fn):
                     self._fail(path, "expected a callback")
-                return _KioFunction(lambda value: self._invoke(
-                    fn, [value], [domain], result, path + " callback"
-                ))
+                return _CheckedFunction((self, fn, [domain], result, path + " callback"))
 
             return checked_function
         if kind == "forall":
@@ -138,9 +178,7 @@ class _CheckedRuntime(_PackageRuntime):
             def checked_stage(value, path, frame):
                 if not callable(getattr(value, "advance", None)):
                     self._fail(path, "expected advance()")
-                return _KioPoly(lambda: self._invoke(
-                    value.advance, [], [], result, path + ".advance()"
-                ))
+                return _CheckedStage((self, value, None, result, path + ".advance()"))
 
             return checked_stage
         if kind != "nominal":
@@ -182,7 +220,7 @@ class _CheckedRuntime(_PackageRuntime):
         result = self._shape(plan, info["result"], {})
         return _KioNamedFunction(
             len(domains),
-            lambda args: self._invoke(fn, args, domains, result, info["label"]),
+            lambda args: _invoke_checked((self, fn, domains, result, info["label"]), args),
             info["label"],
         )
 
@@ -199,7 +237,11 @@ class _CheckedRuntime(_PackageRuntime):
     def _role_adapter(self, binding, direction, value):
         import math
         self._verify()
-        result = super()._role_adapter(binding, direction, value)
+        name = _KIO_ROLE_ADAPTERS[binding["frame"]][direction]
+        adapter = _get_member(self.host, name)
+        if not callable(adapter):
+            self._fail(name, "expected a callable role adapter")
+        result = adapter(value)
         self._verify()
         if direction == "to_kio":
             key = binding["frame"]

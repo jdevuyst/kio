@@ -1,4 +1,8 @@
 
+// A callback can cross several instances many times before anyone calls it.
+// Keep its checks as data so the number of crossings never consumes call stack.
+const __kioCheckedCalls = new WeakMap();
+
 // One stack per package instance. Observations last only through the call
 // that owns them. A retained callback starts a new frame when it runs.
 function __kioHostChecks(checks, views, stores) {
@@ -43,19 +47,52 @@ function __kioHostChecks(checks, views, stores) {
     return value;
   }
 
-  function invoke(fn, receiver, args, domains, result, path) {
-    verify();
-    if (args.length !== domains.length) fail(path, "expected " + domains.length + " arguments");
-    const frame = [];
-    const actual = args.map((v, i) => domains[i](v, path + " argument " + (i + 1), frame));
-    active.push(frame);
-    try {
-      const answer = Reflect.apply(fn, receiver, actual);
-      verify();
-      return result(answer, path + " result", null);
-    } finally {
-      active.pop();
-    }
+  function checked(fn, domains, result, path, stage = false) {
+    const layer = {fn, domains, result, path, stage, active, verify};
+    const wrapped = function(...args) {
+      const frames = new Map();
+      const returns = [];
+      const stages = new Set();
+      let receiver = this;
+      let current = layer;
+      let call;
+      try {
+        do {
+          const {fn, domains, path, stage, active, verify} = current;
+          if (!frames.has(active)) {
+            verify();
+            const frame = [];
+            frames.set(active, {frame, verify});
+            active.push(frame);
+          }
+          if (args.length !== domains.length) fail(path, "expected " + domains.length + " arguments");
+          const {frame} = frames.get(active);
+          args = args.map((v, i) => domains[i](v, path + " argument " + (i + 1), frame));
+          returns.push(current);
+          call = fn;
+          if (stage) {
+            if (stages.has(current)) fail(path, "cyclic advance()");
+            stages.add(current);
+            receiver = fn;
+            call = fn.advance;
+            if (typeof call !== "function") fail(path, "expected advance()");
+          }
+          current = __kioCheckedCalls.get(call);
+        } while (current);
+        let answer = Reflect.apply(call, receiver, args);
+        for (const state of frames.values()) state.verify();
+        for (let i = returns.length - 1; i >= 0; i--) {
+          const {result, path} = returns[i];
+          answer = result(answer, path + " result", null);
+        }
+        return answer;
+      } finally {
+        for (const stack of frames.keys()) stack.pop();
+      }
+    };
+    __kioCheckedCalls.set(wrapped, layer);
+    Object.defineProperty(wrapped, "length", {value: domains.length});
+    return wrapped;
   }
 
   // Functions take one semantic domain, including null for Unit. Named
@@ -114,18 +151,14 @@ function __kioHostChecks(checks, views, stores) {
         const result = child(node.result);
         return (fn, path) => {
           if (typeof fn !== "function") fail(path, "expected a callback");
-          return function(value) {
-            return invoke(fn, this, Array.from(arguments), [domain], result, path + " callback");
-          };
+          return checked(fn, [domain], result, path + " callback");
         };
       }
       case "forall": {
         const result = child(node.result);
         return (v, path) => {
           if (typeof v?.advance !== "function") fail(path, "expected advance()");
-          return __kioPoly(function(...args) {
-            return invoke(v.advance, v, args, [], result, path + ".advance()");
-          });
+          return __kioPoly(checked(v, [], result, path + ".advance()", true));
         };
       }
       case "nominal": {
@@ -157,10 +190,6 @@ function __kioHostChecks(checks, views, stores) {
     const use = i => shape(site.plan, i, new Map());
     const domains = site.domains.map(slots => product(slots.map(use)));
     const result = use(site.result);
-    const wrapped = function(...args) {
-      return invoke(fn, this, args, domains, result, site.label);
-    };
-    Object.defineProperty(wrapped, "length", {value: domains.length});
-    return wrapped;
+    return checked(fn, domains, result, site.label);
   };
 }

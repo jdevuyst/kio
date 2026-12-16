@@ -60,4 +60,25 @@ api.give();
 bad(() => saved(1), /receive.*callback.*argument 1/);
 saved(null);
 assert.deepEqual(calls, ["kio","kio","kio"]);
+// Passing the same callback back and forth must not grow its call stack.
+let callsThroughHost = 0;
+let callback = api.bounce(() => { callsThroughHost++; return null; });
+let poly = api.relay({advance: () => callback});
+for (let i = 0; i < 5000; i++) {
+  const instance = i % 2 ? api : second;
+  callback = instance.bounce(callback);
+  poly = instance.relay(poly);
+}
+if (callback(null) !== null || poly.advance()(null) !== null || callsThroughHost !== 2) {
+  throw new Error("repeated crossings changed the calls");
+}
+bad(() => callback(1), /bounce.*argument 1/);
+const stage = {advance: () => callback};
+const retained = api.relay(stage);
+stage.advance = 1;
+bad(() => retained.advance(), /relay.*advance.*expected/);
+stage.advance = retained.advance;
+bad(() => retained.advance(), /relay.*cyclic/);
+stage.advance = () => callback;
+assert.equal(retained.advance()(null), null);
 console.log("checked");

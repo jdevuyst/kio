@@ -117,4 +117,30 @@ api.give()
 bad(lambda: host.saved(1), "receive", "callback", "argument 1")
 host.saved(None)
 assert host.calls == ["kio", "kio", "kio"]
+
+# The program calls each function once, regardless of how often it crossed.
+visits = []
+
+
+class ReturnCallback:
+    def advance(self):
+        return callback
+
+
+callback = api.bounce(lambda _: visits.append(1))
+poly = probe.kio_lift_stage(ReturnCallback())
+for i in range(500):
+    instance = api if i % 2 else second
+    callback = instance.bounce(callback)
+    poly = instance.relay(poly)
+assert callback(None) is None
+assert poly.advance()(None) is None
+assert visits == [1, 1]
+bad(lambda: callback(1), "bounce", "argument 1")
+stage = ReturnCallback()
+retained = api.relay(stage)
+stage.advance = 1
+bad(retained.advance, "relay", "advance", "expected")
+host.flag_to_kio = 1
+bad(lambda: api.choose("no"), "flag_to_kio", "callable")
 print("checked")
