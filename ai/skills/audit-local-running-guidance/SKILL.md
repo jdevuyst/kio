@@ -907,8 +907,11 @@ Test a missing file, a misspelling alone and beside a valid mode, a directory,
 an invalid marker body and every conflicting pair. Verify that `case.txt`
 does not select a mode. For native frontend scripts, exercise success and
 rejection without a host. Fail a guarded fetch and check its diagnostics.
-Append `false` to a passing script and require failure. Verify that the
-runner never substitutes an inferred operation for the complete script.
+Append `false` to a passing script and require failure. Check that an
+unhandled external failure reports the program and status without
+arguments. Handle the same failure in the script and verify that the
+captured streams still match. Verify that the runner never substitutes
+an inferred operation for the complete script.
 Check paths to shared packages, including transitive dependencies, and
 confirm writes in the private copy cannot alter the source packages.
 Check that copies, child temporary files and private caches disappear

@@ -62,11 +62,22 @@ fn main() {
         id: 22,
         calls: b.clone(),
     });
-    // A mode change must preserve the package's own Rc and Arc types.
+    // Generated trait and storage paths must survive user names in both modes.
     {
-        use context::shapes::nominal::api::{Arc, Rc};
+        use context::shapes::nominal::api::{Arc, Clone, Rc};
+        use context::shapes::KioNative;
+        type Number = KioNative<i32>;
         let result = first.api.relay(Rc::<Host>::mk(17));
         assert_eq!(Arc::<Host>::get(result), 17);
+        let value = Clone::<Host>::mk(23);
+        assert_eq!(Clone::<Host>::get(first.api.echo(value.clone())), 23);
+        assert_eq!(Clone::<Host>::get(value), 23);
+        assert_eq!(
+            first
+                .api
+                .keep::<Number, Number, Number, _, _, _>(31, 37, 41),
+            31
+        );
     }
     let handle = first.clone();
     let callback = first.api.callback();

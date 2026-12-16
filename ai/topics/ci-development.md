@@ -588,6 +588,9 @@ A script with the `# ROUTING: case-binary` header can also supply
 the frontend verdict. Only use it when the whole script is independent
 of the target. Brush executes every command and the runner compares
 the script's status and output, including diagnostics from setup steps.
+Keep [child process details](../../ci/README.md#inspect-a-failed-script)
+outside the compared streams. Report only the program name and status,
+since arguments and environment variables may contain private values.
 
 Check the [regular golden suite](../../ci/README.md#run-regular-goldens)
 with a case seed and a named pool. Count source checks independently

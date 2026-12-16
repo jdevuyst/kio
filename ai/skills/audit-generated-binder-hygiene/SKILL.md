@@ -200,6 +200,12 @@ access to the original compiler's hidden state.
 
 ## 4. Require semantic evidence
 
+Check the reverse direction of capture too. Can a public name or a generic
+parameter shadow a library reference in generated code? Compile and exercise
+a collision in each mode that introduces different references. For example,
+the [Rust host client](../../../test-data/emissions/rust/shared_host_context/host/src/main.rs)
+covers storage types, callable traits and the bounds added for thread safety.
+
 Prefix assertions and "the counter changed" tests are discovery evidence,
 not a hygiene proof. Each allocator family needs focused evidence that would
 fail on capture:

@@ -997,6 +997,11 @@ trees are tracked and visible to Git.
 
 ### Inspect a failed script
 
+When a script exits unsuccessfully and the check fails, look for the
+last unsuccessful external command and its process status. A script may
+have handled that failure before encountering another one. The runner
+keeps this detail separate from the script's stdout and stderr.
+
 Add `--keep-failed` to `kio-ci test run` to retain a scripted case when
 its verdict fails. Open the path printed after `Retained case`. The
 `test-data/` directory mirrors the case and its local dependencies, `tmp/` holds temporary files

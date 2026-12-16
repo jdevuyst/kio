@@ -9,7 +9,10 @@ expected = {
     "kio-rs/src/package_collection.rs": {
         "package_source_paths": "30ebb2bf16f9e632d953c7175071df82b3fa2cf7d5eaef3b34f8992abe2c5b3c",
         "module::parse_package_files": "326cf66715374ff3f4dd12d6fd015b26de7c11e9f8c48109c88ace322629332f",
-        "collect_current_kio_files": "c47451e7688e5578b4a34f76b74b990e36422e1dc5015b66a6798a10b4651a4e",
+        # Both package analysis and rename validation must visit every
+        # package directory. Documentation has a separate filtered walk.
+        "collect_kio_files": "706c3b86021469e740092bab43a2880678f8bcfa2cc78d471e6e2e599761d1dd",
+        "collect_current_kio_files": "2e31d24c5917ae24e4183b8996c6d77f92caeb3a9f68e72eb63a057228a00385",
     },
     "kio-rs/src/lsp/state.rs": {
         "open_sources": "b119e660da0e94439deb59b517700b74bd5d37670498c6746ff94e0842b8903c",

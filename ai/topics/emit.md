@@ -1017,6 +1017,30 @@ The skin's **backend-neutral structural conventions** have one code home each. P
   explicit backend FFI policy: the Kio role itself still admits syntax and
   never semantically chooses or infers the host representation.
 
+#### Target options
+
+See [runtime checks and thread safety](../../evidence/backend-decisions.md#runtime-checks-and-thread-safety) for two examples of deciding which hosts need an option.
+
+Before adding a `target` option for one language, describe what the host
+author gains. Check every other shipping backend for the same need, including
+hosts outside the original family. Does the host already meet it by default
+or through another setting? Would an equivalent option help? What concrete
+constraint makes it irrelevant? For example, in a `naming` block, Rust's
+`crate` and Swift's `module` both let the host choose the name used in source
+independently of the package or product.
+
+Use the decision record above to explain the proposed scope. Surface useful
+extensions beyond the approved contract for a decision before implementing
+them. Apply the propagation gate to every backend covered by the decision.
+
+When adding, changing or removing a `target` option, update
+[`add-backend`](../skills/add-backend/SKILL.md) or the authoring guidance it
+links to in the same commit. Include nested settings, choices and defaults.
+Point authors to the [per-target contract](../../specs/package.md#per-target-keys),
+relevant backend specs and any shared implementation. Explain how to decide
+applicability and test the observable effect. Retire obsolete instructions
+and update affected audits in the same change.
+
 #### Semantic slots and native parameter grouping
 
 Keep normalized Kio type equality, semantic slot planning, and native callable
@@ -1411,6 +1435,7 @@ Backend work is governed by AGENTS.md § Universal rules and the audit suite. Be
 - **Bugs surface; goldens demonstrate behavior, not workarounds.** When a backend can't build / run a golden the spec admits, fix the emitter — don't omit `target=<lang>` from the `build { ... }` block, don't add a `|| exit 0`-style guard, don't reshape the `.kio` source (extra annotations, monomorphization, alias scaffolding) to dodge an emitter gap. Failing goldens stay in place. AGENTS.md § Universal rules; swept by [`audit-corpus`](../skills/audit-corpus/SKILL.md) §§ 1–3.
 - **No partial implementations.** A closed issue is fully fixed; a genuine slice is labeled and leaves the tracker open. AGENTS.md § Universal rules; swept by [`audit-partial-implementations`](../skills/audit-partial-implementations/SKILL.md) — § 6 is the emitter-specific one (a guard that narrows on a property of a spec-admitted shape and silently identity-passes the complement is a finding, not a limitation).
 - **Generated bindings are outside the user-reachable namespace.** Package/module helpers, locals and parameters, backend type parameters, generated aliases or nominal owners, and identities introduced by imports follow [`ai/topics/implementation.md`](implementation.md) § Generated binding hygiene. Reserve an identity class outside legal Kio mappings where possible; otherwise allocate private implementation bindings from the complete seed for the actual host value, type, module, package, or other namespace and render every declaration and use from the same identity. Classify imports into the namespace they really populate; do not presume an independent import namespace. Public facade names use the shared [historical allocation policy](../../specs/backends/README.md#public-name-allocation), preserving surviving allocations while resolving new native collisions. Property labels and structural-shape keys used only for lookup are not bindings. Compare identities under the host's post-render equivalence, not raw strings; a counter or conventional prefix alone is not a proof. [`audit-generated-binder-hygiene`](../skills/audit-generated-binder-hygiene/SKILL.md) sweeps compiler and backend binding sites.
+- **Protect references to host support code.** In a scope that admits user names, use an unambiguous path to a host library type, trait or helper. This includes bounds inserted when rendering an optional mode. Preserve supported user spellings.
 - **IR family bias (informational).** An IR variant exercised by only one language family may have baked-in assumptions; [`audit-ir-family-coverage`](../skills/audit-ir-family-coverage/SKILL.md) reports per-family coverage so the shape can be refactored before more backends calcify it.
 
 The `allow(dead_code)` carve-out for *emitted* package source (runtime helpers an emitted package may not exercise) is the one exception to the no-dead-code rule — see [`ai/topics/implementation.md`](implementation.md) § No `allow(dead_code)`.

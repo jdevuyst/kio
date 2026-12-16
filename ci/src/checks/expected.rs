@@ -65,6 +65,24 @@ impl Expected {
         )
     }
 
+    pub fn check_script(
+        &self,
+        work: &Work,
+        scratch: &Path,
+        result: &crate::shell::Captured,
+        version: Option<&str>,
+    ) -> Result<(), String> {
+        self.compare_output(
+            work,
+            scratch,
+            Some(i32::from(result.status)),
+            &result.stdout,
+            &result.stderr,
+            version,
+        )
+        .map_err(|error| result.explain(error))
+    }
+
     pub fn compare_output(
         &self,
         work: &Work,

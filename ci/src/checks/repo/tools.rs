@@ -73,12 +73,12 @@ pub(in crate::checks) fn guidance(root: &Path, name: &str) -> Verdict {
     config.current_dir(root).env("TMPDIR", &dir);
     let out = crate::shell::run(&work, &script, &config, &dir, &mut scratch.retained)?;
     if out.status != 0 {
-        return Err(format!(
+        return Err(out.explain(format!(
             "{name} failed ({})\n{}{}",
             out.status,
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
-        ));
+        )));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }

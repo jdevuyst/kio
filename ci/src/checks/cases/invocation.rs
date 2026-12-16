@@ -68,14 +68,7 @@ impl Invocation {
         }
         let cmd = self.script_command(run)?;
         let result = self.run_script(work, &cmd)?;
-        expected.compare_output(
-            work,
-            &run.scratch.work(),
-            Some(i32::from(result.status)),
-            &result.stdout,
-            &result.stderr,
-            None,
-        )
+        expected.check_script(work, &run.scratch.work(), &result, None)
     }
 
     pub(super) fn script_command(&self, run: &Run) -> Result<Command, String> {

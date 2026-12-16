@@ -98,7 +98,7 @@ Read the linked topic before acting.
 | Adding or changing a test or test-harness assertion | [`ai/topics/local-ci.md`](ai/topics/local-ci.md) § Test determinism |
 | Changing language syntax, parser tokens, formatter output, user-facing grammar, or language semantics | [`ai/topics/language-surface-tooling.md`](ai/topics/language-surface-tooling.md) |
 | Editing `kio-rs/src/lsp/`, `kio-rs/src/tokens.rs`, `kio-rs/src/repl/`, `kio-rs/src/repl_core/`, `kio-repl-wasm/`, editor grammar/extension files under `tools/`, `kio-rs/tests/lsp_smoke*`, `kio-rs/tests/repl_smoke.rs`, or `website/.vitepress/theme/components/ReplIsland.vue` | [`ai/topics/language-surface-tooling.md`](ai/topics/language-surface-tooling.md) |
-| Editing under `kio-rs/src/backends/`, or changing a `target` option or artifact path that affects native host consumption | [`ai/topics/emit.md`](ai/topics/emit.md) |
+| Editing under `kio-rs/src/backends/`, adding, changing or removing a `target` option, or changing a host-facing artifact path | [`ai/topics/emit.md`](ai/topics/emit.md) |
 | Editing a `*.sig.kio` file, `kio-rs/src/sig/`, or `kio-rs/src/host_descriptor.rs` | [`ai/topics/implementation.md`](ai/topics/implementation.md) § Signature-history provenance; if the history affects a host facade, also [`ai/topics/emit.md`](ai/topics/emit.md) § Retained host declarations |
 | Editing under `kio-rs/` | [`ai/topics/implementation.md`](ai/topics/implementation.md) — includes the actionable-diagnostic/native-fix assessment |
 | Editing a tracked shell script or a workflow command that invokes one | [`ai/topics/local-tools.md`](ai/topics/local-tools.md) § Script portability |

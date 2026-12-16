@@ -87,7 +87,7 @@ fn transform_emitted_source(src: &str, ts: ThreadSafety) -> String {
         return src.to_owned();
     }
     let swapped = swap_rc_to_arc(src);
-    const MARKERS: &str = " + Send + Sync";
+    const MARKERS: &str = " + ::std::marker::Send + ::std::marker::Sync";
     let with_dyn = insert_dyn_markers(&swapped, MARKERS);
     insert_bound_markers(&with_dyn, MARKERS)
 }
@@ -355,7 +355,10 @@ mod tests {
     fn opt_in_swaps_rc_and_marks_dyn() {
         let s = "::std::rc::Rc<dyn ::std::any::Any>";
         let got = transform_emitted_source(s, ThreadSafety::SendSync);
-        assert_eq!(got, "::std::sync::Arc<dyn ::std::any::Any + Send + Sync>");
+        assert_eq!(
+            got,
+            "::std::sync::Arc<dyn ::std::any::Any + ::std::marker::Send + ::std::marker::Sync>"
+        );
     }
 
     #[test]
@@ -367,8 +370,8 @@ mod tests {
         // before its own close.
         assert_eq!(
             got,
-            "::std::sync::Arc<dyn Fn(::std::sync::Arc<dyn ::std::any::Any + Send + Sync>) \
-             -> ::std::sync::Arc<dyn ::std::any::Any + Send + Sync> + Send + Sync>"
+            "::std::sync::Arc<dyn Fn(::std::sync::Arc<dyn ::std::any::Any + ::std::marker::Send + ::std::marker::Sync>) \
+             -> ::std::sync::Arc<dyn ::std::any::Any + ::std::marker::Send + ::std::marker::Sync> + ::std::marker::Send + ::std::marker::Sync>"
         );
     }
 
@@ -394,7 +397,7 @@ const BYTE_RAW: &[u8] = br#"Rc<dyn ByteRaw>"#;
 // Rc<dyn LineComment>
 /* Rc<dyn Outer> /* ::std::rc::Rc<dyn Nested> */ */
 "####;
-        let expected = r####"type Live = ::std::sync::Arc<dyn LiveTrait + Send + Sync>;
+        let expected = r####"type Live = ::std::sync::Arc<dyn LiveTrait + ::std::marker::Send + ::std::marker::Sync>;
 const QUOTED: &str = "雪 ::std::rc::Rc<dyn Quoted>";
 const ESCAPED: &str = "\"Rc<dyn Escaped>\"";
 const RAW: &str = r##"文字 Rc<dyn Raw> and "quotes""##;
@@ -515,11 +518,13 @@ const BYTE_RAW: &[u8] = br#"Rc<dyn ByteRaw>"#;
         );
         // The erase primitives ride `Arc<dyn Any + Send + Sync>`.
         assert!(r.contains("::std::sync::Arc::new(v)"));
-        assert!(r.contains("Arc<dyn Any + Send + Sync>"));
+        assert!(r.contains("Arc<dyn Any + ::std::marker::Send + ::std::marker::Sync>"));
         // `as_any`'s payload bound gains the marker; `from_any`'s
         // `Clone + 'static` bound is marked by the shared pass.
-        assert!(r.contains("as_any<T: Send + Sync + 'static>"));
-        assert!(r.contains("from_any<T: Clone + Send + Sync + 'static>"));
+        assert!(r.contains("as_any<T: ::std::marker::Send + ::std::marker::Sync + 'static>"));
+        assert!(
+            r.contains("from_any<T: Clone + ::std::marker::Send + ::std::marker::Sync + 'static>")
+        );
         // No code-position `Rc` spellings survive. Protected comments may
         // still describe the single-threaded runtime, so verify that another
         // code-span rewrite is a no-op instead of scanning raw prose.

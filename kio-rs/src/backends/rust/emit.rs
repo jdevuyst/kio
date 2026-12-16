@@ -4698,7 +4698,7 @@ impl BodyShapeRegistry {
             "pub struct {name}<{declaration}>(pub(crate) crate::shapes::KioStoredValue, pub(crate) ::std::marker::PhantomData<{phantom}>);\n"
         ));
         out.push_str(&format!(
-            "impl<{declaration}> Clone for {name}<{arguments}> {{\n    fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}\n}}\n"
+            "impl<{declaration}> ::std::clone::Clone for {name}<{arguments}> {{\n    fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}\n}}\n"
         ));
     }
 
@@ -4852,7 +4852,7 @@ impl BodyShapeRegistry {
         let host_bound = match self.host_param_requirement(&payload_substituted) {
             RustHostParamRequirement::None => format!("{host_param}: 'static"),
             RustHostParamRequirement::Unsized => {
-                format!("{host_param}: {crate_root}::host::Host + ?Sized")
+                format!("{host_param}: {crate_root}::host::Host + ?::std::marker::Sized")
             }
             RustHostParamRequirement::Sized => {
                 format!("{host_param}: {crate_root}::host::Host")
@@ -4866,7 +4866,7 @@ impl BodyShapeRegistry {
                 .map(|tp| {
                     let arity = tp.kind_arity;
                     if arity == 0 {
-                        format!("{}: Clone + 'static", tp.name)
+                        format!("{}: ::std::clone::Clone + 'static", tp.name)
                     } else {
                         format!(
                             "{}: {crate_root}::shapes::KioTypeConstructor{arity}",
@@ -4902,11 +4902,11 @@ impl BodyShapeRegistry {
         let declaration_visibility = "pub(crate)";
         let field_visibility = "pub(crate)";
         out.push_str(&format!(
-            "{declaration_visibility} struct {name}<{header_decl}>({field_visibility} {payload_field_ty}, {field_visibility} std::marker::PhantomData<fn() -> {phantom_args}>);\n"
+            "{declaration_visibility} struct {name}<{header_decl}>({field_visibility} {payload_field_ty}, {field_visibility} ::std::marker::PhantomData<fn() -> {phantom_args}>);\n"
         ));
         out.push_str(&format!(
-            "impl<{header_decl}> Clone for {name}<{header_use}> {{\n    \
-                 fn clone(&self) -> Self {{ Self(self.0.clone(), std::marker::PhantomData) }}\n\
+            "impl<{header_decl}> ::std::clone::Clone for {name}<{header_use}> {{\n    \
+                 fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}\n\
              }}\n"
         ));
         // PartialEq when the payload is comparable: skip a function-
@@ -4922,12 +4922,12 @@ impl BodyShapeRegistry {
             } else {
                 let parts: Vec<String> = universals
                     .iter()
-                    .map(|tp| format!("{}: PartialEq", tp.name))
+                    .map(|tp| format!("{}: ::std::cmp::PartialEq", tp.name))
                     .collect();
                 format!(" where {}", parts.join(", "))
             };
             out.push_str(&format!(
-                "impl<{header_decl}> PartialEq for {name}<{header_use}>{eq_where} {{\n    \
+                "impl<{header_decl}> ::std::cmp::PartialEq for {name}<{header_use}>{eq_where} {{\n    \
                      fn eq(&self, other: &Self) -> bool {{ self.0 == other.0 }}\n\
                  }}\n"
             ));
@@ -7270,7 +7270,7 @@ fn rc_fn_type(arity: usize) -> String {
     let params = std::iter::repeat_n("::std::rc::Rc<dyn ::std::any::Any>", arity)
         .collect::<Vec<_>>()
         .join(", ");
-    format!("::std::rc::Rc<dyn Fn({params}) -> ::std::rc::Rc<dyn ::std::any::Any>>")
+    format!("::std::rc::Rc<dyn ::std::ops::Fn({params}) -> ::std::rc::Rc<dyn ::std::any::Any>>")
 }
 
 fn rust_value_call(root: &str, callee: &str, arguments: &[String]) -> String {
@@ -9735,7 +9735,7 @@ fn render_prepared_nominal_constructor(
             "pub struct {local}{exact_declaration}(pub(crate) ::std::marker::PhantomData<{exact_phantom}>);\n"
         ));
         out.push_str(&format!(
-            "impl{exact_declaration} Clone for {exact_marker}{exact_use} {{\n    fn clone(&self) -> Self {{ Self(::std::marker::PhantomData) }}\n}}\n"
+            "impl{exact_declaration} ::std::clone::Clone for {exact_marker}{exact_use} {{\n    fn clone(&self) -> Self {{ Self(::std::marker::PhantomData) }}\n}}\n"
         ));
     }
     out.push_str(&format!(
@@ -9816,7 +9816,7 @@ fn render_prepared_nominal_constructor(
             "pub struct {local}{declaration}(pub(crate) ::std::marker::PhantomData<{phantom}>);\n"
         ));
         out.push_str(&format!(
-            "impl{declaration} Clone for {marker}{use_} {{\n    fn clone(&self) -> Self {{ Self(::std::marker::PhantomData) }}\n}}\n"
+            "impl{declaration} ::std::clone::Clone for {marker}{use_} {{\n    fn clone(&self) -> Self {{ Self(::std::marker::PhantomData) }}\n}}\n"
         ));
         out.push_str(&format!(
             "impl{declaration} KioTypeConstructor{remaining} for {marker}{use_} {{\n"
@@ -12569,7 +12569,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
                     .contains("let __continuation = <crate::shapes::KioForall0<")
                 && krate
                     .shapes_rs
-                    .contains("let __stage: ::std::rc::Rc<dyn Fn()"),
+                    .contains("let __stage: ::std::rc::Rc<dyn ::std::ops::Fn()"),
             "the continuation trait must retain the selected host result while the method body instantiates only private erased storage:\n{}",
             krate.shapes_rs
         );
@@ -12613,7 +12613,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         );
         assert!(
             signature_tail.contains("let __continuation = <crate::shapes::KioForall0<")
-                && signature_tail.contains("let __stage: ::std::rc::Rc<dyn Fn()"),
+                && signature_tail.contains("let __stage: ::std::rc::Rc<dyn ::std::ops::Fn()"),
             "the existential witness may erase only in the projector's private execution body:\n{signature_tail}"
         );
     }
@@ -13405,7 +13405,8 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             staged.contains("(&self, result: AValue) -> AValue")
                 && staged.contains("into_stored(result)")
                 && !staged.contains("value: ()")
-                && staged.contains("::__kio_runtime::from_any::<::std::rc::Rc<dyn Fn()")
+                && staged
+                    .contains("::__kio_runtime::from_any::<::std::rc::Rc<dyn ::std::ops::Fn()")
                 && staged.contains(")()")
                 && !staged.contains("as_any(())"),
             "a direct Unit head is absent from the public argument list but still invokes the private Fn0 stage before the later value stage:\n{staged}",
@@ -13507,7 +13508,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
                     "pub struct Shadow<__KioHost: crate::host::Host, A: crate::shapes::KioType, A: crate::shapes::KioType>",
                 )
                 && krate.shapes_rs.contains(
-                    "struct Keyword<__KioHost: 'static, __kio_kw_Self: Clone + 'static>",
+                    "struct Keyword<__KioHost: 'static, __kio_kw_Self: ::std::clone::Clone + 'static>",
                 )
                 && krate.shapes_rs.contains("Box<__kio_kw_Self>"),
             "public/private newtype headers and payloads must share collision-safe escaped binders:\n{}",
@@ -14172,7 +14173,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             .lines()
             .find(|line| line.contains("pub(crate) struct Native<"))
             .expect("private native-only control");
-        assert!(native.contains("A: Clone + 'static") && native.contains("Box<A>"));
+        assert!(native.contains("A: ::std::clone::Clone + 'static") && native.contains("Box<A>"));
         assert!(krate.lib_rs.contains("Cell<__KioHost, A>"));
     }
 

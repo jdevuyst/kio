@@ -407,6 +407,17 @@ artifact and complete host-fence set with those exact stable settings. Floor
 freezing, later compatibility changes, and reason-driven toolchain updates
 follow the canonical emit rule rather than being redefined here.
 
+**Compare `target` options across all shipping backends.** Read the
+[per-target keys](../../../specs/package.md#per-target-keys), each backend
+spec and the [`BuildTarget` catalog](../../../kio-rs/src/build_target.rs).
+Include nested settings and choices offered by just one language. Compare
+the host tasks they serve even when the keys differ. Apply the
+[target option guidance](../../topics/emit.md#target-options) to the new
+host. In the decision record, explain which options it needs and why
+the others do not apply. Resolve uncertain cases with the user before
+committing to a public interface. Implement and document every applicable
+option.
+
 For language-driven compromises, follow
 [`Revisiting host-language workarounds`](../../topics/emit.md#revisiting-host-language-workarounds):
 verify current upstream capability, distinguish it from the selected baseline,
@@ -652,12 +663,13 @@ The plug-in points, in the order a new backend fills them:
    is inherited; you override only the divergence hooks. A region using a
    universal representation skips reconstruction; another region in the same
    backend may still require it.
-6. **Wire it in** — `pub mod <lang>;` in
-   [`kio-rs/src/backends/mod.rs`](../../../kio-rs/src/backends/mod.rs), and a
-   `<lang>_backend` fn + a `match target.id.as_str()` arm in
+6. **Wire it in** — declare `pub mod <lang>;` in
+   [`kio-rs/src/backends/mod.rs`](../../../kio-rs/src/backends/mod.rs).
+   Add a `<lang>_backend` function and a `dispatch_target` arm in
    [`kio-rs/src/cmd/build.rs`](../../../kio-rs/src/cmd/build.rs). Extend the
-   shared target field catalog for supported keys, validate and derive naming
-   fields under [Package namespace](../../topics/emit.md#package-namespace)
+   shared `BuildTarget` field catalog for the options identified in Step 1.
+   Validate and derive naming fields under
+   [Package namespace](../../topics/emit.md#package-namespace)
    so their defaults work across every supported platform,
    and use the same effective native names in rendering, manifests, and
    output planning. Write the output files and runtime support if the profile
@@ -892,6 +904,11 @@ runner-duplicating emission is misplaced.
 
 An emission never satisfies a runtime cell in
 `audit-backend-completeness`.
+
+For each applicable `target` option from Step 1, test each distinct behavior
+and what happens on omission, including rejection for required settings.
+Check the effect on the build, public artifact or running host. A test that
+only parses the option misses an ignored setting.
 
 For **most** shapes the existing `ffi_*` / `exec_*` goldens already list
 every shipping backend in their `build { ... }` block. **Adding a backend

@@ -11,6 +11,46 @@ toolchain version or invocation remains unrecorded; it cannot be inferred from
 the current checkout. Conclusions apply to the stated contract, occurrences and
 evidence.
 
+## Runtime checks and thread safety
+
+The [target settings](../specs/package.md#per-target-keys) govern two different
+host tasks. A host may want to diagnose bad data crossing a dynamic call
+boundary. A Rust caller may need to move or share a handle across threads.
+Neither choice changes which Kio declarations resolve, which branch runs, or
+the order in which well-formed calls and callbacks run. Adding a declaration
+cannot activate either setting.
+
+| Hosts | Checking host calls | Moving and sharing handles |
+| --- | --- | --- |
+| JavaScript, TypeScript | The same JavaScript runtime accepts values from untyped callers even when TypeScript declarations exist. Both support `runtime_checks host_boundary`. | No Rust ownership or auto-trait bounds apply. |
+| Python | Python callers can also pass values that violate the declared shapes. The same check applies. | No Rust ownership or auto-trait bounds apply. |
+| Rust | The typed facade constrains arguments and results. It has no dynamic checking option. | `thread_safety local` retains local ownership. `send_sync` changes storage and requires both traits throughout the captured environment. |
+| Go, Haskell, Java, Swift | These hosts expose typed facades. They do not implement the dynamic call observation protocol. | Each host has its own rules for sharing state. None uses Rust’s ownership and auto-trait contract. |
+
+The [checked-call contract](../specs/backends/README.md#checked-host-calls)
+covers exports, imports, nominal operations, callbacks and re-entry. Ordinary
+calls omit the observation machinery. Checking just the initial arguments
+would miss changes to active values and errors in a returned callback.
+The `active_host_checks` clients under `test-data/emissions/{js,ts,python}/`
+exercise the enabled mode. The `runtime_checks_select_only_dynamic_runtimes_and_survive_artifact_reuse`
+test in [build_cli.rs](../kio-rs/tests/build_cli.rs) changes the setting in a
+warm cache and rejects the option on other targets.
+
+The [Rust contract](../specs/backends/rust.md#thread-safety) keeps calls
+synchronous in both modes. Atomic reference counting alone cannot make a
+captured value safe to share. The [Rust emitter](../kio-rs/src/backends/rust/thread_safety.rs)
+adds bounds on the host, stored values and callables. The
+[host client](../test-data/emissions/rust/shared_host_context/host/src/main.rs)
+checks host identity and escaped callbacks in both modes. It also compiles
+with user names that could shadow the storage wrappers and traits. Rust’s
+compiler checks the resulting bounds. These witnesses do not establish
+thread safety for arbitrary host code.
+
+[BuildTarget](../kio-rs/src/build_target.rs) selects fields by backend.
+Kio′ has no host interface for either option. Reassess both tasks for a
+new host using the [authoring guidance](../ai/topics/emit.md#target-options)
+and the [family audit](../ai/skills/audit-backend-family-conformance/SKILL.md).
+
 ## Host-language constraints and reconsideration
 
 This is the canonical inventory of host-language constraints that motivate

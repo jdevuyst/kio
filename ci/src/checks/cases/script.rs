@@ -267,12 +267,10 @@ impl Script {
             cmd.env("KIO_TEST_EQUIV_SCOPE", &scope);
         }
         let result = private.run_script(work, &cmd)?;
-        let comparison = self.expected.compare_output(
+        let comparison = self.expected.check_script(
             work,
             &run.scratch.work(),
-            Some(i32::from(result.status)),
-            &result.stdout,
-            &result.stderr,
+            &result,
             tool.map(|t| t.version.as_str()),
         );
         if !self.laws.is_empty() && !scope.join("discharged").is_file() {

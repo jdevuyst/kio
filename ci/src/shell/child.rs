@@ -9,13 +9,15 @@ use kio_ci_scheduler::{Work, WorkChildren};
 use std::{
     io,
     process::{Command, Stdio},
+    sync::{Arc, Mutex},
 };
 
 #[derive(Clone, Default)]
 pub(super) struct Launcher {
     children: WorkChildren,
+    last_failure: Arc<Mutex<Option<String>>>,
     #[cfg(unix)]
-    groups: std::sync::Arc<std::sync::Mutex<Vec<nix::unistd::Pid>>>,
+    groups: Arc<Mutex<Vec<nix::unistd::Pid>>>,
 }
 
 impl Launcher {
@@ -24,6 +26,13 @@ impl Launcher {
             children: work.children().clone(),
             ..Default::default()
         }
+    }
+
+    pub fn take_failure(&self) -> Option<String> {
+        self.last_failure
+            .lock()
+            .expect("case failure poisoned")
+            .take()
     }
 
     #[cfg(unix)]
@@ -67,7 +76,8 @@ fn stream(file: Option<OpenFile>) -> io::Result<Stdio> {
 
 impl ProcessLauncher for Launcher {
     fn spawn(&self, mut request: LaunchRequest) -> io::Result<ChildProcess> {
-        let mut cmd = Command::new(request.program);
+        let program = request.program;
+        let mut cmd = Command::new(&program);
         let files = &mut request.open_files;
         cmd.args(request.args)
             .env_clear()
@@ -83,7 +93,7 @@ impl ProcessLauncher for Launcher {
         }
         self.children.prepare(&mut cmd).map_err(io::Error::other)?;
         #[cfg(unix)]
-        {
+        let wait = {
             use std::os::unix::process::CommandExt;
             cmd.arg0(request.argv0).process_group(0);
             let child = tokio::process::Command::from(cmd)
@@ -96,22 +106,35 @@ impl ProcessLauncher for Launcher {
                 .expect("case child list poisoned")
                 .push(id);
             let observation = kio_ci_scheduler::JobProbe::observe_child(id.as_raw() as u32);
-            Ok(ChildProcess::from_future(async move {
+            async move {
                 let _observation = observation;
                 running.wait().await
-            }))
-        }
+            }
+        };
         #[cfg(windows)]
-        {
+        let wait = {
             let task =
                 tokio::task::spawn_blocking(move || kio_ci_scheduler::script_status(&mut cmd));
-            Ok(ChildProcess::from_future(async move {
-                let status = task.await.map_err(io::Error::other)??;
-                Ok(brush_core::ExecutionResult::new(
-                    (status.code().unwrap_or(1) & 255) as u8,
-                ))
-            }))
-        }
+            async move { task.await.map_err(io::Error::other)? }
+        };
+        let failure = Arc::clone(&self.last_failure);
+        Ok(ChildProcess::from_future(async move {
+            let status = wait.await?;
+            if !status.success() {
+                // A script can handle failures. Keep this out of its byte streams
+                // and show it only when the script itself fails a check.
+                let name = program.file_name().unwrap_or(program.as_os_str());
+                *failure.lock().expect("case failure poisoned") = Some(format!(
+                    "last unsuccessful external command: {name:?} ({status})"
+                ));
+            }
+            Ok(std::process::Output {
+                status,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            }
+            .into())
+        }))
     }
 }
 
@@ -126,14 +149,8 @@ impl Running {
             .map(|pid| nix::unistd::Pid::from_raw(pid as i32))
     }
 
-    async fn wait(mut self) -> io::Result<brush_core::ExecutionResult> {
-        let status = self.0.wait().await?;
-        Ok(std::process::Output {
-            status,
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-        }
-        .into())
+    async fn wait(mut self) -> io::Result<std::process::ExitStatus> {
+        self.0.wait().await
     }
 }
 

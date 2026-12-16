@@ -29,6 +29,16 @@ pub(crate) struct Captured {
     pub status: u8,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    last_failure: Option<String>,
+}
+
+impl Captured {
+    pub fn explain(&self, error: String) -> String {
+        match &self.last_failure {
+            Some(note) if self.status != 0 => format!("{error}\n{note}"),
+            _ => error,
+        }
+    }
 }
 
 type Extensions = ShellExtensionsImpl<DefaultErrorFormatter, Launcher>;
@@ -64,6 +74,7 @@ pub(crate) fn run(
     let status = result.map_err(|e| format!("{}: {e}", script.display()))?;
     Ok(Captured {
         status,
+        last_failure: launcher.take_failure(),
         stdout: fs::read(stdout).map_err(|e| format!("reading script stdout: {e}"))?,
         stderr: fs::read(stderr).map_err(|e| format!("reading script stderr: {e}"))?,
     })

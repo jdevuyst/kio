@@ -10,6 +10,12 @@ pub type { Arc: I32 { pub mk; pub get } }
 
 pub fn relay(value: Rc) -> Arc { Arc.mk(Rc.get(value)) }
 
+pub type { Clone: I32 { pub mk; pub get } }
+
+pub fn echo(value: Clone) -> Clone { value }
+
+pub fn keep[Fn][Send][Sync](value: Fn, _x: Send, _y: Sync) -> Fn { value }
+
 pub fn direct() -> I32 { read(0) }
 
 pub fn callback() -> I32 -> I32 {

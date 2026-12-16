@@ -967,6 +967,31 @@ fn compiler_scripts_execute_the_whole_file() {
     let out = run();
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("expected exit 0, got 1"));
+    // A silent external failure independent of checkout contents and line endings.
+    let invalid = "check-ref-format bad..ref";
+    let status = p
+        .command("git")
+        .args(invalid.split_whitespace())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+    put("run.sh", &format!("{script}git {invalid}\n"));
+    let out = run();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(log.contains("expected exit 0, got 1"), "{log}");
+    assert!(
+        log.lines().any(
+            |line| line.contains("last unsuccessful external command: \"git")
+                && line.contains(&format!("({status})"))
+        ),
+        "{log}"
+    );
+    assert!(!log.contains("bad..ref"), "{log}");
+    put("run.sh", &format!("{script}git {invalid} || :\n"));
+    let out = run();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("unsuccessful external command"));
     put("run.sh", &format!("{script}if invalid\n"));
     for action in ["preview", "run"] {
         assert!(p.test(&[action, id], 2).contains("run.sh"));

@@ -23,7 +23,7 @@ pub(crate) fn trees_overlap(left: &Path, right: &Path) -> bool {
         path.starts_with(root)
             || file_identity(root).is_some_and(|id| {
                 path.ancestors()
-                    .any(|parent| file_identity(parent) == Some(id))
+                    .any(|parent| file_identity(parent).as_ref() == Some(&id))
             })
     }
     contains(left, right) || contains(right, left)

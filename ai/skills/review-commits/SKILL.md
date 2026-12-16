@@ -198,6 +198,10 @@ AGENTS.md ties many implementation changes to specific spec / docs / tooling upd
 - **CLI** (`kio-rs/src/main.rs`, `kio-rs/src/cmd/`, `kio-rs/src/bin/kio-prime.rs`) ↔ `specs/cli.md` (excluding internal debug flags, which should carry the no-impl-in-spec comment).
 - **Exit codes** (any `process::exit` change) ↔ `specs/exit-codes.md`.
 - **Backends** (`kio-rs/src/backends/<lang>*`) ↔ `specs/backends/<lang>.md`.
+- **Added, changed or removed `target` options** ↔ the same commit's
+  [backend authoring guidance](../../topics/emit.md#target-options). For a
+  new option, check which other hosts would benefit and how a new backend
+  author would recognize and test it.
 - **Package files** (`kio-rs/src/package*`) ↔ `specs/package.md`.
 - **New manifest** (any `Cargo.toml`/`package.json`/etc. added) ↔ `ci/src/checks/repo/manifests.rs` mirror inventory.
 - **New `.github/workflows/*.yml`** ↔ ai/topics/repo-layout.md naming.

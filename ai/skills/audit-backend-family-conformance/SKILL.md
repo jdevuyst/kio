@@ -534,6 +534,18 @@ as the standard for judging the shared and backend-specific instructions.
   on knowing the history of a particular emitter. A deliberate
   target-specific choice is covered when an author can identify what to
   compare and how to validate the result.
+- **Target options.** Compare the [per-target keys](../../../specs/package.md#per-target-keys)
+  and backend specs with [`BuildTarget`](../../../kio-rs/src/build_target.rs)
+  and the code that consumes each setting. Include nested options and
+  language-specific choices. For a new option, reconstruct the host task
+  and check the assessment of every other backend. Challenge a narrow scope
+  with a peer that could benefit even if its current contract has no such
+  option. Follow [`add-backend`](../add-backend/SKILL.md) from scratch and
+  check whether its [guidance](../../topics/emit.md#target-options) would
+  surface each option for a new host with the same need. Flag missed
+  options, stale requirements, exclusions based only on language or family,
+  and tests that cannot distinguish an override from an ignored setting
+  when the contract specifies a difference.
 
 For substantive changes, check the review record from both the proposal
 and the emitted artifact. Look for an independent attempt to disprove an
