@@ -11,6 +11,34 @@ pub(super) fn count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "check" } else { "checks" })
 }
 
+fn progress_interval() -> Duration {
+    Duration::from_secs(if io::stderr().is_terminal() { 5 } else { 60 })
+}
+
+// Cargo can wait for a permit or build tools before any case can start.
+// Dropping the sender wakes the reporter even on an error or unwind.
+pub(super) fn preparing<T>(live: bool, started: Instant, work: impl FnOnce() -> T) -> T {
+    if !live {
+        return work();
+    }
+    std::thread::scope(|scope| {
+        let (_stop, done) = std::sync::mpsc::channel::<()>();
+        let interval = progress_interval();
+        let reporter = std::thread::Builder::new().spawn_scoped(scope, move || {
+            while let Err(RecvTimeoutError::Timeout) = done.recv_timeout(interval) {
+                eprintln!(
+                    "{}s elapsed  preparing compiler and runner binaries before the first check",
+                    started.elapsed().as_secs()
+                );
+            }
+        });
+        if let Err(error) = reporter {
+            eprintln!("Cannot report tool preparation progress: {error}");
+        }
+        work()
+    })
+}
+
 pub(super) enum Event<'a> {
     Started(&'a str, Instant),
     Deferred(&'a str, String),
@@ -168,11 +196,11 @@ impl<'a> Results<'a> {
         started: Instant,
         mut logs: Option<&mut super::logs::Logs>,
     ) -> Result<(), String> {
-        let interval = Duration::from_secs(if io::stderr().is_terminal() { 5 } else { 60 });
+        let interval = progress_interval();
         // Compiler preparation precedes dispatch and is not in job timings.
         let dispatch = Instant::now();
-        let mut last = started;
-        let mut next = started + interval;
+        let mut last = dispatch;
+        let mut next = dispatch + interval;
         // Compare the same cadence in a terminal and a redirected run.
         // An opt-out run only wakes for progress or worker events.
         let cadence = Duration::from_secs(5);

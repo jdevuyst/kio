@@ -407,7 +407,9 @@ storage failure. Log retention is independent of `--no-history` and
 `--no-live`. The numbered files are verdicts and diagnostics, not a
 transcript of every child process.
 
-Check the printed seed before comparing draws. During execution,
+Check the printed seed before comparing draws. The selection precedes
+compiler and runner preparation. Keep this phase visible on slow starts
+and separate from the per-check timings. During execution,
 `kio-ci test run` reports elapsed time, finished, active and queued
 checks and the longest active check. Active includes workers waiting
 for permits. Progress goes to stderr every five seconds in a terminal

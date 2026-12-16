@@ -1360,6 +1360,37 @@ fn omitted_host_scripts_cannot_turn_an_empty_sweep_into_success() {
 }
 
 #[test]
+fn report_selection_before_preparing_the_compiler() {
+    let p = Project::new();
+    let id = "goldens/00_success/hello";
+    for (file, text) in [
+        ("expected.exit", "0\n"),
+        ("expected.stdout", ""),
+        ("expected.stderr", ""),
+        ("workdir/hello.pkg.kio", "build {\n target js {\n }\n}\n"),
+        ("run.args", "--protocol example"),
+    ] {
+        p.put(&format!("test-data/{id}/{file}"), text);
+    }
+    for live in [false, true] {
+        let mut command = p.command(env!("CARGO_BIN_EXE_kio-ci"));
+        command.args(["test", "run", id, "--impls=js", "--no-history"]);
+        if !live {
+            command.arg("--no-live");
+        }
+        let output = command.env("KIO_BIN", "").output().unwrap();
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{log}");
+        let before = log
+            .split_once("set KIO_BIN")
+            .unwrap_or_else(|| panic!("{log}"))
+            .0;
+        assert_eq!(before.contains("Selected 1 check."), live, "{log}");
+        assert!(!log.contains("PASS"), "{log}");
+    }
+}
+
+#[test]
 fn host_requests_preserve_package_and_protocol_and_never_downgrade_to_compilation() {
     let p = Project::new();
     let put =

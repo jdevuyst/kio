@@ -701,9 +701,11 @@ requested work was selected and reported even when the exit status is zero.
 
 ### Progress heartbeat: reading a long task while it runs
 
-The runner reports active checks and time since progress every five
-seconds on a terminal and every minute when redirected. A long compiler
-job can remain active without completing a check. Inspect the longest
+The runner reports progress every five seconds on a terminal and every
+minute when redirected. The first updates can show tool preparation
+while Cargo builds the compiler or host runners or waits for a permit.
+Once dispatch starts, look for the active count and the time since the
+last completion. A compiler job can remain active without finishing a check. Inspect the longest
 running task, machine load and available space before diagnosing a hang.
 `--no-live` defers console results until completion. Use
 [focused retries](../../ci/README.md#repeat-failures) on unchanged inputs.

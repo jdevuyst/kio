@@ -195,13 +195,25 @@ kio-ci test preview --profile=windows-ci --case-seed=review
 kio-ci test run --profile=windows-ci --case-seed=review
 ```
 
-This selects the scheduler self-test and crate tests, the compiler
-library tests, the smoke package and a sample of 100 JavaScript compile
-cases. The scheduler tests cover cancellation of a Windows job and its
-descendants. Use `--case-coverage=golden-compile:all` to expand the
-compile sweep. An explicit global choice such as `--sample-cases=5`
-replaces inherited caps. An explicit scope takes priority over that
-global choice in either argument order.
+Windows runs the scheduler self-test and crate tests, compiler library
+tests, the smoke package and a sample of `golden-compile`. The scheduler
+tests cover cancellation of a Windows job and its descendants.
+
+Both platforms draw up to 100 cases from `00_success` before checking
+which ones apply. Compiler-only cases run `kio check` or their declared
+script through Brush. For the remaining cases, the runner skips those
+that need a host script (`NeedsHostScript`) or lack a JavaScript target
+(`TargetAbsent`). It builds JavaScript for the rest, running `kio test`
+first where applicable. The sweep never executes generated JavaScript.
+
+The runner doesn't replace skipped cases. For example, a draw of 100
+with 17 exclusions runs 83 checks. The preview lists each exclusion
+and the operation for each runnable case.
+
+Use `--case-coverage=golden-compile:all` to expand the compile sweep.
+An explicit global choice such as `--sample-cases=5` replaces inherited
+caps. An explicit scope takes priority over that global choice in either
+argument order.
 
 The macOS profile runs the same scheduler checks and JavaScript
 compile sweep. It includes compiler integration tests, castle contract
@@ -217,7 +229,7 @@ kio-ci test run --profile=macos-ci --case-seed=review
 
 Use `--case-coverage=golden-compile:all` to expand just the compile sweep
 while keeping five castles. A host override such as `--impls=rust`
-changes the castle runs. The sweep always compiles to JavaScript.
+changes the castle runs. The compile sweep keeps JavaScript as its target.
 
 Run `kio-ci test run compiler-library` for the Windows job’s library tests
 or `kio-ci test run compiler-tests` for the macOS job’s compiler tests,
@@ -809,6 +821,12 @@ to leave local timing records untouched. This also works on a first run.
 It leaves compiler caches and live resource limits in effect.
 
 ### Time remaining
+
+The runner prints the selection before it prepares the compiler and host
+runners. During a long build or wait for those tools, it reports elapsed
+time every five seconds in a terminal or once a minute in logs. No check
+has started at this point. Preparation counts toward total run time.
+The estimate uses only work after dispatch.
 
 Live progress includes an approximate range when every selected job has
 at least three matching timings and enough work has finished to estimate

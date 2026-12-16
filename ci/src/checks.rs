@@ -565,16 +565,6 @@ fn execute(
         .contains_key(CI_WORKSPACE)
         .then(|| launcher::Snapshot::capture(root))
         .transpose()?;
-    let compilers = hygiene::compiler::Build::default();
-    let runs = cases::Run::prepare(
-        root,
-        &compilers,
-        options.keep_failed,
-        plan.values().filter_map(|task| match task {
-            Task::Case(job) => Some(job),
-            _ => None,
-        }),
-    )?;
     // Serial dispatch preserves the canonical order without changing the
     // shared admission limits or buffering a whole run of output in memory.
     let workers = if options.output != options::Output::Compare {
@@ -589,6 +579,17 @@ fn execute(
             limits::compiler_limit()
         );
     }
+    let compilers = hygiene::compiler::Build::default();
+    let mut cases = plan
+        .values()
+        .filter_map(|task| match task {
+            Task::Case(job) => Some(job),
+            _ => None,
+        })
+        .peekable();
+    let runs = results::preparing(live && cases.peek().is_some(), started, || {
+        cases::Run::prepare(root, &compilers, options.keep_failed, cases)
+    })?;
     let mut history = scope.and_then(|scope| {
         match history::History::open(root, scope, plan, runs.values(), workers) {
             Ok(history) => Some(history),
