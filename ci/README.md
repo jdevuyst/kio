@@ -795,12 +795,31 @@ ci/target/debug/kio-ci test run goldens/15_macro_error/warm_recheck_user_macro_d
 The limit belongs to this run. Other runs can use the remaining work slots.
 Omit `--jobs` to use as many slots as the scheduler makes available.
 
-Use `--shared-compiler-jobs=1` when only one compiler at a time fits
-in memory. This limit applies across worktrees of this repository.
-The smallest limit among waiting and active compiler requests wins.
-Already running compilers can finish. By default, the scheduler adjusts
-compiler concurrency to CPU and memory pressure. Both flags appear in
-the commands printed for failed checks.
+Use `--scheduler-compiler-jobs=1` when only one compiler at a time fits
+in memory. This sets the shared limit once as the run starts. Omit the
+flag to leave the current setting alone. Both job flags appear in the
+commands printed for failed checks.
+
+To inspect or change the limit from another terminal or worktree, run
+
+```sh
+kio-ci scheduler status
+kio-ci scheduler set --compiler-jobs=2
+kio-ci scheduler set --compiler-jobs=auto
+```
+
+Status shows active and waiting compiler requests. A new limit replaces
+the previous setting. Running compilers finish normally. A lower limit
+blocks new starts until enough compilers finish. A producer's own lower
+cap still applies. `auto` restores the default, which adjusts admissions
+to CPU and memory pressure. This does not change how many children a
+single Cargo invocation can start.
+
+An idle queue rejects changes. A setting lasts through gaps between
+compiler requests while a test run is alive. It expires when the last
+test run and compiler request exit. Live test runs report changes they
+observe on standard error. A run spanning multiple settings leaves no
+timing record for later runs.
 
 Use `--memory=low` to request smaller compiler working sets or
 `--memory=normal` to keep the toolchain defaults. With `--memory=auto`

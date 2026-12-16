@@ -246,6 +246,12 @@ The modifier also works with `--portability-set` or explicit languages. It
 prepares the requested test pool; ordinary language/set installation retains
 its development-only scope.
 
+If a pinned run reports a missing configuration snapshot after you change
+checkouts, rerun `toolchain install` with the languages and options you need.
+Include `--for-tests` for the pinned test pool. Each environment records the
+checkout’s mise configuration, so a change to one language can require
+refreshing another even when its compiler is already installed.
+
 Selecting Java installs and verifies both the JDK and Maven, including when
 Java is selected through a supported set or test environment.
 

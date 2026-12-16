@@ -794,6 +794,16 @@ impl ClaimEvaluationContext {
                 );
             }
         }
+        // An operator can replace the adaptive target while a request
+        // waits. A producer's own hard limit still applies.
+        if let Some(limit) = claims.compiler.jobs {
+            context.has_adaptive_claim = false;
+            context.fixed_capacity_min = Some(
+                limit
+                    .get()
+                    .min(context.fixed_capacity_min.unwrap_or(usize::MAX)),
+            );
+        }
         context.oldest_eligible_ticket = claims
             .claims()
             .iter()
@@ -1679,6 +1689,67 @@ mod tests {
             evaluation.blockers,
             DecisionBlockers::one(DecisionBlocker::AdaptiveCapacity)
         );
+    }
+
+    #[test]
+    fn abandoned_control_does_not_survive_a_process_exit() {
+        use crate::{CompilerSession, CompilerStatus};
+        const CHILD: &str = "KIO_TEST_EXIT_WITH_COMPILER_SESSION";
+        if let Some(dir) = std::env::var_os(CHILD) {
+            let _session =
+                CompilerSession::join(dir.into(), std::num::NonZeroUsize::new(2)).unwrap();
+            std::process::exit(37); // Leave without running any destructors.
+        }
+        let root = root("abandoned-control");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("abandoned_control_does_not_survive_a_process_exit")
+            .env(CHILD, &root)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(37));
+        let after = CompilerStatus::inspect(root.clone()).unwrap();
+        assert!(!after.live);
+        assert_eq!(after.setting.jobs, None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn operator_can_raise_and_lower_the_limit_between_requests() {
+        use crate::{CompilerSession, CompilerStatus};
+        let root = root("live-control");
+        let status = || CompilerStatus::inspect(root.clone()).unwrap();
+        let set = |n| CompilerStatus::set(root.clone(), std::num::NonZeroUsize::new(n)).unwrap();
+        let session = CompilerSession::join(root.clone(), std::num::NonZeroUsize::new(1)).unwrap();
+        let peer = CompilerSession::join(root.clone(), None).unwrap();
+        assert_eq!(session.initial, peer.initial);
+        let admission = CompilerAdmission::adaptive(root.clone()).unwrap();
+        let first = admission.acquire().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let waiter = std::thread::spawn(move || tx.send(admission.acquire().unwrap()).unwrap());
+        let start = std::time::Instant::now();
+        while status().waiting == 0 {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "second producer did not wait"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        set(2);
+        let second = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        waiter.join().unwrap();
+        assert_eq!(set(1).active, 2);
+        drop((first, second, session));
+        assert!(status().live);
+        assert_ne!(peer.initial, peer.current().unwrap());
+        assert_eq!(peer.current().unwrap().jobs.unwrap().get(), 1);
+        assert_eq!(set(0).setting.jobs, None);
+        set(3);
+        drop(peer);
+        let after = CompilerSession::join(root.clone(), None).unwrap();
+        assert_eq!(after.initial.jobs, None);
+        drop(after);
+        assert!(!status().live);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

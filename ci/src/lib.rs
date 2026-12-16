@@ -11,6 +11,7 @@ mod poc;
 pub mod proxy;
 pub mod reports;
 mod sample;
+pub mod scheduler;
 mod scratch;
 mod shell;
 pub mod toolchain;

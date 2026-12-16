@@ -119,13 +119,26 @@ fn main() {
         std::env::var("KIO_CI_SCHEDULE_JOBS").unwrap(),
         expected_jobs
     );
-    assert_eq!(std::env::var("KIO_CI_SCHEDULE_COMPILER_JOBS").unwrap(), "1");
-    if args == "dep fetch" && let Some(marker) = std::env::var_os("FETCH_READY") {
+    let inherited = if std::env::var_os("FETCH_READY").is_some() {
+        "3"
+    } else {
+        "1"
+    };
+    assert_eq!(
+        std::env::var("KIO_CI_SCHEDULE_COMPILER_JOBS").unwrap(),
+        inherited
+    );
+    if args == "dep fetch"
+        && let Some(marker) = std::env::var_os("FETCH_READY")
+    {
         let peer = std::path::PathBuf::from(std::env::var_os("PEER_READY").unwrap());
         fs::write(marker, []).unwrap();
         let start = std::time::Instant::now();
         while !peer.is_file() {
-            assert!(start.elapsed() < std::time::Duration::from_secs(60), "other fetch never started");
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(60),
+                "other fetch never started"
+            );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }

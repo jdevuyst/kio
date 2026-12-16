@@ -584,10 +584,19 @@ runs. Check a missing load reading and a change in available CPUs.
 A gap must not count as a quiet interval. Confirm that the summary
 cannot change admission or a verdict, and that `--no-history` disables it.
 
+Check that routine gate examples leave scheduling automatic. For
+scheduler changes, compare the same work under the old and new defaults.
+Separate first use, cache state, competing work and queue waits. Treat a
+manual limit as a diagnostic, and check the defaults again after repairs.
+
 Run two `--jobs=1` commands sharing two work slots. Check that each uses
 one worker and both can hold a slot together. An inherited single slot
-must still constrain `--jobs=2`. Verify that `--shared-compiler-jobs` reaches
-child compiler requests and contributes to the shared limit. Check focused
+must still constrain `--jobs=2`. Verify that `--scheduler-compiler-jobs` sets
+the shared limit once and a second run can join without resetting it.
+Check `scheduler status` and `scheduler set` across processes. Exercise
+raising, lowering, automatic mode, idle rejection, exit without cleanup,
+quiet intervals and notifications. Exclude mixed settings from timing
+history. Check focused
 replays retain both flags. Reject zero, overflow and
 repeated flags before starting work. Verify that the default still
 uses adaptive compiler admission. For Linux test a worker without a

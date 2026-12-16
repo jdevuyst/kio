@@ -1,8 +1,8 @@
 //! The worker limit belongs to this run. Only the compiler limit changes
 //! shared admission for the launcher and the programs it starts.
-use std::{env, num::NonZeroUsize, process::Command};
-
-const COMPILER: &str = "KIO_CI_SCHEDULE_COMPILER_JOBS";
+use crate::scheduler::{label, positive};
+use kio_ci_scheduler::{CompilerSession, CompilerSetting};
+use std::{num::NonZeroUsize, path::Path};
 
 #[derive(Default)]
 pub(super) struct Limits {
@@ -17,20 +17,14 @@ impl Limits {
         };
         let slot = match flag {
             "--jobs" => &mut self.workers,
-            "--shared-compiler-jobs" => &mut self.compiler,
+            "--scheduler-compiler-jobs" => &mut self.compiler,
             _ => return Ok(false),
         };
         if slot.is_some() {
             return Err(format!("repeated {flag}"));
         }
-        if n.bytes().all(|b| b.is_ascii_digit())
-            && let Ok(value) = n.parse()
-        {
-            *slot = Some(value);
-            Ok(true)
-        } else {
-            Err(format!("{flag} requires a positive integer"))
-        }
+        *slot = Some(positive(flag, n)?);
+        Ok(true)
     }
 
     pub fn is_set(&self) -> bool {
@@ -42,33 +36,50 @@ impl Limits {
         Ok(self.workers.map_or(capacity, |n| capacity.min(n.get())))
     }
 
-    // Set the shared compiler limit before acquiring permits or starting
-    // threads. Reuse the arguments so reproduction commands retain both flags.
-    pub fn install_compiler_limit(&self, args: &[String]) -> Result<Option<i32>, String> {
-        let Some(limit) = self.compiler else {
-            return Ok(None);
-        };
-        let value = limit.to_string();
-        if env::var(COMPILER).ok().as_ref() == Some(&value) {
-            return Ok(None);
-        }
-        let mut child = Command::new(env::current_exe().map_err(|e| e.to_string())?);
-        child.arg("test").args(args).env(COMPILER, value);
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            Err(format!("cannot apply scheduler limits: {}", child.exec()))
-        }
-        #[cfg(not(unix))]
-        {
-            child
-                .status()
-                .map(|s| Some(s.code().unwrap_or(1)))
-                .map_err(|e| format!("cannot apply scheduler limits: {e}"))
-        }
+    pub fn join(&self, root: &Path) -> Result<Monitor, String> {
+        let session = CompilerSession::join(crate::exec::schedule_root(root)?, self.compiler)?;
+        Ok(Monitor {
+            last: session.initial,
+            session,
+            reliable: true,
+        })
     }
 }
 
-pub(super) fn compiler_limit() -> String {
-    env::var(COMPILER).unwrap_or_else(|_| "adaptive".into())
+pub(super) struct Monitor {
+    session: CompilerSession,
+    last: CompilerSetting,
+    reliable: bool,
+}
+
+impl Monitor {
+    pub fn jobs(&self) -> Option<NonZeroUsize> {
+        self.last.jobs
+    }
+
+    // An unavailable observation must never stop collecting check results.
+    pub fn refresh(&mut self, live: bool) {
+        let current = match self.session.current() {
+            Ok(setting) => setting,
+            Err(error) => {
+                if self.reliable && live {
+                    eprintln!("Cannot observe shared compiler limit: {error}");
+                }
+                self.reliable = false;
+                return;
+            }
+        };
+        if live && self.last.jobs != current.jobs {
+            eprintln!(
+                "Shared compiler limit changed from {} to {}",
+                label(self.last.jobs),
+                label(current.jobs)
+            );
+        }
+        self.last = current;
+    }
+
+    pub fn unchanged(&self) -> bool {
+        self.reliable && self.last == self.session.initial
+    }
 }

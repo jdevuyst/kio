@@ -30,7 +30,9 @@ and the retired environment is gone from installation and test plans.
   for each separate environment. Update the owning pins and locks together.
   Remove unused overlays when a baseline retires. If the floor and latest
   share the same pin, verify the plan installs and tests it once. Keep
-  delegated manifests in sync.
+  delegated manifests in sync. After changing the pins, verify the
+  [configuration snapshots](../../topics/local-tools.md#toolchains-on-path-selected-execution-environments)
+  for all languages in the planned checks, including unchanged endpoints.
 - Run `kio-ci toolchain plan HOST --for-tests` and
   `kio-ci toolchain verify HOST --for-tests`. Record the selected executable
   and version. If the compiler uses an SDK supplied separately, identify the

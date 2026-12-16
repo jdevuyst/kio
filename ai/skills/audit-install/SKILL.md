@@ -92,6 +92,12 @@ against tracked online checkout configuration, outside verified execution's
 offline snapshot. Check that maintenance instructions update the real config/lock
 owners rather than a copied snapshot and work without account mise activation.
 
+Compare the [snapshot inputs](../../../ci/src/toolchain/snapshot.rs) with
+the recovery instructions. Try changing one overlay in an isolated checkout.
+Check whether a previously installed endpoint for another language still
+verifies. Follow the documented recovery with the intended test selection,
+then recheck both environments and the original checkout.
+
 For installed package-manager-backed helpers, compare the selected executable
 origin with its exact mise installation. Stale binaries in `CARGO_HOME/bin` or
 another account directory must not shadow a pinned optional report/audit tool.

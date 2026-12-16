@@ -37,6 +37,9 @@ in the [shared layout](../../kio-rs/src/output_layout.rs) alongside its inputs.
 Resolve omitted settings from the same field defaults as the writer. Check
 all declarations, including unselected outputs, when loading a package for
 analysis. Run this check on editor overlays and before reusing cached results.
+Check prepared manifests too. A complete in-memory project compares paths
+relative to its logical root without consulting the host filesystem. A
+partial editor overlay still needs the disk-backed project's alias checks.
 Keep formatting available to repair a conflicting package file.
 
 Checking the layout must not create files or directories. CLI and library

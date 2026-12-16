@@ -737,35 +737,35 @@ fn parse_package_file_list_with_parser(
 
     for (path, source, parsed_module) in parsed_files {
         let source = source?;
-        if let Some((entry, _)) = manifest
-            && path == &entry.file_path
-        {
-            sources.insert(path.clone(), source);
-            package_files.push(entry.clone());
-            continue;
-        }
         let filename = path
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        sources.insert(path.clone(), source.clone());
-
         if crate::file_kind::is_package_file(filename) {
             if path.parent() == Some(root) {
-                let entry = parse_package_manifest(path, &source)?;
+                let entry = match manifest {
+                    Some((entry, _)) if path == &entry.file_path => entry.clone(),
+                    _ => parse_package_manifest(path, &source)?,
+                };
                 if let Some(block) = &entry.package_file.build {
-                    crate::output_layout::Layout::check(root, block).map_err(
-                        |(span, message)| WalkError::Parse {
-                            path: path.clone(),
-                            source_text: source,
-                            error: Error::parse(span, message),
-                        },
-                    )?;
+                    use crate::output_layout::Layout;
+                    let result = if overlay.is_complete_for(root) {
+                        Layout::check_logical(block)
+                    } else {
+                        Layout::check(root, block)
+                    };
+                    result.map_err(|(span, message)| WalkError::Parse {
+                        path: path.clone(),
+                        source_text: source.clone(),
+                        error: Error::parse(span, message),
+                    })?;
                 }
                 package_files.push(entry);
             }
+            sources.insert(path.clone(), source);
             continue;
         }
+        sources.insert(path.clone(), source.clone());
 
         if crate::file_kind::is_dep_file(filename) {
             if path.parent() == Some(root) {

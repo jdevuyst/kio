@@ -75,33 +75,20 @@ fn verify(
             }
         }
     }
-    let marker = case.join("IS_KIO_PRIME");
+    let present = crate::corpus::prime_marker(case)?;
     if mode == Mode::Update {
+        let marker = case.join("IS_KIO_PRIME");
         let should_mark = found && rejection.is_none();
-        match marker.symlink_metadata() {
-            Ok(info) if !info.is_file() || info.len() != 0 => {
-                return Err(format!(
-                    "expected an empty regular marker at {}",
-                    marker.display()
-                ));
-            }
-            Ok(_) if !should_mark => {
-                fs::remove_file(&marker).map_err(|e| format!("{}: {e}", marker.display()))?;
-                println!("removed {}", marker.display());
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                if should_mark {
-                    fs::File::create_new(&marker)
-                        .map_err(|e| format!("{}: {e}", marker.display()))?;
-                    println!("created {}", marker.display());
-                }
-            }
-            Err(e) => return Err(format!("{}: {e}", marker.display())),
+        if present && !should_mark {
+            fs::remove_file(&marker).map_err(|e| format!("{}: {e}", marker.display()))?;
+            println!("removed {}", marker.display());
+        } else if !present && should_mark {
+            fs::File::create_new(&marker).map_err(|e| format!("{}: {e}", marker.display()))?;
+            println!("created {}", marker.display());
         }
         return Ok(());
     }
-    match (marker.is_file(), found, rejection) {
+    match (present, found, rejection) {
         (true, false, _) => Err("IS_KIO_PRIME present without any regular modules".into()),
         (true, _, Some(error)) => Err(format!(
             "IS_KIO_PRIME present but a module is not Kio′: {error}"
@@ -176,4 +163,45 @@ fn regular_module(source: &str) -> bool {
         .is_some_and(|rest| {
             rest.is_empty() || rest.starts_with("//") || rest.starts_with(char::is_whitespace)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checking_and_refreshing_agree_on_prime_marker_shape() {
+        let case = std::env::temp_dir().join(format!("kio-ci-prime-marker-{}", std::process::id()));
+        fs::create_dir(&case).unwrap();
+        let dir = case.join("workdir");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("example.kio"), "mod example;\n").unwrap();
+        let marker = case.join("IS_KIO_PRIME");
+        let run = |mode| verify(&dir, mode, |_| Ok(true));
+        run(Mode::Update).unwrap();
+        run(Mode::Check).unwrap();
+        fs::write(&marker, "\n").unwrap();
+        let rejects_marker = || {
+            let refresh = run(Mode::Update).unwrap_err();
+            assert!(refresh.contains("empty regular marker"));
+            assert_eq!(run(Mode::Check).unwrap_err(), refresh);
+            assert_eq!(crate::corpus::prime_marker(&case).unwrap_err(), refresh);
+        };
+        rejects_marker();
+        assert_eq!(fs::read(&marker).unwrap(), b"\n");
+        fs::remove_file(&marker).unwrap();
+        #[cfg(unix)]
+        {
+            let target = case.join("other");
+            fs::write(&target, "").unwrap();
+            std::os::unix::fs::symlink(&target, &marker).unwrap();
+            rejects_marker();
+            assert_eq!(fs::read_link(&marker).unwrap(), target);
+            fs::remove_file(&marker).unwrap();
+        }
+        fs::create_dir(&marker).unwrap();
+        rejects_marker();
+        assert!(marker.is_dir());
+        fs::remove_dir_all(case).unwrap();
+    }
 }

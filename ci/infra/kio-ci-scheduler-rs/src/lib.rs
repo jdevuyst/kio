@@ -8,6 +8,7 @@ mod compiler_trace;
 pub mod held_resources;
 mod process_supervisor;
 mod resource_admission;
+pub use resource_admission::control::{CompilerSession, CompilerSetting, CompilerStatus};
 pub mod self_test;
 mod service;
 pub use service::Service;

@@ -439,7 +439,7 @@ Evidence for total CI time must exercise the invocation agents are
 actually instructed to use, resolved from `AGENTS.md` and
 [`ai/topics/local-ci.md`](../../topics/local-ci.md) at measurement time. For the
 ordinary broad gate, check evidence for `kio-ci test run` with neither `--jobs` nor
-`--shared-compiler-jobs`; agent log-retention and supervision requirements still
+`--scheduler-compiler-jobs`; agent log-retention and supervision requirements still
 apply. Fixed numeric overrides are useful for controlled attribution or a
 deliberate constraint, but they earn no credit for default-path performance and
 must not become a magic number in routine agent guidance. The production

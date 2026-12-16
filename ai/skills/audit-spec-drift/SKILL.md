@@ -134,7 +134,10 @@ Check omitted defaults, disabled outputs and unselected targets. Exercise
 equal and nested paths in both directions, aliases through symlinks, and
 missing names that coincide only on some filesystems. Verify rejection by
 package checks, tests, editor analysis and both builders, including warm
-cache hits. Keep package formatting usable. Check that failed writes leave
+cache hits. Compare typechecking and single-target compilation through
+`Sources::from_dir` and `Sources::from_files`. Both must check unselected
+targets. A complete source map must work without a directory on disk.
+Keep package formatting usable. Check that failed writes leave
 inputs and existing outputs intact and that the shared probe leaves no files.
 For each kind, find both the early registration and the writer's call to
 shared admission. Exercise the reduced Kio′ CLI independently when package

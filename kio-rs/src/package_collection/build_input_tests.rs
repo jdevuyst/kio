@@ -168,6 +168,18 @@ fn file_parses_overlap_and_merge_in_input_order() {
 }
 
 #[test]
+fn complete_inputs_check_layouts_without_a_disk_root() {
+    let root = PathBuf::from("virtual");
+    let path = root.join("app.pkg.kio");
+    let source = r#"pkg app; build { target js { out "out/js"; } }"#;
+    let overlay = SourceOverlay::complete(
+        root.clone(),
+        BTreeMap::from([(path.clone(), source.into())]),
+    );
+    parse_package_file_list(&root, &overlay, &[path], None).expect("valid virtual output");
+}
+
+#[test]
 fn file_parse_errors_keep_input_order_across_read_and_manifest_errors() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

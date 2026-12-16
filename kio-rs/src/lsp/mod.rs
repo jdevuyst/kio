@@ -1,21 +1,8 @@
 //! LSP server entry point (`kio lsp`).
 //!
-//! Surface: live diagnostics, hover, goto-definition,
-//! find-references, document highlights, document symbols, folding
-//! ranges, completion, formatting, semantic tokens, rename, inlay
-//! hints, and signature help. The server speaks JSON-RPC over stdio (the LSP default;
-//! every editor client supports it), accepts the handshake (`initialize` / `initialized` /
-//! `shutdown` / `exit`), the sync-event quad (`textDocument/didOpen` /
-//! `didChange` / `didSave` / `didClose`), emits
-//! `textDocument/publishDiagnostics`, and handles
-//! `textDocument/hover`, `textDocument/definition`,
-//! `textDocument/references`, `textDocument/documentHighlight`,
-//! `textDocument/documentSymbol`,
-//! `textDocument/foldingRange`, `textDocument/completion`,
-//! `textDocument/formatting`, `textDocument/semanticTokens/full`,
-//! `textDocument/prepareRename`, `textDocument/rename`, and
-//! `textDocument/codeAction`, `textDocument/inlayHint`, and
-//! `textDocument/signatureHelp`.
+//! The server speaks JSON-RPC over stdio. See `server_capabilities`
+//! for the advertised features and `dispatch_request` for their handlers.
+//! Document changes schedule analysis and publish diagnostics asynchronously.
 //!
 //! Architecture:
 //!
@@ -305,9 +292,8 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 ///   inferred type-argument hints recorded in the latest typed
 ///   snapshot.
 /// - `codeActionProvider = { codeActionKinds: ["quickfix", "source.fixAll", "refactor.rewrite"], resolveProvider: true }`
-///   — respond to `textDocument/codeAction` by turning compiler
-///   fixes carried in diagnostic data into quick fixes and lazily
-///   resolving workspace-derived quick fixes.
+///   — offer diagnostic fixes, bulk fixes and refactorings. Resolve
+///   deferred edits through `codeAction/resolve`.
 ///
 /// The "advertise only what's implemented" rule keeps the server
 /// honest about its surface; editors infer "no X" from the
@@ -451,16 +437,7 @@ fn main_loop(
     }
 }
 
-/// Dispatch a client request to the appropriate handler and return
-/// the JSON-RPC response. Handles:
-/// `textDocument/hover`, `textDocument/definition`,
-/// `textDocument/references`, `textDocument/documentSymbol`,
-/// `textDocument/foldingRange`, `textDocument/completion`,
-/// `textDocument/formatting`, `textDocument/semanticTokens/full`,
-/// `textDocument/prepareRename`, `textDocument/rename`, and
-/// `textDocument/codeAction`, `textDocument/inlayHint`, and
-/// `textDocument/signatureHelp`.
-/// Unrecognized requests get a `MethodNotFound` error.
+/// Route a client request or return `MethodNotFound` for an unknown method.
 fn dispatch_request(
     req: lsp_server::Request,
     state: &mut ServerState,

@@ -186,6 +186,7 @@ impl<'a> History<'a> {
         plan: &'a BTreeMap<String, Task>,
         runs: impl IntoIterator<Item = &'r super::cases::Run>,
         workers: usize,
+        compiler_jobs: Option<std::num::NonZeroUsize>,
     ) -> Result<Self, String> {
         let store = Store(scratch::machine_directory(root, "scheduling")?);
         let mut environment = DefaultHasher::new();
@@ -194,6 +195,7 @@ impl<'a> History<'a> {
             std::env::consts::ARCH,
             workers,
             std::env::var_os("KIO_CI_SCHEDULE_COMPILER_JOBS"),
+            compiler_jobs,
         )
             .hash(&mut environment);
         for run in runs {
@@ -401,7 +403,8 @@ mod tests {
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        let open = |workers| History::open(root, Scope::Focused, &plan, None, workers).unwrap();
+        let open =
+            |workers| History::open(root, Scope::Focused, &plan, None, workers, None).unwrap();
         let id = plan.last_key_value().unwrap().0.as_str();
         let mut cancelled = open(2);
         cancelled.record(id, Duration::from_secs(100));

@@ -58,6 +58,8 @@ instruction to install them. For a full Linux environment use
 core setup. `--for-tests` explicitly prepares the shared lower and upper
 sampling pool; ordinary language/set installation remains development-only.
 Use `kio-ci toolchain plan --supported-set --for-tests` to inspect it without installing target-language tools.
+After pin changes, check the [configuration snapshots](../../topics/local-tools.md#toolchains-on-path-selected-execution-environments)
+for every environment in the requested run, including unchanged languages.
 Linux system libraries route through mise bootstrap and may need administrative
 privileges.
 On macOS, core setup's Python helper dependency is best-effort and warns before

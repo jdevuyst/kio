@@ -181,13 +181,8 @@ impl Parser {
         matches!(self.peek_kind_at(2), Some(k) if k.is_sym("="))
     }
 
-    /// Consume zero or more consecutive comma tokens. Returns `true`
-    /// if at least one comma was advanced past. Comma-separated
-    /// productions accept any number of commas in any position —
-    /// leading, repeated between items, and trailing — all collapsing
-    /// to the same AST as the canonical one-comma-per-separator
-    /// layout. Mirrors the `Parser::skip_commas` helper in
-    /// `kio-rs/src/parser.rs`. See specs/prime.md § Grammar.
+    /// Repeated commas mark one boundary. The enclosing production
+    /// decides whether another item can follow that boundary.
     fn skip_commas(&mut self) -> bool {
         let mut any = false;
         while matches!(self.peek_kind(), Some(TokenKind::Comma)) {
@@ -1221,8 +1216,7 @@ impl Parser {
         Ok(())
     }
 
-    /// True iff the next token can begin a `type_atom`. Mirrors
-    /// `kio-rs/src/parser.rs::peek_starts_type_atom`.
+    /// A run of product or sum separators can also end the chain.
     fn peek_starts_type_atom(&self) -> bool {
         self.at_sym(".")
             || self.at_sym("!")

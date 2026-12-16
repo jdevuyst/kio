@@ -372,10 +372,13 @@ Use `--jobs=N` for a per-run worker limit. Keep the scheduler's inherited
 with two work slots and verify both can hold a slot simultaneously.
 A child already holding a work permit can only reuse that permit.
 
-`--shared-compiler-jobs=N` overrides `KIO_CI_SCHEDULE_COMPILER_JOBS`
-for the invocation and its children. Each compiler request contributes its
-cap to the shared scheduler. Keep both flags in focused retries. Reducing
-concurrency does not change the workload.
+`--scheduler-compiler-jobs=N` sets the active queue limit once. An
+unflagged run joins without changing it. Keep the setting independent of
+the environment inherited by child processes. Test changes from another
+worktree, waiting requests, completion, crashes and quiet intervals.
+Verify `kio-ci scheduler status`, `scheduler set --compiler-jobs=N` and
+`auto` against the same queue used for admission. Keep both job flags in
+focused retries. Changing concurrency must preserve coverage.
 
 Test compiler admission with a single slot and a child that requests it
 again. The child must finish while its parent holds the slot.

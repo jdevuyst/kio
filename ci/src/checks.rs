@@ -285,7 +285,7 @@ Use test preview to inspect the selected checks before running them.
   --case-coverage=SUITE:POLICY              Override golden-compile, goldens, kio-prime, dyn-load-prime, castles, poc, emissions or contrib with all, sample or N.
   --exclude=PATH                            Omit a selected check or group.
   --jobs=N                                  Limit checks running at once in this run.
-  --shared-compiler-jobs=N                  Limit compiler jobs across worktrees of this repository (adaptive by default).
+  --scheduler-compiler-jobs=N               Set the shared compiler limit once across worktrees. Omit to leave it unchanged.
   --memory=auto|normal|low                  Request lower memory use from supported runners.
   --cache-base=DIR                          Use a custom runner cache for one suite.
   --keep-failed                             Retain failed scripted case directories for inspection.
@@ -456,13 +456,8 @@ pub fn test(root: &Path, args: &[String]) -> Result<i32, String> {
             if options.no_history && action == "preview" {
                 return Err("--no-history only applies to test run".into());
             }
-            if options.limits.is_set() {
-                if action == "preview" {
-                    return Err("--jobs and --shared-compiler-jobs only apply to test run".into());
-                }
-                if let Some(status) = options.limits.install_compiler_limit(args)? {
-                    return Ok(status);
-                }
+            if options.limits.is_set() && action == "preview" {
+                return Err("--jobs and --scheduler-compiler-jobs only apply to test run".into());
             }
             if options.keep_failed && action == "preview" {
                 return Err("--keep-failed only applies to test run".into());
@@ -581,11 +576,12 @@ fn execute(
     } else {
         options.limits.workers(plan.len())?
     };
+    let mut monitor = options.limits.join(root)?;
     if live {
         eprintln!(
             "Selected {}. Workers: {workers}. Shared compiler limit: {}",
             results::count(plan.len()),
-            limits::compiler_limit()
+            crate::scheduler::label(monitor.jobs())
         );
     }
     let compilers = hygiene::compiler::Build::default();
@@ -596,11 +592,15 @@ fn execute(
             _ => None,
         })
         .peekable();
-    let runs = results::preparing(live && cases.peek().is_some(), started, || {
-        cases::Run::prepare(root, &compilers, options.keep_failed, cases)
-    })?;
+    let runs = results::preparing(
+        live && cases.peek().is_some(),
+        started,
+        &mut monitor,
+        || cases::Run::prepare(root, &compilers, options.keep_failed, cases),
+    )?;
+    monitor.refresh(live);
     let mut history = scope.and_then(|scope| {
-        match history::History::open(root, scope, plan, runs.values(), workers) {
+        match history::History::open(root, scope, plan, runs.values(), workers, monitor.jobs()) {
             Ok(history) => Some(history),
             Err(error) => {
                 eprintln!("Scheduling history unavailable: {error}");
@@ -636,6 +636,7 @@ fn execute(
             results.collect(
                 receive,
                 history.as_mut(),
+                live.then_some(&mut monitor),
                 live,
                 started,
                 logs.as_deref_mut(),
@@ -643,7 +644,12 @@ fn execute(
         },
     )?;
     let status = results.report(plan, live, started.elapsed(), replay)?;
-    if let Some(history) = history
+    monitor.refresh(live);
+    if history.is_some() && !monitor.unchanged() {
+        if live {
+            eprintln!("Compiler limit changed or unavailable. Skipping scheduling history.");
+        }
+    } else if let Some(history) = history
         && let Err(e) = history.save()
     {
         eprintln!("Cannot save scheduling history: {e}");

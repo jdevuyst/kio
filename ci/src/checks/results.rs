@@ -17,7 +17,12 @@ fn progress_interval() -> Duration {
 
 // Cargo can wait for a permit or build tools before any case can start.
 // Dropping the sender wakes the reporter even on an error or unwind.
-pub(super) fn preparing<T>(live: bool, started: Instant, work: impl FnOnce() -> T) -> T {
+pub(super) fn preparing<T>(
+    live: bool,
+    started: Instant,
+    monitor: &mut super::limits::Monitor,
+    work: impl FnOnce() -> T,
+) -> T {
     if !live {
         return work();
     }
@@ -25,7 +30,13 @@ pub(super) fn preparing<T>(live: bool, started: Instant, work: impl FnOnce() -> 
         let (_stop, done) = std::sync::mpsc::channel::<()>();
         let interval = progress_interval();
         let reporter = std::thread::Builder::new().spawn_scoped(scope, move || {
-            while let Err(RecvTimeoutError::Timeout) = done.recv_timeout(interval) {
+            let mut next = Instant::now() + interval;
+            while let Err(RecvTimeoutError::Timeout) = done.recv_timeout(Duration::from_secs(5)) {
+                monitor.refresh(true);
+                if Instant::now() < next {
+                    continue;
+                }
+                next = Instant::now() + interval;
                 eprintln!(
                     "{}s elapsed  preparing compiler and runner binaries before the first check",
                     started.elapsed().as_secs()
@@ -192,6 +203,7 @@ impl<'a> Results<'a> {
         &mut self,
         events: Receiver<Event<'_>>,
         mut history: Option<&mut super::history::History<'_>>,
+        mut monitor: Option<&mut super::limits::Monitor>,
         live: bool,
         started: Instant,
         mut logs: Option<&mut super::logs::Logs>,
@@ -206,7 +218,7 @@ impl<'a> Results<'a> {
         let cadence = Duration::from_secs(5);
         let mut sample = dispatch + cadence;
         loop {
-            let wake = if history.is_some() {
+            let wake = if history.is_some() || monitor.is_some() {
                 next.min(sample)
             } else {
                 next
@@ -261,11 +273,21 @@ impl<'a> Results<'a> {
                 }
             }
             let now = Instant::now();
+            if now >= sample
+                && let Some(monitor) = monitor.as_deref_mut()
+            {
+                monitor.refresh(true);
+                if history.is_none() {
+                    sample = now + cadence;
+                }
+            }
             let mut range = None;
             if let Some(data) = history.as_deref_mut()
                 && (now >= sample || (now >= next && live))
             {
-                range = self.remaining(now, dispatch, &data.forecast);
+                if monitor.as_ref().is_none_or(|m| m.unchanged()) {
+                    range = self.remaining(now, dispatch, &data.forecast);
+                }
                 if now >= sample {
                     data.monitor.tick(now.duration_since(dispatch), range);
                     sample = now + cadence;
@@ -363,7 +385,7 @@ impl<'a> Results<'a> {
                 let settings = replay.iter().map(String::as_str).filter(|s| {
                     matches!(*s, "--no-history" | "--keep-logs" | "--keep-failed")
                         || s.starts_with("--jobs=")
-                        || s.starts_with("--shared-compiler-jobs=")
+                        || s.starts_with("--scheduler-compiler-jobs=")
                         || s.starts_with("--memory=")
                 });
                 print_command(
@@ -523,7 +545,7 @@ mod tests {
                 tx.send(event).unwrap();
             }
             drop(tx);
-            results.collect(rx, None, false, start, None)
+            results.collect(rx, None, None, false, start, None)
         };
         observe(vec![
             Event::Started("case", start),

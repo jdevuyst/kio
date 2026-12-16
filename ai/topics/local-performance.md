@@ -55,13 +55,14 @@ On constrained CPU or memory, start with the scoped checks named in [`local-ci.m
 On many-core machines, start with default work and compiler admission.
 When investigating oversubscription, distinguish the number of concurrent
 checks in this run (`--jobs`), compiler capacity across worktrees
-(`--shared-compiler-jobs`) and parallelism
+(`--scheduler-compiler-jobs`) and parallelism
 within a Cargo invocation (`CARGO_BUILD_JOBS`). Compare CPU and elapsed
 time where available. A slow job with modest CPU usage may be waiting
 for I/O, a lock or compiler capacity.
 
 Measure the ordinary broad-gate performance target with both scheduler overrides
-omitted. A run with a numeric `--jobs` or `--shared-compiler-jobs` value is a useful
+omitted and check `kio-ci scheduler status` for an existing override.
+A run with a numeric `--jobs` or `--scheduler-compiler-jobs` value is a useful
 controlled diagnostic, but it cannot establish the performance of the default
 scheduler path.
 
@@ -298,38 +299,28 @@ commands and native runner compilers. Adaptive feedback adjusts new admissions
 within live CPU and explicit fixed ceilings; fixed-only activity ignores the
 feedback record; see the [policy](../../ci/infra/kio-ci-scheduler-rs/README.md#omitted-compiler-capacity).
 Warm runner-artifact hits take no permit; Cargo admission covers the whole top-level
-invocation, including an incremental no-op. A newly started lower
-`--shared-compiler-jobs` request takes effect while active producers drain. If
-additional commands deliberately bypass this protocol, several cold `kio-rs`
-builds can still exhaust memory in a constrained local environment. Options:
-
-- Let one cold `kio-rs` build finish before starting another.
-- Use `sccache` so cacheable rustc work shared across worktrees becomes fast reads.
-- Prefer the default shared compiler cap before serializing whole Cargo invocations; it bounds admitted Cargo/native-compiler work while runner-cache hits and non-compiler work continue.
-- Prefer one broad `kio-ci test run --sample-impls` gate at a time when broad runs contend on more than compiler memory; its scheduler leaves useful non-Cargo work parallel.
-- Set `KIO_CI_SERIALIZE_CARGO=1` as described in [`local-tools.md`](local-tools.md) § Scheduler-native Cargo serialization when multiple launched commands or sibling worktrees should serialize whole Cargo invocations.
-- Set `CARGO_BUILD_JOBS=1` when a single heavy build's internal parallelism strains the machine. This caps one build; it does not coordinate across separate cargo processes.
-
-Cargo serialization is best reserved for cold builds. Serializing incremental rebuilds can turn the capacity-one resource into the bottleneck.
+invocation, including an incremental no-op. Start ordinary runs with automatic scheduling.
+If concurrent work causes pressure or long stalls, identify the jobs
+occupying the queue, the time spent waiting and the parallelism inside
+each admitted command. Check for unrelated work and inherited overrides.
+Reproduce with the smallest representative workload and repair the
+scheduler if its policy is at fault. Verify the same work with defaults.
 
 ### Fanning out building agents
 
-Launching N background agents can still produce N build requests, but top-level
-repository Cargo commands through `kio-ci exec cargo`, compiler-producing Kio
-commands in the test harness, and native runner compiles coordinate
-automatically through the shared compiler resource. Size its capacity from
-measurement rather than discovering the ceiling through the OS out-of-memory
-killer:
+Sibling worktrees share compiler admission. Route builds through the
+scheduler and let it decide when they may overlap. Keep cache hits and
+non-compiler work free to proceed. Account for intentional bypasses
+when interpreting demand.
 
-- With ample memory and cores, keep the conservative adaptive compiler admission unless measurement justifies an explicit fixed `--shared-compiler-jobs` value; concurrent cross-worktree builds are correct, and warm runner-cache hits consume no permit.
-- On a memory-constrained machine, lower `--shared-compiler-jobs` for participating commands before serializing whole Cargo invocations. An OOM-killed `rustc` surfaces as a spurious build or golden failure, not a compiler finding; re-verify it, and never reshape a golden to dodge it.
-- Direct compiler commands and `KIO_CI_SCHEDULE=DISABLE` are outside this protection. Use them only at an intentional boundary, and account for their memory alongside admitted producers.
-
-The optional `cargo` resource remains the stronger option: it serializes whole
-Cargo invocations, so one agent compiles while the rest block even when the
-compiler resource would admit another. Use it only when Cargo-wide
-serialization itself is required; otherwise the compiler resource preserves
-more overlap by admitting non-compiler work and warm hits.
+Reserve manual limits for controlled comparisons, protecting an active
+machine or a measured constraint automatic scheduling cannot yet handle.
+Choose the narrowest control and record its reason, scope, effect and
+how to restore defaults. A fixed queue limit replaces adaptive admission.
+Serializing entire Cargo invocations can delay even incremental builds.
+A run with overrides cannot establish the performance of the defaults.
+An exit status alone cannot diagnose memory exhaustion. Inspect the
+evidence and replay the original check without weakening it.
 
 Watch for a **scheduler resource retained by a lazily spawned daemon**. The
 exact symptom is platform-specific:

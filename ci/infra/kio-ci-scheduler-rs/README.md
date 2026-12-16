@@ -210,9 +210,17 @@ accounting of hidden resource domains or future allocation bursts. Even one
 arbitrary compiler command can exhaust memory; this policy makes no universal
 OOM guarantee.
 
-`--shared-compiler-jobs=<N>` remains an explicit fixed override, never inferred from
-a command name. Admission stays prospective and lease-based: pressure neither
-suspends nor terminates already-admitted commands.
+`--scheduler-compiler-jobs=<N>` sets a shared limit once. The CLI can
+inspect or replace it with `scheduler status` or `scheduler set`.
+A numeric setting replaces the adaptive target. The smallest active or
+pending producer cap still applies. Automatic mode restores feedback.
+Admission changes never suspend or terminate running commands.
+
+Test runs hold shared locks on `compiler/runs.lock` through preparation
+and execution. The compiler state lock serializes joins, edits and
+admission. A scan discards `limit-v1` if no run or request is alive, even
+after a crash. The revision changes on each actual edit so a run can
+detect a brief change back to its original setting between observations.
 
 ## Compiler-admission trace
 

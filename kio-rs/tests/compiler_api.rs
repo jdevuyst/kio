@@ -125,9 +125,52 @@ fn a_closed_project_does_not_create_its_configured_cache() {
         ("api.kio", "mod api; pub fn run() -> . { () }"),
     ])
     .unwrap();
-    assert!(typecheck(&input).is_ok());
-    assert!(compile(&input, Path::new("app.pkg.kio"), "js").is_ok());
+    typecheck(&input).unwrap();
+    compile(&input, Path::new("app.pkg.kio"), "js").unwrap();
     assert!(!cache.exists());
+}
+
+#[test]
+fn disk_and_memory_projects_check_unselected_outputs() {
+    let api = "mod api; pub fn run() -> . { () }";
+    let path = Path::new("app.pkg.kio");
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("api.kio"), api).unwrap();
+    let disk = Sources::from_dir(dir.path()).unwrap();
+    for (other, conflict) in [
+        (r#"target rust { out "lib" }"#, false),
+        (r#"target rust { out "out-sibling" }"#, false),
+        (r#"target rust { out "../out" }"#, false),
+        (r#"target rust { out "out" }"#, true),
+        (r#"target rust { out "out/nested" }"#, true),
+        (r#"target rust { out "lib/../out" }"#, true),
+        (r#"docs { md_src "guide"; html_out "site" }"#, false),
+        (r#"docs { md_src "guide"; html_out "out/site" }"#, true),
+        (r#"docs { md_src "."; html_out "../site" }"#, true),
+    ] {
+        let source = format!(
+            r#"pkg app; bridge {{ api }} build {{ target js {{ out "out"; }}; {other}; }}"#
+        );
+        fs::write(dir.path().join(path), &source).unwrap();
+        let memory =
+            Sources::from_files([("app.pkg.kio", source.as_str()), ("api.kio", api)]).unwrap();
+        for input in [&memory, &disk] {
+            for result in [
+                compile(input, path, "js").map(|_| ()),
+                typecheck(input).map(|_| ()),
+            ] {
+                if conflict {
+                    let error = result.unwrap_err();
+                    let first = &error.diagnostics()[0];
+                    assert!(first.message().contains("overlap"), "{other}: {error:?}");
+                    assert_eq!(first.location().unwrap().file(), Some(path));
+                } else {
+                    result.unwrap();
+                }
+            }
+        }
+        assert!(!dir.path().join("out").exists());
+    }
 }
 
 #[test]

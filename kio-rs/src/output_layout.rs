@@ -2,7 +2,9 @@
 //! before selecting outputs, then prove native separation before publication.
 use crate::ast::{BlockFieldValue, BuildBlock, BuildBlockDocs};
 use crate::config_fields::{HTML_OUT, MD_OUT};
-use crate::path_comparison::{ClaimPlacement, DirectoryClaims, normalize, trees_overlap};
+use crate::path_comparison::{
+    ClaimPlacement, DirectoryClaims, logical_path, logical_trees_overlap, normalize, trees_overlap,
+};
 use crate::path_display::DisplayPath;
 use crate::span::Span;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +21,7 @@ struct Tree {
 
 #[derive(Debug, Default)]
 pub(crate) struct Layout {
+    logical: bool,
     trees: Vec<Tree>,
 }
 
@@ -59,12 +62,16 @@ impl Layout {
         input: bool,
         span: Span,
     ) -> Result<(), (Span, String)> {
-        let path = normalize(path).map_err(|e| {
-            (
-                span,
-                format!("cannot resolve {label} ({}): {e}", DisplayPath(path)),
-            )
-        })?;
+        let path = if self.logical {
+            logical_path(path)
+        } else {
+            normalize(path).map_err(|e| {
+                (
+                    span,
+                    format!("cannot resolve {label} ({}): {e}", DisplayPath(path)),
+                )
+            })?
+        };
         self.trees.push(Tree {
             label,
             path,
@@ -104,9 +111,14 @@ impl Layout {
     }
 
     pub fn validate(&self) -> Result<(), (Span, String)> {
+        let overlap = if self.logical {
+            logical_trees_overlap
+        } else {
+            trees_overlap
+        };
         for (i, tree) in self.trees.iter().enumerate() {
             for peer in &self.trees[..i] {
-                if !(tree.input && peer.input) && trees_overlap(&tree.path, &peer.path) {
+                if !(tree.input && peer.input) && overlap(&tree.path, &peer.path) {
                     return Err((
                         tree.span,
                         format!(
@@ -121,6 +133,17 @@ impl Layout {
             }
         }
         Ok(())
+    }
+
+    /// Only the relationships between a package's declarations matter
+    /// in a complete source map. Its internal prefix is private.
+    pub fn check_logical(block: &BuildBlock) -> Result<(), (Span, String)> {
+        let mut layout = Self {
+            logical: true,
+            ..Self::default()
+        };
+        layout.collect(Path::new(""), block)?;
+        layout.validate()
     }
 
     pub fn check(root: &Path, block: &BuildBlock) -> Result<(), (Span, String)> {

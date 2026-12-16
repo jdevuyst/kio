@@ -241,9 +241,17 @@ For GitHub Actions, use `--format=github` through the shared setup action.
 A missing tool or a tool from the wrong store is a provisioning error.
 See [installation](../../INSTALL.md) for setup and helper selection.
 
-Verified execution uses an offline configuration snapshot. Upstream version
-discovery and native lock regeneration instead run the pinned bootstrap
-executable from an ordinary shell against the tracked checkout configuration;
+Verified execution uses an offline configuration snapshot. The
+[snapshot inputs](../../ci/src/toolchain/snapshot.rs) include all tracked
+mise environments. Adding, changing or removing one overlay or lock can
+invalidate the selection for every language. After such edits, verify
+the whole selection needed by the planned checks. Use the
+[setup procedure](../../INSTALL.md#select-target-language-toolchains)
+for missing snapshots. Verify again with the same flags. A successful
+development check alone does not cover the separate test environments.
+
+Upstream version discovery and native lock regeneration run the pinned
+bootstrap executable from an ordinary shell against the tracked checkout configuration;
 see [upgrade-deps](../skills/upgrade-deps/SKILL.md) for that maintenance path.
 Do not update pins or locks inside an activated snapshot.
 
@@ -399,13 +407,15 @@ but does not count or cap Cargo's individual `rustc` children.
 Cargo retains ordinary admission; its nested compilers inherit that class.
 The additional one-tree precaution for measured large native input closures
 does not bound Cargo's internal fan-out or unmeasured native commands.
-Omitting `--shared-compiler-jobs` uses paced, best-effort CPU/memory feedback within
+An automatic queue uses paced, best-effort CPU/memory feedback within
 live CPU and fixed-capacity limits. See
 [Shared work, Cargo, and compiler admission](local-ci.md#shared-work-cargo-and-compiler-admission)
 for the policy and its limits.
-Use `kio-ci test run --shared-compiler-jobs=N` for a fixed shared capacity.
-Sibling
-worktrees have separate `target/` directories, while Cargo coordinates access
+Use `kio-ci test run --scheduler-compiler-jobs=N` to set a fixed shared
+capacity at startup. Omit it to join without changing the limit. Use
+`kio-ci scheduler status` to check the setting or `kio-ci scheduler set
+--compiler-jobs=auto` to restore automatic scheduling.
+Sibling worktrees have separate `target/` directories, while Cargo coordinates access
 to the shared package cache under `CARGO_HOME`.
 
 `KIO_CI_SCHEDULE=DISABLE` is the sole explicit scheduler bypass. It skips all

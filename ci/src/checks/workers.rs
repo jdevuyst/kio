@@ -170,7 +170,7 @@ mod tests {
                         active.fetch_sub(1, SeqCst);
                         verdict
                     },
-                    |rx| results.collect(rx, None, false, started, logs.as_deref_mut()),
+                    |rx| results.collect(rx, None, None, false, started, logs.as_deref_mut()),
                 )?;
                 results.report(&BTreeMap::from(plan), false, started.elapsed(), &[])
             })

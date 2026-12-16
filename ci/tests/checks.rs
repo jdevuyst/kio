@@ -261,7 +261,7 @@ fn test_help_precedes_platform_and_tool_selection() {
     );
     assert!(
         help.lines()
-            .any(|line| line.contains("--shared-compiler-jobs=N")
+            .any(|line| line.contains("--scheduler-compiler-jobs=N")
                 && line.contains("across worktrees"))
     );
     for command in ["run", "preview"] {
@@ -1027,6 +1027,28 @@ printf 'private\n' > generated
 }
 
 #[test]
+fn scheduler_does_not_configure_an_idle_queue() {
+    let p = Project::new();
+    let status = || p.invoke("scheduler", &["status"], 0);
+    assert!(status().contains("idle"));
+    for value in ["0", "1", "auto", "1.5", "-3", "", "false"] {
+        let message = p.invoke(
+            "scheduler",
+            &["set", &format!("--compiler-jobs={value}")],
+            2,
+        );
+        let reason = if matches!(value, "1" | "auto") {
+            "idle"
+        } else {
+            "positive integer"
+        };
+        assert!(message.contains(reason), "{message}");
+    }
+    assert!(status().contains("auto"));
+    p.test(&["run", BUDGET, "--shared-compiler-jobs=1"], 2);
+}
+
+#[test]
 fn work_limits_are_positive_unique_and_retained_on_reruns() {
     let p = Project::new();
     p.put("AGENTS.md", "guidance");
@@ -1036,7 +1058,7 @@ fn work_limits_are_positive_unique_and_retained_on_reruns() {
             SKILLS,
             BUDGET,
             "--jobs=1",
-            "--shared-compiler-jobs=2",
+            "--scheduler-compiler-jobs=2",
             "--memory=low",
             "--no-history",
         ],
@@ -1046,14 +1068,14 @@ fn work_limits_are_positive_unique_and_retained_on_reruns() {
     assert!(log.contains("Shared compiler limit: 2"), "{log}");
     assert!(
         log.contains(&format!(
-            "kio-ci test run {SKILLS} --jobs=1 --shared-compiler-jobs=2 --memory=low --no-history"
+            "kio-ci test run {SKILLS} --jobs=1 --scheduler-compiler-jobs=2 --memory=low --no-history"
         )),
         "{log}"
     );
     p.test(&["run", BUDGET, "--memory="], 2);
     p.test(&["run", BUDGET, "--memory=lower"], 2);
     p.test(&["run", BUDGET, "--memory=normal", "--memory=low"], 2);
-    for flag in ["--jobs", "--shared-compiler-jobs"] {
+    for flag in ["--jobs", "--scheduler-compiler-jobs"] {
         for n in ["", "+1", "-1", "0", "1.5", "18446744073709551616"] {
             p.test(&["run", BUDGET, &format!("{flag}={n}")], 2);
         }
@@ -1080,21 +1102,21 @@ fn local_jobs_do_not_throttle_a_sibling_run() {
         }
     }
     let compiler = p.compiler_probe();
-    // Each fetch holds a work slot until the other one has started.
+    // Hold both work slots while a third process changes the compiler limit.
     // Both must fit under the inherited capacity, even with serial workers.
-    let runs = [("one", "two"), ("two", "one")].map(|(name, peer)| {
+    let runs = ["one", "two"].map(|name| {
         p.command(env!("CARGO_BIN_EXE_kio-ci"))
             .env("KIO_BIN", &compiler)
             .env("KIO_CI_EXPECTED_SHARED_JOBS", "2")
             .env("KIO_CI_SCHEDULE_JOBS", "2")
             .env("KIO_CI_SCHEDULE_COMPILER_JOBS", "3")
             .env("FETCH_READY", p.0.join(name))
-            .env("PEER_READY", p.0.join(peer))
+            .env("PEER_READY", p.0.join("continue"))
             .args([
                 "test",
                 "run",
                 BUDGET,
-                "--shared-compiler-jobs=1",
+                "--scheduler-compiler-jobs=1",
                 &format!("golden-compile/{name}"),
                 "--jobs=1",
                 "--no-history",
@@ -1104,14 +1126,43 @@ fn local_jobs_do_not_throttle_a_sibling_run() {
             .spawn()
             .unwrap()
     });
-    for result in runs.map(|child| child.wait_with_output().unwrap()) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !["one", "two"]
+        .iter()
+        .all(|marker| p.0.join(marker).is_file())
+    {
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let both_ready = ["one", "two"]
+        .iter()
+        .all(|marker| p.0.join(marker).is_file());
+    let status = p.invoke("scheduler", &["status"], 0);
+    let changed = p
+        .command(env!("CARGO_BIN_EXE_kio-ci"))
+        .args(["scheduler", "set", "--compiler-jobs=2"])
+        .output()
+        .unwrap();
+    p.put("continue", "");
+    let outputs = runs.map(|child| child.wait_with_output().unwrap());
+    assert!(both_ready, "expected both workers to start: {outputs:?}");
+    assert!(status.contains("Limit: 1"), "{status}");
+    assert!(changed.status.success(), "{changed:?}");
+    for result in outputs {
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("Shared compiler limit changed from 1 to 2"),
+            "{result:?}"
+        );
         assert!(result.status.success(), "{result:?}");
         assert!(
             String::from_utf8_lossy(&result.stderr).contains("Workers: 1"),
             "{result:?}"
         );
     }
-    assert!(p.0.join("one").is_file() && p.0.join("two").is_file());
+    assert!(p.invoke("scheduler", &["status"], 0).contains("idle"));
 }
 
 #[test]

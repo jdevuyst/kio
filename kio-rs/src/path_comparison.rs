@@ -1,4 +1,4 @@
-//! Filesystem lookup and portability comparison for compiler-owned outputs.
+//! Filesystem and logical path comparison for compiler-owned outputs.
 
 use crate::path_display::DisplayPath;
 use std::collections::BTreeSet;
@@ -25,6 +25,44 @@ pub(crate) fn trees_overlap(left: &Path, right: &Path) -> bool {
                 path.ancestors()
                     .any(|parent| file_identity(parent) == Some(id))
             })
+    }
+    contains(left, right) || contains(right, left)
+}
+
+/// Closed source maps have no working directory or filesystem aliases.
+/// Preserve leading parents so siblings outside the package stay distinct.
+pub(crate) fn logical_path(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if result.file_name().is_some() => {
+                result.pop();
+            }
+            Component::ParentDir if result.has_root() => {}
+            _ => result.push(part.as_os_str()),
+        }
+    }
+    if result.as_os_str().is_empty() {
+        result.push(".");
+    }
+    result
+}
+
+/// Compare normalized paths without reading the caller's filesystem.
+pub(crate) fn logical_trees_overlap(left: &Path, right: &Path) -> bool {
+    fn contains(root: &Path, path: &Path) -> bool {
+        if root.has_root() || path.has_root() || root.file_name().is_some() {
+            return path.starts_with(root);
+        }
+        // A relative root made only of parents contains the package and
+        // its descendants, but not arbitrary siblings of those parents.
+        let ascents = |p: &Path| {
+            p.components()
+                .take_while(|c| *c == Component::ParentDir)
+                .count()
+        };
+        ascents(root) >= ascents(path)
     }
     contains(left, right) || contains(right, left)
 }
@@ -408,6 +446,25 @@ impl Drop for DirectoryClaims {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logical_trees_resolve_parents_without_aliasing_siblings() {
+        for (left, right, overlap) in [
+            (".", "out", true),
+            ("book/..", "../out", false),
+            ("..", "out", true),
+            ("..", "../out", true),
+            ("..", "../../out", false),
+            ("../../book", "../book", false),
+            ("../src/../out", "../out/pages", true),
+            ("../out", "../outside", false),
+        ] {
+            let a = logical_path(Path::new(left));
+            let b = logical_path(Path::new(right));
+            assert_eq!(logical_trees_overlap(&a, &b), overlap, "{left} and {right}");
+            assert_eq!(logical_trees_overlap(&b, &a), overlap, "{right} and {left}");
+        }
+    }
 
     fn lookup_entry(left: &Path, right: &Path) -> io::Result<EntryComparison> {
         lookup_normalized_entry(&normalize(left)?, &normalize(right)?)

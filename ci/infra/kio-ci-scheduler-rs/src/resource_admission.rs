@@ -24,6 +24,8 @@
 //! retains the `ClaimLease` for the tree lifetime; the Windows supervisor
 //! releases it only after its Job Object has drained.
 
+pub(crate) mod control;
+
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -405,6 +407,9 @@ impl ClaimStore {
                 snapshot.has_unknown_live_claim = true;
             }
         }
+        if self.resource == SchedulerResource::Compiler {
+            snapshot.compiler = self.scan_setting(&snapshot)?;
+        }
         Ok(snapshot)
     }
 
@@ -770,6 +775,7 @@ pub(crate) struct LiveClaim {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ClaimSnapshot {
+    pub(crate) compiler: control::CompilerSetting,
     claims: Vec<LiveClaim>,
     has_unknown_live_claim: bool,
 }
@@ -780,6 +786,7 @@ impl ClaimSnapshot {
         Self {
             claims,
             has_unknown_live_claim: false,
+            compiler: Default::default(),
         }
     }
 
@@ -984,6 +991,7 @@ fn scan_live_claims(claims_dir: &Path) -> Result<ClaimSnapshot, ResourceAdmissio
     Ok(ClaimSnapshot {
         claims,
         has_unknown_live_claim,
+        compiler: Default::default(),
     })
 }
 
@@ -1224,6 +1232,7 @@ mod tests {
         ClaimSnapshot {
             claims: Vec::from(claims),
             has_unknown_live_claim: false,
+            compiler: Default::default(),
         }
     }
 

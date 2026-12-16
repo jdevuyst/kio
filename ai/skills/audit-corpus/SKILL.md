@@ -355,6 +355,10 @@ A golden is the **smallest** source that pins one behavior or one regression. A 
 
 `IS_KIO_PRIME` is an empty marker asserting that every regular-module `*.kio` source under `workdir/` parses against the formal Kio' grammar in [`specs/prime.md`](../../../specs/prime.md). The contract is **biconditional**: the marker exists iff every regular-module file parses as Kio'. It is verified mechanically by [`ci/src/checks/source/prime.rs`](../../../ci/src/checks/source/prime.rs), which uses the standalone parser at [`ci/infra/kio-prime-check-rs/`](../../../ci/infra/kio-prime-check-rs/) as an oracle. A marker present on a case whose sources are not all Kio', or absent from a case whose sources all are, is a finding — bring markers into agreement with `kio-ci test update-sources goldens/BUCKET/CASE` after a parser change, never by hand-editing a case to dodge the oracle.
 
+Verify that discovery, source checks and source refresh agree on
+marker shape. Test a zero-byte file, a nonempty file and a link.
+Refresh must preserve invalid entries and report the offending path.
+
 ### Goldens 4. `ffi_*` protocol cases
 
 `ffi_*` is the convention for FFI-protocol goldens. They keep `workdir/` as the Kio package **only** and carry `run.args` selecting a non-default runner protocol (for example `--protocol bridge-product-roundtrip`); the protocol runner code owns the backend-native host and bridge driving. Protocol names and behavior are documented in [`ci/infra/kio-test-runner-rs/README.md`](../../../ci/infra/kio-test-runner-rs/README.md). An `ffi_*` case that embeds a backend-native host or bridge inside `workdir/` instead of routing through a protocol runner, or that selects a `--protocol` name the runner doesn't define, is a finding.

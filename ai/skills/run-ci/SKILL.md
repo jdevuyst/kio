@@ -13,6 +13,11 @@ Respect explicit coverage. For “test my changes”, use the diff and the
 smallest sufficient checks. Say why. A formatter migration and a change to
 what a case asserts need different evidence.
 
+Use automatic scheduling for ordinary checks. If a run stalls or
+exhausts memory, follow the [contention guidance](../../topics/local-performance.md#machine-shape-and-contention).
+When evaluating the scheduler, reproduce and verify with defaults.
+Report any manual override and its reason.
+
 - For a repository lint, look up its [native check name](../../topics/ci-development.md#run-individual-repository-checks).
   Use the owning script for checks absent from the list.
 - To reproduce a portability build, [compile a named success case](../../topics/ci-development.md#compile-a-named-success-case).

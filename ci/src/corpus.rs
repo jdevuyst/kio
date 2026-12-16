@@ -109,6 +109,21 @@ fn metadata(path: &Path) -> Result<Option<fs::Metadata>, String> {
     }
 }
 
+// A source refresh may remove this file. Use the same validation before
+// relying on the marker for selection or checking the source grammar.
+pub(crate) fn prime_marker(dir: &Path) -> Result<bool, String> {
+    let path = dir.join("IS_KIO_PRIME");
+    match path.symlink_metadata() {
+        Ok(info) if info.is_file() && info.len() == 0 => Ok(true),
+        Ok(_) => Err(format!(
+            "expected an empty regular marker at {}",
+            path.display()
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
 fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -275,7 +290,7 @@ impl Index {
             known_failing,
             cache_rerun: metadata(&dir.join("CACHE_HIT_ON_RERUN"))?
                 .is_some_and(|meta| meta.is_file()),
-            prime: metadata(&dir.join("IS_KIO_PRIME"))?.is_some_and(|meta| meta.is_file()),
+            prime: prime_marker(dir)?,
             baselines,
         })
     }

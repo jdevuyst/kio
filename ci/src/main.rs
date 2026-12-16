@@ -17,6 +17,7 @@ const HELP: &str = "Usage: kio-ci exec <cargo|kio|wasm-pack> [arguments...]
        kio-ci toolchain plan [LANGUAGES] [OPTIONS]
        kio-ci toolchain key [LANGUAGES] [--environment=ID]
        kio-ci toolchain verify [LANGUAGES] [OPTIONS]
+       kio-ci scheduler <status|set --compiler-jobs=N|auto>
        kio-ci cache <info|path|gc|clear> [options...]
        kio-ci report <list|run> [NAME] [options...]
 
@@ -39,6 +40,7 @@ fn run() -> Result<i32, String> {
     }
     if command == "test"
         || command == "toolchain"
+        || command == "scheduler"
         || command == "cache"
         || command == "watch-builds"
     {
@@ -50,6 +52,9 @@ fn run() -> Result<i32, String> {
             .collect::<Result<Vec<_>, _>>()?;
         if command == "watch-builds" {
             return kio_ci::watch::run(Path::new("."), &args);
+        }
+        if command == "scheduler" {
+            return kio_ci::scheduler::command(Path::new("."), &args);
         }
         if command == "cache" {
             return kio_ci::cache::command(&args);
