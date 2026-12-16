@@ -1,0 +1,14 @@
+pkg probe;
+
+build {
+  cache ();
+
+  target java {
+    out "out/java/";
+    baseline v21;
+  };
+}
+
+bridge {
+  api;
+}

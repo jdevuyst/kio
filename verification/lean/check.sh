@@ -63,6 +63,7 @@ check_axioms KioSurface/ordinary-axioms.expected KioSurface/OrdinaryExamples.lea
 check_axioms KioSurface/visibility-axioms.expected KioSurface/VisibilityExamples.lean "$build/visible.tsv"
 check_axioms KioSurface/editor-axioms.expected KioSurface/EditorExamples.lean "$build/editor.tsv"
 check_axioms KioSurface/repl-axioms.expected KioSurface/ReplExamples.lean
+check_axioms KioSurface/backend-axioms.expected KioSurface/BackendExamples.lean
 check_axioms KioSurface/annotation-axioms.expected KioSurface/AnnotationCases.lean "$build/annotations.tsv"
 check_axioms KioSurface/termination-axioms.expected KioSurface/TerminationExamples.lean
 check_axioms KioSurface/fuel-axioms.expected KioSurface/FuelExamples.lean "$build/fuel.tsv"

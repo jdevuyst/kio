@@ -1,0 +1,14 @@
+pkg probe;
+
+build {
+  cache ();
+
+  target ts {
+    out "out/ts/";
+    baseline v5_0;
+  };
+}
+
+bridge {
+  api;
+}

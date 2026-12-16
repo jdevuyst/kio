@@ -321,7 +321,7 @@ can bypass static checks, including erased declarations and calls through a
 shared dynamic runtime. Record `host_checks` applicability with the target
 options. The current scope is JS, TS through JS, and Python. Seek explicit
 approval to extend it. For a checked target, exercise enabled and disabled
-builds with independent clients using the [crossing checklist](../../topics/emit.md#target-options)
+builds with independent clients using the [crossing checklist](../../topics/emit.md#conversion-placement-and-cost)
 and [checked-call contract](../../../specs/backends/README.md#checked-host-calls).
 For other targets test rejection of the setting. Preserve required
 conversions, authorized opaque-payload access and effectful host operations;
@@ -413,7 +413,7 @@ verify current upstream capability, distinguish it from the selected baseline,
 and record only evidence-backed conditions for reconsidering the design in
 [`evidence/backend-decisions.md` § Host-language constraints and reconsideration](../../../evidence/backend-decisions.md#host-language-constraints-and-reconsideration).
 
-Implement both [target output modes](../../topics/emit.md#target-options)
+Implement both [target output modes](../../topics/emit.md#target-output-modes)
 in the shared catalog and the backend writer. Document the packaging files
 and the host-owned build in the backend spec and guide. Add the target to
 the output switch tests and exercise the external client in both layouts.
@@ -440,6 +440,16 @@ its declared family's shared idioms carries an explicit mutual-cited
 divergence in host realization while still implementing the full Kio contract.
 A family divergence cannot excuse an unsupported or degraded feature or serve
 as a per-backend limitation.
+
+### Proofs for this host
+
+Before writing the emitter, work through all five
+[backend proof obligations](../../topics/emit.md#backend-proof-obligations).
+Identify what each shared theorem leaves to this target. Supply the required
+proofs and evidence with the implementation, update the emitter map and
+proof index, and run the affected proof checks. Include a client that
+passes a saved callback between live instances. A successful host build
+does not establish that an erased implementation matches its declaration.
 
 ## Step 2 — The body model and the FFI skin
 

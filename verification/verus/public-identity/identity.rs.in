@@ -1,0 +1,77 @@
+use vstd::prelude::*;
+
+verus! {
+
+// Source bytes are 0..255. A third symbol, 256, separates components.
+// An output entry is a character code point, as in char::from(byte).
+spec fn symbol(x: int) -> Seq<int> {
+    if x == 256 { SEPARATOR }
+    else if x == FIRST_BYTE { FIRST_ESCAPE }
+    else if x == SECOND_BYTE { SECOND_ESCAPE }
+    else { seq![x] }
+}
+
+spec fn valid(xs: Seq<int>) -> bool {
+    forall|i: int| 0 <= i < xs.len() ==> 0 <= #[trigger] xs[i] <= 256
+}
+
+spec fn encode(xs: Seq<int>) -> Seq<int>
+    decreases xs.len()
+{
+    if xs.len() == 0 {
+        Seq::empty()
+    } else {
+        symbol(xs[0]) + encode(xs.drop_first())
+    }
+}
+
+proof fn first(x: int, y: int, a: Seq<int>, b: Seq<int>)
+    requires
+        0 <= x <= 256, 0 <= y <= 256,
+        symbol(x) + a == symbol(y) + b,
+    ensures x == y, a == b,
+{
+    let s = symbol(x) + a;
+    assert(s[0] == symbol(x)[0]);
+    assert(s[0] == symbol(y)[0]);
+    if symbol(x).len() == 2 && symbol(y).len() == 2 {
+        assert(s[1] == symbol(x)[1]);
+        assert(s[1] == symbol(y)[1]);
+    }
+    assert(x == y);
+    assert(a =~= b) by {
+        assert forall|i: int| 0 <= i < a.len() implies #[trigger] a[i] == b[i] by {
+            assert(s[symbol(x).len() + i] == a[i]);
+            assert(s[symbol(y).len() + i] == b[i]);
+        }
+    }
+}
+
+proof fn injective(xs: Seq<int>, ys: Seq<int>)
+    requires valid(xs), valid(ys), encode(xs) == encode(ys),
+    ensures xs == ys,
+    decreases xs.len()
+{
+    if xs.len() > 0 {
+        assert(encode(xs).len() == symbol(xs[0]).len() + encode(xs.drop_first()).len());
+    }
+    if ys.len() > 0 {
+        assert(encode(ys).len() == symbol(ys[0]).len() + encode(ys.drop_first()).len());
+    }
+    if xs.len() == 0 || ys.len() == 0 {
+        assert(xs =~= ys);
+    } else {
+        first(xs[0], ys[0], encode(xs.drop_first()), encode(ys.drop_first()));
+        injective(xs.drop_first(), ys.drop_first());
+        assert(xs =~= ys) by {
+            assert forall|i: int| 0 <= i < xs.len() implies #[trigger] xs[i] == ys[i] by {
+                if i > 0 {
+                    assert(xs.drop_first()[i-1] == xs[i]);
+                    assert(ys.drop_first()[i-1] == ys[i]);
+                }
+            }
+        }
+    }
+}
+
+}

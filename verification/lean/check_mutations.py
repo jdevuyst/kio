@@ -185,6 +185,94 @@ example : infer (fun _ => none) [] [] (.var 0) = none := rfl
                    theorem="theorem exposeTyped", until="theorem projectPreserves")
 
 
+def check_backend(lean, build):
+    controls = dict(module="KioSurface/Backend.lean", namespace="Kio.Backend")
+    check_mutation(lean, build, "reverse-arguments",
+                   "stage rest (v :: acc)", "stage rest (acc ++ [v])",
+                   """example :
+    (stage [ret 1, ret 2] [] () : Outcome Unit Nat (List Nat)).answer =
+      .ok [2, 1] := rfl
+""", **controls, theorem="theorem staged", until="def application")
+    check_mutation(lean, build, "skip-right-factory",
+                   """prepare r fun b =>
+    match x with
+    | .inl p => a p
+    | .inr q => b q""",
+                   """match x with
+    | .inl p => a p
+    | .inr q => prepare r fun b => b q""",
+                   """example :
+    (dispatch (ret (.inl 1)) (.ready (fun x : Nat => ret x))
+      (.compute (fun _ => ⟨[(7 : Nat)], (), .ok (fun y : Nat => ret y)⟩)) ()).trace = [ ] := rfl
+""", **controls, theorem="theorem either_order", until="inductive Spine")
+    check_mutation(lean, build, "wrong-arm",
+                   "(p.1 + 1, p.2)", "(p.1, p.2)",
+                   """example : indexed [fun _ => 0, fun _ => 1] (.next (.stop ())) =
+    some 0 := rfl
+""", **controls, theorem="theorem chain", until="def inject")
+    check_mutation(lean, build, "overwrite-owner",
+                   "if (resolve key env).isSome then", "if false then",
+                   """example : claim [(0, 1)] 2 [0] = some [(0, 2), (0, 1)] := rfl
+""", **controls, theorem="theorem reservation", until="def extend")
+    tags = """example :
+    let c : Encoding (List Bool) :=
+      ⟨(false :: ·), (true :: ·), (fun
+        | true :: xs => .inr xs
+        | _ :: xs => .inl xs
+        | [] => .inl []), (fun _ => rfl), (fun _ => rfl)⟩
+"""
+    check_mutation(lean, build, "peel-terminal",
+                   "| 0, v => .stop v", "| 0, v => .next (.stop v)",
+                   tags + """    decode (peel c 1 (encode c 1 1 [])) = (2, []) := rfl
+""", **controls, theorem="theorem roundtrip", until="theorem dispatch_payload")
+    loop = dict(module="KioSurface/BackendDispatch.lean", namespace="Kio.Backend")
+    check_mutation(lean, build, "miss-advance",
+                   "walk c n (i+1) y", "walk c n i y",
+                   tags + "    walk c 2 0 [true, false] = (0, []) := rfl\n",
+                   **loop, theorem="theorem walk_decode", until="abbrev Arm")
+    check_mutation(lean, build, "factory-before-scrutinee",
+                   "seqRun input fun v => prepare first fun f =>",
+                   "prepare first fun f => seqRun input fun v =>",
+                   tags + """    let input : Run Unit Nat (List Bool) := fun _ => ⟨[1], (), .ok [true]⟩
+    let first : Factory Unit Nat (Arm Unit Nat (List Bool) Nat) :=
+      .compute (fun _ => ⟨[2], (), .ok (fun _ => ret 0)⟩)
+    (fused c input first [] (fun _ => ret 1) (ret 2) ()).trace = [2, 1] := rfl
+""", **loop, theorem="theorem fused_call", until="end Kio.Backend")
+    check_mutation(lean, build, "wrong-declared-result",
+                   "(p : V × V) : V := p.1", "(p : V × V) : V := p.2",
+                   "example : erasedLeft (1, 2) = 2 := rfl",
+                   **controls, theorem="theorem keep_left", until="theorem callback")
+    check_mutation(lean, build, "swap-parameter-slots",
+                   "| _, _, .env, slots => slots",
+                   """| .pair (.param _) (.param _), _, .env, slots => (slots.2, slots.1)
+  | _, _, .env, slots => slots""",
+                   """example :
+    let ctx := Shape.pair (.param 0) (.param 1)
+    target Nat (.left (.env : Expr ctx ctx)) ((1 : Nat), (2 : Nat)) = (2 : Nat) := rfl
+""", module="KioSurface/BackendTyped.lean", namespace="Kio.Backend.Typed",
+                   theorem="theorem agreement", until="end Kio.Backend.Typed")
+    check_mutation(lean, build, "replace-captured-host",
+                   "  fn.body fn.saved x\n", "  fn.body guest x\n",
+                   """example : invoke 2 ⟨1, fun host _ => host⟩ () = 2 := rfl
+""", **controls, theorem="theorem retained", until="abbrev Heap")
+    check_mutation(lean, build, "skip-result",
+                   "agrees h stack && valid a", "agrees h stack && (valid a || true)",
+                   """example :
+    (finish (E := Nat) (fun _ => 0) [] (fun _ => false) (.ok 1)).1 = .returned 1 := rfl
+""", **controls, theorem="theorem return_guard", until="theorem cleanup")
+    check_mutation(lean, build, "stale-frame",
+                   "(reply, stack.tail)", "(reply, stack)",
+                   """example :
+    (finish (fun _ => 0) [[]] (fun _ : Nat => true) (.error 1)).2 = [[]] := rfl
+""", **controls, theorem="theorem cleanup", until="theorem unwind")
+    check_mutation(lean, build, "skip-reentry",
+                   "if agrees h outer && admit then", "if admit then",
+                   """example :
+    (checked [[(0, 1)]] [] (fun _ => true) true (fun h => ⟨[(3 : Nat)], h, .ok 2⟩)
+      (fun _ => 0)).1 = [3] := rfl
+""", **controls, theorem="theorem reentry", until="theorem preservation")
+
+
 def check_repl(lean, build):
     controls = dict(module="KioSurface/Repl.lean", namespace="Kio.Repl")
     check_mutation(lean, build, "keep-only-unloaded",
@@ -306,6 +394,7 @@ if __name__ == "__main__":
     check_result_head(exe, Path(workspace))
     check_editor(exe, Path(workspace))
     check_repl(exe, Path(workspace))
+    check_backend(exe, Path(workspace))
     check_returned_stage(exe, Path(workspace))
     check_mutation(exe, Path(workspace), "captured-index",
                    "substAt (slot+1) (liftAt 0 arg) body",

@@ -293,6 +293,68 @@ pub enum FieldAccessStyle {
 mod tests {
     use super::*;
 
+    // Compare three bodies under the same public signature. Subtract the
+    // runtime and facade that even the constant body needs. Execution of
+    // the arms is checked separately by the cross-backend runner.
+    #[cfg(all(feature = "surface", feature = "cli", not(target_arch = "wasm32")))]
+    #[test]
+    fn recovered_dispatch_reaches_each_emitter_without_losing_a_captured_tail() {
+        use std::path::Path;
+
+        use crate::api::{Sources, compile};
+        use crate::build_target::BuildTarget;
+
+        for &target in BuildTarget::ALL {
+            // Haskell consumes two tags with nested cases even when the
+            // compiler has recovered one flat match. Interpreter backends
+            // instead store one operation per recovered match.
+            let (operation, flat) = match target {
+                BuildTarget::Js | BuildTarget::Ts => ("switch (__sum", 1),
+                BuildTarget::Go => ("switch __kio_variant", 1),
+                BuildTarget::Swift => ("switch __variant", 1),
+                BuildTarget::Rust => ("match __variant", 1),
+                BuildTarget::Haskell => ("case (", 2),
+                BuildTarget::Java | BuildTarget::Python => ("EnrichedMatch", 1),
+                BuildTarget::KioPrime => continue,
+            };
+            let id = target.id();
+            let count = |body: &str| {
+                let manifest = format!(
+                    r#"pkg probe; build {{ cache (); target {id} {{ out "out/" }} }} bridge {{ api }}"#
+                );
+                let source = format!(
+                    "mod api; import __intrinsics__; host type Text role(str);
+                     pub fn pick(item: Text | Text | Text, _fallback: Text,
+                                 _other: (Text | Text) -> Text) -> Text {{ {body} }}"
+                );
+                let sources =
+                    Sources::from_files([("api.kio", source), ("probe.pkg.kio", manifest)])
+                        .unwrap();
+                compile(&sources, Path::new("probe.pkg.kio"), id)
+                    .unwrap_or_else(|err| panic!("{id}: {err:?}"))
+                    .files()
+                    .iter()
+                    .map(|file| {
+                        file.bytes()
+                            .windows(operation.len())
+                            .filter(|s| *s == operation.as_bytes())
+                            .count()
+                    })
+                    .sum::<usize>()
+            };
+            let pick = |middle: &str| {
+                count(&format!(
+                    "__either__[Text][Text | Text][Text](item, .(a: Text) {{ a }}, .(tail: Text | Text) {{
+                        __either__[Text][Text][Text](tail, .(_b: Text) {{ {middle} }}, .(c: Text) {{ c }})
+                    }})"
+                ))
+            };
+            let common = count("_fallback");
+            assert_eq!(pick("_b"), common + flat, "{id}: eligible chain");
+            assert_eq!(pick("_other(tail)"), common + 2, "{id}: captured tail");
+        }
+    }
+
     /// The JS profile mirrors the JS emitter's current behaviour —
     /// nested-binary array internal rep, bracket access, no native
     /// sums or pattern matching, GC-friendly. The profile is the

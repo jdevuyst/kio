@@ -1,0 +1,10 @@
+import {create} from "../workdir/out/ts/probe.js";
+const trace: string[] = [];
+const open = (id: string) => create({api: {touch() { trace.push(id); return null; }}}).api;
+const a = open("A");
+const saved: (value: null) => null = a.capture();
+const b = open("B");
+b.deliver(saved);
+a.deliver(b.capture());
+b.deliver(saved);
+console.log(trace.join(""));

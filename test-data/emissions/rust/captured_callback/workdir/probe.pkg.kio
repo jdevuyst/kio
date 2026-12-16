@@ -1,0 +1,14 @@
+pkg probe;
+
+build {
+  cache ();
+
+  target rust {
+    out "out/rust/";
+    baseline v1_100;
+  };
+}
+
+bridge {
+  api;
+}

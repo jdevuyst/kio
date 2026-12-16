@@ -1,0 +1,9 @@
+mod api;
+
+host fn touch();
+
+pub fn capture() -> . -> . {
+  .() { touch() };
+}
+
+pub fn deliver(f: . -> .) { touch(); f(()); touch() }

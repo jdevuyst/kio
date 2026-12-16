@@ -446,6 +446,17 @@ separate generator amplification on ordinary inputs from extreme supplied names,
 and flag public options or lasting machinery justified only by a stress case.
 Preserve existing correctness and contract obligations in the recommended repair.
 
+### Check proof coverage against the current emitter
+
+For each target, apply all five [proof obligations](../../topics/emit.md#backend-proof-obligations).
+Start at the current production entry points and follow each changed path
+through body generation, native names, packaging, declarations and runtime
+support. Compare them with the [emitter map](../../../verification/lean/KioSurface/Backend.md).
+Check the required proof form and the assumptions at each caller. Flag a
+bypass, a stale proof, an untested target or reliance on host typechecking
+alone. Distinguish a proof of when an optimization fires from the proof of
+its semantics. Check ordinary and opt-in modes separately.
+
 ## 4. Cross-backend decision propagation
 
 For [Boolean and branch recovery](../../topics/emit.md#native-boolean-and-branch-recovery),

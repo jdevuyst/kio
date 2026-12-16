@@ -86,6 +86,15 @@ and keep their own nominal identities and runtime state. Cite companion
 evidence for properties the two goldens do not exercise, and report any
 coverage gap.
 
+### Callback ownership
+
+Check the [callback forwarding argument](../../../verification/lean/KioSurface/Backend.md#packages-and-callbacks)
+against the current capture and invocation paths. Each backend needs an
+independent client passing a saved callback from one instance into another.
+Check the trace distinguishes the receiving method's effects from the
+callback's effects, in both directions and on reuse. Include missing or
+weakened coverage with the witness findings.
+
 ## How to report
 
 Group findings into:

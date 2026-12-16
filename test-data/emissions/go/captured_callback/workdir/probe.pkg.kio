@@ -1,0 +1,14 @@
+pkg probe;
+
+build {
+  cache ();
+
+  target go {
+    out "out/go/";
+    baseline v1_27;
+  };
+}
+
+bridge {
+  api;
+}

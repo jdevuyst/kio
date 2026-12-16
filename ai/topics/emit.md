@@ -518,6 +518,48 @@ authority. Establish the relevant call/use facts before reducing its call
 depth; uncertain cases remain unchanged. This is not a blanket tail-call or
 constant-stack guarantee for arbitrary function composition.
 
+### Backend proof obligations
+
+For each backend, maintain the [argument and emitter map](../../verification/lean/KioSurface/Backend.md)
+with the [proof index](../../PROOFS.md). A new backend or changed code path
+must identify the applicable guarantees, production entry points, premises
+and evidence. Trace the full path to the host, including source-only
+packaging, generated declarations, runtime support and optional checks.
+A reused proof needs a written argument that the current emitter establishes
+its premises. Record open claims and their consequences.
+
+- **Generation and names.** Give a written construction argument from an
+  admitted package to legal files and scopes. Trace a declaration and each
+  kind of use to the same resolved identity. Include native normalization,
+  support names, fallback exhaustion and history replay. Require a machine
+  proof for the invariant behind a new allocation or replay algorithm.
+  Exercise a collision and a later addition with an unchanged host client.
+- **Evaluation.** Map callee, execution groups, operands, results and
+  exceptional exits to the host's evaluation rules. Use a machine proof
+  for changes to ordering or staging that go beyond the shared call
+  argument. Observe the full host trace in an independent runner.
+- **Optimizations.** Show both when the intended construct is emitted and
+  why it implements the original operations. Require a machine proof for
+  recursive rewrites, binding or effect reordering. A local rendering step
+  can use a written case analysis. Check an eligible and an ineligible
+  example. A correct result alone cannot show the optimization fired.
+- **Declarations.** Relate each host type to its executable representation,
+  through erased calls, casts, adapters and public newtype capabilities.
+  Use a written derivation for a direct native mapping and a machine proof
+  for a new general rule about erased or polymorphic values. Check the
+  implementation separately from acceptance of its declaration.
+- **Packages and callbacks.** Prove by construction where each host binding
+  lives and how closures retain it across calls. Require a machine proof
+  for stateful changes to capture, re-entry, observation lifetime or
+  unwinding. Exercise two artifacts in one host and pass a saved callback
+  between two instances of one artifact.
+
+Lean can prove a semantic model. Verus can check a decision extracted from
+the production Rust with explicit assumptions about its inputs. Include a
+failing control for each new machine-checked guarantee. Use the
+[backend evidence boundary](#backend-evidence-boundary) for the executable
+examples. An accepted host program exercises only that program.
+
 ### Backend evidence boundary
 
 Keep three evidence layers distinct:
@@ -1214,7 +1256,7 @@ The `RuntimeSupport::EmbeddedFile` convention names shared body fragments once i
 
 Go's erased body is statement-oriented. `go/emit.rs` lowers into a `GoBlock` plus an explicit destination (`return`, assignment, or discard), materializing non-trivial children into deterministic per-function locals in source order. `let`, conditional, and match therefore become ordinary Go statements instead of nested call-once closures that simulate control flow; Kio function values and bounded helper or typed-skin conversions may still require closures. This shape is load-bearing: rebuilding expression-valued control flow from call-once closures makes nested Kio terms into nested Go inliner inputs. [`wide_label_statement_lowering`](../../test-data/emissions/go/wide_label_statement_lowering/) pins the recorded Go artifact proxies — bounded call-once IIFEs and generated-line length — while the typed FFI skin remains unchanged.
 
-## Target options
+## Target output modes
 
 Every host supports `output package` (the default) and `output source`.
 The [target contract](../../specs/package.md#per-target-keys) separates

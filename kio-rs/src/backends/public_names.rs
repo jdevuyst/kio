@@ -564,6 +564,56 @@ mod tests {
     }
 
     #[test]
+    fn sealed_prefixes_keep_their_owners_across_later_collisions() {
+        // Exercise the fast path and its transition to history replay. The
+        // oracle uses the actual prior interface, never a predicted suffix.
+        let candidates = ["read", "read_", "read__", "write"];
+        for mut choices in 0..candidates.len().pow(4) {
+            let claims: Vec<_> = ["z", "y", "b", "a"]
+                .into_iter()
+                .map(|id| {
+                    let preferred = candidates[choices % candidates.len()];
+                    choices /= candidates.len();
+                    claim(id, preferred)
+                })
+                .collect();
+            for mask in 0..8 {
+                let mut history = vec![];
+                let mut start = 0;
+                let mut recorded = BTreeMap::new();
+                for end in 1..=claims.len() {
+                    if end != claims.len() && mask & (1 << (end - 1)) == 0 {
+                        continue;
+                    }
+                    let additions = &claims[start..end];
+                    let current = &claims[..end];
+                    let names = allocate(current, &history, &BTreeMap::new());
+                    for (id, spelling) in &recorded {
+                        assert_eq!(names.get(id), Some(spelling));
+                    }
+                    let mut lookup = BTreeMap::new();
+                    for owner in current {
+                        let spelling = &names[&owner.id];
+                        assert!(lookup.insert(spelling, &owner.id).is_none());
+                    }
+                    history.push(PublicNameDelta {
+                        generation: end as u32,
+                        added: additions.to_vec(),
+                        removed: vec![],
+                    });
+                    let reordered: Vec<_> = current.iter().rev().cloned().collect();
+                    let replay = allocate(&reordered, &history, &BTreeMap::new());
+                    for owner in current {
+                        assert_eq!(lookup[&replay[&owner.id]], &owner.id);
+                    }
+                    recorded = names;
+                    start = end;
+                }
+            }
+        }
+    }
+
+    #[test]
     fn history_keeps_a_fallback_after_the_earlier_claim_is_removed() {
         let first = claim("api.return_", "return_");
         let suffix = claim("api.return__", "return__");

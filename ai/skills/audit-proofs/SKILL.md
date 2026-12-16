@@ -69,6 +69,12 @@ Follow claims to their owners, including library arguments in the
    through the consumer. Report a new cache missing its required proof, an
    uncovered assumption, or a required verification target absent from CI
    even when the existing verification targets all pass.
+   For [backend emission](../../topics/emit.md#backend-proof-obligations),
+   check names and uses, evaluation order, optimization firing and behavior,
+   declaration agreement and captured bindings on every applicable host.
+   Trace each model premise through the current renderer and runtime. State
+   where the evidence stops, including any unsupported claim of whole-program
+   verification from a fragment or a declaration.
    For the [REPL](../../topics/language-surface-tooling.md#repl-proof-obligations),
    enumerate commands and session changes from dispatch, including bare
    expressions, the watcher and browser operations. Follow actual source

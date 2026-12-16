@@ -50,7 +50,7 @@ For each `specs/backends/*.md` file other than `README.md`, check the page cover
    documented native naming dimension and distinguish output paths from native
    dependency names.
    Compare each backend's package and source trees against its documented
-   inventory. Follow [target options](../../topics/emit.md#target-options)
+   inventory. Follow [target output modes](../../topics/emit.md#target-output-modes)
    through a host-owned build and check the in-place switch test includes
    every shipping host. A descriptor left in source output, even if the
    client ignores it, fails the audit. Confirm the comparison detects an

@@ -1,0 +1,26 @@
+'Kio.Backend.staged' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.call_order' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.prepare_correct' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.either_order' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.chain' depends on axioms: [propext]
+'Kio.Backend.selected' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.reservation' depends on axioms: [propext]
+'Kio.Backend.history' depends on axioms: [propext]
+'Kio.Backend.roundtrip' depends on axioms: [propext]
+'Kio.Backend.dispatch_payload' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.walk_decode' depends on axioms: [propext]
+'Kio.Backend.cases_original' does not depend on any axioms
+'Kio.Backend.switch_original' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.fused_call' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.keep_left' does not depend on any axioms
+'Kio.Backend.callback' does not depend on any axioms
+'Kio.Backend.Typed.agreement' depends on axioms: [propext]
+'Kio.Backend.Typed.pick_payload' depends on axioms: [propext]
+'Kio.Backend.retained' does not depend on any axioms
+'Kio.Backend.observation' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.return_guard' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.cleanup' does not depend on any axioms
+'Kio.Backend.unwind' does not depend on any axioms
+'Kio.Backend.nested_unwind' does not depend on any axioms
+'Kio.Backend.reentry' depends on axioms: [propext]
+'Kio.Backend.preservation' depends on axioms: [propext, Classical.choice, Quot.sound]

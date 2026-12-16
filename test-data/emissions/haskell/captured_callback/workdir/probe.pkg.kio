@@ -1,0 +1,14 @@
+pkg probe;
+
+build {
+  cache ();
+
+  target haskell {
+    out "out/haskell/";
+    baseline ghc9_10;
+  };
+}
+
+bridge {
+  api;
+}
