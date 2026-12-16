@@ -1,11 +1,11 @@
 //! Scalar configuration fields share their value kinds and omitted defaults.
 
-#[cfg(feature = "cli")]
 use crate::ast::BlockFieldValue;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FieldDefault {
     Unit,
+    Word(&'static str),
     String(&'static str),
     PackageName,
 }
@@ -14,6 +14,7 @@ pub(crate) enum FieldDefault {
 pub(crate) struct ConfigField {
     pub name: &'static str,
     pub default: Option<FieldDefault>,
+    write_default: bool,
     pub named_choices: &'static [&'static str],
 }
 
@@ -22,6 +23,7 @@ impl ConfigField {
         Self {
             name,
             default: None,
+            write_default: false,
             named_choices: &[],
         }
     }
@@ -30,7 +32,25 @@ impl ConfigField {
         Self {
             name,
             default: Some(default),
+            write_default: false,
             named_choices: &[],
+        }
+    }
+
+    pub const fn write_when_omitted(mut self) -> Self {
+        assert!(matches!(
+            self.default,
+            Some(FieldDefault::Word(_) | FieldDefault::String(_) | FieldDefault::Unit)
+        ));
+        self.write_default = true;
+        self
+    }
+
+    pub fn omitted_entry(self) -> Option<BlockFieldValue> {
+        if self.write_default {
+            self.default_value()
+        } else {
+            None
         }
     }
 
@@ -72,6 +92,7 @@ impl ConfigField {
     pub fn default_description(self) -> Option<String> {
         self.default.map(|default| match default {
             FieldDefault::Unit => "()".to_owned(),
+            FieldDefault::Word(value) => value.to_owned(),
             FieldDefault::String(value) => format!("{value:?}"),
             FieldDefault::PackageName => "derived from the Kio package name".to_owned(),
         })
@@ -90,10 +111,10 @@ impl ConfigField {
         choices
     }
 
-    #[cfg(feature = "cli")]
     pub fn default_value(self) -> Option<BlockFieldValue> {
         match self.default {
             Some(FieldDefault::Unit) => Some(BlockFieldValue::Unit),
+            Some(FieldDefault::Word(word)) => Some(BlockFieldValue::Word(word.to_owned())),
             Some(FieldDefault::String(value)) => Some(BlockFieldValue::Str(value.to_owned())),
             Some(FieldDefault::PackageName) | None => None,
         }

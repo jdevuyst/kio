@@ -6,7 +6,7 @@ build {
   target js {
     out "out/js/";
     baseline es2020;
-    host_checks on;
+    runtime_checks host_boundary;
   };
 }
 

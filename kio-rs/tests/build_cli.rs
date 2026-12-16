@@ -170,6 +170,50 @@ fn compare_reports_links_without_entering_them() {
 }
 
 #[test]
+fn doc_build_validates_each_packages_own_sources_in_a_workspace() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let binary = test_binary!("kio");
+    let package = root.join("app");
+    write_skip_package(&package, "app", r#"docs { md "docs" }"#);
+    let markdown = "docs/guide.md";
+    let module = "main.kio";
+    let valid_md = "# Guide\n";
+    let valid_module = "mod main;\nfn empty() -> . { () }\n";
+    let bad_md = "```kio {bad_md}\n()\n```\n";
+    let bad_module = "mod main;\n/// See [`bad_comment`].\nfn empty() -> . { () }\n";
+
+    write(&root.join(markdown), valid_md);
+    write(&root.join(module), valid_module);
+    for (md, source, marker) in [
+        (bad_md, valid_module, "bad_md"),
+        (valid_md, bad_module, "bad_comment"),
+    ] {
+        write(&package.join(markdown), md);
+        write(&package.join(module), source);
+        for cwd in [package.as_path(), root] {
+            let result = run(&binary, cwd, &["doc", "build"]);
+            assert_eq!(result.status.code(), Some(70), "{cwd:?} {result:?}");
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains(marker),
+                "{result:?}"
+            );
+            assert!(!package.join("out").exists());
+        }
+    }
+    write(
+        &package.join(module),
+        "mod main;\npub fn hello() -> . { () }\n",
+    );
+    write(&package.join(markdown), "See [`hello`].\n");
+    write(&package.join("docs/topic/sub/intro.md"), "See [`hello`].\n");
+    write(&root.join(markdown), bad_md);
+    write(&root.join(module), bad_module);
+    assert_success("workspace", &run(&binary, root, &["doc", "build"]));
+    assert!(package.join("out/docs/index.html").is_file());
+}
+
+#[test]
 fn doc_build_comparison_includes_assets_and_only_selected_formats() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
@@ -1301,7 +1345,7 @@ fn source_output_preserves_all_non_packaging_files_and_switches_in_place() {
                 "output source",
                 "output package",
                 "output source",
-                "output ()",
+                "output ((package))",
                 "output ((source))",
                 "",
             ] {
@@ -1337,7 +1381,7 @@ fn source_output_validates_names_and_reports_only_relevant_warnings() {
         let root = work.path();
         for (settings, cause) in [
             ("output invalid", "invalid"),
-            ("output source; output ()", "duplicate"),
+            ("output source; output package", "duplicate"),
             ("output source; naming { package \"@bad\" }", "npm"),
         ] {
             write_skip_package(
@@ -1384,7 +1428,7 @@ fn source_output_validates_names_and_reports_only_relevant_warnings() {
 }
 
 #[test]
-fn host_checks_select_only_dynamic_runtimes_and_survive_artifact_reuse() {
+fn runtime_checks_select_only_dynamic_runtimes_and_survive_artifact_reuse() {
     for (label, binary) in binaries() {
         let work = TempDir::new().unwrap();
         let root = work.path();
@@ -1407,31 +1451,73 @@ fn host_checks_select_only_dynamic_runtimes_and_survive_artifact_reuse() {
             tree
         };
         let plain = build("");
-        let checked = build("host_checks on");
+        let checked = build("runtime_checks host_boundary");
         for (path, bytes) in &plain {
             let runtime = path.extension().is_some_and(|ext| ext == "js")
                 || path.ends_with("src/app/__init__.py");
             assert_eq!(bytes != &checked[path], runtime, "{}", path.display());
         }
-        for setting in ["host_checks ((off))", "host_checks ()", ""] {
+        for setting in ["runtime_checks ((()))", ""] {
             assert!(plain == build(setting));
         }
-        assert!(checked == build("host_checks on"));
+        assert!(checked == build("runtime_checks host_boundary"));
         for backend in ["rust", "go", "java", "swift", "haskell", "kio-prime"] {
             write_skip_package(
                 root,
                 "app",
-                &format!("target {backend} {{ out \"other\"; host_checks on }}"),
+                &format!("target {backend} {{ out \"other\"; runtime_checks host_boundary }}"),
             );
-            assert!(!run(&binary, root, &["build"]).status.success());
+            let result = run(&binary, root, &["build"]);
+            let message = String::from_utf8_lossy(&result.stderr);
+            assert_eq!(result.status.code(), Some(11), "{label} {backend}");
+            assert!(
+                message.contains("runtime_checks")
+                    && message.contains(backend)
+                    && !message.contains("expected String"),
+                "{message}"
+            );
         }
-        for key in ["host_checks invalid", "host_checks (); host_checks on"] {
+        for key in [
+            "runtime_checks invalid",
+            "runtime_checks (); runtime_checks host_boundary",
+        ] {
             write_skip_package(
                 root,
                 "app",
                 &format!("target js {{ out \"other\"; {key} }}"),
             );
-            assert_build_rejected(label, &run(&binary, root, &["build"]), "host_checks");
+            assert_build_rejected(label, &run(&binary, root, &["build"]), "runtime_checks");
+        }
+    }
+}
+
+#[test]
+fn target_defaults_do_not_admit_unit_as_an_alias() {
+    for (label, binary) in binaries() {
+        let work = TempDir::new().unwrap();
+        let root = work.path();
+        for backend in [
+            "js", "ts", "python", "rust", "java", "swift", "go", "haskell",
+        ] {
+            for key in ["baseline", "output"] {
+                write_skip_package(
+                    root,
+                    "app",
+                    &format!("target {backend} {{ out \"out\"; {key} ((())) }}"),
+                );
+                let result = run(&binary, root, &["build"]);
+                let message = String::from_utf8_lossy(&result.stderr);
+                assert_eq!(
+                    result.status.code(),
+                    Some(11),
+                    "{label} {backend}: {message}"
+                );
+                assert!(
+                    message.contains(key) && !message.contains("expected ()"),
+                    "{message}"
+                );
+                assert!(!root.join("out").exists());
+            }
         }
     }
 }

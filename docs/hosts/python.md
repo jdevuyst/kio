@@ -18,8 +18,8 @@ from the host, and call its exports. See the
 
 The concrete generation baseline is `v3_10`. Write `baseline v3_10`
 to keep that compatibility contract across compiler upgrades, or `baseline latest`
-to follow the compiler's newest baseline. Omission and `baseline ()` also follow
-the newest baseline until `kio fmt` pins them to its concrete name. See
+to follow the compiler's newest baseline. If you omit the field, `kio fmt`
+pins the newest baseline by writing its concrete name. See
 [baseline selection](../../specs/package.md#per-target-keys) for the shared rules.
 
 A package emits to Python by declaring a `python` target in `<pkg>.pkg.kio`:
@@ -105,7 +105,7 @@ objects are not modified. See
 ### Diagnosing host calls
 
 If a host function returns an invalid choice, the error can surface far
-from the call. Add `host_checks on` to your `python` target and rebuild
+from the call. Add `runtime_checks host_boundary` to your `python` target and rebuild
 to check the result on return. When a role adapter converts your own
 class to a Kio primitive, the check applies to the converted value. The
 runtime never calls the adapter just to inspect a value.
@@ -114,7 +114,7 @@ A `TypeError` identifies the operation and the offending argument or
 result, down to the field. Checks also catch changes to shared fields
 when the host returns normally or calls back into the same package
 instance. They cannot see inside an opaque host object. Remove the option
-or set `host_checks off` to return to ordinary calls.
+or set `runtime_checks ()` to return to ordinary calls.
 See [checked host calls](../../specs/backends/README.md#checked-host-calls).
 
 ### Building the sources yourself

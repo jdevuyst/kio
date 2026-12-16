@@ -1218,7 +1218,7 @@ fn js_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline" | "output" | "host_checks") => {}
+            Some("naming" | "baseline" | "output" | "runtime_checks") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Js.unknown_key_message(&entry.key),
@@ -1305,7 +1305,7 @@ fn js_backend(
         sig,
         history,
         host_history,
-        native_package::host_checks(target).map_err(BackendError::Build)?,
+        native_package::check_host_boundary(target).map_err(BackendError::Build)?,
     )
     .map_err(|e| {
         BackendError::Build(format!(
@@ -1380,7 +1380,7 @@ fn ts_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline" | "output" | "host_checks") => {}
+            Some("naming" | "baseline" | "output" | "runtime_checks") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Ts.unknown_key_message(&entry.key),
@@ -1468,7 +1468,7 @@ fn ts_backend(
         sig,
         history,
         host_history,
-        native_package::host_checks(target).map_err(BackendError::Build)?,
+        native_package::check_host_boundary(target).map_err(BackendError::Build)?,
     )
     .map_err(|e| {
         BackendError::Build(format!(
@@ -1894,7 +1894,7 @@ fn python_backend(
                 }
                 out_dir = Some(entry.string_value());
             }
-            Some("naming" | "baseline" | "output" | "host_checks") => {}
+            Some("naming" | "baseline" | "output" | "runtime_checks") => {}
             _ => {
                 return Err(BackendError::Build(
                     BuildTarget::Python.unknown_key_message(&entry.key),
@@ -1966,7 +1966,7 @@ fn python_backend(
         &ns,
         &export_history,
         &host_history,
-        native_package::host_checks(target).map_err(BackendError::Build)?,
+        native_package::check_host_boundary(target).map_err(BackendError::Build)?,
     )
     .map_err(|e| {
         BackendError::Build(format!(
@@ -4829,7 +4829,7 @@ v(1) {
         let build = crate::pass::parser::parse_build_block_body(
             r#"
             target js { out "out/js" };
-            target js { out "out/js"; baseline () };
+            target js { out "out/js"; baseline ((es2020)) };
             target js { out "out/js"; baseline latest };
             target js { out "out/js"; baseline es2020 };
             target ts { out "out/ts"; baseline v5_0 };

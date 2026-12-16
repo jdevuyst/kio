@@ -393,11 +393,11 @@ fn lsp_protocol_named_target_completion_uses_the_header_backend() {
         ),
         (
             "pkg app; build { target (js, \"rust\") { | } }",
-            vec!["baseline", "host_checks", "naming", "out", "output"],
+            vec!["baseline", "naming", "out", "output", "runtime_checks"],
         ),
         (
             "pkg app; build { target js { baseline latest; | } }",
-            vec!["host_checks", "naming", "out", "output"],
+            vec!["naming", "out", "output", "runtime_checks"],
         ),
         (
             "pkg app; build { target (rust, \"web\") { naming { | } } }",

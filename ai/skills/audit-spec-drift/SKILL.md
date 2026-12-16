@@ -268,9 +268,9 @@ and carries no independent backend version or maturity tier. Its required Host
 API stability field governs compatibility only: `evolving` does not authorize
 implementation drift or a break absent explicit approval, while `stable`
 prohibits compatibility breaks within a retained concrete generation baseline.
-Check the separately specified floating-selection rule: `latest`, and omitted
-or Unit selections before formatter materialization, may advance to a different
-baseline. This exception never authorizes breaking a concrete baseline. Verify
+Check that `latest` stays floating. An omitted baseline can advance until
+the formatter writes the concrete choice. Both `baseline` and `output`
+reject Unit. This exception never authorizes breaking a concrete baseline. Verify
 fixed-catalog selection, resolved cache identity, formatter pinning and
 JS/TypeScript runtime-baseline agreement against the shared baseline contract.
 Distinguish documented floors from exact installed or tested tool versions;

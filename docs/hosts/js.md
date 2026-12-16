@@ -12,8 +12,8 @@ from the host, and call its exports. See the
 
 The concrete generation baseline is `es2020`. Write `baseline es2020`
 to keep that compatibility contract across compiler upgrades, or `baseline latest`
-to follow the compiler's newest baseline. Omission and `baseline ()` also follow
-the newest baseline until `kio fmt` pins them to its concrete name. See
+to follow the compiler's newest baseline. If you omit the field, `kio fmt`
+pins the newest baseline by writing its concrete name. See
 [baseline selection](../../specs/package.md#per-target-keys) for the shared rules.
 
 A package emits to JavaScript by declaring a `js` target in `<pkg>.pkg.kio`:
@@ -55,7 +55,7 @@ instructions. See [boundary documentation](../../specs/backends/js.md#boundary-d
 ### Diagnosing host calls
 
 If a callback returns `undefined` where Kio expects unit (`null`), the
-mistake might only surface much later. Add `host_checks on` to your `js`
+mistake might only surface much later. Add `runtime_checks host_boundary` to your `js`
 target and rebuild. The generated code checks the callback's result as
 soon as it returns, even if Kio discards that result.
 
@@ -63,7 +63,7 @@ A `TypeError` identifies the operation and the offending argument or
 result, down to the field. Checks also catch changes to shared fields
 when the host returns normally or calls back into the same package
 instance. They cannot see inside an opaque host object. Remove the option
-or set `host_checks off` to return to ordinary calls.
+or set `runtime_checks ()` to return to ordinary calls.
 See [checked host calls](../../specs/backends/README.md#checked-host-calls).
 
 ### Building the sources yourself

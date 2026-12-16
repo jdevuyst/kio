@@ -474,10 +474,10 @@ mod tests {
         let source = r#"pkg app;
 build {
   target (ts, "first") { out "out/first"; baseline ((latest)) };
-  target (ts, "second") { out "out/second"; baseline () };
+  target (ts, "second") { out "out/second" };
   target rust { out "out/rust"; baseline latest; thread_safety sync };
   target python { out "out/python" };
-  target go { out "out/go"; baseline () };
+  target go { out "out/go"; baseline v1_27 };
   target swift { out "out/swift"; baseline v6_3 }
 }"#;
         let rendered = prepare_baseline_package(source, Some("app"), "ts", "v5_0")
@@ -522,7 +522,7 @@ build {
                 .find(|entry| entry.key == "baseline")
                 .unwrap()
                 .value,
-            crate::ast::BlockFieldValue::Unit
+            crate::ast::BlockFieldValue::Word("v1_27".to_owned())
         );
         assert_eq!(
             targets[5]
@@ -541,7 +541,7 @@ build {
         for baseline in ["latest", "unknown", "v6_3"] {
             assert!(prepare_baseline_package(source, Some("app"), "ts", baseline).is_err());
         }
-        for invalid in ["baseline unknown", "baseline (); baseline latest"] {
+        for invalid in ["baseline unknown", "baseline latest; baseline latest"] {
             let source = format!("pkg app; build {{ target ts {{ out \"out\"; {invalid} }} }}");
             assert!(prepare_baseline_package(&source, Some("app"), "ts", "v5_0").is_err());
         }

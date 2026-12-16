@@ -3546,7 +3546,7 @@ impl<'a> Parser<'a> {
                 naming_start = Some(self.peek_span().start);
                 naming = Some(self.target_naming_block(&backend, entry_trivia)?);
             } else {
-                entries.push(self.target_entry(entry_trivia, fields)?);
+                entries.push(self.target_entry(entry_trivia, &backend, fields)?);
             }
             pending_separator_trivia = self.block_separator(true, false, &[])?;
             self.target_field_cursor(&backend, &entries, naming.is_some(), false);
@@ -3586,7 +3586,11 @@ impl<'a> Parser<'a> {
         let mut trailing_trivia = self.skip_semicolon_separators();
         self.target_field_cursor(backend, &entries, false, true);
         while !matches!(self.peek(), Some(TokenKind::RBrace)) {
-            entries.push(self.target_entry(std::mem::take(&mut trailing_trivia), fields)?);
+            entries.push(self.target_entry(
+                std::mem::take(&mut trailing_trivia),
+                backend,
+                fields,
+            )?);
             trailing_trivia = self.block_separator(true, false, &[])?;
             self.target_field_cursor(backend, &entries, false, true);
         }
@@ -3723,15 +3727,18 @@ impl<'a> Parser<'a> {
     fn target_entry(
         &mut self,
         leading_trivia: Vec<Trivia>,
+        backend: &str,
         fields: &[crate::config_fields::ConfigField],
     ) -> Result<TargetEntry, Error> {
         let field = self.parse_block_field_head(leading_trivia, true, fields)?;
-        let descriptor = fields
-            .iter()
-            .copied()
-            .find(|descriptor| descriptor.name == field.key)
-            .unwrap_or(crate::config_fields::ConfigField::string("unknown"));
-        self.validate_config_field_kind(&field.value, field.value_span, descriptor)?;
+        if let Some(descriptor) = fields.iter().find(|item| item.name == field.key) {
+            self.validate_config_field_kind(&field.value, field.value_span, *descriptor)?;
+        } else if !matches!(field.value, BlockFieldValue::Str(_)) {
+            return Err(self.err(
+                field.key_span,
+                format!("unknown key `{}` for the `{backend}` backend", field.key),
+            ));
+        }
         let semi_end = self.syntax_end;
         Ok(TargetEntry {
             key: field.key,

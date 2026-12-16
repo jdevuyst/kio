@@ -118,10 +118,9 @@
   {"start": 556, "end": 564, "kind": "identifier"},
   {"start": 565, "end": 566, "kind": "punctuation.bracket"},
   {"start": 566, "end": 567, "kind": "punctuation.bracket"},
-  {"start": 567, "end": 568, "kind": "punctuation.bracket"},
-  {"start": 568, "end": 569, "kind": "punctuation.bracket"},
-  {"start": 569, "end": 570, "kind": "punctuation.bracket"},
-  {"start": 570, "end": 571, "kind": "punctuation.bracket"},
-  {"start": 572, "end": 573, "kind": "punctuation.bracket"},
-  {"start": 574, "end": 575, "kind": "punctuation.bracket"}
+  {"start": 567, "end": 573, "kind": "identifier"},
+  {"start": 573, "end": 574, "kind": "punctuation.bracket"},
+  {"start": 574, "end": 575, "kind": "punctuation.bracket"},
+  {"start": 576, "end": 577, "kind": "punctuation.bracket"},
+  {"start": 578, "end": 579, "kind": "punctuation.bracket"}
 ]

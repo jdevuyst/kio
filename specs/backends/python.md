@@ -353,7 +353,7 @@ emission. An `f32` literal's binary32 value is widened exactly to the
 private Python `float`; its original decimal spelling is not rounded anew.
 
 The host supplies values within the role's range.
-With [`host_checks on`](README.md#checked-host-calls), the runtime checks a
+With [`runtime_checks host_boundary`](README.md#checked-host-calls), the runtime checks a
 private primitive when a `to_kio` adapter produces one. It checks its
 primitive type, integer width and signedness or finite floating-point range.
 It never invokes an adapter solely to inspect a value. A host-selected

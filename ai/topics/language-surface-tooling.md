@@ -25,13 +25,16 @@ Configuration field definitions in `config_fields.rs` and `build_target.rs`
 share accepted scalar forms, finite choices and omission defaults with parsing
 and tooling. Derive key/value completion and field descriptions from those
 definitions, not duplicated per-field menus or invented compiler `Type` values.
-Keep syntactic presence distinct from effective defaults: formatting preserves
-written optional fields and does not insert omitted ones, except that a host
-target's omitted or Unit `baseline` materializes the concrete latest baseline
-from the fixed compiler catalog. Explicit `latest` stays floating and concrete
-selectors stay fixed. Test that exception, comment preservation, key retraction,
-grouped values, and insertion of suggested values in their actual owner context;
-required fields and conditional source alternatives retain their constraints.
+Specify each field's accepted values, the effect of omission and whether
+formatting inserts it. Accept `()` only as a value with its own meaning,
+such as disabling a cache or an output. Optional fields need no alias for
+their default. Preserve explicit settings, including grouped values and
+their comments. Use the shared field policy to insert omitted defaults.
+Only a host target's omitted `baseline` is pinned to a concrete generation.
+Explicit `latest` stays floating. Exercise each owner through the actual
+command, formatter and a live language server. Check key retraction, value
+edits and hover against the command's behavior, including on omission.
+Required fields and conditional source alternatives retain their constraints.
 
 When a target change affects how a host developer builds, imports, or uses
 the output, update the [target contract](../../specs/package.md#per-target-keys)

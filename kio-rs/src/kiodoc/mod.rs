@@ -1037,18 +1037,9 @@ fn check_docs(
         }
     }
 
-    // Relativize collected paths to the package root. The package
-    // root is the process's current directory, so a path relative to
-    // it still resolves for I/O; rendering it relative keeps
-    // diagnostics package-rooted (`input/a.md:…`, not an absolute
-    // path) — stable across machines and matching the golden corpus.
-    let relativize = |p: &PathBuf| -> PathBuf {
-        p.strip_prefix(package_root)
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|_| p.clone())
-    };
-    let md_files: Vec<PathBuf> = md_files.iter().map(&relativize).collect();
-    let kio_files: Vec<PathBuf> = kio_files.iter().map(&relativize).collect();
+    // Package workers share a process. Keep the collected paths for reads,
+    // reference resolution and snippet validation. Only diagnostics use
+    // paths relative to this package.
 
     // Build the per-file document model sequentially. This phase is
     // I/O + markdown parsing; it produces the snippet inventory that
@@ -1226,7 +1217,7 @@ fn check_docs(
 
     let any_failure = !errors.is_empty();
     for err in &errors {
-        err.render(&mut cap.stderr);
+        err.render(package_root, &mut cap.stderr);
     }
 
     if any_failure {
@@ -1557,11 +1548,20 @@ impl KiodocError {
     /// As [`Self::eprint`], but renders into `buf` so the multi-package
     /// fan-out can buffer each package's diagnostics and replay them in
     /// input order (`cmd::package_fanout`).
-    fn render(&self, buf: &mut String) {
+    fn render(&self, package_root: &Path, buf: &mut String) {
+        fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
+            path.strip_prefix(root).unwrap_or(path)
+        }
         let rendered = match self {
-            KiodocError::Document { path, source, err } => err.render(path, source),
-            KiodocError::Validation { path, source, err } => err.render(path, source),
-            KiodocError::DocComment { path, source, err } => err.render(path, source),
+            KiodocError::Document { path, source, err } => {
+                err.render(relative(path, package_root), source)
+            }
+            KiodocError::Validation { path, source, err } => {
+                err.render(relative(path, package_root), source)
+            }
+            KiodocError::DocComment { path, source, err } => {
+                err.render(relative(path, package_root), source)
+            }
         };
         buf.push_str(&rendered);
     }
@@ -1571,10 +1571,8 @@ impl KiodocError {
 /// `` [`@KEYWORD term`] `` directives in the prose of a `.md` file.
 /// Returns a list of `(span, message)` pairs, one per error.
 ///
-/// The package scope is derived by searching for a `*.pkg.kio`
-/// file near the `.md` file — typically two levels up from the
-/// docs directory. If no package file is found, only fully-qualified
-/// paths and empty-scope names are accepted.
+/// The nearest enclosing `*.pkg.kio` supplies the package scope.
+/// Without one, only fully-qualified paths and empty-scope names are accepted.
 ///
 /// References and directive terms overridden by a Markdown reference-
 /// link definition (`[name]: url`) are silently accepted.
@@ -1634,33 +1632,12 @@ fn check_md_inline_refs(md_path: &Path, md_source: &str) -> Vec<(crate::span::Sp
 /// [`refs::PackageScope`] from it. If no package file is found,
 /// returns an empty scope (which only accepts fully-qualified paths).
 fn find_package_scope_for_md(md_path: &Path) -> refs::PackageScope {
-    // Search parent and grandparent directories for `*.pkg.kio`.
-    // When `md_path` is relative (e.g. `input.md`), its parent is
-    // `""` which `read_dir` rejects — canonicalize to `.` in that case.
-    let to_search_dir = |p: &Path| -> PathBuf {
-        if p.as_os_str().is_empty() {
-            PathBuf::from(".")
+    for parent in md_path.ancestors().skip(1) {
+        let dir = if parent.as_os_str().is_empty() {
+            Path::new(".")
         } else {
-            p.to_path_buf()
-        }
-    };
-    let search_dirs: Vec<_> = {
-        let mut dirs = Vec::new();
-        if let Some(p) = md_path.parent() {
-            dirs.push(to_search_dir(p));
-            if let Some(gp) = p.parent() {
-                dirs.push(to_search_dir(gp));
-                if let Some(ggp) = gp.parent() {
-                    dirs.push(to_search_dir(ggp));
-                }
-            }
-        } else {
-            dirs.push(PathBuf::from("."));
-        }
-        dirs
-    };
-
-    for dir in &search_dirs {
+            parent
+        };
         // Collect all `*.pkg.kio` files in this directory.
         let read_dir = match fs::read_dir(dir) {
             Ok(r) => r,

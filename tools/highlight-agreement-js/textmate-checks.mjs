@@ -150,10 +150,10 @@ fixture("nominal member words in ordinary parents", "mod members;\nfn mk(get: .)
   ["fn mk", "mk", functionName], ["get:", "get", identifier],
   ["role(", "role", functionName], ["; mk", "mk", identifier],
 ]);
-fixture("named configuration choices and optional Unit scalars", 'pkg modes;\nbuild { docs { md "docs"; md_out ((())); html (()) }; target rust { out "out/rust"; baseline ((())); thread_safety ((send_sync)) } }', [
+fixture("named configuration choices and optional Unit scalars", 'pkg modes;\nbuild { docs { md "docs"; md_out ((())); html (()) }; target rust { out "out/rust"; baseline ((latest)); thread_safety ((send_sync)) } }', [
   ["md_out ((()))", "md_out", keyword], ["md_out ((()))", "(", "punctuation.bracket.kio"],
-  ["html (())", "html", keyword], ["baseline ((()))", "baseline", identifier],
-  ["baseline ((()))", "(", "punctuation.bracket.kio"], ["((send_sync))", "send_sync", identifier],
+  ["html (())", "html", keyword], ["baseline ((latest))", "baseline", identifier],
+  ["baseline ((latest))", "(", "punctuation.bracket.kio"], ["((send_sync))", "send_sync", identifier],
   ["((send_sync))", "(", "punctuation.bracket.kio"],
 ]);
 fixture("grouped package configuration scalars", 'pkg app;\nbuild { cache ((())); docs { md (("guide.md")); support ("support"); md_out ("out/md"); html (("out/html")) }; target (rust, (("r" "s"))) { out (("out/rust")); thread_safety ((())) } }', [

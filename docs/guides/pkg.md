@@ -823,11 +823,9 @@ in other projects. See the [cache commands](../../specs/cli.md#kio-cache-subcomm
 `kio fmt` preserves written settings without adding omitted optional fields
 or blocks, except for a host target's generation `baseline`. For example,
 `baseline es2020` fixes the JavaScript compatibility contract; `baseline latest`
-follows the newest baseline known to the compiler. Omission and `baseline ()`
-also follow that newest baseline until formatting writes its concrete name.
-An explicit `latest` remains floating after formatting, and a concrete baseline
-never advances automatically. For other optional settings, `()` selects
-the default. The [baseline table](../../specs/package.md#per-target-keys)
+follows the newest baseline known to the compiler. If you omit the field,
+`kio fmt` writes the current concrete baseline. Neither `baseline` nor
+`output` accepts `()`. The [baseline table](../../specs/package.md#per-target-keys)
 lists each backend's choices.
 
 Values can use grouping parentheses: `out (("out/js/"))` is the same path
@@ -914,7 +912,7 @@ to check the actual destination. Selecting either target alone produces no
 portability warning. A build replaces the contents of its output directory
 even on a cache hit, so keep unrelated files outside it.
 
-To debug a host integration, add `host_checks on` to a `js`, `ts` or
+To debug a host integration, add `runtime_checks host_boundary` to a `js`, `ts` or
 `python` target. You can keep a second target for the same language with
 checks off. Give it a different name and output directory.
 See [checked host calls](../../specs/backends/README.md#checked-host-calls).

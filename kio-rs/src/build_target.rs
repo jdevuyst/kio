@@ -49,11 +49,13 @@ impl BuildTarget {
     pub fn fields(self) -> &'static [ConfigField] {
         const OUT: ConfigField = ConfigField::string("out");
         const fn baseline(choices: &'static [&'static str]) -> ConfigField {
-            ConfigField::optional("baseline", FieldDefault::Unit).with_named_choices(choices)
+            ConfigField::optional("baseline", FieldDefault::Word(choices[choices.len() - 1]))
+                .with_named_choices(choices)
+                .write_when_omitted()
         }
-        const CHECKS: ConfigField = ConfigField::optional("host_checks", FieldDefault::Unit)
-            .with_named_choices(&["off", "on"]);
-        const OUTPUT: ConfigField = ConfigField::optional("output", FieldDefault::Unit)
+        const CHECKS: ConfigField = ConfigField::optional("runtime_checks", FieldDefault::Unit)
+            .with_named_choices(&["host_boundary"]);
+        const OUTPUT: ConfigField = ConfigField::optional("output", FieldDefault::Word("package"))
             .with_named_choices(&["package", "source"]);
         match self {
             Self::KioPrime => &[OUT],
@@ -80,7 +82,10 @@ impl BuildTarget {
 
     /// Concrete baselines are ordered from oldest to newest in the field catalog.
     pub fn latest_baseline(self) -> Option<&'static str> {
-        self.field("baseline")?.named_choices.last().copied()
+        match self.field("baseline")?.default {
+            Some(FieldDefault::Word(word)) => Some(word),
+            _ => unreachable!("each host baseline defaults to a concrete generation"),
+        }
     }
 
     #[cfg(feature = "cli")]
@@ -88,43 +93,52 @@ impl BuildTarget {
         self,
         target: &crate::ast::TargetBlock,
     ) -> Result<Option<&'static str>, String> {
-        let mut entries = target
-            .entries
-            .iter()
-            .filter(|entry| entry.key == "baseline");
+        match self.resolve_choice(target, "baseline")? {
+            Some("latest") => Ok(self.latest_baseline()),
+            other => Ok(other),
+        }
+    }
+
+    #[cfg(feature = "cli")]
+    pub(crate) fn resolve_choice(
+        self,
+        target: &crate::ast::TargetBlock,
+        key: &str,
+    ) -> Result<Option<&'static str>, String> {
+        use crate::ast::BlockFieldValue;
+        let mut entries = target.entries.iter().filter(|entry| entry.key == key);
         let value = entries.next();
         if entries.next().is_some() {
-            return Err("duplicate key `baseline`".to_owned());
+            return Err(format!("duplicate key `{key}`"));
         }
-        let Some(field) = self.field("baseline") else {
-            return if value.is_none() {
-                Ok(None)
+        let Some(field) = self.field(key) else {
+            return if value.is_some() {
+                Err(self.unknown_key_message(key))
             } else {
-                Err(format!(
-                    "the `{}` backend has no `baseline` setting",
-                    self.id()
-                ))
+                Ok(None)
             };
         };
         match value.map(|entry| &entry.value) {
-            None | Some(crate::ast::BlockFieldValue::Unit) => Ok(self.latest_baseline()),
-            Some(crate::ast::BlockFieldValue::Word(value)) if value == "latest" => {
-                Ok(self.latest_baseline())
-            }
-            Some(crate::ast::BlockFieldValue::Word(value)) => field
+            None => match field.default {
+                Some(FieldDefault::Word(word)) => Ok(Some(word)),
+                Some(FieldDefault::Unit) => Ok(None),
+                _ => unreachable!("named options declare a choice or absence"),
+            },
+            Some(BlockFieldValue::Unit) if field.accepts_unit() => Ok(None),
+            Some(BlockFieldValue::Word(word)) => field
                 .named_choices
                 .iter()
                 .copied()
-                .find(|choice| *choice == value)
+                .find(|choice| *choice == word)
                 .map(Some)
                 .ok_or_else(|| {
                     format!(
-                        "unknown baseline `{value}` for the `{}` backend (recognized: {})",
+                        "unknown {key} `{word}` for the `{}` backend (recognized: {})",
                         self.id(),
-                        field.named_choices.join(", "),
+                        field.value_description()
                     )
                 }),
-            _ => unreachable!("the parser validates baseline field value kinds"),
+            _ => unreachable!("the parser validates target option kinds"),
         }
     }
 
@@ -209,16 +223,16 @@ mod tests {
         let expected = [
             (
                 "js",
-                &["out", "output", "host_checks", "baseline", "naming"][..],
+                &["out", "output", "runtime_checks", "baseline", "naming"][..],
             ),
             (
                 "ts",
-                &["out", "output", "host_checks", "baseline", "naming"][..],
+                &["out", "output", "runtime_checks", "baseline", "naming"][..],
             ),
             ("go", &["out", "output", "baseline", "naming"][..]),
             (
                 "python",
-                &["out", "output", "host_checks", "baseline", "naming"][..],
+                &["out", "output", "runtime_checks", "baseline", "naming"][..],
             ),
             ("java", &["out", "output", "baseline", "naming"][..]),
             ("swift", &["out", "output", "baseline", "naming"][..]),
@@ -324,7 +338,6 @@ mod tests {
         ] {
             for setting in [
                 String::new(),
-                "baseline ((()))".to_owned(),
                 "baseline ((latest))".to_owned(),
                 format!("baseline ({expected})"),
             ] {
@@ -338,7 +351,7 @@ mod tests {
                     Ok(Some(expected))
                 );
             }
-            for setting in ["baseline unknown", "baseline (); baseline latest"] {
+            for setting in ["baseline unknown", "baseline latest; baseline latest"] {
                 let source = format!(
                     "pkg app; build {{ target {} {{ out \"out\"; {setting} }} }}",
                     backend.id()
@@ -384,8 +397,8 @@ mod tests {
                 "v1_100",
                 "() | send | sync | send_sync",
             ),
-            ("js", "baseline", "v5_0", "() | latest | es2020"),
-            ("ts", "baseline", "v9_9", "() | latest | v5_0"),
+            ("js", "baseline", "v5_0", "latest | es2020"),
+            ("ts", "baseline", "v9_9", "latest | v5_0"),
         ] {
             let source = format!(
                 "pkg app; build {{ target {backend} {{ out \"out\"; {field} ({invalid}) }} }}"

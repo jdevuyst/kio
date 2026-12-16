@@ -325,7 +325,7 @@ must accept a `BigInt` literal (`42n`), not a plain `Number` (`42`).
 outside this backend's range for the declared role — e.g., `1.5` for a
 `role(i32)` slot, `2n ** 64n` for `role(u64)`, or `NaN` for `role(f64)` — gets implementation-defined
 package behavior by default. The host supplies values within range.
-With [`host_checks on`](README.md#checked-host-calls), role checks distinguish
+With [`runtime_checks host_boundary`](README.md#checked-host-calls), role checks distinguish
 `Number` from `BigInt`, enforce signedness and integer width, and require
 finite floating-point values within the range of the declared role.
 The runtime also checks `null` for unit, the absence of a normal result for

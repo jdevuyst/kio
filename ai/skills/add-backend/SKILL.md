@@ -318,7 +318,7 @@ do not turn the latter into permission to mutate a shared Kio tuple. Follow
 [host-value responsibility](../../../specs/backends/README.md#11-host-values-satisfy-their-declared-types):
 keep general validation out of ordinary output. Assess which host crossings
 can bypass static checks, including erased declarations and calls through a
-shared dynamic runtime. Record `host_checks` applicability with the target
+shared dynamic runtime. Record `runtime_checks` applicability with the target
 options. The current scope is JS, TS through JS, and Python. Seek explicit
 approval to extend it. For a checked target, exercise enabled and disabled
 builds with independent clients using the [crossing checklist](../../topics/emit.md#conversion-placement-and-cost)

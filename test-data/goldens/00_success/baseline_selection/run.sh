@@ -22,6 +22,13 @@ for selection in omitted unit latest concrete; do
   esac
   printf 'pkg app; build { target %s { out "out/"%s } }\n' \
     "$KIO_TARGET" "$setting" >"$work/app.pkg.kio"
+  if [ "$selection" = unit ]; then
+    status=0
+    (cd "$work" && "$KIO_BIN" build "$KIO_TARGET") >"$work/log" 2>&1 || status=$?
+    [ "$status" = 11 ]
+    grep -Fq baseline "$work/log"
+    continue
+  fi
   (cd "$work" && "$KIO_BIN" build "$KIO_TARGET") >/dev/null
   "$KIO_BIN" fmt "$work/app.pkg.kio" >/dev/null
   "$KIO_BIN" fmt --check "$work/app.pkg.kio" >/dev/null

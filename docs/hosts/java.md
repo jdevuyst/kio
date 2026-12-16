@@ -26,8 +26,8 @@ from the host, and call its exports. See the
 
 The concrete generation baseline is `v21`. Write `baseline v21`
 to keep that compatibility contract across compiler upgrades, or `baseline latest`
-to follow the compiler's newest baseline. Omission and `baseline ()` also follow
-the newest baseline until `kio fmt` pins them to its concrete name. See
+to follow the compiler's newest baseline. If you omit the field, `kio fmt`
+pins the newest baseline by writing its concrete name. See
 [baseline selection](../../specs/package.md#per-target-keys) for the shared rules.
 
 A package emits to Java by declaring a `java` target in `<pkg>.pkg.kio`:

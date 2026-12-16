@@ -62,9 +62,9 @@ fn configuration_fields_publish_shared_value_descriptions() {
         let mut expected = vec![("out", Some("String"))];
         if target != "kio-prime" {
             expected.push(("naming", None));
-            expected.push(("output", Some("() | package | source")));
+            expected.push(("output", Some("package | source")));
             if matches!(target, "js" | "ts" | "python") {
-                expected.push(("host_checks", Some("() | off | on")));
+                expected.push(("runtime_checks", Some("() | host_boundary")));
             }
             let fields: &[&str] = match target {
                 "js" | "ts" => &["package"],
@@ -83,14 +83,14 @@ fn configuration_fields_publish_shared_value_descriptions() {
             expected.push((
                 "baseline",
                 Some(match target {
-                    "js" => "() | latest | es2020",
-                    "ts" => "() | latest | v5_0",
-                    "python" => "() | latest | v3_10",
-                    "rust" => "() | latest | v1_100",
-                    "go" => "() | latest | v1_27",
-                    "java" => "() | latest | v21",
-                    "swift" => "() | latest | v6_3",
-                    "haskell" => "() | latest | ghc9_10",
+                    "js" => "latest | es2020",
+                    "ts" => "latest | v5_0",
+                    "python" => "latest | v3_10",
+                    "rust" => "latest | v1_100",
+                    "go" => "latest | v1_27",
+                    "java" => "latest | v21",
+                    "swift" => "latest | v6_3",
+                    "haskell" => "latest | ghc9_10",
                     _ => unreachable!(),
                 }),
             ));
@@ -123,9 +123,9 @@ fn configuration_fields_publish_shared_value_descriptions() {
             assert_eq!(item["kind"], 14, "{source}: {item}");
             assert_eq!(item["detail"].as_str(), detail, "{source}: {item}");
             let default = match label {
-                "cache" | "baseline" | "host_checks" | "output" | "thread_safety" | "path" => {
-                    Some("()")
-                }
+                "cache" | "runtime_checks" | "thread_safety" | "path" => Some("()"),
+                "baseline" => detail.unwrap().rsplit(" | ").next(),
+                "output" => Some("package"),
                 "md_out" => Some("\"out/docs-md/\""),
                 "html" => Some("\"out/docs/\""),
                 "artifact" | "crate" | "distribution" | "module" | "package" | "product" => {
@@ -165,7 +165,17 @@ fn configuration_field_hover_tracks_owner_overlay_and_parse_validity() {
         (
             "pkg app; build { target js { out \"out\"; baseline ((latest)) } }",
             "baseline",
-            Some("() | latest | es2020"),
+            Some("latest | es2020"),
+        ),
+        (
+            "pkg app; build { target js { out \"out\"; output source } }",
+            "output",
+            Some("package | source"),
+        ),
+        (
+            "pkg app; build { target ts { out \"out\"; runtime_checks host_boundary } }",
+            "runtime_checks",
+            Some("() | host_boundary"),
         ),
         (
             "pkg app; build { target js { out \"out\"; naming { package ((\"demo\")) } } }",
@@ -221,6 +231,8 @@ fn configuration_field_hover_tracks_owner_overlay_and_parse_validity() {
                     "package" => format!(
                         "Configuration value: `{expected}`\n\nDefault: derived from the Kio package name"
                     ),
+                    "baseline" => format!("Configuration value: `{expected}`\n\nDefault: `es2020`"),
+                    "output" => format!("Configuration value: `{expected}`\n\nDefault: `package`"),
                     "md_out" =>
                         format!("Configuration value: `{expected}`\n\nDefault: `\"out/docs-md/\"`"),
                     _ => format!("Configuration value: `{expected}`\n\nDefault: `()`"),
@@ -295,12 +307,12 @@ fn configuration_value_choices_insert_defaults_and_named_modes() {
         (".pkg", "pkg app; build { docs { md \"docs\"; html ((|)) } }".to_owned(), vec!["\"out/docs/\"", "()"], "() | String"),
         (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety | } }".to_owned(), vec!["()", "send", "send_sync", "sync"], "() | send | sync | send_sync"),
         (".pkg", "pkg app; build { target rust { out \"out\"; thread_safety ((|)) } }".to_owned(), vec!["()", "send", "send_sync", "sync"], "() | send | sync | send_sync"),
-        (".pkg", "pkg app; build { target python { out \"out\"; host_checks | } }".to_owned(), vec!["()", "off", "on"], "() | off | on"),
-        (".pkg", "pkg app; build { target js { out \"out\"; output ((|)) } }".to_owned(), vec!["()", "package", "source"], "() | package | source"),
+        (".pkg", "pkg app; build { target python { out \"out\"; runtime_checks | } }".to_owned(), vec!["()", "host_boundary"], "() | host_boundary"),
+        (".pkg", "pkg app; build { target js { out \"out\"; output ((|)) } }".to_owned(), vec!["package", "source"], "package | source"),
         (".pkg", "pkg app; build { target kio-prime { out \"out\"; output | } }".to_owned(), vec![], ""),
-        (".pkg", "pkg app; build { target js { out \"out\"; baseline ((|)) } }".to_owned(), vec!["()", "es2020", "latest"], "() | latest | es2020"),
-        (".pkg", "pkg app; build { target ts { out \"out\"; baseline | } }".to_owned(), vec!["()", "latest", "v5_0"], "() | latest | v5_0"),
-        (".pkg", "pkg app; build { target rust { out \"out\"; baseline | } }".to_owned(), vec!["()", "latest", "v1_100"], "() | latest | v1_100"),
+        (".pkg", "pkg app; build { target js { out \"out\"; baseline ((|)) } }".to_owned(), vec!["es2020", "latest"], "latest | es2020"),
+        (".pkg", "pkg app; build { target ts { out \"out\"; baseline | } }".to_owned(), vec!["latest", "v5_0"], "latest | v5_0"),
+        (".pkg", "pkg app; build { target rust { out \"out\"; baseline | } }".to_owned(), vec!["latest", "v1_100"], "latest | v1_100"),
         (".pkg", "pkg app; build { target kio-prime { out \"out\"; baseline | } }".to_owned(), vec![], ""),
         (".dep", "dep app; source { git \"https://example.invalid/dep\"; ref \"main\"; path | }".to_owned(), vec!["()"], "() | String"),
         (".lock", "lock app; resolved { git \"https://example.invalid/dep\"; ref \"main\"; commit \"abc\"; sig \"digest\"; path | }".to_owned(), vec!["()"], "() | String"),
@@ -760,7 +772,7 @@ fn closed_cases() -> Vec<ClosedCase> {
             keys.push(("baseline", " () } }"));
             keys.push(("output", " source } }"));
             if matches!(target, "js" | "ts" | "python") {
-                keys.push(("host_checks", " on } }"));
+                keys.push(("runtime_checks", " host_boundary } }"));
             }
         }
         if target == "rust" {

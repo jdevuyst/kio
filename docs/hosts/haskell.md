@@ -23,8 +23,8 @@ direct `text` dependency only when its own code imports that package.
 
 The concrete generation baseline is `ghc9_10`. Write `baseline ghc9_10`
 to keep that compatibility contract across compiler upgrades, or `baseline latest`
-to follow the compiler's newest baseline. Omission and `baseline ()` also follow
-the newest baseline until `kio fmt` pins them to its concrete name. See
+to follow the compiler's newest baseline. If you omit the field, `kio fmt`
+pins the newest baseline by writing its concrete name. See
 [baseline selection](../../specs/package.md#per-target-keys) for the shared rules.
 
 A package emits to Haskell by declaring a `haskell` target in

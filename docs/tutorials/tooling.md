@@ -112,7 +112,7 @@ Two blocks do the work:
 - `bridge { ... }` lists the modules whose public surface forms the package's **contract** with its host. Here it admits `main`, the one module we have.
 
 `baseline es2020` pins the generated JavaScript compatibility contract. If the
-field is omitted or written `baseline ()`, `kio fmt` writes the newest concrete
+field is omitted, `kio fmt` writes the newest concrete
 baseline supported by that Kio version. `baseline latest` instead keeps following
 the compiler's newest supported baseline, even after formatting. See
 [Build blocks](../guides/pkg.md#build-blocks) for the build-file guide.

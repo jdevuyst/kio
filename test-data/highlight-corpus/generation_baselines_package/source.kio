@@ -9,5 +9,5 @@ build {
   target swift { out "out/swift"; baseline v6_3 };
   target haskell { out "out/haskell"; baseline ghc9_10 };
   target (js, "floating") { out "out/floating"; baseline latest };
-  target (js, "implicit") { out "out/implicit"; baseline ((())) }
+  target (js, "implicit") { out "out/implicit"; baseline ((latest)) }
 }

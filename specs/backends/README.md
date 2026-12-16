@@ -470,7 +470,7 @@ and precompiled-artifact loading have their separately specified checks.
 #### Checked host calls
 
 The `js`, `ts` and `python` targets accept
-[`host_checks on`](../package.md#per-target-keys). The host has the same
+[`runtime_checks host_boundary`](../package.md#per-target-keys). The host has the same
 obligations in both modes. The default emits no optional validation code,
 observation stack or extra type metadata.
 

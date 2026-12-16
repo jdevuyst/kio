@@ -6,7 +6,7 @@ build {
   target python {
     out "out/python/";
     baseline v3_10;
-    host_checks on;
+    runtime_checks host_boundary;
   };
 }
 

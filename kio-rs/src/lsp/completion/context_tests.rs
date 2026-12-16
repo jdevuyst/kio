@@ -421,7 +421,7 @@ fn named_target_completion_follows_backend_not_name() {
         ),
         (
             "pkg app; build { target (js, \"rust\") { | } }",
-            vec!["baseline", "host_checks", "naming", "out", "output"],
+            vec!["baseline", "naming", "out", "output", "runtime_checks"],
         ),
         (
             "pkg app; build { target (rust, \"native\") { out \"out\"; | } }",

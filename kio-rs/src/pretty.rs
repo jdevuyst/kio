@@ -3821,14 +3821,14 @@ fn chunk_string_value(value: &str, target: usize) -> Vec<String> {
 // Package files
 // =========================================================================
 
-fn doc_package_file(e: &PackageFile, materialize_baselines: bool) -> Doc {
+fn doc_package_file(e: &PackageFile, materialize_defaults: bool) -> Doc {
     let mut parts: Vec<Doc> = Vec::new();
     parts.push(doc_item_leading_trivia(e.meta.leading_trivia.as_slice()));
     parts.push(text(format!("pkg {};", e.name)));
     parts.push(hardline());
     if let Some(build) = &e.build {
         parts.push(hardline());
-        parts.push(doc_build_block(build, materialize_baselines));
+        parts.push(doc_build_block(build, materialize_defaults));
         parts.push(hardline());
     }
     if let Some(bridge) = &e.bridge {
@@ -4223,7 +4223,7 @@ fn doc_host_fn_def_param(p: &HostFnParam) -> Doc {
 /// Render the `build { ... }` block: the `build` header, then the
 /// body (optional `cache`, optional `docs`, then each `target`
 /// block) at +2 indent, closing `}` back at the outer column.
-fn doc_build_block(b: &BuildBlock, materialize_baselines: bool) -> Doc {
+fn doc_build_block(b: &BuildBlock, materialize_defaults: bool) -> Doc {
     let mut body: Vec<Doc> = Vec::new();
     if let Some(cache) = &b.cache {
         body.push(doc_cache_decl(cache));
@@ -4232,7 +4232,7 @@ fn doc_build_block(b: &BuildBlock, materialize_baselines: bool) -> Doc {
         body.push(doc_docs_block(docs));
     }
     for t in &b.targets {
-        body.push(doc_target_block(t, materialize_baselines));
+        body.push(doc_target_block(t, materialize_defaults));
     }
     doc_braced_block(
         concat(doc_item_leading_trivia(&b.leading_trivia), text("build")),
@@ -4297,7 +4297,7 @@ fn doc_cache_decl(c: &BuildBlockCache) -> Doc {
     }
 }
 
-fn doc_target_block(t: &TargetBlock, materialize_baselines: bool) -> Doc {
+fn doc_target_block(t: &TargetBlock, materialize_defaults: bool) -> Doc {
     let mut fields: Vec<ConfigEntry<'_>> = t
         .entries
         .iter()
@@ -4309,20 +4309,15 @@ fn doc_target_block(t: &TargetBlock, materialize_baselines: bool) -> Doc {
             )
         })
         .collect();
-    if materialize_baselines
-        && let Some(baseline) = crate::build_target::BuildTarget::from_id(&t.backend)
-            .and_then(|backend| backend.latest_baseline())
+    if materialize_defaults
+        && let Some(backend) = crate::build_target::BuildTarget::from_id(&t.backend)
     {
-        if let Some((_, value, _)) = fields.iter_mut().find(|(key, _, _)| *key == "baseline") {
-            if matches!(value, crate::ast::BlockFieldValue::Unit) {
-                *value = crate::ast::BlockFieldValue::Word(baseline.to_owned());
+        for field in backend.fields() {
+            if !fields.iter().any(|(name, _, _)| *name == field.name)
+                && let Some(value) = field.omitted_entry()
+            {
+                fields.push((field.name, value, &[]));
             }
-        } else {
-            fields.push((
-                "baseline",
-                crate::ast::BlockFieldValue::Word(baseline.to_owned()),
-                &[],
-            ));
         }
     }
     let mut entries: Vec<_> = fields
@@ -9076,11 +9071,7 @@ bridge // bridge opener
                 "build {{\n  target ({}, \"named\") {{\n    out \"out\";\n    baseline {baseline};\n  }};\n}}",
                 backend.id()
             );
-            for setting in [
-                String::new(),
-                "baseline ()".to_owned(),
-                format!("baseline (({baseline}))"),
-            ] {
+            for setting in [String::new(), format!("baseline (({baseline}))")] {
                 let source = format!(
                     "target ({}, \"named\") {{ out \"out\"; {setting} }}",
                     backend.id()
@@ -9119,7 +9110,7 @@ bridge // bridge opener
                 ))
             };
             assert!(!target("").contains("output"));
-            for value in ["()", "source", "package"] {
+            for value in ["source", "package"] {
                 let formatted = target(&format!("output (({value}))"));
                 assert!(
                     formatted.contains(&format!("output {value};")),
@@ -9130,11 +9121,10 @@ bridge // bridge opener
     }
 
     #[test]
-    fn build_baseline_materialization_preserves_grouping_comments() {
-        let source =
-            "target js { out \"out\"; // choice\n baseline ( // outer\n( // unit\n) // close\n) }";
+    fn build_baseline_choice_preserves_grouping_comments() {
+        let source = "target js { out \"out\"; // choice\n baseline ( // outer\n( // inner\nes2020) // close\n) }";
         let printed = build_roundtrip(source);
-        for comment in ["// choice", "// outer", "// unit", "// close"] {
+        for comment in ["// choice", "// outer", "// inner", "// close"] {
             assert_eq!(printed.matches(comment).count(), 1, "{printed}");
         }
         assert!(printed.contains("baseline es2020"), "{printed}");

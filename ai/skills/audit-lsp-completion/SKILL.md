@@ -55,7 +55,11 @@ Unit absence, grouped values, and conditional source alternatives. Field details
 describe configuration forms; they must not claim an ordinary resolved Kio type.
 Reference fields use the appropriate existing-name namespaces, while fields
 introducing names suppress unrelated bindings. Verify returned edits in context,
-not just that their labels occur in metadata.
+not just that their labels occur in metadata. Derive expected defaults from
+the contract and run the command with the setting omitted. Compare that
+result to key details, value completion, hover and the formatted source.
+Test explicit Unit separately, including rejected values. A catalog used by
+both the test and the server cannot independently establish the default.
 
 Check grammar-owned suppression at comments, literals, and binder introductions, with ordinary-name inverses and incomplete-source controls. Check type/value/label/operator routing, type/value naming namespaces versus command-discovery matching, and the exact whole-token replacement range, including multicharacter operators and UTF-8/UTF-16 client coordinates. Separate the eligible set from prefix matching/ranking and bounded visible menus; no eligible match may disappear through an undisclosed response cap.
 

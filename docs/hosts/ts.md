@@ -26,8 +26,8 @@ from the configured package name. See [Hosting Kio in JavaScript](js.md).
 
 The concrete generation baseline is `v5_0`. Write `baseline v5_0`
 to keep that compatibility contract across compiler upgrades, or `baseline latest`
-to follow the compiler's newest baseline. Omission and `baseline ()` also follow
-the newest baseline until `kio fmt` pins them to its concrete name. See
+to follow the compiler's newest baseline. If you omit the field, `kio fmt`
+pins the newest baseline by writing its concrete name. See
 [baseline selection](../../specs/package.md#per-target-keys) for the shared rules.
 
 A package emits to TypeScript by declaring a `ts` target in `<pkg>.pkg.kio`:
@@ -77,7 +77,7 @@ See [boundary documentation](../../specs/backends/ts.md#boundary-documentation).
 ### Diagnosing host calls
 
 A type assertion can hide a mistake in a callback supplied by JavaScript.
-Add `host_checks on` to your `ts` target and rebuild to check the values
+Add `runtime_checks host_boundary` to your `ts` target and rebuild to check the values
 as they cross the boundary. The declarations stay the same. The generated
 JavaScript checks even a callback that you save and invoke later.
 
@@ -85,7 +85,7 @@ A `TypeError` identifies the operation and the offending argument or
 result, down to the field. Checks also catch changes to shared fields
 when the host returns normally or calls back into the same package
 instance. They cannot see inside an opaque host object. Remove the option
-or set `host_checks off` to return to ordinary calls.
+or set `runtime_checks ()` to return to ordinary calls.
 See [checked host calls](../../specs/backends/README.md#checked-host-calls).
 
 ### Building the sources yourself

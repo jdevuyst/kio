@@ -17,50 +17,23 @@ pub(super) enum Output {
 
 impl Output {
     pub(super) fn resolve(target: &TargetBlock) -> Result<Self, String> {
-        use crate::ast::BlockFieldValue;
-        let mut entries = target.entries.iter().filter(|entry| entry.key == "output");
-        let value = entries.next();
-        if entries.next().is_some() {
-            return Err("duplicate key `output`".to_owned());
-        }
-        match value.map(|entry| &entry.value) {
-            None | Some(BlockFieldValue::Unit) => Ok(Self::Package),
-            Some(BlockFieldValue::Word(word)) => match word.as_str() {
-                "package" => Ok(Self::Package),
-                "source" => Ok(Self::Source),
-                _ => Err(format!(
-                    "unknown output `{word}` (recognized: package, source)"
-                )),
-            },
-            _ => unreachable!("the parser validates output field value kinds"),
+        let backend = BuildTarget::from_id(&target.backend)
+            .ok_or_else(|| format!("unknown backend `{}`", target.backend))?;
+        match backend.resolve_choice(target, "output")? {
+            Some("package") => Ok(Self::Package),
+            Some("source") => Ok(Self::Source),
+            None => Err(backend.unknown_key_message("output")),
+            _ => unreachable!("each native output mode has a writer"),
         }
     }
 }
 
-pub(super) fn host_checks(target: &TargetBlock) -> Result<bool, String> {
-    use crate::ast::BlockFieldValue;
-    let mut entries = target
-        .entries
-        .iter()
-        .filter(|entry| entry.key == "host_checks");
-    let Some(entry) = entries.next() else {
-        return Ok(false);
-    };
-    if entries.next().is_some() {
-        return Err("duplicate key `host_checks`".to_owned());
-    }
+pub(super) fn check_host_boundary(target: &TargetBlock) -> Result<bool, String> {
     let backend = BuildTarget::from_id(&target.backend).expect("resolved native target");
-    if backend.field("host_checks").is_none() {
-        return Err(backend.unknown_key_message("host_checks"));
-    }
-    match &entry.value {
-        BlockFieldValue::Unit => Ok(false),
-        BlockFieldValue::Word(word) if word == "on" => Ok(true),
-        BlockFieldValue::Word(word) if word == "off" => Ok(false),
-        BlockFieldValue::Word(word) => Err(format!(
-            "unknown `host_checks` value `{word}` (recognized: off, on)"
-        )),
-        _ => unreachable!("the parser validates host_checks field value kinds"),
+    match backend.resolve_choice(target, "runtime_checks")? {
+        None => Ok(false),
+        Some("host_boundary") => Ok(true),
+        _ => unreachable!("each runtime check has an implementation"),
     }
 }
 
@@ -158,7 +131,7 @@ impl NativeNames {
         };
         let override_name = target.naming_override(field)?;
         let dependency = override_name.map_or(default, str::to_owned);
-        host_checks(target)?;
+        check_host_boundary(target)?;
         let output = Output::resolve(target)?;
         validate(&dependency)
             .and_then(|()| match output {

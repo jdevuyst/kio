@@ -773,7 +773,7 @@ category.
 ### Per-target keys
 
 - **`output`** *(every host backend)* — selects who supplies the native
-  package description. Omission, `output ()` and `output package` produce
+  package description. Omission and `output package` produce
   the complete native package. With `output source` the host supplies its
   own build and dependency identity. See each backend's **Output layout**
   for the exact files and module boundaries.
@@ -803,12 +803,12 @@ category.
   | `swift` | `v6_3` |
   | `haskell` | `ghc9_10` |
 
-  Every host backend also accepts `latest`. Omission, `baseline ()`, and
+  Every host backend also accepts `latest`. Omission and
   `baseline latest` select the newest supported baseline in this Kio build's
   fixed table. Installed tools, network state, and module declarations do not
-  participate in selection. `kio fmt` writes the selected concrete name for
-  omission and Unit; an explicit `latest` stays floating, and a concrete name
-  stays unchanged. Grouping such as `baseline ((v1_100))` is transparent;
+  participate in selection. `kio fmt` writes the selected concrete name when
+  the field is absent. An explicit `latest` stays floating, and a concrete
+  name stays unchanged. Grouping such as `baseline ((v1_100))` is transparent;
   quoted strings are rejected. Unknown well-formed names and duplicate settings
   are build errors; an unrecognized malformed word is a parse error. Recognized
   choices are configuration words, not ordinary value identifiers. The
@@ -843,9 +843,9 @@ category.
   `naming { module "BillingAPI" }` gives that consumer the product
   `Billing` and the import `BillingAPI`. Each backend's output layout
   specifies its native formats and defaults. [Backend specifications](backends/README.md)
-- **`host_checks`** *(`js`, `ts` and `python`)* — `on` enables
+- **`runtime_checks`** *(`js`, `ts` and `python`)* — `host_boundary` enables
   [checked host calls](backends/README.md#checked-host-calls).
-  Omission, `host_checks ()` and `host_checks off` use ordinary calls.
+  Omit the field or write `runtime_checks ()` for ordinary calls.
   This choice is independent of `output` and `baseline`.
 - **`thread_safety`** *(rust backend)* — opts the emitted crate into a
   thread-safe value representation. Accepted values are the bare named choices
