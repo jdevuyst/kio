@@ -51,7 +51,7 @@ pub(super) fn preparing<T>(
 }
 
 pub(super) enum Event<'a> {
-    Started(&'a str, Instant),
+    Started(&'a str, Instant, Option<kio_ci_scheduler::JobProbe>),
     Deferred(&'a str, String),
     Retrying(&'a str, Instant),
     Finished(&'a str, Verdict, Option<Duration>),
@@ -204,32 +204,48 @@ impl<'a> Results<'a> {
         events: Receiver<Event<'_>>,
         mut history: Option<&mut super::history::History<'_>>,
         mut monitor: Option<&mut super::limits::Monitor>,
-        live: bool,
-        started: Instant,
+        run: &mut super::observations::Run,
         mut logs: Option<&mut super::logs::Logs>,
     ) -> Result<(), String> {
         let interval = progress_interval();
-        // Compiler preparation precedes dispatch and is not in job timings.
-        let dispatch = Instant::now();
+        let live = run.live;
+        let started = run.started;
+        let dispatch = run.dispatch;
         let mut last = dispatch;
         let mut next = dispatch + interval;
         // Compare the same cadence in a terminal and a redirected run.
-        // An opt-out run only wakes for progress or worker events.
+        // Sample children on this existing receiver, never a thread per child.
         let cadence = Duration::from_secs(5);
         let mut sample = dispatch + cadence;
+        let mut probes = BTreeMap::new();
+        let period = Duration::from_millis(250);
+        let mut poll = dispatch + period;
         loop {
-            let wake = if history.is_some() || monitor.is_some() {
+            let wake = if history.is_some() || monitor.is_some() || run.stats {
                 next.min(sample)
             } else {
                 next
+            };
+            let wake = if probes.is_empty() {
+                wake
+            } else {
+                wake.min(poll)
             };
             let event = events.recv_timeout(wake.saturating_duration_since(Instant::now()));
             if let (Some(logs), Ok(observed)) = (&mut logs, &event) {
                 logs.observe(observed);
             }
             match event {
-                Ok(Event::Started(id, time)) => self.start(id, time)?,
+                Ok(Event::Started(id, time, probe)) => {
+                    self.start(id, time)?;
+                    if let Some(probe) = probe
+                        && history.is_some()
+                    {
+                        probes.insert(id, (probe, super::observations::Resources::default()));
+                    }
+                }
                 Ok(Event::Deferred(id, reason)) => {
+                    probes.remove(id);
                     if let Some(history) = history.as_deref_mut() {
                         history.forecast.times.clear();
                     }
@@ -253,9 +269,14 @@ impl<'a> Results<'a> {
                     }
                 }
                 Ok(Event::Finished(id, result, duration)) => {
+                    let observation = probes.remove(id);
                     if result.is_ok()
                         && let (Some(history), Some(duration)) = (history.as_deref_mut(), duration)
                     {
+                        if let Some((job, mut resources)) = observation {
+                            resources.queue_us = job.waited().as_micros() as u64;
+                            history.observe(id, resources);
+                        }
                         history.record(id, duration);
                     }
                     last = Instant::now();
@@ -265,33 +286,35 @@ impl<'a> Results<'a> {
                     self.record(id, result)?;
                 }
                 Err(RecvTimeoutError::Timeout) => (),
-                Err(RecvTimeoutError::Disconnected) => {
-                    if let Some(history) = history {
-                        history.monitor.finish(dispatch.elapsed());
-                    }
-                    return Ok(());
-                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
             }
             let now = Instant::now();
+            if now >= poll {
+                for (probe, resources) in probes.values_mut() {
+                    if let Some(bytes) = probe.memory_bytes() {
+                        resources.peak_bytes = resources.peak_bytes.max(Some(bytes));
+                        resources.samples = resources.samples.saturating_add(1);
+                    }
+                }
+                poll = now + period;
+            }
             if now >= sample
                 && let Some(monitor) = monitor.as_deref_mut()
             {
                 monitor.refresh(true);
-                if history.is_none() {
-                    sample = now + cadence;
-                }
             }
             let mut range = None;
             if let Some(data) = history.as_deref_mut()
                 && (now >= sample || (now >= next && live))
+                && monitor.as_ref().is_none_or(|m| m.unchanged())
             {
-                if monitor.as_ref().is_none_or(|m| m.unchanged()) {
-                    range = self.remaining(now, dispatch, &data.forecast);
+                range = self.remaining(now, dispatch, &data.forecast);
+            }
+            if now >= sample {
+                if history.is_some() || run.stats {
+                    run.monitor.tick(now.duration_since(dispatch), range);
                 }
-                if now >= sample {
-                    data.monitor.tick(now.duration_since(dispatch), range);
-                    sample = now + cadence;
-                }
+                sample = now + cadence;
             }
             if now >= next {
                 if live {
@@ -383,8 +406,10 @@ impl<'a> Results<'a> {
             }
             for (flags, ids) in groups {
                 let settings = replay.iter().map(String::as_str).filter(|s| {
-                    matches!(*s, "--no-history" | "--keep-logs" | "--keep-failed")
-                        || s.starts_with("--jobs=")
+                    matches!(
+                        *s,
+                        "--scheduler-stats" | "--no-history" | "--keep-logs" | "--keep-failed"
+                    ) || s.starts_with("--jobs=")
                         || s.starts_with("--scheduler-compiler-jobs=")
                         || s.starts_with("--memory=")
                 });
@@ -545,10 +570,16 @@ mod tests {
                 tx.send(event).unwrap();
             }
             drop(tx);
-            results.collect(rx, None, None, false, start, None)
+            results.collect(
+                rx,
+                None,
+                None,
+                &mut super::super::observations::Run::new(false, start, false),
+                None,
+            )
         };
         observe(vec![
-            Event::Started("case", start),
+            Event::Started("case", start, None),
             Event::Deferred("case", "denied".into()),
         ])
         .unwrap();

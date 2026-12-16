@@ -151,14 +151,14 @@ fn native() -> Option<Sample> {
         ) -> libc::kern_return_t;
     }
 
-    fn kernel_level(name: &std::ffi::CStr) -> Option<u32> {
-        let mut level = 0_u32;
+    fn kernel_level<const N: usize>(name: &std::ffi::CStr) -> Option<[u8; N]> {
+        let mut level = [0u8; N];
         let mut length = std::mem::size_of_val(&level);
-        // Both read-only sysctls return one 32-bit integer.
+        // These read-only sysctls return an integer of the requested width.
         let status = unsafe {
             libc::sysctlbyname(
                 name.as_ptr(),
-                (&mut level as *mut u32).cast(),
+                level.as_mut_ptr().cast(),
                 &mut length,
                 std::ptr::null_mut(),
                 0,
@@ -193,8 +193,9 @@ fn native() -> Option<Sample> {
         total,
         u64::from(cpu.cpu_ticks[libc::CPU_STATE_IDLE as usize]),
         u64::try_from(cpus).ok().filter(|cpus| *cpus > 0)?,
-        kernel_level(c"kern.memorystatus_level")?,
-        kernel_level(c"kern.memorystatus_vm_pressure_level")?,
+        u64::from_ne_bytes(kernel_level(c"hw.memsize")?),
+        u32::from_ne_bytes(kernel_level(c"kern.memorystatus_level")?),
+        u32::from_ne_bytes(kernel_level(c"kern.memorystatus_vm_pressure_level")?),
     )
 }
 
@@ -203,6 +204,7 @@ fn macos_sample(
     total: u64,
     idle: u64,
     cpus: u64,
+    memory: u64,
     available_percent: u32,
     pressure: u32,
 ) -> Option<Sample> {
@@ -215,8 +217,8 @@ fn macos_sample(
         total,
         busy: total.checked_sub(idle)?,
         cpus,
-        available: u64::from(available_percent),
-        memory: 100,
+        available: (u128::from(memory) * u128::from(available_percent) / 100) as u64,
+        memory,
         // Only DISPATCH_MEMORYPRESSURE_NORMAL permits growth.
         pressure: pressure != 1,
     })
@@ -395,15 +397,15 @@ mod tests {
 
     #[test]
     fn macos_uses_kernel_headroom_and_honors_pressure_independently() {
-        let sample = macos_sample(100, 65, 8, 45, 1).unwrap();
-        assert_eq!((sample.available, sample.memory), (45, 100));
+        let sample = macos_sample(100, 65, 8, 8192, 45, 1).unwrap();
+        assert_eq!((sample.available, sample.memory), (3686, 8192));
         assert_eq!((sample.busy, sample.total), (35, 100));
         assert!(!sample.pressure);
         for level in [2, 4, 0, u32::MAX] {
-            assert!(macos_sample(100, 65, 8, 45, level).unwrap().pressure);
+            assert!(macos_sample(100, 65, 8, 8192, 45, level).unwrap().pressure);
         }
-        assert!(macos_sample(100, 65, 8, 101, 1).is_none());
-        assert!(macos_sample(100, 101, 8, 45, 1).is_none());
+        assert!(macos_sample(100, 65, 8, 8192, 101, 1).is_none());
+        assert!(macos_sample(100, 101, 8, 8192, 45, 1).is_none());
     }
 
     #[test]

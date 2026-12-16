@@ -276,7 +276,7 @@ jobs:
           CASE_COVERAGE: ${{ inputs.case_coverage || 'sampled' }}
           CASE_SEED: ${{ inputs.case_seed }}
         run: |
-          set -- --profile=linux-ci --no-history
+          set -- --profile=linux-ci --no-history --scheduler-stats
           case "$IMPLEMENTATION_COVERAGE" in
             sampled) ;;
             full) set -- "$@" --all-impls ;;
@@ -376,7 +376,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          set -- --profile=macos-ci --no-history
+          set -- --profile=macos-ci --no-history --scheduler-stats
           case "$CASE_COVERAGE" in
             sampled) ;;
             full) set -- "$@" --case-coverage=golden-compile:all ;;
@@ -391,7 +391,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $options = @('--profile=windows-ci', '--no-history')
+          $options = @('--profile=windows-ci', '--no-history', '--scheduler-stats')
           switch ($env:CASE_COVERAGE) {
             sampled {}
             full { $options += '--case-coverage=golden-compile:all' }

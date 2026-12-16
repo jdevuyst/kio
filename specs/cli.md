@@ -1194,7 +1194,7 @@ Kio lengthens the displayed digest and commit prefixes to disambiguate
 them. Longer matching prefixes are also valid. Deleting a repository or
 checkout may require network access later, even in another project.
 Neither operation removes the package's materialized dependencies or
-lock files. See [`kio dep clean`](#kio-dep-clean).
+lock files. See [`kio dep clean`](#kio-dep-clean-name).
 
 ### `kio cache info`
 

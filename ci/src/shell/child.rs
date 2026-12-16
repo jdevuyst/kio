@@ -95,7 +95,11 @@ impl ProcessLauncher for Launcher {
                 .lock()
                 .expect("case child list poisoned")
                 .push(id);
-            Ok(ChildProcess::from_future(running.wait()))
+            let observation = kio_ci_scheduler::JobProbe::observe_child(id.as_raw() as u32);
+            Ok(ChildProcess::from_future(async move {
+                let _observation = observation;
+                running.wait().await
+            }))
         }
         #[cfg(windows)]
         {

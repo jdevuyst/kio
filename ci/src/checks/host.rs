@@ -1,7 +1,6 @@
 //! Host execution owns the package descriptor, output directory and
 //! standard input. A case contributes only its selected protocol options.
 pub(super) mod cache;
-pub(super) mod memory;
 use super::expected::Expected;
 use super::roundtrip::Comparison;
 use super::selection::Suite;

@@ -1,6 +1,7 @@
 //! Check the all-features compiler and its reduced slices independently.
 use super::{Verdict, Workspace, package};
 use crate::{
+    checks::memory::TestBuild,
     plan::{Endpoints, witness},
     scratch::Scratch,
     toolchain::CATALOG,
@@ -162,6 +163,7 @@ fn all_features(
     root: &Path,
     workspace: &Workspace,
     Snapshot { full, prime, .. }: &Snapshot,
+    build: TestBuild,
 ) -> Result<usize, String> {
     let mut inventory = Command::new(full);
     inventory
@@ -173,19 +175,19 @@ fn all_features(
         .iter()
         .map(|w| w.pins(Endpoints::Both).len())
         .sum();
-    let mut test = workspace.tool(
-        "cargo",
-        &[
-            "test",
-            "--all-features",
-            "--config",
-            "profile.test.package.kio-lang.opt-level=2",
-            "--config",
-            "profile.test.debug-assertions=true",
-            "--config",
-            "profile.test.overflow-checks=true",
-        ],
-    );
+    let mut test = workspace.tool("cargo", &["test", "--all-features"]);
+    if build.optimize {
+        test.args(["--config", "profile.test.package.kio-lang.opt-level=2"]);
+    }
+    test.args([
+        "--config",
+        "profile.test.debug-assertions=true",
+        "--config",
+        "profile.test.overflow-checks=true",
+    ]);
+    if let Some(n) = build.jobs {
+        test.env("CARGO_BUILD_JOBS", n.to_string());
+    }
     test.env("KIO_DEBUG_TEST_KIO_BIN", full)
         .env("KIO_DEBUG_TEST_KIO_PRIME_BIN", prime);
     workspace.check(test)?;
@@ -207,7 +209,7 @@ fn deny_warnings(cmd: &mut Command) {
     cmd.env(key, flags);
 }
 
-pub(in crate::checks) fn check(root: &Path, tools: &Snapshot) -> Verdict {
+pub(in crate::checks) fn check(root: &Path, tools: &Snapshot, build: TestBuild) -> Verdict {
     let workspace = Workspace::open(root, "kio-rs")?;
     workspace.format()?;
     let mut node = Command::new("node");
@@ -216,7 +218,7 @@ pub(in crate::checks) fn check(root: &Path, tools: &Snapshot) -> Verdict {
     workspace.check(node)?;
     features(&workspace)?;
     workspace.lint(&["--all-features"])?;
-    let pins = all_features(root, &workspace, tools)?;
+    let pins = all_features(root, &workspace, tools, build)?;
     package::check(root, &workspace)?;
     for slice in ["", "surface", "prime", "prime,cli", "repl-core"] {
         let mut cmd = workspace.tool("cargo", &["check", "--no-default-features"]);

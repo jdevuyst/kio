@@ -18,7 +18,7 @@ pub(super) struct Tool {
 
 impl Tool {
     pub fn runner_label(&self) -> String {
-        if super::host::memory::serial(&self.environment) {
+        if super::memory::serial(&self.environment) {
             format!("{} (javac Serial GC)", self.version)
         } else {
             self.version.clone()

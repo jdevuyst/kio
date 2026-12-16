@@ -178,6 +178,7 @@ impl FixedResourceAdmission {
             return Ok(permit);
         }
 
+        let _wait = crate::measurement::waiting(crate::measurement::Queue::Resource);
         loop {
             std::thread::sleep(POLL_INTERVAL);
             if predecessor.is_some_and(|metadata| self.store.still_pending(metadata)) {

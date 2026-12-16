@@ -321,7 +321,35 @@ fn history_is_local_optional_and_cannot_hide_failures() {
     p.test(&["preview", BUDGET], 0);
     p.test(&["preview", BUDGET, "--no-history"], 2);
     p.test(&["run", BUDGET, "--no-history", "--no-history"], 2);
-    p.test(&["run", BUDGET, "--no-history"], 0);
+    let plain = p.test(&["run", BUDGET, "--no-history"], 0);
+    assert!(!plain.contains("workers occupied"));
+    p.test(&["preview", BUDGET, "--scheduler-stats"], 2);
+    p.test(
+        &["run", BUDGET, "--scheduler-stats", "--scheduler-stats"],
+        2,
+    );
+    let stats = p.test(
+        &[
+            "run",
+            BUDGET,
+            "--no-live",
+            "--no-history",
+            "--scheduler-stats",
+        ],
+        0,
+    );
+    assert!(stats.contains("workers occupied"));
+    assert!(stats.contains("waiting directly for permits"));
+    assert!(stats.contains("Memory     "));
+    let failed = p.test(
+        &["run", BUDGET, SKILLS, "--no-history", "--scheduler-stats"],
+        1,
+    );
+    assert!(failed.contains("workers occupied"));
+    assert!(
+        failed
+            .contains("kio-ci test run repo-lint/skill-frontmatter --no-history --scheduler-stats")
+    );
     assert!(!ci.exists());
     let text = p.test(&["run", BUDGET, SKILLS], 1);
     assert!(text.contains("FAIL repo-lint/skill-frontmatter"));
@@ -912,6 +940,27 @@ fn compiler_scripts_execute_the_whole_file() {
     };
     put("run.sh", script);
     assert!(p.test(&["preview", id], 0).contains("Brush run.sh"));
+    let observed = p
+        .command(bin)
+        .args(["test", "run", id])
+        .env("KIO_BIN", bin)
+        .output()
+        .unwrap();
+    assert!(observed.status.success(), "{observed:?}");
+    let machine = fs::read_dir(p.0.join("scratchpad/ci"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let record = fs::read_dir(machine.join("scheduling"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let timing: serde_json::Value =
+        serde_json::from_slice(&fs::read(record.path()).unwrap()).unwrap();
+    assert_eq!(timing["us"].as_object().unwrap().len(), 1);
     let out = run();
     assert!(out.status.success(), "{out:?}");
     put("run.sh", &format!("{script}false\n"));

@@ -12,6 +12,42 @@ location. An omitted identifier or setting remains unrecorded; it must not be
 inferred from the current checkout. Claims apply to the stated experiment and
 assumptions, not to an unspecified current toolchain or whole-gate comparison.
 
+## Scheduling mixed compiler cases
+
+Two debug builds of `kio-ci` ran the same checkout with the same
+prebuilt corpus compiler on ARM64 macOS. The earlier runner was built
+from `a506b0fc8`. The candidate measured embedded scripts, prioritized
+longer jobs and used the revised CPU and memory feedback. Both used
+local history and automatic concurrency. The workload was
+`test run golden-compile --sample-cases=100 --case-seed=4293`. After
+warming history, the order was earlier, candidate, candidate, earlier,
+earlier, candidate. Each run passed the same 78 checks and reported the
+same 22 exclusions for cases requiring host scripts.
+
+| Runner | Check durations in seconds | Sampled peak aggregate RSS in MiB |
+| --- | --- | --- |
+| Earlier | 18.15, 16.88, 16.98 | 691, 696, 690 |
+| Candidate | 16.18, 16.44, 16.46 | 622, 619, 587 |
+
+The median fell from 16.98 to 16.44 seconds. In the first run with
+corrected timing keys, four long scripts started after 13 seconds.
+After two observations, all four started within half a second.
+The memory figures sum resident sizes in the process tree and may
+count shared pages multiple times. The comparison measures the
+combined changes on this selection. It cannot isolate the effect of
+one heuristic or predict the duration of an entire gate.
+
+## Optimized compiler test builds
+
+In an ARM64 macOS `hygiene/kio-rs` run with automatic scheduling, the
+two largest individual Rust compiler footprints were 6,466 and 3,724
+MiB. They were observed separately. The sum estimates the demand if
+their peaks coincide. Resident size alone missed compressed pages.
+Reserve about 10 GiB for this pair when choosing Cargo parallelism
+for the optimized test build. The check reached the integration tests
+and exposed a separate failure in virtual project validation. These
+memory observations establish neither a passing check nor a time saving.
+
 ## Runner cache fingerprints
 
 A Java class cache hit still reads and hashes the JDK module image.
@@ -1073,13 +1109,25 @@ daemon.
 
 ## Package-only optimization of CI hygiene tests
 
-The all-features hygiene test command uses the Cargo test profile with
-package-only `kio-lang` opt-level 2 and explicit debug assertions and overflow
-checks. Ordinary developer tests and dependency profiles remain unchanged.
-`lsp-executable-snapshot-selftest.sh` pins the full hygiene argv and the
-ordinary LSP test argv as a negative control. Against the original hygiene
-command without these overrides, the unchanged expectation failed with exit 90
-and identified `test --all-features`; the updated command passed.
+The all-features test in `hygiene/kio-rs` has two build choices.
+[The memory policy](../ci/README.md#scheduling-history) selects either
+Cargo’s ordinary test profile or an optimization override for `kio-lang`
+alone. Both enable debug assertions and overflow checks. The argument
+test in `ci/tests/checks/hygiene.rs` checks both paths. The measurements
+below explain the tradeoff.
+
+On an 8 GiB arm64 host, the two all-features library test binaries at
+`46ebd8dbf` listed the same 6,801 tests. Both passed 6,796 and ignored
+five. With the ordinary profile execution took 323.57 seconds. With
+level 2 it took 79.78 seconds. The optimized test build took roughly
+25 minutes with one Cargo job. During nine minutes of compilation,
+system swap counters increased by 6.47 GiB in and 5.58 GiB out.
+After a later edit, preparing the ordinary library tests took 24.61
+seconds and preparing the remaining tests took 18.79 seconds with
+warm dependencies. These preparation runs differ in input and cache
+state. They show the cost of memory pressure, without establishing
+a whole-suite speedup. The matched source edit below also shows why
+a single optimized compiler can exceed the available memory.
 
 On source `6b290a63e363f3f3ad329910c07de6a302cf21ff`, frozen all-features
 libtest binaries with matching lists of 6,628 tests each ran once, unfiltered,

@@ -390,8 +390,11 @@ to slow admissions from evidence that a particular worker ran out of
 memory.
 
 When tuning memory use, measure the affected phase on identical inputs.
-Preserve optimization levels, assertions, coverage and the caller's
-tool settings. Report the selected mode and any fallback. Distinguish
+Preserve assertions, coverage and caller settings. Keep optimization
+levels fixed except for the [compiler hygiene tests](../../ci/README.md#scheduling-history),
+which have two approved profiles. Choose between them once from the
+memory policy and total capacity. Use transient pressure only to limit parallelism
+within this build. Report the selected mode and any fallback. Distinguish
 compiler options in cache keys and timing records. Exercise both
 direct and cache-backed runs, including a return to the original mode.
 See the [Java measurements](../../evidence/ci-performance.md#java-compiler-memory).
@@ -940,15 +943,23 @@ Rerun the failed names with the same compiler and inputs.
 After selection, `kio-ci test run` reads a snapshot of
 [completed runs](scratchpad.md#ci-machines) in this checkout. A
 `golden-compile` sweep counts as broad. Named jobs count as focused.
-Use `--no-history` to bypass all history access, collection and pruning.
-Keep it on hosted jobs, controlled timings and their retries. Preview,
-listing and standalone tools leave these records alone.
+Use `--no-history` to bypass history reads, job sampling, writes and
+pruning. Keep it on hosted jobs, controlled timings and their retries.
+Preview, listing and standalone tools leave these records alone.
+
+Hosted runs also request [scheduler statistics](../../ci/README.md#scheduler-statistics).
+Keep this summary independent of persistent history. Verify the first
+pass and any retries contribute to the same totals. Count direct
+compiler waits within total permit waits. Distinguish time occupying
+a worker from CPU utilization. When comparing runs, account for setup,
+cache state, runner resources, selection, failures and missing samples.
 
 Within each parallel priority tier, estimate each job from the lower
-median of matching successful observations. Divide the sum by the
-worker count. Start jobs longer than that share first, longest first.
-Preserve the original order for ties and all remaining jobs, including
-those without observations. Matching uses the
+median of matching successful observations. Prioritize jobs that exceed
+one worker's share of the estimated work or twice the average of the
+known durations in that tier. Start the longest first. Among jobs
+that fit, preserve the original order for ties and all
+remaining jobs, including those without observations. Matching uses the
 platform, worker limits, compiler and runner metadata, job name and
 planned steps including tool versions. Rebuilding a tool can leave
 a job without a match. The order remains advisory even when cache
@@ -971,12 +982,29 @@ measurements separate from host observations. Use the
 Keep its cadence independent of terminal rendering. Confirm that older
 records remain readable and that cleanup skips unrecognized formats.
 
-For golden cases count the elapsed time inside admitted subprocesses.
-Exclude waits for work, compiler permits and another worker's setup.
+For golden cases time each admitted command and each embedded script
+once. Exclude direct waits for work, compiler permits and another
+worker's setup. A script includes any waits inside its children.
+Track every direct child in a pipeline until it exits. A missing
+timing is unknown, even when a check passes.
 Measure repository checks inside their check functions. Exclude failed
 jobs and incomplete runs. A history error cannot change a verdict.
-Keep observations separate from memory admission, source validation
-and artifact reuse.
+Use each job's own sampled peak to plan overlap within its priority
+tier. Compare the sum of planned peaks with the run budget and compare
+the next job separately with live headroom. Adding live usage to the
+sum would charge running work twice. Retain the highest matching peak
+across recent runs. Count direct permit waits separately. Never infer
+memory from elapsed time, machine load or missing samples. Under
+pressure or with no room for overlap, defer even unmeasured jobs.
+Test a cold run, recovery and loss of the sensor. A single large job
+must still progress. The shared queue controls actual compiler
+admission. Measurements never authorize source validation or artifact reuse.
+
+On macOS compare resident memory with the process footprint, which
+also accounts for compressed pages. On Linux include reported swap.
+Discard a reading when a child changes parent or the process tree
+cannot be inspected completely. On unsupported platforms keep memory
+unknown. Keep scheduling records out of case directories.
 
 ### Verify standalone commands
 

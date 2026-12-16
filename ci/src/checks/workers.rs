@@ -1,6 +1,6 @@
 //! Drain the first pass completely before an isolated retry. Keep the
 //! original plan and tool snapshots alive across both passes.
-use super::{Verdict, results::Event};
+use super::{Verdict, observations::Usage, results::Event};
 use std::{
     sync::{
         Mutex,
@@ -25,13 +25,28 @@ impl Attempt {
 
 pub(super) fn run<'a, T: Sync + 'a>(
     workers: usize,
-    jobs: impl Iterator<Item = (&'a str, &'a T)> + Send,
+    measure: bool,
+    pending: super::ready::Ready<'a, T>,
     execute: impl Fn(&T) -> Attempt + Sync,
     mut collect: impl FnMut(Receiver<Event<'a>>) -> Result<(), String>,
-) -> Result<(), String> {
-    let pending = Mutex::new(jobs);
+) -> Result<Usage, String> {
     let refused = Mutex::new(Vec::new());
-    let execute = &execute;
+    let totals = Mutex::new(Usage::default());
+    let execute = &|task: &T, probe: Option<kio_ci_scheduler::JobProbe>| {
+        let Some(probe) = probe else {
+            return execute(task);
+        };
+        // Include failed attempts and retries, excluding time spent
+        // waiting for dispatch or reporting a result.
+        let start = Instant::now();
+        let result = probe.measure(|| execute(task));
+        let occupied = start.elapsed();
+        let mut totals = totals.lock().expect("worker totals poisoned");
+        totals.occupied += occupied;
+        totals.waiting += probe.waited();
+        totals.compiler += probe.waited_for_compiler();
+        result
+    };
     std::thread::scope(|scope| {
         let (send, receive) = sync_channel(workers);
         for _ in 0..workers {
@@ -41,12 +56,18 @@ pub(super) fn run<'a, T: Sync + 'a>(
             std::thread::Builder::new()
                 .spawn_scoped(scope, move || {
                     loop {
-                        let next = pending.lock().expect("check iterator poisoned").next();
-                        let Some((id, task)) = next else { break };
-                        if send.send(Event::Started(id, Instant::now())).is_err() {
+                        let Some((id, task, _permit)) = pending.next() else {
+                            break;
+                        };
+                        let probe = measure.then(kio_ci_scheduler::JobProbe::default);
+                        if send
+                            .send(Event::Started(id, Instant::now(), probe.clone()))
+                            .is_err()
+                        {
                             break;
                         }
-                        let event = match execute(task) {
+                        let attempt = execute(task, probe);
+                        let event = match attempt {
                             Attempt::Refused(reason) if workers > 1 => {
                                 refused.lock().expect("retry queue poisoned").push((
                                     id,
@@ -70,32 +91,35 @@ pub(super) fn run<'a, T: Sync + 'a>(
     })?;
 
     let retries = refused.into_inner().expect("retry queue poisoned");
-    if retries.is_empty() {
-        return Ok(());
+    if !retries.is_empty() {
+        std::thread::scope(|scope| -> Result<(), String> {
+            let (send, receive) = sync_channel(1);
+            std::thread::Builder::new()
+                .spawn_scoped(scope, move || {
+                    for (id, task, reason) in retries {
+                        if send.send(Event::Retrying(id, Instant::now())).is_err() {
+                            break;
+                        }
+                        let verdict =
+                            match execute(task, measure.then(kio_ci_scheduler::JobProbe::default))
+                                .verdict()
+                            {
+                                Ok(detail) => Ok(format!(
+                                    "recovered on serial retry after {reason}\n{detail}"
+                                )),
+                                Err(e) => Err(format!("{reason}\nserial retry failed: {e}")),
+                            };
+                        // Neither attempt represents normal service time.
+                        if send.send(Event::Finished(id, verdict, None)).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .map_err(|e| format!("cannot launch retry worker: {e}"))?;
+            collect(receive)
+        })?;
     }
-    std::thread::scope(|scope| {
-        let (send, receive) = sync_channel(1);
-        std::thread::Builder::new()
-            .spawn_scoped(scope, move || {
-                for (id, task, reason) in retries {
-                    if send.send(Event::Retrying(id, Instant::now())).is_err() {
-                        break;
-                    }
-                    let verdict = match execute(task).verdict() {
-                        Ok(detail) => Ok(format!(
-                            "recovered on serial retry after {reason}\n{detail}"
-                        )),
-                        Err(e) => Err(format!("{reason}\nserial retry failed: {e}")),
-                    };
-                    // Neither attempt represents normal service time.
-                    if send.send(Event::Finished(id, verdict, None)).is_err() {
-                        break;
-                    }
-                }
-            })
-            .map_err(|e| format!("cannot launch retry worker: {e}"))?;
-        collect(receive)
-    })
+    Ok(totals.into_inner().expect("worker totals poisoned"))
 }
 
 #[cfg(test)]
@@ -141,7 +165,17 @@ mod tests {
             let status = record(&root, Some(Destination::Explicit(&path)), |mut logs| {
                 run(
                     workers,
-                    ids.into_iter().zip([0usize, 1, 2].iter()),
+                    false,
+                    crate::checks::ready::Ready::new(
+                        ids.into_iter()
+                            .zip([0usize, 1, 2].iter())
+                            .map(|(id, task)| crate::checks::ready::Entry {
+                                id,
+                                task,
+                                early: false,
+                                bytes: 0,
+                            }),
+                    ),
                     |&job| {
                         let previous = active.fetch_add(1, SeqCst);
                         let number = counts[job].fetch_add(1, SeqCst);
@@ -170,7 +204,15 @@ mod tests {
                         active.fetch_sub(1, SeqCst);
                         verdict
                     },
-                    |rx| results.collect(rx, None, None, false, started, logs.as_deref_mut()),
+                    |rx| {
+                        results.collect(
+                            rx,
+                            None,
+                            None,
+                            &mut crate::checks::observations::Run::new(false, started, false),
+                            logs.as_deref_mut(),
+                        )
+                    },
                 )?;
                 results.report(&BTreeMap::from(plan), false, started.elapsed(), &[])
             })

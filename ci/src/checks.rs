@@ -12,6 +12,7 @@ mod highlight;
 mod history;
 mod host;
 mod hygiene;
+mod memory;
 mod observations;
 pub use hygiene::package::package_kio;
 mod integration;
@@ -20,6 +21,7 @@ mod limits;
 mod logs;
 mod options;
 mod profile;
+mod ready;
 mod refresh;
 mod repo;
 mod results;
@@ -39,10 +41,12 @@ use std::{collections::BTreeMap, path::Path};
 
 type Verdict = Result<String, String>;
 
-// Registration records the recipe. Selection resolves a generated batch
-// before any worker starts so preview, execution and replay agree.
-enum Operation<G> {
-    FormatComments(G),
+// Registration leaves settings unbound. Selection resolves the generator
+// and test build before either preview or execution sees the plan.
+enum Operation<Batch, Tests> {
+    FormatComments(Batch),
+    CompilerTests(Tests),
+    SchedulerProbe,
     Builds(fn(&Path, &hygiene::compiler::Build) -> Verdict),
     Independent(fn(&Path) -> Verdict),
     Compiler(fn(&Path, &hygiene::compiler::Snapshot) -> Verdict),
@@ -60,7 +64,7 @@ const CI_WORKSPACE: &str = "hygiene/kio-ci";
 struct Check {
     scope: Scope,
     id: &'static str,
-    operation: Operation<()>,
+    operation: Operation<(), ()>,
 }
 
 impl Check {
@@ -112,6 +116,10 @@ impl Check {
             return Err(format!("{} requires {platform}", self.id));
         }
         Ok(Task::Repository(match self.operation {
+            Operation::CompilerTests(()) => {
+                Operation::CompilerTests(options.memory.unwrap_or_default().compiler_tests())
+            }
+            Operation::SchedulerProbe => Operation::SchedulerProbe,
             Operation::Builds(run) => Operation::Builds(run),
             Operation::Independent(run) => Operation::Independent(run),
             Operation::Compiler(run) => Operation::Compiler(run),
@@ -122,10 +130,14 @@ impl Check {
     }
 }
 
-impl Operation<generated::Batch> {
+impl Operation<generated::Batch, memory::TestBuild> {
     fn run(&self, root: &Path, tools: &hygiene::compiler::Build) -> Verdict {
         match self {
             Operation::FormatComments(batch) => batch.comments(root, tools.get(root)?),
+            Operation::CompilerTests(build) => {
+                hygiene::compiler::check(root, tools.get(root)?, *build)
+            }
+            Operation::SchedulerProbe => hygiene::portability::scheduler(root),
             Operation::Builds(run) => run(root, tools),
             Operation::Independent(run) => run(root),
             Operation::Compiler(run) => run(root, tools.get(root)?),
@@ -152,7 +164,11 @@ const CHECKS: &[Check] = &[
     host_guide!("swift"),
     host_guide!("haskell"),
     Check::independent("smoke-reports", hygiene::reports::smoke),
-    Check::independent("scheduler-self-test", hygiene::portability::scheduler),
+    Check {
+        id: "scheduler-self-test",
+        scope: Scope::Standard,
+        operation: Operation::SchedulerProbe,
+    },
     Check::independent("scheduler-tests", hygiene::portability::scheduler_tests).focused(),
     Check::independent("castle-contract-selftest", cases::contract::check),
     Check::independent("python-stub-selftest", artifact::python_layout),
@@ -197,7 +213,11 @@ const CHECKS: &[Check] = &[
         hygiene::ordinary(root, "ci/infra/kio-prime-check-rs", &[])
     }),
     Check::independent("hygiene/kio-repl-wasm", hygiene::repl),
-    Check::compiler("hygiene/kio-rs", hygiene::compiler::check),
+    Check {
+        id: "hygiene/kio-rs",
+        scope: Scope::Standard,
+        operation: Operation::CompilerTests(()),
+    },
     Check::independent("hygiene/kio-test-runner-rs", hygiene::runners),
     Check::independent("repo-lint/agent-instruction-budget", repo::instructions),
     Check::independent("repo-lint/audit-agents-md-headings-selftest", |root| {
@@ -290,6 +310,7 @@ Use test preview to inspect the selected checks before running them.
   --cache-base=DIR                          Use a custom runner cache for one suite.
   --keep-failed                             Retain failed scripted case directories for inspection.
   --keep-logs[=DIR]                         Keep run and check logs and the final exit status.
+  --scheduler-stats                         Summarize worker time, permit waits and memory pressure.
   --no-history                              Run without reading or updating scheduling history.
   --no-live                                 Show results only at the end of a run.
   --show-output                             Print captured case streams and exit status in case order.
@@ -313,8 +334,14 @@ KIO_RUNNER can override the executable for a single backend.
 Omit paths to run the standard suite for this platform.";
 
 enum Task {
-    Repository(Operation<generated::Batch>),
+    Repository(Operation<generated::Batch, memory::TestBuild>),
     Case(cases::Job),
+}
+
+impl Task {
+    fn early(&self) -> bool {
+        matches!(self, Self::Case(job) if job.run_early)
+    }
 }
 
 fn select(
@@ -453,6 +480,9 @@ pub fn test(root: &Path, args: &[String]) -> Result<i32, String> {
             if options.no_live && action == "preview" {
                 return Err("--no-live only applies to test run".into());
             }
+            if options.scheduler_stats && action == "preview" {
+                return Err("--scheduler-stats only applies to test run".into());
+            }
             if options.no_history && action == "preview" {
                 return Err("--no-history only applies to test run".into());
             }
@@ -520,30 +550,33 @@ fn dispatch<'a>(
 ) -> std::vec::IntoIter<(&'a String, &'a Task)> {
     let mut jobs = plan.iter().collect::<Vec<_>>();
     if workers > 1 {
-        let tier = |task: &Task| usize::from(!matches!(task, Task::Case(job) if job.run_early));
+        let tier = |task: &Task| usize::from(!task.early());
         let time = |id: &str| {
             predicted
                 .and_then(|map| map.get(id))
                 .copied()
                 .unwrap_or_default()
         };
-        // A job longer than a worker's share of the observed work can
-        // determine the finish time alone. Leave shorter jobs together
-        // so adjacent cases can share compilation results.
+        // One long job can dominate a small plan. In a large plan,
+        // several jobs can form a long tail even if none exceeds one
+        // worker's share. Keep similar and short jobs together for reuse.
         let mut total = [0u128; 2];
-        if predicted.is_some_and(|p| !p.is_empty()) {
+        let mut known = [0u128; 2];
+        if let Some(times) = predicted {
             for (id, task) in &jobs {
-                total[tier(task)] += u128::from(time(id));
+                if let Some(&duration) = times.get(id.as_str()) {
+                    let group = tier(task);
+                    total[group] += u128::from(duration);
+                    known[group] += 1;
+                }
             }
         }
         jobs.sort_by_cached_key(|(id, task)| {
             let group = tier(task);
             let duration = time(id);
-            let priority = if u128::from(duration) > total[group] / workers as u128 {
-                duration
-            } else {
-                0
-            };
+            let long = u128::from(duration) * workers as u128 > total[group]
+                || u128::from(duration) * known[group] > 2 * total[group];
+            let priority = if long { duration } else { 0 };
             (group, std::cmp::Reverse(priority))
         });
     }
@@ -576,13 +609,34 @@ fn execute(
     } else {
         options.limits.workers(plan.len())?
     };
-    let mut monitor = options.limits.join(root)?;
+    // A standalone scheduler probe owns a private queue. Even joining
+    // the real queue to observe it would create shared state.
+    let private = plan
+        .values()
+        .all(|task| matches!(task, Task::Repository(Operation::SchedulerProbe)));
+    let mut monitor = if private {
+        limits::Monitor::private()
+    } else {
+        options.limits.join(root)?
+    };
     if live {
+        let queue = if private {
+            "Private scheduler".into()
+        } else {
+            format!(
+                "Shared compiler limit: {}",
+                crate::scheduler::label(monitor.jobs())
+            )
+        };
         eprintln!(
-            "Selected {}. Workers: {workers}. Shared compiler limit: {}",
-            results::count(plan.len()),
-            crate::scheduler::label(monitor.jobs())
+            "Selected {}. Workers: {workers}. {queue}",
+            results::count(plan.len())
         );
+        for task in plan.values() {
+            if let Task::Repository(Operation::CompilerTests(build)) = task {
+                build.report();
+            }
+        }
     }
     let compilers = hygiene::compiler::Build::default();
     let mut cases = plan
@@ -600,7 +654,15 @@ fn execute(
     )?;
     monitor.refresh(live);
     let mut history = scope.and_then(|scope| {
-        match history::History::open(root, scope, plan, runs.values(), workers, monitor.jobs()) {
+        match history::History::open(
+            root,
+            scope,
+            plan,
+            runs.values(),
+            workers,
+            monitor.jobs(),
+            options.memory.unwrap_or_default(),
+        ) {
             Ok(history) => Some(history),
             Err(error) => {
                 eprintln!("Scheduling history unavailable: {error}");
@@ -614,9 +676,20 @@ fn execute(
         workers,
         history.as_ref().map(history::History::predictions),
     );
-    workers::run(
+    let jobs = ready::Ready::new(jobs.map(|(id, task)| {
+        let peak = history.as_ref().map_or(0, |data| data.peak(id));
+        ready::Entry {
+            id,
+            task,
+            early: task.early(),
+            bytes: peak,
+        }
+    }));
+    let mut run = observations::Run::new(live, started, options.scheduler_stats);
+    let usage = workers::run(
         workers,
-        jobs.map(|(id, task)| (id.as_str(), task)),
+        measure || options.scheduler_stats,
+        jobs,
         |task| {
             if let Some(launcher) = &launcher {
                 launcher.bind();
@@ -637,20 +710,21 @@ fn execute(
                 receive,
                 history.as_mut(),
                 live.then_some(&mut monitor),
-                live,
-                started,
+                &mut run,
                 logs.as_deref_mut(),
             )
         },
     )?;
+    let elapsed = run.dispatch.elapsed();
     let status = results.report(plan, live, started.elapsed(), replay)?;
+    let summary = run.finish(elapsed, workers, usage);
     monitor.refresh(live);
     if history.is_some() && !monitor.unchanged() {
         if live {
             eprintln!("Compiler limit changed or unavailable. Skipping scheduling history.");
         }
     } else if let Some(history) = history
-        && let Err(e) = history.save()
+        && let Err(e) = history.save(summary)
     {
         eprintln!("Cannot save scheduling history: {e}");
     }
@@ -681,6 +755,27 @@ mod tests {
         let mut buf = Vec::new();
         write_lines(&mut buf, ["first", "second"]).unwrap();
         assert_eq!(buf, b"first\nsecond\n");
+    }
+
+    #[test]
+    fn several_expensive_jobs_can_form_a_tail_together() {
+        let plan = CHECKS
+            .iter()
+            .take(8)
+            .enumerate()
+            .map(|(i, check)| (i.to_string(), check.plan(&mut Default::default()).unwrap()))
+            .collect::<BTreeMap<_, _>>();
+        let times = plan
+            .keys()
+            .map(|id| (id.as_str(), if id.as_str() >= "6" { 100 } else { 10 }))
+            .collect();
+        let order = |n| {
+            dispatch(&plan, n, Some(&times))
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(2), ["6", "7", "0", "1", "2", "3", "4", "5"]);
+        assert_eq!(order(1), ["0", "1", "2", "3", "4", "5", "6", "7"]);
     }
 
     #[test]

@@ -69,7 +69,7 @@ impl Logs {
     fn write_event(&mut self, event: &Event<'_>) -> io::Result<()> {
         let elapsed = self.start.elapsed().as_secs_f64();
         match event {
-            Event::Started(id, _) => writeln!(self.run, "{elapsed:.3}s START {id}"),
+            Event::Started(id, _, _) => writeln!(self.run, "{elapsed:.3}s START {id}"),
             Event::Deferred(id, reason) => writeln!(self.run, "{elapsed:.3}s DEFER {id}: {reason}"),
             Event::Retrying(id, _) => writeln!(self.run, "{elapsed:.3}s RETRY {id} in isolation"),
             Event::Finished(id, verdict, _) => {
@@ -150,7 +150,7 @@ mod tests {
         let exit = path.join("exit");
         {
             let mut log = Logs::open(&root, path.clone()).unwrap();
-            log.observe(&Event::Started("check", Instant::now()));
+            log.observe(&Event::Started("check", Instant::now(), None));
             assert!(
                 fs::read_to_string(path.join("run.log"))
                     .unwrap()

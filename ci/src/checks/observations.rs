@@ -1,12 +1,87 @@
-//! Observations for comparing completed runs. Nothing here influences
-//! dispatch, verdicts or admission. Keep the record bounded even on long runs.
+//! Machine-wide readings describe the run. Individual samples belong
+//! only to the worker that observed them. Neither affects verdicts.
 use kio_ci_scheduler::LoadSample;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Live accounting spans both the initial pass and any isolated retries.
+/// Publishing scheduling history is independent of reporting this run.
+pub(super) struct Run {
+    pub live: bool,
+    pub stats: bool,
+    pub started: Instant,
+    pub dispatch: Instant,
+    pub monitor: Monitor,
+}
+
+impl Run {
+    pub fn new(live: bool, started: Instant, stats: bool) -> Self {
+        Self {
+            live,
+            started,
+            stats,
+            dispatch: Instant::now(),
+            monitor: Monitor::default(),
+        }
+    }
+
+    pub fn finish(mut self, elapsed: Duration, workers: usize, usage: Usage) -> Observations {
+        self.monitor.finish(elapsed);
+        let summary = self.monitor.summary;
+        if self.stats {
+            let preparation = self.dispatch.duration_since(self.started);
+            eprintln!("{}", summary.describe(preparation, elapsed, workers, usage));
+        }
+        summary
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Usage {
+    pub occupied: Duration,
+    pub waiting: Duration,
+    pub compiler: Duration,
+}
+
+impl Observations {
+    fn describe(
+        &self,
+        preparation: Duration,
+        elapsed: Duration,
+        workers: usize,
+        usage: Usage,
+    ) -> String {
+        let elapsed = elapsed.as_secs_f64();
+        let occupancy = if elapsed == 0.0 {
+            "unavailable".to_owned()
+        } else {
+            format!("{:.2} of {workers}", usage.occupied.as_secs_f64() / elapsed)
+        };
+        let pressure = match (self.load_samples, self.min_available_pct) {
+            (0, _) | (_, None) => "unavailable".to_owned(),
+            (n, Some(free)) => format!(
+                "{}/{n} samples constrained, {free}% minimum available, {} unavailable",
+                self.constrained_samples,
+                self.ticks - n
+            ),
+        };
+        format!(
+            "Scheduler  {:.2}s preparation, {elapsed:.2}s checks, {occupancy} workers occupied on average\n\
+             Workers    {:.2}s combined, including {:.2}s waiting directly for permits ({:.2}s for compilers)\n\
+             Memory     {pressure}",
+            preparation.as_secs_f64(),
+            usage.occupied.as_secs_f64(),
+            usage.waiting.as_secs_f64(),
+            usage.compiler.as_secs_f64()
+        )
+    }
+}
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Observations {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub jobs: std::collections::BTreeMap<u64, Resources>,
     elapsed_ms: u64,
     ticks: u64,
     load_samples: u64,
@@ -19,6 +94,14 @@ pub(super) struct Observations {
     last: Option<Prediction>,
     max_shift_ms: u64,
     total_shift_ms: u64,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Resources {
+    pub queue_us: u64,
+    pub peak_bytes: Option<u64>,
+    pub samples: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -95,6 +178,34 @@ impl Observations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reported_worker_seconds_and_memory_do_not_depend_on_recorded_jobs() {
+        let mut obs = Observations::default();
+        let describe = |obs: &Observations| {
+            obs.describe(
+                Duration::from_millis(500),
+                Duration::from_secs(8),
+                3,
+                Usage {
+                    occupied: Duration::from_secs(12),
+                    waiting: Duration::from_secs(4),
+                    compiler: Duration::from_secs(3),
+                },
+            )
+        };
+        assert!(describe(&obs).contains("Memory     unavailable"));
+        obs.ticks = 4;
+        obs.load_samples = 3;
+        obs.constrained_samples = 1;
+        obs.min_available_pct = Some(8);
+        let report = describe(&obs);
+        assert!(report.contains("0.50s preparation, 8.00s checks"));
+        assert!(report.contains("1.50 of 3 workers"));
+        assert!(report.contains("12.00s combined, including 4.00s"));
+        assert!(report.contains("3.00s for compilers"));
+        assert!(report.contains("1/3 samples constrained, 8% minimum available, 1 unavailable"));
+    }
 
     #[test]
     fn track_revisions_to_finish_time_independently_of_the_countdown() {

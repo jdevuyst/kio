@@ -104,13 +104,15 @@ impl Invocation {
         work: &kio_ci_scheduler::Work,
         config: &Command,
     ) -> Result<crate::shell::Captured, String> {
-        crate::shell::run(
-            work,
-            &self.case.join("run.sh"),
-            config,
-            &self.root,
-            &mut self.retained,
-        )
+        work.time_step(|| {
+            crate::shell::run(
+                work,
+                &self.case.join("run.sh"),
+                config,
+                &self.root,
+                &mut self.retained,
+            )
+        })
     }
 
     pub fn finish(mut self, verdict: Verdict, keep_failed: bool) -> Verdict {

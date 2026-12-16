@@ -32,11 +32,11 @@ pub(crate) fn capture(
     #[cfg(windows)]
     return windows::capture(command);
     #[cfg(not(windows))]
-    command
-        .spawn()
-        .map_err(CaptureError::Launch)?
-        .wait_with_output()
-        .map_err(CaptureError::Wait)
+    {
+        let child = command.spawn().map_err(CaptureError::Launch)?;
+        let _observation = crate::JobProbe::observe_child(child.id());
+        child.wait_with_output().map_err(CaptureError::Wait)
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -627,6 +627,7 @@ mod windows {
 
         fn wait_with_output(self) -> io::Result<Output> {
             let Self { child, job } = self;
+            let _observation = crate::JobProbe::observe_child(child.id());
             let output = child.wait_with_output()?;
             job.wait_until_empty()?;
             Ok(output)

@@ -3,9 +3,11 @@
 pub mod available_parallelism;
 mod compiler_admission;
 mod compiler_feedback;
-pub use compiler_feedback::{LoadSample, memory_constrained};
+pub use compiler_feedback::{LoadSample, Memory, memory_constrained};
 mod compiler_trace;
 pub mod held_resources;
+mod measurement;
+pub use measurement::JobProbe;
 mod process_supervisor;
 mod resource_admission;
 pub use resource_admission::control::{CompilerSession, CompilerSetting, CompilerStatus};

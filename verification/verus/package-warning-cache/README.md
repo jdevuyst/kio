@@ -7,7 +7,7 @@ byte span, line, Unicode-scalar column, category, declaration, message, hint
 and optional documentation-link location. The command applies the invocation's warning policy after selecting that
 vector. A strict check returns exit 90 when an otherwise successful check has
 at least one visible advisory.
-[CLI contract](../../../specs/cli.md#kio-check) · [Warning payload](../../../kio-rs/src/unused_code.rs)
+[CLI contract](../../../specs/cli.md#kio-check-module) · [Warning payload](../../../kio-rs/src/unused_code.rs)
 
 ## Why a hit may stand in for fresh collection
 

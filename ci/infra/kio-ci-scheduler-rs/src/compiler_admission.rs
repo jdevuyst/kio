@@ -408,6 +408,8 @@ impl CompilerAdmission {
             .map_err(Error::trace)?;
         record_trace(&mut trace, current)?;
 
+        let _wait = (outcome.decision == StoreDecision::Wait)
+            .then(|| crate::measurement::waiting(crate::measurement::Queue::Compiler));
         let mut retry_delay = Duration::from_millis(5);
         loop {
             match outcome.decision {

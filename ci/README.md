@@ -791,14 +791,14 @@ ci/target/debug/kio-ci test run goldens/15_macro_error/warm_recheck_user_macro_d
 
 ## Scheduling history
 
-`kio-ci test run --jobs=4 CHECK...` runs up to four checks at once.
-The limit belongs to this run. Other runs can use the remaining work slots.
-Omit `--jobs` to use as many slots as the scheduler makes available.
+Start with `kio-ci test run CHECK...`. The runner chooses a worker count
+and the shared compiler queue responds to load. For a diagnostic run,
+`--jobs=4` limits this run to four workers. Other runs can use the
+remaining work slots.
 
-Use `--scheduler-compiler-jobs=1` when only one compiler at a time fits
-in memory. This sets the shared limit once as the run starts. Omit the
-flag to leave the current setting alone. Both job flags appear in the
-commands printed for failed checks.
+To change the shared limit when starting a run, pass
+`--scheduler-compiler-jobs=N`. Omit the flag to leave the current setting
+alone. Both job flags appear in the commands printed for failed checks.
 
 To inspect or change the limit from another terminal or worktree, run
 
@@ -821,13 +821,27 @@ test run and compiler request exit. Live test runs report changes they
 observe on standard error. A run spanning multiple settings leaves no
 timing record for later runs.
 
-Use `--memory=low` to request smaller compiler working sets or
-`--memory=normal` to keep the toolchain defaults. With `--memory=auto`
-(the default), the runner requests lower memory use when planning
-finds memory pressure or at most 10% available memory. If the host
-cannot report either signal, the defaults apply.
+The default `--memory=auto` uses the memory visible to the scheduler.
+Use `--memory=low` to request a smaller working set or `--memory=normal`
+to keep the usual build settings. If memory readings are unavailable,
+`auto` uses the normal settings.
 
-The Java runner can use Serial GC for `javac` on HotSpot. It leaves the
+For `hygiene/kio-rs`, compiling the optimized tests can use more memory
+than running them. On machines with at most 8 GiB of memory, `auto` uses
+Cargo’s ordinary test profile. The `low` setting uses that profile on any
+machine. Otherwise the runner optimizes only `kio-lang` at level 2.
+Both builds enable debug assertions and overflow checks. The compiler
+used by the corpus stays optimized.
+
+The runner reports the selected profile when the checks start. The choice
+depends on total capacity so a busy machine can reuse its build. Available
+memory determines how many Cargo jobs can run together. For this test
+build, `auto` reserves 10% of system memory and budgets 5 GiB per job,
+allowing at least one job. It requests one under pressure, as does `low`.
+An existing `CARGO_BUILD_JOBS` or inherited jobserver takes precedence.
+
+The Java runner can use Serial GC for `javac` on HotSpot. In `auto`
+mode it requests this under pressure or with at most 10% free. It leaves the
 program's runtime JVM alone. Existing JVM options or an unrecognized JDK
 keep the compiler settings unchanged. Check the reported choice in
 `test preview` or `test run`. Other runners keep their normal settings.
@@ -835,13 +849,52 @@ This option imposes no memory cap and changes no test selection.
 
 Parallel runs start selected `RUN_EARLY` cases first. Within each group,
 the runner starts unusually long jobs early when previous runs identify
-them. Other jobs keep their original order. It still runs
-every selected check and prints results in the same order. Serial runs
-keep their original order.
+them. If a job's recent peak would exceed available memory alongside
+active jobs, the runner can start a smaller job in the same group
+first. With no headroom or under memory pressure, workers wait before
+overlapping more jobs, even on a first run without measurements.
+They check again as work finishes and while waiting. A single job can
+always proceed. Every selected check still runs, and results keep
+their original order. Serial runs keep their original order.
+
+Local records store measured time and memory under the same job key.
+A script contributes one duration for the whole script, including its
+children. Concurrent commands in a pipeline contribute to the same
+memory sample.
+`observations.jobs` records direct permit waits in microseconds
+(`queue_us`), successful memory readings (`samples`) and the highest
+sampled process-tree usage (`peak_bytes`). Waits in separate child
+schedulers may be included in elapsed time. Short jobs can finish
+between samples. A missing peak means unknown. Shared pages can count
+more than once. These estimates help order work and provide no
+guarantee against memory exhaustion.
 
 Pass `--no-history` to `kio-ci test run` for a controlled comparison or
 to leave local timing records untouched. This also works on a first run.
 It leaves compiler caches and live resource limits in effect.
+
+### Scheduler statistics
+
+GitHub Actions runs `kio-ci test run` with `--scheduler-stats --no-history`.
+Use the same flags locally to print a summary on standard error without
+reading or saving scheduling history. The summary also appears on a
+failed run or with `--no-live`.
+
+- **Preparation** covers setup before workers start, including the
+  compiler and runner builds. **Checks** includes isolated retries.
+- **Workers** shows the combined time spent on assigned checks.
+  Divide it by the elapsed time for checks to get average occupancy.
+  An occupied worker can be waiting. The summary gives the part spent
+  waiting directly for permits and how much of that was for compilers.
+  A wait inside a child process cannot be distinguished from its other
+  work here. These times can overlap across workers.
+- **Memory** shows the share of valid samples under pressure and the
+  lowest available percentage during checks. The runner samples every
+  five seconds. Short runs may have no reading.
+
+Compare the same workload and tool versions on the same kind of runner.
+Check cache hits before attributing a change in preparation time to
+scheduling. High occupancy alone says little about CPU use.
 
 ### Time remaining
 
@@ -871,8 +924,8 @@ Check the sample counts before interpreting the lowest available memory
 percentage, the number of constrained samples or the highest observed
 CPU utilization between samples. Readings describe the system visible
 to the runner. In a VM, they cannot show how busy the physical host is.
-Unavailable readings stay unknown. Use `--no-history` to disable these
-observations along with timing history.
+Unavailable readings stay unknown. `--no-history` disables recorded
+observations. `--scheduler-stats` can still request an in-memory summary.
 
 ### When a compiler cannot start
 

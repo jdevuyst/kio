@@ -81,6 +81,7 @@ impl BuildTarget {
     }
 
     /// Concrete baselines are ordered from oldest to newest in the field catalog.
+    #[cfg(any(test, feature = "cli"))]
     pub fn latest_baseline(self) -> Option<&'static str> {
         match self.field("baseline")?.default {
             Some(FieldDefault::Word(word)) => Some(word),
@@ -158,6 +159,7 @@ impl BuildTarget {
             .chain((!self.naming_fields().is_empty()).then_some("naming"))
     }
 
+    #[cfg(any(test, feature = "cli"))]
     pub fn field(self, name: &str) -> Option<ConfigField> {
         self.fields()
             .iter()

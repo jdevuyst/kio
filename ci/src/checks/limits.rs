@@ -40,26 +40,35 @@ impl Limits {
         let session = CompilerSession::join(crate::exec::schedule_root(root)?, self.compiler)?;
         Ok(Monitor {
             last: session.initial,
-            session,
+            session: Some(session),
             reliable: true,
         })
     }
 }
 
 pub(super) struct Monitor {
-    session: CompilerSession,
+    session: Option<CompilerSession>,
     last: CompilerSetting,
     reliable: bool,
 }
 
 impl Monitor {
+    pub fn private() -> Self {
+        Self {
+            session: None,
+            last: CompilerSetting::default(),
+            reliable: true,
+        }
+    }
+
     pub fn jobs(&self) -> Option<NonZeroUsize> {
         self.last.jobs
     }
 
     // An unavailable observation must never stop collecting check results.
     pub fn refresh(&mut self, live: bool) {
-        let current = match self.session.current() {
+        let Some(session) = &self.session else { return };
+        let current = match session.current() {
             Ok(setting) => setting,
             Err(error) => {
                 if self.reliable && live {
@@ -80,6 +89,10 @@ impl Monitor {
     }
 
     pub fn unchanged(&self) -> bool {
-        self.reliable && self.last == self.session.initial
+        self.reliable
+            && self
+                .session
+                .as_ref()
+                .is_none_or(|session| self.last == session.initial)
     }
 }

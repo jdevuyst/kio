@@ -57,7 +57,7 @@ pub(super) enum Output {
 #[derive(Default)]
 pub(super) struct Options<'a> {
     pub limits: super::limits::Limits,
-    pub memory: Option<super::host::memory::Policy>,
+    pub memory: Option<super::memory::Policy>,
     global: Option<Policy>,
     scoped: BTreeMap<Suite, Policy>,
     pub verifiers: BTreeSet<Suite>,
@@ -71,6 +71,7 @@ pub(super) struct Options<'a> {
     pub no_live: bool,
     pub output: Output,
     pub no_history: bool,
+    pub scheduler_stats: bool,
     pub keep_failed: bool,
     pub impl_seed: Option<u32>,
     pub implementations: Vec<&'a str>,
@@ -105,7 +106,7 @@ impl<'a> Options<'a> {
                 if options.memory.is_some() {
                     return Err("repeated --memory".into());
                 }
-                options.memory = Some(super::host::memory::Policy::parse(value)?);
+                options.memory = Some(super::memory::Policy::parse(value)?);
                 continue;
             }
             if options.limits.parse(arg)? {
@@ -142,6 +143,12 @@ impl<'a> Options<'a> {
             if arg == "--keep-failed" {
                 if std::mem::replace(&mut options.keep_failed, true) {
                     return Err("repeated --keep-failed".into());
+                }
+                continue;
+            }
+            if arg == "--scheduler-stats" {
+                if std::mem::replace(&mut options.scheduler_stats, true) {
+                    return Err("repeated --scheduler-stats".into());
                 }
                 continue;
             }

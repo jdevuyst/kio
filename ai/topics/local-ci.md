@@ -170,7 +170,7 @@ cases as well, add `--sample-cases`. Report independent verifier coverage
 separately. Apply the [repair policy](../skills/publish-release/SKILL.md#repairing-an-unreleased-candidate)
 when the candidate changes.
 
-GitHub CI uses two layers. Linux runs directly on the hosted Ubuntu runner, with mise installing the complete eight-backend tool pool from the shared root pins. Scheduled and default manual runs use `kio-ci test run --profile=linux-ci --no-history`: one applicable regular implementation per selected case, plus the separately selected direct-Prime and dynamic-Prime verifier rows. Case sampling is independent of implementation sampling. The dynamic differential's eligible cases all belong to `00_success`, so its existing seeded per-bucket cap of 10 selects 10 cases total; the eligibility lint rejects markers outside that bucket. `workflow_dispatch` exposes independent `implementation_coverage=full` and `case_coverage=full` opt-ins. Full implementation coverage changes the per-case multiplicity; full case coverage removes case narrowing, including the dynamic differential's 10-case cap. Neither changes local command defaults. Locally regular goldens, direct Prime, POC, and emissions default to all cases, while dynamic Prime samples 50 per bucket; see § Scoping a test pass.
+GitHub CI uses two layers. Linux runs directly on the hosted Ubuntu runner, with mise installing the complete eight-backend tool pool from the shared root pins. Scheduled and default manual runs use `kio-ci test run --profile=linux-ci --no-history --scheduler-stats`: one applicable regular implementation per selected case, plus the separately selected direct-Prime and dynamic-Prime verifier rows. Case sampling is independent of implementation sampling. The dynamic differential's eligible cases all belong to `00_success`, so its existing seeded per-bucket cap of 10 selects 10 cases total; the eligibility lint rejects markers outside that bucket. `workflow_dispatch` exposes independent `implementation_coverage=full` and `case_coverage=full` opt-ins. Full implementation coverage changes the per-case multiplicity; full case coverage removes case narrowing, including the dynamic differential's 10-case cap. Neither changes local command defaults. Locally regular goldens, direct Prime, POC, and emissions default to all cases, while dynamic Prime samples 50 per bucket; see § Scoping a test pass.
 
 The ordinary hosted runtime caps are 100 per top-level bucket for regular and direct-Prime goldens, 10 each for POCs, castles, and contrib, 10 total for the success-only dynamic-Prime differential, and one emission case per backend bucket. Cases outside the runtime sample retain their source checks. Known-failing reproducers still run. Generation is a separate axis: the generative job still creates 200 programs, checks each frontend rejection, and runs each valid program on an applicable implementation; `--sample-cases` does not reduce its batch. Ordinary loader goldens and the loader POC remain under their owning corpus policy, not the dynamic verifier's sampled policy.
 
@@ -216,8 +216,10 @@ The [runner manifest](../../ci/infra/kio-test-runner-rs/Cargo.toml)
 optimizes `blake3` for cache keys and `rquickjs-sys` for interpreter
 stack use. These settings apply to runner builds and tests. They
 leave host compiler flags and the runner's debug checks alone.
-The all-features `kio-rs` hygiene test invocation likewise uses package-only
-`kio-lang` opt-level 2 with debug assertions and overflow checks enabled.
+The all-features `kio-rs` hygiene test keeps debug assertions and overflow
+checks in both [profiles](../../ci/README.md#scheduling-history). It uses
+the ordinary test profile in low-memory mode and on machines with at
+most 8 GiB in automatic mode. Otherwise it optimizes only `kio-lang`.
 Ordinary `kio-rs` builds and tests, Clippy and release profiles are unchanged.
 The persistent per-tool targets retain these artifacts across invocations;
 no additional named profile or dependency tree is introduced. Reach for
@@ -303,8 +305,11 @@ For scheduling and process lifetime details see the
 For a [memory comparison](../../ci/README.md#scheduling-history),
 run the same case with `--memory=normal` and `--memory=low`. Check
 the reported compiler settings and cache state. The Java runner can
-reduce the footprint of `javac` on HotSpot. Other phases keep their
-usual settings. Automatic selection samples pressure during planning.
+reduce the footprint of `javac` on HotSpot. For compiler
+tests, check the profile and Cargo parallelism reported at startup. Check both the
+shared admission count and the work inside each compiler invocation.
+Use recorded peaks to assess overlap and direct permit waits to diagnose
+lost capacity. A missing sample says nothing about the size of a job.
 Keep ordinary runs automatic. Use `--scheduler-compiler-jobs` only for an
 explicit [resource constraint or diagnostic](local-performance.md#machine-shape-and-contention).
 

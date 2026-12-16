@@ -582,12 +582,28 @@ Check that the local timing summary distinguishes a countdown from a
 revision of the predicted finish. Compare redirected and interactive
 runs. Check a missing load reading and a change in available CPUs.
 A gap must not count as a quiet interval. Confirm that the summary
-cannot change admission or a verdict, and that `--no-history` disables it.
+cannot change admission or a verdict, and that `--no-history` disables
+recording. Test `--scheduler-stats` on a passing and a failing run with
+history disabled. Include unavailable readings, retries, direct compiler
+waits and `--no-live`. Ensure hosted commands request the same summary
+without writing machine history or changing coverage.
 
 Check that routine gate examples leave scheduling automatic. For
 scheduler changes, compare the same work under the old and new defaults.
 Separate first use, cache state, competing work and queue waits. Treat a
 manual limit as a diagnostic, and check the defaults again after repairs.
+Check that the runner can fill gaps beside large jobs, recover from low
+headroom at startup, preserve `RUN_EARLY` and finish an oversized job
+alone. Compare sampled process trees with independent measurements,
+including compressed or swapped memory. Check unavailable readings and
+that a cache hit cannot erase a larger recent peak.
+
+For compiler tests, verify the ordinary profile at and below 8 GiB
+in automatic mode, the optimized profile above it and the fallback
+when capacity is unknown. Exercise both explicit modes. Vary pressure
+at constant capacity and check that only parallelism changes. Check
+caller settings, distinct history keys for each profile and job budget,
+unchanged compiler snapshots and unchanged ordinary builds.
 
 Run two `--jobs=1` commands sharing two work slots. Check that each uses
 one worker and both can hold a slot together. An inherited single slot

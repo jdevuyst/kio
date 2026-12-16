@@ -88,9 +88,10 @@ compiler hashes every rendered module for the artifact key. The
 test runner crate also optimizes `blake3` for
 [toolchain fingerprints](../../evidence/ci-performance.md#runner-cache-fingerprints).
 Include the cost of reading and hashing the toolchain in warm measurements.
-The all-features `kio-rs` hygiene test optimizes only `kio-lang`. Both paths
-keep debug assertions and overflow checks. Ordinary `kio-rs` builds and
-tests, Clippy and release profiles are unchanged. Keeping
+For the all-features `kio-rs` hygiene test, record the [selected profile](../../ci/README.md#scheduling-history).
+The ordinary profile saves build memory. Optimizing `kio-lang` can make warm
+repeats faster. Both keep debug assertions and overflow checks.
+Ordinary `kio-rs` builds and tests, Clippy and release profiles are unchanged. Keeping
 the dev output layout reuses each tool's existing persistent target without a
 second dependency tree. A warm target can retain package artifacts for multiple
 optimization levels, so compiler preparation still needs disk and rebuild accounting.

@@ -2,7 +2,7 @@
 //! No cache hit or verdict can come from here.
 use super::{
     Task,
-    observations::{Monitor, Observations},
+    observations::{Observations, Resources},
 };
 use crate::scratch;
 use std::{
@@ -55,7 +55,7 @@ impl Record {
         })
     }
 
-    fn load(&self) -> Option<Timings> {
+    fn load(&self) -> Option<(Timings, Observations)> {
         let meta = self.path.symlink_metadata().ok()?;
         if !meta.is_file() || meta.len() > LIMIT {
             return None;
@@ -73,19 +73,27 @@ impl Record {
         if json["file"].as_str() != self.path.file_name()?.to_str() {
             return None;
         }
-        match (json["format"].as_str()?, json.as_object()?.len()) {
-            ("kio-ci-service-v1", 3) => (),
+        let observations = match (json["format"].as_str()?, json.as_object()?.len()) {
+            ("kio-ci-service-v1", 3) => Observations::default(),
             ("kio-ci-service-v2", 4) => {
-                serde_json::from_value::<Observations>(json["observations"].take()).ok()?;
+                serde_json::from_value::<Observations>(json["observations"].take()).ok()?
             }
             _ => return None,
-        }
-        serde_json::from_value(json["us"].take()).ok()
+        };
+        Some((
+            serde_json::from_value(json["us"].take()).ok()?,
+            observations,
+        ))
     }
 }
 
 impl Store {
-    fn visit(&self, now: Duration, prune: bool, mut visit: impl FnMut(Timings)) -> io::Result<()> {
+    fn visit(
+        &self,
+        now: Duration,
+        prune: bool,
+        mut visit: impl FnMut(Timings, Observations),
+    ) -> io::Result<()> {
         let mut records = fs::read_dir(&self.0)?
             .filter_map(|item| Record::from_file(item.ok()?.path()))
             .collect::<Vec<_>>();
@@ -120,7 +128,7 @@ impl Store {
                 }
             } else {
                 *left -= 1;
-                visit(data);
+                visit(data.0, data.1);
             }
         }
         Ok(())
@@ -153,7 +161,7 @@ impl Store {
         let publish = write.and_then(|()| fs::hard_link(&tmp, &path));
         let cleanup = fs::remove_file(&tmp);
         publish.and(cleanup)?;
-        self.visit(now, true, |_| {})
+        self.visit(now, true, |_, _| {})
     }
 }
 
@@ -170,12 +178,13 @@ pub(super) struct Forecast<'a> {
 }
 
 pub(super) struct History<'a> {
-    pub monitor: Monitor,
+    jobs: BTreeMap<u64, Resources>,
     pub forecast: Forecast<'a>,
     root: &'a Path,
     scope: Scope,
     keys: BTreeMap<&'a str, u64>,
     predicted: BTreeMap<&'a str, u64>,
+    peaks: BTreeMap<u64, u64>,
     measured: Timings,
 }
 
@@ -187,6 +196,7 @@ impl<'a> History<'a> {
         runs: impl IntoIterator<Item = &'r super::cases::Run>,
         workers: usize,
         compiler_jobs: Option<std::num::NonZeroUsize>,
+        memory: super::memory::Policy,
     ) -> Result<Self, String> {
         let store = Store(scratch::machine_directory(root, "scheduling")?);
         let mut environment = DefaultHasher::new();
@@ -196,6 +206,11 @@ impl<'a> History<'a> {
             workers,
             std::env::var_os("KIO_CI_SCHEDULE_COMPILER_JOBS"),
             compiler_jobs,
+            std::env::var_os("CARGO_BUILD_JOBS"),
+            std::env::var_os("KIO_CI_SERIALIZE_CARGO"),
+            std::env::var_os("KIO_TEST_RUNNER_CACHE_DISABLE"),
+            kio_ci_scheduler::Memory::read().map(|m| m.total),
+            memory,
         )
             .hash(&mut environment);
         for run in runs {
@@ -211,8 +226,14 @@ impl<'a> History<'a> {
                     Task::Repository(super::Operation::FormatComments(batch)) => {
                         (id, batch.count).hash(&mut key)
                     }
+                    Task::Repository(super::Operation::CompilerTests(build)) => {
+                        (id, build).hash(&mut key)
+                    }
                     Task::Repository(_) => id.hash(&mut key),
-                    Task::Case(job) => (job.case_name(id), job.description()).hash(&mut key),
+                    // Earlier case timings omitted embedded script execution.
+                    Task::Case(job) => {
+                        ("case-service-v2", job.case_name(id), job.description()).hash(&mut key)
+                    }
                 }
                 (id.as_str(), key.finish())
             })
@@ -224,13 +245,23 @@ impl<'a> History<'a> {
             .map(|&key| (key, Vec::<u64>::new()))
             .collect::<BTreeMap<_, _>>();
         let now = clock().map_err(|e| e.to_string())?;
+        let mut peaks = BTreeMap::<u64, u64>::new();
         store
-            .visit(now, false, |times| {
+            .visit(now, false, |times, run| {
                 for (key, time) in times {
                     if let Some(samples) = observations.get_mut(&key)
                         && time != 0
                     {
                         samples.push(time);
+                        // A low sample can be a cache hit or a missed peak.
+                        // It must never erase a larger recent observation.
+                        if let Some(job) = run.jobs.get(&key)
+                            && job.samples > 0
+                            && let Some(bytes) = job.peak_bytes
+                        {
+                            let peak = peaks.entry(key).or_default();
+                            *peak = (*peak).max(bytes);
+                        }
                     }
                 }
             })
@@ -258,14 +289,26 @@ impl<'a> History<'a> {
             scope,
             keys,
             predicted,
+            peaks,
             forecast,
-            monitor: Monitor::default(),
+            jobs: BTreeMap::new(),
             measured: Timings::new(),
         })
     }
 
+    pub(super) fn peak(&self, id: &str) -> u64 {
+        self.peaks.get(&self.keys[id]).copied().unwrap_or_default()
+    }
+
     pub(super) fn predictions(&self) -> &BTreeMap<&'a str, u64> {
         &self.predicted
+    }
+
+    pub(super) fn observe(&mut self, id: &str, resources: super::observations::Resources) {
+        let entry = self.jobs.entry(self.keys[id]).or_default();
+        entry.peak_bytes = entry.peak_bytes.max(resources.peak_bytes);
+        entry.samples = entry.samples.saturating_add(resources.samples);
+        entry.queue_us = entry.queue_us.saturating_add(resources.queue_us);
     }
 
     pub(super) fn record(&mut self, id: &str, duration: Duration) {
@@ -273,11 +316,12 @@ impl<'a> History<'a> {
             .insert(self.keys[id], duration.as_micros().max(1) as u64);
     }
 
-    pub(super) fn save(self) -> Result<(), String> {
+    pub(super) fn save(self, mut summary: Observations) -> Result<(), String> {
+        summary.jobs = self.jobs;
         let store = Store(scratch::machine_directory(self.root, "scheduling")?);
         let now = clock().map_err(|e| e.to_string())?;
         store
-            .publish(now, self.scope, self.measured, self.monitor.summary)
+            .publish(now, self.scope, self.measured, summary)
             .map_err(|e| e.to_string())
     }
 }
@@ -325,7 +369,7 @@ mod tests {
         let mut seen = Vec::new();
         let time = Duration::from_secs(34);
         store
-            .visit(time, false, |times| seen.extend(times.into_keys()))
+            .visit(time, false, |times, _| seen.extend(times.into_keys()))
             .unwrap();
         let wanted = (3..=12).chain(15..=34).rev().collect::<Vec<_>>();
         assert_eq!(seen, wanted);
@@ -351,9 +395,9 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&bad, &link).unwrap();
         let stale = time + LIFETIME + Duration::from_secs(1);
-        store.visit(stale, false, |_| panic!("expired")).unwrap();
+        store.visit(stale, false, |_, _| panic!("expired")).unwrap();
         assert!(sample.exists());
-        store.visit(stale, true, |_| panic!("expired")).unwrap();
+        store.visit(stale, true, |_, _| panic!("expired")).unwrap();
         assert!(!sample.exists());
         for file in [other, bad, future, large, pending, note] {
             assert!(file.exists())
@@ -379,11 +423,11 @@ mod tests {
         fs::write(&other, data.to_string()).unwrap();
         let mut samples = Vec::new();
         store
-            .visit(now, false, |times| samples.push(times[&7]))
+            .visit(now, false, |times, _| samples.push(times[&7]))
             .unwrap();
         assert_eq!(samples, [23]);
         store
-            .visit(now + LIFETIME, true, |_| panic!("expired"))
+            .visit(now + LIFETIME, true, |_, _| panic!("expired"))
             .unwrap();
         assert!(!path.exists());
         assert!(other.exists());
@@ -403,18 +447,37 @@ mod tests {
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        let open =
-            |workers| History::open(root, Scope::Focused, &plan, None, workers, None).unwrap();
+        let open = |workers| {
+            History::open(
+                root,
+                Scope::Focused,
+                &plan,
+                None,
+                workers,
+                None,
+                Default::default(),
+            )
+            .unwrap()
+        };
         let id = plan.last_key_value().unwrap().0.as_str();
         let mut cancelled = open(2);
         cancelled.record(id, Duration::from_secs(100));
         drop(cancelled);
         assert!(open(2).predictions().is_empty());
         let mut completed = open(2);
+        let observed = |peak| super::super::observations::Resources {
+            peak_bytes: Some(peak),
+            samples: 1,
+            queue_us: 900,
+        };
+        completed.observe(id, observed(600));
+        completed.observe(id, Default::default());
         completed.record(id, Duration::from_micros(300));
-        completed.save().unwrap();
+        completed.save(Observations::default()).unwrap();
         let repeated = open(2);
         assert_eq!(repeated.predictions()[id], 300);
+        assert_eq!(repeated.peak(id), 600);
+        assert_eq!(open(3).peak(id), 0);
         assert!(open(3).predictions().is_empty());
         let mut dispatched = super::super::dispatch(&plan, 2, Some(repeated.predictions()));
         assert_eq!(dispatched.next().unwrap().0, id);
@@ -422,10 +485,12 @@ mod tests {
         assert!(repeated.forecast.times.is_empty());
         for value in [400, 200] {
             let mut sample = open(2);
+            sample.observe(id, observed(200));
             sample.record(id, Duration::from_micros(value));
-            sample.save().unwrap();
+            sample.save(Observations::default()).unwrap();
         }
         assert_eq!(open(2).forecast.times[id], [200, 300, 400]);
+        assert_eq!(open(2).peak(id), 600);
         assert!(open(3).forecast.times.is_empty());
     }
 
@@ -456,7 +521,7 @@ mod tests {
         });
         let mut ids = Vec::new();
         store
-            .visit(timestamp, false, |data| ids.push(data[&42]))
+            .visit(timestamp, false, |data, _| ids.push(data[&42]))
             .unwrap();
         assert_eq!(ids.len(), 1);
         assert_eq!(store.0.read_dir().unwrap().count(), 1);

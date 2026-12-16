@@ -118,7 +118,7 @@ fn execute(command: Command, args: &[String]) -> Result<()> {
         }
         io::stdout().flush()?;
         if !confirm("Apply these changes?", false)? {
-            println!("Cancelled. Nothing changed.");
+            println!("Cancelled. No project files changed.");
             return Ok(());
         }
     }
@@ -170,7 +170,7 @@ fn ask(label: &str, default: &str) -> Result<String> {
     io::stderr().flush()?;
     let mut text = String::new();
     if io::stdin().read_line(&mut text)? == 0 {
-        return Err(Error::usage("input closed. No changes made."));
+        return Err(Error::usage("input closed. No project files changed."));
     }
     let answer = text.trim();
     Ok(if answer.is_empty() { default } else { answer }.to_owned())

@@ -179,7 +179,11 @@ count. Lone requests never extend that deadline. After a longer gap or a
 ceiling change, demand starts again at one.
 
 The target starts at one. Comparable native CPU/memory samples, queued demand,
-and spare capacity permit paced additive growth. Low available memory or an
+and spare capacity permit paced additive growth. Allow one extra producer
+after one second if at most half of CPU capacity was busy, at least 40%
+of memory was available at both readings, availability fell by at most
+five percentage points and pressure stayed clear. Otherwise wait at least
+two seconds between increases. Low available memory or an
 available pressure signal resets the target to one, stopping additional
 admission while a compiler lease remains active. Healthy observations resume
 paced growth under the headroom and timing conditions, including while earlier
@@ -200,7 +204,7 @@ back to one compiler. Memory pressure readings, where available, apply
 both system-wide and within each group. A pressure reading alone cannot
 identify a failed worker.
 
-macOS uses native CPU counters,
+macOS uses native CPU counters, physical memory size and
 the kernel's available-memory percentage (`kern.memorystatus_level`) and
 its pressure signal (`kern.memorystatus_vm_pressure_level`). Only normal
 pressure permits growth. A missing reading limits admission to one compiler.

@@ -741,9 +741,11 @@ retain the measurement's stated limits.
 
 - **Compiler profiles** (`ci/src/checks/hygiene/tools.rs` and `compiler.rs`).
   For both full and reduced snapshots require dev opt-level 2 for
-  `kio-lang` and `blake3`. Require test opt-level 2 only for `kio-lang`
-  in the all-features hygiene run. Keep debug assertions and overflow
-  checks enabled. Run the hygiene tests with and without scheduling,
+  `kio-lang` and `blake3`. In the all-features hygiene run, verify the
+  [memory policy](../../../ci/README.md#scheduling-history) selects either
+  the ordinary test profile or level 2 for `kio-lang` alone. Compare the
+  test inventory and results. Keep debug assertions and overflow checks
+  enabled. Run the hygiene tests with and without scheduling,
   including the ordinary LSP control. Dropping an override must fail its
   guard. Review cold, warm, source-edit, memory and disk costs against
   [snapshot](../../../evidence/ci-performance.md#package-only-optimization-of-ci-compiler-snapshots)

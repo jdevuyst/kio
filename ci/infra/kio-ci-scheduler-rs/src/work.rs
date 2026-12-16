@@ -39,7 +39,7 @@ pub struct Work {
     attempts: Cell<Attempts>,
     children: WorkChildren,
     compiler: CompilerAdmission,
-    service: Option<Cell<Duration>>,
+    service: Option<Cell<Option<Duration>>>,
 }
 
 /// Share the existing work slot with an embedded interpreter. Its
@@ -112,10 +112,10 @@ impl Work {
     }
 
     pub fn measure_service(&mut self) {
-        self.service = Some(Cell::new(Duration::ZERO));
+        self.service = Some(Cell::new(None));
     }
     pub fn service_time(&self) -> Option<Duration> {
-        self.service.as_ref().map(Cell::get)
+        self.service.as_ref().and_then(Cell::get)
     }
 
     /// Only the first launch was attempted and the OS denied it for
@@ -125,20 +125,25 @@ impl Work {
         self.attempts.get() == Attempts::RefusedForMemory
     }
 
-    // Time only admitted subprocesses. A worker can wait for several
-    // permits and for another worker's shared setup within one job.
+    /// Time one admitted command or embedded script. Count a script once
+    /// as a whole, including any waits inside the programs it invokes.
+    pub fn time_step<T>(&self, run: impl FnOnce() -> T) -> T {
+        let Some(elapsed) = &self.service else {
+            return run();
+        };
+        let start = Instant::now();
+        let result = run();
+        elapsed.set(Some(elapsed.get().unwrap_or_default() + start.elapsed()));
+        result
+    }
+
     fn execute(
         &self,
         run: impl FnOnce() -> Result<Output, CaptureError>,
     ) -> Result<Output, String> {
-        let start = self.service.as_ref().map(|_| Instant::now());
-        let result = run();
+        let result = self.time_step(run);
         self.attempts.set(self.attempts.get().observe(&result));
-        let result = result.map_err(|e| e.into_io().to_string());
-        if let (Some(elapsed), Some(start)) = (&self.service, start) {
-            elapsed.set(elapsed.get() + start.elapsed());
-        }
-        result
+        result.map_err(|e| e.into_io().to_string())
     }
 
     pub fn compiler_output(&self, command: Command) -> Result<Output, String> {

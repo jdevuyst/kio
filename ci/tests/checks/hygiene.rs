@@ -326,6 +326,7 @@ case "$1" in
     chmod +x "$3/debug/kio" "$3/debug/kio-prime"
     ;;
   test)
+    test "$CARGO_BUILD_JOBS" = 3 || exit 18
     test -x "$KIO_DEBUG_TEST_KIO_BIN" && test -x "$KIO_DEBUG_TEST_KIO_PRIME_BIN" || exit 8
     test "$KIO_DEBUG_TEST_KIO_BIN" != "$KIO_DEBUG_TEST_KIO_PRIME_BIN"
     printf '%s' "$KIO_DEBUG_TEST_KIO_BIN" > copy
@@ -359,7 +360,7 @@ esac"#,
         std::iter::once(root.join("bin")).chain(env::split_paths(&env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let run = |rg: &str, expected: i32| {
+    let run_with_memory = |rg: &str, expected: i32, memory: &str| {
         let mut cmd = p.command(env!("CARGO_BIN_EXE_kio-ci"));
         for key in [
             "RUSTC_WRAPPER",
@@ -375,7 +376,8 @@ esac"#,
             .env("CARGO_ENCODED_RUSTFLAGS", "-Cdebuginfo=0")
             .env("KIO_CI_SCHEDULE_JOBS", "1")
             .env("KIO_CI_SCHEDULE_COMPILER_JOBS", "1")
-            .args(["test", "run", "--no-history", "hygiene/kio-rs"])
+            .env("CARGO_BUILD_JOBS", "3")
+            .args(["test", "run", "--no-history", memory, "hygiene/kio-rs"])
             .output()
             .unwrap();
         let text = format!(
@@ -387,7 +389,19 @@ esac"#,
         text
     };
     p.put("extras", "");
-    run("1", 0);
+    assert!(run_with_memory("1", 0, "--memory=low").contains("ordinary Cargo test profile"));
+    let low = fs::read_to_string(root.join("kio-rs/calls")).unwrap();
+    assert_eq!(
+        low.lines()
+            .filter(|line| line.starts_with("test "))
+            .collect::<Vec<_>>(),
+        [
+            "test --all-features --config profile.test.debug-assertions=true --config profile.test.overflow-checks=true"
+        ]
+    );
+    p.put("kio-rs/calls", "");
+    let run = |rg, expected| run_with_memory(rg, expected, "--memory=normal");
+    assert!(run("1", 0).contains("opt-level 2 for kio-lang"));
     let calls = fs::read_to_string(root.join("kio-rs/calls")).unwrap();
     assert_eq!(calls.lines().filter(|l| l.starts_with("build ")).count(), 1);
     assert_eq!(

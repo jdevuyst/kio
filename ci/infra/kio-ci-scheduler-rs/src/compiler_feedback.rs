@@ -43,6 +43,26 @@ pub fn memory_constrained() -> bool {
     host::memory_sample().is_some_and(|sample| sample.memory_constrained())
 }
 
+/// Memory visible to the scheduler. Keep this independent of CPU
+/// accounting, which may be unavailable inside a constrained guest.
+#[derive(Clone, Copy, Debug)]
+pub struct Memory {
+    pub total: u64,
+    pub available: u64,
+    pub constrained: bool,
+}
+
+impl Memory {
+    pub fn read() -> Option<Self> {
+        let sample = host::memory_sample()?;
+        Some(Self {
+            total: sample.memory,
+            available: sample.available,
+            constrained: sample.memory_constrained(),
+        })
+    }
+}
+
 /// Read-only counters for local timing diagnostics. No claims or feedback
 /// records are read or changed by taking a sample.
 #[derive(Clone, Copy)]
@@ -108,6 +128,14 @@ impl Feedback {
         if !comparable || elapsed < SAMPLE_MS {
             return Self::initial(now, sample);
         }
+        // Sustained spare capacity can accommodate one new producer per
+        // observation. Keep the slower cadence if memory is falling rapidly
+        // or a recent pressure signal has only just cleared.
+        let spare = busy <= total / 2
+            && !self.sample.memory_constrained()
+            && sample.available.min(self.sample.available) >= sample.memory / 5 * 2
+            && self.sample.available.saturating_sub(sample.available) <= sample.memory / 20;
+        let growth_interval = if spare { SAMPLE_MS } else { GROW_MS };
         // Distinct watermarks avoid oscillation at a single memory threshold.
         if sample.memory_constrained() {
             next.target = 1;
@@ -117,7 +145,7 @@ impl Feedback {
             && u128::from(busy) * 5 <= u128::from(total) * 4
             && now
                 .checked_sub(self.adjusted_ms)
-                .is_some_and(|ms| ms >= GROW_MS)
+                .is_some_and(|ms| ms >= growth_interval)
         {
             next.target = next.target.saturating_add(1).min(ceiling).max(1);
             next.adjusted_ms = now;
@@ -343,7 +371,7 @@ mod tests {
 
     #[test]
     fn cold_compiler_growth_respects_cpu_and_memory_independently() {
-        for (cpus, available, target) in [(2, 5, 1), (2, 80, 2), (16, 5, 1), (16, 80, 5)] {
+        for (cpus, available, target) in [(2, 5, 1), (2, 80, 2), (16, 5, 1), (16, 80, 9)] {
             let read = |t| Sample {
                 cpus,
                 available,
@@ -356,6 +384,72 @@ mod tests {
             }
             assert_eq!(state.target, target);
         }
+    }
+
+    #[test]
+    fn use_spare_capacity_only_with_stable_headroom_and_demand() {
+        let first = Feedback::initial(0, sample(0));
+        let healthy = sample(1);
+        let target = |s| first.advance(1000, s, 8, true).target;
+        assert_eq!(target(healthy), 2);
+        assert_eq!(
+            target(Sample {
+                busy: 500,
+                ..healthy
+            }),
+            1
+        );
+        assert_eq!(
+            target(Sample {
+                available: 60,
+                ..healthy
+            }),
+            1
+        );
+        assert_eq!(
+            target(Sample {
+                pressure: true,
+                ..healthy
+            }),
+            1
+        );
+        assert_eq!(first.advance(1000, healthy, 8, false).target, 1);
+        assert_eq!(first.advance(1000, healthy, 1, true).target, 1);
+        let tight = Feedback::initial(
+            0,
+            Sample {
+                available: 30,
+                ..sample(0)
+            },
+        );
+        assert_eq!(
+            tight
+                .advance(
+                    1000,
+                    Sample {
+                        available: 30,
+                        ..healthy
+                    },
+                    8,
+                    true
+                )
+                .target,
+            1
+        );
+        assert_eq!(
+            tight
+                .advance(
+                    2000,
+                    Sample {
+                        available: 30,
+                        ..sample(2)
+                    },
+                    8,
+                    true
+                )
+                .target,
+            2
+        );
     }
 
     #[test]
@@ -379,7 +473,7 @@ mod tests {
         for second in 1..=6 {
             state = state.advance(second * 1000, sample(second), 8, true);
         }
-        assert_eq!(state.target, 4);
+        assert_eq!(state.target, 7);
         let pressured = Sample {
             pressure: true,
             ..sample(7)
@@ -429,8 +523,8 @@ mod tests {
                 (16, 80, 1),
                 (17, 15, 1),
                 (18, 80, 2),
-                (19, 80, 2),
-                (20, 80, 3),
+                (19, 80, 3),
+                (20, 80, 4),
             ] {
                 assert_eq!(
                     target_with(&path, 8, false, true, Some(second * 1000), || Some(
@@ -575,13 +669,13 @@ mod tests {
                 target_with(&path, 8, false, true, Some(second * 1000), || Some(sample(
                     second
                 ))),
-                1 + second as usize / 2
+                1 + second as usize
             );
             assert_eq!(
                 target_with(&path, 8, false, true, Some(second * 1000), || panic!(
                     "a second head must not sample again"
                 )),
-                1 + second as usize / 2
+                1 + second as usize
             );
         }
         assert_eq!(
@@ -600,7 +694,7 @@ mod tests {
             target_with(&path, 8, false, true, Some(6002), || panic!(
                 "renewed demand can use the existing observation"
             )),
-            4
+            7
         );
         assert_eq!(Feedback::read(&path).unwrap().adjusted_ms, 6000);
         for bytes in [
