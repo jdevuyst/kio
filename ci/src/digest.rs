@@ -6,8 +6,6 @@ use std::{fmt::Write, fs, path::Path};
 pub(crate) struct Key(Sha256);
 
 impl Key {
-    // Frame both fields so arbitrary file contents and paths cannot
-    // change the boundary between adjacent inputs.
     pub fn finish(self) -> String {
         let mut id = String::new();
         for byte in self.0.finalize() {
@@ -16,6 +14,8 @@ impl Key {
         id
     }
 
+    // Frame both fields so arbitrary file contents and paths cannot
+    // change the boundary between adjacent inputs.
     pub fn add(&mut self, name: &str, bytes: &[u8]) {
         for part in [name.as_bytes(), bytes] {
             self.0.update((part.len() as u64).to_le_bytes());

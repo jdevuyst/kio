@@ -1,3 +1,7 @@
+import importlib
+import sys
+from pathlib import Path
+
 import probe
 
 
@@ -118,26 +122,74 @@ bad(lambda: host.saved(1), "receive", "callback", "argument 1")
 host.saved(None)
 assert host.calls == ["kio", "kio", "kio"]
 
-# The program calls each function once, regardless of how often it crossed.
-visits = []
+
+def fresh_module():
+    # Keep existing instances alive while importing an independent copy.
+    for module in list(sys.modules):
+        if module == "probe" or module.startswith("probe."):
+            del sys.modules[module]
+    return importlib.import_module("probe")
 
 
-class ReturnCallback:
-    def advance(self):
-        return callback
+def crossings(package, first, other, reloaded):
+    trace = []
+    callback = first.bounce(lambda _: trace.append("call"))
+
+    class Stage:
+        def advance(self):
+            trace.append("advance")
+            return callback
+
+    poly = package.kio_lift_stage(Stage())
+    for i in range(1200):
+        instance = (first, other, reloaded)[i % 3]
+        callback = instance.bounce(callback)
+        poly = instance.relay(poly)
+    assert callback(None) is None
+    assert poly.advance()(None) is None
+    return callback, trace
 
 
-callback = api.bounce(lambda _: visits.append(1))
-poly = probe.kio_lift_stage(ReturnCallback())
-for i in range(500):
-    instance = api if i % 2 else second
-    callback = instance.bounce(callback)
-    poly = instance.relay(poly)
-assert callback(None) is None
-assert poly.advance()(None) is None
-assert visits == [1, 1]
+ordinary_root = Path("workdir/out/ordinary/src").resolve()
+sys.path.insert(0, str(ordinary_root))
+ordinary = fresh_module()
+assert Path(ordinary.__file__).resolve().is_relative_to(ordinary_root)
+_, plain = crossings(
+    ordinary, ordinary.create(host).api, ordinary.create(host).api, fresh_module().create(host).api
+)
+sys.path.pop(0)
+peer = fresh_module().create(host).api
+callback, visits = crossings(probe, api, second, peer)
+assert plain == ["call", "advance", "call"]
+assert visits == plain
 bad(lambda: callback(1), "bounce", "argument 1")
-stage = ReturnCallback()
+
+
+def through_peer(_):
+    alias["left"] = 1
+    return callback(None)
+
+
+alias["left"] = None
+host.action = through_peer
+bad(lambda: api.visit(pair), "visit", ".right.left", "changed")
+assert visits == plain
+alias["left"] = None
+
+
+class Delegate:
+    def __getattr__(self, key):
+        return getattr(callback, key)
+
+    def __call__(self, arg):
+        visits.append("delegate")
+        return callback(arg)
+
+
+assert peer.bounce(Delegate())(None) is None
+assert visits == plain + ["delegate", "call"]
+stage = Stage()
+stage.advance = lambda: callback
 retained = api.relay(stage)
 stage.advance = 1
 bad(retained.advance, "relay", "advance", "expected")

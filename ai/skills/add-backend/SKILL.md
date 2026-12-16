@@ -320,8 +320,11 @@ keep general validation out of ordinary output. Assess which host crossings
 can bypass static checks, including erased declarations and calls through a
 shared dynamic runtime. Record `runtime_checks` applicability with the target
 options. The current scope is JS, TS through JS, and Python. Seek explicit
-approval to extend it. For a checked target, exercise enabled and disabled
-builds with independent clients using the [crossing checklist](../../topics/emit.md#conversion-placement-and-cost)
+approval to extend it. For every backend that supports `runtime_checks host_boundary`, add a
+[paired host case](../../../test-data/emissions/README.md#host_interface).
+Run the same valid calls through the ordinary and checked artifacts. Assert
+the results and call order independently and compare them. Exercise invalid
+calls only against the checked build. Use the [crossing checklist](../../topics/emit.md#conversion-placement-and-cost)
 and [checked-call contract](../../../specs/backends/README.md#checked-host-calls).
 For other targets test rejection of the setting. Preserve required
 conversions, authorized opaque-payload access and effectful host operations;
@@ -1006,13 +1009,10 @@ passed N cases" is not sufficient unless the audited manifest set shows the
 backend was listed in every in-scope runtime case, including custom-script
 goldens.
 
-Audit the emission bucket separately: every case has exactly one build target,
-and it is the new backend. Run the direct emissions orchestrator with an exact
-`^<lang>/<case>$` selector while iterating and with all cases for acceptance.
-Direct/local broad runs cover all emissions by default; normal GitHub sampling
-uses `--sample-cases`, whose emissions default keeps one case per available
-backend. The equivalent explicit override is
-`--case-coverage=emissions:1`.
+Audit the emission bucket separately. Every target in the case must use
+that backend. Run `kio-ci test run emissions/<backend>/<case>` while iterating
+and `kio-ci test run emissions --impls=<backend> --all-cases` for acceptance.
+A sampled run may miss the paired host case. Run it explicitly if needed.
 
 The trap to avoid is **build-only / false coverage** — the
 `run.sh` / `$KIO_TARGET` false-coverage trap. A golden that lists the backend

@@ -8,6 +8,11 @@ build {
     baseline v3_10;
     runtime_checks host_boundary;
   };
+
+  target (python, "ordinary") {
+    out "out/ordinary/";
+    baseline v3_10;
+  };
 }
 
 bridge {

@@ -8,6 +8,11 @@ build {
     baseline v5_0;
     runtime_checks host_boundary;
   };
+
+  target (ts, "ordinary") {
+    out "out/ordinary/";
+    baseline v5_0;
+  };
 }
 
 bridge {

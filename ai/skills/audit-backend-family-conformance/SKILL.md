@@ -380,8 +380,15 @@ For [checked host calls](../../../specs/backends/README.md#checked-host-calls),
 verify JS and TS share runtime behavior and Python checks role conversions
 without extra adapter calls. Compare both settings across output modes,
 including warm switches. Check alias changes on return and re-entry, callback
-arguments and results, unwind, retained calls and separate instances. Verify
-other targets reject the option. Retain
+arguments and results, unwind, retained calls and separate instances.
+Pass callbacks and type stages repeatedly between independent module loads.
+Check bounded stack use, each instance’s observations and a host proxy’s
+own call behavior. For every backend accepting `runtime_checks host_boundary`,
+find the [paired host case](../../../test-data/emissions/README.md#host_interface).
+Verify it runs both artifacts and checks valid results and observable calls
+against an independent expectation. Look for a checked-only failure control.
+Require evidence from that case even when the CI sample missed it.
+Verify other targets reject the option. Retain
 required conversions and authorized opaque-payload access, and do not treat
 callable invocation as effect-free.
 

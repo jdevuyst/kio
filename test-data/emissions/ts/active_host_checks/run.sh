@@ -5,7 +5,7 @@ set -eu
 scratch=$PWD
 (
   cd "$scratch/workdir"
-  "${KIO_BIN:?}" build "${KIO_TARGET:?}"
+  "${KIO_BIN:?}" build
 )
 
 tsc --strict --target ES2020 --module NodeNext --moduleResolution NodeNext --outDir built host/client.mts

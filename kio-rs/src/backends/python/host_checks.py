@@ -18,6 +18,17 @@ class _CheckedStage(_KioPoly):
         super().__init__(lambda: _invoke_checked(check, []))
 
 
+# A second import creates distinct classes. Only unwrap the exact carrier
+# from each module, never a subclass or a host object forwarding attributes.
+_CheckedFunction._kio_checked_function_v1 = _CheckedFunction
+_CheckedStage._kio_checked_stage_v1 = _CheckedStage
+
+
+def _is_checked(value, marker):
+    cls = type(value)
+    return type(cls) is type and vars(cls).get(marker) is cls
+
+
 def _invoke_checked(check, args):
     frames = {}
     returns = []
@@ -30,7 +41,7 @@ def _invoke_checked(check, args):
                 runtime._active.append(frames[runtime])
             returns.append((result, path))
             if domains is None:
-                if type(fn) is _CheckedStage:
+                if _is_checked(fn, "_kio_checked_stage_v1"):
                     check = fn._check
                     continue
                 advance = getattr(fn, "advance", None)
@@ -44,7 +55,7 @@ def _invoke_checked(check, args):
                     domain(value, f"{path} argument {i}", frames[runtime])
                     for i, (domain, value) in enumerate(zip(domains, args), 1)
                 ]
-                if type(fn) is _CheckedFunction:
+                if _is_checked(fn, "_kio_checked_function_v1"):
                     check = fn._check
                     continue
                 answer = fn(*args)

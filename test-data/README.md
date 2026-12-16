@@ -365,7 +365,7 @@ stdout/stderr/exit level.
 
 ## Emission case layout (`test-data/emissions/`)
 
-Run [`kio-ci test run emissions`](../ci/README.md#check-generated-host-code). Cases live at `test-data/emissions/<backend>/<case>/`, where `<backend>` is a shipping host backend and the single build target in the case's root package matches it. A justified multi-artifact `HOST_INTERFACE` case may also build nested packages with that same sole target; the root package remains a real built artifact and the applicability record. Every case is success-only, uses a custom `run.sh`, and carries exactly one empty marker: `HOST_INTERFACE` or `ARTIFACT_SHAPE`. `HOST_INTERFACE` requires `host/`; `ARTIFACT_SHAPE` forbids it. The complete structural and evidence contract is [`test-data/emissions/README.md`](emissions/README.md).
+Run [`kio-ci test run emissions`](../ci/README.md#check-generated-host-code). Cases live at `test-data/emissions/<backend>/<case>/`, where every target uses the bucket's backend. The root package builds the backend-named target. A `HOST_INTERFACE` case can also compare named variants of that target or use additional packages. Every case is success-only, uses a custom `run.sh`, and carries exactly one empty marker: `HOST_INTERFACE` or `ARTIFACT_SHAPE`. `HOST_INTERFACE` requires `host/`; `ARTIFACT_SHAPE` forbids it. The complete structural and evidence contract is [`test-data/emissions/README.md`](emissions/README.md).
 
 For `kio-ci test preview baseline/js/es2020`, the launcher reads the
 [baseline index](meta/baseline-witnesses.tsv) from this checkout. Each row

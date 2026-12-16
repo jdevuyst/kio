@@ -5,7 +5,7 @@ set -eu
 scratch=$PWD
 (
   cd "$scratch/workdir"
-  "${KIO_BIN:?}" build "${KIO_TARGET:?}"
+  "${KIO_BIN:?}" build
 )
 
 node host/client.mjs

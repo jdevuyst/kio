@@ -238,15 +238,10 @@ fn mangle_js_ident(name: &str) -> std::borrow::Cow<'_, str> {
 /// the factory body, so cross-module references resolve via lexical
 /// scope rather than `globalThis`.
 ///
-/// Construction-time validation is deliberately minimal: the factory
-/// checks that every declared `host fn` is present on `host` and
-/// throws `missing host item: <name>` otherwise. Whether the value
-/// is actually a function is not checked — the host's first call
-/// will surface a JS `TypeError` if the value is wrong-shaped, which
-/// is the cleanest possible signal. Extra properties on `host` are
-/// tolerated. The factory copies the items it cares about into a
-/// frozen internal record so caller-side mutations after
-/// construction don't leak into module code.
+/// The factory requires each declared host function to be present.
+/// With boundary checks enabled it also verifies callability before
+/// returning the package. It snapshots the selected bindings in a
+/// frozen record so replacing a field later cannot redirect a call.
 ///
 /// `host type` declarations are erased at runtime — JS has no type
 /// system at the FFI boundary — so no validation runs for them.

@@ -4233,6 +4233,47 @@ fn emission_selection_checks_the_inventory_before_sampling_within_a_host() {
 }
 
 #[test]
+fn emission_comparisons_build_all_targets_of_one_backend() {
+    let p = emission_project();
+    let check = |code| p.test(&["run", "repo-lint/emissions-corpus", "--no-history"], code);
+    let dir = "test-data/emissions/js/probe";
+    let manifest = |text: &str| p.put(&format!("{dir}/workdir/probe.pkg.kio"), text);
+    let build_all = CLIENT_SCRIPT.replace(r#" "${KIO_TARGET:?}""#, "");
+    let script = |text: &str| p.put(&format!("{dir}/run.sh"), text);
+
+    let pair = "target js {\n}\ntarget (js, \"instrumented\") {\n}\n";
+    manifest(pair);
+    script(&build_all);
+    check(0);
+    manifest(
+        r#"target (js, "other, with \"quotes\"") {
+}
+target (js, "js") {
+}
+"#,
+    );
+    check(0);
+    manifest(pair);
+    script(CLIENT_SCRIPT);
+    assert!(check(1).contains("build all targets"));
+    script(&build_all);
+    manifest(&pair.replace("(js,", "(ts,"));
+    assert!(check(1).contains("target must be js"));
+    manifest(&pair.replace("target js", "target (js, \"other\")"));
+    assert!(check(1).contains("target name must match"));
+    manifest(&pair.replace("instrumented", "js"));
+    assert!(check(1).contains("duplicate"));
+    manifest(pair);
+    p.put(&format!("{dir}/workdir/child/child.pkg.kio"), pair);
+    assert!(check(1).contains("nested manifest"));
+    fs::remove_dir_all(p.0.join(dir).join("workdir/child")).unwrap();
+    fs::remove_dir_all(p.0.join(dir).join("host")).unwrap();
+    fs::remove_file(p.0.join(dir).join("HOST_INTERFACE")).unwrap();
+    p.put(&format!("{dir}/ARTIFACT_SHAPE"), "");
+    assert!(check(1).contains("only HOST_INTERFACE"));
+}
+
+#[test]
 fn emission_lint_covers_all_buckets_and_nested_host_targets() {
     let script = CLIENT_SCRIPT;
     let p = emission_project();

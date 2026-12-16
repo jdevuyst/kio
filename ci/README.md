@@ -596,7 +596,8 @@ Run `kio-ci test run emissions/python/return_path_binder_hygiene --impls=python`
 to build the example and exercise its Python client. Each case runs its
 own `run.sh` through Brush in a private copy. JavaScript clients use Node
 and Python clients need both mypy and Pyright. These checks exercise
-generated host code independently of the protocol runner.
+generated host code independently of the protocol runner. A [host client](../test-data/emissions/README.md#host_interface)
+can compare ordinary and checked builds of the same package in one case.
 
 Use `kio-ci test run emissions --case-coverage=emissions:sample --case-seed=review`
 to run one script per available backend. Use `--impls=js,ts` to select

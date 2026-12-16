@@ -1,7 +1,16 @@
 
-// A callback can cross several instances many times before anyone calls it.
-// Keep its checks as data so the number of crossings never consumes call stack.
-const __kioCheckedCalls = new WeakMap();
+// Independently loaded modules share the symbol. Each wrapper owns its
+// continuation. A proxy or a copy must still run its own call behavior.
+const __kioCheckedCall = Symbol.for("kio.host_boundary.call.v1");
+function __kioForwardedCall(fn) {
+  try {
+    const layer = Object.getOwnPropertyDescriptor(fn, __kioCheckedCall)?.value;
+    return layer?.wrapper === fn ? layer.enter : undefined;
+  } catch {
+    // A callable proxy can refuse descriptor inspection.
+    return undefined;
+  }
+}
 
 // One stack per package instance. Observations last only through the call
 // that owns them. A retained callback starts a new frame when it runs.
@@ -48,39 +57,40 @@ function __kioHostChecks(checks, views, stores) {
   }
 
   function checked(fn, domains, result, path, stage = false) {
-    const layer = {fn, domains, result, path, stage, active, verify};
+    // Keep the package stack and the original function inside this closure.
+    // Each step checks one boundary and returns the next step, if any.
+    function enter(call) {
+      if (!call.frames.has(active)) {
+        verify();
+        const frame = [];
+        call.frames.set(active, {frame, verify});
+        active.push(frame);
+      }
+      if (call.args.length !== domains.length) fail(path, "expected " + domains.length + " arguments");
+      const {frame} = call.frames.get(active);
+      call.args = call.args.map((v, i) => domains[i](v, path + " argument " + (i + 1), frame));
+      call.returns.push({result, path});
+      let target = fn;
+      if (stage) {
+        if (call.stages.has(enter)) fail(path, "cyclic advance()");
+        call.stages.add(enter);
+        call.receiver = fn;
+        target = fn.advance;
+        if (typeof target !== "function") fail(path, "expected advance()");
+      }
+      const next = __kioForwardedCall(target);
+      if (!next) call.answer = Reflect.apply(target, call.receiver, call.args);
+      return next;
+    }
     const wrapped = function(...args) {
       const frames = new Map();
       const returns = [];
-      const stages = new Set();
-      let receiver = this;
-      let current = layer;
-      let call;
+      const call = {frames, returns, stages: new Set(), args, receiver: this};
       try {
-        do {
-          const {fn, domains, path, stage, active, verify} = current;
-          if (!frames.has(active)) {
-            verify();
-            const frame = [];
-            frames.set(active, {frame, verify});
-            active.push(frame);
-          }
-          if (args.length !== domains.length) fail(path, "expected " + domains.length + " arguments");
-          const {frame} = frames.get(active);
-          args = args.map((v, i) => domains[i](v, path + " argument " + (i + 1), frame));
-          returns.push(current);
-          call = fn;
-          if (stage) {
-            if (stages.has(current)) fail(path, "cyclic advance()");
-            stages.add(current);
-            receiver = fn;
-            call = fn.advance;
-            if (typeof call !== "function") fail(path, "expected advance()");
-          }
-          current = __kioCheckedCalls.get(call);
-        } while (current);
-        let answer = Reflect.apply(call, receiver, args);
+        let next = enter;
+        while (next) next = next(call);
         for (const state of frames.values()) state.verify();
+        let answer = call.answer;
         for (let i = returns.length - 1; i >= 0; i--) {
           const {result, path} = returns[i];
           answer = result(answer, path + " result", null);
@@ -90,7 +100,8 @@ function __kioHostChecks(checks, views, stores) {
         for (const stack of frames.keys()) stack.pop();
       }
     };
-    __kioCheckedCalls.set(wrapped, layer);
+    const layer = Object.freeze({wrapper: wrapped, enter});
+    Object.defineProperty(wrapped, __kioCheckedCall, {value: layer});
     Object.defineProperty(wrapped, "length", {value: domains.length});
     return wrapped;
   }

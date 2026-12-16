@@ -30,18 +30,27 @@ impl Targets {
 
 // Fixture build headers have a line-oriented convention. The compiler
 // still owns the syntax and validity of each declaration.
-pub(super) fn target(line: &str) -> Option<&str> {
+pub(super) struct TargetHeader<'a> {
+    pub backend: &'a str,
+    pub named: Option<&'a str>,
+}
+
+pub(super) fn target(line: &str) -> Option<TargetHeader<'_>> {
     let rest = line
         .trim_start_matches(|c: char| c == ';' || c.is_ascii_whitespace())
         .strip_prefix("target ")?;
-    let rest = rest.strip_prefix('(').unwrap_or(rest);
+    let named = rest.strip_prefix('(');
+    let rest = named.unwrap_or(rest);
     let name = &rest[..rest.find([' ', ',', '{'])?];
     let first = name.as_bytes().first()?;
     ((*first == b'_' || first.is_ascii_alphabetic())
         && name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')))
-    .then_some(name)
+    .then_some(TargetHeader {
+        backend: name,
+        named,
+    })
 }
 
 impl super::Entry<'_> {
@@ -153,7 +162,7 @@ impl Index {
         let targets: Vec<_> = source
             .lines()
             .filter_map(target)
-            .map(str::to_owned)
+            .map(|header| header.backend.to_owned())
             .collect();
         if targets.is_empty() && !mode.frontend() {
             return Err("missing build targets, expected a build block or NO_BUILD_BLOCK".into());

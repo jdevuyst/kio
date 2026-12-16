@@ -1,4 +1,5 @@
 import {create} from "../workdir/out/ts/probe.js";
+import {create as ordinary} from "../workdir/out/ordinary/probe.js";
 
 type Bindings = {api: {Box: {counter: number}}};
 let observed = 0;
@@ -31,15 +32,35 @@ const pair = {_0: box, _1: {_0: null, _1: null}};
 api.visit(pair);
 reject(() => api.visit(pair), /visit.*_1._0.*changed/);
 if (box.counter !== 2) throw new Error("lost host effects");
-// Passing the same callback back and forth must not grow its call stack.
-let callsThroughHost = 0;
-let callback = api.bounce(() => { callsThroughHost++; return null; });
-let poly = api.relay({advance: () => callback});
-for (let i = 0; i < 5000; i++) {
-  callback = api.bounce(callback);
-  poly = api.relay(poly);
+
+// Each package owns its nominal types. Only these two operations cross.
+type Callbacks = Pick<typeof api, "bounce" | "relay">;
+function crossings(first: Callbacks, peer: Callbacks) {
+  const trace: string[] = [];
+  let callback = first.bounce(() => { trace.push("call"); return null; });
+  let poly = first.relay({advance() { trace.push("advance"); return callback; }});
+  for (let i = 0; i < 5000; i++) {
+    const instance = i % 2 ? first : peer;
+    callback = instance.bounce(callback);
+    poly = instance.relay(poly);
+  }
+  if (callback(null) !== null || poly.advance()(null) !== null) {
+    throw new Error("repeated crossings changed the result");
+  }
+  return trace.join(",");
 }
-if (callback(null) !== null || poly.advance()(null) !== null || callsThroughHost !== 2) {
+const host = {api: {
+  receive() {return null;},
+  observe() {return null;},
+  touch() {return null;},
+}};
+const plainPath: string = "../workdir/out/ordinary/probe.js?peer";
+const checkedPath: string = "../workdir/out/ts/probe.js?peer";
+const plainPeer: typeof import("../workdir/out/ordinary/probe.js") = await import(plainPath);
+const checkedPeer: typeof import("../workdir/out/ts/probe.js") = await import(checkedPath);
+const plain = crossings(ordinary<Bindings>(host).api, plainPeer.create<Bindings>(host).api);
+const checked = crossings(api, checkedPeer.create<Bindings>(host).api);
+if (plain !== "call,advance,call" || checked !== plain) {
   throw new Error("repeated crossings changed the calls");
 }
 console.log("checked");

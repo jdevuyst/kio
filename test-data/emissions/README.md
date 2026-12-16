@@ -30,12 +30,13 @@ Every case satisfies all of these structural rules:
 
 - It is a direct child of `test-data/emissions/<backend>/`.
 - It contains exactly one empty subject marker: `HOST_INTERFACE` or `ARTIFACT_SHAPE`.
-- `workdir/` contains exactly one root `*.pkg.kio` file, whose `build { ... }` block contains exactly one target, with both backend and target name matching the backend bucket. A genuinely multi-artifact host-interface case may also contain nested packages; each nested manifest declares that same sole target, and the root package is one of the artifacts actually built rather than a routing-only dummy.
+- `workdir/` contains one root `*.pkg.kio`. Its target has the same name and backend as the bucket. Only a `HOST_INTERFACE` comparison may add named targets for that backend, each with its own output directory. Keep target headers on one line.
+- A `HOST_INTERFACE` case may build additional packages. Each nested manifest declares only the backend-named target. The host must also exercise the root artifact.
 - `run.sh` is the only execution file. There is no `run.args`, `run.test-only`, `run.check-only`, `KNOWN_FAILING`, or `oracles/` directory.
 - `expected.exit` is exactly `0`, with or without a final newline, and exactly one stderr-policy file is present.
 - The case is self-contained and portable. It names no checkout, home, scratch, or machine-specific path.
 
-Each `run.sh` has a non-empty leading `# SUBJECT: ...` comment after its shebang, stating the generated-host fact it proves. A `# CONTRACT: ...` line may name the backend-spec heading or recorded measurement that makes the assertion durable. The script uses `$KIO_BIN` for the selected compiler and `$KIO_TARGET` for the target, preserves the harness-provided `PATH`, and invokes native compilers by bare command name so compiler admission remains in force. It does not invoke `$KIO_RUNNER`; the emissions orchestrator supplies a rejecting runner as a tripwire because the case owns its host/artifact assertion.
+Each `run.sh` has a non-empty leading `# SUBJECT: ...` comment after its shebang, stating the generated-host fact it proves. A `# CONTRACT: ...` line may name the backend-spec heading or recorded measurement that makes the assertion durable. The script uses `$KIO_BIN` for the selected compiler, preserves the harness-provided `PATH`, and invokes native compilers by bare command name so compiler admission remains in force. It does not invoke `$KIO_RUNNER`; the emissions orchestrator supplies a rejecting runner as a tripwire because the case owns its host/artifact assertion.
 
 Run cases through the harness. Each invocation starts in a private copy of
 the whole case, including `workdir/` and any `host/` files. Build there.
@@ -47,6 +48,9 @@ scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 ```
+
+For a root package with multiple targets, replace the build line with
+`"${KIO_BIN:?}" build` to build them all. The client must use every output.
 
 If all work happens inside the package, use `scratch=$PWD/workdir` and
 `cd "$scratch"` instead.
@@ -65,6 +69,13 @@ complete host workflow and its public declarations.
 - The host uses the documented public loading, host-record, namespace, type, and package API. It does not reach a private symbol.
 - Case code does not read, copy, grep, patch, or parse generated files to discover names, signatures, shapes, fixtures, or compiler arguments. The host compiler/runtime may import, compile, link, or load the generated artifact in the ordinary documented way.
 - Changing the emitter's public facade incompatibly makes the unchanged host fail to compile or run. That independence is the conformance oracle.
+
+For each backend supporting `runtime_checks host_boundary`, keep a representative
+case that builds the same source with and without checks. Use the same valid
+host operations on both artifacts. Check the results and the order of calls
+against explicit expectations and compare the two runs. Include callbacks,
+re-entry and independent module loads where applicable. Test diagnostics for
+invalid calls only on the checked artifact. Other cases can keep one target.
 
 Use this marker for generated-host ABI, public selector collisions, namespace/package coexistence at the host source level, public type relationships, and other host-author operations that a fixed runner protocol cannot independently demonstrate.
 

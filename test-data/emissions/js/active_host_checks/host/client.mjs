@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { create } from "../workdir/out/js/probe.js";
+import { create as reload } from "../workdir/out/js/probe.js?peer";
+import { create as ordinary } from "../workdir/out/ordinary/probe.js";
+import { create as ordinaryPeer } from "../workdir/out/ordinary/probe.js?peer";
 
 const calls = [];
 let action = () => null;
@@ -11,6 +14,7 @@ const owner = {
 };
 const api = create({api: owner}).api;
 const second = create({api: owner}).api;
+const peer = reload({api: owner}).api;
 const box = {};
 const pair = {_0: box, _1: {_0: null, _1: null}};
 const alias = pair._1;
@@ -60,19 +64,49 @@ api.give();
 bad(() => saved(1), /receive.*callback.*argument 1/);
 saved(null);
 assert.deepEqual(calls, ["kio","kio","kio"]);
-// Passing the same callback back and forth must not grow its call stack.
-let callsThroughHost = 0;
-let callback = api.bounce(() => { callsThroughHost++; return null; });
-let poly = api.relay({advance: () => callback});
-for (let i = 0; i < 5000; i++) {
-  const instance = i % 2 ? api : second;
-  callback = instance.bounce(callback);
-  poly = instance.relay(poly);
+
+// Check the same valid host calls with and without boundary checks.
+function crossings(first, other, reloaded) {
+  const trace = [];
+  let callback = first.bounce(() => { trace.push("call"); return null; });
+  let poly = first.relay({advance() { trace.push("advance"); return callback; }});
+  for (let i = 0; i < 5000; i++) {
+    const instance = [first, other, reloaded][i % 3];
+    callback = instance.bounce(callback);
+    poly = instance.relay(poly);
+  }
+  assert.equal(callback(null), null);
+  assert.equal(poly.advance()(null), null);
+  return {callback, trace};
 }
-if (callback(null) !== null || poly.advance()(null) !== null || callsThroughHost !== 2) {
-  throw new Error("repeated crossings changed the calls");
-}
+const plain = crossings(ordinary({api: owner}).api, ordinary({api: owner}).api,
+                        ordinaryPeer({api: owner}).api);
+const {callback, trace} = crossings(api, second, peer);
+assert.deepEqual(plain.trace, ["call", "advance", "call"]);
+assert.deepEqual(trace, plain.trace);
 bad(() => callback(1), /bounce.*argument 1/);
+// The last wrapper belongs to another instance. The suspended visit
+// must still detect the mutation before the underlying host call.
+alias._0 = null;
+action = () => { alias._0 = 1; return callback(null); };
+bad(() => api.visit(pair), /visit.*argument 1._1._0.*changed/);
+assert.deepEqual(trace, plain.trace);
+alias._0 = null;
+let intercepted = 0;
+const proxy = new Proxy(callback, {
+  apply(fn, receiver, args) {
+    intercepted++;
+    return Reflect.apply(fn, receiver, args);
+  },
+});
+assert.equal(peer.bounce(proxy)(null), null);
+assert.equal(intercepted, 1);
+assert.deepEqual(trace, [...plain.trace, "call"]);
+const opaque = new Proxy(callback, {
+  getOwnPropertyDescriptor() { throw new Error("opaque"); },
+});
+assert.equal(peer.bounce(opaque)(null), null);
+assert.deepEqual(trace, [...plain.trace, "call", "call"]);
 const stage = {advance: () => callback};
 const retained = api.relay(stage);
 stage.advance = 1;

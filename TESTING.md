@@ -284,7 +284,9 @@ through JavaScript and the loader uses its own interpreter.
 `repo-lint/emissions-corpus` checks the backend buckets against the
 specifications and requires a `HOST_INTERFACE` case for each backend.
 When adding a backend, run an independent host client through the documented
-integration even if the sample picked another case. Check source invariants
+integration even if the sample picked another case. For each backend with
+checked host calls, include the [ordinary and checked comparison](test-data/emissions/README.md#host_interface).
+Check source invariants
 and the direct and dynamic Kio′ passes separately from backend coverage.
 
 ## Local iteration

@@ -446,9 +446,9 @@ Each case has exactly one empty `HOST_INTERFACE` or `ARTIFACT_SHAPE` marker,
 one `run.sh`, one `workdir/`, `expected.stdout`, `expected.exit` containing
 exactly `0`, and exactly one stderr-policy file. It has no other `run.*`
 file, `KNOWN_FAILING`, or `oracles/`. `workdir/` has exactly one root
-`*.pkg.kio`, and that package has exactly one build target matching its backend
-bucket. Run the orchestrator's static contract validation and manually inspect
-any disagreement rather than creating a second registry.
+`*.pkg.kio` with a target named for its backend bucket. Only a root
+`HOST_INTERFACE` manifest may add named targets for the same backend.
+Run `repo-lint/emissions-corpus` and inspect any disagreement.
 
 ```sh
 for case in test-data/emissions/*/*/; do
@@ -497,8 +497,10 @@ migrated.
 
 Each `run.sh` has a non-empty leading `# SUBJECT:` comment. The harness
 supplies the private copy including `host/`. Check that the script
-enters the copied `workdir/` before `"${KIO_BIN:?}" build "${KIO_TARGET:?}"`
-as described in the [case format](../../../test-data/emissions/README.md).
+enters the copied `workdir/` and [builds the required targets](../../../test-data/emissions/README.md).
+For a comparison, check that the script builds all targets without a selector
+and the host actually exercises each output. Verify valid results and call
+order against the expected behavior as well as against the other build.
 It preserves the harness-provided `PATH`, calls native compilers by bare
 name, and never invokes `$KIO_RUNNER`; the orchestrator provides a rejecting
 runner as a tripwire. The orchestrator pins `--cache-base` below its temporary
@@ -506,11 +508,9 @@ root, so no tracked output or shared runner cache is involved.
 
 ### Emissions 5. Local-all and GitHub one-per-backend coverage
 
-The direct emissions orchestrator runs all cases by default. Local broad CI
-keeps that default. Normal GitHub sampled CI caps emissions at one case per
-available backend through the corpus default selected by `--sample-cases`;
-`--case-coverage=emissions:1` is the equivalent explicit override. Sampling is
-backend-first, not one global case. Verify the docs, orchestrator defaults, and
+Local broad CI runs all emissions by default. Normal sampled Linux CI
+uses one case per available backend. Reproduce that selection with
+`--case-coverage=emissions:sample`. Verify the docs, orchestrator defaults, and
 workflow call agree. When full case coverage is authorized, select
 `--all-cases`; a sampled green run is not full corpus evidence. Report the
 actual coverage rather than automatically rerunning the corpus for an audit.

@@ -8,6 +8,11 @@ build {
     baseline es2020;
     runtime_checks host_boundary;
   };
+
+  target (js, "ordinary") {
+    out "out/ordinary/";
+    baseline es2020;
+  };
 }
 
 bridge {

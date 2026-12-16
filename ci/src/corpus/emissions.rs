@@ -175,7 +175,6 @@ fn validate(case: &Path, id: &str) -> Result<Subject, String> {
     if !matches!(super::Mode::read(case), Ok(super::Mode::HostScript)) {
         return Err("must use run.sh only".into());
     }
-    script(&read(&run)?)?;
     if case.join("KNOWN_FAILING").exists() {
         return Err("must not carry KNOWN_FAILING".into());
     }
@@ -190,42 +189,79 @@ fn validate(case: &Path, id: &str) -> Result<Subject, String> {
     let [root] = roots.as_slice() else {
         return Err("expected exactly one root workdir/*.pkg.kio".into());
     };
-    manifest(&read(root)?, id).map_err(|e| format!("root manifest {e}"))?;
+    let build = manifest(&read(root)?, id).map_err(|e| format!("root manifest {e}"))?;
+    if build == Build::All && kind != Subject::HostInterface {
+        return Err("only HOST_INTERFACE can compare multiple targets".into());
+    }
+    script(&read(&run)?, build)?;
     for path in nested {
         if kind != Subject::HostInterface {
             return Err("nested manifests are allowed only for HOST_INTERFACE".into());
         }
-        manifest(&read(&path)?, id)
+        let nested_build = manifest(&read(&path)?, id)
             .map_err(|e| format!("nested manifest {} {e}", path.display()))?;
+        if nested_build != Build::Bucket {
+            return Err(format!(
+                "nested manifest {} must have one target",
+                path.display()
+            ));
+        }
     }
     Ok(kind)
 }
 
-fn manifest(source: &str, id: &str) -> Result<(), String> {
-    let mut targets = source
-        .lines()
-        .filter_map(|line| target(line).map(|name| (line, name)));
-    let (line, backend) = targets
-        .next()
-        .filter(|_| targets.next().is_none())
-        .ok_or("must declare exactly one build target")?;
-    if backend != id {
-        return Err(format!("target must be {id} (found {backend})"));
-    }
-    let line = line.trim_start_matches(|c: char| c == ';' || c.is_ascii_whitespace());
-    if let Some(pair) = line.strip_prefix("target (") {
-        let named = pair
-            .strip_prefix(id)
-            .and_then(|s| s.strip_prefix(','))
-            .and_then(|s| s.trim_start().strip_prefix(&format!("\"{id}\")")));
-        if !named.is_some_and(|tail| tail.trim_start().starts_with('{')) {
-            return Err("target name must match the backend".into());
-        }
-    }
-    Ok(())
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Build {
+    Bucket,
+    All,
 }
 
-fn script(text: &str) -> Result<(), String> {
+// Emissions require a target named after the backend, even in a comparison. The compiler
+// checks the options and separation of output directories when building.
+fn target_name(pair: &str) -> Result<String, String> {
+    let (_, literal) = pair
+        .split_once(',')
+        .ok_or("expected a named target header")?;
+    let mut labels = serde_json::Deserializer::from_str(literal).into_iter::<String>();
+    let label = labels
+        .next()
+        .and_then(Result::ok)
+        .ok_or("expected a quoted target name")?;
+    if !literal[labels.byte_offset()..]
+        .trim_start()
+        .strip_prefix(')')
+        .is_some_and(|s| s.trim_start().starts_with('{'))
+    {
+        return Err("expected a named target header".into());
+    }
+    Ok(label)
+}
+
+fn manifest(source: &str, id: &str) -> Result<Build, String> {
+    let mut names = BTreeSet::new();
+    for header in source.lines().filter_map(target) {
+        if header.backend != id {
+            return Err(format!("target must be {id} (found {})", header.backend));
+        }
+        let name = match header.named {
+            Some(pair) => target_name(pair)?,
+            None => id.to_owned(),
+        };
+        if !names.insert(name) {
+            return Err("duplicate target name".into());
+        }
+    }
+    if !names.contains(id) {
+        return Err("one target name must match the backend".into());
+    }
+    Ok(if names.len() == 1 {
+        Build::Bucket
+    } else {
+        Build::All
+    })
+}
+
+fn script(text: &str, build: Build) -> Result<(), String> {
     if text.contains("KIO_RUNNER") {
         return Err("must not use a KIO runner".into());
     }
@@ -245,11 +281,18 @@ fn script(text: &str) -> Result<(), String> {
     if !text.lines().any(|line| line.trim_start() == cd) {
         return Err("must directly enter the copied workdir".into());
     }
-    if !text
-        .lines()
-        .any(|line| line.trim_start() == r#""${KIO_BIN:?}" build "${KIO_TARGET:?}""#)
-    {
-        return Err("must directly build KIO_TARGET with KIO_BIN".into());
+    let (command, requirement) = match build {
+        Build::Bucket => (
+            r#""${KIO_BIN:?}" build "${KIO_TARGET:?}""#,
+            "must directly build KIO_TARGET with KIO_BIN",
+        ),
+        Build::All => (
+            r#""${KIO_BIN:?}" build"#,
+            "must build all targets with KIO_BIN",
+        ),
+    };
+    if !text.lines().any(|line| line.trim_start() == command) {
+        return Err(requirement.into());
     }
     Ok(())
 }

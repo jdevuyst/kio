@@ -418,9 +418,12 @@ backend spec and matching host guide, per
 For [checked host calls](../../specs/backends/README.md#checked-host-calls)
 trace the same prepared sites, grouping and nominal visibility as the ordinary
 facade. Cover JS and TS together and Python at its actual conversions. Preserve
-receivers, callback stages and exceptions. Exercise nested aliases at normal
-return and same-instance re-entry, release observations on unwind and leave
-opaque storage alone. Check both output modes and direct versus emitted Kio′.
+receivers, callback stages and exceptions across instances and independent
+module loads. Check nested aliases on return and same-instance re-entry.
+Release observations on unwind and leave opaque storage alone. Cover both
+output modes and direct versus emitted Kio′.
+Keep a [paired host case](../../test-data/emissions/README.md#host_interface)
+for each supporting backend. Extend it for new ways of representing a crossing.
 Compare an off → on → off rebuild with an unchanged ordinary build.
 
 When reorganizing host capabilities, trace lookup as well as invocation.

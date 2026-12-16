@@ -384,8 +384,14 @@ wrappers already visited. Each participating instance owns one observation
 frame for the call. Combining its observations preserves the condition
 that every active slot must still match. This uses stable, side-effect-free
 access to those fields. Cleanup removes each added frame on either exit.
-The emission cases exercise repeated crossings of functions and type
-stages. The Lean proof assumes the wrappers preserve the underlying call.
+The emission cases pass functions and type stages between separately
+loaded modules as well as between instances of one module. JS and TS
+share a symbol for the next step and check the wrapper's identity
+before following it. Python checks the exact class of the carrier from
+its defining module. A host proxy that forwards properties still receives
+the call. These tests check the assumption in the Lean proof that the
+wrappers preserve the underlying call. They do not prove it for every
+host value.
 
 An added call path must show how it acquires its site and reaches the
 same checks. The `active_host_checks` emission cases exercise the public
