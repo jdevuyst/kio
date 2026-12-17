@@ -159,6 +159,17 @@ if (!(magic[0] === 0x00 && magic[1] === 0x61 && magic[2] === 0x73 && magic[3] ==
 }
 assertFile('wasm/kio_repl_wasm.js')
 
+// Generated directories can be distributed without the package or its README.
+const notice = read(path.join(repoRoot, 'kio-rs/src/output_layout/notice.txt'))
+const destinations = notice.match(/^https?:\/\/\S+$/gm) ?? []
+if (destinations.length !== 1 || destinations[0] !== siteUrl + '/') {
+  fail('generated output notice must point to the Kio homepage')
+}
+assertFile('index.html')
+if (!elementIds(read(assertFile('docs/guides/pkg.html'))).has('removing-generated-files')) {
+  fail('missing cleanup instructions in the package guide')
+}
+
 // A new package points to this build, which can differ from the live site.
 const starter = read(path.join(repoRoot, 'kio-rs/src/cmd/init/package-readme.md'))
 const links = [...starter.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)]

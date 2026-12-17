@@ -19,16 +19,16 @@ pub(crate) fn normalize(path: &Path) -> std::io::Result<PathBuf> {
 /// Paths have been normalized, including dangling symlinks. Existing
 /// ancestors can give further evidence once a destination has been created.
 pub(crate) fn trees_overlap(left: &Path, right: &Path) -> bool {
-    fn contains(root: &Path, path: &Path) -> bool {
-        path.starts_with(root)
-            || file_identity(root).is_some_and(|id| {
-                path.ancestors()
-                    .any(|parent| file_identity(parent).as_ref() == Some(&id))
-            })
-    }
-    contains(left, right) || contains(right, left)
+    tree_contains(left, right) || tree_contains(right, left)
 }
 
+pub(crate) fn tree_contains(root: &Path, path: &Path) -> bool {
+    path.starts_with(root)
+        || file_identity(root).is_some_and(|id| {
+            path.ancestors()
+                .any(|parent| file_identity(parent).as_ref() == Some(&id))
+        })
+}
 /// Closed source maps have no working directory or filesystem aliases.
 /// Preserve leading parents so siblings outside the package stay distinct.
 pub(crate) fn logical_path(path: &Path) -> PathBuf {

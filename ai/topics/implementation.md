@@ -57,6 +57,13 @@ removes the link. Writing through it changes the referent. The
 [package contract](../../specs/package.md#filesystem-path-conflicts) defines
 the warning and error behavior.
 
+Use the shared [output owner](../../kio-rs/src/output_layout/generated.rs)
+for code and documentation. Each new disposable output needs one selection
+and ownership rule for rebuild, cache restore, comparison, cleanup and
+preview. Never grant deletion rights on the strength of discovery, an
+ignore rule or cached data. Test a wrong marker and a good sibling together.
+Preserve unrelated directories on every rejection.
+
 ## Rust compiler library
 
 The supported Rust application interface is `kio_lang::api`. Read the crate's

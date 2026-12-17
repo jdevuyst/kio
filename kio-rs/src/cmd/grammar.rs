@@ -135,7 +135,7 @@ pub(super) const COMMANDS: &[Subcommand] = &[
         summary: "Remove selected package files",
         prime: true,
         flags: &[],
-        subs: &["dep"],
+        subs: &["build", "dep", "doc"],
     },
     #[cfg(feature = "lsp")]
     Subcommand {

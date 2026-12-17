@@ -135,6 +135,8 @@ fn warning_keywords() -> String {
 
 fn operation_flags(command: &str, operation: &str) -> &'static [&'static str] {
     match (command, operation) {
+        ("clean", "doc") => &["--dry-run", "--format=html", "--format=md"],
+        ("clean", "build") => &["--dry-run", "--package", "--pkg"],
         ("dep", "fetch") | ("clean", "dep") => &["--dry-run", "--ignore-warning"],
         ("dep", "update") => &["--allow-breaking", "--ignore-warning"],
         _ => unreachable!("missing flags for {command} {operation}"),
@@ -205,6 +207,17 @@ fn render_bash() -> String {
             }
             out.push_str("                    *) choices='' ;;\n                esac\n");
             out.push_str(&format!("                if [[ $prev = --ignore-warning && $choices = *--ignore-warning* ]]; then choices='{}'; fi\n", warning_keywords()));
+            if s.name == "clean" {
+                out.push_str(r#"                case "${words[i+1]}" in
+                    doc)
+                        if [[ $prev = --format || ( $prev = "=" && ${words[cword-2]} = --format ) ]]; then
+                            choices='html md'
+                        fi ;;
+                    build)
+                        if [[ $prev = --package || $prev = --pkg ]]; then choices=''; fi ;;
+                esac
+"#);
+            }
             out.push_str("            fi\n            COMPREPLY=( $(compgen -W \"$choices\" -- \"$cur\" || true) )\n            ;;\n");
             continue;
         }
@@ -350,6 +363,12 @@ fn render_zsh() -> String {
             for operation in s.subs {
                 let flags = operation_flags(s.name, operation);
                 out.push_str(&format!("                            {operation})\n"));
+                if flags.contains(&"--format=html") {
+                    out.push_str("                                if [[ $original_words[original_current-1] == --format ]]; then compadd -- html md; return; fi\n");
+                }
+                if flags.contains(&"--package") {
+                    out.push_str("                                if [[ $original_words[original_current-1] == --package || $original_words[original_current-1] == --pkg ]]; then return 0; fi\n");
+                }
                 if flags.contains(&"--ignore-warning") {
                     out.push_str(&format!("                                if [[ $original_words[original_current-1] == --ignore-warning ]]; then\n                                    _values 'warning keyword' {}\n                                    return\n                                fi\n",warning_keywords()));
                 }
@@ -486,16 +505,31 @@ fn render_zsh() -> String {
 
 /// Render the fish completion script.
 ///
-/// fish completions are a flat list of `complete` directives.
-/// `__fish_use_subcommand` gates the top-level subcommand offers;
-/// `__fish_seen_subcommand_from <name>` gates each subcommand's
-/// sub-words. fish offers file completion in every slot by default,
-/// so positional path slots need no explicit directive.
+/// Match the command path from its first word. The same word can also
+/// occur as a nested operation or as the name of a build target.
 fn render_fish() -> String {
     let mut out = String::new();
     out.push_str("# fish completion for kio. Install at\n");
     out.push_str("# ~/.config/fish/completions/kio.fish (fish autoloads it).\n");
     out.push_str("complete -c kio -f\n");
+    out.push_str(
+        r#"function __kio_command_is
+    set -l words (commandline -opc)[2..-1]
+    for expected in $argv
+        while test (count $words) -gt 0; and test "$words[1]" = --no-cache
+            set -e words[1]
+        end
+        if test "$expected" = --
+            test (count $words) -eq 0
+            return
+        end
+        test (count $words) -gt 0; and test "$words[1]" = "$expected"; or return 1
+        set -e words[1]
+    end
+    return 0
+end
+"#,
+    );
     for s in grammar::COMMANDS {
         out.push_str(&format!(
             "complete -c kio -n '__fish_use_subcommand' -a '{}'\n",
@@ -504,41 +538,55 @@ fn render_fish() -> String {
     }
     for s in grammar::COMMANDS {
         if s.name == "manual" {
-            out.push_str("complete -c kio -n '__fish_seen_subcommand_from manual; and not __fish_seen_subcommand_from ls tree cat skill export' -a 'ls tree cat skill export'\n");
-            out.push_str("complete -c kio -n '__fish_seen_subcommand_from manual; and __fish_seen_subcommand_from export' -l format -r -a 'tar.gz-concat tar tar.gz'\n");
+            out.push_str("complete -c kio -n '__kio_command_is manual; and not __fish_seen_subcommand_from ls tree cat skill export' -a 'ls tree cat skill export'\n");
+            out.push_str("complete -c kio -n '__kio_command_is manual; and __fish_seen_subcommand_from export' -l format -r -a 'tar.gz-concat tar tar.gz'\n");
             continue;
         }
         if matches!(s.name, "clean" | "dep") {
-            let root = format!(
-                "test (count (commandline -opc)) -ge 2; and test (commandline -opc)[2] = {}",
-                s.name
-            );
-            out.push_str(&format!("complete -c kio -n '{root}; and test (count (commandline -opc)) -eq 2' -f -a '{}'\n",s.subs.join(" ")));
+            out.push_str(&format!(
+                "complete -c kio -n '__kio_command_is {} --' -f -a '{}'\n",
+                s.name,
+                s.subs.join(" ")
+            ));
             for operation in s.subs {
-                for flag in operation_flags(s.name, operation) {
+                let flags = operation_flags(s.name, operation);
+                let (formats, flags): (Vec<&str>, Vec<&str>) = flags
+                    .iter()
+                    .copied()
+                    .partition(|flag| flag.starts_with("--format="));
+                if !formats.is_empty() {
+                    let names = formats
+                        .iter()
+                        .filter_map(|flag| flag.strip_prefix("--format="))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    out.push_str(&format!("complete -c kio -n '__kio_command_is {} {operation}' -l format -r -f -a '{names}'\n",s.name));
+                }
+                for flag in flags {
                     let long = flag.trim_start_matches("--");
                     let argument = match long {
                         "ignore-warning" => format!(" -r -f -a '{}'", warning_keywords()),
+                        "package" | "pkg" => " -r -f".to_owned(),
                         _ => String::new(),
                     };
-                    out.push_str(&format!("complete -c kio -n '{root}; and test (count (commandline -opc)) -ge 3; and test (commandline -opc)[3] = {operation}' -l {long}{argument}\n"));
+                    out.push_str(&format!("complete -c kio -n '__kio_command_is {} {operation}' -l {long}{argument}\n",s.name));
                 }
             }
             continue;
         }
         if s.name == "cache" {
             let operations = s.subs.join(" ");
-            out.push_str(&format!("complete -c kio -n '__fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from {operations}' -f -a '{operations}'\n"));
-            out.push_str(&format!("complete -c kio -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from {operations}' -f -a '{}'\n",cache_names()));
-            out.push_str("complete -c kio -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from gc clear' -l dry-run\n");
+            out.push_str(&format!("complete -c kio -n '__kio_command_is cache; and not __fish_seen_subcommand_from {operations}' -f -a '{operations}'\n"));
+            out.push_str(&format!("complete -c kio -n '__kio_command_is cache; and __fish_seen_subcommand_from {operations}' -f -a '{}'\n",cache_names()));
+            out.push_str("complete -c kio -n '__kio_command_is cache; and __fish_seen_subcommand_from gc clear' -l dry-run\n");
             for flag in ["max-size", "max-age"] {
-                out.push_str(&format!("complete -c kio -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from gc' -l {flag} -r -f\n"));
+                out.push_str(&format!("complete -c kio -n '__kio_command_is cache; and __fish_seen_subcommand_from gc' -l {flag} -r -f\n"));
             }
             continue;
         }
         for w in s.subs {
             out.push_str(&format!(
-                "complete -c kio -n '__fish_seen_subcommand_from {}' -a '{}'\n",
+                "complete -c kio -n '__kio_command_is {}' -a '{}'\n",
                 s.name, w
             ));
         }
@@ -550,7 +598,7 @@ fn render_fish() -> String {
             // fish doesn't render a spurious option.
             if let Some(long) = f.strip_prefix("--") {
                 if *f == "--ignore-warning" {
-                    out.push_str(&format!("complete -c kio -n '__fish_seen_subcommand_from {}' -l ignore-warning -r -f -a '{}'\n", s.name, warning_keywords()));
+                    out.push_str(&format!("complete -c kio -n '__kio_command_is {}' -l ignore-warning -r -f -a '{}'\n", s.name, warning_keywords()));
                     continue;
                 }
                 let argument = if s.name == "build" && matches!(*f, "--package" | "--pkg") {
@@ -559,7 +607,7 @@ fn render_fish() -> String {
                     ""
                 };
                 out.push_str(&format!(
-                    "complete -c kio -n '__fish_seen_subcommand_from {}' -l '{}'{}\n",
+                    "complete -c kio -n '__kio_command_is {}' -l '{}'{}\n",
                     s.name, long, argument
                 ));
             }
@@ -568,7 +616,7 @@ fn render_fish() -> String {
             for f in grammar::DOC_FMT_FLAGS {
                 let long = f.strip_prefix("--").unwrap_or(f);
                 out.push_str(&format!(
-                    "complete -c kio -n '__fish_seen_subcommand_from doc; and __fish_seen_subcommand_from fmt' -l '{long}'\n"
+                    "complete -c kio -n '__kio_command_is doc fmt' -l '{long}'\n"
                 ));
             }
             for f in grammar::DOC_BUILD_FLAGS {
@@ -579,7 +627,7 @@ fn render_fish() -> String {
                     ""
                 };
                 out.push_str(&format!(
-                    "complete -c kio -n '__fish_seen_subcommand_from doc; and __fish_seen_subcommand_from build' -l '{long}'{argument}\n"
+                    "complete -c kio -n '__kio_command_is doc build' -l '{long}'{argument}\n"
                 ));
             }
         }

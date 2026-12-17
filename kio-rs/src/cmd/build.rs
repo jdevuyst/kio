@@ -107,6 +107,7 @@ const HELP_TEMPLATE: &str =
     "Usage: kio build [--check] [--ignore-warning KEYWORD]... [--package NAME]... [--skip-unsupported-targets] [TARGET]...
 
 Transpile package(s) to one or more compilation targets.
+A rebuild replaces everything in each selected output directory, including edits.
 
 Phase 1 runs the same checks `kio check` runs. Phase 2 reads the
 `build { ... }` block from each package's <name>.pkg.kio and
@@ -145,12 +146,32 @@ internal errors return 1.
 
 See {base}/specs/cli.md#kio-build for full command behavior.";
 
+const CLEAN_HELP: &str = "Usage: kio clean build [--dry-run] [--package NAME]... [TARGET]...
+
+Remove generated code for the selected targets. Select packages and targets
+as for `kio build`. With no selectors, clean all discovered targets.
+A nonempty directory must belong to this package and target. Everything in
+that directory, including edits and extra files, will be removed.
+
+Options:
+  --dry-run       Show what would be removed without changing files.
+  --package NAME  Select a package by name. Repeat for more packages.
+  --pkg NAME      Alias for --package.
+  -h, --help      Show this help and exit.
+
+Exit codes (per {base}/specs/exit-codes.md): 0 on success, 2 for invalid
+usage, 40 for a selection, ownership or output error and 1 for an internal error.
+
+See {base}/specs/cli.md#kio-clean-build for full command behavior.";
+
+use crate::output_layout::Operation;
+
 #[derive(Default)]
 struct BuildOptions {
     help: bool,
     warnings: WarningPolicy,
     skip_unsupported: bool,
-    check: bool,
+    operation: Operation,
     index: Option<super::output_check::Index>,
     targets: Vec<String>,
     packages: Vec<String>,
@@ -160,8 +181,12 @@ pub(crate) fn is_value_option(arg: &str) -> bool {
     matches!(arg, "--package" | "--pkg" | "--ignore-warning")
 }
 
-fn parse_options(args: &[String]) -> Result<BuildOptions, String> {
-    let mut options = BuildOptions::default();
+fn parse_options(args: &[String], operation: Operation) -> Result<BuildOptions, String> {
+    let cleaning = matches!(operation, Operation::Clean { .. });
+    let mut options = BuildOptions {
+        operation,
+        ..Default::default()
+    };
     let mut args = args.iter();
     let mut ended = false;
     while let Some(arg) = args.next() {
@@ -175,15 +200,19 @@ fn parse_options(args: &[String]) -> Result<BuildOptions, String> {
                     ended = true;
                     continue;
                 }
-                "--ignore-warning" => {
+                "--dry-run" if cleaning => {
+                    options.operation = Operation::Clean { dry_run: true };
+                    continue;
+                }
+                "--ignore-warning" if !cleaning => {
                     options.warnings.ignore(args.next().map(String::as_str))?;
                     continue;
                 }
-                "--check" => {
-                    options.check = true;
+                "--check" if !cleaning => {
+                    options.operation = Operation::Compare;
                     continue;
                 }
-                "--skip-unsupported-targets" => {
+                "--skip-unsupported-targets" if !cleaning => {
                     options.skip_unsupported = true;
                     continue;
                 }
@@ -201,7 +230,8 @@ fn parse_options(args: &[String]) -> Result<BuildOptions, String> {
             }
             if arg.starts_with('-') {
                 return Err(format!(
-                    "unknown flag for `kio build`: {}",
+                    "unknown flag for `kio {}`: {}",
+                    if cleaning { "clean build" } else { "build" },
                     arg.escape_debug()
                 ));
             }
@@ -212,8 +242,16 @@ fn parse_options(args: &[String]) -> Result<BuildOptions, String> {
 }
 
 pub fn run(args: &[String], prime_only: bool) -> ExitCode {
+    execute(args, prime_only, Operation::Build)
+}
+
+pub(super) fn run_clean(args: &[String], prime_only: bool) -> ExitCode {
+    execute(args, prime_only, Operation::Clean { dry_run: false })
+}
+
+fn execute(args: &[String], prime_only: bool, operation: Operation) -> ExitCode {
     let build_total_start = Instant::now();
-    let options = match parse_options(args) {
+    let options = match parse_options(args, operation) {
         Ok(options) => options,
         Err(message) => {
             eprintln!("error: {message}");
@@ -221,11 +259,17 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         }
     };
     if options.help {
-        crate::help::print(HELP_TEMPLATE, prime_only);
+        crate::help::print(
+            if matches!(operation, Operation::Clean { .. }) {
+                CLEAN_HELP
+            } else {
+                HELP_TEMPLATE
+            },
+            prime_only,
+        );
         return ExitCode::Success;
     }
-    if options.check {
-        // A package may put the cache inside a selected output.
+    if options.operation != Operation::Build {
         crate::cache::policy::disable_for_process();
     }
     let cwd = match std::env::current_dir() {
@@ -236,20 +280,27 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         }
     };
 
-    let package_dirs = match resolve_package_dirs(&cwd, &options.packages) {
+    let (package_dirs, others) = match resolve_package_dirs(&cwd, &options.packages) {
         Ok(dirs) => dirs,
         Err(code) => return code,
     };
 
-    run_packages(package_dirs, options, prime_only, build_total_start)
+    run_packages(
+        package_dirs,
+        &others,
+        options,
+        prime_only,
+        build_total_start,
+    )
 }
 
 #[cfg(feature = "surface")]
 pub(crate) fn check_staged(package: &Path, index: super::output_check::Index) -> ExitCode {
     run_packages(
         vec![package.to_path_buf()],
+        &[],
         BuildOptions {
-            check: true,
+            operation: Operation::Compare,
             index: Some(index),
             ..Default::default()
         },
@@ -260,6 +311,7 @@ pub(crate) fn check_staged(package: &Path, index: super::output_check::Index) ->
 
 fn run_packages(
     package_dirs: Vec<PathBuf>,
+    others: &[PathBuf],
     options: BuildOptions,
     prime_only: bool,
     build_total_start: Instant,
@@ -270,25 +322,30 @@ fn run_packages(
     let plans: std::collections::BTreeMap<_, _> = crate::maybe_par_iter!(&package_dirs)
         .map(|dir| (dir.clone(), output_guard::prepare(dir, target_ids)))
         .collect();
-    if let Err(message) = output_guard::validate_target_names(&plans, target_ids) {
-        // A malformed manifest cannot establish whether a requested target
-        // exists. Report that input error before any output is written.
-        if let Some(output_guard::PackagePlan::Failed { code, stderr, .. }) = plans
+    // A malformed manifest cannot establish whether a requested target
+    // exists. A clean must reject the whole selection before any removal.
+    let selection = output_guard::validate_target_names(&plans, target_ids);
+    if (selection.is_err() || matches!(options.operation, Operation::Clean { .. }))
+        && let Some(output_guard::PackagePlan::Failed { code, stderr, .. }) = plans
             .values()
             .find(|plan| matches!(plan, output_guard::PackagePlan::Failed { .. }))
-        {
-            eprint!("{stderr}");
-            return *code;
-        }
+    {
+        eprint!("{stderr}");
+        return *code;
+    }
+    if let Err(message) = selection {
         eprintln!("error: {message}");
         return ExitCode::Build;
     }
-    let output_guard = match output_guard::validate(&plans).and_then(|guard| {
-        if options.check {
-            Ok(guard)
-        } else {
-            guard.admit()
+    let output_guard = match output_guard::validate(&plans).and_then(|mut guard| {
+        if options.operation != Operation::Compare {
+            output_guard::protect_others(&mut guard, others)?;
         }
+        if options.operation == Operation::Build {
+            guard = guard.admit()?;
+            guard.check_ownership()?;
+        }
+        Ok(guard)
     }) {
         Ok(guard) => guard,
         Err(message) => {
@@ -297,6 +354,19 @@ fn run_packages(
         }
     };
 
+    if let Operation::Clean { dry_run } = options.operation {
+        // A build can report an unsupported target during dispatch. A clean
+        // must reject the whole selection before removing anything.
+        return match output_guard::describe_outputs(&plans)
+            .and_then(|_| output_guard.clean(dry_run))
+        {
+            Ok(()) => ExitCode::Success,
+            Err(message) => {
+                eprintln!("error: {message}");
+                ExitCode::Build
+            }
+        };
+    }
     crate::cmd::package_fanout::run(
         &package_dirs,
         "kio build",
@@ -334,7 +404,10 @@ fn run_packages(
 }
 
 /// Resolve names against the same discovery domain as an unfiltered build.
-fn resolve_package_dirs(cwd: &Path, selectors: &[String]) -> Result<Vec<PathBuf>, ExitCode> {
+fn resolve_package_dirs(
+    cwd: &Path,
+    selectors: &[String],
+) -> Result<(Vec<PathBuf>, Vec<PathBuf>), ExitCode> {
     let roots = match crate::package_collection::discover_package_roots(cwd) {
         Ok(roots) => roots,
         Err(crate::package_collection::WalkError::MultiplePackageFiles { root, paths }) => {
@@ -364,7 +437,7 @@ fn resolve_package_dirs(cwd: &Path, selectors: &[String]) -> Result<Vec<PathBuf>
         return Err(ExitCode::Build);
     }
     if selectors.is_empty() {
-        return Ok(roots.into_iter().map(|r| r.dir).collect());
+        return Ok((roots.into_iter().map(|r| r.dir).collect(), Vec::new()));
     }
 
     let mut dirs = Vec::with_capacity(selectors.len());
@@ -399,7 +472,12 @@ fn resolve_package_dirs(cwd: &Path, selectors: &[String]) -> Result<Vec<PathBuf>
             }
         }
     }
-    Ok(dirs)
+    let others = roots
+        .into_iter()
+        .map(|r| r.dir)
+        .filter(|dir| !dirs.contains(dir))
+        .collect();
+    Ok((dirs, others))
 }
 
 /// Configuration facts for the selected build targets, not evidence of emission.
@@ -418,7 +496,7 @@ pub(super) fn selected_output_plan(
     cwd: &Path,
     target_name: &str,
 ) -> Result<Vec<PlannedOutput>, ExitCode> {
-    let package_dirs = resolve_package_dirs(cwd, &[])?;
+    let (package_dirs, _) = resolve_package_dirs(cwd, &[])?;
     let names = vec![target_name.to_owned()];
     let plans: std::collections::BTreeMap<_, _> = package_dirs
         .into_iter()
@@ -600,7 +678,8 @@ fn build_one_package(
     // `SharedRoutedPackage`. Each
     // backend that recovers consumes this shared `Package<Routed>` instead
     // of recomputing the route + capability passes per target.
-    let expected = options.check.then(super::output_check::Generated::default);
+    let expected =
+        (options.operation == Operation::Compare).then(super::output_check::Generated::default);
     let mut routed = SharedRoutedPackage::new(root_pkg, &enriched_cache, &root_label)
         .with_signature(prepared_build_signature.as_ref());
     if let Some(outputs) = &expected {
@@ -986,14 +1065,22 @@ impl TargetIo<'_> {
         read_sig_content(cwd, package)
     }
 
-    fn prepare(self, path: &Path) -> Result<(), BackendError> {
+    fn destination(self, path: PathBuf) -> Result<PathBuf, BackendError> {
+        #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
+        if matches!(self, Self::Collect(_)) {
+            return Ok(path);
+        }
+        crate::output_layout::output_entry(&path).map_err(BackendError::Build)
+    }
+
+    fn prepare(self, path: &Path, owner: &crate::output_layout::Owner) -> Result<(), BackendError> {
         match self {
-            Self::Disk => prepare_target_dir(path)?,
+            Self::Disk => owner.prepare(path).map_err(BackendError::Build)?,
             Self::Compare(generated) => {
                 generated.write(
                     path,
                     &path.join(crate::package_collection::DISCOVERY_SKIP_MARKER),
-                    b"",
+                    owner.marker.as_bytes(),
                 );
             }
             #[cfg(all(feature = "surface", not(target_arch = "wasm32")))]
@@ -1238,7 +1325,8 @@ fn js_backend(
         code: ns,
         dependency: native_name,
     } = native_names(target, package)?;
-    let target_dir = cwd.join(out_path);
+    let target_dir = io.destination(cwd.join(out_path))?;
+    let owner = crate::output_layout::Owner::target(&package_label, target);
     // The signature supplies historic name claims and participates in the
     // artifact key even when a retired host property has no live reader.
     let sig_content = io.read_signature(
@@ -1257,7 +1345,8 @@ fn js_backend(
         sig_content.as_deref(),
     );
     let artifact_restore_start = Instant::now();
-    let artifact_hit = restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir);
+    let artifact_hit =
+        restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir, &owner);
     let artifact_restore_ms = build_timing::elapsed_ms(artifact_restore_start);
     if artifact_hit {
         build_timing::log_target(
@@ -1271,7 +1360,7 @@ fn js_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    io.prepare(&target_dir)?;
+    io.prepare(&target_dir, &owner)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let pkg_name = package
@@ -1400,7 +1489,8 @@ fn ts_backend(
         code: ns,
         dependency: native_name,
     } = native_names(target, package)?;
-    let target_dir = cwd.join(out_path);
+    let target_dir = io.destination(cwd.join(out_path))?;
+    let owner = crate::output_layout::Owner::target(&package_label, target);
     // Both artifacts use the same historic names. The declaration file also
     // retains optional deprecated host properties and their type dependencies.
     let sig_content = io.read_signature(
@@ -1419,7 +1509,8 @@ fn ts_backend(
         sig_content.as_deref(),
     );
     let artifact_restore_start = Instant::now();
-    let artifact_hit = restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir);
+    let artifact_hit =
+        restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir, &owner);
     let artifact_restore_ms = build_timing::elapsed_ms(artifact_restore_start);
     if artifact_hit {
         build_timing::log_target(
@@ -1433,7 +1524,7 @@ fn ts_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    io.prepare(&target_dir)?;
+    io.prepare(&target_dir, &owner)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let pkg_name = package
@@ -1577,7 +1668,8 @@ fn go_backend(
         code: ns,
         dependency: native_name,
     } = native_names(target, package)?;
-    let target_dir = cwd.join(out_path);
+    let target_dir = io.destination(cwd.join(out_path))?;
+    let owner = crate::output_layout::Owner::target(&package_label, target);
     let sig_content = io.read_signature(
         cwd,
         &package
@@ -1594,7 +1686,8 @@ fn go_backend(
         sig_content.as_deref(),
     );
     let artifact_restore_start = Instant::now();
-    let artifact_hit = restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir);
+    let artifact_hit =
+        restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir, &owner);
     let artifact_restore_ms = build_timing::elapsed_ms(artifact_restore_start);
     if artifact_hit {
         build_timing::log_target(
@@ -1608,7 +1701,7 @@ fn go_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    io.prepare(&target_dir)?;
+    io.prepare(&target_dir, &owner)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let pkg_name = package
@@ -1914,7 +2007,8 @@ fn python_backend(
         code: ns,
         dependency: native_name,
     } = native_names(target, package)?;
-    let target_dir = cwd.join(out_path);
+    let target_dir = io.destination(cwd.join(out_path))?;
+    let owner = crate::output_layout::Owner::target(&package_label, target);
     let pkg_name = package
         .package_file()
         .expect("kio build validates the root package file before backend dispatch")
@@ -1941,7 +2035,8 @@ fn python_backend(
         sig_content.as_deref(),
     );
     let artifact_restore_start = Instant::now();
-    let artifact_hit = restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir);
+    let artifact_hit =
+        restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir, &owner);
     let artifact_restore_ms = build_timing::elapsed_ms(artifact_restore_start);
     if artifact_hit {
         build_timing::log_target(
@@ -1955,7 +2050,7 @@ fn python_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    io.prepare(&target_dir)?;
+    io.prepare(&target_dir, &owner)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let recovered_routed = routed.get();
@@ -2083,7 +2178,8 @@ fn java_backend(
         code: namespace_str,
         dependency: native_name,
     } = native_names(target, package)?;
-    let target_dir = cwd.join(out_path);
+    let target_dir = io.destination(cwd.join(out_path))?;
+    let owner = crate::output_layout::Owner::target(&package_label, target);
     let pkg_name = package
         .package_file()
         .expect("kio build validates the root package file before backend dispatch")
@@ -2106,7 +2202,8 @@ fn java_backend(
         sig_content.as_deref(),
     );
     let artifact_restore_start = Instant::now();
-    let artifact_hit = restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir);
+    let artifact_hit =
+        restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir, &owner);
     let artifact_restore_ms = build_timing::elapsed_ms(artifact_restore_start);
     if artifact_hit {
         build_timing::log_target(
@@ -2150,7 +2247,7 @@ fn java_backend(
     let emit_ms = build_timing::elapsed_ms(emit_start);
 
     let prepare_start = Instant::now();
-    io.prepare(&target_dir)?;
+    io.prepare(&target_dir, &owner)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let write_start = Instant::now();
@@ -2245,7 +2342,8 @@ fn swift_backend(
         code: ns,
         dependency: native_name,
     } = native_names(target, package)?;
-    let target_dir = cwd.join(out_path);
+    let target_dir = io.destination(cwd.join(out_path))?;
+    let owner = crate::output_layout::Owner::target(&package_label, target);
     let sig_content = io.read_signature(
         cwd,
         &package
@@ -2262,7 +2360,8 @@ fn swift_backend(
         sig_content.as_deref(),
     );
     let artifact_restore_start = Instant::now();
-    let artifact_hit = restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir);
+    let artifact_hit =
+        restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir, &owner);
     let artifact_restore_ms = build_timing::elapsed_ms(artifact_restore_start);
     if artifact_hit {
         build_timing::log_target(
@@ -2276,7 +2375,7 @@ fn swift_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    io.prepare(&target_dir)?;
+    io.prepare(&target_dir, &owner)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let pkg_name = package
@@ -2399,7 +2498,8 @@ fn haskell_backend(
         code: ns,
         dependency: native_name,
     } = native_names(target, package)?;
-    let target_dir = cwd.join(out_path);
+    let target_dir = io.destination(cwd.join(out_path))?;
+    let owner = crate::output_layout::Owner::target(&package_label, target);
     let sig_content = io.read_signature(
         cwd,
         &package
@@ -2416,7 +2516,8 @@ fn haskell_backend(
         sig_content.as_deref(),
     );
     let artifact_restore_start = Instant::now();
-    let artifact_hit = restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir);
+    let artifact_hit =
+        restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir, &owner);
     let artifact_restore_ms = build_timing::elapsed_ms(artifact_restore_start);
     if artifact_hit {
         build_timing::log_target(
@@ -2464,7 +2565,7 @@ fn haskell_backend(
     let emit_ms = build_timing::elapsed_ms(emit_start);
 
     let prepare_start = Instant::now();
-    io.prepare(&target_dir)?;
+    io.prepare(&target_dir, &owner)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let write_start = Instant::now();
@@ -2544,36 +2645,6 @@ fn module_file_relpath(declared_path: &crate::ast::ModulePath) -> PathBuf {
     }
     path.push(format!("{}.kio", segs.last().copied().unwrap_or("module")));
     path
-}
-
-/// Prepare a target's output directory: remove any prior contents,
-/// then create the directory fresh.
-///
-/// Each `target <name> { out "..."; }` block in the package
-/// file's `build { ... }` block names its own output directory. The
-/// directory is owned by `kio build` for that target — its contents
-/// are the artifacts of the previous emit and have no other use.
-/// Wiping before re-emitting
-/// keeps the on-disk tree faithful to the current source: a renamed
-/// module no longer leaves its previous file behind, a removed
-/// module is removed from the output, and a layout change (e.g. the
-/// module-name-rule landing) does not leave the previous layout
-/// alongside the new one.
-///
-/// The scope is **this target's directory only**. Sibling targets
-/// (`out/js/`, `out/rust/`, `out/kio-prime/`, …) keep their
-/// contents; a build of one target does not invalidate another. The
-/// shared cache (e.g. `out/.kio-cache/`) sits at a sibling path
-/// outside any one target's `out =` value and is also untouched.
-fn prepare_target_dir(target_dir: &Path) -> Result<(), BackendError> {
-    crate::cache::prepare_output_directory(target_dir).map_err(|error| {
-        BackendError::Build(format!(
-            "cannot prepare target directory `{}`: {error}",
-            DisplayPath(target_dir)
-        ))
-    })?;
-    crate::package_collection::mark_generated_dir(target_dir);
-    Ok(())
 }
 
 fn artifact_key_for_workspace(
@@ -2661,8 +2732,9 @@ fn restore_cached_artifact(
     cache: &crate::cache::artifact::ArtifactCache,
     key: Option<&crate::cache::artifact::ArtifactCacheKey>,
     target_dir: &Path,
+    owner: &crate::output_layout::Owner,
 ) -> bool {
-    key.is_some_and(|key| cache.restore(key, target_dir))
+    key.is_some_and(|key| cache.restore_owned(key, target_dir, owner))
 }
 
 fn store_cached_artifact(
@@ -3200,7 +3272,8 @@ fn kio_prime_backend(
             "`out` must be a path relative to the package root, got `{out}`"
         )));
     }
-    let target_dir = cwd.join(out_path);
+    let target_dir = io.destination(cwd.join(out_path))?;
+    let owner = crate::output_layout::Owner::target(&package_label, target);
     let manifest = package
         .package_file()
         .expect("build requires a package file");
@@ -3214,7 +3287,8 @@ fn kio_prime_backend(
         sig_content.as_deref(),
     );
     let artifact_restore_start = Instant::now();
-    let artifact_hit = restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir);
+    let artifact_hit =
+        restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir, &owner);
     let artifact_restore_ms = build_timing::elapsed_ms(artifact_restore_start);
     if artifact_hit {
         build_timing::log_target(
@@ -3228,7 +3302,7 @@ fn kio_prime_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    io.prepare(&target_dir)?;
+    io.prepare(&target_dir, &owner)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     // Distinct module paths give each worker a separate file. Each
@@ -3378,7 +3452,8 @@ fn rust_backend(
         code: crate_name,
         dependency: native_name,
     } = native_names(target, root_package)?;
-    let target_dir = cwd.join(out_path);
+    let target_dir = io.destination(cwd.join(out_path))?;
+    let owner = crate::output_layout::Owner::target(&package_label, target);
     // The sig is a declared build input — the Rust backend re-emits a
     // removed `host fn` as a `#[deprecated]` trait method from it, so
     // build output is `f(source, sig)`. Fold the verbatim bytes into the
@@ -3402,7 +3477,8 @@ fn rust_backend(
         sig_content.as_deref(),
     );
     let artifact_restore_start = Instant::now();
-    let artifact_hit = restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir);
+    let artifact_hit =
+        restore_cached_artifact(artifact_cache, artifact_key.as_ref(), &target_dir, &owner);
     let artifact_restore_ms = build_timing::elapsed_ms(artifact_restore_start);
     if artifact_hit {
         build_timing::log_target(
@@ -3416,7 +3492,7 @@ fn rust_backend(
         return Ok(());
     }
     let prepare_start = Instant::now();
-    io.prepare(&target_dir)?;
+    io.prepare(&target_dir, &owner)?;
     let src_dir = target_dir.join("src");
     io.create_dir(&src_dir)?;
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
@@ -3556,7 +3632,10 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn options(args: &[&str]) -> Result<BuildOptions, String> {
-        parse_options(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>())
+        parse_options(
+            &args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>(),
+            Operation::Build,
+        )
     }
 
     #[test]

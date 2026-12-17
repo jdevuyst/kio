@@ -259,7 +259,15 @@ fn staged_rules_filter_only_missing_artifacts() {
     repo.verify(true);
     repo.kio(&["setup", "--remove", "--git-hooks=build"]);
     let tracked = String::from_utf8(repo.git(&["ls-files", "out/js"])).unwrap();
-    let generated = tracked.lines().next().unwrap();
+    let marker = "out/js/.kio-generated";
+    assert!(tracked.lines().any(|path| path == marker));
+    let contents = fs::read(repo.root.join(marker)).unwrap();
+    repo.write(marker, b"stale");
+    repo.git(&["add", "-f", marker]);
+    assert!(repo.verify(false).contains("changed"));
+    repo.write(marker, &contents);
+    repo.git(&["add", "-f", marker]);
+    let generated = tracked.lines().find(|path| path.ends_with(".js")).unwrap();
     repo.write(generated, b"stale");
     repo.git(&["add", "-f", generated]);
     repo.kio(&["build"]);

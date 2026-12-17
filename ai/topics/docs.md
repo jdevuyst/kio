@@ -80,6 +80,12 @@ verbs or a requirement for new terminology.
 
 ## Website and offline bundle inputs
 
+The [generated directory notice](../../kio-rs/src/output_layout/notice.txt)
+travels with code and documentation. Keep it understandable to someone
+who only received the output. When changing the notice, homepage, site
+base, cleanup guide or its headings, check the [built-site smoke test](../../website/scripts/smoke-built-site.mjs)
+and the [website audit](../skills/audit-website/SKILL.md).
+
 `docs/`, `specs/`, and the explicit root files `KIO-FOR-AGENTS.md` and
 `TERMINOLOGY.md` are also inputs
 to the installed `kio manual` bundle. It preserves tracked regular files,

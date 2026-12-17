@@ -775,9 +775,26 @@ one that equates the two spellings. Selecting just one target suppresses
 the portability warning. An actual conflict still fails the build.
 The spelling comparison follows the [filesystem path rules](#filesystem-path-conflicts).
 
-Other content under an output directory remains the programmer’s responsibility.
-Relative output paths outside the package root are valid when they satisfy
-these checks.
+### Generated directories
+
+Each code target and enabled documentation format owns its whole output
+directory. A build or cleanup may use a missing or empty directory. In an
+existing nonempty directory it requires a regular `.kio-generated` file
+matching the package and the selected backend and target name or documentation
+format. A discovery marker alone is insufficient. Move an unmarked directory
+aside before rebuilding. A terminal symlink is replaced or removed as a link.
+The operation never clears its referent.
+
+Check the selection before replacing or removing its contents. Protect
+package roots and their ancestors, the working directory, declared caches,
+documentation inputs and unselected outputs. Relative output paths outside
+the package root remain valid when they satisfy these checks.
+
+Write the marker before the generated files. A cache restore must use the
+current package and target identity. A rebuild replaces everything in
+the selected directory, including edits, stale files and backups.
+`kio clean build` and `kio clean doc` remove the selected directories
+under the same rules. Both build comparisons include the marker.
 
 The build block is local to the package. A package file with no build block
 declares no compilation targets, and `kio build` exits at the build-error

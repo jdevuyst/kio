@@ -140,6 +140,7 @@ const HELP_BUILD_TEMPLATE: &str = "Usage: kio doc build [--format=html|md]... [-
 
 Validate whole packages and build every enabled documentation site.
 Search from the current directory and skip packages without a docs block.
+A rebuild replaces everything in each selected site directory, including edits.
 
   --format=html  Select HTML (html_out defaults to out/docs/).
   --format=md    Select Markdown (set md_out to enable it).
@@ -420,17 +421,55 @@ fn find_package_file(dir: &Path) -> Option<PathBuf> {
 
 /// `kio doc build` — validate, then render the documentation site.
 fn run_build(args: &[String]) -> ExitCode {
-    let mut check = false;
+    run_outputs(args, Operation::Build)
+}
+
+use crate::output_layout::Operation;
+
+const CLEAN_HELP: &str = "Usage: kio clean doc [--dry-run] [--format=html|md]...
+
+Remove generated documentation for every discovered package.
+With no selection, clean all enabled formats. Everything in a matching
+output directory will be removed, including edits and extra files.
+
+Options:
+  --dry-run     Preview cleanup without changing files.
+  --format      Choose html or md. Repeat to select both.
+  -h, --help    Show this help and exit.
+
+Exit codes (per {base}/specs/exit-codes.md): 0 on success, 2 for invalid
+usage, 40 for a selection, ownership or output error and 1 for an internal error.
+
+See {base}/specs/cli.md#kio-clean-doc for full command behavior.";
+
+pub(crate) fn run_clean(args: &[String]) -> ExitCode {
+    run_outputs(args, Operation::Clean { dry_run: false })
+}
+
+fn run_outputs(args: &[String], mut operation: Operation) -> ExitCode {
+    let cleaning = matches!(operation, Operation::Clean { .. });
+    let command = if cleaning { "clean doc" } else { "doc build" };
     let mut requested = Formats::default();
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         let format = match arg {
             "-h" | "--help" => {
-                crate::help::print(HELP_BUILD_TEMPLATE, false);
+                crate::help::print(
+                    if cleaning {
+                        CLEAN_HELP
+                    } else {
+                        HELP_BUILD_TEMPLATE
+                    },
+                    false,
+                );
                 return ExitCode::Success;
             }
-            "--check" => {
-                check = true;
+            "--dry-run" if cleaning => {
+                operation = Operation::Clean { dry_run: true };
+                continue;
+            }
+            "--check" if !cleaning => {
+                operation = Operation::Compare;
                 continue;
             }
             "--format" => args.next(),
@@ -438,7 +477,7 @@ fn run_build(args: &[String]) -> ExitCode {
                 Some(value) => Some(value),
                 None => {
                     eprintln!(
-                        "error: kio doc build: unexpected argument {other:?}. Use --format=html or --format=md."
+                        "error: kio {command}: unexpected argument {other:?}. Use --format=html or --format=md."
                     );
                     return ExitCode::Usage;
                 }
@@ -448,12 +487,13 @@ fn run_build(args: &[String]) -> ExitCode {
             Some("html") => requested.html = true,
             Some("md") => requested.md = true,
             _ => {
-                eprintln!("error: kio doc build: --format requires html or md");
+                eprintln!("error: kio {command}: --format requires html or md");
                 return ExitCode::Usage;
             }
         }
     }
-    if check {
+    let check = operation == Operation::Compare;
+    if operation != Operation::Build {
         crate::cache::policy::disable_for_process();
     }
 
@@ -475,7 +515,7 @@ fn run_build(args: &[String]) -> ExitCode {
         Ok(roots) => roots,
         Err(crate::package_collection::WalkError::MultiplePackageFiles { root, paths }) => {
             eprintln!(
-                "error: kio doc build: multiple `*.pkg.kio` files at the package root {}; expected exactly one per package directory",
+                "error: kio {command}: multiple `*.pkg.kio` files at the package root {}; expected exactly one per package directory",
                 DisplayPath(&root)
             );
             for p in paths {
@@ -485,7 +525,7 @@ fn run_build(args: &[String]) -> ExitCode {
         }
         Err(e) => {
             eprintln!(
-                "error: kio doc build: walking source tree: {}",
+                "error: kio {command}: walking source tree: {}",
                 e.into_located().error.diag().1
             );
             return ExitCode::Internal;
@@ -506,7 +546,7 @@ fn run_build(args: &[String]) -> ExitCode {
     let mut plans = std::collections::BTreeMap::new();
     let mut found = Formats::default();
     let mut status = ExitCode::Success;
-    for root in roots {
+    for root in &roots {
         let config = match resolve_docs_config_at(&root.dir, false, &mut layout) {
             Ok(Some(config)) => config,
             Ok(None) => continue,
@@ -517,16 +557,16 @@ fn run_build(args: &[String]) -> ExitCode {
         };
         found.html |= config.paths.html_out.is_some();
         found.md |= config.paths.md_out.is_some();
-        plans.insert(root.dir, config);
+        plans.insert(root.dir.clone(), config);
     }
     if let Some(message) = requested.missing_from(found) {
-        eprintln!("error: kio doc build: {message}");
+        eprintln!("error: kio {command}: {message}");
         return crate::cmd::output_check::combine(status, ExitCode::Build);
     }
     // Unselected trees still contain inputs and outputs that must survive
     // the selected build. Resolve conflicts before any package can publish.
     if let Err((_, message)) = layout.validate() {
-        eprintln!("error: kio doc build: {message}");
+        eprintln!("error: kio {command}: {message}");
         return crate::cmd::output_check::combine(status, ExitCode::Build);
     }
     if requested.any() {
@@ -539,15 +579,49 @@ fn run_build(args: &[String]) -> ExitCode {
     if dirs.is_empty() {
         return status;
     }
+    let outputs = roots
+        .iter()
+        .filter_map(|root| {
+            plans
+                .get(&root.dir)
+                .map(|config| (&root.name, &config.paths))
+        })
+        .flat_map(|(package, paths)| render::outputs(package, paths))
+        .collect::<Vec<_>>();
+    if let Operation::Clean { dry_run } = operation {
+        if status != ExitCode::Success {
+            return status;
+        }
+        return match layout.clean(
+            outputs
+                .iter()
+                .map(|output| (output.path.to_owned(), &output.owner)),
+            &Default::default(),
+            dry_run,
+        ) {
+            Ok(()) => ExitCode::Success,
+            Err(message) => {
+                eprintln!("error: kio {command}: {message}");
+                ExitCode::Build
+            }
+        };
+    }
     // Hold any newly created directories through publication. A comparison
     // reads existing files without creating either directories or probes.
     let _admission = if check {
         None
     } else {
-        match admit_docs(&layout, plans.values().map(|config| &config.paths)) {
+        match admit_docs(&layout, plans.values().map(|config| &config.paths)).and_then(
+            |admission| {
+                for output in &outputs {
+                    output.owner.inspect(output.path)?;
+                }
+                Ok(admission)
+            },
+        ) {
             Ok(admission) => Some(admission),
             Err(message) => {
-                eprintln!("error: kio doc build: {message}");
+                eprintln!("error: kio {command}: {message}");
                 return crate::cmd::output_check::combine(status, ExitCode::Build);
             }
         }
@@ -665,13 +739,7 @@ pub(crate) fn doc_build_one_package(
         return ExitCode::Success;
     }
     let expected = check.then(crate::cmd::output_check::Generated::default);
-    match render::render(
-        &config.package_root,
-        &config.paths.md_src,
-        html_out,
-        md_out,
-        expected.as_ref(),
-    ) {
+    match render::render(&config.package_root, &config.paths, expected.as_ref()) {
         Ok(()) => {
             if let Some(outputs) = expected {
                 return outputs.compare(package_root, cap, "kio doc build", index);

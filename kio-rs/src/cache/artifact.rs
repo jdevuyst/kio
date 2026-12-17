@@ -54,11 +54,29 @@ impl ArtifactCache {
     }
 
     pub fn restore(&self, key: &ArtifactCacheKey, target_dir: &Path) -> bool {
+        self.restore_impl(key, target_dir, None)
+    }
+
+    pub(crate) fn restore_owned(
+        &self,
+        key: &ArtifactCacheKey,
+        target_dir: &Path,
+        owner: &crate::output_layout::Owner,
+    ) -> bool {
+        self.restore_impl(key, target_dir, Some(owner))
+    }
+
+    fn restore_impl(
+        &self,
+        key: &ArtifactCacheKey,
+        target_dir: &Path,
+        owner: Option<&crate::output_layout::Owner>,
+    ) -> bool {
         let Backend::Active { cache_root, root } = &self.inner else {
             log_probe("miss", key, "cache disabled");
             return false;
         };
-        match restore_entry(root, key, target_dir) {
+        match restore_entry(root, key, target_dir, owner) {
             Ok(true) => {
                 crate::cache::gc::record_entry_path_access(
                     cache_root,
@@ -142,7 +160,12 @@ impl ArtifactCacheKey {
     }
 }
 
-fn restore_entry(root: &Path, key: &ArtifactCacheKey, target_dir: &Path) -> Result<bool, String> {
+fn restore_entry(
+    root: &Path,
+    key: &ArtifactCacheKey,
+    target_dir: &Path,
+    owner: Option<&crate::output_layout::Owner>,
+) -> Result<bool, String> {
     let dir = entry_dir(root, key);
     match fs::symlink_metadata(&dir) {
         Ok(metadata) if metadata.file_type().is_dir() => {}
@@ -157,7 +180,14 @@ fn restore_entry(root: &Path, key: &ArtifactCacheKey, target_dir: &Path) -> Resu
     }
     validate_entry_dir(&dir, key)?;
     let tree = dir.join("tree");
-    replace_dir(target_dir, &tree)?;
+    if let Some(owner) = owner {
+        // A hit supplies the emitted files. Ownership always comes from
+        // the current manifest, even if several targets share an artifact.
+        owner.prepare(target_dir)?;
+        copy_entries(&tree, target_dir, true)?;
+    } else {
+        replace_dir(target_dir, &tree)?;
+    }
     Ok(true)
 }
 
@@ -241,9 +271,20 @@ fn replace_dir(target_dir: &Path, source_tree: &Path) -> Result<(), String> {
 }
 
 fn copy_dir_contents(from: &Path, to: &Path) -> Result<(), String> {
+    copy_entries(from, to, false)
+}
+
+fn copy_entries(from: &Path, to: &Path, preserve_marker: bool) -> Result<(), String> {
     for entry in fs::read_dir(from).map_err(|e| format!("read `{}`: {e}", DisplayPath(from)))? {
         let entry = entry.map_err(|e| format!("read `{}`: {e}", DisplayPath(from)))?;
         let src = entry.path();
+        if preserve_marker
+            && entry
+                .file_name()
+                .eq_ignore_ascii_case(crate::package_collection::DISCOVERY_SKIP_MARKER)
+        {
+            continue;
+        }
         let dst = to.join(entry.file_name());
         let ty = entry
             .file_type()

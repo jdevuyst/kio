@@ -454,6 +454,11 @@ A confirmed conflict returns build error `40` and preserves the existing
 contents of the outputs. Independent later package failures still do not
 roll back successful packages.
 
+Rebuilds, including cache restores, follow the [generated directory
+rules](package.md#generated-directories). To inspect differences without
+replacing the contents, use `--check`. To remove output without building it,
+use [`kio clean build`](#kio-clean-build).
+
 ## `kio test [<module>...]`
 
 Discharges every [`equiv`](language.md#equivalence-claims-equiv) declaration in the current source tree by partial-evaluating each arm body and comparing the residual normal forms. A `*.pkg.kio` package file is optional — `kio test` discharges equivs in a bare module tree as well as in a package, mirroring `kio check`. The formal account of the reduction strategy and equivalence relation lives in [`specs/formal/equiv.md`](formal/equiv.md).
@@ -626,7 +631,9 @@ can cross module and page boundaries, so a build always covers the whole
 package. To validate individual files, use [`kio doc check`](#kio-doc-check-path).
 With no format selection, a package with both outputs disabled is still
 validated. The command reports each site it writes and its destination,
-or says when a package has no enabled outputs.
+or says when a package has no enabled outputs. Rebuilding replaces the
+entire [generated directory](package.md#generated-directories) for each
+selected site. This removes stale pages, local edits and extra files.
 
 Add `--check` to compare the same sites without writing them. The
 [build comparison rules](#kio-build) apply to each selected directory,
@@ -1264,6 +1271,30 @@ syntax errors retain status `11` and leave the cache unchanged.
 Without a subcommand, print help and return status 0. Only a named
 operation can remove files. Use `--dry-run` on that operation to preview
 the selection without creating or removing files.
+
+### `kio clean build`
+
+`kio clean build [--dry-run] [--package NAME]... [TARGET]...` removes
+generated code. Use the [build selectors](#kio-build), including `--pkg`
+and `--`. With no selectors the command selects every target in every
+discovered package. It reads the manifests and inventories inputs without
+requiring the module bodies to typecheck.
+
+### `kio clean doc`
+
+`kio clean doc [--dry-run] [--format=html|md]...` removes generated sites.
+Use the [documentation build selectors](#kio-doc-build). With no selectors,
+clean every enabled format. An explicit format must be enabled in at least
+one discovered package. Cleanup does not render or validate source pages.
+Only full Kio has this command.
+
+Both commands follow the [generated directory rules](package.md#generated-directories).
+A missing directory is already clean. Check all requested names and ownership
+before removing any selected directory. Report each removed or absent directory.
+A preview shows the selection without creating directories or writing probes.
+Actual removal repeats the safety checks, including native directory claims.
+Return 0 for success, 2 for invalid usage, 40 for a selection, ownership or
+output error and 1 for an internal error. Input errors retain their usual codes.
 
 ### `kio clean dep`
 

@@ -29,6 +29,12 @@ If `website/` is absent, report that there is nothing to audit yet.
 - Confirm `website/.vitepress/generated/languages.mjs` derives the same count.
 - Run the built-site smoke check on the [starter README](../../../kio-rs/src/cmd/init/package-readme.md).
   Verify its local pages and heading targets, including the host guide index.
+- Compare the standalone website URL in real code and documentation
+  `.kio-generated` files with the [notice](../../../kio-rs/src/output_layout/notice.txt)
+  and the built site. Read the destination as a recipient without the project.
+  Does it explain what Kio is and how to get started? Check that an author can
+  reach the package guide’s cleanup instructions. Exercise a broken destination
+  in isolation and verify that the smoke test rejects it.
 - Confirm `docs/README.md` § Host integrations has one guide for every backend page, or reports an explicit exclusion.
 
 ## 4. Deploy workflow

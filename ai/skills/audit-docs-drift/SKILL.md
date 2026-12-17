@@ -119,6 +119,13 @@ Start at `docs/README.md` and follow the order and branches it recommends as a n
 
 ## 6. Internal link structure
 
+Check the [cleanup guide](../../../docs/guides/pkg.md#removing-generated-files)
+against a real generated directory for code and one for documentation.
+Verify the notice warns about edits and extra files, names the appropriate
+build and clean commands and points to an introduction useful without the
+source package. Follow the [website audit](../audit-website/SKILL.md)
+for local URL and heading checks.
+
 Repeat the ordinary learning-path assessment using the original files exposed
 by `kio manual`, without assuming a checkout or rendered website. Classify
 unbundled links as essential authoring prerequisites or optional further

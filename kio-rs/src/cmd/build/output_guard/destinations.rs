@@ -15,6 +15,7 @@ pub(super) struct Output {
     pub target: String,
     pub package: String,
     pub configured: String,
+    pub owner: crate::output_layout::Owner,
     pub path: PathBuf,
 }
 
@@ -97,6 +98,28 @@ impl OutputGuard {
         Ok(())
     }
 
+    pub(in crate::cmd::build) fn check_ownership(&self) -> Result<(), String> {
+        for (id, output) in self.outputs.iter().enumerate() {
+            if self.admission.failures.contains_key(&id) {
+                continue;
+            }
+            output
+                .owner
+                .inspect(&output.root.join(&output.configured))?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::cmd::build) fn clean(&self, dry_run: bool) -> Result<(), String> {
+        self.layout.clean(
+            self.outputs
+                .iter()
+                .map(|o| (o.root.join(&o.configured), &o.owner)),
+            &self.inputs,
+            dry_run,
+        )
+    }
+
     pub(in crate::cmd::build) fn admit(mut self) -> Result<Self, String> {
         if self.outputs.is_empty() {
             return Ok(self);
@@ -176,6 +199,9 @@ mod tests {
         Output {
             root: root.into(),
             package: "app".into(),
+            owner: crate::output_layout::Owner {
+                marker: String::new(),
+            },
             target: target.into(),
             configured: path.into(),
             path: root.join(path),

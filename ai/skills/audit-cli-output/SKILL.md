@@ -246,6 +246,15 @@ files or shared cache entries should appear after a preview or cancellation.
 Verify `setup --defaults` leaves the README alone. Review the generated text
 with [audit-readme](../audit-readme/SKILL.md).
 
+Exercise `kio clean` in both binaries. Bare cleanup prints help and changes
+nothing. Inspect the warning, previews and results for each supported
+operation. Compare selection with the corresponding build, including
+disabled formats, cached outputs and a misspelled name. Include an
+unowned directory after a valid one and verify neither changes. Check
+package and target identity, format identity, links, cache conflicts,
+backup files and a second cleanup. Check the [notice](../../../kio-rs/src/output_layout/notice.txt)
+with the [website audit](../audit-website/SKILL.md).
+
 ## C. `--help` structural conformance (vs `specs/cli.md`)
 
 `kio --help` and `kio <subcommand> --help` are the user's first contact

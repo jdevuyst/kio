@@ -920,6 +920,18 @@ COMP_WORDS=(kio doc build --for)
 COMP_CWORD=3
 _kio
 test "${COMPREPLY[*]}" = "--format=html --format=md"
+COMP_WORDS=(kio clean doc --format m)
+COMP_CWORD=4
+_kio
+test "${COMPREPLY[*]}" = md
+COMP_WORDS=(kio clean build --pkg "")
+COMP_CWORD=4
+_kio
+test -z "${COMPREPLY[*]-}"
+COMP_WORDS=(kio clean build --ch)
+COMP_CWORD=3
+_kio
+test -z "${COMPREPLY[*]-}"
 COMP_WORDS=(kio doc fmt --for)
 COMP_CWORD=3
 _kio
@@ -1510,11 +1522,26 @@ fn cross_package_preflight_protects_outputs_and_other_package_inputs() {
             fs::read_to_string(safe.join("out/sentinel.txt")).unwrap(),
             "keep safe output"
         );
+        for cmd in [
+            &["build", "--package", "a"][..],
+            &["clean", "build", "--package", "a"],
+        ] {
+            assert_build_rejected(
+                label,
+                &run(&binary, workspace.path(), cmd),
+                "unselected package",
+            );
+            assert_eq!(
+                fs::read_to_string(workspace.path().join("shared/sentinel.txt")).unwrap(),
+                "keep me"
+            );
+        }
+        write_skip_package(&a, "a", r#"target js { out "../separate"; }"#);
         assert_success(
             label,
             &run(&binary, workspace.path(), &["build", "--package", "a"]),
         );
-        assert!(workspace.path().join("shared/a.js").is_file());
+        assert!(workspace.path().join("separate/a.js").is_file());
         assert_eq!(
             fs::read_to_string(safe.join("out/sentinel.txt")).unwrap(),
             "keep safe output"
@@ -1969,5 +1996,221 @@ fn clean_dep_previews_and_checks_the_complete_selection_before_removing() {
         }
         assert_success(name, &run(&binary, root, &["clean", "dep"]));
         assert!(!root.join("beta").exists());
+    }
+}
+
+#[test]
+fn output_ownership_is_checked_for_all_targets_before_replacement() {
+    for (name, binary) in binaries() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        write_skip_package(
+            root,
+            "app",
+            r#"target js { out "gen/js" }; target python { out "gen/py" }"#,
+        );
+        write(&root.join("gen/py/notes.txt"), "keep me");
+        let refused = run(&binary, root, &["build"]);
+        assert_eq!(refused.status.code(), Some(40), "{name} {refused:?}");
+        assert!(String::from_utf8_lossy(&refused.stderr).contains(".kio-generated"));
+        assert_eq!(
+            fs::read_to_string(root.join("gen/py/notes.txt")).unwrap(),
+            "keep me"
+        );
+        assert!(!root.join("gen/js").exists());
+    }
+}
+
+#[test]
+fn rebuild_and_clean_require_the_same_package_and_target_even_on_cache_hits() {
+    for (label, binary) in binaries() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        write_skip_package(
+            root,
+            "app",
+            r#"target (js, "web") { out "web" }; target (js, "other") { out "second" }"#,
+        );
+        let manifest = root.join("app.pkg.kio");
+        write(
+            &manifest,
+            &fs::read_to_string(&manifest)
+                .unwrap()
+                .replace("cache ();", r#"cache "cache";"#),
+        );
+        assert_success(label, &run(&binary, root, &["build"]));
+        let web = root.join("web");
+        let marker = web.join(".kio-generated");
+        let saved = fs::read_to_string(&marker).unwrap();
+        assert!(saved.contains("JavaScript output of the app package"));
+        assert!(saved.contains("https://jdevuyst.github.io/kio/"));
+        assert!(!saved.contains(&root.to_string_lossy().to_string()));
+        write(&web.join("notes.bak"), "mine");
+        let other = root.join("second/.kio-generated");
+        for invalid in [
+            String::new(),
+            fs::read_to_string(other).unwrap(),
+            saved.replace("app", "another"),
+        ] {
+            write(&marker, &invalid);
+            let before = output_tree(root);
+            for args in [
+                &["clean", "build", "--dry-run"][..],
+                &["clean", "build"],
+                &["build"],
+            ] {
+                assert_build_rejected(label, &run(&binary, root, args), ".kio-generated");
+                assert_eq!(before, output_tree(root), "{label} {args:?}");
+            }
+        }
+        write(&marker, &saved);
+        let before = output_tree(root);
+        let preview = run(
+            &binary,
+            root,
+            &["clean", "build", "--dry-run", "--pkg=app", "web"],
+        );
+        assert_success(label, &preview);
+        assert!(String::from_utf8_lossy(&preview.stdout).contains("web"));
+        assert_eq!(before, output_tree(root));
+        assert_build_rejected(
+            label,
+            &run(&binary, root, &["clean", "build", "web", "typo"]),
+            "unknown target",
+        );
+        assert_eq!(before, output_tree(root));
+        assert_success(label, &run(&binary, root, &["build", "web"]));
+        assert!(!web.join("notes.bak").exists());
+        assert_eq!(fs::read_to_string(&marker).unwrap(), saved);
+        assert_success(label, &run(&binary, root, &["build", "--check"]));
+        write(&root.join("main.kio"), "(((");
+        for _ in 0..2 {
+            assert_success(label, &run(&binary, root, &["clean", "build", "web"]));
+            assert!(!web.exists());
+            assert!(root.join("second/.kio-generated").is_file());
+        }
+        assert_success(label, &run(&binary, root, &["clean", "build"]));
+        assert!(!root.join("second").exists());
+        assert!(root.join("cache").exists());
+    }
+}
+
+#[test]
+fn documentation_cleanup_and_rebuilding_share_ownership_and_format_selection() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let binary = test_binary!("kio");
+    write_skip_package(
+        root,
+        "app",
+        r#"docs { md_src "docs"; html_out "site"; md_out "book" }"#,
+    );
+    write(&root.join("docs/guide.md"), "# Hello\n");
+    let call = |args: &[&str]| run(&binary, root, args);
+    assert_success("build", &call(&["doc", "build"]));
+    let html = root.join("site/.kio-generated");
+    let md = root.join("book/.kio-generated");
+    write(&root.join("site/old.html"), "discard");
+    write(&root.join("book/backup.bak"), "discard");
+    let saved = fs::read_to_string(&md).unwrap();
+    assert!(saved.contains("Markdown documentation of the app package"));
+    assert!(saved.contains("https://jdevuyst.github.io/kio/"));
+    write(&md, &fs::read_to_string(&html).unwrap());
+    let before = output_tree(root);
+    for cmd in [
+        &["clean", "doc"][..],
+        &["doc", "build"],
+        &["clean", "doc", "--dry-run"],
+    ] {
+        assert_build_rejected("docs", &call(cmd), ".kio-generated");
+        assert_eq!(before, output_tree(root));
+    }
+    expect_differences(
+        &call(&["doc", "build", "--check"]),
+        &["changed", ".kio-generated"],
+    );
+    assert_eq!(before, output_tree(root));
+    write(&md, &saved);
+    let before = output_tree(root);
+    let preview = call(&["clean", "doc", "--format", "html", "--dry-run"]);
+    assert_success("preview", &preview);
+    let text = String::from_utf8_lossy(&preview.stdout);
+    assert!(text.contains("site") && !text.contains("book"), "{text}");
+    assert_eq!(before, output_tree(root));
+    assert_success("rebuild", &call(&["doc", "build", "--format=md"]));
+    assert!(!root.join("book/backup.bak").exists());
+    assert!(root.join("site/old.html").exists());
+    assert_success("clean html", &call(&["clean", "doc", "--format=html"]));
+    assert!(md.is_file() && !root.join("site").exists());
+    fs::remove_file(root.join("docs/guide.md")).unwrap();
+    fs::remove_dir(root.join("docs")).unwrap();
+    for _ in 0..2 {
+        assert_success("clean all", &call(&["clean", "doc"]));
+    }
+    assert!(!root.join("book").exists());
+}
+
+#[test]
+fn cleanup_does_not_remove_cache_or_follow_a_forged_marker() {
+    for (label, binary) in binaries() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        write_skip_package(root, "app", r#"target js { out "web" }"#);
+        let call = |args: &[&str]| run(&binary, root, args);
+        assert_success(label, &call(&["build"]));
+        let manifest = root.join("app.pkg.kio");
+        let package = fs::read_to_string(&manifest).unwrap();
+        write(
+            &manifest,
+            &package.replace("cache ();", r#"cache "web/cache";"#),
+        );
+        write(&root.join("web/cache/keep"), "mine");
+        let before = output_tree(root);
+        for args in [
+            &["clean", "build"][..],
+            &["build"],
+            &["clean", "build", "--dry-run"],
+        ] {
+            assert_build_rejected(label, &call(args), "package cache");
+            assert_eq!(before, output_tree(root));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            write(&manifest, &package);
+            let marker = root.join("web/.kio-generated");
+            let other = root.join("copied");
+            fs::rename(&marker, &other).unwrap();
+            symlink(&other, &marker).unwrap();
+            for args in [&["clean", "build"][..], &["build"]] {
+                assert_build_rejected(label, &call(args), ".kio-generated");
+                assert!(other.is_file() && marker.is_symlink());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_missing_intermediate_directory_cannot_hide_an_existing_destination() {
+    for (label, binary) in binaries() {
+        let work = TempDir::new().unwrap();
+        let root = work.path();
+        write_skip_package(root, "app", r#"target js { out "absent/../web"; }"#);
+        write(&root.join("web/keep.txt"), "mine");
+        let before = output_tree(root);
+        for cmd in [
+            &["clean", "build", "--dry-run"][..],
+            &["clean", "build"],
+            &["build"],
+        ] {
+            assert_build_rejected(label, &run(&binary, root, cmd), ".kio-generated");
+            assert_eq!(before, output_tree(root));
+        }
+        fs::remove_file(root.join("web/keep.txt")).unwrap();
+        for command in [&["build"][..], &["build", "--check"], &["clean", "build"]] {
+            assert_success(label, &run(&binary, root, command));
+            assert!(!root.join("absent").exists());
+        }
+        assert!(!root.join("web").exists());
     }
 }

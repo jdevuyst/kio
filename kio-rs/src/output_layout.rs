@@ -1,5 +1,18 @@
 //! The package declares whole directory trees. Validate their ownership
 //! before selecting outputs, then prove native separation before publication.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Operation {
+    #[default]
+    Build,
+    Compare,
+    Clean {
+        dry_run: bool,
+    },
+}
+
+mod generated;
+pub(crate) use generated::{Owner, output_entry};
+
 use crate::ast::{BlockFieldValue, BuildBlock, BuildBlockDocs};
 use crate::config_fields::{HTML_OUT, MD_OUT};
 use crate::path_comparison::{
@@ -23,6 +36,8 @@ struct Tree {
 pub(crate) struct Layout {
     logical: bool,
     trees: Vec<Tree>,
+    roots: Vec<PathBuf>,
+    protected: Vec<(&'static str, PathBuf)>,
 }
 
 pub(crate) struct DocPaths {
@@ -90,7 +105,23 @@ impl Layout {
     }
 
     pub fn collect(&mut self, root: &Path, block: &BuildBlock) -> Result<(), (Span, String)> {
+        if !self.logical {
+            self.roots.push(root.to_owned());
+            if let Some(crate::ast::BuildBlockCache::Path { path, .. }) = &block.cache {
+                self.protected.push((
+                    "package cache",
+                    crate::cache::package_check::resolve_cache_root(root, path),
+                ));
+            }
+        }
         if let Some(docs) = &block.docs {
+            if !self.logical {
+                self.protected.extend(
+                    docs.support
+                        .iter()
+                        .map(|path| ("documentation support", root.join(path))),
+                );
+            }
             self.collect_docs(&DocPaths::new(root, docs), docs.span)?;
         }
         for target in &block.targets {
@@ -172,6 +203,55 @@ pub(crate) struct Admission {
 }
 
 impl Layout {
+    pub fn protect_package(
+        &mut self,
+        root: &Path,
+        block: Option<&BuildBlock>,
+    ) -> Result<(), String> {
+        self.roots.push(root.to_owned());
+        if let Some(block) = block {
+            let mut other = Self::default();
+            other.collect(root, block).map_err(|(_, message)| message)?;
+            self.protected.extend(other.protected);
+            self.protected.extend(
+                other
+                    .trees
+                    .into_iter()
+                    .map(|t| ("unselected package", t.path)),
+            );
+        }
+        Ok(())
+    }
+
+    fn protect_destinations(&self, outputs: &[Destination]) -> Result<(), String> {
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        for root in self.roots.iter().chain([&cwd]) {
+            let path = normalize(root)
+                .map_err(|e| format!("cannot resolve {}: {e}", DisplayPath(root)))?;
+            for out in outputs {
+                if crate::path_comparison::tree_contains(&out.path, &path) {
+                    return Err(format!(
+                        "output for {out} contains package or working directory `{}`",
+                        DisplayPath(root)
+                    ));
+                }
+            }
+        }
+        for (kind, raw) in &self.protected {
+            let path = normalize(raw)
+                .map_err(|e| format!("cannot resolve {kind} `{}`: {e}", DisplayPath(raw)))?;
+            for out in outputs {
+                if trees_overlap(&out.path, &path) {
+                    return Err(format!(
+                        "output for {out} overlaps {kind} `{}`",
+                        DisplayPath(raw)
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Claims go only in directories that this command will populate. Never
     /// create an unselected output or a source just to compare its identity.
     pub fn admit(
@@ -179,6 +259,7 @@ impl Layout {
         outputs: &[Destination],
         inputs: &BTreeMap<PathBuf, PathBuf>,
     ) -> Result<Admission, String> {
+        self.protect_destinations(outputs)?;
         let mut admission = Admission::default();
         let mut watched: BTreeSet<&Path> = inputs.keys().map(PathBuf::as_path).collect();
         for (id, output) in outputs.iter().enumerate() {
@@ -195,6 +276,7 @@ impl Layout {
         // A previously missing spelling can now have an identity, including
         // an alias of a declared but unselected output.
         self.validate().map_err(|(_, message)| message)?;
+        self.protect_destinations(outputs)?;
         let mut claims = DirectoryClaims::new(&watched, outputs.len())?;
         let checked = (|| {
             for (id, output) in outputs.iter().enumerate() {

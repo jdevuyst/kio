@@ -918,6 +918,32 @@ To debug a host integration, add `runtime_checks host_boundary` to a `js`, `ts` 
 checks off. Give it a different name and output directory.
 See [checked host calls](../../specs/backends/README.md#checked-host-calls).
 
+## Removing generated files
+
+To see which directories a cleanup would remove, run it with `--dry-run`.
+
+```sh
+kio clean build --dry-run
+kio clean doc --dry-run
+```
+
+You can narrow the selection just as you would for a build. For example,
+`kio clean build web` removes the output of a target named `web`.
+`kio clean doc --format=html` removes the HTML site and leaves Markdown
+output in place. Neither command clears the package cache or dependencies.
+Bare `kio clean` prints help.
+
+**Keep your own files outside generated directories.** Rebuilding and
+cleaning can both delete everything in a selected directory, including
+edits, backups and files added by other tools. This applies on cache hits
+too. Run `kio build --check` or `kio doc build --check` to see what differs
+before you rebuild.
+
+Kio writes `.kio-generated` in each output directory. It identifies the
+package and target or documentation format. If the marker is missing or
+doesn’t match, Kio leaves the nonempty directory alone. Move it aside,
+build again and check whether you need to keep any of the old files.
+
 ## See also
 
 - [`specs/package.md`](../../specs/package.md) — package files, the bridge

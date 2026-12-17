@@ -158,6 +158,10 @@ pub(super) fn validate(plans: &BTreeMap<PathBuf, PackagePlan>) -> Result<OutputG
             outputs.push(destinations::Output {
                 root: inputs.root.clone(),
                 target: target.name().to_owned(),
+                owner: crate::output_layout::Owner::target(
+                    &inputs.manifest.package_file.name,
+                    target,
+                ),
                 package: inputs.manifest.package_file.name.clone(),
                 configured: entry.string_value().to_owned(),
                 path,
@@ -176,8 +180,29 @@ pub(super) fn validate(plans: &BTreeMap<PathBuf, PackagePlan>) -> Result<OutputG
         }
     }
     guard.layout.validate().map_err(|(_, message)| message)?;
+    protect_inputs(&mut guard, plans.values())?;
+    Ok(guard)
+}
+
+pub(super) fn protect_others(guard: &mut OutputGuard, others: &[PathBuf]) -> Result<(), String> {
+    for root in others {
+        let plan = prepare(root, &[]);
+        let block = match &plan {
+            PackagePlan::Ready { inputs, .. } => inputs.manifest.package_file.build.as_ref(),
+            PackagePlan::Failed { .. } => None,
+        };
+        guard.layout.protect_package(root, block)?;
+        protect_inputs(guard, std::iter::once(&plan))?;
+    }
+    Ok(())
+}
+
+fn protect_inputs<'a>(
+    guard: &mut OutputGuard,
+    plans: impl Iterator<Item = &'a PackagePlan>,
+) -> Result<(), String> {
     let mut seen = BTreeSet::new();
-    for plan in plans.values() {
+    for plan in plans {
         for path in plan.paths() {
             let access = if path.is_absolute() {
                 path.clone()
@@ -196,7 +221,7 @@ pub(super) fn validate(plans: &BTreeMap<PathBuf, PackagePlan>) -> Result<OutputG
             }
         }
     }
-    Ok(guard)
+    Ok(())
 }
 
 /// Describe the same selected manifests without parsing or checking module bodies.

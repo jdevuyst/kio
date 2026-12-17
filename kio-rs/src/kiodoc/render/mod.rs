@@ -78,48 +78,72 @@ pub fn build(
         .collect_docs(&paths, crate::span::Span::new(0, 0))
         .and_then(|()| layout.validate())
         .map_err(|(_, message)| RenderError::Io(message))?;
+    layout
+        .protect_package(&absolute(package_root)?, None)
+        .map_err(RenderError::Io)?;
     let _admission = super::admit_docs(&layout, [&paths]).map_err(RenderError::Io)?;
-    render(
-        package_root,
-        &paths.md_src,
-        paths.html_out.as_deref(),
-        paths.md_out.as_deref(),
-        None,
-    )
+    render(package_root, &paths, None)
+}
+
+pub(super) struct Output<'a> {
+    pub path: &'a Path,
+    pub owner: crate::output_layout::Owner,
+    format: Format,
+}
+
+pub(super) fn outputs<'a>(
+    package: &'a str,
+    paths: &'a crate::output_layout::DocPaths,
+) -> impl Iterator<Item = Output<'a>> {
+    [
+        (paths.html_out.as_deref(), Format::Html, "HTML"),
+        (paths.md_out.as_deref(), Format::Markdown, "Markdown"),
+    ]
+    .into_iter()
+    .filter_map(move |(path, format, label)| {
+        Some(Output {
+            path: path?,
+            format,
+            owner: crate::output_layout::Owner::documentation(package, label),
+        })
+    })
 }
 
 pub(super) fn render(
     package_root: &Path,
-    md_dir: &Path,
-    html_out: Option<&Path>,
-    md_out: Option<&Path>,
+    paths: &crate::output_layout::DocPaths,
     expected: Option<&crate::cmd::output_check::Generated>,
 ) -> Result<(), RenderError> {
+    let md_dir = &paths.md_src;
     let site = site::build_site(package_root, md_dir).map_err(RenderError::Site)?;
     let package_file_source = read_package_file_source(package_root);
-
-    if let Some(out) = html_out {
-        write_site(
-            &site,
-            md_dir,
-            package_file_source.as_deref(),
-            SiteOutput {
-                root: out,
-                expected,
-            },
-            Format::Html,
-        )?;
+    let selected = outputs(&site.package_name, paths).collect::<Vec<_>>();
+    if expected.is_none() {
+        for output in &selected {
+            output.owner.inspect(output.path).map_err(RenderError::Io)?;
+        }
     }
-    if let Some(out) = md_out {
+    for output in selected {
+        let entry = crate::output_layout::output_entry(output.path).map_err(RenderError::Io)?;
+        let out = SiteOutput {
+            root: &entry,
+            expected,
+        };
+        if expected.is_some() {
+            out.write(
+                &out.root
+                    .join(crate::package_collection::DISCOVERY_SKIP_MARKER),
+                output.owner.marker.as_bytes(),
+            )?;
+        } else {
+            output.owner.prepare(out.root).map_err(RenderError::Io)?;
+        }
         write_site(
             &site,
             md_dir,
             package_file_source.as_deref(),
-            SiteOutput {
-                root: out,
-                expected,
-            },
-            Format::Markdown,
+            out,
+            output.format,
         )?;
     }
     Ok(())

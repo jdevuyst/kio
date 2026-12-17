@@ -15,6 +15,7 @@ mv testapi/main.input testapi/main.kio
 "$KIO_BIN" test >/dev/null
 "$KIO_BIN" build "$KIO_TARGET" >/dev/null
 "$KIO_RUNNER" --package-name before --protocol testapi-print "out/$KIO_TARGET"
+"$KIO_BIN" clean build "$KIO_TARGET" >/dev/null
 
 "$KIO_BIN" fmt before.pkg.kio >/dev/null
 if grep -q 'naming' before.pkg.kio; then
@@ -31,6 +32,7 @@ test "$(grep -c 'naming {}' after.pkg.kio)" -eq 8
 "$KIO_BIN" fmt --check after.pkg.kio >/dev/null
 "$KIO_BIN" build "$KIO_TARGET" >/dev/null
 "$KIO_RUNNER" --package-name after --protocol testapi-print "out/$KIO_TARGET"
+"$KIO_BIN" clean build "$KIO_TARGET" >/dev/null
 
 # Pin the native name independently of the source package name. JS and TS
 # use this setting for the native package, while their file stem stays source-derived.

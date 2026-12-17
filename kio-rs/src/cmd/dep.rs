@@ -160,7 +160,9 @@ Options:
   --ignore-warning KEYWORD  Hide this warning kind. Repeat to hide others.
   -h, --help                Show this help and exit.
 
-An unknown dependency or a conflict with a source returns status 30.
+Exit codes (per {base}/specs/exit-codes.md): 0 on success, 2 for invalid
+usage, 30 for a dependency or source conflict and 1 for an internal error.
+
 See {base}/specs/cli.md#kio-clean-dep for full command behavior.";
 
 /// Dispatch for `kio dep <subcommand>`. The container alone is a usage

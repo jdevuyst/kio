@@ -21,6 +21,10 @@ code its own directory, such as `out/js/`. Using `out/` for JavaScript
 would put the documentation inside the JavaScript output. `kio check`
 reports that conflict even if you plan to build only one target.
 
+Keep your own files out of the site directory. A rebuild replaces its
+contents, including old pages and hand edits. Preview removal with
+`kio clean doc --dry-run`. See [Removing generated files](pkg.md#removing-generated-files).
+
 ## Doc comments
 
 Write `///` immediately above a module item:
