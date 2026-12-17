@@ -18,4 +18,9 @@ b = create(Host("B")).api
 b.deliver(saved)
 a.deliver(b.capture())
 b.deliver(saved)
+chain = b.relay(saved)
+c = create(Host("C")).api
+c.deliver(chain)
+a.deliver(chain)
+b.deliver(c.relay(a.relay(chain)))
 print("".join(trace))

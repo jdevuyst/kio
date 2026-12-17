@@ -302,6 +302,9 @@ actual protocol response. Include separate actions sharing a request.
   Account for aliases, missing sites and capture of untouched uses.
 - For completion, use Lean for both inclusion directions of the type filter.
   Explain the scope, specialization and recovery evidence supplied by Rust.
+  Trace shared variables across arguments and results. Give the exact
+  condition for rejecting partial evidence and state when the filter
+  guarantees a consistent substitution.
 - For cached analysis and publication, check source and request guards in
   Verus. Compare results with a fresh analysis of the same inputs.
 - For source edits, use the Lean range result and trace the document

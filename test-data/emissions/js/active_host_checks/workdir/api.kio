@@ -18,6 +18,8 @@ host fn receive(f: . -> .);
 
 pub fn visit(data: Box & . & .) { touch(data) }
 
+pub fn grouped(_first: ., pair: . & .) -> . & . { pair }
+
 pub fn ping() { observe() }
 
 pub fn discard(f: . -> .) { f(()); observe() }

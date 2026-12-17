@@ -18,4 +18,9 @@ main = do
   Api.deliver b saved
   Api.capture b >>= Api.deliver a
   Api.deliver b saved
+  chain <- Api.relay b saved
+  let c = Probe.create (Host 'C') :: Probe.Package Host IO
+  Api.deliver c chain
+  Api.deliver a chain
+  Api.relay a chain >>= Api.relay c >>= Api.deliver b
   putStrLn ""

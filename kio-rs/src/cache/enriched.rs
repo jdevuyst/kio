@@ -1,24 +1,10 @@
 //! Per-module on-disk cache for `Module<Enriched>`.
 //!
-//! Sits between the structural-recovery + optimization passes
-//! ([`crate::pass::structural_recovery::recover_module_with_package_inputs`] +
-//! [`crate::pass::optimize::optimize_module_in_ctx`]) and per-backend
-//! lowering. A module whose typed `Module<Prime>` shape hasn't
-//! changed and whose module-scoped newtype-field / newtype-member
-//! side-table entries are unchanged hits the cache; the cached bytes
-//! deserialize to a `Module<Enriched>` byte-identical to a fresh
-//! recovery + optimization sweep.
-//!
-//! ## Why between the typed-module and codegen-output caches
-//!
-//! Structural recovery and optimization are target-independent. The build
-//! driver shares one result across selected backends within an invocation; this
-//! cache extends that reuse across invocations by retaining each module's
-//! `Enriched` result while its typed module and module-scoped side tables are
-//! unchanged. The cache key isolates exactly the
-//! inputs that affect the walk's output, so a target-only edit
-//! (per-backend lowering changes) does not invalidate the
-//! enriched-IR cache.
+//! Recovery and optimization share one result across build targets.
+//! A hit must reproduce the same enriched module as a fresh run, even
+//! when a provider changes without an edit to the consuming module.
+//! The key therefore includes facts about visible newtypes and pure
+//! functions in addition to the typed module itself.
 //!
 //! ## Storage layout
 //!
@@ -66,11 +52,9 @@
 //!    `newtype_fields`).
 //! 5. The current module's serialized optimizer side-table entries
 //!    (`crate::pass::optimize::OptimizerCtx::newtype_members`).
-//! 6. The postcard-encoded typed `Module<Prime>` bytes. The encoding
-//!    is deterministic for a fixed AST, so a module body change moves
-//!    the key without first rendering a large transient Kio' string.
-//! 7. The current module's exact visible declared-pure function facts,
-//!    including imported declarations used by recovery and optimization.
+//! 6. The current module's visible declared-pure functions, including
+//!    imported declarations used by recovery and optimization.
+//! 7. The postcard-encoded typed `Module<Prime>` bytes.
 //!
 //! ## Atomicity and concurrency
 //!

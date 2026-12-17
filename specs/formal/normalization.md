@@ -105,16 +105,81 @@ application.
   and termination rules. Equality here relates **candidates**. It grants
   no equality between a nominal type and its payload in Kio.
 
+## Deriving the recursive equations
+
+[Component.lean](../../verification/lean/KioPrime/Component.lean) starts
+with resolved payload trees. Each recursive use identifies a member and
+supplies an argument for every parameter of that member. The same tree
+determines the variance rows, the occurrence check and the candidate of
+the payload. A parameter denotes a family, so it can itself be applied
+to an argument. Unknown argument positions are invariant.
+
+`inferred` shows that the computed table includes every sign of every
+parameter occurrence. It requires the row numbering to point back to the
+corresponding member and parameter. `ordered` proves that interpretation
+respects the signs, reversing the order at function inputs. At a recursive
+application, both the family and its arguments can change. The argument
+relation comes from the referenced member's row. In particular a phantom
+argument can change arbitrarily.
+
+If all recursive occurrences pass the positive-position check,
+`equations_hold` takes the intersection of all families closed under the
+payload operation. Monotonicity proves that applying the operation to this
+intersection gives back the same family. This solves every member at
+every argument together. The nested example derives covariance and the
+equation for `Nest[Nest[A]]` from its tree.
+
+`instantiate` reads a saturated spine of proper type arguments from an
+explicit term's type. It identifies each argument by its position, then
+derives the constructor and projection rules for that instance. A hidden
+constructor must supply the right number of witnesses and a value checked
+at those witnesses. The projector yields the continuation encoding and
+keeps the witnesses hidden. The same atom interpretation can be used
+throughout a list of explicit declarations.
+
+## Linking explicit declarations
+
+[Declarations.lean](../../verification/lean/KioPrime/Declarations.lean)
+starts with a finite list of signatures and explicit term bodies. A slot
+refers to an imported value or an earlier declaration. The latest binding
+has index zero. `accepts` checks each signature at kind `*` and compares
+it with the type inferred for the body **before** adding the new slot.
+This checks unused bodies too.
+
+The linker substitutes the earlier expressions into the next body. A
+reference under a binder uses the lifted substitution. `explicit` derives
+the corresponding `Checked` judgment from successful inference. By
+induction over the list, `linked` then shows that every linked expression
+belongs to the candidate of its signature. The base case can use opaque
+variables for imports, or any previously verified environment with the
+declared types. `entry_normalizes` gives termination at each occupied slot.
+`use_checked` permits a resolved operation to consume the linked values.
+
+For an extension by `n` declarations, `stable` proves that reading slot
+`i+n` gives exactly the earlier signature and linked expression at `i`.
+Termination alone would also hold if an old value were silently replaced
+by a fresh neutral of the same type. The equality checks rule that out.
+This argument starts with resolved identities and explicit instantiations.
+It requires resolution to retain each earlier binding when assigning slots.
+The substitution describes unfolding for the normalization argument. It
+does not evaluate a host action when binding a function.
+
 ## Correspondence and checks
 
 The [driver](../../verification/lean/KioPrime/NormalizationExamples.lean)
 specializes a polymorphic identity at its own type under a lambda. It also
 checks the equation `Nest[A] = A | Nest[Nest[A]]` for a covariant family.
-The recursive call uses a different argument computed by the same family.
+Both compilers check this declaration, a mutually recursive pair with
+contravariant parameters and two rejected occurrences, one in a function
+input and one under an abstract constructor.
+The declaration examples render the same entries checked in Lean as
+source for both compilers. They apply a polymorphic identity to a pair,
+add a caller and try an incorrect specialization at unit.
 
 The first theorem starts with the existing `HasType` derivation. The second
-starts after resolution and interpretation. Each payload operator must
-respect its declared variances. Mapping an arbitrary source module to
+starts after resolution and interpretation. For the recursive trees above,
+Lean derives the interpretation. An additional operator in the abstract
+model needs its own variance argument. Mapping an arbitrary source module to
 these inputs still requires the written arguments for declaration order,
 alias expansion, grouped arguments, intrinsic specialization, Boolean roles
 and the correspondence of the slot table to the resolved declarations.
@@ -123,4 +188,5 @@ Neither theorem verifies Rust or executes foreign code.
 Run `kio-ci test run verify-proofs` with the [proof tools](../../verification/README.md).
 The Lean-only command is `sh verification/lean/check.sh --model-only`.
 The gate checks the [axiom lists](../../verification/lean/KioPrime/normalization-axioms.expected)
-and rejects a missing type-application stage and exchanged injection handlers.
+and rejects a missing type-application stage, exchanged injection handlers,
+a covariant function input and a covariant abstract argument.

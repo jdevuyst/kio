@@ -1,3 +1,4 @@
+import KioSurface.AliasArguments
 import KioSurface.Fuel
 
 open Kio.StructuralRecursion Kio.StructuralRecursion.Fuel
@@ -6,6 +7,31 @@ open Kio.StructuralRecursion Kio.StructuralRecursion.Fuel
 #print axioms measured
 #print axioms exact_entry
 #print axioms accepts
+
+open Kio.AliasArguments
+
+#print axioms count_exact
+#print axioms collect_exact
+#print axioms finish_exact
+#print axioms split_exact
+#print axioms formal_order
+#print axioms bind_exact
+
+private def forestAt : Nat → List (Rope Nat)
+  | 0 => [.leaf [], .leaf [1], .leaf [2, 3, 2]]
+  | d + 1 =>
+    let smaller := forestAt d
+    forestAt 0 ++ smaller.flatMap fun x => smaller.map fun y => .concat x y
+
+private def encode : Rope Nat → String
+  | .leaf xs => "[" ++ String.intercalate "," (xs.map toString) ++ "]"
+  | .concat a b => "+" ++ encode a ++ encode b
+
+private def argumentCases (file : IO.FS.Handle) : IO Unit := do
+  for r in forestAt 2 do
+    for t in [r, formal r [4] (.leaf [5]), formal (.leaf [6]) [7] r] do
+      let fields := encode t :: (collect [] [t]).map toString
+      file.putStrLn (String.intercalate " " fields)
 
 private def leaves (max : Nat) : List (String × Value) :=
   [("unit", .scalar), ("bool", .scalar), ("int", .scalar), ("float", .scalar),
@@ -34,7 +60,8 @@ private def row (m : Measures Value) (label : String) (v : Value) : String :=
   String.intercalate " " (label :: ((m.initial v :: m.recursive v :: results).map render))
 
 def main (args : List String) : IO Unit := do
-  let [out] := args | throw (IO.userError "expected the measurement table path")
+  let [out, ropes] := args | throw (IO.userError "expected measurement and argument table paths")
+  IO.FS.withFile ropes .write argumentCases
   let max := USize.size - 1
   let m := valueMeasures max
   let seeds := leaves max

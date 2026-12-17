@@ -20,6 +20,96 @@ fn make_right_handler() -> String -> . {
   .(_value: String) -> . { print("right invoke\n"[String]) };
 }
 
+fn source(value: String | String | String | String) -> String | String | String | String {
+  print("source "[String]);
+  value;
+}
+
+fn handler(name: String) -> String -> String {
+  print("make "[String]);
+  print(name);
+  .(value: String) -> String { print("call "[String]); print(name); value };
+}
+
+fn choose(value: String | String | String | String) -> String {
+  __either__[String][String | String | String][String] (
+    , source(value)
+    , handler("A "[String])
+    , .(tail: String | String | String) {
+        __either__[String][String | String][String] (
+          , tail
+          , .(b: String) { print("call B "[String]); b }
+          , .(pair: String | String) {
+              __either__[String][String][String](pair, handler("C "[String]), handler("D "[String]));
+            }
+          );
+      }
+    );
+}
+
+fn rest(value: String | String | String) {
+  print(choose(__right__[String][String | String | String](value)));
+}
+
+fn observe(rest: String | String | String) -> String -> String {
+  __either__[String][String | String][String -> String] (
+    , rest
+    , .(_c: String) { handler("C here "[String]) }
+    , .(_later: String | String) { handler("C later "[String]) }
+    );
+}
+
+fn staged(value: String | String | String | String | String) -> String {
+  __either__[String][String | String | String | String][String] (
+    , value
+    , handler("A "[String])
+    , .(tail: String | String | String | String) {
+        __either__[String][String | String | String][String] (
+          , tail
+          , .(b: String) { print("call B "[String]); b }
+          , .(rest: String | String | String) {
+              __either__[String][String | String][String] (
+                , rest
+                , observe(rest)
+                , .(pair: String | String) {
+                    __either__[String][String][String] (
+                      , pair
+                      , handler("D "[String])
+                      , handler("E "[String])
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+fn suffix(value: String | String | String) {
+  print (
+    , staged (
+        , __right__[String][String | String | String | String] (
+            , __right__[String][String | String | String](value)
+            )
+        )
+    );
+}
+
 pub fn main() {
   __either__[Bool][String][.](scrutinee(), make_left_handler(), make_right_handler());
+  print(choose(__left__[String][String | String | String]("one\n"[String])));
+  rest(__left__[String][String | String]("two\n"[String]));
+  rest(__right__[String][String | String](__left__[String][String]("three\n"[String])));
+  rest(__right__[String][String | String](__right__[String][String]("four\n"[String])));
+  print(staged(__left__[String][String | String | String | String]("first\n"[String])));
+  print (
+    , staged (
+        , __right__[String][String | String | String | String] (
+            , __left__[String][String | String | String]("second\n"[String])
+            )
+        )
+    );
+  suffix(__left__[String][String | String]("third\n"[String]));
+  suffix(__right__[String][String | String](__left__[String][String]("fourth\n"[String])));
+  suffix(__right__[String][String | String](__right__[String][String]("fifth\n"[String])));
 }

@@ -63,7 +63,12 @@ second = probe.create(host).api
 box = Box()
 alias = {"left": None, "right": None}
 pair = {"left": box, "right": alias}
+assert api.grouped(None, alias) == alias
+bad(lambda: api.grouped(1, alias), "grouped", "argument 1", "unit")
+bad(lambda: api.grouped(None, {"left": None, "right": 1}), "grouped", "argument 2.right", "unit")
 bad(lambda: api.discard(lambda _: 1), "discard", "callback", "result", "unit")
+# The callback must return through bounce before discard sees the result.
+bad(lambda: api.discard(api.bounce(lambda _: 1)), "bounce", "callback", "result", "unit")
 assert host.calls == []
 bad(lambda: api.bounce(lambda _: True)(None), "bounce", "result", "unit")
 bad(lambda: api.relay(probe.kio_lift_stage(Stage())).advance(), "advance", "result", "callback")

@@ -16,5 +16,10 @@ func main() {
 	b.Deliver(saved)
 	a.Deliver(b.Capture())
 	b.Deliver(saved)
+	chain := b.Relay(saved)
+	c := probe.New(host("C")).Api
+	c.Deliver(chain)
+	a.Deliver(chain)
+	b.Deliver(c.Relay(a.Relay(chain)))
 	fmt.Println()
 }

@@ -461,8 +461,13 @@ Before writing the emitter, work through all five
 [backend proof obligations](../../topics/emit.md#backend-proof-obligations).
 Identify what each shared theorem leaves to this target. Supply the required
 proofs and evidence with the implementation, update the emitter map and
-proof index, and run the affected proof checks. Include a client that
-passes a saved callback between live instances. A successful host build
+proof index, and run the affected proof checks. Include the partially
+flattened sum in both the emitter and host checks. Demonstrate that the
+runner detects a wrong handler even when the payload survives.
+Pass a saved callback between live instances. Exercise each supported
+ownership mode. For checked crossings, distinguish the order of result
+checks through two operations and revisit a suspended instance.
+A successful host build
 does not establish that an erased implementation matches its declaration.
 
 ## Step 2 — The body model and the FFI skin

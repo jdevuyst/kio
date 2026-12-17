@@ -1,0 +1,125 @@
+use vstd::prelude::*;
+
+verus! {
+
+// Identity of each recursively recovered operand and the fresh binding
+// chosen at its staging site. Recursive recovery can allocate other names
+// between sites. Nothing assumes consecutive or ordered identifiers.
+struct Operand {
+    result: usize,
+    fresh: usize,
+    immediate: bool,
+    pure: bool,
+}
+
+enum Use {
+    Direct(usize),
+    Binding(usize),
+}
+
+struct StagedValue {
+    name: usize,
+    value: Use,
+}
+
+struct Plan {
+    staged: Vec<StagedValue>,
+    subject: Use,
+    left: (usize, Option<usize>),
+    right: (usize, Option<usize>),
+}
+
+spec fn binding(x: &Operand) -> StagedValue {
+    StagedValue { name: x.fresh, value: Use::Direct(x.result) }
+}
+
+spec fn need_subject(s: &Operand, l: &Operand, r: &Operand) -> bool {
+    !(l.pure && r.pure) && !s.immediate
+}
+
+spec fn select(yes: bool, x: &Operand) -> Seq<StagedValue> {
+    if yes { seq![binding(x)] } else { seq![] }
+}
+
+fn expr_is_immediate_value(x: &Operand) -> (result: bool)
+    ensures result == x.immediate
+{
+    x.immediate
+}
+
+fn enriched_local_path(name: &usize) -> (result: Use)
+    ensures result == Use::Binding(*name)
+{
+    Use::Binding(*name)
+}
+
+// Folding from the last binding adds each let outside the previous
+// body. Reading the outermost initializer first restores push order.
+spec fn order(staged: Seq<StagedValue>, tail: Seq<StagedValue>) -> Seq<StagedValue>
+    decreases staged.len()
+{
+    if staged.len() == 0 { tail } else {
+        order(staged.drop_last(), seq![staged.last()] + tail)
+    }
+}
+
+proof fn fold_order(staged: Seq<StagedValue>, tail: Seq<StagedValue>)
+    ensures order(staged, tail) == staged + tail
+    decreases staged.len()
+{
+    if staged.len() != 0 {
+        fold_order(staged.drop_last(), seq![staged.last()] + tail);
+        assert(staged.drop_last() + (seq![staged.last()] + tail) =~= staged + tail);
+    } else {
+        assert(tail =~= staged + tail);
+    }
+}
+
+struct Recoverer {}
+
+impl Recoverer {
+    fn recover_expr(&self, x: &Operand) -> (result: Use)
+        ensures result == Use::Direct(x.result)
+    {
+        Use::Direct(x.result)
+    }
+
+    fn evaluation_is_pure(&self, x: &Operand) -> (result: bool)
+        ensures result == x.pure
+    {
+        x.pure
+    }
+
+    fn stage_call_value(&self, value: &Operand, staged: &mut Vec<StagedValue>) -> (name: usize)
+        ensures
+            name == value.fresh,
+            final(staged)@ == old(staged)@.push(binding(value)),
+    {
+STAGE
+    }
+
+    fn recover_or_stage_call_value(&self, value: &Operand, staged: &mut Vec<StagedValue>) -> (u: Use)
+        ensures
+            u == (if value.immediate { Use::Direct(value.result) } else { Use::Binding(value.fresh) }),
+            final(staged)@ == old(staged)@ + select(!value.immediate, value),
+    {
+SUBJECT
+    }
+
+    fn plan(&self, values: [&Operand; 3]) -> (p: Plan)
+        ensures
+            p.staged@ == select(need_subject(values[0], values[1], values[2]), values[0])
+                + select(!values[1].pure, values[1]) + select(!values[2].pure, values[2]),
+            p.subject == (if need_subject(values[0], values[1], values[2]) {
+                Use::Binding(values[0].fresh)
+            } else {
+                Use::Direct(values[0].result)
+            }),
+            p.left == (values[1].result, if values[1].pure { None } else { Some(values[1].fresh) }),
+            p.right == (values[2].result, if values[2].pure { None } else { Some(values[2].fresh) }),
+    {
+PLAN
+    }
+}
+
+}

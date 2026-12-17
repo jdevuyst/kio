@@ -1,0 +1,4 @@
+'Kio.Fold.cursor' depends on axioms: [propext]
+'Kio.Fold.agrees' depends on axioms: [propext, Quot.sound]
+'Kio.Fold.order' depends on axioms: [propext, Quot.sound]
+'Kio.Fold.total' depends on axioms: [propext, Quot.sound]

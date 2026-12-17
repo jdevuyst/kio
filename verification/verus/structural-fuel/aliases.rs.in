@@ -1,0 +1,100 @@
+// One occurrence per visited view, including each redirection. The
+// materializer supplies child contexts and argument sequences.
+struct Head {
+    bare: bool,
+    neutral: bool,
+    ambient: bool,
+    bound: bool,
+}
+
+enum Redirect {
+    Formal { selected: Box<ViewTy> },
+    Alias { body: Box<ViewTy> },
+}
+
+enum ViewTy {
+    Unit {},
+    Bottom {},
+    Infer {},
+    Function { param: Box<ViewTy>, ret: Box<ViewTy> },
+    Product { left: Box<ViewTy>, right: Box<ViewTy> },
+    Sum { left: Box<ViewTy>, right: Box<ViewTy> },
+    Forall { body: Box<ViewTy> },
+    Path { segments: Head, args: Vec<ViewTy>, appended: Vec<ViewTy>, redirect: Option<Redirect> },
+    Goal { args: Vec<ViewTy>, appended: Vec<ViewTy> },
+}
+
+spec fn unfolded(t: &ViewTy, entry: bool) -> Budget
+    decreases t
+{
+    match t {
+        ViewTy::Infer {} => bad(),
+        ViewTy::Unit {} | ViewTy::Bottom {} => atom(1),
+        ViewTy::Function { param, ret } =>
+            plus(atom(1), plus(unfolded(param, entry), unfolded(ret, entry))),
+        ViewTy::Sum { left, right } | ViewTy::Product { left, right } =>
+            plus(atom(1), plus(unfolded(left, entry), unfolded(right, entry))),
+        ViewTy::Forall { body } => plus(atom(1), unfolded(body, entry)),
+        ViewTy::Path { segments: h, args, appended, redirect } => match redirect {
+            Some(Redirect::Formal { selected }) => plus(atom(0), unfolded(selected, entry)),
+            Some(Redirect::Alias { body }) => plus(atom(0), unfolded(body, entry)),
+            None => if h.bare && h.ambient && !h.bound && h.neutral {
+                if entry { atom(1) } else { bad() }
+            } else {
+                plus(atom(1), plus(view_args(args, 0, entry), view_args(appended, 0, entry)))
+            },
+        },
+        ViewTy::Goal { args, appended } =>
+            plus(atom(1), plus(view_args(args, 0, entry), view_args(appended, 0, entry))),
+    }
+}
+
+spec fn view_args(args: &Vec<ViewTy>, i: nat, entry: bool) -> Budget
+    decreases args, args@.len() - i
+{
+    if i >= args@.len() { empty() } else {
+        plus(unfolded(&args@[i as int], entry), view_args(args, i + 1, entry))
+    }
+}
+
+spec fn views(xs: Seq<&ViewTy>, entry: bool) -> Budget
+    decreases xs.len()
+{
+    if xs.len() == 0 { empty() } else {
+        plus(unfolded(xs.last(), entry), views(xs.drop_last(), entry))
+    }
+}
+
+proof fn push_view(xs: Seq<&ViewTy>, t: &ViewTy, entry: bool)
+    ensures views(xs.push(t), entry) == plus(unfolded(t, entry), views(xs, entry))
+{
+    assert(xs.push(t).drop_last() =~= xs);
+    assert(xs.push(t).last() == t);
+}
+
+fn extend_views<'a>(p: &mut Vec<&'a ViewTy>, args: &'a Vec<ViewTy>, entry: bool)
+    ensures views(final(p)@, entry) ==
+        plus(view_args(args, 0, entry), views(old(p)@, entry))
+{
+    let mut i = args.len();
+    while i > 0
+        invariant
+            i <= args.len(),
+            views(p@, entry) == plus(view_args(args, i as nat, entry), views(old(p)@, entry)),
+        decreases i
+    {
+        i -= 1;
+        let ghost prev = p@;
+        p.push(&args[i]);
+        assert(p@.drop_last() =~= prev);
+        assert(p@.last() == &args@[i as int]);
+        assert(view_args(args, i as nat, entry) ==
+            plus(unfolded(&args@[i as int], entry), view_args(args, i as nat + 1, entry)));
+    }
+}
+
+fn materialized_node_measure(root: &ViewTy, initial: bool) -> (r: Option<usize>)
+    ensures r == answer(0, unfolded(root, initial))
+{
+MATERIALIZED
+}

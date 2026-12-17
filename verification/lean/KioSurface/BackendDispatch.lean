@@ -75,4 +75,33 @@ theorem fused_call (c : Encoding V) (input : Run σ E V)
   cases (produce first h) with
   | mk t s a => cases a <;> simp
 
+/- When the next two handlers are computed, the recovered match stops.
+   Its final arm receives the still-tagged pair. Neither factory may run
+   on an earlier arm, even if its result would be discarded. -/
+def resumePair (c : Encoding V) (l r : Factory σ E (Arm σ E V R)) : Arm σ E V R :=
+  fun tail => dispatch (ret (c.view tail)) l r
+
+theorem stopped_chain (c : Encoding V) (l r : Factory σ E (Arm σ E V R))
+    (early : List (Arm σ E V R)) (x : V) (i : Nat) (h : i ≤ early.length + 1) :
+    switchBody c (resumePair c l r) early (encode c (early.length + 1) i x) =
+      some (if hi : i < early.length then early[i] x else
+        strictEither (ret (if i = early.length then Sum.inl x else Sum.inr x)) l r) := by
+  rw [switch_original]
+  induction early generalizing i with
+  | nil =>
+    cases i with
+    | zero => simp [original, resumePair, encode, c.onLeft, either_order]
+    | succ i => simp [original, resumePair, encode, c.onRight, either_order]
+  | cons f rest ih =>
+    cases i with
+    | zero =>
+      simp only [List.length_cons, encode, c.onLeft, original, Nat.zero_lt_succ, dite_true,
+        List.getElem_cons_zero]
+      rfl
+    | succ i =>
+      have step := Option.some.inj (ih i (by simpa using h))
+      simp only [List.length_cons, encode, original, c.onRight, Nat.succ_lt_succ_iff,
+        List.getElem_cons_succ, Nat.succ.injEq]
+      exact congrArg some step
+
 end Kio.Backend

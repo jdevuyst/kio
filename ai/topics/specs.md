@@ -93,7 +93,11 @@ the property and the required form of proof in the owning guidance. Apply it
 to every new or changed member in the same change. Show that the production
 path satisfies the premises of a shared proof, or supply the missing argument
 in the required form. Include new machine-checked cases in the owning
-verification target. A gap in a required proof remains open until covered.
+verification target. For Lean, import the theorem from a checked driver
+and inspect its transitive axioms. For Verus, identify the verified
+functions and contracts supplied by external bodies. Show how a wrong
+result would fail the check. A gap in a required proof remains open
+until covered.
 
 For a new cache, state when reuse is equivalent to recomputation. Revisit the
 argument when its keys, dependencies, invalidation or publication rules

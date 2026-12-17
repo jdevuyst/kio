@@ -1,0 +1,6 @@
+'Kio.AliasExpansion.termination' depends on axioms: [propext]
+'Kio.AliasExpansion.reflected' depends on axioms: [propext, Quot.sound]
+'Kio.AliasExpansion.unique' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.AliasExpansion.sound' depends on axioms: [propext, Quot.sound]
+'Kio.AliasExpansion.eventually' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.AliasExpansion.stable' depends on axioms: [propext, Classical.choice, Quot.sound]

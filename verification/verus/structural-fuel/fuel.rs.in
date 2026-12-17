@@ -2,34 +2,294 @@ use vstd::prelude::*;
 
 verus! {
 
-fn accepts(next: &usize, current_measure: usize, root_measure: usize) -> (ok: bool)
-    ensures ok == ((*next as int) + 1 <= if current_measure < root_measure {
-        current_measure as int
-    } else {
-        root_measure as int
-    }),
-{
-    DESCENT
+// Reflected types supply their two readings after alias resolution.
+// They may disagree or be unavailable. Projected types use the actual walk.
+struct Handle { entry: Option<usize>, edge: Option<usize> }
+struct EvalCtx {}
+enum Value {
+    Unit,
+    Bool(bool),
+    IntAtom((), ()),
+    FloatAtom((), ()),
+    StrAtom(()),
+    CheckedTerm(()),
+    DiagnosticText(()),
+    ReflTypeVar(()),
+    ReflTypeName {},
+    ReflType(Handle),
+    ReflTypeArity(usize),
+    Data(Data),
+    EvalClosure {},
+    StructuralRecur {},
+    Primitive(()),
+    NewtypeMember(()),
+    Atom(()),
+    CaseSplit {},
+    Seq {},
+    Stuck((), ()),
+    StuckType((), ()),
+    Projected(Projected),
 }
 
-fn increment(arity: &usize) -> (out: Option<usize>)
-    ensures
-        match out {
-            Some(n) => n as int == *arity as int + 1,
-            None => *arity == usize::MAX,
-        },
-{
-    SUCCESSOR
+struct Data {
+    helper: Option<()>,
+    incomplete: Option<()>,
+    fills: bool,
+    fields: Vec<Value>,
 }
 
-fn accumulate(total: usize, measure: usize) -> (out: Option<usize>)
-    ensures
-        match out {
-            Some(n) => n as int == total as int + measure as int,
-            None => total as int + measure as int > usize::MAX as int,
-        },
+impl Data {
+    fn structural_recur_identity(&self) -> (r: Option<()>)
+        ensures r == self.helper
+    { self.helper }
+    fn incomplete_observation(&self) -> (r: Option<()>)
+        ensures r == self.incomplete
+    { self.incomplete }
+    fn is_fills_capability(&self) -> (r: bool)
+        ensures r == self.fills
+    { self.fills }
+    fn args(&self) -> (r: &Vec<Value>)
+        ensures *r == self.fields
+    { &self.fields }
+    spec fn blocked(&self) -> bool {
+        self.incomplete.is_some() || self.helper.is_some() || self.fills
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FuelMeasureMode { Initial, Recursive }
+
+impl Handle {
+    spec fn read(&self, m: FuelMeasureMode) -> Option<usize> {
+        if m == FuelMeasureMode::Initial { self.entry } else { self.edge }
+    }
+}
+
+fn refl_type_measure(h: &Handle, _ctx: &EvalCtx, mode: FuelMeasureMode) -> (r: Option<usize>)
+    ensures r == h.read(mode)
 {
-    ADD
+    match mode {
+        FuelMeasureMode::Initial => h.entry,
+        FuelMeasureMode::Recursive => h.edge,
+    }
+}
+
+BUDGET
+
+spec fn observation(handle: &Handle, nested: bool, mode: FuelMeasureMode) -> Budget {
+    if nested { atom(1) } else {
+        match handle.read(mode) { Some(w) => atom(w as nat), None => bad() }
+    }
+}
+
+spec fn tree(v: &Value, nested: bool, mode: FuelMeasureMode) -> Budget
+    decreases v
+{
+    match v {
+        Value::Unit | Value::Bool(_) | Value::IntAtom(_, _) | Value::FloatAtom(_, _) |
+        Value::StrAtom(_) | Value::CheckedTerm(_) | Value::DiagnosticText(_) |
+        Value::ReflTypeVar(_) | Value::ReflTypeName { .. } => atom(1),
+        Value::ReflTypeArity(n) => atom(*n as nat + 1),
+        Value::ReflType(h) => observation(h, nested, mode),
+        Value::Projected(p) => if nested { atom(1) } else {
+            match p.count(mode == FuelMeasureMode::Initial) {
+                Some(w) => atom(w as nat), None => bad(),
+            }
+        },
+        Value::Data(d) => if d.blocked() { bad() } else {
+            plus(atom(1), children(&d.fields, 0, mode))
+        },
+        _ => bad(),
+    }
+}
+
+spec fn children(xs: &Vec<Value>, i: nat, m: FuelMeasureMode) -> Budget
+    decreases xs, xs@.len() - i
+{
+    if i >= xs@.len() { empty() } else {
+        plus(tree(&xs@[i as int], true, m), children(xs, i + 1, m))
+    }
+}
+
+spec fn stack(xs: Seq<(&Value, bool)>, m: FuelMeasureMode) -> Budget
+    decreases xs.len()
+{
+    if xs.len() == 0 { empty() } else {
+        plus(tree(xs.last().0, xs.last().1, m), stack(xs.drop_last(), m))
+    }
+}
+
+// Explicit iterator semantics for extend(args.iter().rev().map(...)).
+fn extend<'a>(p: &mut Vec<(&'a Value, bool)>, xs: &'a Vec<Value>, m: FuelMeasureMode)
+    ensures stack(final(p)@, m) == plus(children(xs, 0, m), stack(old(p)@, m))
+{
+    let mut i = xs.len();
+    while i > 0
+        invariant
+            i <= xs.len(),
+            stack(p@, m) == plus(children(xs, i as nat, m), stack(old(p)@, m)),
+        decreases i
+    {
+        i -= 1;
+        let ghost prev = p@;
+        p.push((&xs[i], true));
+        assert(p@.drop_last() =~= prev);
+        assert(p@.last() == (&xs@[i as int], true));
+        assert(children(xs, i as nat, m) == plus(tree(&xs@[i as int], true, m),
+            children(xs, i as nat + 1, m)));
+    }
+}
+
+fn fuel_measure(value: &Value, ctx: &EvalCtx) -> (r: Option<usize>)
+    ensures r == answer(0, tree(value, false, FuelMeasureMode::Recursive)),
+{
+RECURSIVE
+}
+
+fn initial_fuel_measure(value: &Value, ctx: &EvalCtx) -> (r: Option<usize>)
+    ensures r == answer(0, tree(value, false, FuelMeasureMode::Initial)),
+{
+INITIAL
+}
+
+fn descending_fuel_measure(fuel: &Value, current_measure: usize, root_measure: usize, ctx: &EvalCtx)
+    -> (r: Option<usize>)
+    ensures r == match answer(0, tree(fuel, false, FuelMeasureMode::Recursive)) {
+        Some(n) if n as int + 1 <= (if current_measure < root_measure {
+            current_measure as int
+        } else {
+            root_measure as int
+        }) => Some(n),
+        _ => None,
+    },
+{
+DESCENT
+}
+
+fn fuel_measure_with_mode(root: &Value, ctx: &EvalCtx, mode: FuelMeasureMode) -> (r: Option<usize>)
+    ensures r == answer(0, tree(root, false, mode)),
+{
+    let value = root;
+BODY
+}
+
+// Only the child links and constructors are observable to this walk.
+// Unresolved applications are opaque even if they carry arguments.
+enum Type {
+    Unit {},
+    Bottom {},
+    Goal {},
+    Infer {},
+    Product { left: Box<Type>, right: Box<Type> },
+    Sum { left: Box<Type>, right: Box<Type> },
+    Function { param: Box<Type>, ret: Box<Type> },
+    Forall { body: Box<Type> },
+    Path { args: Vec<Type> },
+}
+
+spec fn projected(t: &Type, entry: bool) -> Budget
+    decreases t
+{
+    match t {
+        Type::Goal {} | Type::Infer {} => if entry { atom(0) } else { bad() },
+        Type::Unit {} | Type::Bottom {} => atom(1),
+        Type::Function { param, ret } =>
+            plus(atom(1), plus(projected(param, entry), projected(ret, entry))),
+        Type::Sum { left, right } | Type::Product { left, right } =>
+            plus(atom(1), plus(projected(left, entry), projected(right, entry))),
+        Type::Forall { body } => plus(atom(1), projected(body, entry)),
+        Type::Path { args } => plus(atom(1), arguments(args, 0, entry)),
+    }
+}
+
+spec fn arguments(args: &Vec<Type>, i: nat, entry: bool) -> Budget
+    decreases args, args@.len() - i
+{
+    if i >= args@.len() { empty() } else {
+        plus(projected(&args@[i as int], entry), arguments(args, i + 1, entry))
+    }
+}
+
+spec fn type_stack(xs: Seq<&Type>, entry: bool) -> Budget
+    decreases xs.len()
+{
+    if xs.len() == 0 { empty() } else {
+        plus(projected(xs.last(), entry), type_stack(xs.drop_last(), entry))
+    }
+}
+
+proof fn push_law(xs: Seq<&Type>, t: &Type, entry: bool)
+    ensures type_stack(xs.push(t), entry) ==
+        plus(projected(t, entry), type_stack(xs, entry))
+{
+    assert(xs.push(t).drop_last() =~= xs);
+    assert(xs.push(t).last() == t);
+}
+
+fn extend_types<'a>(p: &mut Vec<&'a Type>, args: &'a Vec<Type>, entry: bool)
+    ensures type_stack(final(p)@, entry) ==
+        plus(arguments(args, 0, entry), type_stack(old(p)@, entry))
+{
+    let mut i = args.len();
+    while i > 0
+        invariant
+            i <= args.len(),
+            type_stack(p@, entry) ==
+                plus(arguments(args, i as nat, entry), type_stack(old(p)@, entry)),
+        decreases i
+    {
+        i -= 1;
+        let ghost prev = p@;
+        p.push(&args[i]);
+        assert(p@.drop_last() =~= prev);
+        assert(p@.last() == &args@[i as int]);
+        assert(arguments(args, i as nat, entry) ==
+            plus(projected(&args@[i as int], entry), arguments(args, i as nat + 1, entry)));
+    }
+}
+
+fn projected_type_measure(root: &Type, unresolved_children_are_zero: bool) -> (r: Option<usize>)
+    ensures r == answer(0, projected(root, unresolved_children_are_zero)),
+{
+    let ty = root;
+PROJECT
+}
+
+struct Carrier { specialization: Type }
+
+impl Type {
+    fn ty(&self) -> (r: &Self) ensures r == self { self }
+    fn as_type(&self) -> (r: &Self) ensures r == self { self }
+}
+
+enum ProjectedValueKind {
+    Type(Carrier),
+    CheckedRecipe(()),
+}
+struct Projected(ProjectedValueKind);
+
+impl Projected {
+    spec fn count(&self, entry: bool) -> Option<usize> {
+        match &self.0 {
+            ProjectedValueKind::CheckedRecipe(_) => Some(1),
+            ProjectedValueKind::Type(t) => match &t.specialization {
+                Type::Goal {} | Type::Infer {} => None,
+                ty => answer(0, projected(ty, entry)),
+            },
+        }
+    }
+
+    fn structural_measure(&self) -> (r: Option<usize>)
+        ensures r == self.count(false),
+    {
+EDGE_METHOD
+    }
+
+    fn initial_structural_measure(&self) -> (r: Option<usize>)
+        ensures r == self.count(true),
+    {
+ENTRY_METHOD
+    }
 }
 
 fn successor(prev: usize) -> (out: usize)

@@ -1,4 +1,5 @@
 import KioSurface.Implementation
+import KioSurface.MacroReuse
 import KioPrime.Render
 
 open Kio.Prime Kio.Surface Kio.Prime.Examples Kio.Surface.Implementation
@@ -116,6 +117,11 @@ end MacroCases
 #print axioms Kio.Surface.elaborate_sound
 #print axioms Kio.Surface.opposite_open_action_orders
 #print axioms Kio.Surface.known_shared_action_orders
+#print axioms Kio.Surface.Reuse.guarded
+#print axioms Kio.Surface.Reuse.replay
+#print axioms Kio.Surface.Reuse.call
+#print axioms Kio.Surface.Reuse.reuse
+#print axioms Kio.Surface.Reuse.caller_replay
 
 def main (args : List String) : IO Unit := do
   let [output] := args | throw (IO.userError "expected sample table path")

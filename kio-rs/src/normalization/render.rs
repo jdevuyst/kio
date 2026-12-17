@@ -8,10 +8,8 @@ use super::{
     DataConstructorIdentity, EvalAstExpr, EvalFunction, EvalFunctionOrigin, NewtypeCtorIdentity,
     StructuralRecurDataIdentity, Value, collect_value_param_names,
 };
-#[cfg(any(feature = "repl-core", test))]
-use super::{module_import_path, module_path_string};
+use super::{EvalPhase, module_import_path, module_path_string};
 use crate::ast::{CallArg, Expr};
-#[cfg(any(feature = "repl-core", test))]
 use crate::ast::{ImportKind, Module};
 use crate::comptime::ComptimeBuiltin;
 
@@ -24,18 +22,44 @@ use crate::comptime::ComptimeBuiltin;
 /// atoms) print as their source form; `Stuck` applications render as
 /// `callee(arg, …)`; closures print as source-shaped Kio' expressions.
 pub fn value_to_string(v: &Value) -> String {
+    value_to_string_in_module(v, None)
+}
+
+pub(crate) fn value_to_string_in_module(v: &Value, module: Option<&Module<EvalPhase>>) -> String {
     ValueRenderer {
-        newtype_type_heads: None,
+        diagnostic_module: module,
+        reference_heads: None,
         render_closure_origins: false,
         remaining_capture_depth: None,
     }
     .render(v)
 }
 
+fn selective_name<'a, P: crate::ast::Phase>(
+    module: &'a Module<P>,
+    owner: &str,
+    name: &str,
+    allowed: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    module.imports.iter().find_map(|import| {
+        let ImportKind::Selective { items, from } = &import.kind else {
+            return None;
+        };
+        if module_import_path(from) != owner {
+            return None;
+        }
+        items
+            .iter()
+            .filter(|item| item.as_name() == Some(name))
+            .filter_map(crate::ast::ImportItem::as_local_name)
+            .find(|name| allowed(name))
+    })
+}
+
 /// Render a residual value in the scope of `module` for the REPL.
 ///
-/// Evaluator values preserve the declaration identity of newtype
-/// constructors and projectors. A residual can originate in an inlined
+/// Evaluator values preserve the declaration identity of opaque host
+/// functions, newtype constructors and projectors. A residual can originate in an inlined
 /// function from another module, where its source-local import alias has no
 /// meaning in the REPL's current module. Re-spell those exact identities
 /// through the current scope and introduce ordinary qualified imports only
@@ -50,25 +74,13 @@ where
 
     let current_module = module_path_string(module);
     let mut requalifier = crate::pass::typecheck_core::PrimeTypeRequalifier::new(module);
-    let mut newtype_type_heads = BTreeMap::new();
-    for (owner, type_name) in &scan.referenced_newtypes {
+    let mut reference_heads = BTreeMap::new();
+    for (owner, name) in &scan.references {
         let forbidden = scan.forbidden_for_owner(owner);
         let local = if owner == &current_module {
-            (!forbidden.contains(type_name)).then_some(type_name.as_str())
+            (!forbidden.contains(name)).then_some(name.as_str())
         } else {
-            module.imports.iter().find_map(|import_| {
-                let ImportKind::Selective { items, from } = &import_.kind else {
-                    return None;
-                };
-                if module_import_path(from) != *owner {
-                    return None;
-                }
-                items
-                    .iter()
-                    .filter(|item| item.as_name() == Some(type_name.as_str()))
-                    .filter_map(crate::ast::ImportItem::as_local_name)
-                    .find(|name| !forbidden.contains(*name))
-            })
+            selective_name(module, owner, name, |local| !forbidden.contains(local))
         };
         let head = if let Some(local) = local {
             local.to_owned()
@@ -76,14 +88,15 @@ where
             format!(
                 "{}.{}",
                 requalifier.ensure_module_import_avoiding(owner, &forbidden),
-                type_name
+                name
             )
         };
-        newtype_type_heads.insert((owner.clone(), type_name.clone()), head);
+        reference_heads.insert((owner.clone(), name.clone()), head);
     }
 
     let expression = ValueRenderer {
-        newtype_type_heads: Some(&newtype_type_heads),
+        diagnostic_module: None,
+        reference_heads: Some(&reference_heads),
         render_closure_origins: true,
         remaining_capture_depth: None,
     }
@@ -104,31 +117,32 @@ where
 #[cfg(any(feature = "repl-core", test))]
 #[derive(Default)]
 struct ReplReferenceScan {
-    referenced_newtypes: BTreeSet<(String, String)>,
+    references: BTreeSet<(String, String)>,
     forbidden_by_owner: BTreeMap<String, BTreeSet<String>>,
     atom_heads: BTreeSet<String>,
 }
 
 #[cfg(any(feature = "repl-core", test))]
 impl ReplReferenceScan {
-    fn record_newtype<'a>(
-        &mut self,
-        identity: &NewtypeCtorIdentity,
-        bound: impl Iterator<Item = &'a String>,
-    ) {
-        self.referenced_newtypes
-            .insert((identity.module_path.clone(), identity.type_name.clone()));
+    fn record(&mut self, owner: &str, name: &str, bound: &[String]) {
+        self.references.insert((owner.to_owned(), name.to_owned()));
         self.forbidden_by_owner
-            .entry(identity.module_path.clone())
+            .entry(owner.to_owned())
             .or_default()
-            .extend(bound.cloned());
+            .extend(bound.iter().cloned());
     }
 
-    fn record_atom(&mut self, name: &str) {
-        if let Some(head) = name.split('.').next()
-            && !head.is_empty()
-        {
-            self.atom_heads.insert(head.to_owned());
+    fn record_newtype(&mut self, identity: &NewtypeCtorIdentity, bound: &[String]) {
+        self.record(&identity.module_path, &identity.type_name, bound);
+    }
+
+    fn record_atom(&mut self, name: &str, bound: &[String]) {
+        // In checked terms a residual host path has its declaration's
+        // module and leaf. A local atom occupies its own spelling.
+        if let Some((owner, leaf)) = name.split_once('.') {
+            self.record(owner, leaf, bound);
+        } else {
+            self.atom_heads.insert(name.to_owned());
         }
     }
 
@@ -145,14 +159,14 @@ impl ReplReferenceScan {
 fn scan_repl_value(v: &Value, enclosing_bound: &[String], scan: &mut ReplReferenceScan) {
     match v {
         Value::NewtypeMember(member) => {
-            scan.record_newtype(&member.constructor, enclosing_bound.iter());
+            scan.record_newtype(&member.constructor, enclosing_bound);
         }
         Value::Data(data) => {
             if data.structural_recur_identity().is_some() {
                 return;
             }
             if let Some(identity) = data.newtype_constructor() {
-                scan.record_newtype(identity, enclosing_bound.iter());
+                scan.record_newtype(identity, enclosing_bound);
             }
             for arg in data.args() {
                 scan_repl_value(arg, enclosing_bound, scan);
@@ -184,7 +198,7 @@ fn scan_repl_value(v: &Value, enclosing_bound: &[String], scan: &mut ReplReferen
                 scan_repl_value(arg, enclosing_bound, scan);
             }
         }
-        Value::Atom(name) => scan.record_atom(name),
+        Value::Atom(name) => scan.record_atom(name, enclosing_bound),
         #[cfg(feature = "surface")]
         Value::Projected(_) => {}
         Value::Unit
@@ -204,8 +218,10 @@ fn scan_repl_value(v: &Value, enclosing_bound: &[String], scan: &mut ReplReferen
     }
 }
 
+#[derive(Clone, Copy)]
 struct ValueRenderer<'a> {
-    newtype_type_heads: Option<&'a BTreeMap<(String, String), String>>,
+    diagnostic_module: Option<&'a Module<EvalPhase>>,
+    reference_heads: Option<&'a BTreeMap<(String, String), String>>,
     render_closure_origins: bool,
     remaining_capture_depth: Option<usize>,
 }
@@ -216,9 +232,8 @@ impl ValueRenderer<'_> {
             None => self.render_inner(v),
             Some(0) => "<captured value omitted: depth limit>".to_owned(),
             Some(remaining) => Self {
-                newtype_type_heads: self.newtype_type_heads,
-                render_closure_origins: self.render_closure_origins,
                 remaining_capture_depth: Some(remaining - 1),
+                ..*self
             }
             .render_inner(v),
         }
@@ -261,7 +276,21 @@ impl ValueRenderer<'_> {
                 || member.display.clone(),
                 |head| format!("{head}.{}", member.member_name),
             ),
-            Value::Atom(name) => name.clone(),
+            Value::Atom(name) => match name.split_once('.') {
+                Some((owner, leaf)) => self
+                    .reference_head(owner, leaf)
+                    .or_else(|| {
+                        let module = self.diagnostic_module?;
+                        if owner == module_path_string(module) {
+                            Some(leaf)
+                        } else {
+                            selective_name(module, owner, leaf, |_| true)
+                        }
+                    })
+                    .unwrap_or(name)
+                    .to_owned(),
+                _ => name.clone(),
+            },
             Value::Data(data) => {
                 if let Some(identity) = data.structural_recur_identity() {
                     return match identity {
@@ -352,9 +381,8 @@ impl ValueRenderer<'_> {
                 // descent within their display without forcing a closure or
                 // changing ordinary residual rendering outside captures.
                 let captures = Self {
-                    newtype_type_heads: self.newtype_type_heads,
-                    render_closure_origins: false,
                     remaining_capture_depth: self.remaining_capture_depth.or(Some(8)),
+                    ..*self
                 };
                 let values = captured
                     .iter()
@@ -367,8 +395,12 @@ impl ValueRenderer<'_> {
     }
 
     fn newtype_head(&self, identity: &NewtypeCtorIdentity) -> Option<&str> {
-        self.newtype_type_heads?
-            .get(&(identity.module_path.clone(), identity.type_name.clone()))
+        self.reference_head(&identity.module_path, &identity.type_name)
+    }
+
+    fn reference_head(&self, owner: &str, name: &str) -> Option<&str> {
+        self.reference_heads?
+            .get(&(owner.to_owned(), name.to_owned()))
             .map(String::as_str)
     }
 }

@@ -7,3 +7,7 @@ pub fn capture() -> . -> . {
 }
 
 pub fn deliver(f: . -> .) { touch(); f(()); touch() }
+
+pub fn relay(f: . -> .) -> . -> . {
+  .() { deliver(f) };
+}

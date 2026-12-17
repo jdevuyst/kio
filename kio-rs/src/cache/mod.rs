@@ -1,9 +1,10 @@
 //! On-disk caches the kio compiler reads and writes.
 //!
-//! The semantic cache families live here:
+//! Most package caches live here. Documentation checks own their snippet
+//! cache in `kiodoc/cache.rs` because only they assemble the validation inputs.
 //!
-//! - [`enriched`] — the enriched-IR cache, keyed by source content
-//!   plus referenced module fingerprints.
+//! - [`enriched`] — the enriched-IR cache, keyed by the typed module
+//!   and the newtype and purity information visible to it.
 //! - [`emit`] — per-backend emitted-string caches under
 //!   `<cache>/emit/`.
 //! - [`artifact`] — complete per-backend output-directory caches under

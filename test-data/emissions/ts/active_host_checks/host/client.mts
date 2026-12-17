@@ -23,9 +23,17 @@ function reject(action: () => void, expected: RegExp) {
   throw new Error("accepted an invalid value");
 }
 
+const wrongUnit = 1 as unknown as null;
+const valid = api.grouped(null, {_0:null, _1:null});
+if (valid._0 !== null || valid._1 !== null) throw new Error("wrong grouped result");
+reject(() => api.grouped(wrongUnit, {_0:null, _1:null}), /grouped.*argument 1.*unit/);
+reject(() => api.grouped(null, {_0:null, _1:wrongUnit}), /grouped.*argument 2\._1.*unit/);
+
 // A JavaScript plug-in can supply a value that contradicts its .d.ts.
 const plugin = (() => 3) as unknown as () => null;
 reject(() => api.discard(plugin), /discard.*callback.*result.*unit/);
+// The callback must return through bounce before discard sees the result.
+reject(() => api.discard(api.bounce(plugin)), /bounce.*callback.*result.*unit/);
 if (observed) throw new Error("continued after a bad result");
 const box = {counter: 0};
 const pair = {_0: box, _1: {_0: null, _1: null}};

@@ -48,6 +48,36 @@ swap nested handlers and give the terminal right arm the left payload type.
 Each must fail a proof in the associated function.
 An unrelated verifier error does not satisfy this check.
 
+## Recovering the payload type at the emitter
+
+The collector records which type belongs to each arm. An emitter can
+also need to recover that type from the scrutinee, arm position and
+actual number of arms. These two views must agree even when the last
+arm consumes a sum. For example, with three arms on `A | B | C | D`,
+position two receives `C | D`.
+
+The [slot proof](slots.rs.in) checks the loop and return paths extracted
+from [`right_spine_sum_slot_for_arity`](../../../kio-rs/src/ast.rs).
+The specification removes the first alternative and decreases the
+remaining arity on each right step. At arity one the remaining type
+is the answer. An out-of-range position or missing required sum yields
+no type. The lookup only traverses the requested path. The caller must
+establish that the complete set of arms fits the scrutinee.
+
+The extraction checks the signature, names the unused loop counter and
+adds an invariant relating the original request to the remaining one.
+It retains both children of each sum. Every other constructor maps to an
+opaque leaf because this lookup can only return it unchanged or fail to
+split it. The proof checks structural equality under this projection,
+not pointer identity. Tags, spans and type phases are outside the model.
+Four controls admit an out-of-range arm, reset the cursor to the
+root, discard the final type or
+return a whole sum in place of its left child. Each must fail the
+corresponding loop invariant or postcondition.
+
+See the [emitter mapping](../../lean/KioSurface/Backend.md#recovering-and-emitting-a-match)
+for the callers and the independent check of payload values.
+
 ## Correspondence and remaining proof obligations
 
 The extraction adapts Rust let chains to nested conditions and reference

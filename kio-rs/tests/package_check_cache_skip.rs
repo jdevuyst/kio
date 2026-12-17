@@ -67,6 +67,17 @@ fn kio_check(dir: &Path) -> (i32, String) {
     kio_check_with_frontend_timing(dir, false)
 }
 
+fn check_with_typed_cache_trace(dir: &Path) -> (i32, String) {
+    kio_check_with_extra_env(
+        dir,
+        false,
+        &[
+            ("KIO_DEBUG_TYPED_CACHE", "1"),
+            ("KIO_DEBUG_WRITE_TYPED_CACHE", "1"),
+        ],
+    )
+}
+
 fn kio_check_with_frontend_timing(dir: &Path, frontend_timing: bool) -> (i32, String) {
     kio_check_with_extra_env(dir, frontend_timing, &[])
 }
@@ -1216,6 +1227,125 @@ fn user_macro_rechecks_do_not_write_persistent_template_cache() {
 }
 
 #[test]
+fn typed_cache_rechecks_inferred_types_when_an_import_alias_moves() {
+    let pkg = TempPkg::new();
+    pkg.write(
+        "pkg.pkg.kio",
+        &package_file("pkg", "bridge { alpha; beta; relay; client; }\n"),
+    );
+    for name in ["alpha", "beta"] {
+        pkg.write(
+            &format!("{name}.kio"),
+            &format!("mod {name}; host type Token; host fn supply() -> Token;\n"),
+        );
+    }
+    pkg.write(
+        "client.kio",
+        "mod client;\n\
+         import relay as r;\n\
+         fn drop[A](_x: A) { () }\n\
+         pub fn run() { drop(r.give()) }\n",
+    );
+    let relay = |x: &str, y: &str| {
+        format!(
+            "mod relay;\n\
+             import {x} as x;\n\
+             import {y} as y;\n\
+             pub fn give() -> x.Token {{ x.supply() }}\n\
+             pub fn another(t: y.Token) -> y.Token {{ t }}\n"
+        )
+    };
+    let check = || check_with_typed_cache_trace(pkg.path());
+    pkg.write("relay.kio", &relay("alpha", "beta"));
+    let (code, log) = check();
+    assert_eq!(code, 0, "{log}");
+    assert!(log.contains("typed-cache: write pkg client "), "{log}");
+
+    // The reachable paths and both signature spellings stay the same.
+    // The implicit type argument of drop must change with the alias.
+    pkg.write("relay.kio", &relay("beta", "alpha"));
+    let (code, log) = check();
+    let (fresh_code, fresh) = kio_check_no_cache_with_extra_env(pkg.path(), &[]);
+    assert_eq!(fresh_code, 0, "{fresh}");
+    assert_eq!(code, fresh_code, "{log}");
+    assert!(log.contains("typed-cache: miss pkg client "), "{log}");
+    let (code, log) = check();
+    assert_eq!(code, 0, "{log}");
+    assert!(log.contains("package-check-cache hit: pkg"), "{log}");
+}
+
+#[test]
+fn typed_cache_follows_qualified_helpers_through_macro_implementations() {
+    let pkg = TempPkg::new();
+    pkg.write(
+        "pkg.pkg.kio",
+        &package_file("pkg", "bridge { pkg; pkg/**; elaborators; proxy; leaf; }\n"),
+    );
+    pkg.write("pkg.kio", pkg_root_string_env_module());
+    let call = "mod pkg/main;\n\
+                import pkg { type String }\n\
+                import elaborators { macro id_user }\n\
+                pub fn run(s: String) -> String { id_user(s)[String] }\n";
+    pkg.write("pkg/main.kio", call);
+    pkg.write(
+        "elaborators.kio",
+        "mod elaborators;\n\
+         import proxy as p;\n\
+         pub macro id_user : [Source] Source -> [Target] Target { impl p.id_impl; };\n",
+    );
+    pkg.write(
+        "proxy.kio",
+        "mod proxy;\n\
+         import __comptime__;\n\
+         import leaf as l;\n\
+         pub pure fn id_impl(ct: __Comptime__, _source: __Type__, value: __Checked_term__, \
+                             _target: __Type__) -> __Checked_term__ { l.forward(ct, value) }\n",
+    );
+    let leaf = |body: &str| {
+        format!(
+            "mod leaf;\n\
+             import __comptime__;\n\
+             pub pure fn forward(_ct: __Comptime__, _value: __Checked_term__) \
+                                 -> __Checked_term__ {{ {body} }}\n"
+        )
+    };
+    pkg.write("leaf.kio", &leaf("_value"));
+    let check = || check_with_typed_cache_trace(pkg.path());
+    let (status, log) = check();
+    assert_eq!(status, 0, "{log}");
+    let (status, log) = check();
+    assert_eq!(status, 0, "{log}");
+    assert!(log.contains("package-check-cache hit: pkg"), "{log}");
+
+    // Changing only the caller forces it to run the real bodies of
+    // three cache hits. Neither helper is imported by the caller.
+    pkg.write("pkg/main.kio", &format!("{call}\n"));
+    let (status, log) = check();
+    assert_eq!(status, 0, "{log}");
+    assert!(log.contains("typed-cache: miss pkg pkg/main "), "{log}");
+    for name in ["elaborators", "proxy", "leaf"] {
+        assert!(
+            log.contains(&format!("typed-cache: hit pkg {name} ")),
+            "{log}"
+        );
+    }
+
+    // The deepest body changes but all three signatures remain identical.
+    pkg.write("leaf.kio", &leaf("__term_unit__(_ct)"));
+    let (status, log) = check();
+    let (fresh_status, fresh) = kio_check_no_cache_with_extra_env(pkg.path(), &[]);
+    assert_eq!(fresh_status, 15, "{fresh}");
+    assert_eq!(status, fresh_status, "{log}");
+    assert!(log.contains("typed-cache: miss pkg pkg/main "), "{log}");
+    assert!(log.contains("typed-cache: hit pkg proxy "), "{log}");
+    assert!(fresh.contains("checked term of type `.`"), "{fresh}");
+    assert!(
+        log.ends_with(&fresh),
+        "{log}\nexpected diagnostic:\n{fresh}"
+    );
+}
+
+#[test]
 fn typed_cache_misses_when_imported_user_macro_impl_changes() {
     let pkg = TempPkg::new();
     pkg.write(
@@ -1539,4 +1669,103 @@ fn no_equiv_test_fast_path_still_reports_skipped_dependency_equivs() {
         ),
         "the fast path must still report the held-back dependency equiv block: {log}"
     );
+}
+
+#[test]
+fn many_equiv_groups_report_the_same_partition_cold_and_warm() {
+    let dir = TempPkg::new();
+    dir.write("demo.pkg.kio", &package_file("demo", ""));
+    let mut source = String::from("mod main;\n");
+    for i in 0..193 {
+        source.push_str(&format!("host fn a{i}();\n"));
+    }
+    source.push_str("equiv many {\n");
+    for i in 0..193 {
+        source.push_str(&format!("  a{i}();\n"));
+    }
+    source.push_str("  a0();\n}\n");
+    dir.write("main.kio", &source);
+    let run = || {
+        let (code, output) = kio_test(dir.path());
+        assert_eq!(code, 50, "{output}");
+        let rows: Vec<_> = output
+            .lines()
+            .filter_map(|line| line.strip_prefix("    group "))
+            .collect();
+        assert_eq!(rows.len(), 193);
+        assert!(rows[0].starts_with("A (arms 1, 194): "));
+        assert!(rows[25].starts_with("Z (arms 26): "));
+        assert!(rows[26].starts_with("AA (arms 27): "));
+        assert!(rows[192].starts_with("GK (arms 193): "));
+        let mut labels = std::collections::HashSet::new();
+        for (index, row) in rows.iter().enumerate() {
+            let (label, detail) = row.split_once(' ').unwrap();
+            assert!(labels.insert(label) && !label.is_empty());
+            if index > 0 {
+                assert!(detail.starts_with(&format!("(arms {}): ", index + 1)));
+            }
+        }
+        rows.join("\n")
+    };
+    let cold = run();
+    assert_eq!(run(), cold);
+}
+
+#[test]
+fn equiv_hosts_use_declaration_identity_through_aliases_and_wrappers() {
+    let pkg = TempPkg::new();
+    pkg.write("demo.pkg.kio", &package_file("demo", ""));
+    for owner in ["left", "right"] {
+        pkg.write(
+            &format!("{owner}.kio"),
+            &format!(
+                "mod {owner};\npub host fn report();\npub host fn hold[A](a: A) -> A;\n\
+                 pub fn run() {{ report() }}\npub fn keep() {{ hold[.](()) }}\n"
+            ),
+        );
+    }
+    pkg.write("shadow.kio", "mod shadow; pub fn report() { () }");
+    pkg.write(
+        "relay.kio",
+        r#"mod relay;
+import left as shared;
+pub fn direct() { shared.report() }
+pub fn via() -> . -> . { shared.report }
+"#,
+    );
+    let client = r#"mod client;
+import left as first;
+import right as second;
+import relay as relay;
+import left { fn report as direct; fn hold as keep }
+fn invoke(f: . -> .) { f(()) }
+equiv through_alias { first.report(); direct(); first.run(); invoke(direct); invoke(first.report) }
+equiv cross_module { first.run(); second.run() }
+equiv generic_alias { first.hold[.](()); keep[.](()); first.keep() }
+equiv generic_cross { first.keep(); second.keep() }
+equiv shadow { .(direct: . -> .) { direct(()) }(second.report); second.report() }
+equiv qualified { first.report(); relay.direct(); relay.via()() }
+"#;
+    let expanded = client.replace(
+        "fn invoke",
+        r#"import shadow as shared;
+fn report() { () }
+fn hold[A](a:A) -> A { a }
+fn invoke"#,
+    );
+    for source in [client, &expanded] {
+        pkg.write("client.kio", source);
+        for _ in 0..2 {
+            let (status, output) = kio_test(pkg.path());
+            assert_eq!(status, 50, "{output}");
+            for name in ["cross_module", "generic_cross"] {
+                assert!(output.contains(&format!("fail equiv `{name}`")), "{output}");
+            }
+            for name in ["through_alias", "generic_alias", "shadow", "qualified"] {
+                assert!(output.contains(&format!("pass equiv `{name}`")), "{output}");
+            }
+            assert!(output.contains("direct(())"), "{output}");
+            assert!(output.contains("right.report(())"), "{output}");
+        }
+    }
 }

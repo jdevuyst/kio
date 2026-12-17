@@ -52,6 +52,30 @@ The HKT axis splits into two distinct cells that must not be conflated — this 
 - **HKT-internal** — the package constructs and consumes a dictionary or a value of an applied constructor within Kio, for example in a `do` block or transformer stack. Identify the carrier each backend uses from its [higher-kinded type contract](../../../specs/backends/README.md#higher-kinded-types). A host call elsewhere in the program provides evidence only for the values that cross that call.
 - **HKT-boundary** — a host-boundary signature whose **parameter or return type is itself a Functor/Monad dictionary** (or a higher-kinded carrier as a typed boundary shape), so the dictionary value crosses the host boundary. These ordinary values are not host typeclass instances, but that distinction grants no exemption for admitted signatures. `ffi_host_functor_dict_roundtrip` (protocol `host-functor-dict-roundtrip`) exercises a `Functor[*F]` dictionary as both parameter and return of `round_functor`; inspect the actual legs and owners under § 2. An uncovered admitted HKT-boundary shape is a coverage finding under the same completeness rule as every other shape.
 
+For each host, check the [sum dispatch evidence](../../topics/emit.md#backend-proof-obligations)
+alongside the sum crossing cases. A trace must distinguish the selected
+handler, the payload and when the handler factories run. Credit this as
+execution evidence only for the paths that the case actually crosses.
+
+For each callable adapter follow the [slot proof](../../../verification/lean/KioSurface/Backend.md#how-the-argument-slots-reach-the-body)
+through the actual binder and wrapper. Distinguish an empty source list,
+a synthesized unit and a visible unit. Check the final product, including
+a product substituted for a variable. Compare the extracted planner and
+validator with the proof examples. A displaced range or changed adapter
+must fail even if the native types coincide.
+
+For backends with host checks, compare checked domains with the ordinary
+native argument list using the [stage proof](../../../verification/lean/KioSurface/BackendDomains.lean).
+Include type stages, an omitted unit argument, a retained unit argument
+and a final product. Make a bad nested field fail at its actual position
+in each supported host.
+
+For nominal values check the [capability proof](../../../verification/lean/KioSurface/Backend.md#which-newtype-operations-a-host-can-use)
+and the extracted bridge inventory. Trace ordinary construction, field
+access, projection and conversion for each exposed representation. Check a
+valid host use before crediting rejection of the opposite operation. Keep
+same-leaf owners distinct and confirm that scoped members stay private.
+
 ## 2. Enumerate the backend × direction columns
 
 The columns are `(backend × direction)`:

@@ -1,0 +1,34 @@
+use vstd::prelude::*;
+
+verus! {
+
+// Only the Sum constructor has observable fields for this operation.
+// Distinct opaque values stand for arbitrary remaining types.
+enum Type {
+    Sum { left: Box<Type>, right: Box<Type> },
+    Other(u64),
+}
+
+spec fn slot(t: &Type, index: int, arity: int) -> Option<&Type>
+    decreases arity
+{
+    if index < 0 || index >= arity {
+        None
+    } else if arity == 1 {
+        Some(t)
+    } else {
+        match t {
+            Type::Sum { left, right } =>
+                if index == 0 { Some(&**left) } else { slot(&**right, index - 1, arity - 1) },
+            _ => None,
+        }
+    }
+}
+
+fn right_spine_sum_slot_for_arity(t: &Type, index: usize, arity: usize) -> (result: Option<&Type>)
+    ensures result == slot(t, index as int, arity as int),
+{
+BODY
+}
+
+}

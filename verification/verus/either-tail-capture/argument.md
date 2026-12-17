@@ -47,6 +47,43 @@ binders. It leaves the host representation of sums, the validator's type
 soundness, and the emitter's preservation of the recovered IR to their own
 contracts.
 
+## Staging the three operands
+
+The [staging check](staging.py) extracts the three argument indices,
+purity tests, staging branches and the operands supplied to the collector
+from `recover_either`. The [Verus subject](staging.rs.in) operates on
+the complete three-value packet of a recognized intrinsic call. A read
+of a present value slot becomes an array lookup. The subject keeps the
+original decision in `recover_or_stage_call_value` and the push from
+`stage_call_value`. It drops spans, represents a recursive result by
+its identity and takes each fresh name as an input at the corresponding
+staging site. Recursive recovery can allocate additional names. There
+is no requirement that the names used here are consecutive.
+
+The postcondition gives the entire let sequence and the operands that
+the match uses. A computed scrutinee is staged exactly when at least
+one producer requires staging. The left and right producers follow, each
+present exactly when its purity test failed. Every staged use refers to
+its own binding. A direct scrutinee and the original handlers keep their
+respective identities even if two operands are syntactically equal.
+
+`wrap_staged_values` iterates in reverse, wrapping the previous body in
+a let at each step. Reading the initializer of the outermost let first
+therefore prepends the last remaining binding to the already wrapped
+suffix. `fold_order` proves by induction that this yields the original
+order followed by the body. The extraction checks the fold direction
+and the let fields separately. The connection relies on Rust iterator
+semantics, fresh names, sound purity and immediacy tests, and preservation
+of each recursively recovered operand. A deferred producer must be
+observationally pure and total. An invoked handler can still have effects.
+
+The negative checks reverse factory order, skip the scrutinee, read the
+wrong slot or purity fact, omit or exchange factories, exchange an arm
+binding, invert the immediacy test and evaluate a staged operand again.
+Each altered body must fail its own postcondition. The [host
+argument](../../lean/KioSurface/Backend.md#recovering-and-emitting-a-match)
+continues from the recovered match to the selected call.
+
 ## Preserving arm order
 
 The root `__either__` packet supplies the scrutinee, left handler and right

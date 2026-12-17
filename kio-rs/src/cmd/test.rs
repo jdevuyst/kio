@@ -48,7 +48,7 @@ use crate::cmd::check::{
 use crate::exit_code::ExitCode;
 use crate::normalization::{
     AuthenticatedEvalCtx, Env, EvalCtx, EvalMetrics, EvalMetricsSnapshot, EvalTypeBinding, Value,
-    comptime_fault, eval_authenticated_in_type_scope, nf_eq_checked, value_to_string,
+    comptime_fault, eval_authenticated_in_type_scope, nf_eq_checked, value_to_string_in_module,
 };
 use crate::pass::full::FullPipeline;
 use crate::pass::resolve::Package;
@@ -746,13 +746,12 @@ fn discharge_one_equiv(
             groups.len()
         ));
         for (gi, indices) in groups.iter().enumerate() {
-            let group_label = char::from(b'A' + gi as u8);
             let arm_list: Vec<String> = indices.iter().map(|i| (i + 1).to_string()).collect();
             out.push_str(&format!(
                 "    group {label} (arms {arms}): {nf}\n",
-                label = group_label,
+                label = group_label(gi),
                 arms = arm_list.join(", "),
-                nf = value_to_string(&nfs[indices[0]]),
+                nf = value_to_string_in_module(&nfs[indices[0]], Some(job.module.module())),
             ));
         }
         EquivDischargeResult::Completed {
@@ -760,6 +759,18 @@ fn discharge_one_equiv(
             output: out,
             metrics: metrics_snapshot(),
         }
+    }
+}
+
+/// Number the classes A through Z, then AA through AZ, BA and so on.
+fn group_label(mut index: usize) -> String {
+    let mut digits = Vec::new();
+    loop {
+        digits.push(char::from(b'A' + (index % 26) as u8));
+        if index < 26 {
+            return digits.into_iter().rev().collect();
+        }
+        index = index / 26 - 1;
     }
 }
 
@@ -820,6 +831,26 @@ fn group_by_nf_eq_checked(nfs: &[Value], ctx: &EvalCtx<'_>) -> Result<Vec<Vec<us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_labels_roll_over_without_wrapping() {
+        for (i, expected) in [
+            (0, "A"),
+            (25, "Z"),
+            (26, "AA"),
+            (51, "AZ"),
+            (52, "BA"),
+            (701, "ZZ"),
+            (702, "AAA"),
+        ] {
+            assert_eq!(group_label(i), expected);
+        }
+        let label = group_label(usize::MAX);
+        let number = label
+            .bytes()
+            .fold(0u128, |n, c| n * 26 + u128::from(c - b'A' + 1));
+        assert_eq!(number, usize::MAX as u128 + 1);
+    }
 
     /// `run` rejects unknown flags before doing any disk work.
     /// Positional selectors are accepted (per `specs/cli.md`

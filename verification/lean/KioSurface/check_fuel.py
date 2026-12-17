@@ -14,8 +14,20 @@ def extract(text, start, end):
     return text[first:last]
 
 
+def arguments(src, here, folder):
+    aliases = (src / "pass/typecheck_core/aliases.rs").read_text(encoding="utf-8")
+    ids = extract(aliases, "struct AliasViewId(", "enum AliasViewScope<")
+    active = extract(aliases, "    fn activate_arena(", "    fn context(&self,")
+    length = extract(aliases, "    fn arg_rope_len(", "    fn alloc_context(")
+    methods = extract(aliases, "    fn arg_leaf(", "    fn resolve_alias(\n")
+    text = ("#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n" + ids +
+            "impl Arena {\n" + active + length + methods + "}\n")
+    (folder / "materializer.rs").write_text(text, encoding="utf-8")
+    (folder / "arguments.rs").write_bytes((here / "arguments.rs").read_bytes())
+
+
 def main():
-    table, work = map(Path, sys.argv[1:])
+    table, ropes, work = map(Path, sys.argv[1:])
     here = Path(__file__).resolve().parent
     src = here.parents[2] / "kio-rs/src"
     recur = (src / "normalization/structural_recursion.rs").read_text(encoding="utf-8")
@@ -26,6 +38,7 @@ def main():
     walker = extract(recur, "enum FuelMeasureMode {", "fn refl_type_measure(")
     folder = work / "native-fuel"
     folder.mkdir()
+    arguments(src, here, folder)
     catalog = (src / "comptime.rs").read_text(encoding="utf-8")
     start = catalog.index("pub enum ComptimeBuiltin {")
     declaration = catalog[start:catalog.index("\n}", start) + 2]
@@ -45,7 +58,7 @@ def main():
     if len(seeds) < 34 or labels != wanted or len(labels) != len(rows):
         sys.exit("expected all fuel witnesses, wrappers and ordered pairs")
     with table.open("rb") as data:
-        subprocess.run([binary], stdin=data, check=True)
+        subprocess.run([binary, ropes], stdin=data, check=True)
     print(f"Rust and Lean agree on {len(rows)} inputs at entry and on recursive edges.")
 
 

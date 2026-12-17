@@ -1,0 +1,109 @@
+use vstd::prelude::*;
+use vstd::std_specs::btree::{btree_map_inv, btree_set_inv};
+use std::collections::{BTreeMap, BTreeSet};
+
+verus! {
+broadcast use {
+    vstd::laws_cmp::group_laws_cmp,
+    vstd::std_specs::btree::group_btree_axioms,
+    vstd::seq_lib::lemma_seq_contains_after_push,
+};
+
+// Give every distinct storage path a distinct number. No step needs the
+// order on these numbers to agree with the lexicographic order on paths.
+type PackageModuleKey = usize;
+type Graph = Map<usize, Vec<usize>>;
+
+spec fn closed(g: Graph, s: Set<usize>) -> bool {
+    forall|x: usize| #[trigger] s.contains(x) && g.dom().contains(x) ==>
+        forall|y: usize| #[trigger] g[x]@.contains(y) ==> s.contains(y)
+}
+
+spec fn reaches(g: Graph, root: usize, x: usize) -> bool {
+    forall|s: Set<usize>| s.contains(root) && #[trigger] closed(g, s) ==> s.contains(x)
+}
+
+proof fn follow(g: Graph, root: usize, x: usize, y: usize)
+    requires reaches(g, root, x), g.dom().contains(x), g[x]@.contains(y),
+    ensures reaches(g, root, y),
+{
+    assert forall|s: Set<usize>| s.contains(root) && #[trigger] closed(g, s)
+            implies s.contains(y) by {
+        assert(s.contains(x));
+    }
+}
+
+spec fn processed(g: Graph, seen: Set<usize>, todo: Seq<usize>) -> bool {
+    forall|x: usize| #[trigger] seen.contains(x) && !todo.contains(x) && g.dom().contains(x) ==>
+        forall|y: usize| #[trigger] g[x]@.contains(y) ==> seen.contains(y)
+}
+
+spec fn exact(g: Graph, root: usize, deps: Set<usize>) -> bool {
+    forall|x: usize| #[trigger] deps.contains(x) <==>
+        (x != root && reaches(g, root, x))
+}
+
+// One input per module. The direct frame is outside the dependency loop.
+// The two uses of this lemma supply public signatures or full source bytes.
+type Inputs = Map<usize, Seq<u8>>;
+
+spec fn record(inputs: Inputs, root: usize, deps: Set<usize>) -> Inputs {
+    inputs.restrict(deps).insert(root, inputs[root])
+}
+
+// A consumer can observe a different set of edges on the second run.
+// A previous read must still be covered, down to its original bytes.
+proof fn retained(g: Graph, root: usize, deps: Set<usize>, before: Inputs,
+                  next: Graph, other: Set<usize>, after: Inputs, x: usize)
+    requires
+        exact(g, root, deps), exact(next, root, other),
+        g.dom().contains(root), closed(g, g.dom()),
+        next.dom().contains(root), closed(next, next.dom()),
+        before.dom() == g.dom(), after.dom() == next.dom(),
+        record(before, root, deps) == record(after, root, other),
+        reaches(g, root, x),
+    ensures
+        reaches(next, root, x), after.dom().contains(x), before[x] == after[x],
+{
+    assert(before.dom().contains(x));
+    assert(record(before, root, deps).dom().contains(x));
+    assert(record(after, root, other).dom().contains(x));
+    if x != root {
+        assert(deps.contains(x));
+        assert(other.contains(x));
+    }
+    assert(record(before, root, deps)[x] == before[x]);
+    assert(record(after, root, other)[x] == after[x]);
+}
+
+// Force-lowering uses the same graph but starts one edge earlier, at
+// the caller whose typed entry missed. It must cover every helper.
+proof fn forced(g: Graph, caller: usize, provider: usize, x: usize, deps: Set<usize>)
+    requires
+        exact(g, caller, deps),
+        g.dom().contains(caller), g[caller]@.contains(provider),
+        reaches(g, provider, x),
+    ensures deps.insert(caller).contains(x),
+{
+    follow(g, caller, caller, provider);
+    assert forall|s: Set<usize>| s.contains(caller) && #[trigger] closed(g, s)
+        implies s.contains(x) by {
+        assert(s.contains(provider));
+    }
+}
+
+fn walk(module_path: &PackageModuleKey, deps_by_module: &BTreeMap<PackageModuleKey, Vec<PackageModuleKey>>)
+    -> (out: BTreeSet<PackageModuleKey>)
+    requires
+        btree_map_inv(deps_by_module),
+        deps_by_module@.dom().contains(*module_path),
+        closed(deps_by_module@, deps_by_module@.dom()),
+    ensures
+        exact(deps_by_module@, *module_path, out@),
+{
+    let ghost root = *module_path;
+    let ghost g = deps_by_module@;
+    WALK
+}
+
+}

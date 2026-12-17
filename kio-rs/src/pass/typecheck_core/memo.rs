@@ -372,7 +372,7 @@ pub struct UserMacroMemoKey {
     inputs: Vec<UserMacroMemoInputKey>,
     result_type: Option<PresentedTypeMemoKey>,
     // Exact reference guards share the existing semantic-key collision slot.
-    reflection_guards: Vec<UserMacroReflectionGuard>,
+    reuse_guards: Vec<UserMacroReuseGuard>,
 }
 
 #[cfg(feature = "surface")]
@@ -381,24 +381,29 @@ pub(crate) enum UserMacroMemoInputKey {
     ComptimeProof,
     Type(PresentedTypeMemoKey),
     NaturalResult,
-    Term(PresentedTypeMemoKey),
+    Term(usize, PresentedTypeMemoKey),
+    BoundTerm(String, PresentedTypeMemoKey),
     ResidualShape(PresentedTypeMemoKey),
     CapturedTerm(PresentedTypeMemoKey),
 }
 
 #[cfg(feature = "surface")]
 #[derive(Clone)]
-enum UserMacroReflectionGuard {
+enum UserMacroReuseGuard {
     Type(crate::normalization::ReflectedSnapshotKey),
     CapturedTerm(crate::normalization::CheckedSnapshotKey),
+    Import(UserMacroTemplateGeneratedImport),
+    Export(String, crate::normalization::ReflectedVariable),
 }
 
 #[cfg(feature = "surface")]
-impl UserMacroReflectionGuard {
+impl UserMacroReuseGuard {
     fn matches(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Type(a), Self::Type(b)) => a == b && a.presentation_matches(b),
             (Self::CapturedTerm(a), Self::CapturedTerm(b)) => a == b && a.presentation_matches(b),
+            (Self::Import(a), Self::Import(b)) => a == b,
+            (Self::Export(x, a), Self::Export(y, b)) => x == y && a.same_reference(b),
             _ => false,
         }
     }
@@ -411,9 +416,10 @@ impl UserMacroMemoInputKey {
             (Self::ComptimeProof, Self::ComptimeProof)
             | (Self::NaturalResult, Self::NaturalResult) => true,
             (Self::Type(a), Self::Type(b))
-            | (Self::Term(a), Self::Term(b))
             | (Self::ResidualShape(a), Self::ResidualShape(b))
             | (Self::CapturedTerm(a), Self::CapturedTerm(b)) => a.presentation_matches(b),
+            (Self::Term(i, a), Self::Term(j, b)) => i == j && a.presentation_matches(b),
+            (Self::BoundTerm(i, a), Self::BoundTerm(j, b)) => i == j && a.presentation_matches(b),
             _ => false,
         }
     }
@@ -450,7 +456,7 @@ impl UserMacroMemoKey {
             macro_name,
             inputs,
             result_type: None,
-            reflection_guards: Vec::new(),
+            reuse_guards: Vec::new(),
         }
     }
 
@@ -458,16 +464,32 @@ impl UserMacroMemoKey {
         &mut self,
         guard: crate::normalization::ReflectedSnapshotKey,
     ) {
-        self.reflection_guards
-            .push(UserMacroReflectionGuard::Type(guard));
+        self.reuse_guards.push(UserMacroReuseGuard::Type(guard));
     }
 
     pub(crate) fn push_captured_reflection_guard(
         &mut self,
         guard: crate::normalization::CheckedSnapshotKey,
     ) {
-        self.reflection_guards
-            .push(UserMacroReflectionGuard::CapturedTerm(guard));
+        self.reuse_guards
+            .push(UserMacroReuseGuard::CapturedTerm(guard));
+    }
+
+    // The artifact consumes the captured imports. Export alignment consumes
+    // the preferred spelling and binding before the template is memoized.
+    pub(crate) fn push_context_guards(
+        &mut self,
+        imports: &[UserMacroTemplateGeneratedImport],
+        exports: &[(String, crate::normalization::ReflectedVariable)],
+    ) {
+        self.reuse_guards
+            .extend(imports.iter().cloned().map(UserMacroReuseGuard::Import));
+        self.reuse_guards.extend(
+            exports
+                .iter()
+                .cloned()
+                .map(|(name, var)| UserMacroReuseGuard::Export(name, var)),
+        );
     }
 
     pub(crate) fn with_result_type(mut self, result_type: Option<PresentedTypeMemoKey>) -> Self {
@@ -476,11 +498,11 @@ impl UserMacroMemoKey {
     }
 
     pub(crate) fn reuse_matches(&self, other: &Self) -> bool {
-        self.reflection_guards.len() == other.reflection_guards.len()
+        self.reuse_guards.len() == other.reuse_guards.len()
             && self
-                .reflection_guards
+                .reuse_guards
                 .iter()
-                .zip(&other.reflection_guards)
+                .zip(&other.reuse_guards)
                 .all(|(a, b)| a.matches(b))
             && self.inputs.len() == other.inputs.len()
             && self

@@ -131,6 +131,8 @@ pub use ownership::EvalRef;
 #[cfg(any(feature = "repl-core", test))]
 pub(crate) use render::value_to_repl_string;
 pub use render::value_to_string;
+#[cfg(any(feature = "surface", feature = "cli"))]
+pub(crate) use render::value_to_string_in_module;
 pub use structural_recursion::structural_recur_stuck_message;
 pub(crate) use structural_recursion::{ComptimeFault, comptime_fault, comptime_fault_message};
 use structural_recursion::{
@@ -2475,8 +2477,8 @@ pub enum Value {
         step: EvalRef<Value>,
     },
     /// A free variable (an unbound name, a host item, a top-level
-    /// `fn` we couldn't unfold). The name is the dotted path; equality
-    /// on atoms is identifier equality.
+    /// `fn` we couldn't unfold). Host items use the declaring module
+    /// path and original name, independent of the referencing scope.
     Atom(String),
     /// **Constructed or evaluator-opaque data.** Ordinary Core values are the
     /// residual normal form of a saturated constructor application; a newtype
@@ -4408,170 +4410,125 @@ fn compile_direct_known_function_call(
     }
 }
 
-enum ResolvedUnqualifiedEvalValue<'m> {
+enum ResolvedEvalValue<'m> {
     Newtype(Arc<ResolvedNewtypeMemberValue>),
     Local(usize),
-    ModuleFunction(EvalFnRef<'m>),
-    FlatFunction(&'m FnDef<EvalPhase>),
+    Callable(EvalCallable<'m>),
     Primitive(ComptimeBuiltin),
     Atom,
 }
 
-fn resolve_unqualified_eval_value<'m>(
+/// Calls and function values must resolve in the same lexical module.
+/// The embedding's flat tables describe the root, never an imported body.
+fn resolve_eval_value<'m>(
     segments: &[PathSegment],
     state: &EvalCompileState<'_, 'm>,
-) -> Option<ResolvedUnqualifiedEvalValue<'m>> {
-    let [head] = segments else {
-        return None;
-    };
+) -> ResolvedEvalValue<'m> {
     if let Some(member) = state
         .module
         .and_then(|module| resolve_module_newtype_member(state.ctx, module, segments))
     {
-        return Some(ResolvedUnqualifiedEvalValue::Newtype(member));
+        return ResolvedEvalValue::Newtype(member);
     }
-    let name = head.as_str();
-    if let Some(slot) = state
-        .locals
-        .iter()
-        .rposition(|local| !local.is_type && local.name == name)
+    let (alias, name) = match segments {
+        [head] => {
+            let name = head.as_str();
+            if let Some(slot) = state
+                .locals
+                .iter()
+                .rposition(|local| !local.is_type && local.name == name)
+            {
+                return ResolvedEvalValue::Local(slot);
+            }
+            (None, name)
+        }
+        [alias, name] => (Some(alias.as_str()), name.as_str()),
+        _ => return ResolvedEvalValue::Atom,
+    };
+    if let Some(module) = state.module
+        && let Some(binding) = resolve_module_callable(state.ctx, module, alias, name)
     {
-        return Some(ResolvedUnqualifiedEvalValue::Local(slot));
+        return ResolvedEvalValue::Callable(binding);
     }
-    if let Some(function) = state
-        .module
-        .and_then(|module| resolve_module_fn(state.ctx, module, name))
-    {
-        return Some(ResolvedUnqualifiedEvalValue::ModuleFunction(function));
-    }
-    if let Some(def) = state.ctx.fn_defs.get(name).copied() {
-        return Some(ResolvedUnqualifiedEvalValue::FlatFunction(def));
-    }
-    Some(
+    if state.module.is_none_or(|m| {
         state
             .ctx
-            .primitive_env
-            .resolve(&state.module_path, name)
-            .map_or(
-                ResolvedUnqualifiedEvalValue::Atom,
-                ResolvedUnqualifiedEvalValue::Primitive,
-            ),
-    )
+            .root_module
+            .is_some_and(|root| std::ptr::eq(root, m))
+    }) {
+        let def = match alias {
+            None => state.ctx.fn_defs.get(name),
+            Some(alias) => state.ctx.qualified_fn_defs.get(&(alias, name)),
+        };
+        if let Some(&def) = def {
+            return ResolvedEvalValue::Callable(EvalCallable::Function {
+                def,
+                owner: state.module,
+            });
+        }
+    }
+    if alias.is_none()
+        && let Some(builtin) = state.ctx.primitive_env.resolve(&state.module_path, name)
+    {
+        return ResolvedEvalValue::Primitive(builtin);
+    }
+    ResolvedEvalValue::Atom
+}
+
+fn atom_path(segments: &[PathSegment]) -> String {
+    match segments {
+        [name] => name.as_str().to_owned(),
+        [alias, name] => format!("{}.{}", alias.as_str(), name.as_str()),
+        _ => segments
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("."),
+    }
 }
 
 fn compile_eval_path(
     segments: &[PathSegment],
     state: &mut EvalCompileState<'_, '_>,
 ) -> Option<EvalExpr> {
-    if segments.len() != 1
-        && let Some(member) = state
-            .module
-            .and_then(|module| resolve_module_newtype_member(state.ctx, module, segments))
-    {
-        return Some(EvalExpr::NewtypeMember(member));
-    }
-    match segments {
-        [head] => {
-            let name = head.as_str();
-            match resolve_unqualified_eval_value(segments, state)? {
-                ResolvedUnqualifiedEvalValue::Newtype(member) => {
-                    return Some(EvalExpr::NewtypeMember(member));
+    Some(match resolve_eval_value(segments, state) {
+        ResolvedEvalValue::Newtype(member) => EvalExpr::NewtypeMember(member),
+        ResolvedEvalValue::Local(slot) => EvalExpr::Local(slot),
+        ResolvedEvalValue::Callable(EvalCallable::Function { def, owner }) => {
+            if let Some(function) = compile_eval_fn_body(def, owner, state) {
+                EvalExpr::FnRef {
+                    cache_key: function.cache_key.clone(),
+                    function,
+                    share_closure: state.share_fn_closures,
                 }
-                ResolvedUnqualifiedEvalValue::Local(slot) => {
-                    return Some(EvalExpr::Local(slot));
-                }
-                ResolvedUnqualifiedEvalValue::ModuleFunction(function_ref) => {
-                    if let Some(function) = compile_eval_fn_ref(function_ref, state) {
-                        return Some(EvalExpr::FnRef {
-                            cache_key: function.cache_key.clone(),
-                            function,
-                            share_closure: state.share_fn_closures,
-                        });
-                    }
-                    return Some(EvalExpr::Atom(name.to_string()));
-                }
-                ResolvedUnqualifiedEvalValue::FlatFunction(def) => {
-                    if let Some(function) = compile_eval_fn_def(def, state) {
-                        return Some(EvalExpr::FnRef {
-                            cache_key: function.cache_key.clone(),
-                            function,
-                            share_closure: state.share_fn_closures,
-                        });
-                    }
-                    return Some(EvalExpr::Atom(name.to_string()));
-                }
-                ResolvedUnqualifiedEvalValue::Primitive(builtin) => {
-                    if builtin == ComptimeBuiltin::StructuralRecur {
-                        return Some(EvalExpr::StructuralRecurPrimitive(
-                            structural_recur_primitive_data(
-                                StructuralRecurPrimitiveStage::AwaitingProof,
-                            ),
-                        ));
-                    }
-                    return Some(EvalExpr::Primitive(builtin));
-                }
-                ResolvedUnqualifiedEvalValue::Atom => {
-                    if let Some(constructor) =
-                        state.ctx.primitive_env.literal(&state.module_path, name)
-                    {
-                        return Some(EvalExpr::Const(Value::Data(EvalRef::new(
-                            DataValue::literal_constructor(constructor.clone()),
-                        ))));
-                    }
-                }
+            } else {
+                EvalExpr::Atom(atom_path(segments))
             }
-            Some(EvalExpr::Atom(name.to_string()))
         }
-        [alias, name] => {
-            if let Some(function_ref) = state.module.and_then(|module| {
-                resolve_qualified_module_fn(state.ctx, module, alias.as_str(), name.as_str())
-            }) {
-                if let Some(function) = compile_eval_fn_ref(function_ref, state) {
-                    return Some(EvalExpr::FnRef {
-                        cache_key: function.cache_key.clone(),
-                        function,
-                        share_closure: state.share_fn_closures,
-                    });
-                }
-                return Some(EvalExpr::Atom(format!(
-                    "{}.{}",
-                    alias.as_str(),
-                    name.as_str()
-                )));
-            }
-            if let Some(def) = state
-                .ctx
-                .qualified_fn_defs
-                .get(&(alias.as_str(), name.as_str()))
-                .copied()
+        ResolvedEvalValue::Callable(EvalCallable::Host { owner, name }) => {
+            EvalExpr::Atom(host_atom(owner, name))
+        }
+        ResolvedEvalValue::Primitive(ComptimeBuiltin::StructuralRecur) => {
+            EvalExpr::StructuralRecurPrimitive(structural_recur_primitive_data(
+                StructuralRecurPrimitiveStage::AwaitingProof,
+            ))
+        }
+        ResolvedEvalValue::Primitive(builtin) => EvalExpr::Primitive(builtin),
+        ResolvedEvalValue::Atom => {
+            if let [head] = segments
+                && let Some(constructor) = state
+                    .ctx
+                    .primitive_env
+                    .literal(&state.module_path, head.as_str())
             {
-                if let Some(function) = compile_eval_fn_def(def, state) {
-                    return Some(EvalExpr::FnRef {
-                        cache_key: function.cache_key.clone(),
-                        function,
-                        share_closure: state.share_fn_closures,
-                    });
-                }
-                return Some(EvalExpr::Atom(format!(
-                    "{}.{}",
-                    alias.as_str(),
-                    name.as_str()
-                )));
+                EvalExpr::Const(Value::Data(EvalRef::new(DataValue::literal_constructor(
+                    constructor.clone(),
+                ))))
+            } else {
+                EvalExpr::Atom(atom_path(segments))
             }
-            Some(EvalExpr::Atom(format!(
-                "{}.{}",
-                alias.as_str(),
-                name.as_str()
-            )))
         }
-        _ => Some(EvalExpr::Atom(
-            segments
-                .iter()
-                .map(|segment| segment.as_str())
-                .collect::<Vec<_>>()
-                .join("."),
-        )),
-    }
+    })
 }
 
 fn compile_eval_fn_expr(
@@ -4773,15 +4730,25 @@ fn collect_capture_slots(
 }
 
 #[derive(Clone, Copy)]
-struct EvalFnRef<'m> {
-    def: &'m FnDef<EvalPhase>,
-    owner: &'m Module<EvalPhase>,
+enum EvalCallable<'m> {
+    Function {
+        def: &'m FnDef<EvalPhase>,
+        owner: Option<&'m Module<EvalPhase>>,
+    },
+    Host {
+        owner: &'m Module<EvalPhase>,
+        name: &'m str,
+    },
 }
 
+fn host_atom(owner: &Module<EvalPhase>, name: &str) -> String {
+    format!("{}.{name}", module_path_string(owner))
+}
+
+#[derive(Default)]
 struct ModuleFnIndex<'m> {
-    own: HashMap<&'m str, EvalFnRef<'m>>,
-    selective: HashMap<&'m str, EvalFnRef<'m>>,
-    qualified: HashMap<(&'m str, &'m str), EvalFnRef<'m>>,
+    bare: HashMap<&'m str, EvalCallable<'m>>,
+    qualified: HashMap<(&'m str, &'m str), EvalCallable<'m>>,
 }
 
 #[derive(Default)]
@@ -5056,20 +5023,6 @@ fn resolve_nominal_newtype<'m>(
     Some((owner, target.newtype))
 }
 
-fn compile_eval_fn_ref<'m>(
-    function_ref: EvalFnRef<'m>,
-    state: &mut EvalCompileState<'_, 'm>,
-) -> Option<EvalRef<EvalFunction>> {
-    compile_eval_fn_body(function_ref.def, Some(function_ref.owner), state)
-}
-
-fn compile_eval_fn_def<'m>(
-    def: &'m FnDef<EvalPhase>,
-    state: &mut EvalCompileState<'_, 'm>,
-) -> Option<EvalRef<EvalFunction>> {
-    compile_eval_fn_body(def, state.module, state)
-}
-
 fn compile_eval_fn_body<'m>(
     def: &'m FnDef<EvalPhase>,
     owner: Option<&'m Module<EvalPhase>>,
@@ -5235,118 +5188,55 @@ fn compile_direct_path_call(
     let Expr::Path { segments, .. } = callee else {
         return None;
     };
-    if let Some(member) = state
-        .module
-        .and_then(|module| resolve_module_newtype_member(state.ctx, module, segments))
-    {
-        return Some(compile_direct_newtype_call(member, args, state));
-    }
-    match segments.as_slice() {
-        [head] => {
-            let name = head.as_str();
-            if state
-                .locals
-                .iter()
-                .rposition(|local| !local.is_type && local.name == name)
-                .is_some()
+    let name = match resolve_eval_value(segments, state) {
+        ResolvedEvalValue::Newtype(member) => {
+            return Some(compile_direct_newtype_call(member, args, state));
+        }
+        ResolvedEvalValue::Local(_) => return None,
+        ResolvedEvalValue::Callable(EvalCallable::Function { def, owner }) => {
+            let args = compile_value_arg_exprs_for_fn_def(def, args, state)?;
+            return Some(Some(
+                if let Some(function) = compile_eval_fn_body(def, owner, state) {
+                    compile_direct_eval_fn_call(function, args)
+                } else {
+                    EvalExpr::CallAtom {
+                        name: atom_path(segments),
+                        args,
+                    }
+                },
+            ));
+        }
+        ResolvedEvalValue::Callable(EvalCallable::Host { owner, name }) => host_atom(owner, name),
+        ResolvedEvalValue::Primitive(builtin) if builtin.is_value_name() => {
+            if builtin == ComptimeBuiltin::StructuralRecur {
+                return None;
+            }
+            if let Some(direct) = compile_direct_comptime_call(builtin, args, state) {
+                return Some(Some(direct));
+            }
+            return Some(Some(EvalExpr::CallPrimitive {
+                builtin,
+                args: compile_value_arg_exprs_without_fn(args, call_span, state)?,
+            }));
+        }
+        ResolvedEvalValue::Atom | ResolvedEvalValue::Primitive(_) => {
+            if let [head] = segments.as_slice()
+                && state
+                    .ctx
+                    .primitive_env
+                    .literal(&state.module_path, head.as_str())
+                    .is_some()
             {
                 return None;
             }
-            if let Some(function_ref) = state
-                .module
-                .and_then(|module| resolve_module_fn(state.ctx, module, name))
-            {
-                let def = function_ref.def;
-                let args = compile_value_arg_exprs_for_fn_def(def, args, state)?;
-                return Some(Some(
-                    if let Some(function) = compile_eval_fn_ref(function_ref, state) {
-                        compile_direct_eval_fn_call(function, args)
-                    } else {
-                        EvalExpr::CallAtom {
-                            name: name.to_string(),
-                            args,
-                        }
-                    },
-                ));
-            }
-            if let Some(def) = state.ctx.fn_defs.get(name).copied() {
-                let args = compile_value_arg_exprs_for_fn_def(def, args, state)?;
-                return Some(Some(
-                    if let Some(function) = compile_eval_fn_def(def, state) {
-                        compile_direct_eval_fn_call(function, args)
-                    } else {
-                        EvalExpr::CallAtom {
-                            name: name.to_string(),
-                            args,
-                        }
-                    },
-                ));
-            }
-            if state
-                .ctx
-                .primitive_env
-                .literal(&state.module_path, name)
-                .is_some()
-            {
-                return None;
-            }
-            compile_direct_atom_call(name.to_string(), args, call_span, state).map(Some)
+            atom_path(segments)
         }
-        [alias, name] => {
-            if let Some(function_ref) = state.module.and_then(|module| {
-                resolve_qualified_module_fn(state.ctx, module, alias.as_str(), name.as_str())
-            }) {
-                let def = function_ref.def;
-                let args = compile_value_arg_exprs_for_fn_def(def, args, state)?;
-                return Some(Some(
-                    if let Some(function) = compile_eval_fn_ref(function_ref, state) {
-                        compile_direct_eval_fn_call(function, args)
-                    } else {
-                        EvalExpr::CallAtom {
-                            name: format!("{}.{}", alias.as_str(), name.as_str()),
-                            args,
-                        }
-                    },
-                ));
-            }
-            if let Some(def) = state
-                .ctx
-                .qualified_fn_defs
-                .get(&(alias.as_str(), name.as_str()))
-                .copied()
-            {
-                let args = compile_value_arg_exprs_for_fn_def(def, args, state)?;
-                return Some(Some(
-                    if let Some(function) = compile_eval_fn_def(def, state) {
-                        compile_direct_eval_fn_call(function, args)
-                    } else {
-                        EvalExpr::CallAtom {
-                            name: format!("{}.{}", alias.as_str(), name.as_str()),
-                            args,
-                        }
-                    },
-                ));
-            }
-            compile_direct_atom_call(
-                format!("{}.{}", alias.as_str(), name.as_str()),
-                args,
-                call_span,
-                state,
-            )
-            .map(Some)
-        }
-        _ => compile_direct_atom_call(
-            segments
-                .iter()
-                .map(|segment| segment.as_str())
-                .collect::<Vec<_>>()
-                .join("."),
-            args,
-            call_span,
-            state,
-        )
-        .map(Some),
+    };
+    if args.iter().any(|arg| matches!(arg, CallArg::Type(_))) {
+        return None;
     }
+    let args = compile_value_arg_exprs_without_fn(args, call_span, state)?;
+    Some(Some(EvalExpr::CallAtom { name, args }))
 }
 
 fn compile_direct_newtype_call(
@@ -5917,36 +5807,6 @@ fn core_either_thunk_branch_slot(handler: &EvalExpr) -> Option<usize> {
     }
 }
 
-fn compile_direct_atom_call(
-    name: String,
-    args: &[EvalAstCallArg],
-    call_span: Span,
-    state: &mut EvalCompileState<'_, '_>,
-) -> Option<EvalExpr> {
-    if let Some(builtin) = state
-        .ctx
-        .primitive_env
-        .resolve(&state.module_path, name.as_str())
-        && builtin.is_value_name()
-    {
-        if builtin == ComptimeBuiltin::StructuralRecur {
-            return None;
-        }
-        if let Some(direct) = compile_direct_comptime_call(builtin, args, state) {
-            return Some(direct);
-        }
-        return Some(EvalExpr::CallPrimitive {
-            builtin,
-            args: compile_value_arg_exprs_without_fn(args, call_span, state)?,
-        });
-    }
-    if args.iter().any(|arg| matches!(arg, CallArg::Type(_))) {
-        return None;
-    }
-    let args = compile_value_arg_exprs_without_fn(args, call_span, state)?;
-    Some(EvalExpr::CallAtom { name, args })
-}
-
 fn compile_direct_comptime_call(
     builtin: ComptimeBuiltin,
     args: &[EvalAstCallArg],
@@ -5999,9 +5859,7 @@ fn compile_staged_comptime_call(
     let Expr::Path { segments, .. } = proof_callee.as_ref() else {
         return None;
     };
-    let ResolvedUnqualifiedEvalValue::Primitive(builtin) =
-        resolve_unqualified_eval_value(segments, state)?
-    else {
+    let ResolvedEvalValue::Primitive(builtin) = resolve_eval_value(segments, state) else {
         return None;
     };
     direct_comptime_runtime_arity(builtin)?;
@@ -6399,11 +6257,12 @@ fn right_fold_product_eval_exprs(mut values: Vec<EvalRef<EvalExpr>>) -> EvalRef<
     }
 }
 
-fn resolve_module_fn<'m>(
+fn resolve_module_callable<'m>(
     ctx: &EvalCtx<'m>,
     module: &'m Module<EvalPhase>,
+    alias: Option<&str>,
     name: &str,
-) -> Option<EvalFnRef<'m>> {
+) -> Option<EvalCallable<'m>> {
     let module_key = module as *const Module<EvalPhase> as usize;
     let mut indexes = ctx
         .module_fn_index
@@ -6412,46 +6271,47 @@ fn resolve_module_fn<'m>(
     let index = indexes
         .entry(module_key)
         .or_insert_with(|| build_module_fn_index(ctx.package, module));
-    index
-        .own
-        .get(name)
-        .copied()
-        .or_else(|| index.selective.get(name).copied())
+    match alias {
+        Some(alias) => index.qualified.get(&(alias, name)),
+        None => index.bare.get(name),
+    }
+    .copied()
 }
 
-fn resolve_qualified_module_fn<'m>(
-    ctx: &EvalCtx<'m>,
-    module: &'m Module<EvalPhase>,
-    alias: &str,
-    name: &str,
-) -> Option<EvalFnRef<'m>> {
-    let module_key = module as *const Module<EvalPhase> as usize;
-    let mut indexes = ctx
-        .module_fn_index
-        .lock()
-        .expect("eval module function index lock poisoned");
-    let index = indexes
-        .entry(module_key)
-        .or_insert_with(|| build_module_fn_index(ctx.package, module));
-    index.qualified.get(&(alias, name)).copied()
+fn module_callables<'m>(
+    owner: &'m Module<EvalPhase>,
+    consumer: &'m Module<EvalPhase>,
+) -> impl Iterator<Item = (&'m str, EvalCallable<'m>)> {
+    owner.items.iter().filter_map(move |item| match item {
+        Item::FnDef(def)
+            if std::ptr::eq(owner, consumer)
+                || crate::pass::resolve::is_visible(&def.vis, &consumer.path) =>
+        {
+            Some((
+                def.name.as_str(),
+                EvalCallable::Function {
+                    def,
+                    owner: Some(owner),
+                },
+            ))
+        }
+        Item::HostFn(host) => Some((
+            host.name.as_str(),
+            EvalCallable::Host {
+                owner,
+                name: &host.name,
+            },
+        )),
+        _ => None,
+    })
 }
 
 fn build_module_fn_index<'m>(
     package: Option<&'m EvalPackage>,
     module: &'m Module<EvalPhase>,
 ) -> ModuleFnIndex<'m> {
-    let mut index = ModuleFnIndex {
-        own: HashMap::new(),
-        selective: HashMap::new(),
-        qualified: HashMap::new(),
-    };
-    for item in &module.items {
-        if let Item::FnDef(def) = item {
-            index
-                .own
-                .insert(def.name.as_str(), EvalFnRef { def, owner: module });
-        }
-    }
+    let mut index = ModuleFnIndex::default();
+    index.bare.extend(module_callables(module, module));
     let Some(package) = package else {
         return index;
     };
@@ -6465,14 +6325,11 @@ fn build_module_fn_index<'m>(
                     let Some(name) = item.as_name() else {
                         continue;
                     };
-                    if let Some(def) = find_module_fn(&target.module, name) {
-                        index.selective.insert(
-                            item.as_local_name().expect("named import has a local name"),
-                            EvalFnRef {
-                                def,
-                                owner: &target.module,
-                            },
-                        );
+                    if let Some((_, binding)) =
+                        module_callables(&target.module, module).find(|(n, _)| *n == name)
+                    {
+                        let local = item.as_local_name().expect("named import has a local name");
+                        index.bare.entry(local).or_insert(binding);
                     }
                 }
             }
@@ -6480,18 +6337,8 @@ fn build_module_fn_index<'m>(
                 let Some(target) = package.module(&module_import_path(path)) else {
                     continue;
                 };
-                for item in &target.module.items {
-                    if let Item::FnDef(def) = item
-                        && crate::pass::resolve::is_visible(&def.vis, &module.path)
-                    {
-                        index.qualified.insert(
-                            (alias.as_str(), def.name.as_str()),
-                            EvalFnRef {
-                                def,
-                                owner: &target.module,
-                            },
-                        );
-                    }
+                for (name, binding) in module_callables(&target.module, module) {
+                    index.qualified.insert((alias.as_str(), name), binding);
                 }
             }
             ImportKind::Intrinsics | ImportKind::Comptime => {}
@@ -6500,6 +6347,7 @@ fn build_module_fn_index<'m>(
     index
 }
 
+#[cfg(test)]
 fn find_module_fn<'m>(module: &'m Module<EvalPhase>, name: &str) -> Option<&'m FnDef<EvalPhase>> {
     module.items.iter().find_map(|item| match item {
         Item::FnDef(def) if def.name == name => Some(def),

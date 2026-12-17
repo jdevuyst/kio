@@ -403,3 +403,70 @@ impl TypeEvidence {
             .unwrap_or(Self::Unit)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_binders_share_closed_evidence_across_arguments_and_result() {
+        use TypeEvidence::{Bottom, Function, Product, Unit, Unknown};
+        let source = "mod m; fn same[T](a: T, b: T) -> T { a }";
+        let probe = crate::pass::parser::probe_tooling(
+            source,
+            Some(crate::ast::KioFileKind::Module),
+            Some(source.len() as u32),
+            None,
+        );
+        let module = crate::scope_walk::tooling_module(&probe).unwrap();
+        let types = CompletionTypes::new(&probe, &module, &[], &|_| None);
+        let span = Span::new(0, 1);
+        let variable = |name: &str| Type::synth_path(vec![name.to_owned()], vec![], span);
+        let domain = Type::Product {
+            left: Box::new(variable("T")),
+            right: Box::new(variable("T")),
+            meta: Meta::new(span),
+        };
+        let result = variable("T");
+        let other = variable("U");
+        let binders = HashSet::from(["T".to_owned(), "U".to_owned()]);
+        let pair = |a, b| Product(Box::new(a), Box::new(b));
+        let arrow = |a, b| Function(Box::new(a), Box::new(b));
+        // A bit names one of the closed witnesses in this table. A partial
+        // observation can restrict a solution but cannot supply it.
+        let cases = [
+            (Unknown, false, 0b111111),
+            (Unit, true, 0b000001),
+            (Bottom, true, 0b000010),
+            (pair(Unit, Unit), true, 0b000100),
+            (pair(Unit, Bottom), true, 0b001000),
+            (pair(Bottom, Unit), true, 0b010000),
+            (arrow(Unit, Unit), true, 0b100000),
+            (pair(Unit, Unknown), false, 0b001100),
+            (pair(Unknown, Unit), false, 0b010100),
+            (pair(Bottom, Unknown), false, 0b010000),
+            (arrow(Unit, Unknown), false, 0b100000),
+        ];
+        for (a, ac, am) in &cases {
+            for (b, bc, bm) in &cases {
+                let packet = pair(a.clone(), b.clone());
+                for (z, zc, zm) in &cases {
+                    for (ret, linked) in [(&result, true), (&other, false)] {
+                        let answer = types.substitutions(&binders, [(&domain, &packet), (ret, z)]);
+                        let fixed = *ac || *bc || (linked && *zc);
+                        let possible = am & bm & if linked { *zm } else { 0b111111 };
+                        assert_eq!(
+                            answer.is_ok(),
+                            !fixed || possible != 0,
+                            "observations {am} {bm} {zm}, linked={linked}"
+                        );
+                        if let Ok(solved) = answer {
+                            assert_eq!(solved.contains_key("T"), fixed);
+                            assert_eq!(solved.contains_key("U"), !linked && *zc);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,17 @@
+// Count visits separately from mathematical weight. A direct handle may
+// report zero. Invalid or overflowing subtrees invalidate the whole result.
+struct Budget { visits: nat, valid: bool, weight: nat }
+
+spec fn empty() -> Budget { Budget { visits: 0, valid: true, weight: 0 } }
+spec fn atom(n: nat) -> Budget { Budget { visits: 1, valid: true, weight: n } }
+spec fn bad() -> Budget { Budget { visits: 1, valid: false, weight: 0 } }
+
+spec fn plus(a: Budget, b: Budget) -> Budget {
+    Budget { visits: a.visits + b.visits, valid: a.valid && b.valid, weight: a.weight + b.weight }
+}
+
+spec fn answer(acc: usize, b: Budget) -> Option<usize> {
+    if b.valid && acc + b.weight <= usize::MAX {
+        Some((acc + b.weight) as usize)
+    } else { None }
+}

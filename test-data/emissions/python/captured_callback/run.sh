@@ -1,5 +1,5 @@
 #!/bin/sh
-# SUBJECT: A callback retains its original host when passed between two live instances.
+# SUBJECT: A callback retains its original host when relayed through nested calls between instances.
 set -eu
 scratch=$PWD
 (

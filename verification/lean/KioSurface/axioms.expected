@@ -9,3 +9,8 @@
 'Kio.Surface.elaborate_sound' depends on axioms: [propext, Quot.sound]
 'Kio.Surface.opposite_open_action_orders' depends on axioms: [propext, Quot.sound]
 'Kio.Surface.known_shared_action_orders' depends on axioms: [propext, Quot.sound]
+'Kio.Surface.Reuse.guarded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Surface.Reuse.replay' depends on axioms: [propext]
+'Kio.Surface.Reuse.call' depends on axioms: [propext]
+'Kio.Surface.Reuse.reuse' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Surface.Reuse.caller_replay' depends on axioms: [propext, Classical.choice, Quot.sound]

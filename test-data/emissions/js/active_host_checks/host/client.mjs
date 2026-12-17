@@ -22,9 +22,14 @@ function bad(fn, fragment) {
   assert.throws(fn, e => e instanceof TypeError && e.message.includes("Kio host check") && fragment.test(e.message));
 }
 bad(() => create({api: {...owner, touch: true}}), /touch.*expected a host function/);
+assert.deepEqual(api.grouped(null, {_0:null, _1:null}), {_0:null, _1:null});
+bad(() => api.grouped(1, {_0:null, _1:null}), /grouped.*argument 1.*unit/);
+bad(() => api.grouped(null, {_0:null, _1:1}), /grouped.*argument 2\._1.*unit/);
 assert.equal(api.real(0.1), 0.1);
 bad(() => api.real(2 ** 128), /real.*argument 1.*f32/);
 bad(() => api.discard(() => 42), /discard.*callback.*result.*unit/);
+// The callback must return through bounce before discard sees the result.
+bad(() => api.discard(api.bounce(() => 42)), /bounce.*callback.*result.*unit/);
 assert.deepEqual(calls, []);
 bad(() => api.bounce(() => true)(null), /bounce.*callback.*result/);
 bad(() => api.relay({advance() { return 0; }}).advance(), /relay.*advance.*result.*callback/);

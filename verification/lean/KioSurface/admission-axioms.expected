@@ -1,0 +1,8 @@
+'Kio.Admission.claim_at' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Admission.protects_inputs' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Admission.separate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Admission.first_write' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Admission.current_owner' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Admission.retry_check' depends on axioms: [propext]
+'Kio.Admission.same_admission' depends on axioms: [propext]
+'Kio.Admission.excludes_inputs' depends on axioms: [propext, Classical.choice, Quot.sound]

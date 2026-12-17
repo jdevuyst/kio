@@ -28,7 +28,7 @@
 //!   package;
 //! - [`crate::pass::typecheck_core::ModuleEnv::build`] for the
 //!   artifact's per-module fn lookup tables; and
-//! - [`crate::normalization`]'s artifact-backed evaluation / `value_to_string`
+//! - [`crate::normalization`]'s artifact-backed evaluation / `value_to_string_in_module`
 //!   path.
 //!
 //! The entry point lives outside the `cli` and `repl` features on
@@ -53,7 +53,7 @@ use crate::ast::Item;
 use crate::error::Error;
 use crate::normalization::{
     AuthenticatedEvalCtx, Env, EvalMetrics, EvalMetricsSnapshot, comptime_fault,
-    eval_authenticated, value_to_string,
+    eval_authenticated, value_to_string_in_module,
 };
 use crate::pass::full::FullPipeline;
 use crate::pass::resolve::{Package, PackageFileEntry};
@@ -162,7 +162,7 @@ pub fn normalize_source(package_src: &str, module_src: &str) -> Result<String, E
     if let Some(fault) = comptime_fault(&value, &ctx) {
         return Err(fault.into_error(main_def.body.span()));
     }
-    Ok(value_to_string(&value))
+    Ok(value_to_string_in_module(&value, Some(module)))
 }
 
 fn log_eval_timing_line(label: &str, eval: EvalMetricsSnapshot) {
@@ -230,6 +230,13 @@ fn main() -> Str { greeting[Str] }
 ";
         let rendered = normalize_source(package, module).expect("normalize_source should succeed");
         assert_eq!(rendered, "\"hi\"");
+    }
+
+    #[test]
+    fn local_host_calls_keep_their_source_spelling() {
+        let module = "mod main; host fn effect(); fn main() { effect() }";
+        let rendered = normalize_source("pkg evalsrc; bridge { main; }", module).unwrap();
+        assert_eq!(rendered, "effect(())");
     }
 
     #[test]

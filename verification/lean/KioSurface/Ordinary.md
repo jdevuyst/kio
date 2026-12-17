@@ -315,9 +315,42 @@ reversed arguments and inconsistent constraints on the returned binder.
 
 Run `kio-ci test run verify-proofs`. Two negative controls expose the
 final result too early and override the macro's written argument. The
-proof assumes resolved types without pending goals, except for the one
-result slot. It does not derive a schedule for multiple pending operands,
-verify the Rust scheduler or prove that arbitrary macros return this quotation.
+quotation proof assumes resolved types except for the one result slot.
+The decision to offer a result context has a separate proof.
+
+### Offering a result before the first operand
+
+Consider an expected type of the form `[A] A -> ?t`. Knowing the outer
+binder does not tell the macro the result of the arrow. Filling `?t`
+with Unit or Bottom gives two different answers. In contrast, the whole
+of `[A] A -> A` is available at once.
+
+[Selecting.lean](Selecting.lean) starts after qualification and head
+unfolding. A view records both solver goals and source placeholders.
+All occurrences of a given slot share a filling. `independent` and
+`distinguish` characterize when the tree is the same under every
+structural filling. The two constant fillings witness uncertainty
+without claiming that both satisfy the live solver constraints.
+
+`eligible` characterizes the first opportunity to install the equation.
+The call must have an ordinary value layer with room for all candidates,
+at least one candidate and only value arguments. No earlier selection,
+probe, immediate lambda, pending macro stage or existing result context
+may intervene. For an unsolved result, `unresolved` proves the exact
+condition on the supplied view. Every filling must give the same
+universal. `header` then gives the observation in the quotation proof
+for closed inputs. `rigid` separates an already universal result from
+other resolved heads. `retry` excludes a second installation.
+
+[The comparison](check_selecting.py) extracts the Rust eligibility
+guard, decision on the result head, final universal filter and both
+tree walks. [The inputs](SelectingExamples.lean) combine 1,024 call
+states, three result heads and sixteen expectations. The harness checks
+absent and exhausted macro stages separately. It supplies the results of
+alias unfolding and goal resolution. The eight paired programs above
+exercise those operations through the compiler. The proof concerns
+offering the first equation. Its unification, later scheduling among
+pending operands and arbitrary macro bodies require their own arguments.
 
 ## Admitting a written annotation before checking it
 

@@ -136,10 +136,19 @@ in the original input. The same resolved call therefore gets the same
 arguments, substitutions and opaque host interpretation as in the
 [partial evaluator](../../../specs/formal/equiv.md). Lean covers variables,
 unit, products, lambdas, lets and type and term application. The Rust
-correspondence, rendering of residuals, remaining intrinsics, nominal
-operations and symbolic sum cases rely on the shared evaluator and its
-written semantics. No proof here asserts that Rust implements every
+correspondence, rendering of residuals, remaining intrinsics and nominal operations rely on the shared evaluator
+and its written semantics. The [symbolic branch argument](../../../specs/formal/equiv.md#58-symbolic-branches-and-payload-identity)
+covers distributing a sum elimination over a residual split. No proof here asserts that Rust implements every
 reduction or that the pretty-printer is injective.
+
+For a [residual host reference](../../../specs/formal/equiv.md#43-atom-equality),
+the [renderer](../../../kio-rs/src/normalization/render.rs) recovers the
+declaring module and leaf. A name local to that module or a selective
+alias in the displayed scope may name the reference directly. Otherwise
+the renderer finds or introduces an import of the owner. As for nominal
+members, it excludes aliases captured by surrounding case binders and
+names already used as atoms. The [rendering tests](../../../kio-rs/src/normalization/tests/render.rs)
+check the same inlined call in each of these scopes.
 
 ## Reproduction
 

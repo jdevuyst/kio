@@ -1,0 +1,8 @@
+'Kio.Equiv.first_error' depends on axioms: [propext]
+'Kio.Equiv.groups' depends on axioms: [propext, Quot.sound]
+'Kio.Equiv.partition' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Equiv.pass' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Equiv.read' depends on axioms: [propext]
+'Kio.Equiv.finite' depends on axioms: [propext]
+'Kio.Equiv.correct' depends on axioms: [propext]
+'Kio.Equiv.compares' depends on axioms: [propext]

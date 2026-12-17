@@ -51,10 +51,9 @@ and early return for an outer fault. The argument relies on the standard
 collections and the indexed iterator retaining these contracts. It assumes
 successful allocation.
 
-The proof establishes which computation is selected. Whether the guard
-adequately describes everything the macro observes, and whether replay
-correctly substitutes each caller's arguments and bindings, require separate
-evidence. The in-memory memo's lock protocol and on-disk cache invalidation
+The proof establishes which computation is selected. The [guard and replay argument](../../lean/KioSurface/MacroReuse.md)
+covers the inputs to that computation and the worklist that consumes a
+successful recipe. The in-memory memo's lock protocol and on-disk cache invalidation
 are separate from this planner. Changing the production owner requires
 rechecking this correspondence.
 

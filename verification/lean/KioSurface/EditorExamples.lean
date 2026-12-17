@@ -1,4 +1,5 @@
 import KioSurface.Editor
+import KioSurface.EditorShared
 
 open Kio.Editor.Completion Kio.Editor.Completion.Shape
 
@@ -46,6 +47,14 @@ end EditorExamples
 #print axioms Kio.Editor.Completion.function_eligible
 #print axioms Kio.Editor.Completion.packet_eligible
 #print axioms Kio.Editor.Rewrite.chain
+#print axioms Kio.Editor.Completion.Shared.solve_iff
+#print axioms Kio.Editor.Completion.Shared.order
+#print axioms Kio.Editor.Completion.Shared.compatible
+#print axioms Kio.Editor.Completion.Shared.anchored
+#print axioms Kio.Editor.Completion.Shared.project
+#print axioms Kio.Editor.Completion.Shared.keep
+#print axioms Kio.Editor.Completion.Shared.eligible_iff
+#print axioms Kio.Editor.Completion.Shared.across
 
 def main (args : List String) : IO Unit := do
   let [file] := args | throw (IO.userError "expected editor comparison path")

@@ -3,6 +3,7 @@
 // type still passes through the real projected-type walker.
 use std::marker::PhantomData;
 
+mod arguments;
 mod inventory;
 
 mod ast {
@@ -161,6 +162,7 @@ fn seed(label: &str) -> Value {
 }
 
 fn main() {
+    arguments::check(std::env::args_os().nth(1).unwrap());
     let ctx = EvalCtx(PhantomData);
     for row in std::io::stdin().lines() {
         let row = row.unwrap();

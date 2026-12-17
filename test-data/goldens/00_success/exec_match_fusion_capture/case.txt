@@ -1,0 +1,4 @@
+The outer left handler returns the function parameter x. The inner left
+handler binds a different x. Pushing the outer dispatch into the inner
+arms must preserve that distinction or the program prints from_s instead
+of from_x.

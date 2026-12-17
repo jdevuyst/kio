@@ -28,7 +28,12 @@ Trace the [completion theorems](../../../verification/lean/KioSurface/Editor.md#
 to the actual filters in both directions. Look for a missing eligible name
 as well as an impossible suggestion. Check the scope and evidence supplied
 to Lean's model, including explicit type applications, repeated scheme
-variables, packet order and missing evidence. Compare live and fresh answers
+variables, packet order and missing evidence. Check the
+[shared substitution](../../../verification/lean/KioSurface/EditorShared.lean)
+with a complete observation before and after a partial one. Compare a
+repeated variable across packet and result with distinct variables in
+the same positions. Check that missing evidence cannot bind a variable.
+Compare live and fresh answers
 after an unsaved change in a provider. Apply the
 [editor proof obligations](../../topics/language-surface-tooling.md#editor-proof-obligations)
 when a new filter appears.

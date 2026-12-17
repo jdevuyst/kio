@@ -1019,12 +1019,6 @@ impl<'m> PreparedUserMacroAction<'m> {
         let mut abi_inputs = vec![UserMacroTemplateInput::ComptimeProof];
         abi_inputs.extend(captures.inputs);
         abi_inputs.extend(completed.inputs);
-        let mut input_keys = user_macro_input_keys(&abi_inputs);
-        if let Some(result_ty) = &typed.result_ty {
-            input_keys.push(UserMacroTemplateInputKey::ResidualShape(
-                crate::ast::convert_type::<Lowered, UncheckedPrime>(result_ty.as_type()),
-            ));
-        }
         Ok(ReadyUserMacroAction {
             result_span: self.result_span,
             schedule: self.macro_def.schedule,
@@ -1033,7 +1027,7 @@ impl<'m> PreparedUserMacroAction<'m> {
             macro_module_path: self.macro_module.map(module_path_string),
             values: completed.values,
             abi_inputs,
-            input_keys,
+            residual_shape: typed.result_ty,
             capture_imports: captures.imports,
             residual_abstraction: completed.residual_abstraction,
             ambient_type_names: completed.ambient_type_names,
@@ -1167,16 +1161,6 @@ enum UserMacroTemplateInput {
     CapturedTerm {
         term: crate::normalization::EvalRef<crate::normalization::CheckedTerm>,
     },
-}
-
-#[derive(Clone, Debug)]
-enum UserMacroTemplateInputKey {
-    ComptimeProof,
-    Type(ReflectableType),
-    NaturalResult,
-    Term(ReflectableType),
-    ResidualShape(crate::ast::Type<UncheckedPrime>),
-    CapturedTerm(crate::normalization::EvalRef<crate::normalization::CheckedTerm>),
 }
 
 #[derive(Clone)]
@@ -3699,7 +3683,7 @@ pub(crate) struct DeferredUserMacroElaboration {
     macro_module_path: Option<String>,
     values: Vec<Expr>,
     abi_inputs: Vec<UserMacroTemplateInput>,
-    input_keys: Vec<UserMacroTemplateInputKey>,
+    residual_shape: Option<InternedType>,
     capture_imports: Vec<UserMacroTemplateGeneratedImport>,
     residual_abstraction: crate::pass::substitute::EtaPlan<UncheckedPrime>,
     ambient_type_names: HashSet<String>,
@@ -3717,7 +3701,7 @@ pub(crate) struct ReadyUserMacroAction {
     macro_module_path: Option<String>,
     values: Vec<Expr>,
     abi_inputs: Vec<UserMacroTemplateInput>,
-    input_keys: Vec<UserMacroTemplateInputKey>,
+    residual_shape: Option<InternedType>,
     capture_imports: Vec<UserMacroTemplateGeneratedImport>,
     residual_abstraction: crate::pass::substitute::EtaPlan<UncheckedPrime>,
     ambient_type_names: HashSet<String>,
@@ -3752,7 +3736,7 @@ impl ReadyUserMacroAction {
             macro_module_path: self.macro_module_path,
             values: self.values,
             abi_inputs: self.abi_inputs,
-            input_keys: self.input_keys,
+            residual_shape: self.residual_shape,
             capture_imports: self.capture_imports,
             residual_abstraction: self.residual_abstraction,
             ambient_type_names: self.ambient_type_names,
@@ -7007,26 +6991,6 @@ fn reflect_macro_interned_type_with_binders(
     )
 }
 
-fn user_macro_input_keys(inputs: &[UserMacroTemplateInput]) -> Vec<UserMacroTemplateInputKey> {
-    inputs
-        .iter()
-        .map(|input| match input {
-            UserMacroTemplateInput::ComptimeProof => UserMacroTemplateInputKey::ComptimeProof,
-            UserMacroTemplateInput::Type(t) => UserMacroTemplateInputKey::Type(t.clone()),
-            UserMacroTemplateInput::NaturalResult => UserMacroTemplateInputKey::NaturalResult,
-            UserMacroTemplateInput::Term { value_ty, .. } => {
-                UserMacroTemplateInputKey::Term(value_ty.clone())
-            }
-            UserMacroTemplateInput::BoundTerm { value_ty, .. } => {
-                UserMacroTemplateInputKey::Term(value_ty.clone())
-            }
-            UserMacroTemplateInput::CapturedTerm { term } => {
-                UserMacroTemplateInputKey::CapturedTerm(term.clone())
-            }
-        })
-        .collect()
-}
-
 fn user_macro_item_index(module: &Module, macro_def: &crate::ast::UserMacroDef<Lowered>) -> usize {
     module
         .items
@@ -8215,32 +8179,42 @@ fn user_macro_template_memo_key_with_budget(
         Captured(crate::normalization::CheckedSnapshotKey),
     }
     let mut guards = Vec::new();
-    for input in &ob.input_keys {
+    budget = budget
+        .checked_sub(ob.capture_imports.len())?
+        .checked_sub(ob.residual_reflection_bindings.len())?;
+    // Charge the snapshot budget before building any presentation keys.
+    // Use the same packet for both passes and for template evaluation.
+    for input in &ob.abi_inputs {
         match input {
-            UserMacroTemplateInputKey::Type(ty) | UserMacroTemplateInputKey::Term(ty) => {
+            UserMacroTemplateInput::Type(ty)
+            | UserMacroTemplateInput::Term { value_ty: ty, .. }
+            | UserMacroTemplateInput::BoundTerm { value_ty: ty, .. } => {
                 guards.push(Guard::Type(
                     crate::normalization::ReflectedSnapshotKey::new(ty, &mut budget)?,
                 ));
             }
-            UserMacroTemplateInputKey::CapturedTerm(term) => {
+            UserMacroTemplateInput::CapturedTerm { term } => {
                 guards.push(Guard::Captured(
                     crate::normalization::CheckedSnapshotKey::new(term, &mut budget)?,
                 ));
             }
-            UserMacroTemplateInputKey::ComptimeProof
-            | UserMacroTemplateInputKey::NaturalResult
-            | UserMacroTemplateInputKey::ResidualShape(_) => {}
+            UserMacroTemplateInput::ComptimeProof | UserMacroTemplateInput::NaturalResult => {}
         }
+    }
+    let mut inputs =
+        Vec::with_capacity(ob.abi_inputs.len() + usize::from(ob.residual_shape.is_some()));
+    inputs.extend(ob.abi_inputs.iter().map(user_macro_memo_input_key));
+    if let Some(shape) = &ob.residual_shape {
+        inputs.push(UserMacroMemoInputKey::ResidualShape(
+            crate::pass::typecheck_core::PresentedTypeMemoKey::from_type(shape.as_type()),
+        ));
     }
     let mut key = UserMacroMemoKey::new(
         ob.macro_module_path
             .clone()
             .unwrap_or_else(|| env.module_path.clone()),
         ob.name.clone(),
-        ob.input_keys
-            .iter()
-            .map(user_macro_memo_input_key)
-            .collect(),
+        inputs,
     )
     .with_result_type(
         ob.result_ty
@@ -8253,25 +8227,32 @@ fn user_macro_template_memo_key_with_budget(
             Guard::Captured(guard) => key.push_captured_reflection_guard(guard),
         }
     }
+    key.push_context_guards(&ob.capture_imports, &ob.residual_reflection_bindings);
     Some(key)
 }
 
-fn user_macro_memo_input_key(input: &UserMacroTemplateInputKey) -> UserMacroMemoInputKey {
+fn user_macro_memo_input_key(input: &UserMacroTemplateInput) -> UserMacroMemoInputKey {
+    use crate::pass::typecheck_core::PresentedTypeMemoKey;
     match input {
-        UserMacroTemplateInputKey::ComptimeProof => UserMacroMemoInputKey::ComptimeProof,
-        UserMacroTemplateInputKey::Type(ty) => UserMacroMemoInputKey::Type(
-            crate::pass::typecheck_core::PresentedTypeMemoKey::from_type(ty.as_type()),
+        UserMacroTemplateInput::ComptimeProof => UserMacroMemoInputKey::ComptimeProof,
+        UserMacroTemplateInput::NaturalResult => UserMacroMemoInputKey::NaturalResult,
+        UserMacroTemplateInput::Type(ty) => {
+            UserMacroMemoInputKey::Type(PresentedTypeMemoKey::from_type(ty.as_type()))
+        }
+        UserMacroTemplateInput::Term {
+            value_index,
+            value_ty,
+        } => UserMacroMemoInputKey::Term(
+            *value_index,
+            PresentedTypeMemoKey::from_type(value_ty.as_type()),
         ),
-        UserMacroTemplateInputKey::NaturalResult => UserMacroMemoInputKey::NaturalResult,
-        UserMacroTemplateInputKey::Term(ty) => UserMacroMemoInputKey::Term(
-            crate::pass::typecheck_core::PresentedTypeMemoKey::from_type(ty.as_type()),
+        UserMacroTemplateInput::BoundTerm { name, value_ty } => UserMacroMemoInputKey::BoundTerm(
+            name.clone(),
+            PresentedTypeMemoKey::from_type(value_ty.as_type()),
         ),
-        UserMacroTemplateInputKey::ResidualShape(ty) => UserMacroMemoInputKey::ResidualShape(
-            crate::pass::typecheck_core::PresentedTypeMemoKey::from_type(ty),
-        ),
-        UserMacroTemplateInputKey::CapturedTerm(term) => UserMacroMemoInputKey::CapturedTerm(
-            crate::pass::typecheck_core::PresentedTypeMemoKey::from_type(term.ty()),
-        ),
+        UserMacroTemplateInput::CapturedTerm { term } => {
+            UserMacroMemoInputKey::CapturedTerm(PresentedTypeMemoKey::from_type(term.ty()))
+        }
     }
 }
 
@@ -18172,6 +18153,32 @@ fn generic_last() -> . {
             panic!("expected captured helper path")
         };
         assert_eq!(segments[0].as_str(), generated.alias.as_str());
+    }
+
+    #[test]
+    fn macro_template_inputs_keep_their_replay_source() {
+        let ty = user_macro_reflectable_type(Type::Unit {
+            meta: Meta::new(Span::new(0, 1)),
+        })
+        .unwrap();
+        let key = |input| user_macro_memo_input_key(&input);
+        let slot = |value_index| {
+            key(UserMacroTemplateInput::Term {
+                value_index,
+                value_ty: ty.clone(),
+            })
+        };
+        let bound = |name: &str| {
+            key(UserMacroTemplateInput::BoundTerm {
+                name: name.into(),
+                value_ty: ty.clone(),
+            })
+        };
+        assert!(slot(0) != bound("x"));
+        assert!(slot(0) != slot(1));
+        assert!(bound("x") != bound("y"));
+        assert!(slot(1) == slot(1));
+        assert!(bound("x") == bound("x"));
     }
 
     #[test]

@@ -293,7 +293,7 @@ pub enum FieldAccessStyle {
 mod tests {
     use super::*;
 
-    // Compare three bodies under the same public signature. Subtract the
+    // Compare bodies under the same public signature. Subtract the
     // runtime and facade that even the constant body needs. Execution of
     // the arms is checked separately by the cross-backend runner.
     #[cfg(all(feature = "surface", feature = "cli", not(target_arch = "wasm32")))]
@@ -325,7 +325,9 @@ mod tests {
                 let source = format!(
                     "mod api; import __intrinsics__; host type Text role(str);
                      pub fn pick(item: Text | Text | Text, _fallback: Text,
-                                 _other: (Text | Text) -> Text) -> Text {{ {body} }}"
+                                 _other: (Text | Text) -> Text,
+                                 _read: . -> (Text | Text | Text | Text),
+                                 _make: Text -> (Text -> Text)) -> Text {{ {body} }}"
                 );
                 let sources =
                     Sources::from_files([("api.kio", source), ("probe.pkg.kio", manifest)])
@@ -352,6 +354,19 @@ mod tests {
             let common = count("_fallback");
             assert_eq!(pick("_b"), common + flat, "{id}: eligible chain");
             assert_eq!(pick("_other(tail)"), common + 2, "{id}: captured tail");
+
+            // The first continuation can join the outer match. The pair
+            // must stay intact until both of its factories can run.
+            let stopped = count(
+                "__either__[Text][Text | Text | Text][Text](
+                    _read(), _make(_fallback), .(tail: Text | Text | Text) {
+                        __either__[Text][Text | Text][Text](
+                            tail, .(b: Text) { b }, .(pair: Text | Text) {
+                                __either__[Text][Text][Text](pair, _make(_fallback), _make(_fallback))
+                            })
+                    })",
+            );
+            assert_eq!(stopped, common + flat + 1, "{id}: staged suffix");
         }
     }
 

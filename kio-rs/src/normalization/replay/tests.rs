@@ -91,6 +91,49 @@ fn replay_preserves_packet_effects_and_preorder_spans() {
     }
 }
 
+#[test]
+fn replay_keeps_local_callees_and_uses_the_current_callers_slot() {
+    let term = |node| EvalRef::new(CheckedTerm::from_node(node, unit()));
+    let mut callee = term(CheckedTermNode::Local { name: "f".into() });
+    for name in ["A", "B"] {
+        callee = term(CheckedTermNode::TermTypeApp {
+            fn_value: callee,
+            arg: typ(name),
+        });
+    }
+    let node = CheckedTermNode::TermCall {
+        fn_value: callee,
+        arg_packet: term(CheckedTermNode::TemplateValue { index: 1 }),
+    };
+    for (name, start) in [("first", 100), ("second", 200)] {
+        let span = Span::new(start, start + 20);
+        let values = [
+            path_expr_pre_prime("unused", span),
+            path_expr_pre_prime(name, span),
+        ];
+        let result = instantiate(
+            &node,
+            &values,
+            span,
+            &mut 0,
+            &mut |_, _| unreachable!(),
+            &mut convert_type::<EvalPhase, PrePrime>,
+        );
+        let Expr::Call { callee, args, .. } = result else {
+            unreachable!()
+        };
+        assert!(matches!(callee.as_ref(), Expr::Path { segments, .. } if segments[0].name == "f"));
+        let [CallArg::Type(a), CallArg::Type(b), CallArg::Value(value)] = args.as_slice() else {
+            unreachable!()
+        };
+        assert!(matches!(a, Type::Path { segments, .. } if segments[0].name == "A"));
+        assert!(matches!(b, Type::Path { segments, .. } if segments[0].name == "B"));
+        assert!(
+            matches!(value, Expr::Path { segments, meta, .. } if segments[0].name == name && meta.span == span)
+        );
+    }
+}
+
 fn deep_lets(depth: usize) -> EvalRef<CheckedTerm> {
     let value = EvalRef::new(CheckedTerm::new(
         Expr::Unit {

@@ -609,7 +609,7 @@ fn import_item_sort_key(item: &ImportItem) -> (u8, String) {
     }
 }
 
-fn import_item_display(item: &crate::ast::ImportItem) -> String {
+pub(crate) fn import_item_display(item: &crate::ast::ImportItem) -> String {
     match item {
         ImportItem::Name {
             kind, name, alias, ..

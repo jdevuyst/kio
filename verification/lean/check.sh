@@ -54,25 +54,56 @@ check_axioms KioPrime/sum-axioms.expected KioPrime/SumExamples.lean "$build/case
 check_axioms KioPrime/head-reduction-axioms.expected KioPrime/HeadReductionExamples.lean "$build/cases"
 check_axioms KioPrime/execution-axioms.expected KioPrime/ExecutionExamples.lean
 check_axioms KioPrime/boundary-axioms.expected KioPrime/BoundaryExamples.lean
-check_axioms KioPrime/normalization-axioms.expected KioPrime/NormalizationExamples.lean
+check_axioms KioPrime/normalization-axioms.expected KioPrime/NormalizationExamples.lean "$build/cases"
+check_axioms KioPrime/header-axioms.expected KioPrime/HeaderExamples.lean "$build/header.tsv" "$build/cases"
 check_axioms KioPrime/positivity-axioms.expected KioPrime/PositivityExamples.lean "$build/variance.tsv" "$build/cases"
 check_axioms KioSurface/pair-axioms.expected KioSurface/PairExamples.lean "$build/macro-pairs.tsv"
 check_axioms KioSurface/axioms.expected KioSurface/MacroExamples.lean "$build/macro-examples.tsv"
 check_axioms KioSurface/ordinary-axioms.expected KioSurface/OrdinaryExamples.lean \
   "$build/ordinary.tsv" "$build/returned-stage.tsv"
 check_axioms KioSurface/visibility-axioms.expected KioSurface/VisibilityExamples.lean "$build/visible.tsv"
+check_axioms KioSurface/selecting-axioms.expected KioSurface/SelectingExamples.lean "$build/selecting.tsv"
 check_axioms KioSurface/editor-axioms.expected KioSurface/EditorExamples.lean "$build/editor.tsv"
+check_axioms KioSurface/equiv-axioms.expected KioSurface/EquivExamples.lean "$build/equiv.tsv"
+check_axioms KioSurface/residual-axioms.expected KioSurface/ResidualExamples.lean "$build/residual.tsv"
 check_axioms KioSurface/repl-axioms.expected KioSurface/ReplExamples.lean
-check_axioms KioSurface/backend-axioms.expected KioSurface/BackendExamples.lean
+check_axioms KioSurface/backend-axioms.expected KioSurface/BackendExamples.lean "$build/allocations.tsv"
+check_axioms KioSurface/packets-axioms.expected KioSurface/PacketExamples.lean "$build/packets.tsv"
+check_axioms KioSurface/nominal-axioms.expected KioSurface/NominalExamples.lean "$build/nominal.tsv"
+check_axioms KioSurface/spelling-axioms.expected KioSurface/SpellingExamples.lean "$build/spelling.tsv"
+check_axioms KioSurface/bounded-axioms.expected KioSurface/BoundedExamples.lean "$build/bounded.tsv"
+check_axioms KioSurface/enrichment-axioms.expected KioSurface/EnrichmentExamples.lean "$build/enrichment.tsv"
+check_axioms KioSurface/admission-axioms.expected KioSurface/AdmissionExamples.lean "$build/admission.tsv"
+check_axioms KioSurface/optimizer-axioms.expected KioSurface/OptimizerExamples.lean "$build/optimization.tsv"
 check_axioms KioSurface/annotation-axioms.expected KioSurface/AnnotationCases.lean "$build/annotations.tsv"
 check_axioms KioSurface/termination-axioms.expected KioSurface/TerminationExamples.lean
-check_axioms KioSurface/fuel-axioms.expected KioSurface/FuelExamples.lean "$build/fuel.tsv"
+check_axioms KioSurface/fuel-axioms.expected KioSurface/FuelExamples.lean "$build/fuel.tsv" "$build/ropes.tsv"
+check_axioms KioSurface/alias-axioms.expected KioSurface/AliasExamples.lean "$build/aliases.tsv"
+check_axioms KioSurface/fold-axioms.expected KioSurface/FoldExamples.lean "$build/fold.tsv"
+check_axioms KioSurface/operation-axioms.expected KioSurface/OperationExamples.lean "$build/operations.tsv"
+check_axioms KioSurface/extraction-axioms.expected KioSurface/ExtractionExamples.lean "$build/extraction.tsv"
 if [ "$model_only" = false ]; then
     python3 KioSurface/check_macros.py "$full" "$prime" "$build"
     python3 -B KioSurface/check_pairs.py "$full" "$prime" "$build"
     python3 -B KioSurface/check_ordinary.py "$full" "$prime" "$build"
     python3 -B KioSurface/check_visibility.py "$full" "$prime" "$build"
+    python3 -B KioSurface/check_selecting.py "$build/selecting.tsv" "$build"
+    python3 -B KioSurface/check_allocation.py "$build/allocations.tsv" "$build"
+    python3 -B KioSurface/check_packets.py "$build/packets.tsv" "$build"
+    python3 -B KioSurface/check_nominal.py "$build/nominal.tsv" "$build"
+    python3 -B KioSurface/check_spelling.py "$build/spelling.tsv" "$build"
+    python3 -B KioSurface/check_bounded.py "$build/bounded.tsv" "$build"
+    python3 -B KioSurface/check_enrichment.py "$build/enrichment.tsv" "$build"
+    python3 -B KioSurface/check_admission.py "$build/admission.tsv" "$build" "$full"
+    python3 -B KioSurface/check_optimization.py "$build/optimization.tsv" "$build"
     python3 -B KioSurface/check_editor.py "$build/editor.tsv" "$build"
+    python3 -B KioSurface/check_equiv.py "$build/equiv.tsv" "$build"
+    python3 -B KioSurface/check_residual.py "$build/residual.tsv" "$build" "$full"
+    python3 -B KioSurface/check_header.py "$build/header.tsv" "$build" "$full"
+    python3 -B KioSurface/check_fold.py "$build/fold.tsv" "$build"
+    python3 -B KioSurface/check_operations.py "$build/operations.tsv" "$build"
+    python3 -B KioSurface/check_aliases.py "$build/aliases.tsv" "$build" "$full"
+    python3 -B KioSurface/check_extraction.py "$build/extraction.tsv" "$build"
     python3 -B KioSurface/check_annotations.py "$full" "$prime" "$build"
 fi
 python3 check_mutations.py "$lean" "$build"
@@ -99,7 +130,7 @@ if [ "$model_only" = false ]; then
     done
     [ "$failures" -eq 0 ]
     python3 check_sum_branches.py "$full" "$build/cases"
-    python3 KioSurface/check_fuel.py "$build/fuel.tsv" "$build"
+    python3 KioSurface/check_fuel.py "$build/fuel.tsv" "$build/ropes.tsv" "$build"
     python3 check_variance.py "$build/variance.tsv" "$build"
 else
     python3 surface-let/check.py "$lean" "$build"

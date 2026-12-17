@@ -15,9 +15,9 @@
 //! The transform is the *identity* for [`ThreadSafety::default`]. For an
 //! opt-in value it performs two uniform edits over the emitted Rust:
 //!
-//! 1. **Wrap shape** — `Rc` → `Arc` everywhere the emitter spells the
-//!    reference-counted wrapper (`::std::rc::Rc` / `std::rc::Rc` /
-//!    `Rc::new` / `Rc::ptr_eq` / `use std::rc::Rc`).
+//! 1. **Wrap shape** — replace the absolute `::std::rc::Rc` path in
+//!    generated types and associated calls with `::std::sync::Arc`.
+//!    User-defined names, comments and string literals must survive.
 //! 2. **Marker bounds** — every emitted `dyn` trait object gains `+ Send
 //!    + Sync`, and every emitted lifetime / `Clone` bound gains the same
 //!    markers so the wrapped values satisfy the `Arc`-flavored bounds.
@@ -77,9 +77,7 @@ impl ThreadSafety {
     }
 }
 
-/// Apply the wrap-shape swap and the marker-bound insertions to one
-/// emitted Rust source string (the body of `lib.rs` / `host.rs` /
-/// `shapes.rs`). Order matters: swap `Rc` → `Arc` first so the
+/// Apply the transform to one emitted Rust file. Swap `Rc` → `Arc` first so the
 /// `dyn`-marker scanner sees `Arc<dyn …>` wrappers, then add the
 /// `dyn` markers, then add the lifetime / `Clone` bound markers.
 fn transform_emitted_source(src: &str, ts: ThreadSafety) -> String {

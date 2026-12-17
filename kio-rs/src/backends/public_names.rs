@@ -828,6 +828,7 @@ mod tests {
         let left = claim("OnlyLeft", "field");
         let right = claim("OnlyRight", "field");
         let either = claim("Either", "field");
+        let later_right = claim("LaterRight", "field");
         let same_epoch = PublicNameDelta {
             generation: 1,
             added: vec![left.clone(), right.clone()],
@@ -838,19 +839,31 @@ mod tests {
             added: vec![either.clone()],
             removed: Vec::new(),
         };
+        // Only the second owner of "field" competes with LaterRight.
+        // The common member has since taken the first fallback.
+        let later = PublicNameDelta {
+            generation: 3,
+            added: vec![later_right.clone()],
+            removed: Vec::new(),
+        };
         let names = allocate_public_names_by_claim(
-            &[left, right, either],
-            &[same_epoch, new_common_member],
+            &[left, right, either, later_right],
+            &[same_epoch, new_common_member, later],
             &BTreeMap::new(),
             |_| "field".to_owned(),
             str::to_owned,
             |claim, index| Some(format!("{}{}", claim.preferred, "_".repeat(index + 1))),
-            |a, b| a.id == "Either" || b.id == "Either" || a.id == b.id,
+            |a, b| {
+                a.id == "Either"
+                    || b.id == "Either"
+                    || a.id.ends_with("Right") == b.id.ends_with("Right")
+            },
         )
         .unwrap();
         assert_eq!(names["OnlyLeft"], "field");
         assert_eq!(names["OnlyRight"], "field");
         assert_eq!(names["Either"], "field_");
+        assert_eq!(names["LaterRight"], "field__");
     }
 
     #[test]

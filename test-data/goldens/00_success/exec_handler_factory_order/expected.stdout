@@ -6,3 +6,12 @@ scrutinee
 left factory
 right factory
 right invoke
+source make A call A one
+source make A call B two
+source make A make C make D call C three
+source make A make C make D call D four
+make A call A first
+make A call B second
+make A make C here call C here third
+make A make C later make D make E call D fourth
+make A make C later make D make E call E fifth

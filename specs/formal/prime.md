@@ -941,6 +941,44 @@ one part of the argument: namespace disjointness, lexical ownership,
 source-order visibility and syntax-local operator compatibility must also
 preserve the existing body.
 
+### 7.1. Binding preservation for ordinary names
+
+[The Lean model](../../verification/lean/KioPrime/Header.lean) takes
+resolved paths and declarations. It represents a local declaration,
+a selective import, a module qualifier and a builtin by distinct origins.
+Header admission is exactly pairwise compatibility, allowing identical
+builtin imports to repeat (`admission`). In an admitted header, lookup
+succeeds with an origin exactly when the corresponding entry occurs
+(`member`). Hence an accepted extension may reorder old entries and
+insert new ones anywhere without changing an existing lookup (`keep`).
+
+For a restricted export, visibility means that the restricting path is
+a prefix of the consumer path. Two such prefixes of the same path are
+comparable. Their longer prefix describes the intersection. Incomparable
+paths have no common consumers (`intersects`). If a declaration may expose
+a type, every consumer with access to the declaration has access to the
+type (`exposure`). This includes access by the declaring module itself
+to a private declaration. Import lookup excludes private names (`imported`).
+
+Let provider growth preserve each old entry, including its signature,
+visibility and purity. A bare use first looks for a lexical binder. If
+there is none, its header origin determines its declaration. A qualified
+use looks up just its qualifier in that header, then looks up the leaf
+in the named provider. Both paths preserve the same resolved declaration
+after growth (`selected`). Induction over uses with their lexical contexts
+gives unchanged observations for the entire body (`observations`).
+The [host identity rule](equiv.md#43-atom-equality) applies this result
+across two separately extended consumers.
+
+The model starts after syntax and import elaboration, with distinct
+identifiers and fixed declaration identities. The earlier typing argument
+still supplies the connection from resolved names to inferred types.
+[The comparison](../../verification/lean/KioSurface/check_header.py)
+runs the three Rust visibility operations on segmented paths. Both
+compilers check generated packages with different import positions,
+provider additions, used and unused names, and conflicting entries.
+Full Kio also evaluates a claim in every accepted package.
+
 ## 8. References
 
 - **Girard 1972** — *Interprétation fonctionnelle et élimination des coupures*. The reducibility-candidates technique used in § 5.

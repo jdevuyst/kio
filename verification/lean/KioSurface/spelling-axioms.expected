@@ -1,0 +1,5 @@
+'Kio.Backend.Spelling.undoRest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Spelling.inverse' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Spelling.injective' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Spelling.separated' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Spelling.path' depends on axioms: [propext, Classical.choice, Quot.sound]

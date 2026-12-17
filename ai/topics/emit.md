@@ -69,6 +69,10 @@ enter each consumer's enriched-cache key. Ordinary exact resolution and lexical
 shadowing determine the facts, so unrelated added declarations cannot change
 the meaning of an existing call.
 
+For sum dispatch, preserve the [verified staging order](../../verification/verus/either-tail-capture/argument.md#staging-the-three-operands)
+when lowering the enclosing lets. Keep producer evaluation distinct from
+the selected invocation.
+
 This rule applies to these dispatch occurrences on JS, TypeScript, Python, Java,
 Rust, Go, Swift, and Haskell: they consume the same recovered and optimized
 artifact. The Kio' backend bypasses host preparation and retains the original
@@ -311,8 +315,14 @@ with the [Kio-to-Kio identity check](#kio-to-kio-identity-check).
 Reuse the [source declaration census](../../kio-rs/src/backends/name_candidates.rs)
 and the [public name allocator](../../kio-rs/src/backends/public_names.rs).
 They identify candidates and combine changes from the same sealed version
-before allocating names. Backend planners supply the native namespace,
-identifier equivalence, legal fallbacks and limits. Pass the checked signature
+before allocating names. When using the [shared casing proof](../../verification/lean/KioSurface/BackendSpelling.lean),
+establish that each input follows the source naming rules. Check any
+additional transformation under the host's own lookup rules. Backend planners supply the native namespace,
+identifier equivalence, legal fallbacks and limits. For a bounded component,
+establish how many distinct legal keys the allocator can try after native
+normalization. Account for the parent, suffixes and any helper files before
+applying the [ordinal proof](../../verification/lean/KioSurface/BackendBounded.lean).
+Pass the checked signature
 history from the build. Native overload sets are not independent
 namespaces: do not introduce overload resolution that can redirect an existing
 host call when a distinct Kio declaration is added. Include past collisions and
@@ -420,6 +430,13 @@ trace the same prepared sites, grouping and nominal visibility as the ordinary
 facade. Cover JS and TS together and Python at its actual conversions. Preserve
 receivers, callback stages and exceptions across instances and independent
 module loads. Check nested aliases on return and same-instance re-entry.
+For each checked backend derive the native arguments from the same
+partition as the [domain proof](../../verification/lean/KioSurface/BackendDomains.lean).
+Account for implicit unit separately from an explicit unit argument.
+Check that the [forwarding and observation proofs](../../verification/lean/KioSurface/Backend.md#where-the-check-runs)
+apply to each callback and type stage. Exercise a return crossing two
+distinct operations. Make an invalid result identify the inner operation
+first. Include a second visit to the same instance after visiting another.
 Release observations on unwind and leave opaque storage alone. Cover both
 output modes and direct versus emitted Kio′.
 Keep a [paired host case](../../test-data/emissions/README.md#host_interface)
@@ -536,26 +553,67 @@ its premises. Record open claims and their consequences.
   kind of use to the same resolved identity. Include native normalization,
   support names, fallback exhaustion and history replay. Require a machine
   proof for the invariant behind a new allocation or replay algorithm.
+  Prove [candidate supply](../../verification/lean/KioSurface/Backend.md#choosing-a-name-and-proving-there-is-room)
+  after native normalization, including truncation and limits on ordinals.
+  For bounded names, account for the caller's handling of exhaustion.
+  Show how the [reference proof](../../verification/lean/KioSurface/Backend.md#recovering-bindings-at-the-use-site)
+  applies at each use, from the outer qualifier to the selected member.
+  Account for nearest binders, separate namespaces and local freshness.
   Exercise a collision and a later addition with an unchanged host client.
+  For shared spellings, show that the [overlap test](../../verification/lean/KioSurface/Backend.md#names-and-references)
+  covers all declarations applicable at each use site. Include a later
+  declaration that competes with only one of several existing owners.
 - **Evaluation.** Map callee, execution groups, operands, results and
   exceptional exits to the host's evaluation rules. Use a machine proof
   for changes to ordering or staging that go beyond the shared call
-  argument. Observe the full host trace in an independent runner.
+  argument. Relate each [execution group](../../verification/lean/KioSurface/BackendStages.lean)
+  to the actual invocation, including type stages with no value operands.
+  Check a returned closure and a unit expression with effects. Observe
+  the full host trace in an independent runner.
 - **Optimizations.** Show both when the intended construct is emitted and
   why it implements the original operations. Require a machine proof for
   recursive rewrites, binding or effect reordering. A local rendering step
   can use a written case analysis. Check an eligible and an ineligible
   example. A correct result alone cannot show the optimization fired.
+  For recovered sums, also exercise a chain that can flatten only partway.
+  [Check the stopping point](../../verification/lean/KioSurface/Backend.md#recovering-and-emitting-a-match)
+  and the remaining payload type. For a static arm lookup, connect the
+  actual scrutinee, index and recovered arity to the [slot proof](../../verification/verus/either-tail-capture/README.md#recovering-the-payload-type-at-the-emitter)
+  or verify the alternative lookup. Trace every branch, including both
+  factory calls in the retained suffix and their absence on earlier arms.
+  At each stop show that selection stops reading tags before inspecting
+  the continuation's argument. Exercise a later factory that observes
+  the whole remaining sum before another dispatch.
+  Challenge the evidence with a change to the generated dispatch that
+  preserves the returned value but changes the selected call.
 - **Declarations.** Relate each host type to its executable representation,
   through erased calls, casts, adapters and public newtype capabilities.
   Use a written derivation for a direct native mapping and a machine proof
   for a new general rule about erased or polymorphic values. Check the
   implementation separately from acceptance of its declaration.
+  Trace [erased values](../../verification/lean/KioSurface/Backend.md#checking-an-untyped-implementation)
+  from each argument position to its binding, through substitution and
+  back through result conversion. Establish the inverse on each encoder's
+  image. For function results establish the relation on subsequent calls.
+  Show how the [host request and reply](../../verification/lean/KioSurface/Backend.md#resuming-a-generic-body)
+  correspond to the current call, including visible type applications,
+  the retained continuation and its result type after each reply.
+  Map the [argument slots](../../verification/lean/KioSurface/Backend.md#how-the-argument-slots-reach-the-body)
+  to each emitted binder in both directions. Show where the last binder
+  takes a whole product and where a unit is supplied. Check the slot
+  boundaries before and after substituting a product or unit.
+  Include a control that changes the body while keeping the declaration.
 - **Packages and callbacks.** Prove by construction where each host binding
   lives and how closures retain it across calls. Require a machine proof
   for stateful changes to capture, re-entry, observation lifetime or
   unwinding. Exercise two artifacts in one host and pass a saved callback
-  between two instances of one artifact.
+  between two instances of one artifact. Retain a callback that itself
+  wraps a saved callback, create another instance, then exercise nested
+  calls and re-entry. Match each binding and return to the
+  [instance proof](../../verification/lean/KioSurface/BackendInstances.lean).
+  Trace retained handles through
+  each supported ownership or threading mode and exercise sharing where
+  permitted. Distinguish binding identity from ordering across threads.
 
 Lean can prove a semantic model. Verus can check a decision extracted from
 the production Rust with explicit assumptions about its inputs. Include a
@@ -635,6 +693,14 @@ guarantees from ambiguous wording or a proposal for stronger native checking;
 retaining an explicitly documented transparent representation does not alone
 require a new decision. Conflicting promises require an explicit resolution;
 neither a blanket wrapper rule nor the existing emitter settles them.
+
+Connect each nominal operation to the [capability proof](../../verification/lean/KioSurface/Backend.md#which-newtype-operations-a-host-can-use).
+Show why every public operation preserves the authorized access to values,
+including conversions that change the carrier. Check construction and
+projection separately. For each try a client that uses the public operation
+and one that tries to use it when private. Confirm the failure is due to
+the missing capability. Check the hidden witness and payload together
+when the projector takes a polymorphic consumer.
 
 Separate these occurrences in the representation argument:
 

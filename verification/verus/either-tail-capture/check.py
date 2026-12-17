@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 
+from staging import verify_staging
+
 SUBJECT = Path(__file__).resolve().parent
 REPO = SUBJECT.parents[2]
 OWNER = REPO / "kio-rs/src/pass/structural_recovery.rs"
@@ -102,6 +104,55 @@ def verify(verus, source, directory, name):
     return result.returncode, result.stdout, proof.read_text()
 
 
+def verify_slots(verus, directory):
+    """Check the actual arm type lookup under a projection of the type tree."""
+    source = AST.read_text()
+    start = "    pub fn right_spine_sum_slot_for_arity("
+    if source.count(start) != 1:
+        raise SystemExit("expected one production sum slot lookup")
+    function, end, _ = source[source.index(start):].partition("\n    }\n")
+    signature, body = function.split(") -> Option<&Type<P>> {\n")
+    if not end or signature.split() != (start + " t: &Type<P>, index: usize, arity: usize,").split():
+        raise SystemExit("review the signature of the production sum slot lookup")
+
+    # Give the unused range variable a name so the proof can state how many
+    # right links remain. The body, including early returns, comes from Rust.
+    loop = "for _ in 0..index {"
+    if body.count(loop) != 1:
+        raise SystemExit("review the sum slot loop invariant")
+    body = body.replace(loop, """for k in 0..index
+            invariant
+                index < arity,
+                slot(t, index as int, arity as int) == slot(cur, index - k, arity - k),
+        {""")
+    template = (SUBJECT / "slots.rs.in").read_text()
+
+    def check(name, code, failure=None):
+        path = directory / f"{name}.rs"
+        path.write_text(template.replace("BODY", code))
+        run = subprocess.run(
+            [verus, "--edition", "2024", "--crate-type=lib", path],
+            cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        if failure is None:
+            if run.returncode or "3 verified, 0 errors" not in run.stdout:
+                raise SystemExit(f"sum slot proof failed\n{run.stdout}")
+        elif run.returncode == 0 or failure not in run.stdout:
+            raise SystemExit(f"{name} did not fail its obligation\n{run.stdout}")
+
+    check("slots", body)
+    for name, old, new, failure in (
+        ("past_end", "index >= arity", "index > arity", "invariant not satisfied"),
+        ("stay_at_root", "cur = right;", "cur = t;", "invariant not satisfied"),
+        ("drop_last", "Some(cur)", "None", "postcondition not satisfied"),
+        ("take_whole", "Some(left)", "Some(cur)", "postcondition not satisfied"),
+    ):
+        if body.count(old) != 1:
+            raise SystemExit(f"review the sum slot mutation {name}")
+        check(name, body.replace(old, new), failure)
+    print("Sum slot lookup verified. Four incorrect projections rejected.")
+
+
 def main():
     source = OWNER.read_text()
     if sys.argv[1:] == ["--reviewed-source-digests"]:
@@ -114,6 +165,8 @@ def main():
         raise SystemExit("structural recovery changed; review the proof correspondence and source digests")
     with tempfile.TemporaryDirectory(prefix="kio-verus-either-tail-") as directory:
         scratch = Path(directory)
+        verify_staging(verus, source, scratch)
+        verify_slots(verus, scratch)
         code, result, _ = verify(verus, source, scratch, "actual")
         print(result, end="")
         if code != 0:

@@ -42,6 +42,13 @@ not trigger shorter-word splitting, another frame interpretation or a smaller
 successful grouping. Also test accepted consumer-import additions, keeping
 rejected header conflicts distinct from changes to existing body grouping.
 
+For symbolic evaluation, compare a direct host call, an imported alias,
+a function value and a call through an imported helper. Add an unrelated
+function or qualifier to the caller with the same spelling used inside
+the helper. Check that the helper retains its own bindings. Distinguish
+two hosts with the same leaf name and verify the REPL spells each
+reference in the scope where the result is shown.
+
 For consumer imports, exercise ordinary names, module aliases, selective aliases
 and operators. Conflict admission inspects import/declaration headers even when
 no body uses the conflict. Compare resolved identities, grouping and inferred

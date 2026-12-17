@@ -595,8 +595,8 @@ retain the measurement's stated limits.
 - **Indexed fresh-signature origin slices** (`sig/validate.rs`, `sig/replay.rs`) — origin imports and final full-epoch semantic validation retain their existing authority. A candidate-module index and name-only dependency slices avoid rebuilding all declarations separately for origin resolution and identity qualification. [Recorded comparison and controls](../../../evidence/compiler-performance.md#indexed-fresh-signature-origin-slices). Require separate causal failures when the full name-only resolution view or the full qualification package is restored; a caller-side slice/fallback tally cannot detect an extra package construction. Restore the old per-module scan through that observed iterator and require its independent failure. Reject additional full-epoch traversals that bypass this seam. Verify matched scaling measurements for both one-module and many-module inputs and exact tested source identities before crediting the optimization.
 - **Shared Enriched peephole catalog** (`pass/optimize.rs`) —
   `optimize_expr_in_mode` owns `project_after_tuple`,
-  `compose_recovered_tail_access`, `let_bound_tuple_projection`,
-  `let_tuple_reconstruction`, `propagate_bound_tuple_slots`,
+  `compose_recovered_tail_access`, `let_tuple_reconstruction`,
+  `propagate_bound_tuple_slots`, `let_bound_tuple_projection`,
   `recover_bound_conditional`, `inject_then_match`, `absurd_propagate`, `match_fusion`, `let_fuse`,
   `beta_reduce_unary_iife`, `beta_reduce_nullary_iife`,
   `dead_code_elimination`, `newtype_identity_elision`, and `constant_fold`.
@@ -605,6 +605,11 @@ retain the measurement's stated limits.
   miss and disabled paths. Purity checks delegate to `pass/purity.rs`.
   Each rule preserves language behavior and is perf-only; discharge its
   firing/no-op coverage and recorded measured win at the truthful layer.
+  Compare this list with the actual pass order. For a rule that declines,
+  check the whole returned expression, including types and binders. Use
+  different inner and outer result types for nested matches and exercise
+  both the size and capture guards. A false change flag alone proves nothing
+  about the returned tree.
   For tuple-let recovery, check exact typed grouping, capture/escape and literal
   boundary no-ops, and runtime evidence that a retained factory executes once
   before branch selection. Output-size bounds do not establish scan-cost scaling;

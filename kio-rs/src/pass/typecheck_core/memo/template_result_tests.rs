@@ -3,6 +3,33 @@ use crate::ast::{Meta, PathSegment, TypeParam};
 use crate::normalization::CheckedTerm;
 use crate::span::Span;
 
+#[test]
+fn template_context_distinguishes_imports_and_export_identities() {
+    let binding = crate::normalization::ReflectedVariable::live("T".into(), 0);
+    let other = crate::normalization::ReflectedVariable::live("T".into(), 0);
+    let key = |module: &str, name: &str, var| {
+        let mut key = UserMacroMemoKey::new("provider".into(), "entry".into(), Vec::new());
+        key.push_context_guards(
+            &[UserMacroTemplateGeneratedImport {
+                module_path: module.into(),
+                alias: "x".into(),
+            }],
+            &[(name.into(), var)],
+        );
+        key
+    };
+    let stored = key("first", "A", binding.clone());
+    assert!(stored.reuse_matches(&key("first", "A", binding.clone())));
+    for changed in [
+        key("second", "A", binding.clone()),
+        key("first", "B", binding),
+        key("first", "A", other),
+    ] {
+        assert!(stored == changed);
+        assert!(!stored.reuse_matches(&changed));
+    }
+}
+
 fn result_type(width: usize) -> Type<UncheckedPrime> {
     let span = Span::new(19, 47);
     let mut ty = Type::Unit {
@@ -64,9 +91,10 @@ fn written_type(name: &str) -> Type<UncheckedPrime> {
 
 #[test]
 fn every_template_input_guards_unrenamed_written_binders_without_growing_entries() {
-    let variants: [fn(PresentedTypeMemoKey) -> UserMacroMemoInputKey; 4] = [
+    let variants: [fn(PresentedTypeMemoKey) -> UserMacroMemoInputKey; 5] = [
         UserMacroMemoInputKey::Type,
-        UserMacroMemoInputKey::Term,
+        |ty| UserMacroMemoInputKey::Term(0, ty),
+        |ty| UserMacroMemoInputKey::BoundTerm("x".into(), ty),
         UserMacroMemoInputKey::ResidualShape,
         UserMacroMemoInputKey::CapturedTerm,
     ];
@@ -139,7 +167,7 @@ fn retained_template_guard_storage_does_not_grow_with_written_variants() {
             "entry".into(),
             vec![
                 UserMacroMemoInputKey::Type(PresentedTypeMemoKey::from_type(&ty)),
-                UserMacroMemoInputKey::Term(PresentedTypeMemoKey::from_type(&ty)),
+                UserMacroMemoInputKey::Term(0, PresentedTypeMemoKey::from_type(&ty)),
             ],
         )
         .with_result_type(Some(PresentedTypeMemoKey::from_type(&ty)));
@@ -157,7 +185,7 @@ fn retained_template_guard_storage_does_not_grow_with_written_variants() {
             .presentation_storage_counts(),
     ];
     for input in &key.inputs {
-        let (UserMacroMemoInputKey::Type(ty) | UserMacroMemoInputKey::Term(ty)) = input else {
+        let (UserMacroMemoInputKey::Type(ty) | UserMacroMemoInputKey::Term(_, ty)) = input else {
             unreachable!()
         };
         guards.push(ty.presentation_storage_counts());

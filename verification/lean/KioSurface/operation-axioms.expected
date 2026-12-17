@@ -1,0 +1,7 @@
+'Kio.Operation.exact' does not depend on any axioms
+'Kio.Operation.history' depends on axioms: [propext]
+'Kio.Operation.isolation' depends on axioms: [propext, Quot.sound]
+'Kio.Operation.finish_root' depends on axioms: [propext]
+'Kio.Operation.clean' depends on axioms: [propext]
+'Kio.Operation.sufficient' depends on axioms: [propext, Quot.sound]
+'Kio.Operation.tight' depends on axioms: [propext]

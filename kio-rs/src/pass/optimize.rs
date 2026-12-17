@@ -14,10 +14,8 @@
 //! expression-bearing position in a [`Package<Enriched>`] (module
 //! `fn` bodies and exported fn bodies). The walk is
 //! **bottom-up**: children are rewritten before
-//! parents, so a parent's rule sees already-reduced children. The
-//! catalog runs as a **fixpoint** — passes apply in order, then the
-//! catalog re-applies until no pass reports a change. Convergence is
-//! cheap (most modules need one or two iterations).
+//! parents. The catalog repeats until no rule fires or the per-expression
+//! budget is exhausted. Each intermediate result must preserve the program.
 //!
 //! ## Catalog (in order)
 //!
@@ -33,6 +31,10 @@
 //!   reconstruction without unpacking and rebuilding its bound value.
 //! - [`propagate_bound_tuple_slots`] — move inert single-use slots through
 //!   projections, retaining at most one computed or shared slot in its let.
+//! - [`let_bound_tuple_projection`] — remove a pure tuple binding when
+//!   the body projects its slots into a new tuple or passes them in order.
+//! - [`recover_bound_conditional`] — keep the condition and the bodies
+//!   of the literal thunks when the other slots are safe to discard.
 //! - [`inject_then_match`] — `Match(Inject(p, idx, _), arms)` →
 //!   `let arms[idx].param = p in arms[idx].body`. The dispatch is
 //!   decidable at compile time; the let form preserves the payload-
@@ -48,15 +50,11 @@
 //!   Pushes the outer dispatch into each inner arm. Composes with
 //!   [`inject_then_match`]: when an inner arm body is a static
 //!   injection, the pushed-down outer match reduces to a single
-//!   arm. Conservative on size: only fires when the duplicated
-//!   outer arms would not blow up the IR — small outer match (≤2
-//!   arms) or small arm bodies (≤8 IR nodes each).
-//! - [`let_fuse`] — `let x = E in F[x]` where `x` occurs at most
-//!   once in `F`: inline E at the use site. Single-use is the
-//!   conservative threshold (multi-use would duplicate E's
-//!   computation). Zero-use is also handled — the let degrades to
-//!   `E; F` (or just `F` if E is pure; the DCE pass takes care of
-//!   the latter).
+//!   arm. If the outer arms exceed the size budget or a free name
+//!   could be captured, preserve both matches and their distinct types.
+//! - [`let_fuse`] — inline a single use when capture and effect order
+//!   permit it. An unused binding still has to evaluate an impure value.
+//!   Multiple uses retain their shared binding.
 //! - [`beta_reduce_unary_iife`] — `.(x: T) { body }(arg)` →
 //!   `let x = arg; body` for non-polymorphic unary function literals.
 //!   This removes closure-call ladders that surface Kio' elaboration
@@ -79,16 +77,8 @@
 //!   The single-call form (`Foo.mk_foo(x)` alone) is preserved: a
 //!   backend that keeps a nominal wrapper still needs the
 //!   constructor call to coerce the payload to the wrapper.
-//! - [`constant_fold`] — compile-time-known conditionals and
-//!   degenerate matches collapse: `Conditional(BoolLit(b), t, e)`
-//!   → `t` (when `b = true`) or `e` (when `b = false`); a `Match`
-//!   on a literal that the IR can statically dispatch on (covered
-//!   by [`inject_then_match`] when the literal is an injection, by
-//!   this rule when the literal is a host bool / int constant
-//!   reaching a one-arm match). Reduces structural overhead in
-//!   compiler-self-hosting code where lots of dispatch is on
-//!   compile-time constants (op tables, intrinsic registries,
-//!   etc.).
+//! - [`constant_fold`] — select the branch of a literal Boolean
+//!   condition. Sum dispatch on an injection belongs to [`inject_then_match`].
 //!
 //! ## Purity
 //!
@@ -112,13 +102,7 @@ use crate::pass::resolve::{ModuleEntry, Package, PackageFileEntry};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
-/// Maximum number of catalog iterations before the fixpoint loop
-/// gives up and emits whatever it has. In practice most modules
-/// converge in 1–2 iterations; this cap is a safety net against an
-/// optimizer bug that loops indefinitely on a pathological input. A
-/// hit signals a bug (two rules that ping-pong rewrites at each
-/// other) and is loud in tests; in release it surfaces as missed
-/// optimization rather than a compile-time hang.
+/// Bound the work at one expression even when rewrites enable each other.
 const FIXPOINT_CAP: usize = 32;
 
 /// Per-newtype info used by [`newtype_identity_elision`].
@@ -1738,151 +1722,79 @@ fn is_absurd_call(e: &Expr<Enriched>) -> bool {
 /// tune loop lands.
 const MATCH_FUSION_OUTER_BUDGET: usize = 32;
 
-/// Match fusion (case-of-case): push an outer match into each arm of
-/// an inner match whose result is the outer scrutinee.
-///
-/// **Pattern**: an [`Expr::EnrichedMatch`] whose `scrutinee` is
-/// itself an [`Expr::EnrichedMatch`].
-/// **Rewrite**: distribute the outer match across the inner match's
-/// arms. Each inner-arm body becomes the body of a new outer match
-/// (one per inner arm), and the result is a single match on the
-/// original innermost scrutinee.
-///
-/// Wins (the spec's intended payoff): the inner match disappears as
-/// a separate dispatch — what was two switches becomes one. When an
-/// inner-arm body is a static [`Expr::EnrichedInject`], the pushed-
-/// down outer match reduces to a single arm via
-/// [`inject_then_match`], collapsing the dispatch entirely. The
-/// duplicate outer arms shake out as the same code in every branch
-/// gets folded by downstream rules.
-///
-/// Cost: the outer arms duplicate N times (one per inner arm). To
-/// stop emit bloat the rule declines when the outer arms' total IR
-/// size exceeds [`MATCH_FUSION_OUTER_BUDGET`] — small outer matches
-/// are the sweet spot.
-fn match_fusion(e: Expr<Enriched>, changed: &mut bool) -> Expr<Enriched> {
-    let Expr::EnrichedMatch {
-        occurrence: _,
-        scrutinee,
-        arms: outer_arms,
-        scrutinee_ty: outer_scrutinee_ty,
-        result_ty,
-        meta: outer_meta,
-        ext: outer_ext,
-    } = e
-    else {
-        return e;
+fn can_fuse_matches(
+    scrutinee: &Expr<Enriched>,
+    outer: &[crate::ast::EnrichedArm<Enriched>],
+) -> bool {
+    let Expr::EnrichedMatch { arms: inner, .. } = scrutinee else {
+        return false;
     };
-    let Expr::EnrichedMatch {
-        occurrence: _,
-        scrutinee: inner_scrut,
-        arms: inner_arms,
-        scrutinee_ty: inner_scrutinee_ty,
-        result_ty: _,
-        meta: inner_meta,
-        ext: _,
-    } = *scrutinee
-    else {
-        // Restore the unmodified outer match.
-        return Expr::EnrichedMatch {
-            occurrence: Default::default(),
+    // Each inner arm gets a copy of the outer arms.
+    let size: usize = outer.iter().map(|arm| ir_node_count(&arm.body)).sum();
+    if size > MATCH_FUSION_OUTER_BUDGET {
+        return false;
+    }
+
+    // Moving the outer arms under an inner binder must not capture a free use.
+    let free: std::collections::HashSet<String> =
+        outer.iter().flat_map(|arm| free_vars(&arm.body)).collect();
+    !inner.iter().any(|arm| free.contains(arm.param.as_str()))
+}
+
+/// Distribute the outer arms over the inner match. An inner arm that returns
+/// a known injection can then eliminate the second dispatch.
+fn match_fusion(e: Expr<Enriched>, changed: &mut bool) -> Expr<Enriched> {
+    match e {
+        Expr::EnrichedMatch {
             scrutinee,
             arms: outer_arms,
             scrutinee_ty: outer_scrutinee_ty,
             result_ty,
             meta: outer_meta,
             ext: outer_ext,
-        };
-    };
-
-    // Budget check: pushing the outer match into every inner arm
-    // duplicates the outer arms N times. Decline if that would blow
-    // the IR up.
-    let outer_size: usize = outer_arms.iter().map(|a| ir_node_count(&a.body)).sum();
-    if outer_size > MATCH_FUSION_OUTER_BUDGET {
-        // Restore.
-        return Expr::EnrichedMatch {
-            occurrence: Default::default(),
-            scrutinee: Box::new(Expr::EnrichedMatch {
-                occurrence: Default::default(),
+            ..
+        } if can_fuse_matches(&scrutinee, &outer_arms) => {
+            let Expr::EnrichedMatch {
                 scrutinee: inner_scrut,
                 arms: inner_arms,
                 scrutinee_ty: inner_scrutinee_ty,
-                result_ty: result_ty.clone(),
-                meta: inner_meta,
-                ext: (),
-            }),
-            arms: outer_arms,
-            scrutinee_ty: outer_scrutinee_ty,
-            result_ty,
-            meta: outer_meta,
-            ext: outer_ext,
-        };
-    }
-
-    // Capture-avoidance. Each inner arm binds `inner_arm.param` over
-    // the wrapped outer match. If an outer arm body references a free
-    // variable whose name equals some inner arm's param, cloning the
-    // outer arms under that binder would silently re-bind that
-    // reference to the inner payload — a wrong runtime value. Mirror
-    // `let_fuse`'s conservative bail: if any inner arm param appears
-    // free in any outer arm body, leave the nested match unmodified.
-    let outer_free: std::collections::HashSet<String> =
-        outer_arms.iter().flat_map(|a| free_vars(&a.body)).collect();
-    if inner_arms
-        .iter()
-        .any(|a| outer_free.contains(a.param.as_str()))
-    {
-        return Expr::EnrichedMatch {
-            occurrence: Default::default(),
-            scrutinee: Box::new(Expr::EnrichedMatch {
-                occurrence: Default::default(),
-                scrutinee: inner_scrut,
-                arms: inner_arms,
-                scrutinee_ty: inner_scrutinee_ty,
-                result_ty: result_ty.clone(),
-                meta: inner_meta,
-                ext: (),
-            }),
-            arms: outer_arms,
-            scrutinee_ty: outer_scrutinee_ty,
-            result_ty,
-            meta: outer_meta,
-            ext: outer_ext,
-        };
-    }
-
-    *changed = true;
-    // For each inner arm, wrap its body in a fresh copy of the outer
-    // match.
-    let new_arms = inner_arms
-        .into_iter()
-        .map(|inner_arm| {
-            let wrapped = Expr::EnrichedMatch {
-                occurrence: Default::default(),
-                scrutinee: Box::new(inner_arm.body),
-                arms: outer_arms.clone(),
-                scrutinee_ty: outer_scrutinee_ty.clone(),
-                result_ty: result_ty.clone(),
-                meta: outer_meta.clone(),
-                ext: outer_ext,
+                ..
+            } = *scrutinee
+            else {
+                unreachable!("fusion requires a match scrutinee")
             };
-            crate::ast::EnrichedArm {
-                param: inner_arm.param,
-                body: wrapped,
-                meta: inner_arm.meta,
-            }
-        })
-        .collect();
+            *changed = true;
+            let new_arms = inner_arms
+                .into_iter()
+                .map(|inner_arm| {
+                    let wrapped = Expr::EnrichedMatch {
+                        occurrence: Default::default(),
+                        scrutinee: Box::new(inner_arm.body),
+                        arms: outer_arms.clone(),
+                        scrutinee_ty: outer_scrutinee_ty.clone(),
+                        result_ty: result_ty.clone(),
+                        meta: outer_meta.clone(),
+                        ext: outer_ext,
+                    };
+                    crate::ast::EnrichedArm {
+                        param: inner_arm.param,
+                        body: wrapped,
+                        meta: inner_arm.meta,
+                    }
+                })
+                .collect();
 
-    Expr::EnrichedMatch {
-        occurrence: Default::default(),
-        scrutinee: inner_scrut,
-        arms: new_arms,
-        scrutinee_ty: inner_scrutinee_ty,
-        result_ty,
-        meta: outer_meta,
-        ext: outer_ext,
+            Expr::EnrichedMatch {
+                occurrence: Default::default(),
+                scrutinee: inner_scrut,
+                arms: new_arms,
+                scrutinee_ty: inner_scrutinee_ty,
+                result_ty,
+                meta: outer_meta,
+                ext: outer_ext,
+            }
+        }
+        other => other,
     }
 }
 
@@ -5333,6 +5245,68 @@ mod tests {
             )),
             "expected the flat middle injection: {body:?}"
         );
+    }
+
+    fn nested_match(right: &str) -> Expr<Enriched> {
+        let m = recover_one(
+            "x/main",
+            &format!(
+                "mod x/main; import __intrinsics__;
+             fn t[A](s: A | A, v: A, f: A -> A) -> A {{
+               __either__[A][A][A](
+                 __either__[A][A][A | A](s, .(_x: A) {{ s }}, .(_y: A) {{ s }}),
+                 .(_p: A) {{ v }},
+                 .(q: A) {{ {right} }}
+               )
+             }}"
+            ),
+        );
+        fn_body(&m, "t").clone()
+    }
+
+    fn assert_fusion_declined(input: Expr<Enriched>) {
+        let mut changed = false;
+        let output = match_fusion(input.clone(), &mut changed);
+        assert!(!changed);
+        let Expr::EnrichedMatch { scrutinee, .. } = &output else {
+            panic!("expected outer match");
+        };
+        let Expr::EnrichedMatch { result_ty, .. } = scrutinee.as_ref() else {
+            panic!("expected inner match");
+        };
+        assert!(
+            matches!(result_ty, Type::Sum { .. }),
+            "inner match must still return A | A"
+        );
+        assert_eq!(output, input);
+    }
+
+    #[test]
+    fn match_fusion_preserves_inner_type_over_budget() {
+        let body =
+            (0..MATCH_FUSION_OUTER_BUDGET).fold("q".to_string(), |arg, _| format!("f({arg})"));
+        assert_fusion_declined(nested_match(&body));
+    }
+
+    #[test]
+    fn match_fusion_preserves_inner_type_on_capture() {
+        let mut input = nested_match("q");
+        let Expr::EnrichedMatch {
+            scrutinee, arms, ..
+        } = &mut input
+        else {
+            panic!("expected outer match");
+        };
+        let Expr::EnrichedMatch { arms: inner, .. } = scrutinee.as_mut() else {
+            panic!("expected inner match");
+        };
+        // Restore a collision eliminated by alpha normalization. The inner
+        // binder is unused, so this leaves both bodies well scoped.
+        let Expr::Path { segments, .. } = &arms[0].body else {
+            panic!("expected outer free variable");
+        };
+        inner[0].param = segments[0].name.clone();
+        assert_fusion_declined(input);
     }
 
     /// `match_fusion` firing coverage. A non-colliding case-of-case

@@ -1,0 +1,3 @@
+'Kio.Fold.Extraction.order' depends on axioms: [propext, Quot.sound]
+'Kio.Fold.Extraction.emptyStart' depends on axioms: [propext, Quot.sound]
+'Kio.Fold.Extraction.completes' depends on axioms: [propext, Quot.sound]

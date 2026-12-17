@@ -8649,6 +8649,23 @@ mod typed_cache_dependency_fingerprint_tests {
 
     #[cfg(feature = "surface")]
     #[test]
+    fn signature_imports_track_bindings_without_layout_or_grouping() {
+        let original = surface_fingerprint(
+            "mod relay; import a { type Token as T; fn make } import b { type Token as U }",
+        );
+        let rearranged = surface_fingerprint(
+            "mod relay; import b { type Token as U } import a { fn make }\n\
+             import a { // selected type\n type Token as T }",
+        );
+        let swapped = surface_fingerprint(
+            "mod relay; import a { type Token as U; fn make } import b { type Token as T }",
+        );
+        assert_eq!(original, rearranged);
+        assert_ne!(original, swapped);
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
     fn ordinary_function_bodies_do_not_change_the_public_surface_fingerprint() {
         let baseline = surface_fingerprint(
             "mod provider; fn helper() -> . { () } pub fn run() -> . { helper() }",
@@ -9277,6 +9294,28 @@ fn same_package_macro_import_targets(
 
 fn public_surface_entries(module: &Module<Surface>) -> Vec<String> {
     let mut entries = Vec::new();
+    // A signature such as x.Token changes meaning when two imported
+    // modules swap aliases, even though the reachable modules stay fixed.
+    // Record each binding independently of comments and clause grouping.
+    for import in &module.imports {
+        match &import.kind {
+            crate::ast::ImportKind::Selective { from, items } => {
+                let provider = declared_module_path(from);
+                for item in items {
+                    entries.push(format!(
+                        "select:{}:{}",
+                        provider.as_str(),
+                        crate::pretty::import_item_display(item)
+                    ));
+                }
+            }
+            crate::ast::ImportKind::Qualified { .. }
+            | crate::ast::ImportKind::Intrinsics
+            | crate::ast::ImportKind::Comptime => {
+                entries.push(format!("import:{}", crate::pretty::pretty_import(import)));
+            }
+        }
+    }
     for item in &module.items {
         match item {
             crate::ast::Item::FnDef(d) => entries.push(format!(

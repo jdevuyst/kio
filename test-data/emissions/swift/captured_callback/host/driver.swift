@@ -16,4 +16,9 @@ let b = Probe.create(host: Host(api: Provider(name: "B"))).api
 b.deliver(saved)
 a.deliver(b.capture())
 b.deliver(saved)
+let chain = b.relay(saved)
+let c = Probe.create(host: Host(api: Provider(name: "C"))).api
+c.deliver(chain)
+a.deliver(chain)
+b.deliver(c.relay(a.relay(chain)))
 print()

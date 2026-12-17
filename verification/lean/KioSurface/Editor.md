@@ -90,16 +90,61 @@ or child still excludes the candidate. A hole alone cannot exclude it.
 
 These equivalences give both inclusion directions for the indicated
 filters. They assume correct candidate collection, type projection and
-argument grouping. The model allows different holes to be filled
-independently. For example, matching `(T, T)` against `(A, B)` can pass
-that filter even when `A` and `B` differ. The
-[generic check](../../../kio-rs/src/lsp/completion/eligibility/inference.rs)
-can additionally reject a contradiction in the shared substitution.
-Missing evidence to form a scheme keeps the candidate. Explicit type
-argument counts, shared substitution, recovery, block snippets and
-inference of the expected type are outside the Lean equivalence.
-The result does not promise that accepting a suggestion completes a
-well-typed program.
+argument grouping. The initial filter allows different holes to be filled independently.
+For example, it can admit `(T, T)` for `(A, B)` even when `A` and `B`
+differ. [EditorShared.lean](EditorShared.lean) covers the
+[additional generic check](../../../kio-rs/src/lsp/completion/eligibility/inference.rs)
+on one first-order public layer after explicit arguments. Each remaining
+scheme binder has its own index. Both the argument packet and the expected
+result constrain that same index.
+
+A complete observation of a binder fixes its substitution. A partially
+known observation can test a substitution but cannot supply it. Given
+`(T, T)` and `((A, ?), (B, B))`, the first occurrence is deferred.
+The second fixes `T` and the first now rules it out. Swapping the packet
+elements gives the same decision. With only partial observations and
+no fixed value, the filter keeps the name. This deliberately conservative
+answer can include a pair of incompatible partial observations.
+
+The proof proceeds by separating rigid heads from observations of each
+variable. `project` proves that together these describe substituting in
+the original tree. At a variable leaf, record the whole observed subtree.
+At a rigid pair of matching heads, concatenate the child constraints.
+An unknown subtree under a rigid head contributes no constraints. The
+same descent applies to member lists in a nominal application with known
+identity and arity. `across` combines the two sides of the public arrow.
+
+The production matcher projects a supported first-order constraint,
+masks partial observations at variable leaves and calls the ordinary
+unifier with a shared map and a distinguished target hole. By induction
+on the processed leaves, each map entry is the first complete observation
+of its variable. A hole never binds it. Another complete observation
+must agree with that entry. The deferred pass applies the completed
+map and tests compatibility, with unresolved variables left unknown.
+On these projections, structural equality compares the observed heads
+and children with the same nominal identities. The matcher has no
+alias expansion left to perform in the unifier.
+
+`solve_iff` proves equivalence to the rule that every complete observation
+is admitted at every occurrence of its binder. `order` proves this decision
+independent of the encounter order. `keep` shows that a consistent
+substitution survives. `eligible_iff` gives the converse whenever each
+variable either has a complete observation or occurs only at holes.
+These statements concern the evidence the server can actually project.
+Missing candidates, an unavailable public layer, an unsupported binder
+or a projection that exceeds its budget supply no negative evidence to
+the generic check. Candidate collection, explicit argument counts,
+recovery, block snippets and inference of the expected type remain
+premises. The result does not promise that accepting a suggestion
+completes a well-typed program.
+
+The Rust test
+`repeated_binders_share_closed_evidence_across_arguments_and_result`
+checks the real projection, masking, unifier and deferred pass against
+a finite table of compatible closed witnesses. It varies both arguments
+and the return independently, with shared and distinct result binders.
+The Lean controls lose a deferred observation, merge distinct variables
+or drop the second observation.
 
 ## Freshness and diagnostics
 

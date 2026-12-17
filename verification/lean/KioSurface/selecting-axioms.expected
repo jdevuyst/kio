@@ -1,0 +1,8 @@
+'Kio.Surface.Ordinary.Selecting.independent' depends on axioms: [propext, Quot.sound]
+'Kio.Surface.Ordinary.Selecting.distinguish' depends on axioms: [propext]
+'Kio.Surface.Ordinary.Selecting.exact' depends on axioms: [propext, Quot.sound]
+'Kio.Surface.Ordinary.Selecting.header' depends on axioms: [propext, Quot.sound]
+'Kio.Surface.Ordinary.Selecting.eligible' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Surface.Ordinary.Selecting.unresolved' depends on axioms: [propext, Quot.sound]
+'Kio.Surface.Ordinary.Selecting.rigid' depends on axioms: [propext]
+'Kio.Surface.Ordinary.Selecting.retry' depends on axioms: [propext]

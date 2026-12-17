@@ -219,7 +219,27 @@ selected role's IEEE value, including its zero sign: decimal spellings that
 round to the same value are equal, while `-0.0[F]` and `0.0[F]` differ.
 See [literal admission and rounding](../language.md#literals).
 
-Two `Atom(name)` residuals are equal iff `name` is byte-identical. The atom's name is the term's fully-qualified path: parameter names are plain identifiers (`p0`, `acc`, …), unbound names are plain identifiers, host items are their fully-qualified paths (`print`, `io.println`, `pdt.int_to_string`).
+Two `Atom(name)` residuals are equal iff their names are byte-identical.
+Parameters and unbound identifiers have plain names. A resolved host
+function has the path of its declaring module and its original name.
+For example, importing `lib/io` as `q` and selecting its `read` as
+`fetch` gives both `q.read` and `fetch` the identity `lib/io.read`.
+Another module's `read` has a different identity.
+
+The [evaluator](../../kio-rs/src/normalization.rs) resolves direct calls
+and function values in the module that contains the expression. Inlining
+changes that lookup scope to the owner of the body. The caller's lookup
+tables cannot supply a missing definition in the callee. A reference in
+the declaring module uses the same owner and leaf as an imported
+reference. Module segments exclude both `/` and `.`, and the last dot
+separates the function name. Splitting there and then at the slashes
+therefore recovers every component uniquely. A binder cannot have this
+qualified form. [Lean](../../verification/lean/KioPrime/Header.lean)
+proves equality of component keys exactly when the path and leaf agree
+(`sameHost`), preservation for two imported references under extension
+(`aliases`), and local binder precedence (`shadow`).
+The diagnostic and REPL renderers may use shorter local spellings after
+comparison.
 
 Two `Stuck(callee, args)` residuals are equal iff `callee₁ ≃ callee₂` and
 their argument packets are pairwise equivalent. For this comparison only, a
@@ -379,6 +399,82 @@ equiv stuck_if_ne(c: Bool) {
 ```
 
 The else-arm closures differ (`Stuck(bar, [])` vs `Stuck(baz, [])`). Inequivalent. ✗
+
+### 5.7. Checking the partition and packet rules
+
+[Lean](../../verification/lean/KioSurface/Equiv.lean) models the
+representative loop in [the test command](../../kio-rs/src/cmd/test.rs).
+Suppose comparison always returns a Boolean, true exactly when the keys agree.
+The key names an equivalence class and need never be computed. On inserting
+an arm, the loop extends the first matching class or appends a new class.
+Induction over the arms gives the classes in order of first occurrence
+(`groups`). Their keys are distinct and each member list is the original
+input filtered by that key, including the original indices (`partition`).
+For nonempty input, a single class is equivalent to agreement of every arm
+with the first (`pass`).
+
+Comparison may evaluate a closure. When all earlier representatives give
+a mismatch and the next comparison raises a fault, the loop returns that
+fault without consulting later representatives or arms (`first_error`).
+This result requires no assumption about keys.
+
+For stuck applications, `read` expresses the unread packet at every state
+of the [argument cursor](../../kio-rs/src/normalization/execution/comparison.rs).
+A step consumes exactly one component. The length of the unread packet
+proves termination. Every complete walk therefore gives precisely the
+sequence in §4.3, even when an earlier argument or a left component is
+itself a pair. Component comparison is a separate operation.
+
+[The comparison driver](../../verification/lean/KioSurface/check_equiv.py)
+compiles the extracted Rust loop and cursor against test values. It checks
+the exact source indices, injected comparison faults and argument streams
+against Lean. The model takes residual values as given. Its grouping
+theorem depends on the equivalence relation provided to the loop.
+
+### 5.8. Symbolic branches and payload identity
+
+[Lean](../../verification/lean/KioSurface/Residual.lean) gives two arguments.
+In the first, each possible interpretation of the opaque inputs determines
+a world. A split records the scrutinee as a function of that world and
+its two branches as functions of their respective payloads. Interpret
+a split by following the selected branch. Structural induction shows
+that distributing an elimination into both branches gives the same
+observation in every world as eliminating the interpreted result
+(`eliminated`). This includes any number of nested splits.
+
+Reinjecting the original payload on each side returns the original
+scrutinee (`sum_eta`). Swapping twice reconstructs the entire decision
+tree. Swapping just once changes the tag for every interpretation,
+even with a shared payload type. For products, agreement of the two
+projection bases in every world suffices to reconstruct the first base.
+This explains why the Rust evaluator checks the bases in a separate
+comparison scope before contracting the pair.
+
+The second argument concerns residual syntax after reduction. Represent
+a case by a tagged combination of its scrutinee and its two independently
+bound branch bodies. Retain the constructor and side tags. Give free
+atoms and bound names disjoint identities. Canonicalization numbers a
+binder by its nesting depth. The comparison algorithm instead allocates
+a new shared number for each pair of binders visited. The right sibling
+inherits the counter reached by the left sibling and the original maps.
+
+The invariant relates the two pairs of maps by the atom equalities they
+induce, with all allocated levels below the respective counters. It
+survives shadowing, extension and restoration, including when a comparison
+stops at the first mismatch. The comparison therefore succeeds exactly
+when the canonical trees agree (`alpha`, `canonical`). Using these trees
+as keys in §5.7 proves the one-class criterion for this representation
+(`alpha_classes`). Equal interpretations alone do not imply equal trees.
+
+[The executable comparison](../../verification/lean/KioSurface/check_residual.py)
+extracts the Rust operations for entering and restoring a branch, orienting
+the maps and comparing atom names. A driver supplies the tree traversal
+and checks both the result and remaining state, including exchanges of the
+operands under a binder. The full compiler independently checks the two
+swap laws, products with equal and different bases, and nested binders
+with renamed or captured payloads. The syntactic argument assumes the
+correct residual tags, fresh private names and prior reduction of closure
+probes. It does not equate arbitrary host functions by executing them.
 
 ## 6. References
 

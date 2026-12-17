@@ -1,0 +1,4 @@
+'Kio.Backend.Bounded.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Bounded.fits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Bounded.folded' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Bounded.assigned' depends on axioms: [propext, Classical.choice, Quot.sound]

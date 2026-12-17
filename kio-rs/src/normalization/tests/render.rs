@@ -5,6 +5,35 @@ use super::{
 };
 
 #[test]
+fn repl_renders_host_calls_in_the_destination_scope() {
+    let pkg = lowered_package(&[
+        (
+            "lib/io.kio",
+            "mod lib/io; pub host fn read(); pub fn run() { read() }",
+        ),
+        (
+            "owner.kio",
+            "mod owner; import lib/io as x; pub fn observe() { x.run() }",
+        ),
+        ("alias.kio", "mod alias; import lib/io { fn read as fetch }"),
+        ("fresh.kio", "mod fresh; fn read() { () }"),
+    ]);
+    let module = |name: &str| &pkg.module(name).expect("module").module;
+    let owner = module("owner");
+    let ctx = EvalCtx::for_module(&pkg, owner, "owner").expect("owner context");
+    let observe = find_module_fn(owner, "observe").expect("observe fn");
+    let result = eval(&observe.body, &Env::new(), &ctx);
+    assert_eq!(value_to_string(&result), "lib/io.read(())");
+    assert_eq!(value_to_repl_string(&result, module("lib/io")), "read(())");
+    assert_eq!(value_to_repl_string(&result, owner), "x.read(())");
+    assert_eq!(value_to_repl_string(&result, module("alias")), "fetch(())");
+    assert_eq!(
+        value_to_repl_string(&result, module("fresh")),
+        "import lib/io as _q0;\n\n_q0.read(())"
+    );
+}
+
+#[test]
 fn repl_rendering_requalifies_distinct_newtype_owners_without_alias_collisions() {
     let pkg = lowered_package(&[
         (

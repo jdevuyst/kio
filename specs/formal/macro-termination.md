@@ -53,6 +53,79 @@ argument retains its caller's context. Equivalently, expand the finite
 argument trees first, then substitute into a body whose aliases are earlier
 in dependency order. Nominal occurrences stop expansion.
 
+[Alias expansion](../../verification/lean/KioSurface/AliasExpansion.lean)
+makes the termination argument precise for resolved, kinded inputs.
+Number transparent declarations in dependency order. A captured argument
+can itself contain a later declaration. Simply counting down the current
+declaration number would therefore give the wrong induction.
+
+Instead, a view at base kind must produce a finite measurement tree.
+At an arrow kind it must also do so after receiving any computable
+argument, with the corresponding requirement at the result kind.
+The application rule pushes an argument with its environment. Looking up
+a formal restores that argument's context. A saturated alias enters the
+body with exactly its parameters and passes any suffix to its result.
+Induction over the unsupplied parameters proves this property for an
+alias given the property for its body. Induction over syntax and then
+the declaration order discharges the body premise (`termination`).
+A prefix in this proof is an intermediate application. The
+[alias reference rule](prime.md) still requires the full declared arity
+at a source occurrence. A saturated alias can return a higher-kinded head.
+
+The observer erases rigid names and treats each structural node as
+a rigid head applied to its children. A universal binder protects its
+resolved occurrences as rigid. A supplied neutral head instead stops
+the measurement. The observer is deterministic, succeeds at all
+sufficiently large depths and always gives the unique expansion
+(`sound`, `eventually`, `stable`). The depth parameter belongs only
+to the executable comparison. The theorem supplies a bound for each
+input. The resulting tree feeds the bounded stack calculation (`reflected`).
+
+[The compiler comparison](../../verification/lean/KioSurface/check_aliases.py)
+tries each of eight types as both initial and recursive fuel. It checks
+the descent verdict and, on rejection, all three reported measures.
+The types include duplicated and unused arguments, a constructor passed
+through an alias and a formal applied twice. This checks examples of
+the correspondence. The general argument assumes the Rust resolver
+supplies those scoped definitions, formal indices and protected heads.
+
+The [reflected-type proof](../../verification/verus/structural-fuel/aliases.rs.in)
+checks the nested loops of `materialized_node_measure`. Use one node per
+occurrence of a view in its binding context. A redirection costs a visit
+and contributes no weight. At an application, count the arguments written
+at the head followed by the ones supplied through redirections. A supplied
+neutral stops this traversal. Its status depends on all four tests in the
+Rust loop, including whether a local binder hides the ambient binding.
+An inferred hole fails in both modes. An ordinary reflected goal counts its
+arguments, unlike a projected hole. The inner loop consumes a redirection
+or returns control with strictly less remaining work for the outer loop.
+
+The materializer supplies the resolved head, binding information and
+child views. Each argument view holds its original context. When following
+a formal, Rust keeps the bound view's arguments first, then the arguments
+written at this use, then the remaining arguments of the enclosing
+application. An alias takes its declared number of arguments from the
+front and passes any excess to its body. In the body, its own parameters
+replace the caller's bindings. The body starts without the caller's
+ambient names. Following a parameter restores the argument's saved context.
+Entering a universal binder protects its name in that body. This accounts
+for capture without having to print renamed binders. It relies on resolving
+each head in the correct module and on well-scoped input.
+
+[Lean](../../verification/lean/KioSurface/AliasArguments.lean) checks the
+argument order for arbitrary trees of view identities. Each concatenation
+stores the sum of its child lengths. When splitting inside the left child,
+save the right sibling. When descending right, consume the entire left
+child first. Reattaching saved siblings from the inside out reconstructs
+the exact suffix. `bind_exact` shows that an applicable alias gets the
+declared number of arguments and that appending the suffix recovers the
+original sequence, including repeated views. This assumes representable
+lengths. In Rust, new concatenations refer to older nodes. The zero ID
+and concatenation with an empty sequence preserve the same list.
+[The comparison](../../verification/lean/KioSurface/arguments.rs) calls
+the extracted Rust construction, collection and split methods at every
+cut of 441 trees. It also checks the original after each split.
+
 A projected type instead has an authenticated structural carrier. In
 [`projected_type_measure`](../../kio-rs/src/pass/typecheck_core/apply/fills.rs)
 a nested `Goal` or `Infer` contributes zero at entry, including any arguments.
@@ -71,12 +144,28 @@ word limit, including when a saved callback outlives its original invocation.
 
 ### What runs against the implementation
 
-[Verus](../../verification/verus/structural-fuel/check.py) checks the Rust
-expressions for both checked additions, the descent predicate and the
-representable arity successor. Descent means the mathematical successor
-of the next measure fits under the smaller saved bound. The controls
-weaken each comparison separately, discard a contribution and omit the
-arity increment.
+[Verus](../../verification/verus/structural-fuel/check.py) checks the
+extracted value, projected-type and reflected-type loops against recursive definitions
+for arbitrary finite inputs. At each loop head the weight already counted
+plus the weight of the pending trees must give the original answer.
+A blocked subtree or a sum above `usize::MAX` makes that answer unavailable.
+The number of visits remaining strictly decreases even when a hole
+contributes zero. For a shared child, count one occurrence per incoming
+edge. The proof also checks both entry points, the representable arity
+successor and the callback filter. The mathematical successor of the next
+measure must fit under the smaller saved bound.
+
+The [verification subject](../../verification/verus/structural-fuel/fuel.rs.in)
+retains the constructors, their relevant children and the data guards.
+It assumes the evaluator supplies finite values, the data accessors report
+the indicated fields and the projection selects its authenticated carrier.
+The reduced compiler uses the subset without projected values or fills.
+The value loop accepts either reading from the separate reflected-type
+proof. The extraction expands the standard reverse iterators into
+checked loops and `Option::filter` into its two cases. The extraction checks
+the constructor inventories. Negative controls drop fields and arguments,
+miscount holes, open a nested handle, use entry rules on a recursive edge,
+ignore a redirection or local binder, lose weight or weaken either bound.
 
 The [comparison](../../verification/lean/KioSurface/check_fuel.py) compiles
 the actual value and projected-type walkers with small observation fixtures.
@@ -87,8 +176,9 @@ readings and four pairs of bounds. The fixture supplies the result of ordinary
 reflected-type resolution. It does not emulate alias expansion. The Rust
 tests for `neutral_fuel_tests`, `reflected_fuel_measure_materializes_package_qualified_aliases`
 and `projected_fuel_measure_uses_the_authenticated_structural_carrier` exercise
-the actual resolver and carriers. Correspondence of the Rust traversal and
-its inputs to the finite trees above remains a written argument.
+the actual resolver and carriers. The mapping from a resolved handle to
+its observations and the correspondence of the two formal representations
+still require the arguments above.
 
 ## Other primitive operations
 
@@ -116,6 +206,48 @@ decrements a positive count or consumes one existing iterator entry.
 A zero count ends the fold. The universal-prefix fold also returns the
 untouched suffix. The callback cannot replace the iterator.
 
+[Extraction](../../verification/lean/KioSurface/Extraction.lean) starts with
+a finite view after alias unfolding and authentication of the projection.
+A spine consumes one left child and continues down the right. A universal
+prefix consumes one variable and returns the first non-binder as the
+remainder. A path supplies its arguments in order. The identity of a child
+includes its binding context. An unknown head blocks a query only when
+the query inspects that head. In particular, collecting the arguments of
+a known path does not inspect their heads.
+
+Induction on the view proves agreement of the accumulating walk with the
+recursive specification for every starting prefix. Each continuation
+descends to a strict subview. On success the callback trace therefore
+visits exactly the specified identities in order (`completes`).
+[The comparison](../../verification/lean/KioSurface/check_extraction.py)
+runs both Rust extractors on 1,456 views with distinct identities, mixing
+products, sums and binders above blocked heads, atoms and paths. It
+supplies the observations at each node. A neutral binding and an
+unresolved projected head exercise the two ways to block a query.
+The production functions must obtain those views from their own scopes.
+
+[The fold proof](../../verification/lean/KioSurface/Fold.lean) separates
+extraction from invocation. A cursor represents either an ordered list of
+values or a count of calls with just the accumulator. Removing the next
+input shortens that sequence by exactly one (`cursor`). Each return resumes
+the saved cursor. A handler may perform nested work or raise a fault, but
+it cannot replace that cursor. Induction on the remaining length shows
+that the accumulator and first fault agree with `foldInputs`, including a
+fault recorded before entry (`agrees`). If evaluation returns, the trace
+contains every input in order (`order`). If every call on a computable
+accumulator returns a computable accumulator, the loop returns after
+exactly the specified number of direct callbacks (`total`).
+
+[The comparison](../../verification/lean/KioSurface/check_fold.py) compiles
+the extracted Rust iterator, initial and resumed calls, suffix frame and
+first-fault recorder. The driver supplies a fixed handler and checks each
+argument packet, final value, saved suffix, first fault and stack balance.
+It runs all lists of up to six items from a four-element alphabet with
+and without a suffix, and counts through 32. Each runs with an empty
+fault slot and with a fault already recorded. This tests the continuation
+logic after extraction. The computability of each callback body comes
+from the premise on its function type.
+
 These are written arguments about the production paths. The compiler checks
 coverage of the inventory. It cannot infer which termination argument is
 appropriate for a new implementation. The Lean proofs establish the stack,
@@ -123,10 +255,56 @@ fold and callback results. They assume finite authenticated observations,
 computable callbacks and enough resources to represent the inputs and
 intermediate structures.
 
-There is a concrete arithmetic boundary in the production evaluator. The language operation for reflected arity successor adds one to a natural number. The Rust evaluator stores the arity in a `usize` and computes the successor with plain `+ 1`. On an internal input of `usize::MAX`, overflow checking causes a panic, and wrapping yields zero when overflow checks are disabled. The structural fuel walker handles this boundary separately with `checked_add` and can report an unavailable measurement. Applying the language theorem to the Rust successor therefore requires evidence that each reachable successor fits, or an implementation of the specified result at that boundary. The Lean callback proof is independent of this representation. [Arity operations](../../docs/guides/builtin-modules.md) · [Rust successor](../../kio-rs/src/normalization.rs) · [Fuel walker](../../kio-rs/src/normalization/structural_recursion.rs)
+### The arity bound
+
+Follow one reflected arity through a computation. Start at zero, a
+declared kind or the input supplied by the caller. Let `a` be that
+initial count and `s` the number of successor calls in the history of
+this particular value. A sufficient bound is `a + s ≤ usize::MAX` in
+natural arithmetic. It applies to intermediate values even if the final
+result would fit after some arguments have been consumed.
+
+- A declared parameter count comes from finite syntax. A bound variable
+  introduced by a builder inherits its supplied arity. Viewing the binder,
+  saving a callback, reusing an earlier result or passing through a fold
+  preserves that history. When a result selects one of two values,
+  follow the selected input. No operation adds their arities together.
+- Applying a constructor to arguments can only lower its remaining
+  count. The reflected variable path uses saturating subtraction.
+  A successor increments the count by exactly one. Induction over these
+  changes proves the bound at each step, including the last increment.
+  [The Lean proof](../../verification/lean/KioSurface/Operation.lean)
+  gives agreement with natural arithmetic under this bound (`sufficient`).
+  Without a decrease, all increments fit exactly up to the bound (`tight`
+  checks the last possible count).
+- The [Rust implementation](../../kio-rs/src/normalization.rs) uses plain
+  addition. On an internal input of `usize::MAX` an additional successor
+  panics with overflow checking or wraps to zero without it. The result
+  above assumes representable intermediate arities. Finiteness alone
+  gives no machine bound. The [structural measure](../../kio-rs/src/normalization/structural_recursion.rs)
+  checks its own additions and can return an unavailable measurement.
 
 ## Faults and checking the proof
 
 An evaluated descent fault yields a typed neutral internally. Strict evaluation threads the first fault through later computations, including a continuation that discards its input. The outer operation reports that first fault. Starting the next operation clears it. Constructing an uncalled closure does not evaluate its body. An equivalence probe that does apply a closure participates in its own enclosing operation. In Lean, `bind` preserves the first recorded fault while allowing later work, `firstFault` proves the public observation, and `None` at the computation level denotes divergence. Neutral computations at bottom remain admissible even though bottom has no closed introduction value. [Fault observation](equiv.md#27-structural-recursion-totality-faults)
+
+[Operation.lean](../../verification/lean/KioSurface/Operation.lean)
+compares a complete history with the single fault slot in the evaluator.
+The invariant after each event is the first entry of the history, or
+no fault if it is empty. Entering a nested operation leaves the slot
+intact. Only the outermost finish reports it. Dropping that outer guard
+clears the slot even on unwinding. The proof treats the order of map
+updates under the lock as the sequence of events. Filtering the sequence
+by thread gives exactly that thread's final frame (`isolation`).
+
+[The comparison](../../verification/lean/KioSurface/check_operations.py)
+uses the Rust map and operation guards, with distinct small values for
+results and faults. Each of the 15,625 six-event sequences runs through
+both finish methods. A request to close an empty stack does nothing in
+the harness. An actual guard is consumed exactly once. A second thread
+records and returns its own error while the first operation is live.
+The argument assumes properly nested guards, successful lock operations
+and representable depths. It concerns the order of recording errors.
+Individual primitive rules determine when an error must be recorded.
 
 Run `kio-ci test run verify-proofs` for the combined Lean, Rust and Verus checks. Run `sh verification/lean/check.sh --model-only` from the repository root with the [pinned Lean](../../verification/lean/lean-toolchain) on `PATH`. The driver checks the listed theorem axioms and evaluates a returned callback, sibling calls from a larger inner root, distinct entry and recursive measurements, and both bounds. The suite also rejects mutations that substitute the entry measurement on a callback or let a later fault win. The production corpus separately exercises escaped callbacks, siblings and nested roots through Kio source. [Lean driver](../../verification/lean/KioSurface/TerminationExamples.lean) · [Kio composition case](../../test-data/goldens/00_success/structural_recur_composition)
