@@ -240,9 +240,11 @@ and verify approval for changes or departures.
 Check that an agent starting from the task can find the feature and
 verify its effects, including automatic behavior without a new flag.
 
-For changes to skills or other agent guidance, apply [cleanup registration](../../topics/caches.md#registration)
+For changes to skills or other agent guidance, apply [cleanup registration](../../topics/cleanup.md#registration)
 to the effects of following the instructions, including calls to unchanged
-tools. Verify coverage for any new or longer-lived output.
+tools. For code or guidance that changes storage, check the cleanup
+index, exemptions, owner commands, `free-disk-space` and audit probes
+together. Include renamed and retired outputs and interrupted runs.
 
 Keep each norm in one authoritative home: public behavior in its specification,
 universal agent gates in `AGENTS.md`, domain guidance in its topic or workflow,

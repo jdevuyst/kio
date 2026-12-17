@@ -267,6 +267,11 @@ Include `--for-tests` for the pinned test pool. Each environment records the
 checkout’s mise configuration, so a change to one language can require
 refreshing another even when its compiler is already installed.
 
+To see which versions are installed and how much space they use, run
+`ci/target/debug/kio-ci toolchain list --installed`. See
+[Removing installed tools](ci/README.md#removing-installed-tools) to
+preview obsolete versions and check which worktrees may need them again.
+
 Selecting Java installs and verifies both the JDK and Maven, including when
 Java is selected through a supported set or test environment.
 

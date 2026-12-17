@@ -30,6 +30,21 @@ pub(super) fn managed(
     manager: PathBuf,
     recipe: &Recipe,
 ) -> Result<Environment, String> {
+    let enabled = recipe
+        .direct()
+        .map(|(name, _)| name)
+        .collect::<Vec<_>>()
+        .join(",");
+    isolated(root, config, manager, recipe.environment, &enabled)
+}
+
+pub(super) fn isolated(
+    root: &Path,
+    config: &Path,
+    manager: PathBuf,
+    environment: &str,
+    enabled: &str,
+) -> Result<Environment, String> {
     let helpers = env::var_os("KIO_GENERAL_MISE_DATA_DIR")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
@@ -79,7 +94,7 @@ pub(super) fn managed(
         };
         vars.insert(key.into(), Some(path.into_os_string()));
     }
-    let overlay = if recipe.environment == "development" {
+    let overlay = if environment == "development" {
         "empty.toml"
     } else {
         "selected/mise.toml"
@@ -96,20 +111,15 @@ pub(super) fn managed(
     ] {
         vars.insert(key.into(), Some(value.into_os_string()));
     }
-    let enabled = recipe
-        .direct()
-        .map(|(name, _)| name)
-        .collect::<Vec<_>>()
-        .join(",");
     for (key, value) in [
         ("KIO_TOOLCHAIN_IDENTITY", id),
-        ("KIO_TOOLCHAIN_ENVIRONMENT", recipe.environment),
+        ("KIO_TOOLCHAIN_ENVIRONMENT", environment),
         (
             "MISE_OVERRIDE_CONFIG_FILENAMES",
             &format!("/.kio-disabled-{id}/config.toml"),
         ),
         ("MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES", "none"),
-        ("MISE_ENABLE_TOOLS", &enabled),
+        ("MISE_ENABLE_TOOLS", enabled),
         ("MISE_USE_TOML", "1"),
         ("MISE_IDIOMATIC_VERSION_FILE", "0"),
         ("MISE_AUTO_ENV", "0"),

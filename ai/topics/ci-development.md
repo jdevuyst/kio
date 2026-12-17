@@ -13,7 +13,7 @@ Use [local CI](local-ci.md) for run behavior, [testing strategy](../../TESTING.m
 for required coverage and [local tools](local-tools.md) for provisioning
 and script portability.
 
-Follow the [cleanup registration rule](caches.md#registration) for every
+Follow the [cleanup registration rule](cleanup.md#registration) for every
 retained output. Match the producer's inventory in the [checkout cleanup
 commands](../../ci/README.md#clean-a-checkout). CI asks `kio debug package-paths`
 for package declarations and calls the compiler's own cleanup commands.
@@ -274,7 +274,7 @@ Keep README examples isolated even if they declare the same module.
 Check fences nested as text in other languages, missing module headers
 and unclosed examples. Run documentation commands from the package root
 and distinguish these checks from the kiodoc fixture suite.
-Check [Cargo output ownership](caches.md) before cleaning either build.
+Check [Cargo output ownership](cleanup.md) before cleaning either build.
 
 The scheduler's own development profile omits debug information and
 skips post-link stripping. Check bootstrap and the scheduler tests with
@@ -532,7 +532,7 @@ Use `kio-ci test run vscode-e2e devcontainer-lifecycle` on a supported
 Linux host for the editor and attach checks. Require the three editor
 launches and the staged server's installed extension list. A successful
 hook can still have skipped installation. Keep concurrent npm builds
-in separate trees. The [cache guidance](../skills/clear-caches/SKILL.md)
+in separate trees. The [cache guidance](../skills/free-disk-space/SKILL.md#caches-and-generated-output)
 covers the server archive.
 
 Verify `ci/target/debug/kio-ci toolchain verify --core` in the
@@ -668,7 +668,7 @@ clearing and previews. Exercise a second toolchain partition when
 changing budget handling. Check that `cache clear runners` covers the
 same partitions as inspection across suites, leaves dependency downloads
 intact and skips active readers. A bad selector must never broaden cleanup.
-Keep [clear-caches](../skills/clear-caches/SKILL.md#shared-test-runner-artifact-cache)
+Keep [Caches and generated output](../skills/free-disk-space/SKILL.md#shared-test-runner-artifact-cache)
 and the CLI examples in sync.
 
 ### Run a named host golden
@@ -734,7 +734,7 @@ pair forces caching on. Each pair gets fresh inputs and its own cache
 per version, with the same toolchain, arguments and input on both runs.
 Publication and identical results alone cannot show that the second
 invocation avoided compilation. Use the runner's compiler observer for
-that question. Check [cleanup](caches.md) after success and failure.
+that question. Check [cleanup](cleanup.md) after success and failure.
 
 ### Run a named JavaScript golden
 
@@ -969,7 +969,7 @@ When adding a consumer, check who reads
 the files last, including diagnostic comparisons, retries and other
 hosts. Keep the owner alive through that read. Test both exit paths
 before moving cleanup earlier.
-After an interruption, follow [run cleanup](../skills/clear-worktrees/SKILL.md).
+After an interruption, follow [run cleanup](../skills/free-disk-space/SKILL.md#worktrees-and-run-output).
 Rerun the failed names with the same compiler and inputs.
 
 ### Scheduling history
@@ -1095,7 +1095,7 @@ the scheduler's standalone lockfile against its entries in `ci/Cargo.lock`.
 Keep CI state and diagnostics out of Git metadata. Follow the
 [machine directory rules](scratchpad.md#ci-machines) for shared state,
 run logs and optional traces. Verify the actual destination with tracing
-enabled and disabled. Keep [cache cleanup](caches.md) separate from
+enabled and disabled. Keep [cache cleanup](cleanup.md) separate from
 queue coordination.
 
 ### Baseline coverage
@@ -1365,7 +1365,7 @@ Searching for an old flag alone misses new capabilities.
   filesystem to measure, what the runner can reclaim, what must survive
   for a retry and what to do if space still runs out. Follow
   [disk headroom](local-performance.md#disk-headroom) and
-  [cleanup registration](caches.md#registration).
+  [cleanup registration](cleanup.md#registration).
 - Check [local runs](../skills/run-ci/SKILL.md), [container runs](../skills/run-container-ci/SKILL.md)
   and other affected skills, including release and cleanup procedures.
   Put the explanation in its owning guide and link from the decision

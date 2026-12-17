@@ -16,9 +16,18 @@ const HELP: &str =
        kio-ci toolchain bootstrap
        kio-ci toolchain install LANGUAGES [OPTIONS]
        kio-ci toolchain list [LANGUAGES] [--format=ids|local-ids]
+       kio-ci toolchain list --installed
+       kio-ci toolchain uninstall TOOL[@VERSION]... [--dry-run]
+       kio-ci toolchain uninstall --obsolete [--keep-worktree-pins] [--dry-run]
+       kio-ci toolchain uninstall --all [--dry-run]
        kio-ci toolchain plan [LANGUAGES] [OPTIONS]
        kio-ci toolchain key [LANGUAGES] [--environment=ID]
        kio-ci toolchain verify [LANGUAGES] [OPTIONS]
+
+Use list --installed for managed versions and sizes. Uninstall selects exact versions
+or every version of a named tool. --obsolete uses this checkout's requirements.
+Add --keep-worktree-pins to protect pins in other checkouts. --all selects the
+entire managed set. Review with --dry-run. Removal does not prompt.
 
 Setup offers development tools on a terminal and prints next steps in scripts.
 Bootstrap installs only the pinned mise manager and prints its path.
@@ -135,6 +144,10 @@ pub fn inspect(from: &Path, args: &[String]) -> Result<i32, String> {
         println!("{}", crate::presentation::help(HELP));
         return Ok(0);
     }
+    if action == "uninstall" || action == "list" && args == ["--installed"] {
+        return super::uninstall::command(from, action, args);
+    }
+    let _reader = crate::clean::reader(from)?;
     if action == "env" {
         return super::export::export(from, args);
     }

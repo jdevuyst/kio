@@ -712,7 +712,7 @@ families.
 
 ## Step 4 — The runner
 
-Trace the [storage impact](../../topics/caches.md#registration), including delegated downloads and installed versions. Update the [machine record](../../topics/scratchpad.md#ci-machines) within the authorized scope.
+Trace the [storage impact](../../topics/cleanup.md#registration), including delegated downloads and installed versions. Update the [machine record](../../topics/scratchpad.md#ci-machines) within the authorized scope.
 
 The per-backend runner is what proves the emitted artifact actually runs and
 crosses each shape at runtime. It constructs the host and invokes the package

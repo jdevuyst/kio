@@ -26,7 +26,7 @@ fn error(path: &Path, e: impl std::fmt::Display) -> String {
 
 // Use an existing worktree-local file as a rendezvous point. A separate
 // lock file would make a read-only command leave state in the checkout.
-fn guard(root: &Path, exclusive: bool) -> Result<fs::File, String> {
+pub(crate) fn guard(root: &Path, exclusive: bool) -> Result<fs::File, String> {
     let path = root.join("ci/Cargo.toml");
     let file = fs::File::open(&path).map_err(|e| error(&path, e))?;
     let result = if exclusive {
@@ -72,12 +72,17 @@ pub(crate) fn local(root: &Path, relative: &Path) -> Result<Option<fs::Metadata>
 }
 
 pub(crate) fn bytes(path: &Path) -> Result<u64, String> {
+    measure(path, true)
+}
+
+pub(crate) fn measure(path: &Path, protect_checkouts: bool) -> Result<u64, String> {
     let mut stack = vec![path.to_owned()];
     let mut bytes = 0_u64;
     while let Some(p) = stack.pop() {
         let meta = p.symlink_metadata().map_err(|e| error(&p, e))?;
-        if p.file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case(".git"))
+        if protect_checkouts
+            && p.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case(".git"))
         {
             return Err(error(&p, "refusing to remove a nested checkout"));
         }
@@ -95,7 +100,7 @@ pub(crate) fn bytes(path: &Path) -> Result<u64, String> {
     Ok(bytes)
 }
 
-fn untracked(root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+pub(crate) fn untracked(root: &Path, paths: &[PathBuf]) -> Result<(), String> {
     for group in paths.chunks(64) {
         let result = Command::new("git")
             .current_dir(root)
@@ -147,6 +152,17 @@ fn project_outputs(project: &Path) -> &'static [&'static str] {
 fn build_paths(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut paths = Vec::new();
     let mut files = Vec::new();
+    paths.push(PathBuf::from("target/verification/lean-cache"));
+    let artifacts = Path::new(crate::cache::DRIVER_STORE).join("artifacts");
+    if local(root, &artifacts)?.is_some() {
+        for entry in fs::read_dir(root.join(&artifacts)).map_err(|e| error(&artifacts, e))? {
+            let name = entry.map_err(|e| error(&artifacts, e))?.file_name();
+            let bytes = name.as_encoded_bytes();
+            if bytes.len() == 64 && bytes.iter().all(u8::is_ascii_hexdigit) {
+                files.push(artifacts.join(name).join(crate::cache::DRIVER));
+            }
+        }
+    }
     for manifest in crate::checks::project_manifests() {
         let Some(dir) = manifest.parent() else {
             continue;
@@ -246,7 +262,11 @@ impl Builds {
             }
         }
         for (item, size) in &self.paths {
-            println!("  {size:>13} B  {}", item.display());
+            println!(
+                "  {:>11}  {}",
+                presentation::size(*size as u128),
+                item.display()
+            );
             if preview {
                 continue;
             }
@@ -300,13 +320,7 @@ pub(crate) fn case_caches(preview: bool) -> Result<i32, String> {
     run(Path::new("."), false, true, true, preview)
 }
 
-fn run(
-    from: &Path,
-    build: bool,
-    cases: bool,
-    cache_only: bool,
-    preview: bool,
-) -> Result<i32, String> {
+pub(crate) fn checkout(from: &Path) -> Result<std::path::PathBuf, String> {
     let root = git::worktree(from)?
         .canonicalize()
         .map_err(|e| e.to_string())?;
@@ -330,6 +344,17 @@ fn run(
     {
         return Err(error(&manifest, "expected the Kio CI checkout"));
     }
+    Ok(root)
+}
+
+fn run(
+    from: &Path,
+    build: bool,
+    cases: bool,
+    cache_only: bool,
+    preview: bool,
+) -> Result<i32, String> {
+    let root = checkout(from)?;
     let overview = !build && !cases;
     let _owner = guard(&root, !overview && !preview)?;
     let plan = cases
@@ -356,6 +381,8 @@ fn run(
         println!("Preview local cleanup with kio-ci clean build --dry-run.");
         cases::summary(&root)?;
         println!("Inspect shared runner artifacts with kio-ci cache info.");
+        println!("Inspect shared downloads with kio-ci cache info downloads.");
+        println!("Inspect shared development tools with kio-ci toolchain list --installed.");
     }
     Ok(result)
 }

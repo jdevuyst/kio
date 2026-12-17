@@ -28,20 +28,19 @@ List directories under `ai/skills/` matching `audit-*` (excluding `audit` itself
 
 ## 3. Coverage matrix
 
-Check the [cleanup inventory](../../topics/caches.md#cleanup-inventory)
-against all callable `clear-*` skills and their consumers. Apply the
-[two independent checks](../audit-local-running-guidance/SKILL.md#cleanup-coverage)
-for missing registrations and missing procedures, including specialized
-cleanup outside the naming convention. Include instructions outside skills,
-such as examples in topics and delegated tasks in handoffs. Check what an
-agent actually leaves behind even if the only change was to prose.
+Check the [cleanup inventory](../../topics/cleanup.md#cleanup-inventory)
+and [free-disk-space](../free-disk-space/SKILL.md) together. Apply the
+[coverage checks](../audit-local-running-guidance/SKILL.md#cleanup-coverage).
+Trace writes by code, skills, examples and delegated guidance, including
+when only the instructions changed. Check automatic cleanup on failure
+and interruption, explicit exemptions and their owners. Verify each new,
+moved or retired resource updates the index, affected procedures, commands,
+tests and audit probes. Flag duplicate path lists or selection logic in
+the skill. Check risks the tool cannot see, such as offline needs.
 
-For retained output outside private scratchpad storage, trace the documented
-cleanup command through the procedure to the actual files. Check that it
-covers interrupted runs and respects the producer's ownership boundary.
+For each changed procedure check whether the producer should leave a
+[cleanup note](../../topics/scratchpad.md#cleanup-notes).
 
-For each new or changed `clear-*` skill, check whether its producer
-should leave a [cleanup note](../../topics/scratchpad.md#cleanup-notes).
 Where needed, trace a handoff from producer to cleanup. Confirm both use
 the same location, stale notes cannot authorize removal and missing notes
 do not block cleanup of independently verified disposable files.

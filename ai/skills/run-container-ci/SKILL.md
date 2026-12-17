@@ -126,6 +126,6 @@ and rerun outstanding work with matching inputs. Identify combined evidence
 and any gaps explicitly.
 
 Collect and verify logs and results before teardown, including after failure
-or cancellation. Follow [container cleanup](../clear-container-resources/SKILL.md).
+or cancellation. Follow [container cleanup](../free-disk-space/SKILL.md#containers-and-vms).
 Report the runner and image, tested platforms, actual scope, any fallback,
 results, reproduction commands, retained evidence and remaining resources.

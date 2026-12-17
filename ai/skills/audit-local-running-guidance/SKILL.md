@@ -1,6 +1,6 @@
 ---
 name: audit-local-running-guidance
-description: Verify local running guidance stays split between local-tools.md, local-ci.md, and local-performance.md, and that the caches index (ai/topics/caches.md) stays a resolving, mechanics-free routing layer over them
+description: Verify local running guidance stays split between local-tools.md, local-ci.md, and local-performance.md, and that the cleanup index (ai/topics/cleanup.md) stays a resolving, mechanics-free routing layer over them
 allowed-tools: Read, Grep, Glob, Bash
 ---
 
@@ -207,7 +207,7 @@ Findings:
 - **Prescriptive drift** — `local-performance.md` dictates a performance procedure as the single correct way instead of advising.
 - **Machine leak** — a local-* topic pins a concrete hardware quantity or a maintainer's local path.
 
-## 5. The caches index stays a resolving, mechanics-free routing layer
+## 5. The cleanup index stays a resolving, mechanics-free routing layer
 
 Trace [checkout cleanup](../../../ci/README.md#clean-a-checkout) from a real
 producer to its command. In disposable checkouts compare preview and removal
@@ -217,15 +217,27 @@ old output without ownership and the running launcher. Verify a combined
 selection uses the compiler before removing it. Preserve unselected outputs,
 distribution artifacts and scratchpad. Test the documented commands for
 both users and agents. Check each new producer against the
-[registration rule](../../topics/caches.md#registration).
+[registration rule](../../topics/cleanup.md#registration).
 
-[`ai/topics/caches.md`](../../topics/caches.md) is a routing index over every cache in the dev loop; the local-running topics, the [`clear-caches`](../clear-caches/SKILL.md) skill, [`ai/topics/implementation.md`](../../topics/implementation.md), and `specs/cli.md` own the mechanics.
+The [cleanup index](../../topics/cleanup.md) routes every class of output
+to its owner, cleanup command or exemption. The owning tool documents
+the mechanics. The skill handles decisions about active use and retention.
 
 - **Rows resolve** — every owning-doc citation in the index (file § heading) points at a file and heading that exist; verify with anchor greps like § 2's.
-- **No orphan caches** — every cache the owning homes document has a row: the two cache layers plus sccache in `local-tools.md` § Compiler cache, `local-ci.md` § Kio-semantic caches, the on-disk rows of `implementation.md` § Compiler performance architecture's inventory, the `clear-caches` skill's § What it clears table, and `kio cache` in `specs/cli.md`. A cache documented in an owning home but missing from the index is a finding; so is an index row no owning home still documents.
-- **Separate Cargo workspaces** — check the target directories of distribution and test tools as well as the main compiler. Trace `kio-rs/dist/target/` to [distribution builds](../clear-caches/SKILL.md#distribution-builds). Verify that a disposable build is reclaimable and that the bulk wipe leaves release evidence intact.
+- **Cleanup scopes** — Match the resource tables to actual command previews.
+  Verify that `clean cases` covers private caches and owned output,
+  `clean build` covers published drivers and the default Lean cache,
+  and `cache clear downloads` includes the published editor archives.
+  Exercise the driver, proof, editor and toolchain paths with unrelated
+  files nearby. Use isolated roots for removal tests.
+- **No orphan caches** — compare each local topic, compiler cache layer,
+  CLI reference, [checkout cleanup](../../../ci/README.md#clean-a-checkout)
+  and [shared downloads](../../../ci/README.md#clearing-shared-downloads)
+  with the index in both directions. Flag missing and stale rows.
+
+- **Separate Cargo workspaces** — check the target directories of distribution and test tools as well as the main compiler. Trace `kio-rs/dist/target/` to [distribution builds](../free-disk-space/SKILL.md#distribution-builds). Verify that a disposable build is reclaimable and that the bulk wipe leaves release evidence intact.
 - **The index stays an index** — no env-var recipes, no clearing procedures, no keying mechanics beyond naming a knob. A row that starts teaching is a finding; the content belongs in the owning doc (the same routing discipline [`audit-kio-guide`](../audit-kio-guide/SKILL.md) enforces for `kio-authoring.md`).
-- **Runner toolchain caches stay pinned and accounted-for** — the doc-to-reality half the index alone can't see. A cache-backed runner adapter that runs a compiler pins that compiler's default toolchain caches under its staging tempdir (Go's `GOCACHE`, Haskell's Cabal configuration and store, and swiftc's `-module-cache-path`); left unpinned it writes to a machine-shared default (`~/.cache/go-build`, `~/.cache/clang/ModuleCache`) — the leak class the swiftc clang module cache was, invisible to a doc-to-doc audit because it lived in no doc. Compare the transient-cache inventory in `caches.md` with
+- **Runner toolchain caches stay pinned and accounted-for** — the doc-to-reality half the index alone can't see. A cache-backed runner adapter that runs a compiler pins that compiler's default toolchain caches under its staging tempdir (Go's `GOCACHE`, Haskell's Cabal configuration and store, and swiftc's `-module-cache-path`); left unpinned it writes to a machine-shared default (`~/.cache/go-build`, `~/.cache/clang/ModuleCache`) — the leak class the swiftc clang module cache was, invisible to a doc-to-doc audit because it lived in no doc. Compare the transient-cache inventory in `cleanup.md` with
   [runner-cache-hermeticity](../../../ci/src/checks/cases/hermeticity.rs).
   Check that the probe uses
   the same inventory as the golden metadata, and compare the inventory to the
@@ -240,9 +252,9 @@ both users and agents. Check each new producer against the
   paths in the adapters as well.
 - **Emission scratch stays temporary** — verify that an emission script
   builds from a private copy. Check the temporary directory and cache
-  on both success and failure. The caches index and
-  [clear-caches](../clear-caches/SKILL.md) must distinguish those files
-  from shared runner artifacts and record how to find retained failures.
+  on both success and failure. Check that the cleanup index distinguishes
+  temporary emission state from shared runner artifacts and links to
+  guidance for retained failures.
 
 ```sh
 grep -qF 'GOCACHE' ci/infra/kio-test-runner-rs/src/go/bin_cache/mod.rs ||
@@ -251,33 +263,44 @@ grep -qF 'module-cache-path' ci/infra/kio-test-runner-rs/src/swift/bin_cache/mod
   echo 'swift runner adapter no longer pins -module-cache-path'
 grep -qF 'CABAL_DIR' ci/infra/kio-test-runner-rs/src/haskell/bin_cache/mod.rs ||
   echo 'haskell runner adapter no longer pins the Cabal directory'
-grep -qiE 'GOCACHE.*Cabal.*module cache' ai/topics/caches.md ||
-  echo 'caches.md no longer accounts for the pinned runner toolchain caches'
+grep -qiE 'GOCACHE.*Cabal.*module cache' ai/topics/cleanup.md ||
+  echo 'cleanup.md no longer accounts for the pinned runner toolchain caches'
 # Check each runner using the shared artifact cache against its registration.
 for adapter in ci/infra/kio-test-runner-rs/src/bin/kio-test-runner-*.rs; do
   if grep -qF '../shared/build_cache/mod.rs' "$adapter"; then printf '%s\n' "$adapter"; fi
 done
 grep -B1 'runner_cache: Some' ci/src/toolchain/catalog.rs
-grep -qiE 'emission.*(temporary|TMPDIR)|temporary.*emission' ai/topics/caches.md ||
-  echo 'caches.md no longer accounts for transient emission builds'
-grep -qiE 'emission.*(no|never|leave no).*(out/|shared runner artifact cache)' ai/skills/clear-caches/SKILL.md ||
-  echo 'clear-caches skill no longer excludes transient emission state'
+grep -qiE 'emission.*(temporary|TMPDIR)|temporary.*emission' ai/topics/cleanup.md ||
+  echo 'cleanup.md no longer accounts for transient emission builds'
+grep -qiE 'emission.*never.*shared runner artifact cache' ai/topics/cleanup.md ||
+  echo 'cleanup index no longer distinguishes temporary emissions from shared runner artifacts'
+
 ```
 
 ### Cleanup coverage
 
-On Unix run `kio-ci test run repo-lint/clear-caches-preflight-selftest`.
+On Unix run `kio-ci test run repo-lint/free-disk-space-preflight-selftest`.
 Check that the simulated process list includes the current CI executable
 and that the shared cache examples preview only the selected backend
 and suite. Exercise these examples with stand-ins for destructive commands.
 
-Apply [registration](../../topics/caches.md#registration) in two directions.
+Check the [toolchain removal tests](../audit-install/SKILL.md) against
+the cleanup instructions. An idle checkout may need a reinstall. Treat it
+separately from an active reader. Check reports explain retained space and
+that ordinary authorized cleanup does not require repeated prompts.
 
-1. Enumerate `ai/skills/clear-*/SKILL.md` directly. Compare each directory,
-   frontmatter name and live link with the [inventory](../../topics/caches.md#cleanup-inventory)
-   both ways. Trace a relevant request through [free-disk-space](../free-disk-space/SKILL.md)
-   to each owner. Test unregistered, stale, misnamed and unreachable entries.
-   Verify discovery is read-only.
+Apply [registration](../../topics/cleanup.md#registration) in two directions.
+
+1. Compare the [inventory](../../topics/cleanup.md#cleanup-inventory),
+   [exclusions](../../topics/cleanup.md#exclusions) and
+   [free-disk-space](../free-disk-space/SKILL.md) in both directions.
+   Resolve each link and anchor. For each owner check the real command's
+   help and preview or the documented reason for exemption. In a disposable
+   copy remove an owner, break a link, rename a selector and change an
+   exclusion. Check that each discrepancy is reported. Trace inspection
+   only, targeted removal and a space goal with an explicit exclusion.
+   Verify the excluded files survive and inspection makes no changes.
+
 2. Independently trace writes by skills, other agent instructions,
    installers, builds, CI, reports, worktrees, containers, VMs and SSH jobs.
    Include failed and interrupted runs. Check every cache (including delegated and transient caches) and
@@ -291,7 +314,7 @@ Apply [registration](../../topics/caches.md#registration) in two directions.
 Independently inventory installed tools on the host, including optional
 helpers, managers left after VM removal, proof tools and delegated versions.
 From a fresh shell in another worktree, follow
-[tool discovery](../clear-unused-toolchains/SKILL.md#locate-retained-tools)
+[tool discovery](../free-disk-space/SKILL.md#locate-retained-tools)
 and compare actual paths and versions both ways. Try an unset override,
 a retired store and a direct install missing from manager output. Flag any
 unreachable retained tool, stale entry reported as live or unsafe inference
@@ -300,7 +323,7 @@ that an unknown installation can be deleted.
 Change only a skill, then only an example in another guidance file.
 Have each invoke an existing tool that now retains extra output. In a
 disposable directory compare the files left by normal and interrupted
-runs with the [registered procedures](../../topics/caches.md#cleanup-inventory).
+runs with the [registered procedures](../../topics/cleanup.md#cleanup-inventory).
 Check indirect writes, repeated small files and copies on other machines.
 Flag missing coverage even when all skills are registered. Confirm that an
 existing owner with adequate safeguards suffices and that requested logs
@@ -592,7 +615,7 @@ with and without `--no-history`. Verify no access or pruning when disabled,
 including on a focused retry. Check elapsed work against admission waits,
 incompatible tool versions and interrupted jobs. Confirm that retention
 separates broad and focused runs, never removes unrelated files and is
-covered by [scratchpad cleanup](../clear-scratchpad-output/SKILL.md).
+covered by [scratchpad cleanup](../free-disk-space/SKILL.md#private-output).
 
 Check that the local timing summary distinguishes a countdown from a
 revision of the predicted finish. Compare redirected and interactive
@@ -666,7 +689,7 @@ worker. Check that the second starts after the first private typed
 cache disappears. Repeat with a failed first case. Check that shared
 cache entries and retained diagnostics survive until their last reader.
 Review new outputs, retries and comparisons for changes to ownership
-and update the [cleanup instructions](../clear-worktrees/SKILL.md).
+and update the [cleanup instructions](../free-disk-space/SKILL.md#worktrees-and-run-output).
 
 Check [progress and failure commands](../../topics/ci-development.md#follow-a-run-and-repeat-failures)
 with a slow last job, a missing result and two concurrent failing runs.
@@ -737,7 +760,7 @@ with a frontend check, a Prime build, and a surface package that fetches
 dependencies. Match case names, compiler arguments, working directories
 and emitted bytes against the portability harness. Inject a failed test
 and a malformed argument list. Verify worker bounds, compiler permits,
-the reported failure and [scratch cleanup](../clear-worktrees/SKILL.md).
+the reported failure and [scratch cleanup](../free-disk-space/SKILL.md#worktrees-and-run-output).
 Keep execution of host code separate in coverage and performance claims.
 
 Check that agents are encouraged to use shared scheduling where supported.
@@ -826,7 +849,7 @@ Check `kio-ci cache info` and `cache path` against isolated default
 and custom suite roots. Test nested baseline and version directories,
 Rust libraries and drivers, foreign files, empty artifacts, staging
 and links. Check that inspection neither creates files nor enters
-the dependency store. Verify that the help and [cleanup skill](../clear-caches/SKILL.md#shared-test-runner-artifact-cache)
+the dependency store. Verify that the help and [cleanup skill](../free-disk-space/SKILL.md#shared-test-runner-artifact-cache)
 point to each other and exercise the current examples.
 
 Exercise eviction in temporary stores. Protect the current entry, two

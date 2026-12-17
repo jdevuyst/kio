@@ -728,7 +728,8 @@ is still available. Set `KIO_BIN` to the compiler built from this checkout.
 Otherwise the command looks in `kio-rs/target/debug` and then on `PATH`.
 
 - `build` removes ordinary Cargo profiles, the two generated manual files,
-  local npm installs, generated editor assets and site output. It keeps the
+  local npm installs, generated editor assets, site output, published
+  loader drivers and the default Lean import cache. It keeps the
   running launcher, distribution workspace, release bundles and custom
   target directories. Back up anything you added to disposable build trees.
 - `cases` uses the corpus index and the compiler's package declarations.
@@ -743,6 +744,47 @@ Otherwise the command looks in `kio-rs/target/debug` and then on `PATH`.
 
 These commands leave scratchpad files, installed toolchains, shared Git
 downloads and [shared runner caches](#inspect-shared-runner-caches) alone.
+
+## Clearing shared downloads
+
+Run `kio-ci cache info downloads` to see the paths and sizes. Use
+`kio-ci cache clear downloads --dry-run` to preview removal. Stop builds
+using the store, then omit `--dry-run` to remove the downloads.
+
+This clears reusable archives and unpacked crate sources in the project
+tool store, plus the VS Code Server archives for devcontainer checks in
+the user’s Kio cache. The next build or setup may need network access.
+Installed compilers, the verified GHCup catalog, personal package manager
+stores and shared Git dependencies stay in place.
+
+## Removing installed tools
+
+`kio-ci toolchain list --installed` shows exact names, sizes and paths in
+the shared tool store. Preview a selection before removing it.
+
+```sh
+kio-ci toolchain uninstall --obsolete --dry-run
+kio-ci toolchain uninstall swift@6.3.3 --dry-run
+kio-ci toolchain uninstall swift --dry-run
+```
+
+`--obsolete` keeps the versions this checkout needs, including optional
+helpers, test versions and the Rust compiler required by Verus. The preview
+names other worktrees that may need to reinstall a tool. To keep their pins
+as well, add `--keep-worktree-pins`. A tool name selects all its installed
+versions. Use `--all` to remove every managed version, including the
+bootstrap manager.
+
+Omit `--dry-run` to proceed without a prompt. Stop independent builds
+first. Removal checks for active CI commands in linked worktrees and
+concurrent setup. If a manager fails, inspect the remaining versions before
+retrying. Use `kio-ci toolchain install` with the original selection to
+restore tools. This can require a download.
+
+System installations, personal tools and external helper stores stay in
+place. The inventory identifies other files that remain in the store,
+including older installations without a known removal method. File sizes
+can exceed the disk space recovered when files share storage.
 
 ## Inspect shared runner caches
 

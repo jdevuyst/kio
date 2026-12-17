@@ -9,7 +9,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../../.." && pwd)
-SKILL="$REPO_ROOT/ai/skills/clear-caches/SKILL.md"
+SKILL="$REPO_ROOT/ai/skills/free-disk-space/references/cache-preflight.md"
 
 extract_shell_fence() {
   heading=$1
@@ -27,16 +27,16 @@ preflight=$(extract_shell_fence '## Preflight' "$SKILL")
 run_fence=$(extract_shell_fence '## Run' "$SKILL")
 
 [ -n "$preflight" ] || {
-  printf 'clear-caches-preflight-selftest: missing Preflight shell fence\n' >&2
+  printf 'free-disk-space-preflight-selftest: missing Preflight shell fence\n' >&2
   exit 1
 }
 [ -n "$run_fence" ] || {
-  printf 'clear-caches-preflight-selftest: missing Run shell fence\n' >&2
+  printf 'free-disk-space-preflight-selftest: missing Run shell fence\n' >&2
   exit 1
 }
 case $preflight in
   *'rm -rf'*|*'shared_root='*|*'docker '*)
-    printf 'clear-caches-preflight-selftest: unsafe command crossed into Preflight extraction\n' >&2
+    printf 'free-disk-space-preflight-selftest: unsafe command crossed into Preflight extraction\n' >&2
     exit 1
     ;;
 esac
@@ -68,7 +68,7 @@ if [ "$#" -eq 7 ] &&
       printf " %8s   %-19s   %s\n", process_pid, process_name, $0
     }'
 else
-  printf 'clear-caches-preflight-selftest: unexpected fake ps invocation\n' >&2
+  printf 'free-disk-space-preflight-selftest: unexpected fake ps invocation\n' >&2
   exit 97
 fi
 EOF
@@ -86,7 +86,7 @@ EOF
 
 cat >"$scratch/bin/rm" <<'EOF'
 #!/bin/sh
-printf 'clear-caches-preflight-selftest: refusing unexpected rm invocation\n' >&2
+printf 'free-disk-space-preflight-selftest: refusing unexpected rm invocation\n' >&2
 exit 99
 EOF
 chmod +x "$scratch/bin/ps" "$scratch/bin/grep" "$scratch/bin/rm"
@@ -109,7 +109,7 @@ inspector_record="100|sh|$inspector_process"
 failures=0
 
 record_failure() {
-  printf 'clear-caches-preflight-selftest: FAIL — %s\n' "$1" >&2
+  printf 'free-disk-space-preflight-selftest: FAIL — %s\n' "$1" >&2
   failures=$((failures + 1))
 }
 
@@ -297,7 +297,7 @@ example() (
 )
 : >"$sentinel"
 if ! example "$run_fence" >"$scratch/run.stdout" ||
-    ! grep -Eq 'clear-caches: .*[-0-9]+ bytes' "$scratch/run.stdout"; then
+    ! grep -Eq 'free-disk-space: .*[-0-9]+ bytes' "$scratch/run.stdout"; then
   record_failure 'worktree example did not report the change in available bytes'
 fi
 printf '%s\n' kio-ci clean build cases >"$scratch/expected"
@@ -321,8 +321,8 @@ if ! example "$shared_fence" >"$scratch/shared.stdout" ||
 fi
 
 if [ "$failures" -ne 0 ]; then
-  printf 'clear-caches-preflight-selftest: %s failure(s)\n' "$failures" >&2
+  printf 'free-disk-space-preflight-selftest: %s failure(s)\n' "$failures" >&2
   exit 1
 fi
 
-printf 'clear-caches-preflight-selftest: ok\n'
+printf 'free-disk-space-preflight-selftest: ok\n'

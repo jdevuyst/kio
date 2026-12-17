@@ -288,7 +288,7 @@ fn inventory_and_preview_do_not_execute_a_check_or_claim_an_entire_gate() {
         BUDGET,
         BUCKETS,
         "repo-lint/audit-agents-md-headings-selftest",
-        "repo-lint/clear-caches-preflight-selftest",
+        "repo-lint/free-disk-space-preflight-selftest",
         "repo-lint/golden-reference-deps",
         "repo-lint/backend-api-stability",
         "repo-lint/blog-lint",
@@ -4906,7 +4906,7 @@ fn inspect_shared_runner_artifacts_without_writes_or_following_links() {
     ] {
         run(&invalid, 2);
     }
-    assert!(run(&["--help"], 0).contains("clear-caches"));
+    assert!(run(&["--help"], 0).contains("free-disk-space"));
 }
 
 #[test]

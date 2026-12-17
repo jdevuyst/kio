@@ -67,7 +67,7 @@ Group findings into:
 
 1. **New crashes from this run** — name each, classify by category (panic / hang / wrong exit code / duplicate), and propose the golden-case shape (name, bucket, expected status).
 2. **Harness regressions** — if `kio-ci report run fuzz` itself failed (cargo-fuzz install drift, kio-rs/fuzz build error, etc.), name the symptom and likely cause.
-3. **Stale artifacts** — identify earlier inputs covered by a confirmed fix and a regression test. Preserve unique evidence and follow [scratchpad cleanup](../../clear-scratchpad-output/SKILL.md).
+3. **Stale artifacts** — identify earlier inputs covered by a confirmed fix and a regression test. Preserve unique evidence and follow [scratchpad cleanup](../../free-disk-space/SKILL.md#private-output).
 
 For each crashing input, cite the artifact path and the proposed golden bucket.
 

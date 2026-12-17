@@ -132,7 +132,7 @@ Discover candidates with the mise commands above, `npm outdated`, and `kio-ci ex
 
 ## Bump and adapt
 
-Trace the [storage impact](../../topics/caches.md#registration), including delegated downloads and installed versions. Update the [machine record](../../topics/scratchpad.md#ci-machines) within the authorized scope.
+Trace the [storage impact](../../topics/cleanup.md#registration), including delegated downloads and installed versions. Update the [machine record](../../topics/scratchpad.md#ci-machines) within the authorized scope.
 
 Apply the bump, regenerate the lock (`kio-ci exec cargo update -p <crate>` from the affected Cargo workspace, the npm lock, `mise lock`), and fix what breaks — **mechanically**. A fix adapts the consumer to the dependency's changed API or behavior (a rename, a changed signature, a moved import, a clippy adaptation). It never reshapes Kio to dodge a failure:
 
@@ -192,7 +192,7 @@ above; new advisories or changed circumstances are assessed normally.
 After a toolchain upgrade, compare previous and current pins with installed
 versions. Flag potentially unused versions, the manager and store, evidence,
 known baseline consumers and any uncertainty. Use the read-only inventory in
-[clear-unused-toolchains](../clear-unused-toolchains/SKILL.md). An upgrade
+[Installed tools](../free-disk-space/SKILL.md#installed-tools). An upgrade
 does not authorize uninstalling anything.
 
 Summarize for the user: which deps moved and the *reason* for each, what code fixes the bumps demanded (and any regression goldens added), what stayed put and why, and anything that hit the stop condition and needs them.

@@ -406,7 +406,7 @@ memory event alone cannot identify which child failed.
 
 Use [`kio-ci cache info`](../../ci/README.md#inspect-shared-runner-caches)
 to inspect persistent runner artifacts. For disk pressure follow
-[clear-caches](../skills/clear-caches/SKILL.md#shared-test-runner-artifact-cache).
+[Caches and generated output](../skills/free-disk-space/SKILL.md#shared-test-runner-artifact-cache).
 Check the suite, backend and any directory override before a preview.
 
 The runner build cache receives compiler admission as an injected capability;

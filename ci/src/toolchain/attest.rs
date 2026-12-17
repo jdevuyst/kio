@@ -88,13 +88,14 @@ fn rust(
     Ok(())
 }
 
+pub(super) const GHCUP_HOME: &str = if cfg!(windows) {
+    "ghcup/ghcup"
+} else {
+    "ghcup/.ghcup"
+};
+
 fn ghc_dir(root: &Path, v: &str) -> PathBuf {
-    let base = if cfg!(windows) {
-        "ghcup/ghcup/ghc"
-    } else {
-        "ghcup/.ghcup/ghc"
-    };
-    root.join(base).join(v)
+    root.join(GHCUP_HOME).join("ghc").join(v)
 }
 
 fn java_build(repo: &Path, recipe: &Recipe, version: &str) -> Result<String, String> {

@@ -68,7 +68,7 @@ These rules apply to every change in this repo. Read them before the first tool 
 - **Before local CI**, read [local CI](ai/topics/local-ci.md) for coverage and durable runs. Choose the narrowest sufficient [tests](TESTING.md). Use the default backend sample for broad gates. Run each behavioral golden change on its exact applicable full matrix. Mechanical migrations need the canonical owner, equivalence evidence and risk representatives. Explain the need and obtain explicit user direction for an effectively corpus-wide full matrix. Separate case, implementation and dynamic loading scope.
 - **Delegated and background work remains owned until reconciled.** Stay active while delegated work or a launched process can advance the request. Consume completions and failures promptly and reconcile owners, logs, resources and next steps at least hourly. Continue independent work during approval waits. End only after acting on each outcome, explicit cancellation or reporting a genuine blocker. See [work lifecycle](ai/topics/local-performance.md).
 - **Tooling feedback.** Fix repo-verifiable instruction defects at the source. Seek approval for experience-based guidance. Follow [portability](ai/topics/no-leak.md).
-- **Disk use.** Report cleanup gaps during development and CI. For skills, other agent guidance, caches, toolchains, runners and substantial storage, follow [cleanup registration](ai/topics/caches.md#registration). Register focused `clear-*` skills with `free-disk-space`.
+- **Disk use.** Report cleanup gaps during development and CI. For skills, other agent guidance, caches, toolchains, runners and substantial storage, follow [cleanup registration](ai/topics/cleanup.md#registration). Keep the index and `free-disk-space` in sync.
 
 - **Visually review landing-page changes.** An agent or user must inspect the rendered result; automated checks alone do not suffice.
 - **Blog sign-off requires successful review.** Before DCO-signing new or edited posts, [`review-blog-post`](ai/skills/review-blog-post/SKILL.md) must pass on final text/code/harnesses. Edits require renewed affected review; optional suggestions may be declined. Review grants no edit/sign-off/push authority.
@@ -112,7 +112,7 @@ Read the linked topic before acting.
 - [Local tools](ai/topics/local-tools.md) — devcontainer, toolchain versions, compiler caches and Cargo scheduling.
 - [Local CI](ai/topics/local-ci.md) — coverage, scoped checks, logs and caches.
 - [Local performance](ai/topics/local-performance.md) — worktrees, performance measurements and concurrent sessions.
-- [Caches and cleanup](ai/topics/caches.md)
+- [Caches and cleanup](ai/topics/cleanup.md)
 - [Comments](ai/topics/comments.md) — read when writing or reviewing comments.
 - [Portability](ai/topics/no-leak.md) — context-free writing throughout the repository and the exception for hand-written blog bodies.
 - [Macros](ai/topics/macros.md) — pure evaluation, fill transcripts, scheduling, erasure and cache authority.

@@ -242,7 +242,7 @@ Cache and memo probes are deliberately opt-in because they write extra stderr:
   classification. Disabled scheduling and inherited compiler-lease reuse create
   no file. A trace setup or write failure fails the acquisition.
   Record the token and any reason for retaining the trace with the results.
-  After the last writer exits, [retire unneeded traces](../skills/clear-scratchpad-output/SKILL.md)
+  After the last writer exits, [retire unneeded traces](../skills/free-disk-space/SKILL.md#private-output)
   under the primary checkout's `scratchpad/ci/<machine>/scheduler/` or
   the explicit `KIO_CI_SCHEDULE_DIR`. Never move a queue to redirect a trace.
 
@@ -393,7 +393,7 @@ restored or rebuilt, and whether sufficient headroom remains.
 
 For long runs, monitor the filesystems that hold the checkout, scratch,
 logs and any backing VM image. Compare free space with observed growth and
-the work still planned. If space keeps falling, use the [run output procedure](../skills/clear-worktrees/SKILL.md)
+the work still planned. If space keeps falling, use the [run output procedure](../skills/free-disk-space/SKILL.md#worktrees-and-run-output)
 to check finished outputs against the run plan before reclaiming them. Keep logs, exit records and retry inputs. If the run cannot finish
 safely, report the constraint and follow [failure handling](#failure-handling).
 Account for unfinished work before retrying. Keep the requested coverage

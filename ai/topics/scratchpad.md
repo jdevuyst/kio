@@ -32,7 +32,7 @@ routine output whose ownership and lifetime are clear.
 
 Record the host, path or resource ID, what produced it, approximate
 size when useful, any pending users, what must survive and when cleanup
-is safe to reconsider. Link to the relevant [procedure](caches.md#cleanup-inventory)
+is safe to reconsider. Link to the relevant [procedure](cleanup.md#cleanup-inventory)
 or flag a gap. Omit secrets. Update the record when the resource moves,
 changes hands or is removed. A note never grants permission to delete.
 
@@ -68,14 +68,14 @@ explicit destination. Keep its `run.log`, `checks/` and `exit` together.
 The runner retires its own temporary work independently of these logs.
 With `--keep-failed`, `runs/<run-id>/case-<ordinal>/` holds a failed
 script's inputs, outputs, temporaries and private cache. Keep that evidence
-through diagnosis, then apply [run cleanup](../skills/clear-worktrees/SKILL.md).
+through diagnosis, then apply [run cleanup](../skills/free-disk-space/SKILL.md#worktrees-and-run-output).
 
 Linked worktrees use the primary checkout's `scheduler/` directory on this
 machine for their [shared queue](../../ci/README.md#scheduling-history).
 Protect its locks and claims. Optional [compiler traces](local-performance.md)
 under `scheduler/debug/compiler-admission/<run-token>/` record one named
 trial. When enabling traces, record where they went and why any are kept.
-After analysis follow [scratchpad cleanup](../skills/clear-scratchpad-output/SKILL.md).
+After analysis follow [scratchpad cleanup](../skills/free-disk-space/SKILL.md#private-output).
 Keep CI files out of Git metadata.
 
 Native CI stores one disposable JSON file per completed run under
@@ -86,7 +86,7 @@ Keep the latest ten broad and twenty focused runs
 for at most 30 days. The [runner](ci-development.md#scheduling-history)
 prunes its own records on publication. Keep these local to the checkout
 and machine. Never upload them with logs. See
-[cleanup](../skills/clear-scratchpad-output/SKILL.md) for interruptions.
+[cleanup](../skills/free-disk-space/SKILL.md#private-output) for interruptions.
 
 Use `containers.md` for the last verified container setup, architecture,
 toolchain exceptions and the user's cleanup preferences on that host.
@@ -103,7 +103,7 @@ store, known consumers and evidence. Mark uncertain origins. Distinguish
 a new install from an existing tool first observed. For retained tools,
 give a reproducible lookup from a fresh shell, including nondefault roots,
 delegated managers and any required environment settings. Verify it using
-[tool discovery](../skills/clear-unused-toolchains/SKILL.md#locate-retained-tools). Add changes without
+[tool discovery](../skills/free-disk-space/SKILL.md#locate-retained-tools). Add changes without
 repeating unchanged inventory on every run. Omit secrets. Follow the
 private-note creation rule. History informs cleanup and never authorizes it.
 

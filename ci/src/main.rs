@@ -13,9 +13,9 @@ Checks and reports:
   watch-builds  Rebuild the compiler after each edit.
 
 Development tools:
-  toolchain     Set up, inspect and verify tools.
+  toolchain     Install, inspect, verify or remove tools.
   scheduler     Inspect or adjust the shared compiler queue.
-  cache         Inspect and manage shared runner artifacts.
+  cache         Inspect and clear runner, case and download caches.
   clean         Inspect or remove rebuildable checkout files.
 
 Run from the checkout with the shared compiler scheduler.

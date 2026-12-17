@@ -96,17 +96,12 @@ fn package_sources(root: &Path, dir: &Path) -> Result<PathBuf, String> {
 }
 
 fn server(work: &Work, home: &Path, arch: &str) -> Result<PathBuf, String> {
-    let base = env::var_os("XDG_CACHE_HOME")
-        .filter(|path| Path::new(path).is_absolute())
-        .map(PathBuf::from)
-        .or_else(|| env::home_dir().map(|h| h.join(".cache")))
-        .ok_or("no cache home for VS Code Server")?
-        .join("kio/devcontainer");
+    let archive = crate::cache::editor_cache_home()?.join(crate::cache::editor_archive(arch));
+    let base = archive.parent().expect("server archive parent");
     let dir = home.join(".vscode-server/bin/e2e");
-    for path in [&dir, &base] {
+    for path in [dir.as_path(), base] {
         fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    let archive = base.join(format!("vscode-server-linux-{arch}.tar.gz"));
     let extract = |path: &Path| {
         let mut tar = Command::new("tar");
         tar.arg("xzf")

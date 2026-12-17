@@ -13,7 +13,7 @@ use std::{
 };
 
 pub(in crate::checks) const RUNNER: &str = "dyn-load-prime";
-const DRIVER: &str = "dyn_load_prime_driver.js";
+use crate::cache::DRIVER;
 
 impl Run {
     pub(in crate::checks) fn driver(&self, work: &Work) -> Result<&Path, String> {
@@ -69,7 +69,7 @@ fn prepare(
     compiler: &Path,
     build: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<PathBuf, String> {
-    let store = repo.join(".kio-cache/goldens/dyn-load-prime-driver");
+    let store = repo.join(crate::cache::DRIVER_STORE);
     fs::create_dir_all(&store).map_err(|e| format!("{}: {e}", store.display()))?;
     let stage = Stage(scratch::new_directory(&store, ".stage-")?);
     let assembly = assemble(repo, &stage.0)?;

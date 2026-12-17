@@ -12,7 +12,7 @@ pub(super) fn document(path: &Path) -> Result<Value, String> {
     toml::from_str(&read(path)?).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn version<'a>(name: &str, value: &'a Value) -> Result<&'a str, String> {
+pub(super) fn version<'a>(name: &str, value: &'a Value) -> Result<&'a str, String> {
     value
         .as_str()
         .or_else(|| value["version"].as_str())
@@ -85,6 +85,12 @@ fn options_match(entry: &Value, options: &Value) -> bool {
 struct Requirements {
     subject: &'static str,
     tools: &'static [&'static str],
+}
+
+pub(super) fn language_tool(name: &str) -> bool {
+    super::CATALOG
+        .hosts()
+        .any(|h| requirements(h.name).is_ok_and(|r| r.tools.contains(&name)))
 }
 
 fn requirements(host: &str) -> Result<Requirements, String> {

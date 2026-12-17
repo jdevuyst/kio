@@ -16,6 +16,8 @@ use std::{
 };
 
 const HELP: &str = "Usage: kio-ci cache info [--suite=NAME] [--backend=NAME] [--cache-base=DIR]
+       kio-ci cache info downloads
+       kio-ci cache clear downloads [--dry-run]
        kio-ci cache info runners
        kio-ci cache clear cases [--dry-run]
        kio-ci cache gc|clear runners [--dry-run]
@@ -26,13 +28,28 @@ const HELP: &str = "Usage: kio-ci cache info [--suite=NAME] [--backend=NAME] [--
 info and path are read-only. gc evicts the oldest idle artifacts over
 the per-partition budget (KIO_TEST_RUNNER_BUILD_CACHE_SIZE, default 8G).
 clear selects all idle artifacts. Preview gc or clear with --dry-run.
+Use downloads for shared tool archives and the editor server download.
 Use runners for every suite and backend in the shared store.
 Use cases to clear only the local package caches in fixture workspaces.
 Busy, unrecognized and linked files stay in place.
 Use --cache-base with one suite to inspect its custom directory.
-The clear-caches skill covers agent-assisted cleanup across worktrees.";
+The free-disk-space skill covers agent-assisted cleanup across worktrees.";
 
 const SUITES: &[&str] = &["goldens", "castles", "contrib", "poc", "kio-gen", "kiodoc"];
+
+pub(crate) const DRIVER_STORE: &str = ".kio-cache/goldens/dyn-load-prime-driver";
+pub(crate) const DRIVER: &str = "dyn_load_prime_driver.js";
+
+pub(crate) fn editor_cache_home() -> Result<PathBuf, String> {
+    env::var_os("XDG_CACHE_HOME")
+        .filter(|path| Path::new(path).is_absolute())
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|h| h.join(".cache")))
+        .ok_or_else(|| "no cache home for VS Code Server".into())
+}
+pub(crate) fn editor_archive(arch: &str) -> PathBuf {
+    Path::new("kio/devcontainer").join(format!("vscode-server-linux-{arch}.tar.gz"))
+}
 
 pub(crate) fn shared_base() -> Result<PathBuf, String> {
     let var = |key| {
@@ -331,12 +348,21 @@ pub fn command(args: &[String]) -> Result<i32, String> {
         "path" | "info" | "gc" | "clear" => {}
         _ => return Err(HELP.into()),
     };
-    if action == "clear" && args.iter().any(|arg| arg == "cases") {
-        let preview = matches!(args,[a,b] if (a=="--dry-run" && b=="cases") || (b=="--dry-run" && a=="cases"));
-        if !preview && args != ["cases"] {
-            return Err(HELP.into());
+    if action == "info" && args == ["downloads"] {
+        return crate::toolchain::downloads(true);
+    }
+    if action == "clear" {
+        let scope = match args {
+            [name] => Some((name.as_str(), false)),
+            [flag, name] if flag == "--dry-run" => Some((name.as_str(), true)),
+            [name, flag] if flag == "--dry-run" => Some((name.as_str(), true)),
+            _ => None,
+        };
+        match scope {
+            Some(("downloads", preview)) => return crate::toolchain::downloads(preview),
+            Some(("cases", preview)) => return crate::clean::case_caches(preview),
+            _ => {}
         }
-        return crate::clean::case_caches(preview);
     }
     let all = args.first().is_some_and(|arg| arg == "runners");
     let filter = Filter::parse(if all { &args[1..] } else { args })?;

@@ -143,13 +143,11 @@ fn cabal(dir: &Path, v: &str, setup: &Environment) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn haskell(
+pub(super) fn ghcup_metadata(
     repo: &Path,
     root: &Path,
-    writer: &Writer,
-    recipe: &Recipe,
-    setup: &Environment,
-) -> Result<(), String> {
+    writer: Option<&Writer>,
+) -> Result<String, String> {
     let config = document(&repo.join("tools/toolchains/ghcup.toml"))?;
     let metadata = &config["metadata"];
     let url = metadata["url"]
@@ -159,7 +157,41 @@ pub(super) fn haskell(
         .as_str()
         .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
         .ok_or("invalid GHCup metadata checksum")?;
-    let file = fetch(root, writer, &format!("ghcup-{hash}.yaml"), url, hash)?;
+    let name = format!("ghcup-{hash}.yaml");
+    let file = match writer {
+        Some(writer) => fetch(root, writer, &name, url, hash)?,
+        None => {
+            let rel = Path::new("downloads").join(&name);
+            let file = root.join(&rel);
+            if crate::clean::local(root, &rel)?.is_none() || !checked(&file, hash)? {
+                return Err(
+                    "missing verified GHCup catalog. Run kio-ci toolchain install haskell first"
+                        .into(),
+                );
+            }
+            file
+        }
+    };
+    let source = file
+        .to_str()
+        .ok_or("invalid path to GHCup metadata")?
+        .replace('\\', "/")
+        .replace('%', "%25")
+        .replace(' ', "%20")
+        .replace('#', "%23")
+        .replace('?', "%3F");
+    let prefix = if cfg!(windows) { "file:///" } else { "file://" };
+    Ok(format!("{prefix}{source}"))
+}
+
+pub(super) fn haskell(
+    repo: &Path,
+    root: &Path,
+    writer: &Writer,
+    recipe: &Recipe,
+    setup: &Environment,
+) -> Result<(), String> {
+    let source = ghcup_metadata(repo, root, Some(writer))?;
     let tool = recipe.version("ghcup").ok_or("missing GHCup pin")?;
     let compiler = recipe.version("ghc").ok_or("missing GHC pin")?;
     let v = recipe.version("cabal-install").ok_or("missing Cabal pin")?;
@@ -184,21 +216,12 @@ pub(super) fn haskell(
     if output(cmd.arg("--numeric-version"))? != tool {
         return Err(format!("expected GHCup {tool}"));
     }
-    let source = file
-        .to_str()
-        .ok_or("invalid path to GHCup metadata")?
-        .replace('\\', "/")
-        .replace('%', "%25")
-        .replace(' ', "%20")
-        .replace('#', "%23")
-        .replace('?', "%3F");
     let install = |name: &str, version: &str| {
         let mut cmd = Command::new(&exe);
         setup.apply(&mut cmd);
-        let prefix = if cfg!(windows) { "file:///" } else { "file://" };
         cmd.args([
             "--url-source",
-            &format!("{prefix}{source}"),
+            &source,
             "--metadata-fetching-mode",
             "Strict",
             "--cache",

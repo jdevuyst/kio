@@ -123,11 +123,11 @@ docker system df
 docker image ls 'kio-devcontainer-local'
 ```
 
-Use [container cleanup](../skills/clear-container-resources/SKILL.md) for run-owned state and superseded images. Keep daemon-wide data outside ordinary worktree cleanup.
+Use [container cleanup](../skills/free-disk-space/SKILL.md#containers-and-vms) for run-owned state and superseded images. Keep daemon-wide data outside ordinary worktree cleanup.
 
 ## Toolchain provisioning policy
 
-Apply [storage registration](caches.md#registration) to toolchain changes, including delegated caches and installed versions.
+Apply [storage registration](cleanup.md#registration) to toolchain changes, including delegated caches and installed versions.
 
 The Linux profile requires all eight pinned backends. By default it
 samples one applicable implementation per case. Use `--all-impls`
@@ -223,7 +223,7 @@ by [tool inspection](ci-development.md#inspect-the-tool-store).
 Setup writers serialize within that store. Remove or change it only while its
 users are idle; no automatic cleanup policy makes active compilers safe to delete.
 The store contains installed payloads and regenerable download caches; those
-are different cleanup scopes. The default `clear-caches` workflow removes neither.
+are different cleanup scopes. The default `free-disk-space` workflow removes neither.
 Deliberate download-cache cleanup leaves compiler payloads and manager selection
 state intact; whole-store removal requires reinstalling the selected environments.
 Do not replace `HOME`, change account defaults, edit shell profiles, clear Cargo
@@ -293,7 +293,7 @@ Use the same directory and `--suite=NAME` with `kio-ci cache` to inspect it.
 Each partition has its own `KIO_TEST_RUNNER_BUILD_CACHE_SIZE` budget
 (default `8G`). Eviction reclaims idle artifacts in least recently used
 order. Clearing a shared partition affects every worktree. Follow
-[clear-caches](../skills/clear-caches/SKILL.md) and preview the selection
+[Caches and generated output](../skills/free-disk-space/SKILL.md#caches-and-generated-output) and preview the selection
 before removing anything.
 
 `KIO_TEST_RUNNER_COMPILER_WRAPPER` ties the two layers together for rust: it wraps the artifact cache's *miss* compile as `<wrapper> rustc …`, so `KIO_TEST_RUNNER_COMPILER_WRAPPER=sccache` makes a cold rust artifact cheaper without changing the artifact key (the key uses the real rustc identity). The Go, Java, Haskell, and Swift runners ignore the wrapper — sccache wraps C/C++/rustc-shaped compilers and rejects `go` / `javac` / `ghc` / `swiftc` (it passes `-E`) — so for those backends the artifact cache or direct compiler invocation is the only acceleration layer.

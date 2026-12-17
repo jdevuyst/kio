@@ -54,6 +54,19 @@ not silently download or install target tools. Explicit
 language requests, supported-set, portability-set, and exact-environment selection
 must agree between help, implementation, INSTALL.md, and install-dev-env.
 
+Test [uninstallation](../free-disk-space/SKILL.md#installed-tools) in disposable
+stores. Keep two versions of a tool and pin the older one in an idle
+checkout. Verify that `--obsolete` selects it with a warning, that
+`--keep-worktree-pins` protects it and that an active reader blocks removal.
+Exercise a noninteractive call, dry run, exact version, whole tool and
+`--all`. Check the report accounts for retained space, aliases and
+unmanaged data. Verify a retained tool offline after removal.
+Run `kio-ci cache info downloads` and `kio-ci cache clear downloads`
+in a disposable store with an isolated editor cache. Check the exact paths and sizes,
+repeated clearing, tracked and private files, links and active users.
+Ensure installed helpers still run offline and the GHCup catalog still
+supports offline removal.
+
 Check `sh ci/bootstrap.sh --help` before installing anything. In a
 disposable store, compare a first build with a warm rerun. Check the
 printed executable belongs to the invoking checkout and uses the pinned
@@ -123,7 +136,7 @@ owner. Source builds and native SDK prerequisites are explicit.
 
 ## 3. Project storage, activation, and nonmutation
 
-Follow [storage registration](../../topics/caches.md#registration) from the
+Follow [storage registration](../../topics/cleanup.md#registration) from the
 installer and runner writes. Include delegated tools, optional environments
 and redirected stores. Verify downloads reach the cache procedure and
 installed versions reach their separate owner. Test an unlisted download

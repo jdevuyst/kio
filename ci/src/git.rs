@@ -40,7 +40,7 @@ pub fn worktree(repository: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-pub fn primary(repo: &Path) -> Result<PathBuf, String> {
+fn listing(repo: &Path) -> Result<Vec<u8>, String> {
     let output = Command::new("git")
         .current_dir(repo)
         .args(["worktree", "list", "--porcelain", "-z"])
@@ -52,7 +52,26 @@ pub fn primary(repo: &Path) -> Result<PathBuf, String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let dir = first_worktree(&output.stdout)?;
+    Ok(output.stdout)
+}
+
+pub(crate) fn worktrees(repo: &Path) -> Result<Vec<PathBuf>, String> {
+    let data = listing(repo)?;
+    first_worktree(&data)?;
+    data.split(|&b| b == 0)
+        .filter_map(|field| field.strip_prefix(b"worktree "))
+        .map(|raw| {
+            let dir = path(raw)?;
+            if !dir.is_absolute() {
+                return Err(format!("cannot inspect worktree {}", dir.display()));
+            }
+            Ok(dir)
+        })
+        .collect()
+}
+
+pub fn primary(repo: &Path) -> Result<PathBuf, String> {
+    let dir = first_worktree(&listing(repo)?)?;
     if !dir.is_dir() || !dir.join(".git").exists() {
         return Err(format!("cannot access primary worktree {}", dir.display()));
     }

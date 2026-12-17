@@ -44,7 +44,7 @@ additional languages needed before choosing `--core --supported-set`.
 
 ## Provision
 
-Trace the [storage impact](../../topics/caches.md#registration), including delegated downloads and installed versions. Update the [machine record](../../topics/scratchpad.md#ci-machines) within the authorized scope.
+Trace the [storage impact](../../topics/cleanup.md#registration), including delegated downloads and installed versions. Update the [machine record](../../topics/scratchpad.md#ci-machines) within the authorized scope.
 
 Follow INSTALL.md's native prerequisites, including the C/C++ compiler/linker
 environment on Linux, Xcode's tools/SDK on macOS, and PowerShell 7 or Git Bash plus the

@@ -81,6 +81,21 @@ pub fn help(text: &str) -> String {
         .join("\n")
 }
 
+pub(crate) fn size(bytes: u128) -> String {
+    let mut value = bytes as f64;
+    for unit in ["B", "KiB", "MiB", "GiB", "TiB"] {
+        if value < 1024.0 || unit == "TiB" {
+            return if unit == "B" {
+                format!("{bytes} B")
+            } else {
+                format!("{value:.1} {unit}")
+            };
+        }
+        value /= 1024.0;
+    }
+    unreachable!("the final unit handles any size")
+}
+
 pub fn heading(label: &str) -> String {
     if capable(io::stdout()) {
         format!("\x1b[1;36m{label}\x1b[0m")

@@ -275,8 +275,8 @@ const CHECKS: &[Check] = &[
     .only_on("unix"),
     Check::independent("repo-lint/backend-api-stability", repo::stability::check),
     Check::independent("repo-lint/blog-lint", repo::blog::check),
-    Check::independent("repo-lint/clear-caches-preflight-selftest", |root| {
-        repo::tools::guidance(root, "clear-caches-preflight-selftest")
+    Check::independent("repo-lint/free-disk-space-preflight-selftest", |root| {
+        repo::tools::guidance(root, "free-disk-space-preflight-selftest")
     })
     .only_on("unix"),
     Check::independent("repo-lint/dep-materialization", repo::dependencies::check),
