@@ -209,6 +209,16 @@ Findings:
 
 ## 5. The caches index stays a resolving, mechanics-free routing layer
 
+Trace [checkout cleanup](../../../ci/README.md#clean-a-checkout) from a real
+producer to its command. In disposable checkouts compare preview and removal
+for build products, nested fixture packages and cache-only cleanup. Include
+an active CI command, a tracked file, a linked directory, a nested repository,
+old output without ownership and the running launcher. Verify a combined
+selection uses the compiler before removing it. Preserve unselected outputs,
+distribution artifacts and scratchpad. Test the documented commands for
+both users and agents. Check each new producer against the
+[registration rule](../../topics/caches.md#registration).
+
 [`ai/topics/caches.md`](../../topics/caches.md) is a routing index over every cache in the dev loop; the local-running topics, the [`clear-caches`](../clear-caches/SKILL.md) skill, [`ai/topics/implementation.md`](../../topics/implementation.md), and `specs/cli.md` own the mechanics.
 
 - **Rows resolve** — every owning-doc citation in the index (file § heading) points at a file and heading that exist; verify with anchor greps like § 2's.

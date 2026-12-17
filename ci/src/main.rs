@@ -16,6 +16,7 @@ Development tools:
   toolchain     Set up, inspect and verify tools.
   scheduler     Inspect or adjust the shared compiler queue.
   cache         Inspect and manage shared runner artifacts.
+  clean         Inspect or remove rebuildable checkout files.
 
 Run from the checkout with the shared compiler scheduler.
 Use KIO_BIN to select a Kio executable. Arguments after the tool name
@@ -31,6 +32,20 @@ fn run() -> Result<i32, String> {
         println!("{}", kio_ci::presentation::help(HELP));
         return Ok(0);
     }
+    if command == "clean" {
+        let args = args
+            .map(|a| a.into_string().map_err(|_| "invalid cleanup argument"))
+            .collect::<Result<Vec<_>, _>>()?;
+        return kio_ci::clean::command(Path::new("."), &args);
+    }
+    let _worktree = if matches!(
+        command.to_str(),
+        Some("exec" | "test" | "report" | "watch-builds")
+    ) {
+        kio_ci::clean::reader(Path::new("."))?
+    } else {
+        None
+    };
     if command == "report" {
         return reports::report(Path::new("."), &args.collect::<Vec<_>>());
     }

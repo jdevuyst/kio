@@ -86,6 +86,21 @@ impl Index {
         false
     }
 
+    pub(crate) fn workspaces_with_output(&self) -> Vec<PathBuf> {
+        self.paths()
+            .map(|dir| dir.join("workdir"))
+            .filter(|work| {
+                self.packages
+                    .range(work.clone()..)
+                    .take_while(|(p, _)| p.starts_with(work))
+                    .any(|(p, _)| {
+                        self.visible(p, work)
+                            && p.parent().is_some_and(|dir| dir.join("out").is_dir())
+                    })
+            })
+            .collect()
+    }
+
     fn shape(&self, work: &Path) -> Result<(Shape, Option<PathBuf>), String> {
         if work.is_symlink() {
             return Ok((Shape::WorkdirSymlink, None));

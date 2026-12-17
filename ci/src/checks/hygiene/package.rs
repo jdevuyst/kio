@@ -8,7 +8,7 @@ use std::{
 };
 
 const MANUAL: [&str; 4] = ["docs", "specs", "KIO-FOR-AGENTS.md", "TERMINOLOGY.md"];
-const GENERATED: [&str; 2] = ["manual/index.tsv", "manual/payload.tar.gz-concat"];
+pub(crate) const GENERATED: [&str; 2] = ["manual/index.tsv", "manual/payload.tar.gz-concat"];
 
 fn clean(root: &Path, paths: &[&str]) -> Result<(), String> {
     let out = Command::new("git")

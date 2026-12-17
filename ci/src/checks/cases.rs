@@ -136,9 +136,8 @@ pub(super) struct Job {
     task: Task,
 }
 
-pub(super) fn index(root: &Path, group: &str) -> Result<Index, String> {
-    let path = root
-        .join("test-data")
+pub(super) fn directory(root: &Path, group: &str) -> PathBuf {
+    root.join("test-data")
         .join(if group == Suite::Compile.name() {
             host::GROUP
         } else if group == Suite::Prime.name() || group == Suite::Dynamic.name() {
@@ -147,7 +146,10 @@ pub(super) fn index(root: &Path, group: &str) -> Result<Index, String> {
             "kiodoc-cases"
         } else {
             group
-        });
+        })
+}
+pub(super) fn index(root: &Path, group: &str) -> Result<Index, String> {
+    let path = directory(root, group);
     let index = Index::scan(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if group == Suite::Emissions.name() {
         let inventory = crate::corpus::emissions::inventory(&path, &root.join("specs/backends"))?;

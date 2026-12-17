@@ -13,6 +13,13 @@ Use [local CI](local-ci.md) for run behavior, [testing strategy](../../TESTING.m
 for required coverage and [local tools](local-tools.md) for provisioning
 and script portability.
 
+Follow the [cleanup registration rule](caches.md#registration) for every
+retained output. Match the producer's inventory in the [checkout cleanup
+commands](../../ci/README.md#clean-a-checkout). CI asks `kio debug package-paths`
+for package declarations and calls the compiler's own cleanup commands.
+Keep traversal, path checks and previews aligned with the corresponding
+write operation.
+
 ## Design command output
 
 Apply the [CI output standard](../../ci/DESIGN.md#make-ci-useful-to-people-and-automation)
@@ -658,7 +665,10 @@ copies its arguments and cannot hold the lock on the caller's behalf.
 Check both a cold result and a warm hit during concurrent eviction.
 Use the same eviction code for automatic pruning, manual collection,
 clearing and previews. Exercise a second toolchain partition when
-changing budget handling. Keep [clear-caches](../skills/clear-caches/SKILL.md#shared-test-runner-artifact-cache)
+changing budget handling. Check that `cache clear runners` covers the
+same partitions as inspection across suites, leaves dependency downloads
+intact and skips active readers. A bad selector must never broaden cleanup.
+Keep [clear-caches](../skills/clear-caches/SKILL.md#shared-test-runner-artifact-cache)
 and the CLI examples in sync.
 
 ### Run a named host golden

@@ -69,6 +69,13 @@ including examples, optional steps and delegated work. Follow existing
 commands to their actual destinations on each machine. A change to
 instructions alone can introduce new files or keep old ones longer.
 
+Provide a documented cleanup command for retained disposable output from
+a tool or workflow. Prefer the owning tool's command, with explicit scope
+and a read-only preview. Link it from the corresponding `clear-*` procedure.
+Cover generated files and installations as well as caches. If another
+manager owns a resource, explain the boundary and the native operation.
+Keep private scratchpad files under their separate procedure.
+
 For each leftover, check that a linked `clear-*` procedure explains how
 to identify it, what to preserve and when to remove it. Include small
 files that accumulate across runs. If the workflow removes its own scratch,

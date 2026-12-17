@@ -34,6 +34,8 @@ Subcommands:
   kio-prime-roundtrip-package <file> <target>
                  Prepare a copied package manifest for the internal
                  Kio' artifact round-trip check.
+  package-paths DIR...
+                 Print the configured code, documentation and cache paths as JSON.
   build-output-plan <target>
                  Print selected target configuration as JSON without building.
   baselines      List concrete host baselines and their JavaScript editions.
@@ -60,6 +62,8 @@ Subcommands:
   kio-prime-roundtrip-package <file> <target>
                  Prepare a copied package manifest for the internal
                  Kio' artifact round-trip check.
+  package-paths DIR...
+                 Print the configured code, documentation and cache paths as JSON.
   build-output-plan <target>
                  Print selected target configuration as JSON without building.
   baselines      List concrete host baselines and their JavaScript editions.
@@ -91,6 +95,11 @@ const ROUNDTRIP_TARGET_NAME: &str = "__kio_roundtrip_target";
 const ROUNDTRIP_PRIME_NAME: &str = "__kio_roundtrip_prime";
 
 pub fn run(args: &[String]) -> ExitCode {
+    if let [cmd, dirs @ ..] = args
+        && cmd == "package-paths"
+    {
+        return package_paths(dirs);
+    }
     // A target name is opaque, including spellings such as `--help`.
     if args.first().is_some_and(|sub| sub == "build-output-plan") {
         return run_build_output_plan(&args[1..]);
@@ -231,6 +240,80 @@ fn prepare_baseline_package(
         }
     }
     Ok(found.then(|| crate::pretty::pretty_package_file_preserving_baselines(&package)))
+}
+
+// Read the same package and output declarations as the public commands.
+// Include nested packages, since cleaning a workspace visits them too.
+// Emit the complete batch only when every requested root passed.
+fn package_paths(dirs: &[String]) -> ExitCode {
+    use crate::ast::BuildBlockCache;
+    use crate::output_layout::DocPaths;
+    use std::path::Path;
+
+    if dirs.is_empty() {
+        eprintln!("Usage: kio debug package-paths DIR...");
+        return ExitCode::Usage;
+    }
+    let mut inventory = Vec::new();
+    for dir in dirs {
+        let Ok(root) = Path::new(dir).canonicalize() else {
+            eprintln!("error: cannot locate package directory {dir:?}");
+            return ExitCode::Build;
+        };
+        let packages = match crate::package_collection::discover_package_roots(&root) {
+            Ok(roots) if !roots.is_empty() => roots,
+            _ => {
+                eprintln!("error: cannot identify packages under {dir:?}");
+                return ExitCode::Build;
+            }
+        };
+        let mut workspace = Vec::new();
+        for package in packages {
+            let (manifest, block) = match super::cache::load_build_block(&package.dir) {
+                Ok(pair) => pair,
+                Err(e) => return e.report_build(&package.dir),
+            };
+            if manifest.is_symlink() {
+                eprintln!(
+                    "error: expected a regular package manifest at {:?}",
+                    manifest
+                );
+                return ExitCode::Build;
+            }
+            let relative = package
+                .dir
+                .strip_prefix(&root)
+                .expect("discovered below the requested root");
+            let mut build = Vec::new();
+            let mut doc = Vec::new();
+            let mut cache = None;
+            if let Some(block) = &block {
+                if let Some(BuildBlockCache::Path { path, .. }) = &block.cache {
+                    cache = Some(path);
+                }
+                if let Some(docs) = &block.docs {
+                    let paths = DocPaths::new(Path::new(""), docs);
+                    doc.extend(paths.outputs().map(|(_, path)| path.to_owned()));
+                }
+                for target in &block.targets {
+                    let mut paths = target.entries.iter().filter(|e| e.key == "out");
+                    let (Some(out), None) = (paths.next(), paths.next()) else {
+                        eprintln!(
+                            "error: expected one output for target {:?} in {dir:?}",
+                            target.name()
+                        );
+                        return ExitCode::Build;
+                    };
+                    build.push(out.string_value());
+                }
+            }
+            workspace
+                .push(serde_json::json!({"dir":relative,"build":build,"doc":doc,"cache":cache}));
+        }
+        inventory.push(serde_json::Value::Array(workspace));
+    }
+    println!("{}", serde_json::Value::Array(inventory));
+    ExitCode::Success
 }
 
 fn run_build_output_plan(args: &[String]) -> ExitCode {

@@ -6,7 +6,8 @@ mod budget;
 mod eviction;
 #[path = "../infra/kio-test-runner-rs/src/shared/build_cache/schema.rs"]
 mod schema;
-use schema::{Artifact, artifact, linked};
+pub(crate) use schema::linked;
+use schema::{Artifact, artifact};
 
 use crate::toolchain::CATALOG;
 use std::{
@@ -15,13 +16,18 @@ use std::{
 };
 
 const HELP: &str = "Usage: kio-ci cache info [--suite=NAME] [--backend=NAME] [--cache-base=DIR]
+       kio-ci cache info runners
+       kio-ci cache clear cases [--dry-run]
+       kio-ci cache gc|clear runners [--dry-run]
        kio-ci cache path --suite=NAME --backend=NAME [--cache-base=DIR]
        kio-ci cache gc --suite=NAME --backend=NAME [--cache-base=DIR] [--dry-run]
        kio-ci cache clear --suite=NAME --backend=NAME [--cache-base=DIR] [--dry-run]
 
 info and path are read-only. gc evicts the oldest idle artifacts over
 the per-partition budget (KIO_TEST_RUNNER_BUILD_CACHE_SIZE, default 8G).
-clear selects all idle artifacts. Preview either operation with --dry-run.
+clear selects all idle artifacts. Preview gc or clear with --dry-run.
+Use runners for every suite and backend in the shared store.
+Use cases to clear only the local package caches in fixture workspaces.
 Busy, unrecognized and linked files stay in place.
 Use --cache-base with one suite to inspect its custom directory.
 The clear-caches skill covers agent-assisted cleanup across worktrees.";
@@ -248,16 +254,19 @@ fn budget_bytes() -> Result<u64, String> {
     Ok(budget::cache_size_from_env()?.unwrap_or(8 * 1024 * 1024 * 1024))
 }
 
-fn clean(root: &Path, kind: &str, max_bytes: u64, preview: bool) -> Result<i32, String> {
-    reject_link(root)?;
-    let size =
-        crate::presentation::during("Measuring runner artifacts", || Size::inspect(root, kind))
-            .map_err(|e| format!("{}: {e}", root.display()))?;
+fn clean(
+    base: &Path,
+    root: &Path,
+    kind: &str,
+    size: &Size,
+    max_bytes: u64,
+    preview: bool,
+) -> Result<i32, String> {
     let mut report = eviction::Sweep::default();
     for partition in &size.partitions {
         if partition
             .ancestors()
-            .take_while(|p| p.starts_with(root))
+            .take_while(|p| p.starts_with(base))
             .any(|p| reject_link(p).is_err())
         {
             return Err(format!(
@@ -322,7 +331,18 @@ pub fn command(args: &[String]) -> Result<i32, String> {
         "path" | "info" | "gc" | "clear" => {}
         _ => return Err(HELP.into()),
     };
-    let filter = Filter::parse(args)?;
+    if action == "clear" && args.iter().any(|arg| arg == "cases") {
+        let preview = matches!(args,[a,b] if (a=="--dry-run" && b=="cases") || (b=="--dry-run" && a=="cases"));
+        if !preview && args != ["cases"] {
+            return Err(HELP.into());
+        }
+        return crate::clean::case_caches(preview);
+    }
+    let all = args.first().is_some_and(|arg| arg == "runners");
+    let filter = Filter::parse(if all { &args[1..] } else { args })?;
+    if all && (filter.suite.is_some() || filter.backend.is_some() || action == "path") {
+        return Err("use runners alone or select a suite and backend".into());
+    }
     if filter.preview && !matches!(action.as_str(), "clear" | "gc") {
         return Err("--dry-run applies only to cache gc and cache clear".into());
     }
@@ -337,22 +357,13 @@ pub fn command(args: &[String]) -> Result<i32, String> {
             base.join(suite)
         }
     };
-    if action != "info" {
-        let (Some(suite), Some(backend)) = (filter.suite, filter.backend) else {
-            return Err(format!("cache {action} requires --suite and --backend"));
-        };
-        let suite_root = directory(suite);
-        let root = suite_root.join(backend);
-        if action != "path" {
-            reject_link(&base)?;
-            reject_link(&suite_root)?;
-            let kind = CATALOG
-                .get(backend)
-                .and_then(|host| host.runner_cache)
-                .expect("validated cache backend");
-            let limit = if action == "gc" { budget_bytes()? } else { 0 };
-            return clean(&root, kind, limit, filter.preview);
-        }
+    let exact = filter.suite.is_some() && filter.backend.is_some();
+    if action != "info" && !exact && !all {
+        return Err(format!("cache {action} requires --suite and --backend"));
+    }
+    if action == "path" {
+        let root = directory(filter.suite.expect("selected suite"))
+            .join(filter.backend.expect("selected backend"));
         line(format_args!(
             "{}",
             root.to_str()
@@ -360,16 +371,22 @@ pub fn command(args: &[String]) -> Result<i32, String> {
         ))?;
         return Ok(0);
     }
-
-    reject_link(&base)?;
-    line(format_args!(
-        "Runner artifacts can be shared across worktrees. Sizes count regular files in bytes."
-    ))?;
-    line(format_args!(
-        "GC budget per partition: {} B",
+    let budget = if action == "clear" {
+        0
+    } else {
         budget_bytes()?
-    ))?;
-    let mut found = false;
+    };
+    reject_link(&base)?;
+    if action == "info" {
+        line(format_args!(
+            "Runner artifacts can be shared across worktrees. Sizes count regular files in bytes."
+        ))?;
+        line(format_args!("GC budget per partition: {budget} B"))?;
+    }
+
+    // Resolve and inspect every selected partition before the first sweep.
+    // Eviction still rechecks the files and takes each reader lock.
+    let mut selected = Vec::new();
     for &suite in SUITES {
         if filter.suite.is_some_and(|s| s != suite) {
             continue;
@@ -384,26 +401,32 @@ pub fn command(args: &[String]) -> Result<i32, String> {
                 continue;
             }
             let root = suite_root.join(host.name);
+            if action != "info" {
+                reject_link(&root)?;
+            }
             let size =
                 crate::presentation::during(&format!("Measuring {suite}/{}", host.name), || {
                     Size::inspect(&root, kind)
                 })
                 .map_err(|e| format!("{}: {e}", root.display()))?;
-            if size.total() == 0
-                && size.links == 0
-                && (filter.suite.is_none() || filter.backend.is_none())
-            {
-                continue;
+            if exact || size.total() != 0 || size.links != 0 {
+                selected.push((suite, host.name, kind, root, size));
             }
-            size.print(suite, host.name, kind, &root)?;
-            found = true;
         }
     }
-    if !found {
+    if selected.is_empty() {
         line(format_args!(
             "No runner cache files found under {}.",
             base.display()
         ))?;
     }
-    Ok(0)
+    let mut status = 0;
+    for (suite, host, kind, root, size) in selected {
+        if action == "info" {
+            size.print(suite, host, kind, &root)?;
+        } else {
+            status |= clean(&base, &root, kind, &size, budget, filter.preview)?;
+        }
+    }
+    Ok(status)
 }

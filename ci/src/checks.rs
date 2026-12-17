@@ -14,6 +14,7 @@ mod host;
 mod hygiene;
 mod memory;
 mod observations;
+pub(crate) use hygiene::package::GENERATED as MANUAL_OUTPUTS;
 pub use hygiene::package::package_kio;
 mod integration;
 mod launcher;
@@ -24,6 +25,35 @@ mod profile;
 mod ready;
 mod refresh;
 mod repo;
+pub(crate) fn project_manifests() -> impl Iterator<Item = &'static Path> {
+    use repo::manifests::{FUZZ, MANIFESTS};
+    MANIFESTS
+        .iter()
+        .map(|(path, _)| *path)
+        .chain([FUZZ])
+        .map(Path::new)
+}
+pub(crate) fn case_workspaces(root: &Path) -> Result<Vec<std::path::PathBuf>, String> {
+    let mut dirs = Vec::new();
+    for suite in Suite::ALL {
+        if !suite.source_checks() && suite != Suite::Kiodoc || Suite::VERIFIERS.contains(&suite) {
+            continue;
+        }
+        let base = cases::directory(Path::new(""), suite.name());
+        if crate::clean::local(root, &base)?.is_none() {
+            continue;
+        }
+        let index = crate::corpus::Index::scan(&root.join(&base))
+            .map_err(|e| format!("{}: {e}", base.display()))?;
+        for work in index.workspaces_with_output() {
+            let path = work.strip_prefix(root).expect("case below checkout");
+            crate::clean::local(root, path)?;
+            dirs.push(path.to_owned());
+        }
+    }
+    Ok(dirs)
+}
+
 mod results;
 mod roundtrip;
 mod selection;

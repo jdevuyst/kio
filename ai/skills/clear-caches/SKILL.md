@@ -166,9 +166,18 @@ esac
 
 ## Run
 
-Use this only for an authorized whole-worktree cache wipe after preflight. Report target sizes and the change in available space.
+Use the [checkout commands](../../../ci/README.md#clean-a-checkout).
+Inspect `kio-ci clean`, then preview the authorized scope with
+`kio-ci clean build cases --dry-run`. Select just `build` or `cases` when
+only one is needed. Use `kio-ci cache clear cases --dry-run` for just
+the private case caches. Verify `KIO_BIN` points to the matching compiler.
+Review reported paths and retained items. Never substitute a recursive
+deletion of fixture `out/` directories. Keep the running launcher,
+distribution output, custom paths, scratchpad and shared stores.
 
-Skip the bulk command for links or redirected parents. Remove a link itself only as a separately authorized action. Never follow it into shared storage.
+For an authorized combined cleanup after the checks above, measure available
+space before and after. A nonzero result can mean some files were retained.
+Inspect the diagnostics and report incomplete cleanup.
 
 ```sh
 REPO_ROOT=$(git rev-parse --show-toplevel) || exit 1
@@ -180,24 +189,13 @@ available_kib() {
 }
 before_avail=$(available_kib) || exit 1
 
-# Measure each target, including workdirs with spaces in their paths.
-set -- \
-  kio-rs/target kio-rs/fuzz/target kio-repl-wasm/target \
-  ci/target ci/infra/kio-ci-scheduler-rs/target ci/infra/kio-gen-rs/target \
-  ci/infra/kio-prime-check-rs/target ci/infra/kio-test-runner-rs/target \
-  .kio-cache tools/highlight-agreement-js/node_modules website/node_modules \
-  tools/vscode-kio/node_modules tools/tree-sitter-kio/node_modules tools/tree-sitter-kio/build
-for target do
-  if [ -e "$target" ] || [ -L "$target" ]; then du -sh "$target"; fi
-done
-find test-data/goldens test-data/poc -type d -name out -prune -exec du -sh {} +
-
-rm -rf "$@"
-find test-data/goldens test-data/poc -type d -name out -prune -exec rm -rf {} +
+cleanup_status=0
+kio-ci clean build cases || cleanup_status=$?
 
 after_avail=$(available_kib) || exit 1
 printf 'clear-caches: available space changed by %s bytes\n' "$(( (after_avail - before_avail) * 1024 ))"
 df -Pk .
+exit "$cleanup_status"
 ```
 
 ## Shared test-runner artifact cache
@@ -222,7 +220,7 @@ sibling worktrees using the reported paths. Library and driver totals
 describe published files. The other bytes include metadata, partial
 builds and unrelated files. A size report grants no deletion authority.
 
-Native runner invocations and the shell orchestrators back the test-runner artifact cache (`KIO_TEST_RUNNER_BUILD_CACHE_DIR`) with a machine-stable shared root so sibling worktrees reuse compiled binaries:
+Native runner invocations and the CI scheduler back the test-runner artifact cache (`KIO_TEST_RUNNER_BUILD_CACHE_DIR`) with a machine-stable shared root so sibling worktrees reuse compiled binaries:
 
 - Location: `$XDG_CACHE_HOME/kio/` when `XDG_CACHE_HOME` is set, else `~/.cache/kio/`, with a `<suite>/<target>/` subtree per corpus + impl-target.
 - Knobs: `KIO_TEST_RUNNER_BUILD_CACHE_SIZE` (the size-LRU byte budget the orchestrators default; lower it to evict harder under disk pressure) and `KIO_TEST_RUNNER_BUILD_CACHE_DIR` (the root itself). See [`ai/topics/local-tools.md`](../../topics/local-tools.md) § Compiler cache.
@@ -234,7 +232,11 @@ to the selected entries across worktrees. Keep anything a running or
 pending job may use. Unrelated CI can continue while authorized cleanup
 of independent, idle entries proceeds.
 
-Select one runner suite at a time. The parent also holds `git-deps`, which
+Use the narrow suite and backend selectors for a local problem. If the
+request covers all shared runner partitions, preview `kio-ci cache clear
+runners --dry-run` and review the per-directory results together. Use
+`kio-ci cache gc runners --dry-run` for budget-based trimming instead.
+The parent also holds `git-deps`, which
 can contain the only offline copy of a dependency or license catalog.
 Never remove the parent. Preview [runner cleanup](../../../ci/README.md#reclaim-runner-artifacts)
 for the selected backend. Use the same `--cache-base` as for inspection.

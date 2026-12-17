@@ -1,6 +1,7 @@
 //! CI planning and tool selection for Kio.
 pub mod cache;
 pub mod checks;
+pub mod clean;
 pub mod corpus;
 mod diagnostics;
 mod digest;

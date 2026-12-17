@@ -5,12 +5,12 @@ use serde_json::Value;
 use std::{fs, path::Path};
 
 const LICENSE: &str = "MIT OR Apache-2.0";
-const FUZZ: &str = "kio-rs/fuzz/Cargo.toml";
+pub(crate) const FUZZ: &str = "kio-rs/fuzz/Cargo.toml";
 const DIST: &str = "aqua:axodotdev/cargo-dist";
 
 // Both checks use this inventory. The second column selects the table
 // containing package metadata, with an empty string for the document root.
-const MANIFESTS: &[(&str, &str)] = &[
+pub(crate) const MANIFESTS: &[(&str, &str)] = &[
     ("kio-rs/Cargo.toml", "package"),
     ("kio-rs/dist/Cargo.toml", "package"),
     ("kio-repl-wasm/Cargo.toml", "package"),

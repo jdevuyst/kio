@@ -36,6 +36,10 @@ cleanup outside the naming convention. Include instructions outside skills,
 such as examples in topics and delegated tasks in handoffs. Check what an
 agent actually leaves behind even if the only change was to prose.
 
+For retained output outside private scratchpad storage, trace the documented
+cleanup command through the procedure to the actual files. Check that it
+covers interrupted runs and respects the producer's ownership boundary.
+
 For each new or changed `clear-*` skill, check whether its producer
 should leave a [cleanup note](../../topics/scratchpad.md#cleanup-notes).
 Where needed, trace a handoff from producer to cleanup. Confirm both use

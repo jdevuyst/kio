@@ -1,4 +1,6 @@
 //! Run native checks against an independent Git index and working tree.
+#[path = "checks/clean.rs"]
+mod clean;
 mod support;
 use std::{
     fs,
@@ -5002,6 +5004,37 @@ fn sweep_shared_runner_artifacts_in_one_explicit_scope() {
     let alt = format!("--cache-base={}", base.parent().unwrap().display());
     run(&["clear", suite, rust, &alt], "", 0);
     assert!(!custom.exists());
+
+    let compiler = plant("", "bins", "e", 61);
+    let second = plant("", "bins", "f", 62);
+    let peer = cache
+        .join("kio/poc/rust")
+        .join(second.strip_prefix(&base).unwrap());
+    fs::create_dir_all(peer.parent().unwrap()).unwrap();
+    fs::rename(&second, &peer).unwrap();
+    fs::write(peer.parent().unwrap().join(".access"), "").unwrap();
+    for args in [
+        &["clear", "runners", "--backend=rust"][..],
+        &["clear", "runners", "--suite=poc"],
+        &["clear", "runner"],
+        &["clear", "runners", "runners"],
+    ] {
+        run(args, "", 2);
+    }
+    let preview = run(&["clear", "runners", "--dry-run"], "", 0);
+    assert!(
+        preview.contains("goldens") && preview.contains("poc"),
+        "{preview}"
+    );
+    assert!(compiler.is_dir() && peer.is_dir());
+    let reader = fs::File::open(peer.join(".last_used")).unwrap();
+    reader.lock_shared().unwrap();
+    run(&["clear", "runners"], "", 1);
+    assert!(!compiler.exists() && peer.is_dir());
+    drop(reader);
+    run(&["clear", "runners"], "", 0);
+    assert!(!peer.exists());
+    assert!(mixed.join("other").is_file() && outside.join("saved").is_file());
 }
 
 #[test]

@@ -710,6 +710,40 @@ with the wrong type argument. Pyright also checks a protocol and a
 typed dictionary with 800 members each. Python imports the runtime
 modules alongside their declarations.
 
+## Clean a checkout
+
+Run `kio-ci clean` for a read-only overview. Stop other builds and editors
+using these directories first. CI commands in the checkout coordinate with
+cleanup. A standalone Cargo or npm process does not participate.
+
+```sh
+kio-ci clean build --dry-run
+kio-ci clean cases --dry-run
+kio-ci cache clear cases --dry-run
+```
+
+Omit `--dry-run` to apply a selection. To do both, use
+`kio-ci clean build cases`. This runs the case operations while the compiler
+is still available. Set `KIO_BIN` to the compiler built from this checkout.
+Otherwise the command looks in `kio-rs/target/debug` and then on `PATH`.
+
+- `build` removes ordinary Cargo profiles, the two generated manual files,
+  local npm installs, generated editor assets and site output. It keeps the
+  running launcher, distribution workspace, release bundles and custom
+  target directories. Back up anything you added to disposable build trees.
+- `cases` uses the corpus index and the compiler's package declarations.
+  It runs `kio clean build`, `kio clean doc` and `kio cache clear pkg` for
+  private outputs below each fixture package's `out/`. It checks ownership
+  and refuses tracked files, links in the selected paths and nested Git
+  repositories. If an output lacks ownership information, cleanup reports
+  the retained selection and returns a nonzero status. Inspect it separately.
+- `cache clear cases` clears only the private package caches. Cache directory
+  sizes include files that the package cache manager may keep. Byte counts
+  measure files, so shared storage and hard links can affect the space freed.
+
+These commands leave scratchpad files, installed toolchains, shared Git
+downloads and [shared runner caches](#inspect-shared-runner-caches) alone.
+
 ## Inspect shared runner caches
 
 Ordinary Rust, Go, Java, Swift and Haskell runs reuse compiled host
@@ -755,10 +789,13 @@ finishes. The cache can stay over budget while entries are busy.
 
 ### Reclaim runner artifacts
 
-Choose one suite and backend. Use the same `--cache-base=DIR` as for
-inspection if the suite uses a custom cache. Preview the operation first.
+Select `runners` to cover all suites and backends in the shared store.
+For a narrower selection, name one suite and backend. Use the same
+`--cache-base=DIR` as for inspection if the suite uses a custom cache.
+Preview the operation first.
 
 ```sh
+kio-ci cache clear runners --dry-run
 kio-ci cache gc --suite=goldens --backend=rust --dry-run
 kio-ci cache clear --suite=goldens --backend=rust --dry-run
 ```

@@ -2214,3 +2214,52 @@ fn a_missing_intermediate_directory_cannot_hide_an_existing_destination() {
         assert!(!root.join("web").exists());
     }
 }
+
+#[test]
+fn package_path_inventory_is_read_only_and_includes_nested_packages() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("first")).unwrap();
+    fs::write(
+        root.join("first/one.pkg.kio"),
+        r#"pkg one;
+build {
+  cache "out/.cache/";
+  target js { out "out/js/"; baseline es2020; };
+  docs { md_src "docs"; md_out "out/pages/"; html_out (); };
+};"#,
+    )
+    .unwrap();
+    fs::create_dir(root.join("second")).unwrap();
+    fs::write(root.join("second/two.pkg.kio"), "pkg two;").unwrap();
+    let inspect = || {
+        Command::new(test_binary!("kio"))
+            .current_dir(root)
+            .args(["debug", "package-paths", "first", "second"])
+            .output()
+            .unwrap()
+    };
+    let result = inspect();
+    assert!(result.status.success(), "{result:?}");
+    let data: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(data[0][0]["build"], serde_json::json!(["out/js/"]));
+    assert_eq!(data[0][0]["doc"], serde_json::json!(["out/pages/"]));
+    assert_eq!(data[0][0]["cache"], "out/.cache/");
+    assert_eq!(
+        data[1][0],
+        serde_json::json!({"dir":"","build":[],"doc":[],"cache":null})
+    );
+    assert!(!root.join("first/out").exists());
+    fs::create_dir(root.join("second/nested")).unwrap();
+    fs::write(root.join("second/nested/more.pkg.kio"), "pkg more;").unwrap();
+    let result = inspect();
+    assert!(result.status.success(), "{result:?}");
+    let data: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(data[1][1]["dir"], "nested");
+    fs::write(root.join("second/nested/extra.pkg.kio"), "pkg extra;").unwrap();
+    let result = inspect();
+    assert!(
+        !result.status.success() && result.stdout.is_empty(),
+        "{result:?}"
+    );
+}

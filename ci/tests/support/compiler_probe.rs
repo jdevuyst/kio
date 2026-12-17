@@ -18,6 +18,17 @@ fn main() {
         fs::write(log, present).unwrap();
         return;
     }
+    if let Some(log) = std::env::var_os("CLEAN_PROBE"){
+        if argv.starts_with(&["debug".into(),"package-paths".into()]){
+            assert_eq!(argv.len(),3);
+            let cache=std::env::var("PROBE_CACHE").unwrap();
+            println!(r#"[[{{"dir":"","cache":"{cache}","build":["out/js"],"doc":["out/docs"]}}]]"#);
+        }else{
+            let mut log=fs::OpenOptions::new().append(true).open(log).unwrap();
+            writeln!(log,"{}",argv.join(" ")).unwrap();
+        }
+        return;
+    }
     if let Some(log) = std::env::var_os("SOURCE_PROBE") {
         let cwd = std::env::current_dir().unwrap();
         let held = std::env::var("KIO_CI_SCHEDULE_HELD").unwrap();

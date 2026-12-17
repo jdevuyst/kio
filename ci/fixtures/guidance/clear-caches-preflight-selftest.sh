@@ -295,9 +295,14 @@ example() (
   CLEAR_CACHES_SELFTEST_SENTINEL=$sentinel XDG_CACHE_HOME="$scratch/cache root" \
     PATH="$scratch/sentinel-bin:$ORIGINAL_PATH" "$SH_BIN" -eu -c "$1"
 )
+: >"$sentinel"
 if ! example "$run_fence" >"$scratch/run.stdout" ||
     ! grep -Eq 'clear-caches: .*[-0-9]+ bytes' "$scratch/run.stdout"; then
   record_failure 'worktree example did not report the change in available bytes'
+fi
+printf '%s\n' kio-ci clean build cases >"$scratch/expected"
+if ! cmp -s "$scratch/expected" "$sentinel"; then
+  record_failure 'checkout cleanup must use only the scoped build and case command'
 fi
 {
   printf '%s\n' kio-ci cache info
