@@ -6,3 +6,7 @@
 'Kio.Equiv.finite' depends on axioms: [propext]
 'Kio.Equiv.correct' depends on axioms: [propext]
 'Kio.Equiv.compares' depends on axioms: [propext]
+'Kio.Equiv.Replay.found' depends on axioms: [propext, Quot.sound]
+'Kio.Equiv.Replay.retain' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Equiv.Replay.finish' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Equiv.Replay.replay' depends on axioms: [propext, Classical.choice, Quot.sound]

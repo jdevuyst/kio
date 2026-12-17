@@ -43,6 +43,11 @@ public final class Driver {
       events.add("F");
       return this::callback;
     }
+
+    @Override public Shapes.Fn1<Shapes.Unit, Flag> fallback() {
+      events.add("B");
+      return unit -> left();
+    }
   }
 
   private static void selected(Flag actual, Flag expected) {
@@ -64,6 +69,14 @@ public final class Driver {
       for (boolean rightTruth : new boolean[] {false, true}) {
         host.left = new Flag(leftTruth, "left");
         host.right = new Flag(rightTruth, "right");
+        host.events.clear();
+        selected(pkg.api.takeFirst(), host.right);
+        events(host, List.of("F", "B", "R"));
+
+        host.events.clear();
+        selected(pkg.api.takeSecond(), host.left);
+        events(host, List.of("F", "B", "L"));
+
         for (boolean conjunction : new boolean[] {false, true}) {
           boolean taken = conjunction ? leftTruth : !leftTruth;
           Flag expected = taken ? host.right : host.left;

@@ -7208,10 +7208,10 @@ fn haskell_string_lit(value: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 || (c as u32) == 0x7f => {
-                out.push_str(&format!("\\{}", c as u32))
-            }
-            c => out.push(c),
+            c if c == ' ' || c.is_ascii_graphic() => out.push(c),
+            // GHC rejects non-graphic characters in string tokens. End each
+            // decimal escape with \& so it cannot absorb a following digit.
+            c => out.push_str(&format!("\\{}\\&", c as u32)),
         }
     }
     out.push('"');

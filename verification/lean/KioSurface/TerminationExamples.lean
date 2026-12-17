@@ -1,6 +1,11 @@
+import KioSurface.Loop
 import KioSurface.StructuralPrograms
 
 open Kio.StructuralRecursion
+
+#print axioms Kio.Surface.Loop.one
+#print axioms Kio.Surface.Loop.prefixSafe
+#print axioms Kio.Surface.Loop.nesting
 
 #print axioms firstFault
 #print axioms edgeAccepts
@@ -45,4 +50,22 @@ example : bind (enter arity (fun _ _ => ret 0) escaped 4 ()) (fun k => k ()) =
 
 end Checks
 
-def main : IO Unit := pure ()
+open Kio.Surface.Loop
+
+-- Members 0 through 2 each choose a tail jump or save one pending
+-- operation. Member 3 returns. Resumes have distinct labels 4 through 6.
+private def program (mask : Nat) : Program Nat Nat Unit Nat where
+  segment q := (q, if q ≥ 3 then .give ()
+    else if mask.testBit q then .push (q+1) (4+q) else .jump (q+1))
+  resume f _ := f
+
+def main (args : List String) : IO Unit := do
+  let [table] := args | throw (IO.userError "expected loop table path")
+  IO.FS.withFile table .write fun out => do
+    for mask in [:8] do
+      for limit in [:8] do
+        let (events, result) := observe (program mask) limit (.member 0 [])
+        let expected := match result with
+          | .inl _ => "expired"
+          | .inr _ => String.intercalate "," (events.map toString)
+        out.putStrLn s!"{mask} {limit} {expected}"

@@ -180,6 +180,30 @@ the actual resolver and carriers. The mapping from a resolved handle to
 its observations and the correspondence of the two formal representations
 still require the arguments above.
 
+### Passing the measured bounds to the next call
+
+A correct measurement alone would still allow a faulty evaluator to
+give a callback its parent's bound. The Verus check follows both
+paths in [the evaluator](../../kio-rs/src/normalization/execution.rs)
+through construction of the task that will invoke the step.
+
+- On entry the callback carries the initial measure in **both** slots.
+- When a saved callback receives fuel and state, its own two bounds
+  govern the call, independently of any other active helper. On success
+  it passes on the same root bound and replaces the current bound with
+  the measured value, strictly smaller than both saved bounds.
+- Each successful path schedules the same step with three arguments
+  in order, the new callback, the supplied fuel and the supplied state.
+  An unavailable measure or a failed descent schedules no step.
+
+The extraction represents a step and its cloned handles by one identity.
+It reads the three array positions as a tuple and observes the task
+passed to the queue. For a recursive call it starts with a successfully
+unpacked pair. The Rust tests for structural recursion exercise packed
+and separate arguments, shared handle identity, nested helpers and
+rejected calls. Cache activity, unwinding and fault reporting are
+outside this task construction proof.
+
 ## Other primitive operations
 
 The primitive cases of that typing induction have the following termination arguments. Each concerns one invocation on finite, authenticated inputs. [Primitive inventory](../../kio-rs/src/comptime.rs)
@@ -195,16 +219,86 @@ The primitive cases of that typing induction have the following termination argu
 The [primitive inventory](../../verification/lean/KioSurface/inventory.rs)
 is compiled against the production `ComptimeBuiltin` enum. Its exhaustive
 match separates type names, finite operations, one or two possible callbacks,
-fixed folds and structural recursion. Counts bound the callbacks made
-directly by one primitive, excluding work performed by their bodies.
+fixed folds and structural recursion. Counts bound direct callback
+applications in one attempt. Nested work uses the computability premise
+of the callback. A compiled operation with a proof expression can make
+a second attempt as explained below.
 [Binder construction](../../kio-rs/src/normalization/execution/callback.rs)
-invokes one body. [Branch construction](../../kio-rs/src/normalization/execution/branch_callback.rs)
+invokes at most one body. [Branch construction](../../kio-rs/src/normalization/execution/branch_callback.rs)
 finishes a Boolean operation after the right body, and a conditional or
 either after the two branch bodies. In contrast, `ComptimeIfThenElse`
 executes just the selected thunk. For counted folds, `FoldItems::next`
 decrements a positive count or consumes one existing iterator entry.
 A zero count ends the fold. The universal-prefix fold also returns the
 untouched suffix. The callback cannot replace the iterator.
+
+### Branch callbacks and residual expressions
+
+The [continuation check](../../verification/verus/structural-fuel/branches.py)
+extracts `Finish` and the match in `Finish::resume`. Its
+[Verus condition](../../verification/verus/structural-fuel/branches.rs.in)
+uses distinct identities for operands, names and types when they differ.
+A checked-term query and a type comparison give arbitrary success bits.
+The final observation is the ordered packet supplied to a constructor.
+The proof stops before that constructor checks or builds the term.
+
+Consider the state just before invoking a handler. Give it weight two
+when both handlers are outstanding, one otherwise. Inspect `prepare`
+after the packet-length check.
+
+- A Boolean builder needs one right body. Its return finishes the attempt.
+- A conditional starts with an empty left slot. A direct builder can
+  reject the first body. Otherwise the return fills the slot, and the
+  second call takes no argument. Its result follows the saved body.
+- An ordinary sum builder starts with neither left body nor right binder.
+  A failed check ends the attempt. On success the first return saves the
+  body and a fresh right binder together. The right handler receives the
+  corresponding payload. The second return uses that binder and retains
+  both bodies in left-to-right order.
+- A projected sum builder starts with a prepared right payload and no
+  left body. The first return exchanges the payload for the body and
+  passes the payload to the right handler. Exactly one slot is occupied
+  at each call. Consequently the invalid combination is unreachable.
+
+Verus checks the result of each transition and that every `Next`
+preserves these invariants and reduces the weight by one. This includes
+the early exits. The frame check follows the use of handler zero at
+entry and handler one on resumption. While evaluating a handler, nested
+calls push their own frames above this one. By the arrow premise they
+finish or report a fault. Returning therefore consumes precisely the
+saved frame. Seven negative controls change a check, a saved slot or
+the argument to the next handler. Each must fail a postcondition.
+
+There are two further steps to account for in the
+[evaluator](../../kio-rs/src/normalization/execution.rs).
+
+1. If a compiled builder cannot produce a result, `finish_callback`
+   constructs a residual application. `DirectResidual` evaluates one
+   handler *expression* and possibly a second, clearing the right slot
+   before doing so. It never applies either handler. The compiler's
+   [direct forms](../../kio-rs/src/normalization.rs) require these operands
+   to be obvious values. In particular, evaluating a function literal
+   here constructs a closure without entering its body. With a value
+   packet the evaluator already has the operands.
+2. `ProofedReflection` saves one `Proofed` frame and evaluates its direct
+   child. On return, that frame has already been popped. Only a residual
+   headed by the same primitive can trigger a retry, and only for
+   `TermTypeFn` or a projected operand. The replacement `ProofRetry`
+   frame evaluates the proof child, fills the reserved slot and calls
+   `reflect` on values. That call has no compiled child or retry frame of
+   its own. Thus there are at most two attempts at this occurrence, even
+   if the second also leaves a residual. Both children are proper
+   subexpressions. Nested proof operations use their own induction
+   hypotheses.
+
+In particular the bound on direct handler applications for a proof-wrapped
+two-branch builder is at most four, including a possible retry. This upper
+bound does not assert that every combination of outcomes is realizable.
+The ordinary direct success and projected retry paths are exercised by
+`proofed_reflection_keeps_the_ordinary_direct_fast_path` and
+`proofed_compiled_term_type_fn_retries_a_projected_callback`.
+
+### Fold inputs and callbacks
 
 [Extraction](../../verification/lean/KioSurface/Extraction.lean) starts with
 a finite view after alias unfolding and authentication of the projection.

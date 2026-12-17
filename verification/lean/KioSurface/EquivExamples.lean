@@ -1,4 +1,5 @@
 import KioSurface.Equiv
+import KioSurface.EquivReplay
 open Kio.Equiv
 
 #print axioms Kio.Equiv.first_error
@@ -9,6 +10,11 @@ open Kio.Equiv
 #print axioms Kio.Equiv.finite
 #print axioms Kio.Equiv.correct
 #print axioms Kio.Equiv.compares
+
+#print axioms Kio.Equiv.Replay.found
+#print axioms Kio.Equiv.Replay.retain
+#print axioms Kio.Equiv.Replay.finish
+#print axioms Kio.Equiv.Replay.replay
 
 namespace EquivExamples
 

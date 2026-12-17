@@ -1,0 +1,2 @@
+'Kio.Backend.Typed.Erasure.published' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Typed.Erasure.result' depends on axioms: [propext, Quot.sound]

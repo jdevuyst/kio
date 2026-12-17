@@ -1,0 +1,8 @@
+'Kio.Surface.GoalUnion.oriented' depends on axioms: [propext, Quot.sound]
+'Kio.Surface.GoalUnion.valid' depends on axioms: [propext, Quot.sound]
+'Kio.Surface.GoalUnion.combine' depends on axioms: [propext]
+'Kio.Surface.GoalUnion.equation' depends on axioms: [propext]
+'Kio.Surface.GoalUnion.exactSolutions' depends on axioms: [propext, Quot.sound]
+'Kio.Surface.GoalUnion.permutation' depends on axioms: [propext, Quot.sound]
+'Kio.Surface.GoalUnion.restore' does not depend on any axioms
+'Kio.Surface.GoalUnion.transaction' does not depend on any axioms

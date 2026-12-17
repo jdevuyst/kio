@@ -22,4 +22,11 @@ pub fn main() {
   // Partial application: bind the first group, then apply the second.
   let log_gamma = make_logger()("gamma\n"[String]);
   log_gamma("delta\n"[String]);
+  // Both closures share the outer function. Calling one must leave the
+  // other's first argument intact, including after a second use.
+  let left = log("left\n"[String]);
+  let right = log("right\n"[String]);
+  left("one\n"[String]);
+  right("two\n"[String]);
+  left("three\n"[String]);
 }

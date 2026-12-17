@@ -1,0 +1,5 @@
+mod testapi/origin;
+
+import testapi { type String }
+
+pub fn class() -> String { "module\n"[String] }

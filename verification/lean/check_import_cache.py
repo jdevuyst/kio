@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from check_inventory import check_inventory
+
 
 suite = Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory() as work:
@@ -56,3 +58,33 @@ with tempfile.TemporaryDirectory() as work:
     driver.write_text('import ForeignProof\n#print axioms foreignProof\ndef main : IO Unit := pure ()\n')
     check("Correspondence.lean:1:0: error: unknown module prefix 'ForeignProof'")
     print('Lean import cache: warm reuse, preserved timestamp, removed source and external import checked')
+
+    # Exercise a completed driver and a restored dependency. A spare file
+    # under the checkout or an ambient object must never cover an omission.
+    build = root / "work"
+    objects = build / ".lake/build/lib/lean"
+    (objects / "KioPrime").mkdir(parents=True)
+    (objects / "KioPrime/Types.olean").touch()
+    inputs = root / "sources"
+    (inputs / "KioPrime").mkdir(parents=True)
+    (inputs / "KioPrime/Types.lean").touch()
+    (inputs / "Run.lean").touch()
+    (inputs / "axioms.expected").touch()
+    (inputs / ".lake").mkdir()
+    (inputs / ".lake/Hidden.lean").touch()
+    receipt = build / "checked"
+    receipt.write_text("Run.lean\naxioms.expected\n")
+    check_inventory(inputs, build)
+    (inputs / "KioPrime/Unused.lean").touch()
+    (inputs / "KioPrime/Unused.olean").touch()
+    (ambient / "Unused.olean").touch()
+    (inputs / "extra-axioms.expected").touch()
+    receipt.write_text("axioms.expected\n")
+    try:
+        check_inventory(inputs, build)
+    except SystemExit as failure:
+        if str(failure).splitlines()[1:] != ["KioPrime/Unused.lean", "Run.lean", "extra-axioms.expected"]:
+            raise
+    else:
+        raise SystemExit("unexecuted Lean inputs went undetected")
+    print("Lean inventory: missing driver, missing import and skipped axiom comparison detected")

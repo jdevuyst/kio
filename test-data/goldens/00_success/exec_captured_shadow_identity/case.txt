@@ -1,0 +1,5 @@
+The initializer of class calls a function with the same name. A closure
+keeps that result across a second class binding. The qualifier q still
+names a module under a parameter named q. Rebinding q must preserve both
+the parameter captured by the returned closure and its neighbor q_n2.
+Distinct strings expose swapped references even when the types agree.

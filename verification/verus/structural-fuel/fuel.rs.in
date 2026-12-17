@@ -166,6 +166,38 @@ fn descending_fuel_measure(fuel: &Value, current_measure: usize, root_measure: u
 DESCENT
 }
 
+// Observe the packet handed to the evaluator. The step is an opaque
+// identity, shared by its handle and the value invoked by the machine.
+struct Callback { root_measure: usize, current_measure: usize, step: usize }
+enum Handler { Value(usize) }
+enum Task { Handler { handler: Handler, args: (Callback, Value, Value) } }
+
+spec fn packet(step: usize, root: usize, current: usize, fuel: Value, input: Value) -> Task {
+    Task::Handler {
+        handler: Handler::Value(step),
+        args: (Callback { root_measure: root, current_measure: current, step }, fuel, input),
+    }
+}
+
+fn start(ctx: &EvalCtx, fuel: Value, input: Value, step: usize) -> (r: Option<Task>)
+    ensures r == match answer(0, tree(&fuel, false, FuelMeasureMode::Initial)) {
+        Some(n) => Some(packet(step, n, n, fuel, input)),
+        None => None,
+    },
+{
+START
+}
+
+fn advance(ctx: &EvalCtx, callee: Callback, fuel: Value, input: Value) -> (r: Option<Task>)
+    ensures r == match answer(0, tree(&fuel, false, FuelMeasureMode::Recursive)) {
+        Some(n) if n < callee.current_measure && n < callee.root_measure =>
+            Some(packet(callee.step, callee.root_measure, n, fuel, input)),
+        _ => None,
+    },
+{
+ADVANCE
+}
+
 fn fuel_measure_with_mode(root: &Value, ctx: &EvalCtx, mode: FuelMeasureMode) -> (r: Option<usize>)
     ensures r == answer(0, tree(root, false, mode)),
 {

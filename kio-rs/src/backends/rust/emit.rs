@@ -7413,7 +7413,11 @@ fn rust_str_borrowed(value: &str) -> String {
             '\n' => escaped.push_str("\\n"),
             '\r' => escaped.push_str("\\r"),
             '\t' => escaped.push_str("\\t"),
-            c if c.is_control() => escaped.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            // Rust rejects raw bidirectional formatting controls in literals.
+            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+                escaped.extend(ch.escape_unicode())
+            }
+            c if c.is_control() => escaped.extend(c.escape_unicode()),
             c => escaped.push(c),
         }
     }

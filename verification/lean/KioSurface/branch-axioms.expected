@@ -1,0 +1,4 @@
+'Kio.Backend.Branches.label' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Branches.nested_body' does not depend on any axioms
+'Kio.Backend.Branches.position' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Branches.sound' depends on axioms: [propext, Classical.choice, Quot.sound]

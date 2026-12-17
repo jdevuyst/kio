@@ -342,6 +342,11 @@ result. Constructing both thunk values is eager; invoking the selected thunk
 is branch-dependent. The reference library's `if` macro constructs this
 ordinary Kio' operation.
 
+[Literal construction and truth tests](backends/README.md#literal-construction-and-truth-tests)
+are pure and total on valid inputs. Folding a known condition preserves
+the evaluation of both thunk expressions and the invocation of the
+selected thunk.
+
 ### Boolean operand intrinsics
 
 `__and__` and `__or__` have the checked specialization prefix

@@ -9,9 +9,11 @@ struct Operand {
     result: usize,
     fresh: usize,
     immediate: bool,
+    path: bool,
     pure: bool,
 }
 
+#[derive(Clone, Copy)]
 enum Use {
     Direct(usize),
     Binding(usize),
@@ -35,6 +37,34 @@ spec fn binding(x: &Operand) -> StagedValue {
 
 spec fn need_subject(s: &Operand, l: &Operand, r: &Operand) -> bool {
     !(l.pure && r.pure) && !s.immediate
+}
+
+// Both recovery rules must plan a subject and two factories in order.
+spec fn dispatch(p: Plan, values: [&Operand; 3]) -> bool {
+    p.staged@ =~= select(need_subject(values[0], values[1], values[2]), values[0])
+            + select(!values[1].pure, values[1]) + select(!values[2].pure, values[2])
+        && p.subject == (if need_subject(values[0], values[1], values[2]) {
+            Use::Binding(values[0].fresh)
+        } else {
+            Use::Direct(values[0].result)
+        })
+        && p.left == (values[1].result, if values[1].pure { None } else { Some(values[1].fresh) })
+        && p.right == (values[2].result, if values[2].pure { None } else { Some(values[2].fresh) })
+}
+
+struct Short {
+    staged: Vec<StagedValue>,
+    test: Use,
+    when_true: Use,
+    when_false: Use,
+}
+
+spec fn original(x: &Operand) -> Use {
+    if x.path { Use::Direct(x.result) } else { Use::Binding(x.fresh) }
+}
+
+spec fn thunk(x: &Operand) -> Use {
+    if x.pure { Use::Direct(x.result) } else { Use::Binding(x.fresh) }
 }
 
 spec fn select(yes: bool, x: &Operand) -> Seq<StagedValue> {
@@ -108,17 +138,25 @@ SUBJECT
 
     fn plan(&self, values: [&Operand; 3]) -> (p: Plan)
         ensures
-            p.staged@ == select(need_subject(values[0], values[1], values[2]), values[0])
-                + select(!values[1].pure, values[1]) + select(!values[2].pure, values[2]),
-            p.subject == (if need_subject(values[0], values[1], values[2]) {
-                Use::Binding(values[0].fresh)
-            } else {
-                Use::Direct(values[0].result)
-            }),
-            p.left == (values[1].result, if values[1].pure { None } else { Some(values[1].fresh) }),
-            p.right == (values[2].result, if values[2].pure { None } else { Some(values[2].fresh) }),
+            dispatch(p, values),
     {
 PLAN
+    }
+
+    fn conditional(&self, values: [&Operand; 3]) -> (p: Plan)
+        ensures dispatch(p, values)
+    {
+COND
+    }
+
+    fn short(&self, and: bool, values: [&Operand; 2]) -> (p: Short)
+        ensures
+            p.staged@ == select(!values[0].path, values[0]) + select(!values[1].pure, values[1]),
+            p.test == original(values[0]),
+            p.when_true == (if and { thunk(values[1]) } else { original(values[0]) }),
+            p.when_false == (if and { original(values[0]) } else { thunk(values[1]) }),
+    {
+SHORT
     }
 }
 

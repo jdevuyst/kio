@@ -72,7 +72,7 @@ private theorem rename_underValue {src dst : List Ty} {rename : Nat → Nat}
   | zero => exact lookup
   | succ i => exact ok i t lookup
 
-private theorem HasType.renameValue (h : HasType atoms ks src e t) (rename : Nat → Nat)
+theorem HasType.renameValue (h : HasType atoms ks src e t) (rename : Nat → Nat)
     (ok : ∀ i t, src[i]? = some t → dst[rename i]? = some t) :
     HasType atoms ks dst (e.renameValue rename) t := by
   induction h generalizing dst rename with

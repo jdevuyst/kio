@@ -88,6 +88,38 @@ the parsed function and the extent of the single expression. The
 right-hand side precedes the wildcard binding. No new parameter,
 import or expected result type is supplied to it.
 
+The [Verus projection](../../verus/repl/wrapper.rs.in) represents an
+occupied `_exprN` by its unsigned suffix. Decimal rendering is injective
+and no other spelling equals a candidate. Even if every entry matches
+a candidate, the allocated set on a 32- or 64-bit host holds at most
+`u64::MAX` such entries. There are `u64::MAX + 1` suffixes. Removing
+the last member of a covered initial interval gives the induction in
+`previous`, so at least one suffix is free.
+
+Starting anywhere, count forward to a free suffix, wrapping at the
+largest counter. Each failed lookup shortens that distance by one.
+Verus checks the [actual search](../../../kio-rs/src/repl_core/expr_query.rs)
+including `wrapping_add`, the assertion that the scan has not made a
+full circuit, absence of the chosen name and occupancy of every earlier
+candidate. The proof assumes the standard hash set invariant. The lexer
+collects identifiers from both inputs. On a lexical error the fallback
+also admits ASCII identifier runs in malformed input. Extra entries
+only lengthen the search. This connection requires every spelling that
+could bind the wrapper to have been collected. Macro captures are already
+resolved and hygienic locals cannot introduce a fresh caller spelling.
+
+The retry uses the same expression, name seed and saved tree. Regard
+the two possible contents of the current file as a pair of choices for
+the single entry in `query`. The two parsing guards and two analyses
+can each fail independently. Given their results, Verus checks the
+actual branches and which overlay each analysis receives. A framing
+error returns at its own guard. Acceptance in the pure context returns
+immediately. After a failed analysis, the ordinary wrapper must pass
+its guard before a second analysis. If that analysis fails, its own
+diagnostic is returned. Each error token stands for the result of
+classifying that failure. The projection does not verify diagnostic
+wording, parsing or the compiler judgments themselves.
+
 - `insert_fresh` proves that inserting a declaration with a different
   name anywhere in lookup order leaves that lookup unchanged.
   `same_bindings` and `same_references` lift this to lists of sites and

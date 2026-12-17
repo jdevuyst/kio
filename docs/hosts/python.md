@@ -251,6 +251,11 @@ such as `string_to_kio_`.
 
 `dict` records with the same namespaced keys work as well.
 
+Literal and Boolean adapters must always return the correct value for
+valid inputs, without side effects. For example, Kio can choose a branch
+at compile time and skip both the construction and the test of a literal
+condition. Put logging in an ordinary host function.
+
 ### 3. Instantiate and invoke
 
 ```python

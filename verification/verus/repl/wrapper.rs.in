@@ -1,0 +1,80 @@
+use vstd::prelude::*;
+use std::collections::HashSet;
+
+verus! {
+broadcast use vstd::std_specs::hash::group_hash_axioms;
+
+// All suffixes below k occupy at least k distinct slots.
+proof fn previous(s: Set<u64>, k: nat)
+    requires
+        k <= u64::MAX as nat + 1,
+        forall|i: u64| i < k ==> #[trigger] s.contains(i),
+    ensures s.len() >= k,
+    decreases k,
+{
+    if k > 0 {
+        let last = (k - 1) as u64;
+        assert(s.contains(last));
+        previous(s.remove(last), (k - 1) as nat);
+    }
+}
+
+proof fn space(s: Set<u64>)
+    requires s.len() <= u64::MAX,
+    ensures exists|i: u64| !s.contains(i),
+{
+    if forall|i: u64| s.contains(i) {
+        previous(s, u64::MAX as nat + 1);
+    }
+}
+
+spec fn distance(start: u64, x: u64) -> int {
+    if start <= x { x - start } else { (u64::MAX as int) - start + 1 + x }
+}
+
+fn fresh(occupied: &HashSet<u64>, start: u64) -> (result: u64)
+    requires vstd::std_specs::hash::hash_set_inv(occupied), occupied@.len() <= u64::MAX,
+    ensures
+        !occupied@.contains(result),
+        forall|i: u64| distance(start, i) < distance(start, result) ==>
+            #[trigger] occupied@.contains(i),
+{
+    proof { space(occupied@); }
+    let ghost free = choose|i: u64| !occupied@.contains(i);
+    HEAD
+        invariant
+            vstd::std_specs::hash::hash_set_inv(occupied),
+            !occupied@.contains(free),
+            distance(start, n) <= distance(start, free),
+            forall|i: u64| distance(start, i) < distance(start, n) ==>
+                #[trigger] occupied@.contains(i),
+        decreases distance(start, free) - distance(start, n),
+    BODY
+}
+
+// A bit denotes which of the two authenticated overlays is analyzed.
+// The inputs are independent judgments. Each error includes its diagnostics.
+enum PurityVerdict { Pure, Impure }
+
+fn purity(pure_shape: Result<(), u64>, ordinary_shape: Result<(), u64>,
+          pure: Result<(), u64>, ordinary: Result<(), u64>)
+    -> (verdict: Result<PurityVerdict, u64>)
+    ensures
+        verdict == match pure_shape {
+            Err(e) => Err(e),
+            Ok(()) => if pure.is_ok() {
+                Ok(PurityVerdict::Pure)
+            } else {
+                match ordinary_shape {
+                    Err(e) => Err(e),
+                    Ok(()) => match ordinary {
+                        Ok(()) => Ok(PurityVerdict::Impure),
+                        Err(e) => Err(e),
+                    },
+                }
+            },
+        },
+{
+    RETRY
+}
+}

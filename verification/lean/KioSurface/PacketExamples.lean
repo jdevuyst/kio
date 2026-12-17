@@ -11,6 +11,7 @@ open Kio.Backend.Typed Kio.Backend.Typed.Erasure Kio.Backend.Typed.Packets
 #print axioms executable
 #print axioms recover
 #print axioms staging
+#print axioms projection
 #print axioms partition
 #print axioms nativeArgs
 #print axioms covered

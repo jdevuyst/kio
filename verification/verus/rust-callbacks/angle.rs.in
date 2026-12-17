@@ -1,0 +1,57 @@
+use vstd::prelude::*;
+
+verus! {
+
+spec fn depth_at(s: Seq<u8>, start: int, end: int) -> int
+    decreases end - start,
+{
+    if end <= start {
+        0
+    } else {
+        let last = end - 1;
+        depth_at(s, start, last)
+            + if s[last] == b'<' { 1int }
+              else if s[last] == b'>' && (last == 0 || s[last - 1] != b'-') { -1int }
+              else { 0int }
+    }
+}
+
+spec fn positive(s: Seq<u8>, start: int, end: int) -> bool {
+    forall |j: int| start < j <= end ==> #[trigger] depth_at(s, start, j) > 0
+}
+
+fn matching_angle(bytes: &[u8], open: usize) -> (result: Option<usize>)
+    requires open < bytes.len(), bytes@[open as int] == b'<',
+    ensures
+        match result {
+            Some(pos) => open < pos < bytes.len()
+                && bytes@[pos as int] == b'>'
+                && bytes@[pos - 1] != b'-'
+                && positive(bytes@, open as int, pos as int)
+                && depth_at(bytes@, open as int, pos + 1) == 0,
+            None => positive(bytes@, open as int, bytes@.len() as int),
+        },
+{
+    // INITIAL
+    while i < bytes.len()
+        invariant
+            open < bytes.len(),
+            bytes@[open as int] == b'<',
+            open <= i <= bytes.len(),
+            depth <= i - open,
+            i == open || depth > 0,
+            depth == depth_at(bytes@, open as int, i as int),
+            positive(bytes@, open as int, i as int),
+        decreases bytes.len() - i,
+    {
+        assert(depth_at(bytes@, open as int, i + 1)
+            == depth as int + if bytes@[i as int] == b'<' { 1int }
+                else if bytes@[i as int] == b'>' && (i == 0 || bytes@[i - 1] != b'-') { -1int }
+                else { 0int });
+        // ADVANCE
+    }
+    // END
+}
+
+}
+fn main() {}

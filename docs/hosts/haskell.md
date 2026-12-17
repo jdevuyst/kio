@@ -399,6 +399,10 @@ therefore require the selected type in that position to be `Bool`. These
 are use-site requirements, not alternative representation choices made by
 the backend. `()` is native Haskell `()`.
 
+Custom literal instances must produce the specified value without effects
+or failure on all admitted literals. In particular, avoid a partial
+`fromString` that rejects a valid Kio string.
+
 Kio checks integer bounds and rounds floating literals to their selected
 IEEE role before emission. A floating carrier must preserve that value,
 including signed zero and subnormals: use `Float` for `f32`, `Double` for

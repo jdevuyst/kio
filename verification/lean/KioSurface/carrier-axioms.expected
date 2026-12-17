@@ -1,0 +1,13 @@
+'Kio.Backend.Carrier.combine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Carrier.minimum' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Carrier.independent' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Carrier.compositional' depends on axioms: [propext]
+'Kio.Backend.Carrier.apply_stage' depends on axioms: [propext]
+'Kio.Backend.Carrier.residual' depends on axioms: [propext]
+'Kio.Backend.Carrier.identity' does not depend on any axioms
+'Kio.Backend.Carrier.stage_restore' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Carrier.safe' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Carrier.same_dep' depends on axioms: [propext]
+'Kio.Backend.Carrier.one' depends on axioms: [propext]
+'Kio.Backend.Carrier.stable' depends on axioms: [propext]
+'Kio.Backend.Carrier.specialize' depends on axioms: [propext]

@@ -1,0 +1,5 @@
+mod testapi/io;
+
+import testapi { type String }
+
+host fn print(p0: String);

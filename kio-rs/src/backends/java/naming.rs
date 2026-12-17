@@ -11,6 +11,29 @@ use crate::backends::skin::{
     NATIVE_ASCII_COMPONENT_MAX, fnv1a_64_hex, native_ascii_component_fits,
 };
 
+/// Instance methods inherited from Object that take no arguments.
+/// Provider accessors and row projections always have this arity.
+pub(super) const OBJECT_NULLARY_METHODS: [&str; 8] = [
+    "clone",
+    "finalize",
+    "getClass",
+    "hashCode",
+    "notify",
+    "notifyAll",
+    "toString",
+    "wait",
+];
+
+/// The facade emits reference parameters, so neither primitive overload
+/// of wait can conflict. Only equals can conflict at nonzero arity.
+pub(super) fn conflicts_with_object(name: &str, erased_to_object: &[bool]) -> bool {
+    match erased_to_object {
+        [] => OBJECT_NULLARY_METHODS.contains(&name),
+        [true] => name == "equals",
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum NominalKind {
     Host { storage: bool },

@@ -29,5 +29,8 @@ def compare(table, work, name, include, body, *, flags=()):
     binary = folder / (name + ".exe" if os.name == "nt" else name)
     subprocess.run(["rustc", "--edition=2024", "-Adead_code", *flags, "main.rs", "-o", binary],
                    cwd=folder, check=True)
+    if table is None:
+        subprocess.run([binary], stdin=subprocess.DEVNULL, check=True)
+        return
     with table.open("rb") as data:
         subprocess.run([binary], stdin=data, check=True)

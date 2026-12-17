@@ -10,10 +10,18 @@ def main():
     here = Path(__file__).resolve().parent
     src = here.parents[2] / "kio-rs/src/backends/public_names.rs"
     text = src.read_text(encoding="utf-8")
-    claim = definition(text, "pub(crate) struct PublicNameClaim {")
+    check(text, table, work)
+
+
+def check(text, table, work):
+    claim = "#[derive(Clone)]\n" + definition(text, "pub(crate) struct PublicNameClaim {")
+    delta = definition(text, "pub(crate) struct PublicNameDelta {")
+    replay = definition(text, "pub(crate) fn allocate_public_names_by_claim(")
+    step = definition(text, "fn allocate_generation(")
     epoch = definition(text, "fn allocate_public_name_epoch_overlapping<'a>(")
-    compare(table, work, "allocation", "allocator.rs", claim + epoch)
+    compare(table, work, "allocation", "allocator.rs", claim + delta + replay + step + epoch)
     print("Rust and Lean agree on 5,184 name allocations, including exhaustion.")
+    print("Grouped and whole-scope Rust allocation agree on 1,000 histories.")
 
 
 if __name__ == "__main__":

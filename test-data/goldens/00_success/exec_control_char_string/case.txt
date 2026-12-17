@@ -1,0 +1,1 @@
+Print the exact characters, including a digit after a bell, a mid-string byte order mark, next line and a line separator. The digit must stay separate from the escape, and no character can become host source syntax.

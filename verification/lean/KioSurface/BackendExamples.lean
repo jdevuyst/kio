@@ -1,14 +1,75 @@
+import KioSurface.BackendOpening
+import KioSurface.BackendCallbacks
+import KioSurface.BackendLexical
 import KioSurface.Backend
+import KioSurface.BackendPackage
+import KioSurface.BackendFamilies
+import KioSurface.BackendSignatures
+import KioSurface.BackendPlans
+import KioSurface.BackendFiles
+import KioSurface.BackendNumbers
+import KioSurface.BackendBody
 import KioSurface.BackendStages
 import KioSurface.BackendErasure
 import KioSurface.BackendPrefix
 import KioSurface.BackendWrappers
 import KioSurface.BackendInstances
-import KioSurface.BackendMachine
+import KioSurface.BackendClosures
 import KioSurface.BackendReferences
 
 open Kio.Backend
 
+#print axioms Opening.applied
+#print axioms Opening.fused
+#print axioms Opening.count
+#print axioms Opening.opened
+#print axioms Opening.captured
+#print axioms Opening.prepared
+#print axioms Delivery.restored
+#print axioms Delivery.grouped
+#print axioms Delivery.partition
+#print axioms Delivery.run
+#print axioms Delivery.client
+#print axioms Callbacks.rules
+#print axioms Callbacks.returned
+#print axioms Lexical.push
+#print axioms Lexical.bare
+#print axioms Lexical.inserted
+#print axioms Lexical.reserve
+#print axioms Lexical.program
+#print axioms Package.retrieve
+#print axioms Package.pair
+#print axioms Package.assign
+#print axioms Package.checked
+#print axioms Package.retained
+#print axioms Package.client
+#print axioms Package.call
+#print axioms Plans.fetch
+#print axioms Plans.stable
+#print axioms Plans.paired
+#print axioms Plans.unique
+#print axioms Plans.retrieve
+#print axioms Plans.divided
+#print axioms Signatures.sound
+#print axioms Signatures.collect
+#print axioms Signatures.published
+#print axioms Signatures.applyVia
+#print axioms Signatures.applyTwice
+#print axioms Signatures.makeStep
+#print axioms Signatures.makeLogger
+#print axioms Signatures.wrongReturn
+#print axioms Files.cut
+#print axioms Files.splitTree
+#print axioms Files.written
+#print axioms Files.schedule
+#print axioms Numbers.integral
+#print axioms Numbers.zeroes
+#print axioms Numbers.point
+#print axioms Numbers.extremes
+#print axioms Numbers.narrow
+#print axioms Body.sequence
+#print axioms Body.body
+#print axioms Body.collected
 #print axioms staged
 #print axioms call_order
 #print axioms prepare_correct
@@ -44,6 +105,9 @@ open Kio.Backend
 
 #print axioms pass_correct
 #print axioms epoch_correct
+#print axioms Families.pass
+#print axioms Families.grouped
+#print axioms Families.history
 #print axioms blocked_bound
 #print axioms enough_names
 #print axioms suffix_lookup
@@ -93,6 +157,22 @@ open Kio.Backend
 #print axioms Machine.Witness.linked
 #print axioms Machine.Witness.order
 #print axioms Machine.Witness.typed
+
+#print axioms Closures.enter_saved
+#print axioms Closures.lexical
+#print axioms Closures.bind_saved
+#print axioms Closures.ready
+#print axioms Closures.invoke_saved
+#print axioms Closures.advance_saved
+#print axioms Closures.step
+#print axioms Closures.unique
+#print axioms Closures.simulate
+#print axioms Closures.follows
+#print axioms Closures.installed
+#print axioms Closures.Relay.sequence
+#print axioms Closures.Relay.chain
+#print axioms Closures.Relay.client
+#print axioms Closures.Relay.nested
 
 -- Owners in decreasing allocation priority. Two can share a native key
 -- only if their receivers are disjoint. Independent bits select each

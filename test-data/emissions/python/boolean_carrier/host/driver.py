@@ -27,6 +27,10 @@ class Api:
         self.events.append("F")
         return self.callback
 
+    def fallback(self):
+        self.events.append("B")
+        return lambda _unit: self.left()
+
 
 class Host:
     def __init__(self):
@@ -47,6 +51,14 @@ for left_truth in [False, True]:
         right = Flag(right_truth, "right")
         host.api.left_value = left
         host.api.right_value = right
+        host.api.events.clear()
+        assert package.api.take_first() is right
+        assert host.api.events == ["F", "B", "R"]
+
+        host.api.events.clear()
+        assert package.api.take_second() is left
+        assert host.api.events == ["F", "B", "L"]
+
         for conjunction in [False, True]:
             taken = left_truth if conjunction else not left_truth
             expected = right if taken else left

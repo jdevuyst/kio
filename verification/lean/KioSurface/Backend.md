@@ -94,6 +94,316 @@ Treating a computation as ready requires it to terminate without effects
 and yield the same value in either position. Purity of the returned
 function alone says nothing about the producer.
 
+### Composing an expression body
+
+[BackendBody.lean](BackendBody.lean) relates source and host expressions
+with different values, heaps and operation representations. Use the same
+event vocabulary after mapping host values back to their observations.
+The result includes the final heap and either a related value or the same
+error. Thus an expression can fail after a visible prefix. No later
+operand runs on that path.
+
+Work with a resolved body. Number its lexical bindings from the inside
+out. A host environment can be a chain of native scopes, a record of
+captures or an interpreter map. At each visible position it must return
+a value related to the source binding. The following table gives the
+decomposition of each routed form. An operation receives **values**.
+All evaluation needed to obtain those values belongs in its operands.
+In particular a call with several stages has one node per stage.
+
+| Routed form | Construction and local obligation |
+| --- | --- |
+| `LowBoundRef` | Read the resolved slot. The [binding argument](#recovering-bindings-at-the-use-site) identifies it after renaming. |
+| `Unit`, `StrLit`, `IntLit`, `FloatLit`, `BoolLit` | Use a nullary operation with the resolved type and literal value. Preserve the [string token](#preserving-string-values), checked numeric value and role conversion. Unit occupies a semantic position even at an empty value stage. |
+| `Let`, `Seq` | Evaluate the first child once. Only a binding extends the environment for the body. Discarding a value still preserves its trace. |
+| `FnExpr` | Save a body and the visible environment without invoking it. Repeat for later groups. On entry extend with the [reconstructed domain](#how-the-argument-slots-reach-the-body). |
+| `EnrichedTuple`, `EnrichedInject` | Collect the operands in order, then pack using the recorded product width or sum index and width. Packing previously computed values has no effects. |
+| `EnrichedProject`, `EnrichedFieldGet` | Read one target. Use the [selected slot](#projecting-a-product) and, for a field, unwrap its exact nominal carrier. |
+| `EnrichedMatch`, `EnrichedConditional` | Evaluate the selector once and enter only the selected branch. For sums, iterate binary tests on the right tail until the selected arm or final payload. For a Boolean, ignore the fresh payload slot in both branches. |
+| `LowHostFnValueRef`, `LowModuleFnValueRef` | A nullary lookup returns the callable for this declaration and instance. Preserve all remaining type and value stages. |
+| `LowHostCall`, `LowModuleCall`, `LowQualifiedModuleCall` | Start with the lookup above, resolving any module qualifier first. Apply type and value groups in execution order. A returned function is an ordinary result. |
+| `LowClosureCall`, `LowIndirectCall`, `LowTypeApplication` | Make the loaded or computed callee the first operand. Use its result once. Advancing a type stage consumes no value arguments and may run a body. |
+| `LowNewtypeCtor`, `LowNewtypeProj`, `LowQualifiedNewtypeMember` | Apply the [declaring nominal operation](#which-newtype-operations-a-host-can-use) to one evaluated operand. A transparent representation can return that operand unchanged. |
+| `LowCpsProjectorApply` | Obtain the receiver before evaluating the continuation. Open the packet at its own witnesses. Advance the continuation through the hidden type stages, then deliver the payload at its zero- or one-slot ABI. |
+| `LowAbsurdCall` | Evaluate the bottom-typed operand. There is no value case for a conforming host. Effects, failure or divergence while obtaining it remain observable. |
+
+For a match, each extra test refers to the saved residual sum. Shift
+outer references across its temporary slot. For a Boolean the same
+shift keeps the unused slot invisible. The slot shift is a description
+of lexical distance, including when no native variable is printed.
+For a call, nesting each completed group as the first operand of the
+next one gives the order proved in [evaluating a call](#evaluating-a-call).
+
+The generator is structural on expressions and operand spines. It
+produces a body and a plan to store each operand in a temporary.
+`collected` relates the source operand list to the list read from the
+temporaries, with any already evaluated prefix. Each write extends the
+reversed accumulator. The final reversal restores argument order.
+`body` uses this fact in the application case. In the binding and branch
+cases it extends both environments with the related results. In the
+function case it applies induction under **every** related argument.
+The closure operation must preserve such a relation when storing the
+body. This is where the [saved environment](#saving-and-resuming-a-closure)
+and [instance](#packages-and-callbacks) arguments are needed.
+
+A backend can realize a temporary by the evaluation rules of the
+language. It need not allocate an array or reverse one at run time.
+
+- [JavaScript](../../../kio-rs/src/backends/js/emit.rs) uses
+  `lower_expr`. Evaluated argument positions supply the temporaries.
+  Blocks with local bindings use function scope. The
+  [TypeScript build](../../../kio-rs/src/cmd/build.rs) calls the same
+  body renderer before adding its own declaration file.
+- [Rust](../../../kio-rs/src/backends/rust/emit.rs) and
+  [Swift](../../../kio-rs/src/backends/swift/emit.rs) use `emit_expr`.
+  A block or immediately called closure holds results needed across
+  casts or multiple uses. Moving between the erased and precise views
+  must preserve the same stored value, including its instance.
+- [Go](../../../kio-rs/src/backends/go/emit.rs) gives `emit_into` a
+  destination. When a result is needed later, `emit_value` assigns it
+  to a fresh local before the next operand. Returning from one selected
+  branch and assigning to a common destination are two implementations
+  of the same branch result.
+- [Haskell](../../../kio-rs/src/backends/haskell/native.rs) separates
+  `emit_pure` and `emit_effectful`. A pure value binding forces the result
+  to the required depth. Effectful operands run through monadic binds
+  in source order. For a continuation projector, both receiver and
+  continuation binds precede the GADT eliminator. Delaying a bind until
+  a selected arm would require the separate readiness proof above.
+- [The serialized body](../../../kio-rs/src/backends/serialized_runtime_ir.rs)
+  retains one tag per routed form. The [Python](../../../kio-rs/src/backends/python/runtime.py)
+  and [Java](../../../kio-rs/src/backends/java/runtime.java) evaluators
+  read the tag, extend a copy of the current bindings at entry and
+  evaluate children in their selected arm. Their argument list stores
+  the values in forward order. The evaluation that reads the next
+  operand completes before the next insertion.
+
+[The inventory check](check_body.py) compares the table with the phase
+witnesses, native consumers, delegation, serialized tags and interpreter
+dispatches. It checks that a serializer arm writes its own tag. This
+check detects drift in the scope of the induction. The semantic premises
+are separate. In particular the theorem requires related operations,
+consistent tag inspection, and faithful closure storage. Testing for the
+presence of a match arm cannot discharge any of these premises.
+
+### Carrying a numeric value into a host
+
+Start at [literal checking](../../../kio-rs/src/pass/typecheck_core/synth.rs).
+The chosen declaration determines the role. The surface
+[substitution pass](../../../kio-rs/src/pass/substitute/mod.rs) reads the
+value for the expression occurrence. The [Prime checker](../../../kio-rs/src/prime/typer.rs)
+independently records the value by site and writes it back during baking.
+In either case the emitter needs the checked token. Reusing the source
+spelling would let native leading-zero rules and intermediate rounding
+decide the result.
+
+For [integers](../../../kio-rs/src/numeric_literal.rs), let the limit be
+two to the width for unsigned roles and two to one less than the width
+for signed roles. The largest magnitude admitted by any role fits in
+`u128`. A larger input therefore cannot succeed at any width.
+[`integral`](BackendNumbers.lean) gives the exact signed or unsigned
+interval for the magnitude test, including minus zero and the extra
+negative value at each signed width. At width 128 the unsigned upper
+test is automatic by representation. Printing the magnitude in base ten
+gives a nonempty digit sequence without a leading zero unless it is
+zero. Only a negative nonzero integer has a minus.
+
+For floats, write the unsigned digits as leading zeroes, a nonempty
+significant part and trailing zeroes. Let their lengths be *l*, *s*
+and *t*, with *k* digits before the source point and explicit exponent
+*e*. After normalization the first digit precedes the point and the
+printed exponent is *e + k − l − 1*. The remaining *s − 1* digits
+follow the point. When there are none, a fractional zero contributes
+one decimal place and a matching factor of ten. `point` and `zeroes`
+prove equality of the coefficient and scale after restoring the *t*
+discarded places. An all-zero coefficient takes the separate signed
+zero path.
+
+The exponent accumulator reads nonnegative digits, so saturation during
+the fold gives the minimum of the exact magnitude and the largest
+`i128`. Apply the sign and add the point shift with saturation. The shift
+is bounded by the source length, at most a 64-bit addressable length.
+`extremes` proves agreement after clipping both answers at ±400.
+Outside that interval a normalized nonzero decimal necessarily overflows
+or rounds to zero in either role. This accounts for cancellation by long
+mantissas before passing the token to Rust.
+
+Assume correctly rounded decimal input and round-trip decimal output
+for finite doubles. The parser first rounds to the **selected** width.
+The compiler rejects infinity and prints the resulting double, widening
+binary32 exactly. For a finite nonzero binary32 result *v*, take the
+larger adjacent binary64 spacing at *v* as the unit. The binary32 spacing
+in the same exponent interval is 2²⁹ units, since the significands have
+53 and 24 bits. Even at a power of two the smaller adjacent gap is at
+least 2²⁸ units. Subnormals have fixed binary32 spacing, which only
+increases this ratio. At the largest finite value use the next power of
+two as the outer endpoint. Thus a decimal rounding back to that double,
+at most half a unit away, is strictly between the two binary32 midpoints
+by `narrow`. The inequalities are scaled to integers by clearing the
+denominators. Direct native conversion to binary32 and conversion via
+binary64 therefore agree. Signed zero has its own token.
+
+| Host | Reading the checked token |
+| --- | --- |
+| JavaScript and TypeScript | [JS lowering](../../../kio-rs/src/backends/js/emit.rs) uses exact `Number` integers through 32 bits and appends `n` for wider roles. Float tokens read as doubles. |
+| Python and Java | The [serialized form](../../../kio-rs/src/backends/serialized_runtime_ir.rs) carries digits as text. [Python](../../../kio-rs/src/backends/python/runtime.py) uses `int` or `float`. [Java](../../../kio-rs/src/backends/java/runtime.java) uses `BigInteger` or `Double.parseDouble`. The exact declaration supplies the conversion. |
+| Go | [Typed conversion](../../../kio-rs/src/backends/go/emit.rs) uses the role width, with base-ten `SetString` for 128-bit integers. The negative zero case negates a typed variable because a Go constant would discard its sign. |
+| Rust | [The primitive suffix](../../../kio-rs/src/backends/rust/emit.rs) selects the checked width before calling the exact associated type's `From`. |
+| Swift | [Literal context](../../../kio-rs/src/backends/swift/emit.rs) selects the exact host type through `as`. Its literal initializer must implement the role over the admitted range. |
+| Haskell | [Typed literal syntax](../../../kio-rs/src/backends/haskell/native.rs) selects the exact carrier. Its numeric interpretation, including negation, must implement the role. |
+
+These claims assume a host implementation that realizes the declared
+role, including subnormals and signed zero. A typeclass or protocol
+constraint alone cannot enforce that property. The
+[comparison](check_numbers.py) constructs exact decimal midpoints using
+integers. At each finite exponent field of each width it exercises an
+even and odd lower endpoint and the carry to the next exponent, both
+signs, the tie and both sides. [Rust](numbers.rs) checks the 41,436
+results by bits or rejection, including the zero and infinity boundaries.
+The [host case](../../../test-data/goldens/00_success/ffi_numeric_literal_values)
+also checks independently compiled or loaded values.
+
+### Preserving string values
+
+For a string of Unicode scalar values the host must obtain the same
+sequence before applying the role conversion. The issue is lexical as
+well as numeric. For example, a decimal escape for a bell followed by a
+digit 7 can become the escape for character 77.
+
+Here is the argument by induction on the remaining input. Start inside
+a fresh ordinary quoted token. On each iteration the renderer consumes
+one scalar and appends its spelling. Reading the spelling must consume
+exactly that part of the token, emit that scalar and restore the same
+lexical state. The empty input leaves only the closing delimiter. This
+also covers adjacent quotes and backslashes. A printed backslash is
+itself escaped, so it cannot start an escape in the next iteration.
+
+- [JavaScript](../../../kio-rs/src/backends/js/emit.rs) and TypeScript
+  use `push_js_escaped` for the executable body. A hexadecimal escape
+  after `\x` takes two digits. The ES2020 baseline also permits the
+  literal line and paragraph separators inside the quoted string.
+- [Go](../../../kio-rs/src/backends/go/emit.rs) uses four hexadecimal
+  digits after `\u` for controls and the byte order mark. All these
+  values fit. In particular the latter cannot occur verbatim even
+  between quotes in Go source.
+- [Haskell](../../../kio-rs/src/backends/haskell/native.rs) copies
+  printable ASCII except for the quote and backslash. After the common
+  short escapes, every remaining scalar is written in decimal followed
+  by the empty escape `\&`. The slash terminates the run of digits
+  and the ampersand completes the empty escape. This works independently
+  of the Unicode categories recognized by the host lexer.
+- [Rust](../../../kio-rs/src/backends/rust/emit.rs) and
+  [Swift](../../../kio-rs/src/backends/swift/emit.rs) delimit hexadecimal
+  escapes with braces. Rust also escapes the nine bidirectional controls
+  forbidden in literal text. Swift's short NUL escape consumes just one
+  digit.
+- [Python](../../../kio-rs/src/backends/python/emit.rs) and
+  [Java](../../../kio-rs/src/backends/java/emit.rs) quote serialized JSON.
+  Python's two-digit escapes suffice for the control ranges. Java reads
+  Unicode escapes before splitting tokens. Backslashes originating in
+  JSON come in doubled pairs in the source, so a literal `u` after one
+  cannot trigger translation. The renderer uses short escapes for line
+  endings. Its four-digit escapes cannot create a quote or a backslash.
+  Both builders split at scalar boundaries and close each token. Joining
+  the decoded parts therefore gives the original JSON, even across a
+  split inside a JSON escape. JSON decoding then recovers the value.
+
+[The executable check](check_strings.py) extracts the rendering functions.
+[Independent readers](strings.rs) consume their output for every Unicode
+scalar followed by a digit, including the two ends of each control range.
+They also check chunk boundaries through a supplementary character and
+a literal escape spelling. This exhausts the scalar domain of the local
+encoding step. The induction depends on each renderer remaining a
+character loop without lookahead or dependence on the preceding output.
+The check does not model a whole host parser. The
+[control character golden](../../../test-data/goldens/00_success/exec_control_char_string)
+compares actual output bytes on each host.
+
+### Boolean control flow
+
+[Verus](../../verus/either-tail-capture/argument.md#staging-boolean-operands)
+checks the operand plans extracted from structural recovery.
+[BackendBoolean.lean](BackendBoolean.lean) interprets a thunk as a
+computation returning another computation. Calling the first produces the
+thunk. Calling the second invokes it. The `order` theorem equates the
+recovered conditional with the original strict call. A failure in either
+factory preserves the prefix of events and prevents the remaining work.
+The test sees the state after both factories have returned. Only the
+selected thunk runs.
+
+For conjunction and disjunction, `retains` proves equality for an arbitrary
+carrier. Two values with the same truth can differ in every other field.
+The skipping arm returns the left value itself. Its right producer has
+still run, even when its thunk is never invoked. This part of the theorem
+even allows a test that can emit events or fail.
+
+The `literal` theorem for `constant_fold` uses the
+[conversion contract](../../../specs/backends/README.md#literal-construction-and-truth-tests).
+Constructing the condition and testing it both terminate without effects,
+and the test recovers the literal's truth. Removing these two steps still
+prepares both factories in order. If the first raises an exception the
+second never runs. Otherwise a failure in the second prevents either
+thunk from running. On success the selected thunk receives unit once.
+The Python and Java carrier clients exercise both literal choices with
+distinct factories. They check the calls and object identity independently
+of how many conversions occur.
+
+For a primitive Boolean, consider the value `b` of the condition after
+it has been evaluated once. A bound reference to the same local still
+denotes `b`. A second call, even with identical text, need not. There
+are three shortcuts in [the classifier](../../../kio-rs/src/backends/boolean.rs).
+
+- False and true branches in that order compute negation.
+- A false arm that returns false or the tested local can return the
+  primitive false directly. Conjunction evaluates the true arm only
+  when `b` is true.
+- Dually, a true arm returning true or the local gives disjunction.
+
+The `operators` theorem covers the priority of overlapping rules and the
+ordinary conditional. It allows unrelated computations in both arms.
+[The comparison](check_boolean.py) compiles the Rust classifier and
+checks all 216 triples of two literals, three binding names and a call.
+These realize every combination of the tests the classifier performs.
+The check compares the identity of the surviving operand as well as
+the operator. It would catch an exchange of two equal-looking calls.
+
+The following arguments take the original control flow or a proved
+shortcut through the emitter. Each assumes the emitted subterms realize
+their computations. A native conditional evaluates its condition once
+and exactly one branch. Rendering both branches into source has no
+runtime effects.
+
+- JavaScript and TypeScript share `lower_enriched_conditional`. It emits
+  the condition first, followed by the retained operand for `&&` or
+  `||`, or prefixes the condition with `!`. The fallback is a ternary.
+  The role is a primitive Boolean, so a truthy non-Boolean cannot
+  replace the required result.
+- Go's `emit_conditional` narrows the erased condition to `bool`. It uses
+  a binary operator only if its right operand is an inline literal or
+  local. Any other right operand stays inside the appropriate `if`
+  block, including the statements needed to compute it. Both branches
+  write to the requested destination.
+- Haskell requires `Bool` at the test. The pure path uses `not`,
+  `&&`, `||` or `if`, all strict in their condition. The effectful path
+  binds the condition and uses `if` to select the action. The enclosing
+  effectful producer bindings precede this choice.
+- Python and Java evaluate the serialized `cond` field, convert through
+  the recorded host type and call `eval` on exactly one branch in the
+  same environment. A saved value travels through the local lookup
+  without a round trip through the Boolean adapter.
+- Rust recovers the exact associated type before comparing with that
+  type's `From<bool>` image of true. Swift performs the corresponding
+  comparison with the typed true literal. Rust uses an `if` expression
+  and Swift returns from one arm of an immediately invoked closure.
+  Neither converts the selected operand to the representation of the
+  condition.
+
+See [factory order](../../../test-data/goldens/00_success/exec_handler_factory_order/),
+[operand identity](../../../test-data/goldens/00_success/exec_boolean_operand_intrinsics/),
+[dynamic loading](../../../test-data/goldens/00_success/exec_dyn_load_boolean_operands/)
+and the [Python](../../../test-data/emissions/python/boolean_carrier/)
+and [Java](../../../test-data/emissions/java/boolean_carrier/) carrier clients.
+
 ### Recovering and emitting a match
 
 In [structural recovery](../../../kio-rs/src/pass/structural_recovery.rs),
@@ -241,6 +551,108 @@ parse their output. The argument assumes the intervening passes preserve
 the recovered node, binder identity, payload types and order. A different
 optimization that consumes the node needs its own argument.
 
+### Checking the rendered branches
+
+A switch can have the right number of cases and still send the last
+payload to the first handler. Give each arm a pair of tokens, one for
+its binder and one for its body. Interpret a pair as the operation of
+running that body with that binder set to the selected payload. Nothing
+requires the handlers to agree on their result, effects or failures.
+
+[BackendBranches.lean](BackendBranches.lean) checks a decoded program
+against the original ordered pairs. `sound` proves that acceptance implies
+the same computation as `original`, the nested calls above, for **any**
+interpretation of the pairs and any representation satisfying `Encoding`.
+
+- A switch jumps to the first matching numeric label. `label` proves
+  lookup at any initial offset. Acceptance checks every label and the
+  bound passed to the decoder. `position` relates the chosen pair to
+  the corresponding original computation, including the final arm.
+- An interpreter indexes an ordered vector. The vector supplies its own
+  bound. The same position proof applies without numeric labels.
+- A binary case splits once per left arm. `nested_body` proves by induction
+  that the terminal binding receives the whole remaining value. This is
+  also true when that value is itself another sum.
+
+[The extraction](check_branches.py) takes the match methods from the
+compiler and supplies [symbolic children](branch_native.rs). It uses a
+distinct payload type at every slot, checks the active local on entry
+to each body and checks the environment after the match. The inputs use
+ordinary non-keyword identifiers. The surrounding expression context,
+fresh names, child text and type lookup inputs are provided by the
+harness. No generated arm list is supplied to the emitter.
+
+For JS and TS the reader consumes the complete switch with its payload
+application. Rust and Swift bind the decoded payload and return the body.
+Go's block operations become a sequence of lines. Haskell's reader
+checks each right continuation and both forms of the strict final
+binding. Python and Java share the serialized match builder. Here the
+reader takes the ordered parameter and body fields before serialization.
+The [Lean driver](BranchExamples.lean) rejects a missing rendering or
+a failed comparison at any tested arity, from two through 33.
+
+The proof applies to all accepted programs. The extraction exercises
+these specific inputs and trusts the statement reader, the representation
+of the recursive calls and preservation of the fields by serialization.
+The correspondence for other arities follows the emitter loops above.
+Starting with an empty output, iteration `i` emits label `i` with the
+binder and body of element `i`, or appends that element to the vector.
+Each successful iteration restores the enclosing scope before the next
+one. The Haskell recursion instead emits the head binding and shortens
+the remaining slice, preserving the original arity for the type lookup.
+The native tests separately exercise real child code, host compilers,
+payload decoders and runtimes.
+
+### From nested calls to delivered dispatch
+
+Give every variant the same type `A`. A call to the wrong handler will
+typecheck. [Build a package](branch_packages.py) whose three-way instance
+has this body.
+
+```kio
+pub fn choose[A](input: A | A | A, h1: A -> A, h2: A -> A, h3: A -> A) -> A {
+  __either__ (
+    , input
+    , .(p1) { h1(p1) }
+    , .(r2) {
+        __either__(r2, .(p2) { h2(p2) }, .(p3) { h3(p3) });
+      }
+    );
+}
+```
+
+Only the right arm peels the tail. The last arm passes the entire
+remaining value to `h3`. Repeat with the same types and payloads,
+rotating just the calls to `h2`, `h3`, `h1`. The [driver](BranchExamples.lean)
+requires the decoded dispatch to agree with its own order and reject
+the other order. Run both versions for two, three, five, eleven and
+seventeen arms. [Build each](host_packages.py) with the ordinary
+compiler through to the files on disk.
+
+Read the parameter order, scrutinee, binder, callee and actual argument
+in each delivered dispatch. Check the result path as well.
+
+- JS and TS each project the arguments from their product before the
+  switch. Each case applies its closure to the decoded payload.
+- Rust clones the payload into the binding passed to `call_unary` in
+  both ownership modes. Swift selects the callee from the product slots
+  and packs the bound payload as the single argument to `invoke`.
+- Go assigns the result of the indirect call to the variable returned
+  after the switch. Reject an arm whose argument temporary shadows that
+  variable, even if the call itself is correct.
+- Haskell splits the right remainder at each step and forces the last
+  binder with `seq`. Check the binding used by `kioEval` and the
+  continuation's call argument.
+- Python and Java store the match in the delivered module. Decode the
+  embedded JSON and check the parameter list, input reference and each
+  closure call in vector order.
+
+The same `sound` theorem applies to the resulting tables, binary cases
+and vectors. This comparison trusts the readers and the interpretation
+of the enclosing function, runtime helpers and interpreter operations.
+It tests these complete dispatch shapes. The symbolic comparison also
+exercises other arities and distinct payload types.
+
 ## Names and references
 
 First consider exact spelling. In a [valid source name](../../../kio-rs/src/naming.rs)
@@ -380,6 +792,96 @@ not establish completeness of a target's family function, legality of every
 identifier, freedom from capture by a private local, or agreement of every
 rendered use with the table.
 
+### Inherited Java methods
+
+Allocation has to exclude a native member even if overriding it would
+happen to compile. Consider a public provider method, a provider getter
+or a row projection. A provider's implementation and a row view both
+inherit methods from `java.lang.Object`. Two declarations with different
+generic signatures can have the same parameter types after erasure.
+Return types cannot distinguish methods.
+
+The [classifier](../../../kio-rs/src/backends/java/naming.rs) splits the
+possible collisions by the number of Java parameters.
+
+- Zero. The eight inherited names are `clone`, `finalize`, `getClass`,
+  `hashCode`, `notify`, `notifyAll`, `toString` and `wait`. These are the
+  only possible conflicts for getters and projections.
+- One. The only reference signature is `equals(Object)`. A method or
+  package type variable erases to `Object` even when its instantiation
+  in a client is more specific.
+- The remaining overloads of `wait` take a primitive `long` or a primitive
+  `long` and `int`. All parameters of the methods considered here are
+  references. No other inherited signatures remain.
+
+For a provider method,
+[`java_object_erased_parameters`](../../../kio-rs/src/backends/java/emit.rs)
+puts a distinguishing token in the place of each bound type or live
+nullary host parameter. These are exactly the unbounded variables in the
+signature. A retained nominal has its own interface. A nominal application,
+product, sum, function or universal uses a named carrier. None of those
+erases to `Object`. Apply the same parameter layout as the declaration.
+A type stage contributes no parameter, a unit adapter drops its slot,
+an identity keeps the token, and a grouped product or wide shell hides
+all enclosed tokens behind the carrier. Thus precisely the tokens left
+as whole parameters denote erasures to `Object`. The live path checks
+the result against the rendered parameter types in debug builds.
+[History](../../../kio-rs/src/backends/java/history.rs) makes this
+decision using the host declarations live in the relevant generation.
+
+The getter and row allocators reserve the nullary names. For a provider
+method the classifier excludes the preferred key only at a conflicting
+signature. An underscore suffix cannot produce an inherited name.
+The allocator must still respect other owners, including an owner
+whose source spelling already has that suffix.
+[The Java client](../../../test-data/emissions/java/object_method_names/)
+implements all nine conflicting signatures under their allocated names,
+uses legal overloads without a suffix and observes the order of calls to
+`wait` and `wait_`. [The history case](../../../test-data/emissions/java/method_legality_history/)
+changes the signature of a method in the presence of a surviving owner.
+
+### When two Swift getters can apply
+
+A row `A & B & C` has the shape `Product<A, Product<B, C>>`. Its last
+field is the entire second tail, even if `C` is another product.
+[BackendReceivers.lean](BackendReceivers.lean) fixes a receiver tree
+of products, nominal values indexed by their declared heads and other
+types. Each claim specifies a path and may require a particular nominal
+at that path.
+
+- At equal paths, two satisfied requirements must agree whenever both
+  name a nominal. A missing requirement permits either one.
+- If the first path ends at a nominal, no proper extension can be
+  satisfied. `outside` factors the second path at the end of the first.
+  The next step would require the nominal to be a product. A left
+  field and the remaining tail are siblings, so neither excludes the other.
+
+`shared` derives the overlap premise of `shared_history`. Hence `stable`
+preserves lookup for every such receiver through the allocator's
+successful additions. This uses distinct nominal identities and the
+conformances generated by Kio. It does not treat an arbitrary conformance
+introduced by a client as evidence of a Kio type.
+
+The [renderer](../../../kio-rs/src/backends/swift/rows.rs) emits one
+direct access to the second field and names further skips by powers of
+two. Each skip of width `k` is itself defined by one right edge and
+skips totalling `k - 1`. Those skips are strictly smaller, so induction
+from the single-edge protocol justifies the composed projection.
+`span` proves the sum by subtracting the greatest power of two no larger
+than the remaining distance. `projected` shows that the resulting path
+selects the field at the requested index of every row of length at
+least two.
+
+[The compiler comparison](check_receivers.py) takes the actual location,
+claim builder and overlap predicate. It compares the value path, type
+path and complete ordered constraints at 2,049 locations, including both
+final and internal slots. It also compares all 35,721 ordered pairs of 189
+claims after building and decoding their identities. It supplies simple
+distinct nominal names and an opaque selector key. The spelling proof
+above accounts for encoding distinct source identities. The ordinary
+allocator and Go host-method allocator compare every pair in a group,
+so they satisfy this overlap premise directly.
+
 ### Choosing a name and proving there is room
 
 [BackendAllocation.lean](BackendAllocation.lean) starts one step earlier.
@@ -476,6 +978,67 @@ disappear. Uppercase and lowercase spellings compete for the same key.
 Together these give 5,184 inputs. This check connects the pass to the
 model independently of each backend's choice of names and scopes.
 
+### Partitioning the allocation history
+
+The allocator can work on smaller groups if every candidate belongs to
+the same group as the preferred key. For instance, grouping by the exact
+preferred spelling would separate `K` from `K_`. If two owners want `K`,
+one can end up taking the other group's `K_`.
+
+Fix a native scope and any one group. In [BackendFamilies.lean](BackendFamilies.lean),
+`sameBusy` proves that projecting the table onto that group preserves
+the answer to every competition query inside it. By induction over the
+candidates this preserves the first successful choice. Outside requests
+cannot change the projected table. Inside requests make the same choices
+and fail in the same order. This proves `pass`. All losers came from the
+original list, so the argument applies again to their fallbacks.
+`grouped` preserves both the assigned names and the exhausted requests.
+
+In [the production replay](../../../kio-rs/src/backends/public_names.rs),
+a claim retains its identity, preferred name and priority. Deleting retired
+owners and excluding newly forbidden assignments commute with projection.
+An owner that stays assigned is in its preferred group by the preceding
+step. Consequently filtering incoming owners by group and filtering out
+survivors commute. Sorting uses only each claim's module bit, source bit
+and identity, so sorting a subset preserves the original relative order.
+`Families.history` composes the resulting steps. A skipped untouched
+group would retain all its owners and receive no requests. A group with
+no live owners contributes nothing. In an unconstrained group with no
+competing preferred keys or reservations, induction from the empty table
+gives every owner its preferred key at every generation. This justifies
+returning those keys directly.
+
+Check closure on the candidate prefix actually tried, including its last
+element. These are the cases for the shared allocator.
+
+- Strip trailing underscores for JavaScript, TypeScript, Python, Java
+  fields and methods, Rust, Go exports and Swift. Strip Rust's raw
+  identifier prefix before comparison. Each ordinary fallback adds
+  underscores, so stripping the suffix gives the same key. The Swift
+  lexical binder has one claim and sees all enclosing reservations.
+  Go's contextual host methods use one group for the entire scope.
+  Haskell row names use the same argument with apostrophes.
+- For [Java owner types](../../../kio-rs/src/backends/java/emit.rs)
+  and [Haskell module leaves](../../../kio-rs/src/backends/haskell/path_plan.rs),
+  count the distinct owners over the whole history, including retired
+  ones. Call this count `n`. The small-group test requires room for
+  `n` appended characters after filename overhead. Case folding cannot
+  identify two different suffix lengths. There are at most `n - 1`
+  other assigned owners. A Java owner can forbid its own preferred
+  spelling, and getter reservations occupy a separate scope. Haskell's
+  rejected overlong leaves cannot equal any of these fitting candidates.
+  Private Haskell leaves also compete with the public owners already
+  included in the count. Some ordinary suffix must therefore succeed
+  before shortening can occur. If the size test fails, Java groups
+  all owner types together and Haskell groups the whole folded parent
+  directory together. Shortening a leaf cannot change its parent.
+
+[The replay comparison](allocation.rs) runs the grouped Rust allocator
+and the same epoch operation on the entire scope for 1,000 histories.
+It varies collisions, reservations, changing legality, applicability,
+retirement and reintroduction. Separating fallback collisions must cause
+a disagreement.
+
 ### Recovering bindings at the use site
 
 [BackendReferences.lean](BackendReferences.lean) connects the allocator to
@@ -526,6 +1089,71 @@ interprets the real declarations and use sites.
 | Go | `item_name_collisions` calls through distinct dotted, underscored and escaped module paths. |
 | Swift | `provider_qualifier_shadow` distinguishes provider namespaces from module qualifiers and support names. |
 | Haskell | `history_retained_shadow` exercises the surviving view and rejects an incompatible reference. |
+
+### From a shadowed source name to a native reference
+
+A source occurrence can have the same spelling as several enclosing
+binders. The nearest one wins. The [lexical proof](BackendLexical.lean)
+connects that rule to the distinct binder positions above. A stack pairs
+each live source name with the spelling chosen for that binder. Lookup
+on the source side uses the first component. Lookup after renaming uses
+the second. Both must return the same lexical depth or the same global
+owner, including when the original reference was unbound.
+
+1. [NameCollector](../../../kio-rs/src/pass/alpha_normalize.rs) reserves
+   the whole declaration before entering its first binder. This includes
+   later unqualified paths. For a fixed base, [indexed_name](../../../kio-rs/src/naming.rs)
+   inserts the decimal suffix before the trailing underscores. Removing
+   the fixed prefix and trailing underscores recovers the index. Thus the
+   stream from 2 has distinct keys. For an occupied set of size *n*,
+   `reserve` finds a free key in the first *n* + 1 candidates. This assumes
+   representable indices and strings. Retaining old reservations when a
+   scope closes can change the suffix, never the owner.
+2. `BinderNormalizer` pushes under the original name. It freshens an
+   active name or one reserved for an inserted head. A fresh key occurs
+   neither in the original inventory nor in the live stack. An unchanged
+   key could equal a live spelling only if that binding originally had
+   the same name. This contradicts the choice to keep it. These are the
+   two cases of `push`. The anonymous discard introduces no readable name.
+3. `bare` follows an ordinary value reference. At the nearest matching
+   source binder the replacement is precisely the top spelling for that
+   name. At a nonmatching binder the inner spelling cannot coincide with
+   the desired one. For a bound use this follows from distinct live keys.
+   For a free use it follows from reserving the original spelling.
+   `inserted` handles a protected global call head separately. This uses
+   the compiler's classification of the occurrence as a synthesized head.
+   A qualified path goes through module resolution, outside this local
+   substitution. Type paths have their own lookup.
+4. The [visitor](../../../kio-rs/src/pass/visit_mut.rs) visits a let
+   initializer before entering its binder, visits the body with the new
+   entry and pops on return. Functions extend the stack for the body.
+   `program` reconstructs the entire value-binding tree with the independent
+   linker. The nonrecursive binding is represented as application of a
+   lambda to its initializer, so only the body sees the extra slot.
+   A closure keeps the environment at its definition. Reusing the
+   spelling after popping cannot alter the saved reference.
+
+At emission a reference to a bound slot has already been distinguished
+from a reference to another module. Check that distinction at each
+translation of a surviving let.
+
+| Backend | Where the initializer ends and the new binding begins |
+| --- | --- |
+| JavaScript and TypeScript | [lower_statement_spine](../../../kio-rs/src/backends/js/emit.rs) computes a shadowing initializer in the enclosing block. Its temporary feeds a nested declaration. This protects a same-named module function from the temporal dead zone even when there is no enclosing local. Both targets execute this runtime. |
+| Python and Java | The [serialized expression](../../../kio-rs/src/backends/serialized_runtime_ir.rs) carries the normalized key. [Python](../../../kio-rs/src/backends/python/runtime.py) and [Java](../../../kio-rs/src/backends/java/runtime.java) evaluate the initializer in the incoming map and extend a copy. A saved closure still has the old map. |
+| Rust | The [block](../../../kio-rs/src/backends/rust/emit.rs) evaluates the right side before the new local enters scope. The emitted body and its bound references use the same escaped key. |
+| Go | The [statement emitter](../../../kio-rs/src/backends/go/emit.rs) assigns to a fresh destination with the prior lookup table, then pushes its mapping for the body. |
+| Swift | The [immediately invoked closure](../../../kio-rs/src/backends/swift/emit.rs) uses the same prefixed key for a local and its uses. The value is emitted before the push. Distinct active names prevent self-capture. |
+| Haskell | The [native emitter](../../../kio-rs/src/backends/haskell/native.rs) handles a shadow separately when a recursive let could bind inside its own initializer. The monadic bind also receives its value outside the continuation. |
+
+The Rust comparison `value_references_keep_their_owner_across_local_freshening`
+checks all 256 choices of three binders and a reference over four names,
+including two likely suffixes. It recomputes the owner at each initializer
+and in the body from the original prefix. The
+[executable case](../../../test-data/goldens/00_success/exec_captured_shadow_identity/)
+uses distinct strings with identical types for the module function,
+qualified call, neighboring parameter and two escaped closures. These
+distinguish capture from a mere change in printed spelling.
 
 ## What a declaration proves
 
@@ -657,6 +1285,216 @@ The derivations depend on the carrier laws at each boundary. The next
 two arguments address how a domain is divided into arguments and which
 operations an ordinary host can perform on a nominal value.
 
+### Joining a public name to a body
+
+Consider one native lookup site. Take the owners visible there and a
+table of active functions indexed by origin. A name may remain reserved
+after its function leaves the table. A function that remains can change
+its body. Its recorded name still selects that owner.
+
+[BackendPackage.lean](BackendPackage.lean) gives the argument in four steps.
+
+1. `assign` uses the two allocation passes. If potentially competing
+   declarations at this site compete in the allocator, the previous
+   assignments are coherent and each request has enough legal candidates,
+   each visible request gets a key. `retained` preserves an earlier
+   key and owner even if another request runs out of candidates.
+2. `render` visits the entries, omitting owners with no current definition.
+   `retrieve` proves that a lookup for an active owner finds its image.
+   Every visible occurrence of the key must resolve to that same owner,
+   so any first hit gives that image. A permutation keeps the required
+   occurrence. In particular the two traversals in `pair` can differ.
+3. For a structural function, one traversal emits a declaration, the
+   other an untyped body. `checked` derives the verifier's premise from
+   lookup. `client` combines allocation, both traversals and execution.
+   For **every** substitution and related input the body runs, produces
+   a representation of the source result at the declared result type
+   and cannot produce a second answer. No assumption of distinct
+   representations for different parameters is needed.
+4. For effectful operations, `call` instead applies the body simulation
+   to the selected code. Its premises include the local implementation
+   laws and related input environments. Its conclusion includes failure
+   and the trace preceding it. The structural theorem alone says nothing
+   about effects.
+
+In the [boundary catalog](../../../kio-rs/src/backends/boundary_facade.rs),
+the semantic index is a `BoundaryFacadeSiteId`. Equality checks the
+module segments and the role with its source name or nominal and member.
+An export and a host function cannot become equal through a shared
+leaf spelling. A duplicate site fails preparation. Looking up the same
+site returns the stored callable together with its origin. The public
+name is a separate, native key. To instantiate the proof, follow it
+through the wrapper or field to that same function, then read its body
+and result conversion. The [file readers](check_projections.py) do this
+for projections. The argument requires that both renderers enumerate
+the active owners and implement their respective operations faithfully.
+In particular it does not grant meaning to a cast just because its
+destination type agrees with the declaration.
+
+### Declared results of effectful calls
+
+A relation on all values can preserve a trace while being too weak to
+justify a cast at the return boundary. [BackendSignatures.lean](BackendSignatures.lean)
+indexes the relation by the type at each use. It uses the same source
+terms, instructions, two heaps and evaluation rules as the
+[body proof](#composing-an-expression-body). A layout gives a type to
+each live environment position. A packet pairs two lists of values at
+the types of their corresponding slots.
+
+`Checks` assigns a result type to a body. In particular, both arms of
+a choice must return that type even when the two payloads have different
+types. Every operation needs a signature at its actual argument types.
+Use the interpretation fixed by the host caller. For a type parameter
+this can be a different relation at every instantiation. For an arrow,
+require the two functions to accept related inputs, preserve traces and
+related state, and return related results or the same exception.
+
+The three local obligations in `Rules` have separate uses.
+
+- A call needs the operation law on a packet of the declared types.
+  `collect` appends an evaluated argument and its type together. Reversing
+  the accumulated native arguments at the end restores exactly this
+  order. A failing prefix never invokes the operation.
+- A branch needs the same tag and related payloads at the selected
+  alternative's type. Extending the environments pushes that type
+  before the existing slots. Both branch derivations therefore give
+  the same result relation.
+- A saved closure must represent the function proved for its body.
+  The proof of that body runs under the captured environment extended
+  by an arbitrary related input. It applies separately to each invocation.
+
+Induction gives `sound`. Given a coherent allocation, `published` uses
+separate traversals for the signature and the executable body. For every
+substitution satisfying those local laws, input at the published
+parameter types gives output at the **published result type** whenever
+execution returns. A failure still requires the same trace, related heaps
+and the same exception. A target with erased types must establish each
+conversion on the relation for that position. Substituting a single
+untyped carrier relation for all positions would not justify that step.
+
+Consider [the public callback](../../../test-data/goldens/00_success/ffi_export_poly_callback).
+After the two type steps, `apply_via[K][R]` passes the function and input
+to `run_fn`. The helper binds those two values and applies the first to
+the second. Reading the two already evaluated values introduces no
+effect. This gives `via` in the proof. Its two slots have types
+`K -> R` and `K`. `applyVia` derives `R`. `wrongReturn` rules out
+`K` as a generic result even if a particular caller chooses the same
+representation for both parameters.
+
+| Host | How the callback receives a K and the caller gets an R |
+| --- | --- |
+| JavaScript | Advance twice and pack the function in field zero and the input in field one. Both the export and helper split that pair in order. The result of the callback passes through unchanged. |
+| TypeScript | The declaration uses the callable at K and R, followed by K, returning R. Its JavaScript body uses the same two field selections. |
+| Python | The stub's callback alias takes K to R. The facade applies the two type stages and delivers the value arguments to the serialized helper. Its call reads the function binding and the input binding. The reply uses the result variable. |
+| Java | The generic method passes the callback and K to the resolved function. The helper applies the callable to the input, so its response is an R. This is the evidence for the cast in the method. |
+| Rust | Store the function using the unary function witness at K and R and the input with the K witness. The wrapper reads the argument at K and stores the reply at R. The caller can therefore unpack at R in either storage mode. |
+| Go | The deferred function converts its argument to the first local type alias before invoking the callback. Its result temporary has the second alias. The public method extracts this same type from the returned value. |
+| Swift | Advance with the witnesses for K and R, in that order. The product has a function witness from K to R and a K witness. Invocation produces the representation requested by the R witness. |
+| Haskell | The wrapper sequences the callable and the input. The helper passes the forced input to the function at the two original type parameters. Its monadic result contains R. |
+
+[Two invocations and a returned closure](../../../test-data/goldens/00_success/ffi_export_callback_roundtrip)
+exercise `applyTwice` and `makeStep`. Addition cannot distinguish
+exchanging its arguments. In [the curried logger](../../../test-data/goldens/00_success/exec_effectful_curried_closure),
+the inner body instead prints slot one before slot zero. `makeLogger`
+types both operations. Their order follows from sequencing and the
+corresponding print events. The case distinguishes the two captured
+values on both direct and partially applied calls.
+
+### Using a function returned by a package
+
+Consider a package whose result type becomes `X → Y` after type
+substitution. Reading the right file and finding the right definition
+is necessary. It still matters which operation a host performs *later*
+when it calls that result.
+
+[Callbacks.related](BackendCallbacks.lean) describes an arrow by its
+calls. For each pair of related arguments and each pair of related
+heaps, invoke the two functions. Require equal traces, related final
+heaps and either the same exception or results related at the output
+type. This definition recurses on the input and output types, so a
+function argument or a further function result gets the same guarantee.
+For a sum it requires the same tag and relates only the selected payload.
+For a product it relates the two fields at their respective types.
+
+`rules` derives the three body rules above from the following facts.
+
+1. The call instruction takes a function and its argument in that
+   order. The relation at the function type already gives the call
+   result. No separate assumption about the result of applying an
+   arbitrary callback is needed.
+2. The two implementations of a well-typed closure each resume their
+   own body with the new argument before the saved bindings. For the
+   [logger](../../../test-data/goldens/00_success/exec_effectful_curried_closure/),
+   the second call sees the second argument at zero and the first at
+   one. Use the [capture argument](#saving-and-resuming-a-closure)
+   for these two bindings. The induction hypothesis on the body then
+   gives the arrow relation.
+3. Other operations, such as the two calls to the host's printer, must
+   implement their own typed behavior. Nothing here requires a printer
+   to leave the host state unchanged.
+
+`returned` applies these rules to [the delivered package](#from-the-package-entry-point-to-a-call).
+The retrieved declaration has the source parameters and result, and
+the retrieved code is the translation of that export's body. On success
+the caller can save the returned function. The pair of heaps at its
+next use can differ from the original pair. Apply the guarantee again
+after any intervening calls that preserve the heap relation. A failure
+on either invocation retains the effects preceding it.
+
+The logger creates two partial applications of the same function,
+uses them in turn and calls the first one again. An implementation that
+stores only the most recent first argument prints the wrong line.
+Two other controls exchange the function with its argument and forget
+the tag of a sum with identical payload types.
+
+### Reading a declaration and its implementation
+
+The [projection comparison](check_projections.py) builds a package and reads
+the generated files. For instance, `choose211[A][B](_p0: B, _p1: A) -> A`
+returns `_p1`. The first type variable describes the second value. Returning
+the first one violates the signature even if both values use one runtime
+representation.
+
+The [Lean driver](ProjectionExamples.lean) constructs the typed projection
+from the source positions. It reads the declaration as an arrow between
+parameter indices and the executable result as a sequence of right and
+left projections. At the final slot the sequence stops on the whole tail.
+`Erasure.verify` checks both inputs against the source. The `published`
+theorem then applies to arbitrary substitutions for those parameters,
+subject to the representation relation. Changing just the result type or
+just the body to any other position must fail.
+
+The comparison covers every slot at widths two through four. Use distinct
+type parameters in both orders, then a single parameter for all slots.
+Build a second package in reverse declaration order, rotating the returned
+binding for the single-parameter functions. All signatures must stay the
+same. Each changed result must move one slot and all others must stay
+fixed. Each reader follows a particular emitted form.
+
+- For JavaScript and TypeScript, look up the wrapper by its exported name,
+  follow each type application and compare the constructed product to the
+  destructuring assignments. Read the return binding. Only TypeScript has
+  a separate declaration to check.
+- For Java and Python, read the serialized value-stage binders and resolve
+  the body’s bound reference. Match the public method to the entry.
+  Follow the Python facade or Java value plan from its root through
+  quantifiers to the inputs and result. Check binder identities against
+  the serialized signature and the public declaration. Read
+  the Java type variables and cast or the independent Python stub.
+- For Rust, follow the ordered representation witnesses into the erased
+  closure and the result witness back to the signature. Check both local
+  and shared storage. For Swift, compare the packed native arguments and
+  indices used in the product reads with the returned local.
+- For Go, trace argument temporaries through the conversions to their
+  positions in the call and read the value copied to the result. Check the
+  type alias used for decoding. For Haskell, follow the module binding to
+  the core export, the sequenced arguments and the returned native binder.
+
+These are executable checks on the files for this family. They assume the
+readers identify the relevant operations and the runtime implements their
+documented behavior. The readers do not parse arbitrary host programs.
+Use native clients to exercise the compilers, runtime and codecs as well.
+
 ### Resuming a generic body
 
 A generic function can call its host before it receives its first value
@@ -719,6 +1557,142 @@ to run even when `observe` throws. Check the events themselves. The table
 relates the instructions of this witness to emitted code. Generalization
 to other expressions relies on the [per-host sequencing rules](#evaluating-a-call)
 and faithful implementation of the named operations.
+
+### Looking up a generic stage in Java
+
+A Java function can return another generic function. The interpreter
+has to pick the interface of the next type application before the caller
+can use that result. A Java cast on the public method alone cannot check
+this choice.
+
+Start with the
+[collector](../../../kio-rs/src/backends/serialized_runtime_ir.rs).
+Only Java requests typed body plans. In the erased path used by Python
+both lookups return before interning. The Python facade still has its
+own type plan. Other backends do not dispatch through this Java table.
+
+1. In [the storage identity](../../../kio-rs/src/backends/value_plan.rs)
+   keep every use, source slot, binder name and kind, ambient binder
+   and root. Drop binder spans. No factory uses a diagnostic span.
+   The collector starts empty and adds only the old length as a new
+   index. Thus every candidate in any bucket indexes a stored plan.
+   [Lean](BackendPlans.lean) proves that even an arbitrary bucket gives
+   the requested identity and leaves all previous slots intact. A
+   missing match allocates an equivalent fresh slot.
+2. After the last insertion, project the same vector twice. The JSON
+   projection maps each use once in order. It copies the root index and
+   the binder and result indices of each `Forall`. The other projection
+   prepares the stage interface from the original node. Both depend only
+   on fields retained in step 1. Apply `paired` to each projection with
+   the suffix of later insertions. Thus the same index in both vectors
+   describes the same stage even if the original sites differ.
+3. [Factory emission](../../../kio-rs/src/backends/java/emit.rs) visits
+   every plan and every node once. A `Forall` contributes one registration
+   at that pair of indices. Factoring the [carrier](#keeping-the-same-generic-carrier)
+   can share the class. A second use of a class name requires equality
+   of both the stage identity and the complete class definition. It
+   still contributes its own registration.
+4. [The runtime](../../../kio-rs/src/backends/java/runtime.java) packs
+   the plan into the high 32 bits and the unsigned node into the low
+   32 bits. Both are nonnegative Java list indices, so the shifted
+   value fits in a signed long and the disjoint bits make the OR equal
+   to addition. `unique` proves injectivity. The slices of 128 registrations
+   cover the list in order, including a final short slice. `divided`
+   proves the effect of sequentially executing the blocks and `retrieve`
+   proves lookup of each factory after all insertions.
+5. At the root, `plan` reads the copied index. Each call of `advance`
+   obtains that node's factory, invokes it once and follows the copied
+   result edge in the same plan. Induction on the number of supplied
+   type arguments now gives the claimed carrier at the next node. A
+   thrown exception exits before any further call. No assertion about
+   a forged runtime image or an arbitrary host cast is needed.
+
+The [reader](check_projections.py) generates one and two consecutive
+type stages, with distinct and shared plans. It recovers the interfaces
+by their actual Java parameter and result types, follows the invoked
+registration blocks and checks every key against the serialized bodies.
+Missing, duplicated and misdirected registrations must be detected.
+Separate Lean controls accept a hash collision, truncate a node number
+or register a factory in the next plan and require the proofs to fail.
+
+### Keeping the same generic carrier
+
+Consider a callback with type `[B] (B & X) -> (B & Y)`. A host may
+specialize `X` and `Y` to the same type. The declaration still takes two
+type arguments. Merging the slots at that use changes the interface.
+Likewise, substituting a partially applied constructor for `F` in `F[B]`
+must leave one slot for the constructor that still expects `B`.
+
+[BackendCarrier.lean](BackendCarrier.lean) treats the stage's own binders
+as local. References to enclosing parameters are outside the stage.
+The [planner](../../../kio-rs/src/backends/value_plan.rs) assigns preorder
+numbers to local binders. In a well-scoped body, each free local reference
+is to the current binder or to an earlier ancestor. The latter therefore
+wins any minimum with the current binder. On exiting the binder we can
+drop its number if it is the minimum. `minimum` proves both directions
+for every cutoff. In particular `independent` proves that an empty result
+means exactly that the subtree has no free local references.
+
+Read the input arena in child-before-parent order. At a leaf the free
+entry is its local order, if any. At a binary node the two child entries
+combine by minimum. Folding over a flat application vector gives the same
+answer as successive binary applications. The binder case above completes
+the induction. Sharing a visited node is sound because references already
+carry resolved binder IDs. Preorder only has to order each binder before
+its descendants. These claims use the checked plan's acyclic edges and
+lexical binding, including separate identities for shadowing binders.
+
+Now keep the requested quantifier and replace maximal independent subtrees
+inside it by holes. `safe` proves no hole needs a local binder. Reading the
+task stack from its top, entering a dependent binary node schedules the
+left child, right child and constructor in that order. Each child leaves
+one result. Popping right then left recovers their roles. For applications,
+an independent head absorbs exactly the independent arguments before the
+first dependent one. Every longer prefix contains that dependency. If
+the head itself depends on a local binder, no prefix can be captured.
+These are precisely the maximal holes in the left-associated tree.
+Only this dependency pass shares visits. Each visit that creates a hole
+appends a fresh binder and one capture, even for the same arena index.
+
+- `stage_restore` reconstructs the whole input and preserves an arbitrary
+  unused suffix. `apply_stage` also works when fields have already been
+  interpreted. Taking `kinds` as the interpretation gives the kind of the
+  original stage. On well-kinded prefixes `residual` justifies dropping
+  one kind arrow per argument. This uses the nominal declaration from
+  the same signature snapshot as the type.
+- `specialize` proves the shape stays fixed and the new fields are exactly
+  the old ordered list with the substitution applied to each element.
+  Use consistent local IDs on the two sides. The emitted key replaces IDs
+  by distances in the lexical stack. Renaming corresponding binders or
+  changing their numeric spacing preserves those distances.
+
+To read a shaped identity, take the ambient count through the semicolon
+and parse that many kinds. A star ends a kind and an arrow introduces
+two more kinds. A bound index ends at a semicolon, a quantifier introduces
+a kind and one child, and each product, sum or function introduces two
+children. Applications in the shape have arity one and hence two children
+including the head. Every independent leaf is a hole, represented by its
+own ambient binder. These rules uniquely recover the ordered shape and
+kinds up to binder names. They deliberately omit source spans, grouping
+and private execution metadata.
+
+| Host | Correspondence to a declaration and its uses |
+| --- | --- |
+| [Swift](../../../kio-rs/src/backends/swift/value.rs) | `staged_native` pairs each ambient binder with its capture by position. `forall_name` uses the shaped plan and its ambient list. Each identity byte occupies two hexadecimal digits after the fixed prefix, so equal symbols give equal identities. |
+| [Python](../../../kio-rs/src/backends/python/stub.rs) | Protocol discovery and application use the same identity and byte encoding. Reverse pushes make the task stack visit capture zero first. A constructor prefix puts the constructor before its arguments. This concerns the stub. The runtime consumes a type stage separately. |
+| [Java](../../../kio-rs/src/backends/java/emit.rs) | The declaration enumerates ambient binders from zero. `render_java_value_use` visits captures in that order. Public identities use the allocated callback names. For private interfaces and factories the digest alone cannot establish uniqueness. The registries compare the complete identity and declaration, rejecting a collision before reuse. |
+
+The Java argument establishes absence of silent conflation. Successful
+generation also requires distinct bounded private names. The other five
+hosts do not use this planner to identify a generic stage. Their value
+and type stages follow the [execution argument](#evaluating-a-call).
+
+[The comparison](check_carriers.py) extracts the planner, kind walk,
+scope filtering, identity writer and hexadecimal encoding. It checks
+[Lean inputs](CarrierExamples.lean) against flat applications, shared
+leaves, nested stages and identical source binder names. The comparison
+checks the projection to these operations. The correspondence from the
+emitter to the native type system is a written argument.
 
 ### How the argument slots reach the body
 
@@ -784,6 +1758,68 @@ argument for effectful operands. Runtime witnesses include
 [callable slots](../../../test-data/goldens/00_success/ffi_export_callable_slots_roundtrip),
 [unit instantiation](../../../test-data/goldens/00_success/ffi_host_substituted_unit_callback)
 and [a substituted product](../../../test-data/goldens/00_success/exec_fills_substituted_product_packet).
+
+### Projecting a product
+
+Consider a pair `(x, (y, z))`. The second of two slots is `(y, z)`.
+The second of three is `y`. Both projections start by going right once.
+The declared width tells the renderer whether to stop or take a left
+edge. It cannot decide this by examining the next value. For example,
+a type argument instantiated with another product introduces no new
+edge in the original access.
+
+The [Verus comparison](../../verus/either-tail-capture/check.py) verifies
+`nth_product_slot_ty_for_arity` from [reconstruction](../../../kio-rs/src/backends/reconstruct.rs).
+It uses the same recursive specification as the [sum lookup](../../verus/either-tail-capture/README.md#recovering-the-payload-type-at-the-emitter)
+with the binary constructor set to product. A successful step to the
+right reduces the index and the remaining width by one. Their difference
+stays positive, so the final successor fits in a machine word. A missing
+required pair or an index outside the width gives no type. This operation
+checks only the requested path. The typing of the original access justifies
+the width of the entire packet.
+
+In [BackendPackets.lean](BackendPackets.lean), `projection` starts with
+an erased computation representing the source target. Given successful
+type lookup it constructs a typed selection and an execution of the
+corresponding untyped selector. The result represents the selected value
+at exactly the type returned by lookup. The induction advances on the
+right component and consumes the execution of the original target once.
+The final case retains the entire relation, including a function's
+behavior on further applications. Three negative controls change the
+terminal projection, the direction of a step and the reported type.
+
+To apply the theorem, treat a well-formed product as its two representation
+components. The target expression occurs once in each rendering. At
+iteration `j` the current value is the right child taken `j` times.
+
+- JavaScript and TypeScript use `__kioProductSlot`. Python uses
+  `_product_slot` and Java `productSlot`. Each advances to the requested
+  index, returning the whole current value for the final slot and the
+  left component otherwise. The Java and Python interpreters evaluate
+  the serialized target before calling the helper.
+- Rust's `product_slot`, Swift's `kioProductSlot` and Go's
+  `kioProductSlot` check for the terminal position first. Reaching that
+  position means the requested index is terminal, since an earlier
+  requested head would already have returned. Otherwise the helper
+  obtains the pair, returns the head at the requested index or continues
+  on the tail. The erased downcast or product witness must expose the
+  components in that order.
+- Haskell's `tuple_proj` wraps the target in one right pattern per step
+  and a left pattern only for a nonterminal position. The effectful
+  path binds the target before the pure selection. For a nominal
+  wrapper this binds the receiver, opens it and selects on the payload.
+  The optional lazy
+  tuple pattern at a closure parameter binds the same paths once.
+  `projection_alias` can use a binding only for a local at the same
+  index and width. Rebinding masks the outer aliases. The pattern does
+  not force unused payloads.
+
+For a named field, `EnrichedFieldGet` also uses the nominal projection
+of the selected slot. This last operation needs the
+[nominal access argument](#which-newtype-operations-a-host-can-use).
+Executable witnesses exercise [a whole remaining pair](../../../test-data/goldens/00_success/exec_intrinsic_snd_subproduct/),
+[an effectful target](../../../test-data/goldens/00_success/exec_tuple_projection_effect_order/)
+and [a named field](../../../test-data/goldens/00_success/exec_label_project_after_tuple/).
 
 ### Which newtype operations a host can use
 
@@ -856,6 +1892,257 @@ establish which typed operations are available. They do not require a
 runtime tag where the host contract permits transparent representation.
 Check any additional public route through a row, conversion, callback or
 history adapter for the same restriction.
+
+### Calling the continuation of a hidden payload
+
+The [source opening](../../../specs/formal/normalization.md#opening-a-reply-without-changing-its-payload)
+exposes a result binder and a handler binder. Can a backend replace
+the application of this opening by a direct call? First evaluate the
+receiver and the continuation once, in order. Take a valid packet
+belonging to the projected type. No host operation may observe
+unpacking that packet. The continuation is now a value.
+
+In [BackendOpening.lean](BackendOpening.lean), `before` and `after`
+transport a run in either direction across the source's local steps.
+Each such step advances the machine once and cannot itself return,
+ask the host or signal a fault. The two contractions of the opening
+therefore preserve the whole next observation, including its resumption
+function. `applied` shows that lowering the type applications adds
+exactly one stage per hidden argument. Together they prove `fused`
+for an arbitrary value continuation. The resulting code applies the
+advanced handler to the original argument.
+
+In particular a host handler may already be specialized. For a handler
+at stage `n`, the next request reaches that same host slot at stage
+`n + us.length` with the lowered payload. Plugging a reply resumes the
+original surrounding computation. `prepared` carries this result through
+the closure machine when the installed slots represent their supplied
+terms. The argument and restart are compared by reading back their
+code, so the proof allows distinct internal closure representations.
+
+The count alone would not prove that reified types are in order.
+Use the source witness order wherever the target needs that information.
+For a nullary ABI the omitted value represents unit. In the one-slot
+case pass the payload intact, even for a product or a function.
+
+| Target | Where the opening goes |
+| --- | --- |
+| JavaScript and TypeScript | The [projector](../../../kio-rs/src/backends/js/emit.rs) specializes the nominal at its public arguments and stores the projected value. The result stage receives the handler. Its call advances that handler once per hidden parameter before passing the captured value. |
+| Python and Java | The serialized `LowCpsProjectorApply` contains the continuation stage count and value arity. Both runtimes obtain the payload before evaluating the continuation. Python advances over the count and calls with zero or one argument. Java advances with the continuation plan and supplies a unit token for the nullary case. |
+| Go and Rust | Both peel leading universals from the routed continuation type. Go projects through the nominal facade. Rust uses the transparent representation of the receiver. Both stage the evaluated operands, advance the second and supply the first for the unary call. The Rust storage choice leaves that order unchanged. |
+| Swift | The [packet reader](../../../kio-rs/src/backends/swift/emit.rs) walks the continuation plan and uses each successive witness at the corresponding binder, checking the packet count before invocation. It invokes the resulting function witness on the packet payload. |
+| Haskell | The native emitter binds the receiver and continuation in that order. The projector selected by module and type unpacks the existential constructor. The rank-polymorphic continuation is instantiated by the bound types and receives the corresponding field. |
+
+Exercise a generic result, multiple hidden binders without public
+arguments and a payload which is itself a polymorphic function. Changing
+which expression advances, suppressing an advance or dropping a payload
+must break the proof. The proof uses the staged machine and the source's
+typed calling convention. Each host still needs the representation,
+staging and evaluation-order arguments for its own native operations.
+
+## Returning control to the loop
+
+An iterative provider calls a step, waits for its result, then either
+uses the next state or returns the answer. Why does a long chain of
+pending operations avoid a long chain of native returns?
+
+Cut a member body at each transfer of control. A segment starts at a
+member entry or after a call and evaluates up to the next transfer or
+return. Include the local environment and host state in the entry, and
+take the trace produced by the segment as its observation. Compare
+corresponding runs with the same host responses. As for an ordinary
+application, a call that blocks or fails has only its prefix up to that
+point. The transfer argument applies when a segment finishes.
+
+[Loop.lean](Loop.lean) describes the remaining operations in source order
+of resumption as a list, with the innermost first. The generated state
+holds a function instead. The empty list returns an answer. Adding an
+operation wraps the previous function in a handler that returns a
+suspended computation. In particular, passing a value to the handler
+does **not** apply the older function. For a jump we keep the function.
+For a call with more work to do we extend it. On return we either finish
+or put the innermost operation and its input in a thunk for the next
+turn. The result of a turn therefore contains exactly the representation
+of the new list, including when the next turn is a resumption. This is
+`one`. Induction on the number of turns gives `prefixSafe`, including the
+suspended state at any cutoff. The model uses one carrier for each kind
+of data. For heterogeneous members use a disjoint union with a tag for
+the member or continuation site. Each saved function consumes the result
+of the member to which it was passed.
+
+In the [lowering](../../../kio-rs/src/pass/desugar/mod.rs),
+`rec_wrapper_fn` passes the selected step and the initial member packet
+to the lexically resolved provider. `rec_state_dispatch` selects the
+member by its tag. A group without pending operations needs only its
+member packets and the final answer injection. In a group with pending
+operations, `transform_rec_call_cps_values` binds arguments in order
+outside the transfer and sends the continuation with the new packet.
+For a non-tail return `rec_scheduled_cont` binds the returned value and
+puts the application of the pending operation **inside** the nullary
+function in the resume packet. Dispatch of this last alternative invokes
+it once. Thus the generated thunk and a call to the saved handler each
+contribute at most one transfer invocation per step. The bound of two
+counts these operations only. There can be other calls inside a segment,
+and the list of pending operations can take unbounded heap space.
+
+All eight emitters receive these ordinary injections, applications,
+captures and dispatches. Their arguments above preserve the enclosure
+of the pending operation in the function body. Passing a closure to a
+constructor stores it without evaluating its body, including when a host
+forces the function value. Each left injection returns to the provider
+before another step begins. Thus the maximum of the depths of successive
+turns suffices. No emitter needs native tail-call elimination.
+
+For an [escaped call](../../../kio-rs/src/pass/desugar/escape.rs),
+`rec_escape_wrapper_fn` first runs a bootstrap step that returns a
+driver. The real step supplies a fresh driver obtained through the
+bootstrap callback, ignoring the callback for the current answer.
+An escaped function therefore need not traverse the chain of previous
+drivers. If the host **waits** for a nested call, its own pending call
+remains. The `nesting` theorem counts one unit per pending wait, adds
+the transfer bound, and takes the maximum for successive invocations.
+This explains the [limit on re-entry](../../../specs/language.md)
+without assuming an unbounded host stack.
+
+[The comparison](check_loop.py) uses four members and varies each of
+the three transfers between a jump and a saved operation. Distinct
+opaque functions mark entry and resumption. At each budget from zero
+through seven, compare exhaustion or the ordered residual result with
+Lean, both before and after emitting Kio′. A wrong result must fail in
+each package. The deep host cases `exec_rec_quoted_stack`,
+`exec_recur_escape_tail_depth`, `exec_recur_escape_argument_order` and
+`exec_rec_loop_cont_poly` exercise the providers and generated closures.
+
+## Delivering the emitted package
+
+The [build dispatcher](../../../kio-rs/src/cmd/build.rs) prunes to the
+bridge, shares a routed root and selects the lowering for each declared
+backend. For a given target, keep the checked root, resolved baseline,
+options and signature fixed. Each emitted file has a path relative to
+the target root and a byte string. Include any native package manifest.
+A path key here means the entry it identifies on the destination
+filesystem. Distinct textual spellings alone are insufficient.
+
+| Backend | From the render result to the files a client reads |
+| --- | --- |
+| JS | The factory module goes to the namespace stem with suffix `.js`. The optional npm manifest names that stem. |
+| TS | The same lowering and histories supply the JS implementation. The typed skin at the same stem has the distinct suffix `.d.ts`. Both names are disjoint from `package.json`. |
+| Python | The runtime is `src/<namespace>/__init__.py`. [Stub files](../../../kio-rs/src/backends/python/stub.rs) have their own suffix and share that namespace. Companion modules use the separately [reserved](../../../kio-rs/src/backends/namespace.rs) `kio_static` tree. The two typed markers occupy distinct directories. Packaging metadata lives above `src`. |
+| Java | Split the package at dots. Inside it write the handle, the handle with suffix `Host`, `Shapes` and `KioRuntime`, each with suffix `.java`. [Handle selection](../../../kio-rs/src/backends/java/mod.rs) separates the fixed names even under ASCII case folding. Neither fixed name ends in `Host`. Truncating a long handle leaves more characters than either fixed name. The optional Maven descriptor sits at the root. |
+| Rust | The [crate](../../../kio-rs/src/backends/rust/emit.rs) supplies `lib.rs`, `host.rs`, `shapes.rs`, `ffi.rs` and `__kio_runtime.rs` in `src`, plus the manifest in package mode. All fields have passed through the same storage choice. |
+| Go and Swift | Each package writes the stems `pkg`, `host`, `shapes`, `ffi` and `kio_runtime` with its language suffix. Optional `go.mod` or `Package.swift` has a distinct name. |
+| Haskell | The [module plan](../../../kio-rs/src/backends/haskell/path_plan.rs) reserves the root, support, user and interface module names together. Each dot becomes a directory boundary and the leaf receives `.hs`. Source mode prefixes the same exposure partition used for the Cabal module list with `public` or `private`. In package mode the Cabal file has its own suffix. |
+
+Assume an admitted configuration, representable paths, a stable
+filesystem and successful writes. The [output admission argument](Admission.lean)
+separates the selected roots from each other and the protected inputs.
+Inside a target use the distinct keys above. The in-memory collector
+requires relative normal components and rejects a second write of the
+same path. Disk output prepares a fresh owned root. Comparison records
+the expected contents without changing the files. The root ownership
+marker belongs to the disk protocol and is omitted from the API result.
+
+[`written`](BackendFiles.lean) proves that reading any key after the writes
+returns a particular string exactly when the plan contains that pair.
+A write to the key establishes its value and every remaining write
+preserves it by uniqueness. If no write names it, the key stays absent.
+Hence `schedule` gives the same map under every permutation. In particular
+writing a declaration and writing its implementation cannot change one
+another. A complete pair therefore retains the relation established
+before writing. This also explains why admitting two colliding paths
+would invalidate the argument.
+
+### From the package entry point to a call
+
+A correct body on disk is of little use if the package exposes a
+different declaration. [Delivery.client](BackendDelivery.lean) starts
+with the requested export and the applicable naming constraints. It
+obtains a legal key using `Package.assign`. Assume the request has a
+typed body in the export table and the two traversals enumerate the
+visible keys, possibly in different orders.
+
+Give each occurrence one destination for the declaration and one for
+the body. They may coincide. Each must occur in the list of distinct
+file keys. For a given destination, extract the matching rows. The
+remainder has no occurrences for that destination. Induction on the
+remaining files therefore accounts for exactly the original occurrences
+(`grouped`). Rendering each group and concatenating gives two complete
+renderings (`partition`). Any permutation of successful writes delivers
+the same pages (`restored`), provided the public reader at each path
+interprets the printed bytes there as the intended page. Thus the two
+lookups in `run` recover a signature and code for the same export.
+For every specialization and matching arguments, the execution
+relation of [Signatures.published](BackendSignatures.lean) applies,
+including its hypotheses on operations, closures, heap and events.
+
+The public reader premise includes manifest selection, module visibility,
+typing and native interpretation. A private file opened by name cannot
+establish it. The [projection comparison](check_projections.py) checks
+these specific parts of publication on both builds before reading the
+argument and result slots.
+
+- JavaScript and TypeScript expose the module through `exports`. The
+  factory returns the record with the public `api` property. TypeScript
+  also routes both declaration selectors to the file whose factory
+  returns the handle containing that property.
+- Python packages the stub and typing marker. The public stub imports
+  the part declaring the factory, its result class and its API methods.
+  The runtime and both stub files expose the factory.
+- Haskell exposes the API module through Cabal. Its qualified export
+  list includes each probe and it imports the internal module whose
+  own export list supplies the implementations.
+- Maven includes the Java sources under the declared package. The
+  public class exposes the namespace. The Go module and package agree
+  and the API field is exported. Swift's library target includes the
+  source containing its public API property. Both Rust storage modes
+  publish the crate root containing the public field.
+
+For each backend change only a publication edge, leaving the bodies
+intact. The reader must reject that change for its specific reason.
+Separate Lean controls misroute a row, drop a definition and change
+the path used by the printer or reader. These checks exercise the
+correspondence on this family of exports. Other host syntax and
+package layouts need their own reader arguments.
+
+### Restoring the same files
+
+For an [artifact cache](../../../kio-rs/src/cache/artifact.rs) hit assume
+the compiler identity, target profile, package and signature key identify
+the same computation. The manifest must also match the digest of the
+stored tree. Separate this last obligation from the key and from the
+assumption of no hash collision.
+
+The tree stream starts with a framed domain tag. Process siblings in
+name order. A file has tag `F`, framed name and framed contents.
+A directory has tag `D`, framed name, children and terminator `E`.
+Append a common `E` to compare two complete root streams. An empty
+directory still contributes its terminator. Each length has exactly
+eight little-endian bytes. At a field boundary equality of the next
+eight bytes implies equal lengths by uniqueness of base-256 digits.
+Read precisely that many bytes even if they contain tags. Thus the
+proof may treat each length at its prescribed position as one natural
+number. Concatenating the chunks of a file is valid because the code
+checks the actual read count against the length in the stream.
+
+`cut` separates an equal field from an equal suffix. By induction on
+the first tree, `splitTree` recovers both the tree and the suffix after
+its terminator. In the directory case first recover the children and
+then the siblings. The two equal extended root streams therefore
+describe identical names, nesting and contents. Copying creates each
+directory and copies the files recursively. At the root the current
+owner supplies the marker. Only material under that owned root is
+replaced. A failed validation cannot certify a hit. This reasoning
+assumes the cache was written by the compiler and has no concurrent
+external editor. An unkeyed digest does not authenticate a writer.
+
+The [cache test](../../../kio-rs/src/cache/artifact.rs) builds the expected
+stream separately, including delimiter bytes, an empty file and a file
+longer than one buffer. The [API test](../../../kio-rs/tests/compiler_api.rs)
+compares a package with committed signature history in memory, on an
+uncached build and on a combined build. For each target it displaces a file, checks the failure
+without a write and requires the warm artifact hit to restore the full
+map. The proof controls drop a length, drop the directory terminator and
+send a write to another key.
 
 ## Packages and callbacks
 
@@ -932,6 +2219,106 @@ the intended value.
 The `output source` option omits native packaging. Equivalence assumes the
 host supplies the same module identities, visibility, dependencies and
 runtime support as the generated package.
+
+### Saving and resuming a closure
+
+A callback that escapes its defining call can mention both an argument
+and a host function. Using the right argument with the receiving
+package's host would still be a binding error.
+
+[BackendClosures.lean](BackendClosures.lean) executes the instructions
+of the [typed machine](#resuming-a-generic-body) with saved environments.
+A host value identifies an instance's slot and the number of type stages
+already supplied. A function saves its body and its current environment.
+Calling it installs the argument at position zero and takes the remaining
+slots from the saved environment. Opening a type stage restores the
+environment without adding a value. Reading a host slot identifies the
+binding and does not snapshot its mutable state.
+
+To compare the two executions, `readback` substitutes the stored values
+into the code. `enter_saved` proves that extending the environment
+implements substitution under a binder. In particular a value stored
+outside that binder cannot become its argument.
+
+- `step` proves agreement on the next instruction. It covers both the
+  request and the pending work for **every** possible reply. Ordered
+  evaluation of pairs and applications retains the already evaluated
+  left side while the right side takes a step or asks the host.
+- `simulate` follows the typed machine up to the next host observation.
+  `unique` excludes another possible delivery. `installed` starts with
+  a checked body and a typed assignment to its import slots. It derives
+  the protocol for every finite number of host returns, including when
+  the returned value is another closure.
+- `Relay.client` instantiates the instructions with the callback
+  program above. The delivery body calls its receiver, invokes the
+  saved function and calls its receiver again. Induction over the
+  wrappers gives the ordered receiver list, the original host and the
+  reversed receiver list. The final delivery in the native clients
+  visits B, C, A, B, A, B, A, C, B. Replacing the saved callback with
+  one belonging to the receiver breaks `Relay.saved`.
+
+This argument covers the machine's instructions. The host table above
+identifies each implementation of the saved environment. In Python and
+Java the function layer extends a copy of the captured locals. A type
+layer retains those locals, and evaluation resumes in the bound runtime.
+In native closures the lexical scope and retained package handle play
+these roles. The proof relies on the host implementation of capture,
+argument adapters and continued reachability. The storage and unwind
+arguments above also apply when a call raises an exception.
+
+### Rust callback storage
+
+Consider the same crate before and after the
+[threading transform](../../../kio-rs/src/backends/rust/thread_safety.rs).
+The local choice returns immediately. For shared storage, process the
+library, host, shapes, FFI and embedded runtime files alike. The crate
+manifest does not carry any wrapper expression.
+
+1. Partition the generated syntax at comments and strings. A quoted
+   escape consumes its following byte. A raw string closes at the quote
+   followed by the opening hash count. Nested block delimiters raise
+   and lower a counter until the outermost close. A line comment stops
+   at the newline. The slices between protected spans start and end
+   at ASCII delimiters or file boundaries, hence at UTF-8 boundaries.
+   Rewriting copies each protected span unchanged, including examples
+   that look like types. This argument uses the emitter's grammar.
+   Generated types are contiguous code, and there are no character
+   literals hiding string or comment delimiters in that grammar.
+2. An absolute standard `Rc` path at a code boundary followed by
+   `<` or `::` names a type application or an associated operation.
+   Replace the path alone. A path extending an identifier such as
+   `nominal::std::rc::Rc` fails the boundary test. The emitter never
+   uses an unqualified standard wrapper. Payloads, the expressions
+   passed to constructors and the receivers of clones stay in place.
+3. Every generated trait object sits immediately inside the wrapper.
+   In this type grammar a left angle starts a generic list or a
+   qualified projection. A right angle ends one unless it belongs to
+   a return arrow. The [Verus proof](../../verus/rust-callbacks/angle.rs.in)
+   counts opens minus non-arrow closes from the wrapper's own opening
+   byte. It proves that the [production loop](../../verus/rust-callbacks/check.py)
+   returns the first close restoring balance or reports absence exactly
+   when all nonempty prefixes have positive depth. The extraction
+   combines adjacent arms for the same byte into a conditional with
+   their original guard. The specification computes depth independently
+   over prefixes. Three controls misread an arrow, stop one level early
+   and return the opener.
+4. By induction on nested type arguments, each inner pair balances
+   before the enclosing close. The closes selected by distinct wrappers
+   are distinct. Inserting in ascending order from original byte offsets
+   marks each trait object once, including returned callbacks. The last
+   pass adds the same bounds before each emitted static lifetime bound.
+   Only the two emitted bound separators match. Neither insertion
+   introduces a new eligible lifetime separator for the other rule.
+   The added constraints require the values to support sharing. They
+   neither create an additional callback nor select a different method.
+
+This proves placement under the stated syntax invariant. The native
+typechecker enforces the bounds, and the [instance argument](#packages-and-callbacks)
+relates cloned handles to the captured binding. The
+[source tests](../../../kio-rs/src/backends/rust/thread_safety.rs) exercise
+the span and boundary premises. Changing the emitted grammar requires
+rechecking them, including other identifiers containing `Arc` and any
+new use of `dyn`.
 
 ## Checked host calls
 

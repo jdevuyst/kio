@@ -65,5 +65,5 @@ else
 fi
 export KIO KIO_PRIME
 PATH="$lean_path" sh verification/lean/check.sh
-PATH="$lean_path" python3 verification/lean/check_import_cache.py
+PATH="$lean_path" python3 -B verification/lean/check_import_cache.py
 sh verification/verus/check.sh

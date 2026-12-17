@@ -69,6 +69,15 @@ enter each consumer's enriched-cache key. Ordinary exact resolution and lexical
 shadowing determine the facts, so unrelated added declarations cannot change
 the meaning of an existing call.
 
+For [Boolean control flow](../../verification/lean/KioSurface/Backend.md#boolean-control-flow),
+account for evaluation of both factories and invocation of just the selected
+thunk. Preserve the original carrier on the skipping path. Before using a
+native operator, prove the representation and the retained operand agree
+with the conditional. For literal folding, discharge the
+[conversion obligations](../../specs/backends/README.md#literal-construction-and-truth-tests)
+for the exact host type. Trace ordinary calls even when the literal
+and its truth test disappear.
+
 For sum dispatch, preserve the [verified staging order](../../verification/verus/either-tail-capture/argument.md#staging-the-three-operands)
 when lowering the enclosing lets. Keep producer evaluation distinct from
 the selected invocation.
@@ -284,6 +293,12 @@ namespace rules, including conflicts between source declarations and generated
 argument types. Do not require encoded kind prefixes or extra namespace layers
 merely to prevent hypothetical cross-kind collisions. Use namespaces when they
 help people navigate the API or express a real native boundary.
+
+Include inherited members in native lookup. Determine whether signatures
+compete using the host's actual parameter grouping, erasure and overload
+rules. Share the decision across the applicable roles and the history
+reader. For example, [Java providers](../../verification/lean/KioSurface/Backend.md#inherited-java-methods)
+must still implement their methods in a class inheriting from `Object`.
 
 Carry each reference's owner through emission. A declaration and its uses
 read the spelling allocated for the same identity. When generating imports
@@ -559,10 +574,23 @@ its premises. Record open claims and their consequences.
   Show how the [reference proof](../../verification/lean/KioSurface/Backend.md#recovering-bindings-at-the-use-site)
   applies at each use, from the outer qualifier to the selected member.
   Account for nearest binders, separate namespaces and local freshness.
+  For [hidden payloads](../../verification/lean/KioSurface/Backend.md#calling-the-continuation-of-a-hidden-payload)
+  justify direct calls against opening the packet. Account separately for
+  the public arguments, hidden witnesses, result type and payload ABI.
+  Account for [publication](../../verification/lean/KioSurface/Backend.md#from-the-package-entry-point-to-a-call)
+  of both declarations and bodies. Show how a public client reaches each
+  file and exercise a broken export with the same underlying code.
+  Trace each [local binding](../../verification/lean/KioSurface/Backend.md#from-a-shadowed-source-name-to-a-native-reference)
+  through both its initializer and a closure. Use different values of
+  the same type so a wrong owner also fails on statically typed hosts.
   Exercise a collision and a later addition with an unchanged host client.
   For shared spellings, show that the [overlap test](../../verification/lean/KioSurface/Backend.md#names-and-references)
   covers all declarations applicable at each use site. Include a later
   declaration that competes with only one of several existing owners.
+  For receiver constraints, prove that applicable declarations compete
+  using the paths emitted for both the type and the value. Follow the
+  [Swift argument](../../verification/lean/KioSurface/Backend.md#when-two-swift-getters-can-apply)
+  when a projection can traverse several fields at once.
 - **Evaluation.** Map callee, execution groups, operands, results and
   exceptional exits to the host's evaluation rules. Use a machine proof
   for changes to ordering or staging that go beyond the shared call
@@ -584,13 +612,34 @@ its premises. Record open claims and their consequences.
   At each stop show that selection stops reading tags before inspecting
   the continuation's argument. Exercise a later factory that observes
   the whole remaining sum before another dispatch.
+  Connect the actual renderer to the [selection proof](../../verification/lean/KioSurface/Backend.md#checking-the-rendered-branches).
+  Cover the enclosing syntax or serialized operation, the environment
+  used to emit each body and the treatment of the terminal payload.
   Challenge the evidence with a change to the generated dispatch that
   preserves the returned value but changes the selected call.
+  For [product selection](../../verification/lean/KioSurface/Backend.md#projecting-a-product),
+  connect type lookup and value access at the same declared width. Show
+  why a computed target runs once and a final product stays intact.
 - **Declarations.** Relate each host type to its executable representation,
   through erased calls, casts, adapters and public newtype capabilities.
   Use a written derivation for a direct native mapping and a machine proof
   for a new general rule about erased or polymorphic values. Check the
   implementation separately from acceptance of its declaration.
+  Include the backend in the [projection comparison](../../verification/lean/KioSurface/Backend.md#reading-a-declaration-and-its-implementation).
+  Read both the chosen slot and any public type from generated artifacts.
+  Exercise applications where the type and value arguments differ in order.
+  When [partitioning claims](../../verification/lean/KioSurface/Backend.md#partitioning-the-allocation-history),
+  show every competing fallback stays in its preferred group. Include
+  shortened names and historical owners in the argument.
+  Where calls use [shared plan indices](../../verification/lean/KioSurface/Backend.md#looking-up-a-generic-stage-in-java),
+  prove that storage identity determines every runtime projection.
+  Check collisions and follow each key from preparation to execution.
+  For [effectful exports](../../verification/lean/KioSurface/Backend.md#declared-results-of-effectful-calls)
+  index the argument and result relations by their types. Justify each
+  conversion on the corresponding relation and follow the failure path.
+  Prove [lookup by owner](../../verification/lean/KioSurface/Backend.md#joining-a-public-name-to-a-body)
+  independently of declaration order. Exercise different return bindings
+  with a single type parameter shared by every argument and the result.
   Trace [erased values](../../verification/lean/KioSurface/Backend.md#checking-an-untyped-implementation)
   from each argument position to its binding, through substitution and
   back through result conversion. Establish the inverse on each encoder's
@@ -598,11 +647,39 @@ its premises. Record open claims and their consequences.
   Show how the [host request and reply](../../verification/lean/KioSurface/Backend.md#resuming-a-generic-body)
   correspond to the current call, including visible type applications,
   the retained continuation and its result type after each reply.
+  For [first-class type stages](../../verification/lean/KioSurface/Backend.md#keeping-the-same-generic-carrier),
+  show why instantiating an outer variable preserves the carrier.
+  Trace the scope, kind and position of each capture from definition
+  to use, including two positions with the same actual type.
   Map the [argument slots](../../verification/lean/KioSurface/Backend.md#how-the-argument-slots-reach-the-body)
   to each emitted binder in both directions. Show where the last binder
   takes a whole product and where a unit is supplied. Check the slot
   boundaries before and after substituting a product or unit.
   Include a control that changes the body while keeping the declaration.
+- **Composing a body.** Map every [routed form](../../verification/lean/KioSurface/Backend.md#composing-an-expression-body)
+  to the control operations and prove the local value, heap and event
+  relations. Extend the induction for a new control form. Keep the
+  interpreter and native dispatch checks aligned with the production paths.
+  Read [dispatch in delivered files](../../verification/lean/KioSurface/Backend.md#from-nested-calls-to-delivered-dispatch)
+  through the call and its result. Distinguish same-typed callbacks by
+  position and check that changing their order changes the decoded calls.
+- **Returned functions.** Justify [later invocations](../../verification/lean/KioSurface/Backend.md#using-a-function-returned-by-a-package)
+  from the published type, the call instruction and the implementation
+  of capture. Check repeated use after another closure changes host state.
+- **Delivered files.** Establish [destination separation](../../verification/lean/KioSurface/Backend.md#delivering-the-emitted-package)
+  for the full package, including generated support and native metadata.
+  Compare every byte through the API, disk and a confirmed artifact hit.
+- **Numeric tokens.** Trace the [checked value](../../verification/lean/KioSurface/Backend.md#carrying-a-numeric-value-into-a-host)
+  through the actual carrier. Account for integer width, a single
+  rounding decision, subnormal values and the sign of zero.
+- **String tokens.** Check [scalar preservation](../../verification/lean/KioSurface/Backend.md#preserving-string-values)
+  in the host lexer, including escape termination and source characters
+  that can invalidate a token. Extend the exhaustive reader check for
+  each new renderer. Check any chunking before and after serialization.
+- **Loop transfers.** Preserve the [turn boundary](../../verification/lean/KioSurface/Backend.md#returning-control-to-the-loop).
+  Prove that a saved continuation schedules its resumption and the
+  current call returns to the driver. Separate driver reuse from an
+  invocation during a synchronous host wait. Recheck both on the host.
 - **Packages and callbacks.** Prove by construction where each host binding
   lives and how closures retain it across calls. Require a machine proof
   for stateful changes to capture, re-entry, observation lifetime or
@@ -611,7 +688,9 @@ its premises. Record open claims and their consequences.
   wraps a saved callback, create another instance, then exercise nested
   calls and re-entry. Match each binding and return to the
   [instance proof](../../verification/lean/KioSurface/BackendInstances.lean).
-  Trace retained handles through
+  Show how each [closure](../../verification/lean/KioSurface/Backend.md#saving-and-resuming-a-closure)
+  retains free slots and receives new arguments. Keep the caller's
+  pending work across a host reply. Trace retained handles through
   each supported ownership or threading mode and exercise sharing where
   permitted. Distinguish binding identity from ordering across threads.
 

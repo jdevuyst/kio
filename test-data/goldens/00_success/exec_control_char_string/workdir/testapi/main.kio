@@ -3,4 +3,4 @@ mod testapi/main;
 import testapi { type String }
 import testapi/io { fn print }
 
-pub fn main() { print("a\u0007b\bc\fd\n"[String]) }
+pub fn main() { print("a\u00077b\bc\fd﻿ e\n"[String]) }

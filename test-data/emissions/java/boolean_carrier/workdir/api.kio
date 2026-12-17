@@ -8,6 +8,8 @@ host fn left() -> Flag;
 
 host fn factory() -> . -> Flag;
 
+host fn fallback() -> . -> Flag;
+
 pub fn and_inline(left: Flag, right: Flag) -> Flag {
   __and__[Flag](left, .{ right });
 }
@@ -23,3 +25,7 @@ pub fn or_callback(left: Flag, right: . -> Flag) -> Flag { __or__[Flag](left, ri
 pub fn and_factory() -> Flag { __and__[Flag](left(), factory()) }
 
 pub fn or_factory() -> Flag { __or__[Flag](left(), factory()) }
+
+pub fn take_first() -> Flag { __if_then_else__[Flag][Flag](.t, factory(), fallback()) }
+
+pub fn take_second() -> Flag { __if_then_else__[Flag][Flag](.f, factory(), fallback()) }

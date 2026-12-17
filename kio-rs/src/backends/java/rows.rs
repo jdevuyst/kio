@@ -217,18 +217,7 @@ pub(super) fn render(
 }
 
 fn field_names(fields: &[BoundaryRowField<'_>]) -> Vec<String> {
-    // These zero-argument names are inherited even on a plain view class.
-    let reserved = [
-        "getClass",
-        "hashCode",
-        "clone",
-        "toString",
-        "notify",
-        "notifyAll",
-        "wait",
-        "finalize",
-    ];
-    let reserved = reserved
+    let reserved = super::OBJECT_NULLARY_METHODS
         .into_iter()
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();

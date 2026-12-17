@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 
+from branches import verify_branches
+
 
 def once(text, old, new):
     if text.count(old) != 1:
@@ -177,6 +179,70 @@ def reflected(here, src, budget):
     return "use vstd::prelude::*;\nverus! {\n" + budget + program + "}\n"
 
 
+def task_packets(execution, recur, template):
+    # Entry supplies the initial reading alongside an activity guard.
+    # The guard is used for cache eligibility and is absent from Task.
+    enter = body(recur, "enter_structural_recur_helper", "    ")
+    if (not enter.strip().startswith("let measure = initial_fuel_measure(fuel, self)?;")
+            or len(re.findall(r"\bmeasure\b", enter)) != 2
+            or not re.search(r"Some\(\(\s*measure,\s*StructuralRecurHelperGuard \{[^{}]*\},\s*\)\)\s*$", enter)):
+        sys.exit("review the source of the initial callback bounds")
+    if body(execution, "task", "    ").split() != ["self.tasks.push(task);", "Control::Task"]:
+        sys.exit("review how a handler is queued")
+    start = body(execution, "structural_recur", "    ")
+    start = once(start, "self.ctx.enter_structural_recur_helper(&fuel)",
+                 "initial_fuel_measure(&fuel, ctx)")
+    start = once(start, """Some((measure, guard)) => {
+                self.helpers.push(guard);
+                self.push_frame(Frame::StructuralHelper);""", "Some(measure) => {")
+    start = once(start, """None => {
+                *result =
+                    structural_recur_fault(structural_recur_initial_rejected_value(), self.ctx);
+                Control::Return
+            }""", "None => None,")
+
+    # The second path starts after a callback receives its two operands.
+    # Rejection records a fault and schedules no handler.
+    pattern = r"if let Value::StructuralRecur \{([^}]+)\} = callee\n        \{(.*?)\n        \}"
+    matches = re.findall(pattern, execution, re.S)
+    if len(matches) != 1:
+        sys.exit("review the evaluator's recursive call site")
+    fields, called = matches[0]
+    split, sep, run = called.partition("            if let Some(next)")
+    if not sep or not re.fullmatch(
+            r"\s*let \(fuel, input\) = match args\.into_product_pair_or_vec\(\) \{\s*"
+            r"Ok\(pair\) => pair,\s*Err\(args\) => \{.*?return Control::Return;\s*\}\s*\};\s*",
+            split, re.S):
+        sys.exit("review the supplied fuel and state")
+    advance = "let Callback {" + fields + "} = callee;\nif let Some(next)" + run
+    advance = once(advance, "structural_recursion::descending_fuel_measure(", "descending_fuel_measure(")
+    advance = once(advance, """*result = structural_recur_fault(
+                Value::Stuck(
+                    EvalRef::new(Value::StructuralRecur {
+                        root_measure,
+                        current_measure,
+                        step,
+                    }),
+                    vec![fuel, input].into(),
+                ),
+                self.ctx,
+            );
+            return Control::Return;""", "None")
+    advance = once(advance, "self.ctx", "ctx")
+
+    def task(text):
+        # A handle and its clone name the same step. Use a tuple for
+        # the three differently typed operands of the homogeneous array.
+        text = once(text, "Value::StructuralRecur", "Callback")
+        text = once(text, "self.task(", "Some(")
+        text = once(text, "EvalArgs::Three([", "(")
+        return once(text, "]),", "),")
+
+    start = once(start, "EvalRef::new(step.clone())", "step")
+    advance = once(advance, "step.unwrap_or_clone()", "step")
+    return once(once(template, "START", task(start)), "ADVANCE", task(advance))
+
+
 def subject(here, src, budget):
     recur = (src / "normalization/structural_recursion.rs").read_text(encoding="utf-8")
     parent = (src / "normalization.rs").read_text(encoding="utf-8")
@@ -186,6 +252,8 @@ def subject(here, src, budget):
         sys.exit("expected one arity successor")
     proof = (here / "fuel.rs.in").read_text(encoding="utf-8")
     proof = once(proof, "BUDGET", budget)
+    execution = (src / "normalization/execution.rs").read_text(encoding="utf-8")
+    proof = task_packets(execution, recur, proof)
     ast = (src / "ast.rs").read_text(encoding="utf-8")
     for name, source in (("Type", ast), ("Value", parent), ("ProjectedValueKind", fills)):
         diff = constructors(source, name) ^ constructors(proof, name)
@@ -208,7 +276,7 @@ def subject(here, src, budget):
 def verify(exe, folder, source, name, failure=None, *, alias=False):
     path = folder / f"{name}.rs"
     path.write_text(source, encoding="utf-8")
-    expected = 9 if alias else 29
+    expected = 9 if alias else 31
     # The nested loop must discharge both its progress and its exit obligations.
     options = ["--rlimit", "120"] if alias else []
     run = subprocess.run([exe, *options, "--edition", "2024", "--crate-type=lib", "--cfg", 'feature="surface"', path],
@@ -230,8 +298,16 @@ def main():
     result = "postcondition not satisfied"
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
+        verify_branches(sys.argv[1], src, work)
         verify(sys.argv[1], work, proof, "original")
         for name, old, new, failure in (
+            ("entry_slot", "current_measure: measure,", "current_measure: 0,", result),
+            ("restore_parent", "current_measure: next,", "current_measure,", result),
+            ("replace_root", "root_measure,\n                    current_measure: next,",
+             "root_measure: current_measure,\n                    current_measure: next,", result),
+            ("wrong_step", "step: step.clone(),", "step: 0,", result),
+            ("exchange_operands", "args: (recur, fuel, input),\n                });",
+             "args: (recur, input, fuel),\n                });", result),
             ("weak_root", "*next < root_measure", "*next <= root_measure", result),
             ("weak_current", "*next < current_measure", "*next <= current_measure", result),
             ("lost_contribution", "total.checked_add(measure)?", "total", invariant),
@@ -254,7 +330,7 @@ def main():
             if views.count(old) != (2 if name == "drop_appended" else 1):
                 sys.exit(f"review alias control {name}")
             verify(sys.argv[1], work, changed, name, failure, alias=True)
-    print("Verified value, projected and reflected fuel walks, callback bounds and representable arity successor.")
+    print("Verified value, projected and reflected fuel walks, callback tasks and representable arity successor.")
 
 
 if __name__ == "__main__":

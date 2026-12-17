@@ -36,7 +36,8 @@ use crate::backends::value_plan::{ValueCapture, ValuePlan, ValueStageShape, Valu
 use crate::pass::resolve::Package;
 
 use super::naming::{
-    NominalKind, namespace_class_name, shadows_support_package, shapes_class_name_fits,
+    NominalKind, OBJECT_NULLARY_METHODS, conflicts_with_object, namespace_class_name,
+    shadows_support_package, shapes_class_name_fits,
 };
 #[cfg(all(test, feature = "surface"))]
 use super::naming::{nominal_name, nominal_path};
@@ -1800,19 +1801,12 @@ pub(super) fn java_host_claims(
     use crate::backends::public_names::PublicNameClaim;
     let mut claims = Vec::new();
     let mut reserved = BTreeMap::<String, BTreeSet<String>>::new();
-    reserved.entry("getters".into()).or_default().extend(
-        [
-            "getClass",
-            "wait",
-            "notify",
-            "notifyAll",
-            "hashCode",
-            "toString",
-            "clone",
-            "finalize",
-        ]
-        .into_iter()
-        .map(str::to_owned),
+    reserved.insert(
+        "getters".into(),
+        OBJECT_NULLARY_METHODS
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
     );
     for (path, owner) in owners {
         let stem = owner_stem(path);
@@ -1853,19 +1847,7 @@ pub(super) fn java_host_claims(
         }
         for (name, erased) in &owner.functions {
             let preferred = java_public_item_name(name);
-            let invalid = erased.is_empty()
-                && matches!(
-                    preferred.as_str(),
-                    "getClass"
-                        | "wait"
-                        | "notify"
-                        | "notifyAll"
-                        | "hashCode"
-                        | "toString"
-                        | "clone"
-                        | "finalize"
-                )
-                || preferred == "equals" && erased.as_slice() == [true];
+            let invalid = conflicts_with_object(&preferred, erased);
             claims.push(PublicNameClaim {
                 id: host_claim("fn", path, name),
                 scope: scope.clone(),

@@ -352,6 +352,316 @@ exercise those operations through the compiler. The proof concerns
 offering the first equation. Its unification, later scheduling among
 pending operands and arbitrary macro bodies require their own arguments.
 
+### Joining unsolved goals
+
+The [solver](../../../kio-rs/src/pass/typecheck_core/goals.rs) may
+encounter two open slots with no type arguments. A caller requiring a
+monotype must retain this restriction even if the slot ends up identified
+with one that allows an entire universal. A universal **inside** a product
+or arrow is a different case.
+
+[GoalUnion.lean](GoalUnion.lean) numbers live goals along the current
+chain of owners by depth and then by slot. Let `root` follow existing
+aliases to the representative. A solution assigns a type to every slot,
+agrees at its representative and respects the representative's policy.
+Only the representative's policy matters for an open class.
+
+- `orient_goal_pair` makes the deeper goal point to the shallower one,
+  or the larger slot point to the smaller one for the same owner.
+  Thus redirecting the larger root to the smaller one cannot create
+  a cycle. Looking up the new representative redirects exactly the
+  old class of the larger root. The model records this lookup function
+  directly. No change to a peer scope is allowed.
+- `meet_goal_policies` writes the stronger restriction at both roots.
+  In the class that survives, the new restriction holds exactly when
+  both old ones do. Rechecking the current solutions also rejects a
+  conflicting whole scheme. The `equation` theorem proves that the new
+  solutions are exactly the old solutions satisfying this equality.
+  `exactSolutions` and `permutation` extend this to any list of such
+  equalities, regardless of order. This concerns the solution set,
+  not the order of diagnostics.
+- Each equation saves the first previous entry for each changed key,
+  including an absent entry. `transaction` proves restoration after
+  any number of writes to one key. Writes to other keys preserve it.
+  Applying this argument separately to bindings and policy meets
+  proves rollback of both maps in `finish_equation`.
+
+[The executable comparison](check_goal_union.py) extracts the orientation,
+policy combination, binding writes and undo operations. Two slots in
+each of two nested scopes give 16 ordered pairs. For each of 16 initial
+policy assignments and all three-pair sequences, commit the first
+equality, try the rest, roll back and retry. Compare representatives
+and restrictions with Lean and compare the two restored maps with the
+originals, including spans. The adapter supplies validated open slots,
+ancestor tests and lookup. The same solver's Rust tests exercise whole
+scheme rejection, nested universals, owner closure and rollback after a
+failed structural equation.
+
+This argument starts at open representatives. It does not authorize a
+new constraint to escape its scope or delay a macro observation. The
+kind, scope and occurrence checks on a proposed concrete solution are
+separate conditions.
+
+## Placing a receiver and projecting blocks
+
+Start at the [written stages](../../../specs/formal/elaboration.md#5-function-application).
+An occurrence is a position in the source. Equal types or repeated text
+do not merge positions. In [Splice.lean](Splice.lean), tag every ordinary
+occurrence with `some` and use `none` for the inserted receiver. Reverse
+the **order of packets** for a reverse splice, process the nearest one
+and put them back in source order. No argument list is reversed.
+
+- `forward` and `reverse` identify the selected packet. `positions` gives
+  the four placements. A missing packet gets just the receiver. An
+  explicit empty packet at the selected end fails.
+- `only` splits the original occurrence stream into two lists. The
+  result is exactly the first list, one receiver, then the second list.
+  The order is the argument order of the corresponding ordinary call.
+  For example `r.>>f(a)` evaluates the arguments as `a` then `r`.
+- An ordinary reverse splice takes at most the outermost value packet.
+  `outside` rules out crossing a type application or reopening a previous
+  splice. For a block call the eligible list is the whole written prefix.
+  `separate` proves that the last packet is combined with the projected
+  blocks while the blocks themselves remain separate and in order.
+
+In [the parser](../../../kio-rs/src/pass/parser/core.rs), a forward call
+consumes the callee path and type brackets before selecting its optional
+parenthesized list. Later lists are parsed by further iterations. In
+`split_left_call_splice` the guard accepts only an outer call without a
+type argument at its head. Every other left operand remains the callee.
+`splice_block_call` selects the first or last prefix before insertion.
+An absent prefix creates an empty stage for insertion. The rejection
+for an already written empty stage precedes insertion. Both paths use
+[`UfcsFlavor`](../../../kio-rs/src/ast.rs) to determine the side.
+
+[Block projection](../../../kio-rs/src/pass/block_projection.rs) normalizes
+the callee first, inserts the receiver and replaces the splice node by
+one ordinary application. The occurrence moves into the argument vector.
+It does not survive as a separate operand. For a block call the resolved
+descriptors determine the ordered labels and exposures. After checking
+arity and labels, `take_block_prefix` packs the last value stage, when
+present, before any projected block is added.
+
+### What runs inside a projected block
+
+[Blocks.lean](Blocks.lean) relates the neutral items to the projected
+instructions. `independent` characterizes product acceptance in both
+directions. Zero, one and multiple expressions give unit, the expression
+or a tuple in order. A binding cannot enter this packet. For a thunk or
+sequence, pop the final expression. Only a thunk admits an empty body.
+A binding cannot stand for the final expression. An action using `<-`
+requires a sequence.
+
+The compiler visits the earlier items backwards, wrapping the current
+body each time. `trailing` identifies this loop with a right fold.
+`correct` equates execution of the accepted body with interpretation of
+the source list from the front. The induction holds for every environment
+and answer type. An answer can carry a trace or a failure. For an ordinary
+let, pass the initializer's value to the pattern once per execution.
+For an inferred action, the fresh source let saves the value before
+calling the step. For an annotated action the step takes it directly.
+The rest of the computation is a function of the payload in either case.
+Induction gives equality for **each** payload. Thus the supplied step can
+invoke the continuation zero, one or several times. Existential opening
+uses the same argument with the supplied opener. A bare expression in a
+sequence uses a unit step. A thunk simply discards the intermediate result.
+
+This argument starts with the parsed structure, the resolved descriptor,
+fresh generated binders, and well-typed actions. It assumes ordinary
+evaluation, pattern extension and the indicated application of the bind
+function. It describes invocation of the projected function. The macro
+decides whether to emit an invocation at all.
+
+[Compiler comparisons](check_splice.py) exercise all four operators,
+earlier and later applications, a type boundary, nested splices, products,
+thunks, and sequence implementations that skip or repeat the continuation.
+The extracted Rust methods also consume receiver and argument identities
+at every width from zero through 128. The zero-width row means omission.
+The parser checks explicit empty lists separately.
+
+## Binding a goal without introducing a cycle
+
+The [occurrence proof](GoalOccurs.lean) takes the effective bindings
+visible in the current equation, including pending writes. Give every
+goal a vertex. An open goal has no outgoing edges. For a solved goal
+use every goal reference in its solution, including goals in arguments
+of another goal and under binders. A vertex is the whole goal identity,
+so slots at different owners are distinct even when their numbers agree.
+
+Start with a rank strictly decreasing on every edge. A finite acyclic
+store has such a rank by taking longest path lengths. In `path`, every
+member of the active recursion path outranks the current vertex. Hence
+the visited guard cannot suppress the first path to the sought goal.
+The depth parameter bounds the mathematical recursion. Rust uses the
+binding graph directly. On a negative return Rust removes each newly
+visited vertex before the next sibling. A positive return propagates
+straight out and the caller discards its fresh set.
+
+For an open goal, the [solver](../../../kio-rs/src/pass/typecheck_core/goals.rs)
+calls `occurs` before writing its solution. The candidate references are
+the roots of the search. If any reaches the goal, adding the new edge
+would force a strict rank decrease back to the same vertex. Conversely,
+raise the ranks of all vertices reaching the goal, including the goal,
+by one more than the greatest rank among the roots (use zero as the
+bound on an empty list). Every old edge into the raised set comes from
+another raised vertex. The new edges all go to unraised vertices below
+the new rank. Thus `safe` proves both directions. This decides cyclicity
+alone. Kind, scope and scheme checks can still reject a cycle-free type.
+
+[The comparison](check_goal_occurs.py) compiles the actual occurrence
+method, reference collector and type walk against a finite binding table.
+[Lean](GoalOccursExamples.lean) ranges over all 1,024 graphs with edges
+strictly descending in a fixed five-slot order, all 32 subsets of roots
+and all five needles. Rust varies the enclosing constructors and repeats
+references. This checks the traversal independently of lookup in an
+active transaction. The compiler test
+`direct_and_indirect_occurs_checks_are_atomic` also checks the store.
+
+## Following solved goals before a macro runs
+
+An expected result can refer to a solved goal whose solution mentions
+other goals. Reading just the first solution can hide a known scheme.
+Guessing a type for the last open slot can expose a scheme too soon.
+
+[Zonk.lean](Zonk.lean) uses a snapshot of the same effective bindings as
+the occurrence check. Give each goal its own number and use a rank that
+decreases along every edge. A scheme binds indices locally. Identify
+ambient rigid variables by their resolved identities, represented here
+as atoms. Where a solution enters a deeper scope, first check that its
+free variables keep those identities. The statements concern these type
+equations. Kind, scope and monotype restrictions can further restrict the
+solutions an elaborator accepts.
+
+1. Expand a slot by following its binding and rebuilding the children.
+   Keep an open slot unchanged. A depth strictly above the slot's rank
+   suffices by induction, since every child has smaller rank. Thus
+   `unfoldSlot` gives the recursive equation without any remaining depth
+   test. After expansion, only unbound slots can remain. A second
+   traversal has no effect.
+2. An assignment satisfying the snapshot interprets a binding exactly
+   as it interprets the bound slot. Induction gives the same equality
+   for full expansion. Conversely, give arbitrary types to residual
+   slots and source placeholders. Interpreting the expansion of each
+   slot under those choices satisfies every binding. These two maps
+   prove `results` in both directions, for repeated slots as well.
+3. The [selection theorem](Selecting.lean) says when a scheme is
+   independent of all remaining choices. Applying it to the expanded
+   tree proves `universal`. The result must be the same universal type
+   under every solution of the snapshot equations. An unresolved slot
+   that vanishes when its binding is expanded cannot prevent selection.
+
+In [the solver](../../../kio-rs/src/pass/typecheck_core/goals.rs),
+`binding` reads the pending delta, producer view and committed state in
+that order. Keep this view fixed during one traversal. `zonk_raw` visits
+type arguments and solutions, including the bodies of quantified types.
+A goal on the visiting stack cannot occur below its own solution by
+strict rank descent. Popping it allows a later sibling to mention the
+same goal again. For an applied goal, write a path or goal with arguments
+as left-associated applications. Appending arguments to a resolved head
+then gives exactly the tree reconstructed by `rebuild`. A rejected scope
+merge or a head that cannot accept the arguments is a separate failure.
+
+[The comparison](check_zonk.py) compiles the production traversal, argument
+append and open-goal search. For each of 7,203 snapshots, check a bare
+goal, a product with an applied goal and a scheme. Test unbound heads,
+resolved paths and heads with an existing argument. Compare the whole
+tree, the second traversal and whether a closed scheme is available.
+Two additional inputs require the cycle and invalid-head errors.
+The harness supplies compatible scopes and fixed bindings. It exercises
+the raw operations independently of whether a planner would construct
+each input. In particular, the compiler separately tests that a lexical
+binder can retain an ancestor goal while a planner cannot introduce an
+open goal under an arbitrary structural binder.
+
+### Which equations a macro can observe
+
+A partially solved callback can mention the same open type more than
+once. A successful binding must constrain all those occurrences. A
+failed attempt must leave them exactly as they were, even if it solved
+several goals before finding the contradiction.
+
+[GoalCommits.lean](GoalCommits.lean) follows a sequence of bindings.
+The state is an acyclic table together with a ranking witnessing
+acyclicity. Record each assignment as the original equation between
+an unbound slot and a type expression. Keep that equation even though
+[bind_goal](../../../kio-rs/src/pass/typecheck_core/goals.rs) stores
+the result of following the current bindings on the right.
+
+1. The outgoing edges of the assigned slot are the references in that
+   expanded type. No other outgoing edges change. The
+   [occurrence test](#binding-a-goal-without-introducing-a-cycle)
+   succeeds exactly when a ranking exists for the next table. Under the
+   other admission checks this gives a valid next state (`progress`).
+2. In any solution of the old equations, expanding the right side makes
+   no difference. Conversely, every solution of the new table satisfies
+   the old equations since the written slot was free. Therefore adding
+   the original equality characterizes the new solutions in both
+   directions. Induction gives the statement for a sequence (`all`).
+3. Apply the previous section's characterization of a known universal to
+   those solutions. Once every solution gives the same universal, further
+   accepted equations cannot change it. Two accepted orders of the same
+   assignments give the same observation, including absence. Their
+   intermediate observations can differ. This concerns the information
+   available at an observation point. It gives no permission to let an
+   earlier macro observe the eventual answer.
+4. On rejection, project the actual first-write undo log onto any slot.
+   The [rollback proof](GoalUnion.lean) restores its prior binding,
+   including absence. Function extensionality gives the entire previous
+   snapshot. By the characterization in terms of solutions, `retry`
+   gives the same observation even if the witness of acyclicity differs.
+
+The assignments here are effective writes to free slots after resolving
+the applicable owner and aliases. The argument assumes the same ambient
+rigids and admitted kind, scope and whole-scheme policy. An equation on
+an occupied slot must first be decomposed or checked against that slot.
+The theorem does not assert that every order passes those separate
+checks or exposes the same intermediate information.
+
+The Rust test `whole_scheme_visibility_tracks_only_committed_equations`
+uses three slots with permission to hold a whole scheme. It links the
+first two, links the last two and fixes the last at the polymorphic
+identity type. In all six orders and both orientations of each equation
+it asks the production solver for the first slot at each prefix. A trial
+supplies the missing equations followed by an incompatible unit type.
+After rejection the probe must still see an open slot. A successful
+retry completes the result and a later contradiction must leave that
+exact scheme available.
+
+### Solving the same equations in different orders
+
+Two runs can start with the same constraints and write very different
+bindings. For instance, linking two open slots in opposite directions
+changes which slot gets written. Decomposing a product can expose a
+contradiction only after one of its components has been bound.
+
+[GoalWork.lean](GoalWork.lean) keeps the pending equations with the
+table. A solution satisfies both. Each step preserves precisely that
+set of solutions (`exactSolutions`). The proof uses injectivity of the
+type constructors for decomposition and the preceding binding result
+when moving an equation into the table. Binders of matching schemes
+share a common numbering and kind.
+
+Consequently two successful runs give the same answer to a query about
+a universal type even if the input equations were permuted and their
+sides reversed independently (`independent`). A proper occurrence of a
+slot inside its own proposed value would make a finite type strictly
+larger than itself. A disagreement between fixed outer constructors
+survives every assignment. Either conflict rules out success in every
+ordering (`exclusive`), since an acyclic final table always has a
+solution. A slot equated with itself imposes no constraint.
+
+This argument concerns structural equations after scope alignment.
+It leaves kind checking, escape checks and permission to bind a whole
+scheme with the solver. It compares observations at completion. In
+particular, a macro observing an earlier prefix can have less information.
+
+The production test `decomposed_constraints_detect_conflicts_in_either_order`
+equates a product containing a repeated slot with a product of two
+other slots. In all eight orders and orientations it forces a cycle,
+then a constructor clash, then a valid binding. Each failed attempt
+must leave no writes. Both sides of the final equation must resolve
+to the same expected closed type.
+
 ## Admitting a written annotation before checking it
 
 Suppose a provider defines `type Inner[A][B] = ([X] A -> X) & ([Y] B -> Y)`

@@ -137,6 +137,39 @@ at those witnesses. The projector yields the continuation encoding and
 keeps the witnesses hidden. The same atom interpretation can be used
 throughout a list of explicit declarations.
 
+### Passing a constructor through recursion
+
+A constructor argument can still expect more arguments. Consider
+`N[*F]: F[. & .] | N[F]`. If we pass `Pair[A]` as `F`, the left arm
+uses `Pair[A][. & .]`. Following the right arm must preserve that same
+choice for a later left arm. Reading `F` only at the empty argument list
+would lose the ability to supply the second argument.
+
+In the [resolved component](../../verification/lean/KioPrime/Component.lean),
+`specialized` shows that the arguments already supplied precede those
+provided later. `forward` proves this at every argument position of a
+recursive call. The order proof compares the resulting families at
+**every** remaining argument list, reversing direction at a negative slot.
+A proper argument needs only the empty list. `proper` makes that
+restriction explicit in the [first-order link](../../verification/lean/KioPrime/Linkage.lean).
+It leaves variance unchanged.
+
+`atFamilies` gives the constructor and projector rules for arbitrary
+resolved argument families. The [dictionary example](../../verification/lean/KioPrime/NormalizationExamples.lean)
+derives the equation for `N` from its positive tree and proves strong
+normalization of a client that builds the left arm, wraps it in the right
+arm and projects the result. Its pair argument can inhabit any candidate
+for `A`. The example starts with resolved constructor arguments. The
+explicit typechecker in Lean accepts proper arguments in type applications.
+The higher-kinded slot of a named declaration uses the resolved argument
+proof and the compiler's kind check.
+
+Both compilers check that client and reject swapping the arguments of
+`Pair` or dropping the captured `A` at the recursive call. The proof
+check also reverses a prefix and discards the remaining arguments
+independently. Each wrong interpretation computes its expected witness
+before its proof fails.
+
 ## Linking explicit declarations
 
 [Declarations.lean](../../verification/lean/KioPrime/Declarations.lean)
@@ -164,6 +197,314 @@ It requires resolution to retain each earlier binding when assigning slots.
 The substitution describes unfolding for the normalization argument. It
 does not evaluate a host action when binding a function.
 
+## Linking constructors and accessors
+
+Suppose a module imports `Box.mk` and `Box.get` for the declaration
+`Box[A] <X> <Y>: A & X & Y`. At a use of `Box[.]` the constructor
+takes two more type arguments. The accessor keeps both types hidden.
+It accepts the box and returns a function that takes a result type and
+a handler polymorphic in `X` and `Y`. Swapping the two witnesses in
+only one signature would break the connection between the operations.
+
+[Linkage.lean](../../verification/lean/KioPrime/Linkage.lean) derives the
+interpretation of each imported operation. The argument has three parts.
+
+1. `Fits` matches the explicit payload to the tree checked for positivity.
+   Under `n` binders an outer parameter is lifted `n` times. A local
+   binder must be one of those `n`. At a recursive use each argument
+   supplies a proper type, read at the empty spine just as in the
+   interpretation of type application. `corresponds` proves agreement
+   by induction on this match. `layout` uses the simultaneous equations
+   to identify the resulting candidate at the nominal instance.
+2. `scheme_eq` interprets the constructor at every choice of witnesses.
+   `answer_eq` interprets the accessor result as the same hidden package.
+   Its fresh answer binder shifts the outer parameters without capturing
+   a witness. Quantifying over every answer family at the empty spine
+   covers every answer candidate because each admits a constant family.
+   `direct` and `expose` prove nonempty reduction to the direct payload
+   or the erasure of the typed continuation, respectively.
+3. `Bindings` adds each operation independently at its full signature.
+   `realizes` handles the public type parameters before any caller selects
+   an instance. `package` derives validity of the linked environment and
+   termination for every entry of an accepted declaration list. Neither
+   a constructor nor an accessor has to be assumed computable.
+
+This is a proof about resolved slots. It assumes the correct set of
+visible members, atom identities, kinds and declaration order. Other
+opaque imports are neutral. The equality of candidates is internal to
+the proof and supplies no coercion to a program.
+
+### Deriving the signature and the recursive equation together
+
+A resolved component gives each declaration a slot, a list of hidden
+binders in declaration order and a payload. In
+[Payloads.lean](../../verification/lean/KioPrime/Payloads.lean), each
+occurrence in the payload refers to an outer parameter, a local binder,
+an earlier type or an application of a member of the current component.
+The row records the member occupying its slot. A recursive reference
+must supply one argument for each public parameter of that member.
+
+Two computations read the same row. `code` builds the explicit type
+at the caller's arguments. `equation` builds the tree used for positivity
+and the simultaneous equations. The proof of `agrees` is by induction
+on occurrences. For an outer argument the explicit path lifts it past
+the local binders, while the equation uses its original slot. A local
+index always refers to one of those binders. At a recursive occurrence
+the explicit path applies the atom to an ordered list. For every member
+parameter, looking up its position in that list gives the argument
+translated for the same position of the equation.
+
+`signature` shows that wrapping the body quantifies the hidden kinds
+in order and lifts the public result once per binder. Both computations
+therefore agree on the hidden part, including the direct case with no
+hidden binders. `exports` derives the constructor and projector entries
+without requiring a separate correspondence proof for each declaration.
+It gives the meaning of either operation when visible. It grants no
+access to an inaccessible member.
+
+The linked examples use this derivation for the two-witness box and for
+two successive components. Both compilers check the complete calls,
+the exchanged constructor arguments, the exchanged handler parameters
+and the missing inner constructor. The proof gate also changes the slot
+of a recursive occurrence, captures an outer parameter, exchanges the
+sides of an arrow and erases a hidden binder's kind. Each change must
+compute its witness and break the respective theorem.
+
+## Unfolding one reference at a time
+
+The linked argument substitutes earlier definitions before computation.
+It would be unsound to conclude from that fact alone that interleaving
+unfolding and reduction must also terminate. Replacing a reference with
+its definition would look like equality after substitution. Equality
+cannot rule out an infinite sequence of lookups.
+
+[Unfolding.lean](../../verification/lean/KioPrime/Unfolding.lean) uses a
+table of optional bodies. Bindings for locals and opaque host operations
+have no body. A constructor or accessor supplies its closed implementation.
+An ordinary declaration can refer to earlier entries. Inserting a slot
+shifts the free references of every body, including the new one.
+
+1. Interpret each use of a definition by applying a lambda that ignores
+   its argument to unit. The lambda body is the interpretation of the
+   definition shifted under the new binder. This term is in the same
+   candidate as the interpreted definition. One beta step recovers it.
+2. `Models` requires just such a step for each entry with a body.
+   `enter` proves this after inserting a local. `declare` proves it after
+   adding an ordinary definition. `initial` uses the fact that the
+   constructor and accessor implementations are closed even for
+   existential payloads and several public type parameters.
+3. `simulate` takes **every** allowed reduction, including unfolding
+   below a binder or inside either operand of an application, to one
+   or more beta steps. `expansion_ok` supplies both the table invariant
+   and the computability of the interpretation by induction on the
+   accepted declarations.
+4. `use` transfers accessibility to the original expression, with its
+   references still present, for any resolved `Checked` derivation.
+   `package` derives it directly from an accepted explicit client and
+   the checked positive component. `Vault.unfoldClient` applies this
+   result to a call that opens a box with two hidden witnesses.
+
+The extra lambda is part of the termination proof. It changes neither
+generated code nor the order in which a host is called. The reduction
+relation permits pure computation in more places than the evaluator.
+An opaque host call has no unfolding step.
+
+## Assembling independently checked modules
+
+Consider modules in dependency order. Number the resolved declarations
+by origin, with distinct numbers for different declarations even when
+their signatures coincide. Each module checks its bodies against its own
+ordered list of imports and its preceding definitions. The package has a
+different list. It includes definitions the module never imported.
+
+[Modules.lean](../../verification/lean/KioPrime/Modules.lean) takes these
+resolved lists as input. A port pairs the number and signature. The next
+module can join the package if every requested port occurs in the current
+list and its local check succeeds. The header checks supply visibility
+and distinct origins. Membership alone says nothing about visibility.
+
+1. `origin` locates the **same port** in the package. Projecting to types
+   gives the lookup needed for weakening. Two generic functions with
+   identical types can still return different arguments.
+2. After each definition, extend the renaming by leaving slot zero fixed
+   and shifting the old range by one. `shift_local` and `shift_import`
+   give its action after any number of definitions. The term renaming
+   lifts again at each local binder. `accepted` preserves the local check.
+3. `sameBody` compares fully linked, erased expressions. Linking after
+   renaming gives exactly the expression obtained by linking against the
+   projection of the package environment onto the requested imports.
+   The proof commutes substitution with renaming, then extends both
+   environments with the same expression. This includes references to
+   earlier definitions in the same module.
+4. `assembled` concatenates the checks and computes the final layout.
+   `normalizes` applies the unfolding theorem to a separately checked
+   client that uses any subset of this layout. It retains the hypotheses
+   on recursive components and the initial bindings. No reduction order
+   or eager expansion of the client is required.
+
+The argument concerns explicit terms after resolution. The compiler
+comparison varies import order, qualified and item imports, and unrelated
+exports in two providers. Both compilers must accept all eight packages.
+A surface equivalence claim observes which argument the selected function
+returns through a closure. Redirecting the call must break that claim.
+Two proof controls select by type alone and move a local reference as
+though it were an import.
+
+### Resuming a linked client
+
+The [resumption proof](../../verification/lean/KioPrime/Resumption.lean)
+keeps the types of the definition bodies. Start with the supplied
+operations as variables. Substitute earlier definitions simultaneously
+into the next body and assign the result slot zero. This describes the
+meaning of an occurrence without running any unused definition. By
+induction over the assembled list, `installAll` gives each new slot its
+declared type and retains all earlier typings one slot farther out.
+`loaded` uses the port renaming above and substitutes the definitions
+into a separately checked client. Its remaining free slots have exactly
+the original external context.
+
+A local step contracts the next strict redex. Induction on the surrounding
+context lifts that contraction to a compatible step on the whole term.
+A reply replaces a call in the same kind of context. The callee's actual
+function type fixes the expected result. This need not be the result of
+the whole expression. In `outer(inner(()))`, for example, the first
+reply has to provide the input to the outer call. The second supplies
+the result. If a reply packages a hidden payload, `hiddenReply` derives
+the typing of the exposed answer from the witness list and payload typing.
+
+`maintained` preserves the linked client's type through every finite
+sequence of local steps and such replies. Apply strong normalization to
+the current term. Every local step decreases accessibility, so a sequence
+of local evaluation steps must end. At each endpoint, safety gives either
+a value or a host request with a typed argument and a continuation that
+accepts every correctly typed reply. `client` proves this after any
+finite interaction. It gives no deadline for a host operation and puts
+no bound on the number of interactions initiated by a host.
+
+This is the explicit term judgment. A reference must resolve to its
+declared port, and a native response must actually represent its result
+type. The [backend argument](../../verification/lean/KioSurface/Backend.md#declared-results-of-effectful-calls)
+checks the latter obligation at the representation boundary. The model's
+external replies do not perform silent unfolding of definitions.
+
+### Opening a reply without changing its payload
+
+A typing result alone would allow two variables of the same type to
+trade places. [Opening](../../verification/lean/KioPrime/Opening.lean)
+also proves an equality of terms. A caller waiting for the exposed
+answer supplies a result type and a continuation. Once the continuation
+is a value, two local steps pass it precisely the hidden type arguments
+in declaration order and the original payload. This holds inside any
+strict evaluation context.
+
+The first step removes the fresh result binder. Each lifted witness
+recovers its original type. The second substitutes the continuation.
+To see why the payload survives, generalize its shift and the later
+substitution to any pair of maps that send each original variable to a
+slot and that slot back to the same variable. Crossing a value binder
+fixes zero and shifts both sides of each older correspondence. Crossing
+a type binder lifts both maps and increments the type substitution
+depth. Induction on the payload restores every variable and annotation,
+even inside closures. The handler slot cannot capture any of them.
+
+`receive` starts one step earlier, when a typed host call is waiting.
+It combines that reply with both contractions, preserves the caller's
+type and reaches a value or the next typed request in finitely many
+local steps. It assumes the host supplies witnesses and a payload of
+the declared types. It does not require the host to return.
+
+In the [Rust evaluator](../../kio-rs/src/normalization/nominal.rs)
+a partial constructor retains its type applications. At full arity
+the outermost application is the last hidden operand. Walk back by
+the hidden arity and reverse the collected list. `witnesses` proves
+this strips exactly the public prefix. Projection checks constructor
+identity before recovering the stored payload. The generated closure
+captures that value in slot zero, takes the result type and handler in
+the next two slots and applies the handler to the recovered types in
+order, then to slot zero. This realizes the two substitutions above
+with lexical slots. The result type never becomes a hidden operand.
+
+The [compiler comparison](../../verification/lean/KioSurface/check_equiv.py)
+uses a partially applied constructor and an opaque observer with two
+through four hidden types and zero through two public parameters. It
+compares each opening to a direct call. Reversing the type and value
+pairs together remains well typed. So does substituting a different
+variable at the first type. Both must fail equivalence in every case.
+
+### Adding an export before a chain of clients
+
+[Growth.lean](../../verification/lean/KioPrime/Growth.lean) compares two
+layouts by the linked expression at each existing origin. The slots can
+differ. Inserting a fresh key preserves this relation because every old
+slot moves one position and still holds its prior expression. The inserted
+expression can be arbitrary. This step concerns references to existing
+declarations and grants no permission to use an ill-typed new definition.
+
+Project each layout onto a module's resolved imports. The projected
+environments agree up to the end of its context. `confined` proves that
+a typed term can observe no other position, including below either kind
+of binder. Thus the first definition links to equal expressions on the
+two sides. Prepending these equal expressions preserves the relation,
+and lifting both renamings fixes the new local. Induction handles the
+rest of the block and then the remaining modules.
+
+`extension` concludes both admission of the original suffix and equality
+of the fully linked client expressions. It needs no equality of the
+numerical slots or of unrelated providers. The premise is that the
+existing consumers retain their resolved imports. Header admission and
+origin assignment justify this premise separately. The result concerns
+the meaning of a linked expression under substitution, without asserting
+that two arbitrary interactions with an external host get equal replies.
+
+## Linking several recursive components
+
+A later group of type declarations can mention an earlier one in its
+payload. Computing equations for just the later group does not explain
+why an accessor imported from the first group retains its meaning.
+[Components.lean](../../verification/lean/KioPrime/Components.lean)
+proves the required invariant for a sequence of groups. A group can have
+any number of mutually recursive members and uses the simultaneous
+[equations](#deriving-the-recursive-equations).
+
+Keep the set of atom slots whose interpretation has been fixed. Say an
+environment is ready if its values are computable at their declared types
+under **every** interpretation agreeing on those slots and its reducible
+imports are closed under substitution. Initially every external entry is
+a neutral reference. No equation for an opaque host operation is assumed.
+
+Process the components in dependency order. A new component may occupy
+only fresh slots. Resolve a mention of a previous component using its
+existing interpretation. A recursive occurrence inside this group uses
+a member of the simultaneous equation. Solve the equation from the
+inferred variances and positivity checks. The resulting interpretation
+agrees on the old slots, so all earlier entries retain their validity.
+
+For each newly supplied constructor or projector, check that all atom
+references in its type belong to the enlarged set. This includes both
+sides of type application and the body under every type binder. Induction
+on the type proves its interpretation cannot change in a subsequent
+extension. The [capability argument](#linking-constructors-and-accessors)
+therefore supplies computability under every such extension. The new
+lookup is closed under substitution, and earlier lookups remain closed
+when their indices shift. This last fact matters when a reference is
+unfolded under a binder.
+
+The result of `step` is again a ready environment, so induction on the
+finite component order discharges the initial environment premise of
+`client`. The latter composes module assembly with stepwise unfolding.
+The argument assumes resolved component membership, fresh numbering and
+correct correspondence between each payload and its variance tree.
+It does not identify an abstract type with its payload in the typechecker.
+
+[The example](../../verification/lean/KioPrime/ModulesExamples.lean)
+wraps the identity function in an inner type and that value in an outer
+type. Each belongs to a different component. The example derives
+normalization from the two constructor bindings. Both compilers must
+accept the nested application and reject bypassing the inner constructor.
+The surface comparison invokes the recovered function after projecting
+both values. The proof controls omit the second half of a dependency,
+forget an earlier slot and allow overwriting an occupied slot.
+
 ## Correspondence and checks
 
 The [driver](../../verification/lean/KioPrime/NormalizationExamples.lean)
@@ -175,6 +516,9 @@ input and one under an abstract constructor.
 The declaration examples render the same entries checked in Lean as
 source for both compilers. They apply a polymorphic identity to a pair,
 add a caller and try an incorrect specialization at unit.
+The linked box example instantiates the two hidden arguments with unit
+and a pair. Both compilers check the client and reject separate swaps
+of the constructor arguments and the handler's payload fields.
 
 The first theorem starts with the existing `HasType` derivation. The second
 starts after resolution and interpretation. For the recursive trees above,
@@ -190,3 +534,6 @@ The Lean-only command is `sh verification/lean/check.sh --model-only`.
 The gate checks the [axiom lists](../../verification/lean/KioPrime/normalization-axioms.expected)
 and rejects a missing type-application stage, exchanged injection handlers,
 a covariant function input and a covariant abstract argument.
+For linked members it also detects a missing witness stage, an unwrapped
+payload, disclosure of the hidden type, capture of a public parameter
+and a divergent import substituted for the linked value.

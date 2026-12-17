@@ -1,4 +1,4 @@
-"""Project the REPL's publication guards, source choice and unload decisions."""
+"""Project the REPL's session transitions, prompt search and purity retry."""
 from pathlib import Path
 import re
 import subprocess
@@ -17,6 +17,41 @@ def once(source, old, new):
     if source.count(old) != 1:
         sys.exit(f"review REPL operation {old!r}")
     return source.replace(old, new)
+
+
+def wrapper(expr, here):
+    # Membership of the injective decimal spelling is membership of its suffix.
+    unique(expr, r"let mut occupied = HashSet::new\(\);\s*"
+                 r"collect_identifiers\(original, &mut occupied\);\s*"
+                 r"collect_identifiers\(expr_src, &mut occupied\);\s*let mut n = start;")
+    search = unique(expr, r"fn fresh_wrapper_name\(.*?(let mut n = start;.*?\n    })\n}")
+    search = once(search, 'let candidate = format!("_expr{n}");', 'let candidate = n;')
+    guard = unique(search, r"(assert_ne!\(\s*n, start,\s*\"[^\"]*\"\s*\);)")
+    search = once(search, guard, "assert(n != start);")
+
+    # Keep both calls and their branches. Each wrapper has its own parse
+    # result. Each analysis depends on the selected overlay, even on retry.
+    retry = unique(expr, r"fn query_expr_purity_for_repl\(.*?(let pure_wrap = .*?)\n}")
+    for mode, suffix, bit in [("pure", "_pure", "true"), ("ordinary", "", "false")]:
+        retry = once(retry, f"let {mode}_wrap = SyntheticWrap::build{suffix}(&original, expr_src, n);",
+                     f"let {mode}_wrap = {bit};")
+        retry = once(retry, f"{mode}_wrap.authenticate_parse_shape(original_item_count)?;",
+                     f"{mode}_shape?;")
+    retry = once(retry, "let (root, mut overlay) = session.query_sources(&module_file, &pure_wrap.source);",
+                 "let mut overlay = pure_wrap;")
+    retry = once(retry, "overlay.insert(module_file.clone(), ordinary_wrap.source.clone());",
+                 "overlay = ordinary_wrap;")
+    analysis = "analyze_root_typed_with_overlay(root, &overlay)"
+    if retry.count(analysis) != 2:
+        sys.exit("review purity analyses")
+    retry = retry.replace(analysis, "(if overlay { pure } else { ordinary })")
+    retry = once(retry, "ordinary_wrap.classify_failure(&failure, &module_file)", "failure")
+    code = (here / "wrapper.rs.in").read_text(encoding="utf-8")
+    if search.count("loop {") != 1:
+        sys.exit("review wrapper name loop")
+    head, body = search.split("loop {")
+    code = once(once(code, "HEAD", head + "loop"), "BODY", "{" + body)
+    return once(code, "RETRY", retry)
 
 
 def project(here):
@@ -58,7 +93,7 @@ def project(here):
     template = (here / "session.rs.in").read_text(encoding="utf-8")
     for key, value in [("SOURCE", source), ("REFRESH", refresh), ("LOAD", load), ("RETAIN", retain)]:
         template = once(template, key, value)
-    return template
+    return template, wrapper(expr, here)
 
 
 def verify(directory, name, source, negative=False):
@@ -75,7 +110,7 @@ def verify(directory, name, source, negative=False):
 
 
 def main():
-    program = project(Path(__file__).resolve().parent)
+    program, prompt = project(Path(__file__).resolve().parent)
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         verify(folder, "session", program)
@@ -86,7 +121,17 @@ def main():
             ("stale_owner", "*via = owner;", "let _ = owner;"),
         ]:
             verify(folder, name, once(program, old, new), True)
-    print("Verified REPL source selection, inventory, refresh, load and implicit ownership.")
+        verify(folder, "wrapper", prompt)
+        for name, old, new in [
+            ("occupied", "if !occupied.contains", "if occupied.contains"),
+            ("reuse_first", "return candidate;", "return start;"),
+            ("retry_pure", "overlay = ordinary_wrap;", "overlay = pure_wrap;"),
+            ("skip_retry_shape", "ordinary_shape?;", "pure_shape?;"),
+            ("ignore_pure_error", "else { ordinary }).is_ok()", "else { ordinary }).is_err()"),
+            ("drop_diagnostic", "Err(failure) => Err(failure)", "Err(_) => Err(0)"),
+        ]:
+            verify(folder, name, once(prompt, old, new), True)
+    print("Verified REPL sessions, wrapper freshness, search termination and purity retry.")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,4 @@
+'Kio.Backend.Boolean.order' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Boolean.retains' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Boolean.literal' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Boolean.operators' depends on axioms: [propext, Quot.sound]

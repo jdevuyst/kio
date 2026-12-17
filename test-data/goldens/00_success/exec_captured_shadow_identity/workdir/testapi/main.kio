@@ -1,0 +1,26 @@
+mod testapi/main;
+
+import testapi { type String }
+import testapi/io { fn print }
+import testapi/origin as q;
+
+fn class() -> String { "function\n"[String] }
+
+fn capture(q: String, q_n2: String) -> . -> String {
+  let class = class();
+  let before = .() -> String { class };
+  let class_ = .() -> String { q };
+  let q = q.class();
+  let class = .() -> String { q };
+  print(before());
+  print(class());
+  print(q_n2);
+  class_;
+}
+
+pub fn main() {
+  let saved = capture("first\n"[String], "A\n"[String]);
+  let later = capture("second\n"[String], "B\n"[String]);
+  print(saved());
+  print(later());
+}

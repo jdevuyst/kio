@@ -384,6 +384,10 @@ numeric types, or `java.math.BigInteger`); it does not merge declarations.
 Two declarations may select the same Java class and still remain separate
 generic positions.
 
+Literal construction and Boolean tests must succeed without side effects
+for every valid input. For example, if Kio already knows a condition is
+false, it can skip the calls that construct and test that Boolean.
+
 A Kio literal reaches one of these bindings only when the literal's lexical
 category is admitted by that exact declaration's role. An explicit literal
 annotation or concrete local context selects the declaration. Selection cannot

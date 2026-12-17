@@ -1,0 +1,86 @@
+use vstd::prelude::*;
+
+verus! {
+
+// Abstract checked values, reflected types and binders by identity. The
+// arguments to a final constructor are observable even if it fails.
+type Value = usize;
+type ReflectedType = usize;
+
+enum Built {
+    Boolean(Value),
+    Either(usize, usize, usize, usize, usize, usize, usize, usize),
+    Conditional(Option<usize>, bool, Value, Value),
+    Projected(usize, Value, Value),
+}
+
+FINISH
+
+struct Facts {
+    checked: bool,
+    agrees: bool,
+    compiled: bool,
+    name: usize,
+    payload: usize,
+}
+
+spec fn valid(f: Finish) -> bool {
+    match f {
+        Finish::Either { left_body, right_name, .. } => left_body.is_some() == right_name.is_some(),
+        Finish::ProjectedEither { left, right, .. } => left.is_some() != right.is_some(),
+        _ => true,
+    }
+}
+
+spec fn calls(f: Finish) -> nat {
+    match f {
+        Finish::Either { left_body: None, .. } |
+        Finish::Conditional { left: None, .. } |
+        Finish::ProjectedEither { left: None, .. } => 2,
+        _ => 1,
+    }
+}
+
+spec fn response(f: Finish, b: Value, x: Facts) -> Step {
+    match f {
+        Finish::Boolean => Step::Done(Some(Built::Boolean(b))),
+        Finish::Either { left_ty, right_ty, result_ty, value, left_name, left_body, right_name } =>
+            if !(x.checked && x.agrees) {
+                Step::Done(None)
+            } else if left_body.is_some() {
+                Step::Done(Some(Built::Either(left_ty, right_ty, result_ty, value, left_name,
+                    left_body.unwrap(), right_name.unwrap(), b)))
+            } else {
+                Step::Next(Finish::Either { left_ty, right_ty, result_ty, value, left_name,
+                    left_body: Some(b), right_name: Some(x.name) }, Some(x.payload))
+            },
+        Finish::Conditional { direct_type, projected, left } => match left {
+            Some(l) => Step::Done(Some(Built::Conditional(direct_type, projected, l, b))),
+            None => if !x.compiled || x.checked {
+                Step::Next(Finish::Conditional { direct_type, projected, left: Some(b) }, None)
+            } else {
+                Step::Done(None)
+            },
+        },
+        Finish::ProjectedEither { prepared, right, left } => match left {
+            Some(l) => Step::Done(Some(Built::Projected(prepared, l, b))),
+            None => Step::Next(Finish::ProjectedEither { prepared, right: None, left: Some(b) }, right),
+        },
+    }
+}
+
+impl Finish {
+    fn resume(self, body: Value, facts: Facts) -> (step: Step)
+        requires valid(self),
+        ensures
+            step == response(self, body, facts),
+            match step {
+                Step::Next(next, _) => valid(next) && calls(next) + 1 == calls(self),
+                Step::Done(_) => true,
+            },
+    {
+RESUME
+    }
+}
+
+}

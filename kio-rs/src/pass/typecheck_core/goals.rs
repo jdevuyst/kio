@@ -18325,6 +18325,142 @@ mod tests {
     }
 
     #[test]
+    fn decomposed_constraints_detect_conflicts_in_either_order() {
+        // A & (A -> .) = B & C. Equating C with B forces an infinite
+        // type. Equating C with unit clashes with the arrow instead.
+        for swap in [false, true] {
+            for flips in 0..4 {
+                let mut store = GoalStore::new();
+                let root = owner(&mut store, RigidScope::new());
+                let [a, b, c] = [(); 3].map(|()| goal(&mut store, root, Kind::Star));
+                let scoped = |ty| scoped_canonical(&store, root, ty);
+                let lhs = scoped(product(goal_type(a), function(goal_type(a), unit())));
+                let rhs = scoped(product(goal_type(b), goal_type(c)));
+                let mut delta = store.begin_delta(root, sp()).unwrap();
+                let context = ctx();
+                let constraints = |answer| {
+                    let mut equations = [
+                        (lhs.clone(), rhs.clone(), sp()),
+                        (scoped(goal_type(c)), scoped(answer), sp()),
+                    ];
+                    for (i, (left, right, _)) in equations.iter_mut().enumerate() {
+                        if flips & (1 << i) != 0 {
+                            std::mem::swap(left, right);
+                        }
+                    }
+                    if swap {
+                        equations.reverse();
+                    }
+                    equations
+                };
+                for bad in [goal_type(b), unit()] {
+                    store
+                        .constrain_equations_atomically(&mut delta, constraints(bad), &context)
+                        .unwrap_err();
+                    assert!(delta.writes.is_empty());
+                }
+                store
+                    .constrain_equations_atomically(
+                        &mut delta,
+                        constraints(function(unit(), unit())),
+                        &context,
+                    )
+                    .unwrap();
+                let expected = scoped(product(unit(), function(unit(), unit())));
+                for side in [lhs, rhs] {
+                    let solved = store
+                        .try_zonk_goal_free(&delta, side, &context)
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(solved.ty().as_type(), expected.ty().as_type());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn whole_scheme_visibility_tracks_only_committed_equations() {
+        // Three independent orientations and every order of the same
+        // two links and one scheme binding. A failed batch may expose the
+        // scheme internally but must restore the exact open prefix.
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            for flips in 0..8 {
+                let mut store = GoalStore::new();
+                let root = owner(&mut store, RigidScope::new());
+                let context = ctx();
+                let [a, b, c] = ["A", "B", "C"].map(|label| {
+                    store
+                        .alloc_goal(
+                            root,
+                            Kind::Star,
+                            GoalSolutionPolicy::PolytypeAllowed,
+                            GoalOrigin::named(sp(), GoalRole::TypeArgument, label),
+                        )
+                        .unwrap()
+                });
+                let scoped = |ty| scoped_canonical(&store, root, ty);
+                let id = scoped(forall(
+                    "T",
+                    function(path(&["T"], Vec::new()), path(&["T"], Vec::new())),
+                ));
+                let endpoints = [
+                    scoped(goal_type(a)),
+                    scoped(goal_type(b)),
+                    scoped(goal_type(c)),
+                    id.clone(),
+                ];
+                let equation = |i: usize| {
+                    let l = endpoints[i].clone();
+                    let r = endpoints[i + 1].clone();
+                    if flips & (1 << i) == 0 {
+                        (l, r, sp())
+                    } else {
+                        (r, l, sp())
+                    }
+                };
+                let observe = |delta: &GoalDelta| {
+                    store
+                        .try_zonk_goal_free(delta, endpoints[0].clone(), &context)
+                        .unwrap()
+                };
+                let mut delta = store.begin_delta(root, sp()).unwrap();
+                for (done, index) in order.into_iter().enumerate() {
+                    assert!(observe(&delta).is_none());
+                    let trial = order[done..].iter().copied().map(equation).chain([(
+                        endpoints[0].clone(),
+                        scoped(unit()),
+                        sp(),
+                    )]);
+                    store
+                        .constrain_equations_atomically(&mut delta, trial, &context)
+                        .unwrap_err();
+                    assert!(observe(&delta).is_none());
+                    store
+                        .constrain_equations_atomically(&mut delta, [equation(index)], &context)
+                        .unwrap();
+                }
+                let resolved = observe(&delta).expect("completed equations must expose the scheme");
+                assert_eq!(resolved.ty().as_type(), id.ty().as_type());
+                store
+                    .constrain_equations_atomically(
+                        &mut delta,
+                        [(endpoints[2].clone(), scoped(unit()), sp())],
+                        &context,
+                    )
+                    .unwrap_err();
+                assert_eq!(observe(&delta).unwrap().ty().as_type(), id.ty().as_type());
+            }
+        }
+    }
+
+    #[test]
     fn a_polytype_capable_type_argument_goal_accepts_a_whole_forall_type() {
         let mut store = GoalStore::new();
         let owner = owner(&mut store, RigidScope::new());

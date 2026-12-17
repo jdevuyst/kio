@@ -367,6 +367,11 @@ annotation or concrete local context determines that declaration. Selection does
 host type accepts no lexical literal. Those mismatches are Kio compile errors,
 before the generated Swift module is built.
 
+Literal initializers and Boolean tests must succeed without side effects
+on valid values. For a custom Boolean, comparison with the type's `true`
+literal must give its truth. Kio may fold a literal condition at compile
+time and skip both operations.
+
 You may bind these to familiar standard-library types (`Int32`, `Int128`,
 `String`, `Bool`, and so on) or to custom types. Each declaration has its own
 associated-type member, but compatible members may select the same concrete

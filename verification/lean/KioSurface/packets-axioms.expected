@@ -7,6 +7,7 @@
 'Kio.Backend.Typed.Packets.executable' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Backend.Typed.Packets.recover' depends on axioms: [propext]
 'Kio.Backend.Typed.Packets.staging' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Typed.Packets.projection' depends on axioms: [propext]
 'Kio.Backend.Typed.Packets.partition' depends on axioms: [propext, Quot.sound]
 'Kio.Backend.Typed.Packets.nativeArgs' depends on axioms: [propext, Quot.sound]
 'Kio.Backend.Typed.Packets.covered' depends on axioms: [propext, Quot.sound]

@@ -560,6 +560,36 @@ mod tests {
     }
 
     #[test]
+    fn tree_digest_separates_names_bytes_and_directories() {
+        let root = tempfile::tempdir().unwrap();
+        // Include delimiter bytes and a payload spanning multiple reads.
+        let payload = b"DEF\0".repeat(16_385);
+        fs::write(root.path().join("F"), &payload).unwrap();
+        fs::create_dir(root.path().join("D")).unwrap();
+        fs::write(root.path().join("D/E"), []).unwrap();
+
+        // Independently encode the sorted tree D/{E}, F in one buffer.
+        let mut stream = 16_u64.to_le_bytes().to_vec();
+        stream.extend_from_slice(b"artifact-tree-v1");
+        for (tag, name) in [(b'D', b'D'), (b'F', b'E')] {
+            stream.push(tag);
+            stream.extend_from_slice(&1_u64.to_le_bytes());
+            stream.push(name);
+        }
+        stream.extend_from_slice(&0_u64.to_le_bytes());
+        stream.extend_from_slice(b"EF");
+        stream.extend_from_slice(&1_u64.to_le_bytes());
+        stream.push(b'F');
+        stream.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        stream.extend_from_slice(&payload);
+        let expected = blake3::hash(&stream).to_hex().to_string();
+        assert_eq!(tree_digest(root.path()).unwrap(), expected);
+
+        fs::rename(root.path().join("D/E"), root.path().join("E")).unwrap();
+        assert_ne!(tree_digest(root.path()).unwrap(), expected);
+    }
+
+    #[test]
     fn artifact_roundtrips_under_unversioned_target_dir() {
         let dir = tempfile::tempdir().expect("tempdir");
         let cache = ArtifactCache::open(dir.path().join("cache")).expect("open cache");

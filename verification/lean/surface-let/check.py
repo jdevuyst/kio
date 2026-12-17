@@ -151,6 +151,9 @@ if __name__ == "__main__":
     expect(result, 0, "surface product-let proof")
     require(result.stdout == (SUITE / "axioms.expected").read_text(),
             f"unexpected proof assumptions\n{result.stdout}")
+    with (Path(root) / "checked").open("a") as record:
+        for source in (PROOF, SUITE / "axioms.expected"):
+            print(source.relative_to(SUITE.parent).as_posix(), file=record)
     check_emission(cases)
     check_model_mutation(lean, work)
     print("surface product lets: 36 decoded source rows; model and renderer mutations detected")

@@ -151,6 +151,10 @@ declaration's role, then is constructed through that exact type's `From`
 implementation. A mismatched role or a roleless host type cannot be a literal
 annotation or contextual literal type.
 
+Keep literal conversions and Boolean tests pure and infallible. For a
+Boolean type `Flag`, comparison with `Flag::from(true)` must give its truth.
+Kio can resolve a literal condition without running either operation.
+
 For a parameterized host type such as `host type Array[A];`, choose one Rust
 storage type for `Array`. The generated wrapper keeps track of the element
 type separately. This supports Kio code that works with a type constructor

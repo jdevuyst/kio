@@ -196,6 +196,10 @@ because it has the right methods, with no explicit declaration. If the emitted
 interface ever drifts from what you implement, your host fails to compile; the
 interface is the contract.
 
+Keep literal and Boolean conversions free of side effects. They must
+succeed for every valid input. Put logging in an ordinary host function,
+where Kio preserves the call even when it knows a condition in advance.
+
 For `host type Box[A]` in module `api`, ordinary signatures use the
 declaration-owned `Box[T]` carrier, with `T` the native Go
 argument type. If `Number` and `Count` both use Go's `int`, their ordinary

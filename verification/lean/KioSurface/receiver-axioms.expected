@@ -1,0 +1,6 @@
+'Kio.Backend.Receivers.outside' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Receivers.shared' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Receivers.stable' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Receivers.span' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Receivers.getter' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Receivers.projected' depends on axioms: [propext, Quot.sound]

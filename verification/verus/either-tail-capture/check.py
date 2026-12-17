@@ -105,27 +105,33 @@ def verify(verus, source, directory, name):
 
 
 def verify_slots(verus, directory):
-    """Check the actual arm type lookup under a projection of the type tree."""
-    source = AST.read_text()
-    start = "    pub fn right_spine_sum_slot_for_arity("
+    """Use one recursive rule for the two actual type lookup loops."""
+    verify_slot(verus, directory, AST, "Sum", "right_spine_sum_slot_for_arity", "P", "    ")
+    verify_slot(verus, directory, REPO / "kio-rs/src/backends/reconstruct.rs",
+                "Product", "nth_product_slot_ty_for_arity", "Routed", "")
+
+
+def verify_slot(verus, directory, path, node, name, phase, indent):
+    source = path.read_text(encoding="utf-8")
+    start = f"{indent}pub fn {name}("
     if source.count(start) != 1:
-        raise SystemExit("expected one production sum slot lookup")
-    function, end, _ = source[source.index(start):].partition("\n    }\n")
-    signature, body = function.split(") -> Option<&Type<P>> {\n")
-    if not end or signature.split() != (start + " t: &Type<P>, index: usize, arity: usize,").split():
-        raise SystemExit("review the signature of the production sum slot lookup")
+        raise SystemExit(f"expected one production {node} slot lookup")
+    function, end, _ = source[source.index(start):].partition(f"\n{indent}}}\n")
+    signature, body = function.split(f") -> Option<&Type<{phase}>> {{\n")
+    if not end or signature.split() != (start + f" t: &Type<{phase}>, index: usize, arity: usize,").split():
+        raise SystemExit(f"review the signature of the production {node} slot lookup")
 
     # Give the unused range variable a name so the proof can state how many
     # right links remain. The body, including early returns, comes from Rust.
     loop = "for _ in 0..index {"
     if body.count(loop) != 1:
-        raise SystemExit("review the sum slot loop invariant")
+        raise SystemExit(f"review the {node} slot loop invariant")
     body = body.replace(loop, """for k in 0..index
             invariant
                 index < arity,
                 slot(t, index as int, arity as int) == slot(cur, index - k, arity - k),
         {""")
-    template = (SUBJECT / "slots.rs.in").read_text()
+    template = (SUBJECT / "slots.rs.in").read_text().replace("NODE", node)
 
     def check(name, code, failure=None):
         path = directory / f"{name}.rs"
@@ -136,21 +142,21 @@ def verify_slots(verus, directory):
         )
         if failure is None:
             if run.returncode or "3 verified, 0 errors" not in run.stdout:
-                raise SystemExit(f"sum slot proof failed\n{run.stdout}")
+                raise SystemExit(f"{node} slot proof failed\n{run.stdout}")
         elif run.returncode == 0 or failure not in run.stdout:
             raise SystemExit(f"{name} did not fail its obligation\n{run.stdout}")
 
     check("slots", body)
     for name, old, new, failure in (
         ("past_end", "index >= arity", "index > arity", "invariant not satisfied"),
-        ("stay_at_root", "cur = right;", "cur = t;", "invariant not satisfied"),
+        ("stay_at_root", "cur = right", "cur = t", "invariant not satisfied"),
         ("drop_last", "Some(cur)", "None", "postcondition not satisfied"),
         ("take_whole", "Some(left)", "Some(cur)", "postcondition not satisfied"),
     ):
         if body.count(old) != 1:
-            raise SystemExit(f"review the sum slot mutation {name}")
+            raise SystemExit(f"review the {node} slot mutation {name}")
         check(name, body.replace(old, new), failure)
-    print("Sum slot lookup verified. Four incorrect projections rejected.")
+    print(f"{node} slot lookup verified. Four incorrect projections rejected.")
 
 
 def main():

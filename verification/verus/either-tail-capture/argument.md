@@ -84,6 +84,39 @@ Each altered body must fail its own postcondition. The [host
 argument](../../lean/KioSurface/Backend.md#recovering-and-emitting-a-match)
 continues from the recovered match to the selected call.
 
+## Staging Boolean operands
+
+`recover_conditional` uses the same three-slot postcondition. Read
+condition, true producer and false producer for scrutinee, left and
+right. The extraction follows the two binding arguments into
+`recover_branch_thunk`. Check the three possible invocations separately.
+
+1. A saved binding is called with no arguments. Reusing the source
+   expression here would run a producer twice.
+2. A nullary literal with no binding supplies its body. A call would
+   extend the environment with zero parameters, so recursive recovery
+   sees precisely the same enclosing bindings.
+3. Otherwise the recovered expression supplies the callee of a nullary
+   call. The missing binding requires that producer to be pure and total.
+
+The extractor checks the Rust branches and the nullary test structurally.
+The correspondence of each recursive call uses the induction hypothesis
+for its proper subexpression.
+
+For `recover_short_circuit` even a literal left operand must have a single
+value shared between the test and the result. Only a path can remain
+direct. Verus checks the two indices, the sequence of bindings and the
+test and both results in `short_circuit_conditional`. For conjunction,
+the false result uses the original value and the true result invokes
+the right thunk. Disjunction reverses these destinations. Any computed,
+effectful right producer is bound after the left and before the test in
+both cases. The [Boolean argument](../../lean/KioSurface/Backend.md#boolean-control-flow)
+takes these plans through execution.
+
+Four changes to conditionals and five to short-circuit operations must
+fail the corresponding postcondition. They change operand selection,
+purity, the source of a binding, its use or the polarity of a branch.
+
 ## Preserving arm order
 
 The root `__either__` packet supplies the scrutinee, left handler and right

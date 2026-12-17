@@ -325,6 +325,9 @@ and exercise the real command, including the failure path.
 Check which version of each input the query actually reads. Recheck
 after a failed load and after recovery, including changes to dependencies.
 Distinguish the checked program from a live filesystem listing.
+For expression wrappers, preserve the
+[search and retry obligations](../../verification/lean/KioSurface/Repl.md#queries-and-inspection)
+through changes to name generation, counter width or analysis order.
 
 ## Completion currency
 

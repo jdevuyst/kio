@@ -1,4 +1,5 @@
-import KioPrime.Component
+import KioPrime.Unfolding
+import KioPrime.Payloads
 import KioPrime.Render
 
 open Kio.Prime Kio.Prime.Normalization Kio.Prime.Positivity
@@ -66,6 +67,80 @@ example : acceptsOne inDomain = false := rfl
 example : acceptsOne inAbstract = false := rfl
 example : acceptsOne nest = true := by decide +kernel
 
+-- N[*F] = F[. & .] | N[F]. Every recursive call forwards F.
+-- The type argument Pair[A] in the client below still expects its second argument.
+namespace Dictionary
+open Candidate
+
+private def body : Body unary := fun m =>
+  .sum (.apply (.param 0) (.product (.constant trivial) (.constant trivial)))
+    (.member m fun _ => .param 0)
+
+private def slot (f : Family) : Index unary := ⟨(), fun _ => f⟩
+
+theorem unfolds : ∃ n : Family → Candidate, ∀ f, n f = either (f [both top top]) (n f) := by
+  obtain ⟨x, eq⟩ := equations_hold body covered (by intro m; rfl)
+  exact ⟨fun f => x.get (slot f), fun f => (eq () (fun _ => f)).symm⟩
+
+private def pair : Family :=
+  fun args => both (args.headD top) (args.tail.headD top)
+
+private def pairWith (a : Candidate) : Family :=
+  combine .apply pair (fun _ => a)
+
+theorem pairOrder (a b : Candidate) : pairWith a [b] = both a b := rfl
+
+private def wrap (s : Sums.Side) (v : Expr) :=
+  Expr.app Primitive.unit (Primitive.inject s v)
+
+/-- Open a recursive link containing the left injection of Pair[A][. & .].
+    Neither the surrounding parameter nor the stored value is fixed. -/
+theorem client {Γ : Nat → Candidate} {v : Expr} {a : Candidate}
+    (h : Checked Γ v (both a (both top top))) :
+    Acc (fun u w => CoreStep w u)
+      (.app Primitive.unit (wrap .right (wrap .left (.app Primitive.unit v)))) := by
+  obtain ⟨n, eq⟩ := unfolds
+  have rule := eq (pairWith a)
+  have first : Checked Γ (wrap .left (.app Primitive.unit v)) (n (pairWith a)) :=
+    .box rule (.inject (s := .left) (.box rfl h))
+  have next : Checked Γ (wrap .right (wrap .left (.app Primitive.unit v))) (n (pairWith a)) :=
+    .box rule (.inject (s := .right) first)
+  exact (Checked.get rule next).normalizes
+
+private def compare (root : System.FilePath) (label : String) (swap drop : Bool) : IO Unit := do
+  let dir := root / ("dictionary-" ++ label)
+  if ← dir.pathExists then throw (IO.userError s!"duplicate dictionary case {label}")
+  IO.FS.createDirAll dir
+  let bound := ["A"]
+  let later := [". & ."]
+  let left := if swap then later ++ bound else bound ++ later
+  let next := if drop then ["."] else bound
+  let render := fun xs : List String => xs.foldl (fun s arg => s ++ "[" ++ arg ++ "]") "Pair"
+  let src := "mod api;\nimport __intrinsics__;\n" ++
+    "pub type { Pair[A][B]: A & B { pub mk; pub get } }\n" ++
+    "pub rec type { N[*F]: F[. & .] | N[F] { pub mk; pub get } }\n" ++
+    "pub fn pack[A](x: A & (. & .)) -> N[Pair[A]] { " ++
+      "N.mk[Pair[A]](__left__[Pair[A][. & .]][N[Pair[A]]](Pair.mk[A][. & .](x))) }\n" ++
+    "pub fn step[A](n: N[Pair[A]]) -> N[Pair[A]] { " ++
+      "N.mk[Pair[A]](__right__[Pair[A][. & .]][N[" ++ render next ++ "]](n)) }\n" ++
+    "pub fn open[A](n: N[Pair[A]]) -> " ++ render left ++ " | N[Pair[A]] { N.get[Pair[A]](n) }\n" ++
+    "pub fn client[A](x: A & (. & .)) -> Pair[A][. & .] | N[Pair[A]] { " ++
+      "open[A](step[A](pack[A](x))) }\n"
+  IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
+  IO.FS.writeFile (dir / "api.kio") src
+  let ok := acceptsOne body && left == bound ++ later && next == bound
+  IO.FS.writeFile (dir / "expected.exit") (if ok then "0\n" else "14\n")
+  unless ok do IO.FS.writeFile (dir / "expected.diagnostic") "type mismatch\n"
+
+end Dictionary
+
+#print axioms Component.specialized
+#print axioms Component.forward
+#print axioms Component.atFamilies
+#print axioms Dictionary.unfolds
+#print axioms Dictionary.pairOrder
+#print axioms Dictionary.client
+
 #print axioms Component.ordered
 #print axioms Component.inferred
 #print axioms Component.equations_hold
@@ -120,6 +195,95 @@ private def extra : Entry :=
 example : accepts (fun _ => none) [] (entries pairType ++ [extra]) = true := by decide
 example : accepts (fun _ => none) [] (entries .unit) = false := by decide
 
+open Linkage
+#print axioms Linkage.scheme_eq
+#print axioms Linkage.answer_eq
+#print axioms Linkage.constructor
+#print axioms Linkage.direct
+#print axioms Linkage.expose
+#print axioms Linkage.corresponds
+#print axioms Linkage.layout
+#print axioms Linkage.realizes
+#print axioms Linkage.package
+
+namespace Vault
+private def pick (i : Nat) := if i = 0 then some () else none
+private def base : Env := fun _ => trivial
+private def pair := Ty.binary .product
+private def tables : Payloads.Table unary pick := fun _ =>
+  ⟨0, rfl, [.star, .star], .product (.param 0) (.product (.bound 1) (.bound 0))⟩
+private def args (_ : Fin 1) := Ty.bound 0
+private def sig := Payloads.instanceType (tables ()) args
+private def payload := Payloads.payload (tables ()) args
+private def bodies := Payloads.bodies tables base
+private def context := [Ty.all .star (payload.scheme sig),
+  Ty.all .star (.binary .arrow sig (view payload))]
+private def linkedSlots := Expr.cons (delay (makeBox 2)) (Expr.cons (delay Primitive.unit) Expr.var)
+
+private theorem provided : Bindings pick base bodies context linkedSlots := by
+  obtain ⟨mk, get⟩ := Payloads.exports tables () args base
+  exact .prepend (.prepend (.external []) (.generalize _ get)) (.generalize _ mk)
+
+private def atom (i : Nat) := if i = 0 then some (Kind.constructor .star) else none
+private def witness (swap : Bool) : Ty × Ty :=
+  let u := pair .unit .unit
+  if swap then (u, .unit) else (.unit, u)
+private def client (swapMk swapGet : Bool) : Entry :=
+  let (x, y) := witness swapMk
+  let field := if swapGet then pair (.bound 0) (.bound 1) else pair (.bound 1) (.bound 0)
+  let mk := Term.tapp (.tapp (.tapp (.var 1) .unit) x) y
+  let v := Term.app mk (.pair (.var 0) (.pair .unit (.pair .unit .unit)))
+  let get := Term.tapp (.app (.tapp (.var 2) .unit) v) .unit
+  let handle := Term.tlam .star (.tlam .star (.lam (pair .unit field) (.var 1)))
+  ⟨.binary .arrow .unit .unit, .lam .unit (.app get handle)⟩
+
+example : accepts atom context [client true false] = false := by decide +kernel
+example : accepts atom context [client false true] = false := by decide +kernel
+
+theorem terminates : Acc (fun u v => CoreStep v u) (link linkedSlots [client false false] 0) := by
+  apply Linkage.package bodies covered _ provided (k := atom) _ (t := .binary .arrow .unit .unit) rfl
+  · intro m; cases m; decide +kernel
+  · decide +kernel
+
+#print axioms terminates
+
+theorem unfoldClient :
+    Acc (fun u v => Unfolding.Reduce
+      (Unfolding.definitions (Unfolding.imports linkedSlots) [client false false]) v u)
+      (erase (.app (.var 0) .unit)) := by
+  apply Unfolding.package bodies covered _ provided (k := atom) _ (t := .unit)
+  · decide +kernel
+  · intro m; cases m; decide +kernel
+  · decide +kernel
+
+#print axioms Unfolding.simulate
+#print axioms Unfolding.expansion_ok
+#print axioms Unfolding.use
+#print axioms Unfolding.initial
+#print axioms Unfolding.package
+#print axioms unfoldClient
+
+def compare (root : System.FilePath) (label : String) (swapMk swapGet : Bool) : IO Unit := do
+  let dir := root / ("linkage-" ++ label)
+  if ← dir.pathExists then throw (IO.userError s!"duplicate linkage case {label}")
+  IO.FS.createDirAll dir
+  let (x, y) := witness swapMk
+  let ts := "[" ++ Source.typeIn [] x ++ "][" ++ Source.typeIn [] y ++ "]"
+  let order := if swapGet then "Y & X" else "X & Y"
+  let src := "mod api;\nimport __intrinsics__;\n" ++
+    "type { Box[A] <X> <Y>: A & X & Y { pub mk; pub get } }\n" ++
+    "pub fn open(x: .) -> . {\n" ++
+    "  Box.get[.](Box.mk[.]" ++ ts ++ "(__pair__[.][. & (. & .)](x,\n" ++
+    "    __pair__[.][. & .]((), __pair__[.][.]((), ())))))[.](.[X][Y](_p: . & " ++
+    order ++ ") -> . { x })\n}\n"
+  IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
+  IO.FS.writeFile (dir / "api.kio") src
+  let ok := accepts atom context [client swapMk swapGet]
+  IO.FS.writeFile (dir / "expected.exit") (if ok then "0\n" else "14\n")
+  unless ok do IO.FS.writeFile (dir / "expected.diagnostic") "type mismatch\n"
+
+end Vault
+
 private def renderEntry (names : List String) (d : Entry) : String := Id.run do
   let name := "f" ++ toString names.length
   let (binders, scope, ty, term) := match d.signature, d.body with
@@ -162,6 +326,12 @@ private def nominalCase (root : System.FilePath) (label source : String) (ok : B
 
 def main (args : List String) : IO Unit := do
   let [root] := args | throw (IO.userError "expected a case directory")
+  Dictionary.compare root "pack" false false
+  Dictionary.compare root "swap" true false
+  Dictionary.compare root "drop" false true
+  Vault.compare root "opened" false false
+  Vault.compare root "wrong-mk" true false
+  Vault.compare root "wrong-get" false true
   sample root "linked" (entries pairType)
   sample root "extended" (entries pairType ++ [extra])
   sample root "wrong-argument" (entries .unit)

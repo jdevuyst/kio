@@ -593,6 +593,67 @@ fn outer[*F][A](value: F[A]) -> F[A] {
     }
 
     #[test]
+    fn value_references_keep_their_owner_across_local_freshening() {
+        // Compare positions rather than predicting the normalizer's chosen suffix.
+        // Each initializer must see exactly the preceding prefix of the binders.
+        let names = ["x", "x_n2", "x_n3", "y"];
+        for mut code in 0..names.len().pow(4) {
+            let [a, b, c, query] = std::array::from_fn(|_| {
+                let key = names[code % names.len()];
+                code /= names.len();
+                key
+            });
+            let source = format!(
+                "mod main; fn probe() {{ let {a} = {query}; let {b} = {query}; let {c} = {query}; {query} }}"
+            );
+            let (modules, _) = PrimePipeline::lower_package(
+                vec![(PathBuf::from("main.kio"), parse(&source).expect("parse"))],
+                None,
+            )
+            .expect("lower");
+            let package = Package::build(Path::new(""), modules, None).expect("package");
+            let normalized = normalize_package(&package);
+            let entry = normalized.package().module("main").expect("main module");
+            let [Item::FnDef(function)] = entry.module.items.as_slice() else {
+                panic!("expected probe");
+            };
+            let mut body = &function.body;
+            let mut actual = Vec::new();
+            let expected = [a, b, c];
+            for depth in 0..=expected.len() {
+                let (value, next) = match body {
+                    Expr::Let {
+                        name, value, body, ..
+                    } => (value.as_ref(), Some((name.as_str(), body.as_ref()))),
+                    _ => (body, None),
+                };
+                let Expr::Path { segments, .. } = value else {
+                    panic!("expected path in {source}");
+                };
+                let [segment] = segments.as_slice() else {
+                    panic!("expected single segment in {source}");
+                };
+                let owner = expected[..depth].iter().rposition(|key| *key == query);
+                let result = segment.name.as_str();
+                assert_eq!(
+                    actual.iter().rposition(|key| *key == result),
+                    owner,
+                    "{source}"
+                );
+                if owner.is_none() {
+                    assert_eq!(result, query, "{source}");
+                }
+                assert_eq!(next.is_some(), depth < expected.len(), "{source}");
+                if let Some((key, rest)) = next {
+                    assert!(!actual.contains(&key), "{source}");
+                    actual.push(key);
+                    body = rest;
+                }
+            }
+        }
+    }
+
+    #[test]
     fn retained_type_arguments_keep_lexical_identity_and_free_names() {
         let normalized = normalize_package(&retained_type_argument_package());
         let module = &normalized.package().module("main").expect("main").module;

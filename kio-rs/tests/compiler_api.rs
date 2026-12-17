@@ -224,7 +224,8 @@ fn every_target_compiles_to_the_cli_package_files() {
         .map(|target| format!(r#"target {target} {{ out "out/{target}"; }};"#))
         .collect::<Vec<_>>()
         .join("\n");
-    let manifest = format!("pkg app; bridge {{ api }} build {{ cache (); {declarations} }}");
+    let manifest =
+        format!("pkg app; bridge {{ api }} build {{ cache \"out/.kio-cache/\"; {declarations} }}");
     let api = "mod api; import util/helper { fn unit }; pub fn demo() -> . { unit() }";
     let helper = "mod util/helper; pub fn unit() -> . { () }";
     write(&root.join("app.pkg.kio"), &manifest);
@@ -245,6 +246,7 @@ fn every_target_compiles_to_the_cli_package_files() {
     let manifest_path = Path::new("packages/one/app.pkg.kio");
     assert!(compile(&input, manifest_path, "unknown").is_err());
     let disk = Sources::from_dir(root).unwrap();
+    let mut expected = BTreeMap::new();
     for target in targets {
         let report = compile(&input, manifest_path, target).unwrap();
         let collected: BTreeMap<_, _> = report
@@ -271,9 +273,47 @@ fn every_target_compiles_to_the_cli_package_files() {
                     .any(|file| file.path().extension().is_some_and(|ext| ext == "ts"))
             );
         }
-        run(&kio, root, &["build", target]);
+        run(&kio, root, &["--no-cache", "build", target]);
         let output = root.join("out").join(target);
         assert_eq!(collected, emitted_files(&output), "{target}");
+        expected.insert(target, collected);
+    }
+
+    // Dispatch all targets together, then force restoration of every tree.
+    run(&kio, root, &["build"]);
+    run(&kio, root, &["build", "--check"]);
+    for (target, files) in &expected {
+        let output = root.join("out").join(target);
+        assert_eq!(*files, emitted_files(&output), "cold {target}");
+        let file = output.join(files.first_key_value().unwrap().0);
+        let stale = output.join("stale");
+        fs::rename(&file, &stale).unwrap();
+        let check = Command::new(&kio)
+            .current_dir(root)
+            .args(["build", "--check", target])
+            .output()
+            .unwrap();
+        assert_eq!(check.status.code(), Some(41), "{target}: {check:?}");
+        assert!(stale.is_file() && !file.exists(), "{target}");
+    }
+    let restored = Command::new(&kio)
+        .current_dir(root)
+        .arg("build")
+        .env("KIO_DEBUG_TIMING", "build")
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&restored.stderr);
+    assert!(restored.status.success(), "{log}");
+    for (target, files) in expected {
+        assert!(
+            log.contains(&format!("backend={target} artifact_hit=1")),
+            "{log}"
+        );
+        assert_eq!(
+            files,
+            emitted_files(&root.join("out").join(target)),
+            "warm {target}"
+        );
     }
 }
 

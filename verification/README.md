@@ -30,6 +30,9 @@ content, compiler options and transitive dependencies. The drivers run again
 to produce their axiom lists and examples. The [import cache check](lean/check_import_cache.py)
 exercises warm reuse, a transitive edit with its timestamp preserved, a removed
 source and an object supplied by the caller’s `LEAN_PATH`.
+The [inventory check](lean/check_inventory.py) requires every Lean source to
+run as a driver or supply an import in that fresh build. It also checks that
+each expected axiom list was compared with the driver’s output.
 
 To run one suite, use `sh verification/lean/check.sh` with Lean on `PATH` and
 `KIO` and `KIO_PRIME` selecting the two compiler binaries, or

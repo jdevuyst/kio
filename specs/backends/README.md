@@ -383,6 +383,25 @@ constructor. Backend emission must not infer a host-language nominal
 distinction merely from the declarations' distinct Kio identities. Explicit
 Kio `newtype` declarations are unaffected by this rule.
 
+#### Literal construction and truth tests
+
+Constructing a Kio literal and reading the truth of a Boolean must be
+pure and total for valid inputs. This applies equally to native operations,
+overloaded initializers, comparisons and host adapters used for these
+purposes. For a given binding, the same input must give the same role value.
+Testing a Boolean literal must recover its specified truth. Neither
+operation may depend on mutable state, perform observable effects, fail
+or diverge.
+
+A compiler can therefore eliminate a known literal condition and its
+truth test. Hosts cannot rely on the number or timing of conversions.
+The [evaluation order](#9-call-by-value-evaluation-order) of ordinary
+host functions and callbacks still applies. Both factories in
+`__if_then_else__(.f, make_true(), make_false())` run in order. Only the
+second thunk runs. For [Boolean operands](../prime.md#boolean-operand-intrinsics),
+testing the left value does not authorize replacing a selected operand
+with a freshly constructed literal.
+
 #### Declaration-keyed conversion adapters
 
 Go, Java, and Python realize role conversion as host-implemented members keyed

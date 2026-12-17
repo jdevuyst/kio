@@ -5,8 +5,9 @@ namespace Kio.Prime.Normalization.Component
 open Positivity Candidate
 
 /- The arity fixes the slots of each resolved nominal. Arguments denote
-   families, including at higher kind. A recursive use supplies one
-   expression per slot. Local binders are separate from the outer slots. -/
+   families. Passing a constructor preserves its response to subsequent
+   arguments. A proper type needs only the empty spine. Local binders
+   are separate from the outer slots. -/
 inductive Tree {M : Type} (arity : M → Nat) (P : Type) where
   | constant (value : Family)
   | param (slot : P)
@@ -17,6 +18,7 @@ inductive Tree {M : Type} (arity : M → Nat) (P : Type) where
   | all (body : Tree arity P)
   | hide (n : Nat) (body : Tree arity P)
   | apply (head arg : Tree arity P)
+  | proper (body : Tree arity P)
   | member (m : M) (args : Fin (arity m) → Tree arity P)
 
 variable {M P : Type} {arity : M → Nat}
@@ -49,6 +51,7 @@ def shape (slots : SlotsOf arity) : Tree arity P → ShapeOf M P
   | .all b | .hide _ b => .node .underBinder (shape slots b) (.fixed 0)
   | .apply h x => .node (.argument .unknown)
       (.node .abstractHead (shape slots h) (.fixed 0)) (shape slots x)
+  | .proper b => shape slots b
   | .member m args => spine (.member (.inl m))
       (List.ofFn fun i => (slots m i, shape slots (args i)))
 
@@ -63,9 +66,39 @@ def evaluate (x : Index arity → Candidate) (params : P → Family) (ρ : Env) 
   | .all b => fun _ => forallC fun v : Family => evaluate x params (Expr.cons v ρ) b []
   | .hide n b => fun _ => hidden n (fun vs => evaluate x params (vs.foldl (fun r v => Expr.cons v r) ρ) b [])
   | .apply h v => combine .apply (evaluate x params ρ h) (evaluate x params ρ v)
+  | .proper b => fun _ => evaluate x params ρ b []
   | .member m args => fun _ => x ⟨m, fun i => evaluate x params ρ (args i)⟩
 
 variable {slots : SlotsOf arity} {t : Table}
+
+/-- A supplied constructor may already have consumed some arguments.
+    Appending more arguments inside the callee must extend that prefix. -/
+def specializeHead (head : Tree arity P) (xs : List (Tree arity P)) :=
+  xs.foldl Tree.apply head
+
+def inputs (x : Index arity → Candidate) (p : P → Family) (ρ : Env)
+    (xs : List (Tree arity P)) :=
+  xs.map fun t => evaluate x p ρ t []
+
+theorem specialized (x : Index arity → Candidate) (p : P → Family) (ρ : Env)
+    (head : Tree arity P) (xs : List (Tree arity P)) (tail : List Candidate) :
+    evaluate x p ρ (specializeHead head xs) tail =
+      evaluate x p ρ head (inputs x p ρ xs ++ tail) := by
+  induction xs generalizing head with
+  | nil => rfl
+  | cons a xs ih => exact ih (.apply head a)
+
+/-- The parameter at each recursive call site receives the whole
+    remaining family. The body can apply it at different arguments. -/
+theorem forward (x : Index arity → Candidate) (p : P → Family) (ρ : Env) (m : M)
+    (heads : Params arity m → Tree arity P)
+    (initial : Params arity m → List (Tree arity P)) :
+    evaluate x p ρ (.member m fun j => specializeHead (heads j) (initial j)) [] =
+      x ⟨m, fun j tail => evaluate x p ρ (heads j) (inputs x p ρ (initial j) ++ tail)⟩ := by
+  simp only [evaluate]
+  congr 2
+  funext j tail
+  exact specialized x p ρ _ _ _
 
 theorem spine_head (args : List (Slot × ShapeOf M P))
     (h : Occurs (positions t) i head s) :
@@ -130,6 +163,7 @@ theorem ordered (e : Tree arity P) (x y : Indexed (Change slots t))
     apply hf x y p q ρ
     · exact fun m _ h => recOK m _ (.left (a := .pos) rfl (.left (a := .pos) rfl h))
     · exact fun i _ h => paramOK i _ (.left (a := .pos) rfl (.left (a := .pos) rfl h))
+  | proper _ ih => exact fun _ => ih x y p q ρ recOK paramOK []
   | member m args ih =>
     intro _
     have xy : Indexed.Below x y := recOK m .pos (spine_head _ .here)
@@ -140,11 +174,13 @@ theorem ordered (e : Tree arity P) (x y : Indexed (Change slots t))
         List.ofFn (fun j => (slots m j, shape slots (args j))) := List.mem_ofFn.mpr ⟨i,rfl⟩
     cases s with
     | pos =>
-      apply ih i x y p q ρ
+      intro tail
+      apply ih i x y p q ρ _ _ tail
       · exact fun m _ h => recOK m _ (spine_arg mem allowed h _)
       · exact fun j _ h => paramOK j _ (spine_arg mem allowed h _)
     | neg =>
-      apply ih i y x q p ρ
+      intro tail
+      apply ih i y x q p ρ _ _ tail
       · intro m s h; cases s <;> exact recOK m _ (spine_arg mem allowed h _)
       · intro j s h; cases s <;> exact paramOK j _ (spine_arg mem allowed h _)
 
@@ -308,6 +344,19 @@ private theorem introduce (x : Index arity → Candidate) (p : P → Family)
     exact Checked.hide (p := fun vs =>
       evaluate x p (vs.foldl (fun r v => Expr.cons v r) (fun _ => trivial)) inner []) ws rfl h
 
+/-- The resolved introduction and elimination rules work for all
+    parameter families, including partially applied constructors. -/
+theorem atFamilies (b : Body arity) (x : Index arity → Candidate)
+    (eq : ∀ m p, evaluate x p (fun _ => trivial) (b m) [] = x ⟨m, p⟩)
+    (m : M) (p : Params arity m → Family) :
+    let nominal := x ⟨m, p⟩
+    let payload := evaluate x p (fun _ => trivial) (b m) []
+    nominal = payload ∧ Introduce x p nominal (b m) ∧
+      ∀ Γ e, Checked Γ e nominal → Checked Γ (.app Primitive.unit e) payload := by
+  dsimp only
+  rw [← eq]
+  exact ⟨rfl, introduce _ _ _, fun _ _ => .get rfl⟩
+
 /-- Resolve a member at any explicit instantiation. Each occurrence uses
     the same simultaneous solution, including under a different binder. -/
 theorem instantiate (b : Body arity) (numbered : covers index fields)
@@ -331,7 +380,7 @@ theorem instantiate (b : Body arity) (numbered : covers index fields)
       x.get ⟨m, arguments (xs.map (fun t => interpret a ρ t [])) (arity m)⟩ := by
     rw [applied, List.append_nil]
     simp only [a, interpret, atoms, found]
-  rw [unfoldApp, arg, ← eq]
-  exact ⟨rfl, introduce _ _ _, fun _ _ => .get rfl⟩
+  rw [unfoldApp, arg]
+  exact atFamilies b x.get eq m _
 
 end Kio.Prime.Normalization.Component

@@ -1,0 +1,4 @@
+'Kio.Surface.GoalOccurs.path' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Surface.GoalOccurs.necessary' depends on axioms: [propext]
+'Kio.Surface.GoalOccurs.sufficient' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Surface.GoalOccurs.safe' depends on axioms: [propext, Classical.choice, Quot.sound]

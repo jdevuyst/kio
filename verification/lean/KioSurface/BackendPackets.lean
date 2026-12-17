@@ -133,4 +133,51 @@ theorem staging (n : Nat) (slots : List (Raw V))
   · rw [← count, ← packed, recover]
   · rw [packed, recover]
 
+/-- The arity describes the access, not necessarily the whole product.
+    A terminal slot can itself be a product. -/
+def slot : Shape → Nat → Nat → Option Shape
+  | t, 0, 1 => some t
+  | .pair a _, 0, _ + 2 => some a
+  | .pair _ b, i+1, n+2 => slot b i (n+1)
+  | _, _, _ => none
+
+def selector (p : Code) : Nat → Nat → Code
+  | 0, 1 => p
+  | 0, _ => .fst p
+  | i+1, n => selector (.snd p) i (n-1)
+
+inductive Selects {ρ : Types} : (t : Shape) → Value ρ t → Nat → Nat →
+    (a : Shape) → Value ρ a → Prop where
+  | tail (x : Value ρ t) : Selects t x 0 1 t x
+  | left (x : Value ρ (.pair a b)) : Selects (.pair a b) x 0 (n+2) a x.1
+  | right (x : Value ρ (.pair a b)) :
+      Selects b x.2 i (n+1) u y → Selects (.pair a b) x (i+1) (n+2) u y
+
+/-- Recovering a result type suffices to produce the corresponding
+    source projection and a successful erased execution at that type. -/
+theorem projection (x : Value ρ t) (valid : Represents h r t x v) (run : Runs h p e v)
+    (ok : slot t i n = some a) :
+    ∃ y w, Selects t x i n a y ∧ Runs h (selector p i n) e w ∧ Represents h r a y w := by
+  induction i generalizing t n v p with
+  | zero =>
+    match n with
+    | 0 => simp [slot] at ok
+    | 1 =>
+      simp only [slot, Option.some.injEq] at ok
+      subst a
+      exact ⟨x, v, .tail x, run, valid⟩
+    | n+2 =>
+      cases t <;> simp [slot] at ok
+      subst a
+      obtain ⟨l, u, rfl, left, _⟩ := valid
+      exact ⟨x.1, l, .left x, .fst run, left⟩
+  | succ i ih =>
+    match n with
+    | 0 | 1 => cases t <;> simp [slot] at ok
+    | n+2 =>
+      cases t <;> simp [slot] at ok
+      obtain ⟨l, u, rfl, _, right⟩ := valid
+      obtain ⟨y, w, step, got, rel⟩ := ih x.2 right (.snd run) ok
+      exact ⟨y, w, .right x step, got, rel⟩
+
 end Kio.Backend.Typed.Packets
