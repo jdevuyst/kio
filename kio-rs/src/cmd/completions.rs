@@ -5,7 +5,7 @@
 //! convention (see the quick-start guide linked from `--help`).
 //!
 //! The scripts are **static**: they complete the fixed CLI grammar —
-//! the subcommand names, the `doc` / `cache` / `dep` / `sig`
+//! the subcommand names, the `doc` / `cache` / `clean` / `dep` / `sig`
 //! sub-subcommand names plus the `completions` shell names, and the
 //! flags each subcommand accepts. A
 //! path or source/module selector slot falls back to the shell's
@@ -32,7 +32,7 @@ Print a shell completion script for `kio` to stdout.
   fish          Friendly Interactive Shell.
 
 The script completes the fixed CLI grammar — subcommand names, the
-`doc` / `cache` / `dep` / `sig` sub-subcommand names, the shell names
+`doc` / `cache` / `clean` / `dep` / `sig` sub-subcommand names, the shell names
 this command itself takes, and each subcommand's flags. Positional
 argument slots (a source path, a source selector, a
 module selector) fall back to the shell's default filename
@@ -133,6 +133,14 @@ fn warning_keywords() -> String {
         .join(" ")
 }
 
+fn operation_flags(command: &str, operation: &str) -> &'static [&'static str] {
+    match (command, operation) {
+        ("dep", "fetch") | ("clean", "dep") => &["--dry-run", "--ignore-warning"],
+        ("dep", "update") => &["--allow-breaking", "--ignore-warning"],
+        _ => unreachable!("missing flags for {command} {operation}"),
+    }
+}
+
 fn cache_names() -> String {
     let mut names = "pkg dep dep/repo dep/checkout".to_owned();
     for family in crate::cache::gc::CacheFamily::all() {
@@ -182,6 +190,24 @@ fn render_bash() -> String {
     out.push_str("    fi\n\n");
     out.push_str("    case \"$sub\" in\n");
     for s in grammar::COMMANDS {
+        if matches!(s.name, "clean" | "dep") {
+            out.push_str(&format!(
+                "        {})\n            local choices='{} -h --help'\n",
+                s.name,
+                s.subs.join(" ")
+            ));
+            out.push_str("            if (( cword > i + 1 )); then\n                case \"${words[i+1]}\" in\n");
+            for operation in s.subs {
+                let flags = operation_flags(s.name, operation).join(" ");
+                out.push_str(&format!(
+                    "                    {operation}) choices='{flags} -h --help' ;;\n"
+                ));
+            }
+            out.push_str("                    *) choices='' ;;\n                esac\n");
+            out.push_str(&format!("                if [[ $prev = --ignore-warning && $choices = *--ignore-warning* ]]; then choices='{}'; fi\n", warning_keywords()));
+            out.push_str("            fi\n            COMPREPLY=( $(compgen -W \"$choices\" -- \"$cur\" || true) )\n            ;;\n");
+            continue;
+        }
         if s.name == "cache" {
             out.push_str(&format!(
                 r#"        cache)
@@ -259,15 +285,8 @@ fn render_bash() -> String {
             out.push_str(
                 "                name|value) COMPREPLY=(); return 0 ;;\n            esac\n",
             );
-        } else if s.flags.contains(&"--ignore-warning") || s.name == "dep" {
-            if s.name == "dep" {
-                out.push_str("            if [ \"${words[i+1]}\" = update ]; then\n");
-                out.push_str("                if [ \"$prev\" != --ignore-warning ]; then COMPREPLY=( $(compgen -W '--allow-breaking --ignore-warning -h --help' -- \"$cur\" || true) ); return 0; fi\n");
-            }
+        } else if s.flags.contains(&"--ignore-warning") {
             out.push_str(&format!("            if [ \"$prev\" = --ignore-warning ]; then COMPREPLY=( $(compgen -W '{}' -- \"$cur\" || true) ); return 0; fi\n", warning_keywords()));
-            if s.name == "dep" {
-                out.push_str("            fi\n");
-            }
         }
         // An unmatched target prefix is a valid empty completion under errexit.
         let empty_match = if s.name == "build" { " || true" } else { "" };
@@ -321,6 +340,29 @@ fn render_zsh() -> String {
     out.push_str("            case $line[1] in\n");
     for s in grammar::COMMANDS {
         out.push_str(&format!("                {})\n", s.name));
+        if matches!(s.name, "clean" | "dep") {
+            out.push_str(&format!(
+                "                    local idx=${{original_words[(i){}]}}\n",
+                s.name
+            ));
+            out.push_str(&format!("                    if (( original_current == idx + 1 )); then\n                        compadd -- {} -h --help\n                    else\n",s.subs.join(" ")));
+            out.push_str("                        case \"$original_words[idx+1]\" in\n");
+            for operation in s.subs {
+                let flags = operation_flags(s.name, operation);
+                out.push_str(&format!("                            {operation})\n"));
+                if flags.contains(&"--ignore-warning") {
+                    out.push_str(&format!("                                if [[ $original_words[original_current-1] == --ignore-warning ]]; then\n                                    _values 'warning keyword' {}\n                                    return\n                                fi\n",warning_keywords()));
+                }
+                out.push_str(&format!(
+                    "                                compadd -- {} -h --help ;;\n",
+                    flags.join(" ")
+                ));
+            }
+            out.push_str(
+                "                        esac\n                    fi\n                    ;;\n",
+            );
+            continue;
+        }
         if s.name == "cache" {
             out.push_str(&format!(
                 r#"                    local ci=${{original_words[(i)cache]}}
@@ -382,26 +424,17 @@ fn render_zsh() -> String {
             out.push_str("                    fi\n                    ;;\n");
             continue;
         }
-        if s.flags.contains(&"--ignore-warning") && s.name != "build" || s.name == "dep" {
-            let when = if s.name == "dep" {
-                " && ${original_words[(i)update]} -lt $original_current"
-            } else {
-                ""
-            };
-            out.push_str(&format!("                    if [[ $original_words[original_current-1] == --ignore-warning{when} ]]; then\n"));
+        if s.flags.contains(&"--ignore-warning") && s.name != "build" {
+            out.push_str("                    if [[ $original_words[original_current-1] == --ignore-warning ]]; then\n");
             out.push_str(&format!(
                 "                        _values 'warning keyword' {}\n",
                 warning_keywords()
             ));
             out.push_str("                        return\n                    fi\n");
-            out.push_str(&format!(
-                "                    if [[ $original_words[original_current] == -*{when} ]]; then\n"
-            ));
-            let flags = if s.name == "dep" {
-                "--allow-breaking --ignore-warning".to_owned()
-            } else {
-                s.flags.join(" ")
-            };
+            out.push_str(
+                "                    if [[ $original_words[original_current] == -* ]]; then\n",
+            );
+            let flags = s.flags.join(" ");
             out.push_str(&format!("                        compadd -- {flags} -h --help\n                        return\n                    fi\n"));
         }
         if s.name == "build" {
@@ -475,8 +508,23 @@ fn render_fish() -> String {
             out.push_str("complete -c kio -n '__fish_seen_subcommand_from manual; and __fish_seen_subcommand_from export' -l format -r -a 'tar.gz-concat tar tar.gz'\n");
             continue;
         }
-        if s.name == "dep" {
-            out.push_str(&format!("complete -c kio -n '__fish_seen_subcommand_from dep; and __fish_seen_subcommand_from update' -l ignore-warning -r -f -a '{}'\n", warning_keywords()));
+        if matches!(s.name, "clean" | "dep") {
+            let root = format!(
+                "test (count (commandline -opc)) -ge 2; and test (commandline -opc)[2] = {}",
+                s.name
+            );
+            out.push_str(&format!("complete -c kio -n '{root}; and test (count (commandline -opc)) -eq 2' -f -a '{}'\n",s.subs.join(" ")));
+            for operation in s.subs {
+                for flag in operation_flags(s.name, operation) {
+                    let long = flag.trim_start_matches("--");
+                    let argument = match long {
+                        "ignore-warning" => format!(" -r -f -a '{}'", warning_keywords()),
+                        _ => String::new(),
+                    };
+                    out.push_str(&format!("complete -c kio -n '{root}; and test (count (commandline -opc)) -ge 3; and test (commandline -opc)[3] = {operation}' -l {long}{argument}\n"));
+                }
+            }
+            continue;
         }
         if s.name == "cache" {
             let operations = s.subs.join(" ");
@@ -541,6 +589,26 @@ fn render_fish() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dependency_options_follow_the_selected_operation() {
+        for cmd in grammar::COMMANDS
+            .iter()
+            .filter(|s| matches!(s.name, "dep" | "clean"))
+        {
+            for op in cmd.subs {
+                let flags = operation_flags(cmd.name, op);
+                if matches!(
+                    (cmd.name, *op),
+                    ("dep", "fetch" | "update") | ("clean", "dep")
+                ) {
+                    assert_eq!(flags.contains(&"--dry-run"), *op != "update");
+                    assert_eq!(flags.contains(&"--allow-breaking"), *op == "update");
+                    assert!(flags.contains(&"--ignore-warning"));
+                }
+            }
+        }
+    }
+
     #[test]
     fn cache_selectors_and_limits_are_discoverable_in_each_shell() {
         for script in [

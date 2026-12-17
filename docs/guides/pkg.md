@@ -439,16 +439,17 @@ Three subcommands manage these dependencies:
   operation that advances a branch or tag to its current commit; a `path`
   dependency has no lock to move but is re-materialized from its current
   modules.
-- **`kio dep clean`** removes the materialized tree from the working directory,
-  leaving the `<local>.dep.kio` and any `<local>.lock.kio` untouched. Because
-  the tree is committed, this dirties the working tree; `kio dep fetch` (or
-  `git restore`) puts it back. Use it to force a clean re-materialization,
-  not to keep a tree out of version control.
+- **`kio clean dep`** removes the local copies of your dependencies.
+  Preview the directories with `kio clean dep --dry-run`. Add a dependency
+  name to select just that directory. These files are tracked, so save
+  any edits first. The declarations, locks and shared downloads stay in
+  place. Run `kio dep fetch` to regenerate the files or `git restore` to
+  recover the committed copies.
 
 `kio build`, `kio check`, and `kio test` consume the committed materialized
 tree as ordinary source, so they need no fetch step on a fresh checkout.
 `kio dep fetch` regenerates the tree (when a dependency source has changed, or
-after `kio dep clean`); `kio dep update` is the deliberate step that moves a pin
+after `kio clean dep`); `kio dep update` is the deliberate step that moves a pin
 forward.
 
 ### The update honesty gate
@@ -520,7 +521,7 @@ these directories can produce a portability warning.
 
 To check whether your committed sources still match the dependency, run
 `kio dep fetch --dry-run` from the consumer package root. To exercise a fresh
-restoration in CI, start in a disposable checkout, run `kio dep clean` and
+restoration in CI, start in a disposable checkout, run `kio clean dep` and
 `kio dep fetch`, and compare the resulting dependency trees with the
 committed files. The lock keeps both steps on the same Git commit.
 

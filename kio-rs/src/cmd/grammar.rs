@@ -124,10 +124,18 @@ pub(super) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "dep",
         group: Group::Package,
-        summary: "Fetch, update or clean dependencies",
+        summary: "Fetch or update dependencies",
         prime: true,
         flags: &[],
-        subs: &["fetch", "update", "clean"],
+        subs: &["fetch", "update"],
+    },
+    Subcommand {
+        name: "clean",
+        group: Group::Package,
+        summary: "Remove selected package files",
+        prime: true,
+        flags: &[],
+        subs: &["dep"],
     },
     #[cfg(feature = "lsp")]
     Subcommand {

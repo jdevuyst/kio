@@ -483,6 +483,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         // re-root / pin step that observes no surface-vs-Kio' distinction
         // (a `kio-prime` build already materializes git dependencies the
         // same way), so `kio-prime dep` runs the identical resolver.
+        "clean" => cmd::clean::run(&args[1..], prime_only),
         "dep" => cmd::dep::run_in_mode(&args[1..], prime_only),
         #[cfg(feature = "surface")]
         "test" => cmd::test::run(&args[1..], prime_only),
@@ -587,7 +588,9 @@ fn strip_no_cache_flags(args: &[String]) -> Vec<String> {
                     ended = arg.as_str() == "--";
                 }
                 Some("sig") => value = cmd::sig::is_value_option(arg),
-                Some("check" | "test" | "dep") => value = arg.as_str() == "--ignore-warning",
+                Some("check" | "test" | "dep" | "clean") => {
+                    value = arg.as_str() == "--ignore-warning"
+                }
                 _ => {}
             }
             arg.as_str() != "--no-cache"

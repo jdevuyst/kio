@@ -14,7 +14,7 @@ use crate::span::Span;
 pub(crate) enum Operation {
     Preview,
     Materialize,
-    Clean,
+    Clean { dry_run: bool },
 }
 
 pub(crate) struct Ownership {
@@ -132,7 +132,7 @@ impl Ownership {
         operation: Operation,
     ) -> Result<(), LocatedError> {
         let mut directories = vec![output.to_owned()];
-        if operation != Operation::Clean && output.is_dir() {
+        if !matches!(operation, Operation::Clean { .. }) && output.is_dir() {
             collect_directory_aliases(output, &mut directories, &mut BTreeSet::new()).map_err(
                 |error| {
                     ownership_error(
@@ -157,7 +157,7 @@ impl Ownership {
         declaration: &Path,
         operation: Operation,
     ) -> Result<(), LocatedError> {
-        let terminal_link = operation == Operation::Clean && output.is_symlink();
+        let terminal_link = matches!(operation, Operation::Clean { .. }) && output.is_symlink();
         let normalized = if terminal_link {
             // Cleaning a terminal link deletes the access entry, not its referent.
             output.to_owned()
@@ -228,7 +228,10 @@ impl Ownership {
         if uncertain.is_empty() {
             return Ok(());
         }
-        if operation == Operation::Preview {
+        if matches!(
+            operation,
+            Operation::Preview | Operation::Clean { dry_run: true }
+        ) {
             for (_, input, _) in uncertain {
                 self.notices.insert(format!(
                     "whether materialized directory `{}` contains dependency input `{}` will be checked when applying",

@@ -32,7 +32,7 @@ part of those bytes.
 
 Kio reports a compiler error as `error[keyword]` and a warning as `warning[keyword]`. Source locations, messages, related spans and suggested edits describe the individual occurrence. The keyword identifies a documented condition across the CLI and language server. An error without a more specific keyword uses its family, such as `type-error`. The process exit status identifies the command outcome. Several keywords can share an error category. The [code index](../docs/codes/README.md) lists the published keywords.
 
-Commands that report warnings (`check`, `build`, `test`, `sig`, `dep fetch`, `dep update` and `dep clean`) accept the repeatable option `--ignore-warning KEYWORD`. Each occurrence suppresses that kind for this invocation. An unknown keyword, error keyword, number or missing argument is a usage error (status 2), checked before the command changes files. Suppression affects reporting and strict warning counts. All other validation, including authorization for a breaking dependency update, still applies.
+Commands that report warnings (`check`, `build`, `test`, `sig`, `dep fetch`, `dep update` and `clean dep`) accept the repeatable option `--ignore-warning KEYWORD`. Each occurrence suppresses that kind for this invocation. An unknown keyword, error keyword, number or missing argument is a usage error (status 2), checked before the command changes files. Suppression affects reporting and strict warning counts. All other validation, including authorization for a breaking dependency update, still applies.
 
 ## `kio explain`
 
@@ -1194,7 +1194,7 @@ Kio lengthens the displayed digest and commit prefixes to disambiguate
 them. Longer matching prefixes are also valid. Deleting a repository or
 checkout may require network access later, even in another project.
 Neither operation removes the package's materialized dependencies or
-lock files. See [`kio dep clean`](#kio-dep-clean-name).
+lock files. See [`kio clean dep`](#kio-clean-dep).
 
 ### `kio cache info`
 
@@ -1259,9 +1259,35 @@ a package root. An unavailable package path gives `path` status `40`.
 Other operations report disabled caching as a successful no-op. Package
 syntax errors retain status `11` and leave the cache unchanged.
 
+## `kio clean`
+
+Without a subcommand, print help and return status 0. Only a named
+operation can remove files. Use `--dry-run` on that operation to preview
+the selection without creating or removing files.
+
+### `kio clean dep`
+
+Run `kio clean dep [--dry-run] [<name>...]` at the package root.
+Each name selects the materialized directory of a declared dependency.
+Omit the names to select all declared dependencies. Check the entire
+selection before removing any directory. Protect [local dependency
+sources](package.md#dependency-files) during both preview and removal.
+A preview reports any native path comparison that requires a write
+and must therefore wait until removal.
+
+Removal includes tracked files and local edits. Keep the declarations,
+lock files and shared Git downloads. Recover the modules with
+`kio dep fetch` or restore the committed files with Git.
+Report each selected directory and whether it exists. A missing tree
+is already clean. With no names and no dependencies, report that the
+package declares none.
+
+Return 0 on success, 2 for invalid options, 30 for dependency errors
+including an unknown name or source conflict, and 1 for an I/O failure.
+
 ## `kio dep <subcommand>`
 
-`kio dep` is a subcommand container for managing the current package's declared [dependencies](package.md#dependency-files) — the `<local>.dep.kio` files at the package root and the `<local>.lock.kio` pins beside them. Its three subcommands are: `kio dep fetch`, `kio dep update`, and `kio dep clean`. All are run from a package root. Materialization is a `kio dep fetch` / `kio dep update` step; `kio build` / `kio check` / `kio test` consume the materialized `<local>/…` trees as ordinary source, so the analysis pipeline stays dependency-agnostic. The materialized tree is **committed** to version control — a consumer ships its dependency's materialized closure (see [`package.md` § Dependency files](package.md#dependency-files)), so a fresh checkout already carries it.
+`kio dep` is a subcommand container for managing the current package's declared [dependencies](package.md#dependency-files) — the `<local>.dep.kio` files at the package root and the `<local>.lock.kio` pins beside them. Run `kio dep fetch` and `kio dep update` at the package root. To remove materialized modules, use [`kio clean dep`](#kio-clean-dep). Materialization is a `kio dep fetch` / `kio dep update` step; `kio build` / `kio check` / `kio test` consume the materialized `<local>/…` trees as ordinary source, so the analysis pipeline stays dependency-agnostic. The materialized tree is **committed** to version control — a consumer ships its dependency's materialized closure (see [`package.md` § Dependency files](package.md#dependency-files)), so a fresh checkout already carries it.
 
 Each dependency command checks whether a selected output would damage a
 declared local source. It identifies both paths on a conflict. A portability
@@ -1353,19 +1379,6 @@ With no positional argument, every git dependency is re-pinned. With one or more
 - `2` — CLI usage error (unknown flag).
 - `1` — internal error (e.g. the current directory cannot be read).
 
-### `kio dep clean [<name>...]`
-
-Removes the current package's materialized dependency trees from the working directory — the re-rooted `<local>/…` module tree each dependency was materialized into. The `<local>.dep.kio` declarations and any `<local>.lock.kio` pins are left untouched. A consumer commits its dependencies' materialized closure, so the removed tree is tracked: `kio dep clean` dirties the working tree, and `kio dep fetch` (or `git restore`) regenerates it. The command forces a clean re-materialization; it is not a way to keep a tree out of version control.
-
-With no positional argument, every dependency's tree is removed. With one or more `<name>` arguments — each a dependency's `<local>.dep.kio` stem — only the named dependencies' trees are removed; a name that matches no declared dependency is a dependency error. Each removed dependency is reported (`` cleaned `<name>` ``), or `` `<name>`: nothing to clean `` when no tree was present. A package that declares no dependency prints `no dependencies declared` and exits `0`.
-
-**Exit codes.** Per [`exit-codes.md`](exit-codes.md):
-
-- `0` — the named (or all) dependency trees were removed, none were present, or the package declares no dependency.
-- `30` — a dependency error: an unknown named dependency.
-- `2` — CLI usage error (unknown flag).
-- `1` — internal error (e.g. a tree could not be removed, or the current directory cannot be read).
-
 ### Dependency-file tooling
 
 Git sources and pins admit an optional manifest `path`. Formatting, Kiodoc
@@ -1395,7 +1408,7 @@ Prints a shell completion script for `kio` to stdout. The user installs the outp
 
 `kio completions` accepts exactly one `<shell>` argument and no flags (only `-h` / `--help`). A missing shell argument, an unrecognized shell, or extra arguments are a usage error.
 
-**Completion behavior.** The generated scripts are **static**: they complete the fixed CLI grammar — the subcommand names, the `doc` / `cache` / `dep` / `sig` sub-subcommand names (including `dep clean` and `sig uncommit`), the `completions` `<shell>` names (`bash` / `zsh` / `fish`), and each subcommand's flags. Source path, source selector, and module selector slots fall back to the shell's default filename completion. Build package and target name slots do not suggest filenames. The scripts do **not** introspect the package on disk to offer module, package, or target names; completion is purely lexical. Build package options consume one name, and `--` ends build-option suggestions. After upgrading `kio` — which may add a subcommand — the user re-runs `kio completions <shell>` to regenerate the script.
+**Completion behavior.** The generated scripts are **static**: they complete the fixed CLI grammar — the subcommand names, the `doc` / `cache` / `clean` / `dep` / `sig` sub-subcommand names (including `clean dep` and `sig uncommit`), the `completions` `<shell>` names (`bash` / `zsh` / `fish`), and each subcommand's flags. Source path, source selector, and module selector slots fall back to the shell's default filename completion. Build package and target name slots do not suggest filenames. The scripts do **not** introspect the package on disk to offer module, package, or target names; completion is purely lexical. Build package options consume one name, and `--` ends build-option suggestions. After upgrading `kio` — which may add a subcommand — the user re-runs `kio completions <shell>` to regenerate the script.
 
 The completed subcommand set reflects the running binary's surface: a `kio` built without the `lsp` / `repl` features (see [`package.md`](package.md)) emits a script that omits those subcommands, the same way they are absent from `kio --help`.
 

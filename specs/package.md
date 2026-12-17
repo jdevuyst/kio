@@ -602,7 +602,7 @@ the *Transitive dependencies* boundary below). The committed tree is canonical â
 byte-for-byte what `kio dep fetch` regenerates, since materialization
 pretty-prints each re-rooted module â€” so a shared dependency yields identical
 re-rooted module bytes across every consumer, which content-addressed version
-control stores once. `kio dep clean` removes the working-tree copy (dirtying the
+control stores once. `kio clean dep` removes the working-tree copy (dirtying the
 tree) only to force a clean re-materialization; the committed tree is the source
 of truth.
 

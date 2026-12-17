@@ -1,4 +1,4 @@
-//! Implementation of `kio dep <subcommand>`.
+//! Dependency commands for `kio dep` and `kio clean dep`.
 //!
 //! `kio dep` is a subcommand container for managing the current
 //! package's declared dependencies (`<local>.dep.kio` files).
@@ -24,7 +24,7 @@
 //!   dependency is updated; with names, only the named ones. The command
 //!   reports each git dependency's `old → new` commit move (or that it was
 //!   unchanged).
-//! - `kio dep clean [<name>...]` — remove the materialized module trees.
+//! - `kio clean dep [--dry-run] [<name>...]` — remove the materialized module trees.
 //!
 //! `init --starter-deps` uses the same fetch plan in a staged package.
 //! `kio build` / `kio check` / `kio test` consume the re-rooted trees
@@ -63,10 +63,8 @@ Subcommands:
                       gate; a breaking change to a sealed dependency
                       contract is an error unless `--allow-breaking` is
                       given. With names, only the named dependencies.
-  clean [<name>...]   Remove the materialized dependency trees (the
-                      generated `<local>/` modules). The `.dep.kio`
-                      declarations and `.lock.kio` pins are left in place.
-                      With names, only the named dependencies' trees.
+
+Use `kio clean dep --dry-run` to preview removal of materialized dependencies.
 
 Options:
   --dry-run          (fetch) Preview changed and removed modules and any
@@ -150,29 +148,20 @@ sealed-contract break); 1 on internal error.
 
 See {base}/specs/cli.md#kio-dep-update---allow-breaking-name for full command behavior.";
 
-const HELP_CLEAN_TEMPLATE: &str = "Usage: kio dep clean [<name>...]
+const HELP_CLEAN_TEMPLATE: &str = "Usage: kio clean dep [--dry-run] [<name>...]
 
-Remove the current package's materialized dependency trees.
-
-Deletes the re-rooted `<local>/...` module tree each dependency was
-materialized into. The `<local>.dep.kio` declarations and any
-`<local>.lock.kio` pins are left untouched. The trees are the committed
-materialized closure, so removing them dirties the working tree;
-re-materialize with `kio dep fetch` (or restore them with `git`).
-
-With one or more <name> arguments, only the named dependencies' trees
-are removed; an unknown name is a dependency error. Must be run from a
-package root.
+Remove the selected dependencies' materialized directories from this package.
+Omit the names to remove all of them. This can delete edits to tracked files.
+The declarations, lock files and shared downloads stay in place.
+Run `kio dep fetch` to restore the modules from their sources.
 
 Options:
-  --ignore-warning KEYWORD  Hide this warning kind; repeatable.
-  -h, --help    Show this help and exit.
+  --dry-run                 Show what would be removed without changing files.
+  --ignore-warning KEYWORD  Hide this warning kind. Repeat to hide others.
+  -h, --help                Show this help and exit.
 
-Exit codes (per {base}/specs/exit-codes.md): 0 on success / no-op; 2 on
-CLI usage error (unknown flag); 30 on dependency error (unknown named
-dependency); 1 on internal error (a tree could not be removed).
-
-See {base}/specs/cli.md#kio-dep-clean-name for full command behavior.";
+An unknown dependency or a conflict with a source returns status 30.
+See {base}/specs/cli.md#kio-clean-dep for full command behavior.";
 
 /// Dispatch for `kio dep <subcommand>`. The container alone is a usage
 /// error — same shape as `kio cache` / `kio doc` with no subcommand.
@@ -189,7 +178,6 @@ pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
             }
             "fetch" => return run_fetch(prime_only, &args[1..]),
             "update" => return run_update(prime_only, &args[1..]),
-            "clean" => return run_clean(prime_only, &args[1..]),
             other => {
                 eprintln!("error: unknown subcommand: kio dep {other}");
                 eprintln!();
@@ -210,7 +198,7 @@ fn run_fetch(prime_only: bool, args: &[String]) -> ExitCode {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
-    let (names, dry_run) = match parse_fetch_args(prime_only, &args) {
+    let (names, dry_run) = match parse_tree_args(prime_only, &args, HELP_FETCH_TEMPLATE) {
         Ok(Some(parsed)) => parsed,
         Ok(None) => return ExitCode::Success, // --help
         Err(code) => return code,
@@ -342,12 +330,13 @@ fn format_fetch_report(name: &str, dry_run: bool, report: &DependencyMaterializa
 }
 
 /// Parse the positional names and the optional preview flag.
-fn parse_fetch_args(
+fn parse_tree_args(
     prime_only: bool,
     args: &[String],
+    help: &str,
 ) -> Result<Option<(Vec<String>, bool)>, ExitCode> {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        print_help(prime_only, HELP_FETCH_TEMPLATE);
+        print_help(prime_only, help);
         return Ok(None);
     }
     let mut names = Vec::new();
@@ -358,7 +347,7 @@ fn parse_fetch_args(
             _ if arg.starts_with('-') => {
                 eprintln!("error: unknown flag: {arg}");
                 eprintln!();
-                print_help_err(prime_only, HELP_FETCH_TEMPLATE);
+                print_help_err(prime_only, help);
                 return Err(ExitCode::Usage);
             }
             _ => names.push(arg.clone()),
@@ -487,13 +476,13 @@ fn update_with_policy(
     ExitCode::Success
 }
 
-/// `kio dep clean [<name>...]`.
-fn run_clean(prime_only: bool, args: &[String]) -> ExitCode {
+/// `kio clean dep [--dry-run] [<name>...]`.
+pub(super) fn run_clean(prime_only: bool, args: &[String]) -> ExitCode {
     let (policy, args) = match WarningPolicy::extract(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
-    let names = match parse_names(prime_only, &args, HELP_CLEAN_TEMPLATE) {
+    let (names, dry_run) = match parse_tree_args(prime_only, &args, HELP_CLEAN_TEMPLATE) {
         Ok(Some(names)) => names,
         Ok(None) => return ExitCode::Success, // --help
         Err(code) => return code,
@@ -505,7 +494,7 @@ fn run_clean(prime_only: bool, args: &[String]) -> ExitCode {
             return ExitCode::Internal;
         }
     };
-    clean_with_policy(&cwd, &names, &policy)
+    clean_with_policy(&cwd, &names, dry_run, &policy)
 }
 
 /// Remove the materialized `<local>/` module tree of each selected
@@ -515,15 +504,20 @@ fn run_clean(prime_only: bool, args: &[String]) -> ExitCode {
 /// `kio dep fetch` (or `git restore`) regenerates it. Pulled out so tests
 /// can drive it against a temp package without changing the process `cwd`.
 pub fn clean_at(root: &Path, names: &[String]) -> ExitCode {
-    clean_with_policy(root, names, &WarningPolicy::default())
+    clean_with_policy(root, names, false, &WarningPolicy::default())
 }
 
-fn clean_with_policy(root: &Path, names: &[String], policy: &WarningPolicy) -> ExitCode {
+fn clean_with_policy(
+    root: &Path,
+    names: &[String],
+    dry_run: bool,
+    policy: &WarningPolicy,
+) -> ExitCode {
     let declared = match package_collection::read_dependency_files(root) {
         Ok(d) => d,
         Err(diag) => return report_dep_error(&diag),
     };
-    if declared.is_empty() {
+    if declared.is_empty() && names.is_empty() {
         println!("no dependencies declared");
         return ExitCode::Success;
     }
@@ -539,17 +533,43 @@ fn clean_with_policy(root: &Path, names: &[String], policy: &WarningPolicy) -> E
             .iter()
             .map(|d| (d.dep_file_path.as_path(), &d.dependency)),
         Some(&selected),
-        Operation::Clean,
+        Operation::Clean { dry_run },
     ) {
         Ok(ownership) => ownership,
         Err(diag) => return report_dep_error(&diag),
     };
     report_ownership(&ownership, policy);
+    // Inspect every entry before deleting any. A terminal link belongs
+    // to the package, but the directory it points to does not.
+    let mut plan = Vec::new();
     for d in &declared {
-        if !names.is_empty() && !selected.contains(&d.dependency.name) {
+        if !selected.contains(&d.dependency.name) {
             continue;
         }
         let dir = root.join(&d.dependency.name);
+        match std::fs::symlink_metadata(&dir) {
+            Ok(meta) if meta.is_dir() || meta.is_symlink() => plan.push((d, dir)),
+            Ok(_) => {
+                eprintln!(
+                    "error: expected a materialized directory at `{}`",
+                    DisplayPath(&dir)
+                );
+                return ExitCode::Dep;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                println!("`{}`: nothing to clean", d.dependency.name);
+            }
+            Err(error) => {
+                eprintln!("error: cannot inspect `{}`: {error}", DisplayPath(&dir));
+                return ExitCode::Internal;
+            }
+        }
+    }
+    for (d, dir) in plan {
+        if dry_run {
+            println!("would remove `{}`", DisplayPath(&dir));
+            continue;
+        }
         match std::fs::remove_dir_all(&dir) {
             Ok(()) => println!("cleaned `{}`", d.dependency.name),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -664,32 +684,6 @@ fn select<'a>(
         selected.insert(name.clone());
     }
     Ok(selected)
-}
-
-/// Parse the positional `<name>...` arguments shared by `fetch` /
-/// `update`, handling `-h` / `--help` (printing `help` and returning
-/// `Ok(None)` for the caller to exit 0) and rejecting unknown flags.
-/// Returns `Ok(Some(names))` with the positional dependency names.
-fn parse_names(
-    prime_only: bool,
-    args: &[String],
-    help: &str,
-) -> Result<Option<Vec<String>>, ExitCode> {
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        print_help(prime_only, help);
-        return Ok(None);
-    }
-    let mut names = Vec::new();
-    for arg in args {
-        if arg.starts_with('-') {
-            eprintln!("error: unknown flag: {arg}");
-            eprintln!();
-            print_help_err(prime_only, help);
-            return Err(ExitCode::Usage);
-        }
-        names.push(arg.clone());
-    }
-    Ok(Some(names))
 }
 
 /// Parse `kio dep update`'s arguments: the positional `<name>...` plus the

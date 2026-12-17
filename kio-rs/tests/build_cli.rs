@@ -1928,3 +1928,46 @@ fn target_defaults_do_not_admit_unit_as_an_alias() {
         }
     }
 }
+
+#[test]
+fn clean_dep_previews_and_checks_the_complete_selection_before_removing() {
+    for (name, binary) in binaries() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        write(&root.join("app.pkg.kio"), "pkg app;\n");
+        for dep in ["alpha", "beta"] {
+            write(
+                &root.join(format!("{dep}.dep.kio")),
+                &format!("dep {dep};\nsource {{ path \"src/{dep}/{dep}.pkg.kio\" }}\n"),
+            );
+            write(
+                &root.join(format!("src/{dep}/{dep}.pkg.kio")),
+                &format!("pkg {dep};\n"),
+            );
+            write(&root.join(format!("{dep}/hello.kio")), "mod hello;\n");
+        }
+        let help = run(&binary, root, &["clean"]);
+        assert_success(name, &help);
+        assert!(String::from_utf8_lossy(&help.stdout).contains(&format!("{name} clean")));
+        let unrecognized = run(&binary, root, &["dep", "clean", "alpha"]);
+        assert_eq!(unrecognized.status.code(), Some(2));
+        let invalid = run(&binary, root, &["clean", "dep", "alpha", "misspelled"]);
+        assert_eq!(invalid.status.code(), Some(30));
+        let before = output_tree(root);
+        let preview = run(&binary, root, &["clean", "dep", "--dry-run", "alpha"]);
+        assert_success(name, &preview);
+        let text = String::from_utf8(preview.stdout).unwrap();
+        assert!(text.contains("alpha") && !text.contains("beta"), "{text}");
+        assert_eq!(output_tree(root), before);
+        assert!(root.join("alpha/hello.kio").is_file());
+        for _ in 0..2 {
+            assert_success(name, &run(&binary, root, &["clean", "dep", "alpha"]));
+            assert!(!root.join("alpha").exists());
+            assert!(root.join("alpha.dep.kio").is_file());
+            assert!(root.join("src/alpha/alpha.pkg.kio").is_file());
+            assert!(root.join("beta/hello.kio").is_file());
+        }
+        assert_success(name, &run(&binary, root, &["clean", "dep"]));
+        assert!(!root.join("beta").exists());
+    }
+}

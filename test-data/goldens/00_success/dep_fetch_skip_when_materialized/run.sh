@@ -98,7 +98,7 @@ if [ -e "$mat" ] || [ ! -f greetlib/stale.kio ]; then
 fi
 "$KIO_BIN" dep fetch >repair.out || fail "offline repair failed"
 [ ! -e greetlib/stale.kio ] || fail "stale module survived fetch"
-"$KIO_BIN" dep clean greetlib >/dev/null || fail "cannot clean dependency"
+"$KIO_BIN" clean dep greetlib >/dev/null || fail "cannot clean dependency"
 [ ! -e greetlib ] || fail "expected an absent module tree before fetch"
 "$KIO_BIN" dep fetch >f4.out 2>f4.err || {
   printf 'post-drift dep fetch failed:\n' >&2
