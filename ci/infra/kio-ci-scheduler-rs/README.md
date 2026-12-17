@@ -55,10 +55,11 @@ and interactive GHC stay ordinary; their descendants are outside the additional
 native-tree bound. This policy does not count individual compiler processes,
 limit compiler-internal fan-out or guarantee against memory exhaustion.
 
-`KIO_CI_SERIALIZE_CARGO=1` opts a top-level `kio-ci exec cargo` invocation into the
-shared `cargo` resource. It replaces the old arbitrary-path external Cargo
-lock: it intentionally coordinates this repository and its sibling worktrees,
-not unrelated repositories. Cargo invoked inside emitted projects or fixture
+A top-level Cargo invocation automatically shares the `cargo` permit
+with retained builds when the machine has at most 8 GiB of memory.
+A child that already holds compiler capacity continues under its parent.
+With more or unknown memory, `KIO_CI_SERIALIZE_CARGO=1` opts into
+serialization across this repository and its sibling worktrees. Cargo invoked inside emitted projects or fixture
 crates remains direct so it cannot recursively acquire repository resources.
 
 `KIO_CI_SCHEDULE=DISABLE` explicitly bypasses resource admission. Process-tree

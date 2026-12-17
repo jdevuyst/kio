@@ -248,10 +248,8 @@ For shared CPU and memory feedback see the scheduler's
 The same resource policy
 and queue state machine run on Linux, macOS, and Windows. `kio-ci watch-builds`
 queues each build through `kio-ci exec cargo build` and releases the slot
-between builds. Whole-Cargo serialization is the
-optional scheduler-native `cargo` resource, enabled with
-`KIO_CI_SERIALIZE_CARGO=1`; see [`local-tools.md`](local-tools.md) §
-Scheduler-native Cargo serialization.
+between builds. For automatic and explicit Cargo serialization see
+[shared scheduling](local-tools.md#scheduler-native-cargo-serialization).
 
 ### Shared work, Cargo, and compiler admission
 
@@ -262,9 +260,10 @@ The scheduler has three independent resources:
   admission. Cargo invoked by an already-scheduled worker retains that worker's
   existing work lease.
 - `cargo` is a capacity-one serialization resource shared across worktrees for top-level
-  repository Cargo commands. `KIO_CI_SERIALIZE_CARGO=1` opts ordinary
-  top-level commands into it; the shared corpus-tool helper described below
-  requests it explicitly regardless of that variable. Cargo subprocesses,
+  repository Cargo commands. Direct Cargo launches join automatically
+  on machines with at most 8 GiB. `KIO_CI_SERIALIZE_CARGO=1` requests
+  the permit regardless of capacity. The shared corpus-tool helper
+  always requests it. Cargo subprocesses,
   emitted projects, and fixture crates remain direct and do not recursively
   reacquire repository resources.
 - `compiler` caps admitted compiler-producing invocations across participating

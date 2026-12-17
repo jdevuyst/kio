@@ -432,9 +432,12 @@ serialization independently.
 The internal `KIO_CI_SCHEDULE_HELD` and lease-descriptor inventory prevent
 nested wrappers from reacquiring resources and are not user-facing bypasses.
 
-Sibling worktrees on one machine share the same Cargo permit. The scheduler
-handles locking internally. Enable it for launched
-commands that should serialize whole Cargo invocations:
+Sibling worktrees share a Cargo permit. At up to 8 GiB total memory
+`exec cargo` and `exec -- cargo` automatically coordinate with retained
+compiler builds, including when using `--toolchain=rust`. A command
+already holding a compiler permit cannot acquire an earlier resource.
+Above that threshold or when capacity is unknown, direct launches use
+ordinary compiler admission. To opt into serialization explicitly:
 
 ```sh
 KIO_CI_SERIALIZE_CARGO=1 kio-ci watch-builds

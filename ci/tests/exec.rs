@@ -521,3 +521,36 @@ exit 17
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("rustc"));
 }
+
+#[test]
+fn cargo_coordinates_with_the_retained_build_on_small_machines() {
+    if let Some(expected) = env::var_os("KIO_CI_TEST_CARGO_HELD") {
+        assert_eq!(env::var_os("KIO_CI_SCHEDULE_HELD").unwrap(), expected);
+        return;
+    }
+    let room = Room::new();
+    let bin = room.dir.join(format!("cargo{}", env::consts::EXE_SUFFIX));
+    fs::copy(env::current_exe().unwrap(), &bin).unwrap();
+    let path = env::join_paths(
+        std::iter::once(room.dir.clone()).chain(env::split_paths(&env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let small = kio_ci_scheduler::Memory::read().is_some_and(|m| m.total <= 8 << 30);
+    let expected = if small { "cargo,compiler" } else { "compiler" };
+    for launch in [&["exec", "cargo"][..], &["exec", "--", "cargo"]] {
+        let output = room
+            .ci()
+            .args(launch)
+            .args([
+                "--exact",
+                "cargo_coordinates_with_the_retained_build_on_small_machines",
+                "--nocapture",
+            ])
+            .env("KIO_CI_TEST_CARGO_HELD", expected)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
+}

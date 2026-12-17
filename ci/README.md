@@ -1206,6 +1206,12 @@ The last command needs a built Kio executable. On Windows, include
 preserves your working directory and passes all arguments after the tool
 name through to the tool. Linked worktrees share compiler capacity.
 
+When total memory is at most 8 GiB, direct Cargo commands also wait for
+the shared Cargo permit used to build the compiler for tests. Both
+`kio-ci exec cargo` and `kio-ci exec --toolchain=rust -- cargo` do this.
+The permit covers the whole invocation. On larger machines or when
+capacity is unknown, set `KIO_CI_SERIALIZE_CARGO=1` to opt in.
+
 Run `kio-ci watch-builds` to keep the ordinary `kio-rs` debug binaries
 warm while editing. It polls Rust source files, the manifest, the lockfile
 and `build.rs` every second and waits two seconds after an edit. Adjust

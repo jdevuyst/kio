@@ -1078,8 +1078,14 @@ program in the caller's directory. It holds one compiler slot until the
 program exits and honors `KIO_CI_SERIALIZE_CARGO=1`. Keep the build's own
 commands independent of the launcher.
 
-The `wasm-pack` entry takes compiler capacity and honors the same optional
-Cargo serialization as `exec cargo`. On Apple Silicon it selects the native
+Check both direct Cargo forms with the shared capacity policy. A retained
+build must exclude a standalone Cargo build on a small machine. Test
+`--toolchain=rust -- cargo` as well as `exec cargo`. Confirm a pending
+Cargo claim consumes no compiler permit. Keep scripts and arbitrary
+programs independent of Cargo detection.
+
+The `wasm-pack` entry takes compiler capacity and honors explicit
+Cargo serialization. On Apple Silicon it selects the native
 Clang directory and fills in a missing macOS SDK path before launching
 the translated tool. Check the selected SDK and compare the exit status
 and argument boundaries in the [execution tests](../../ci/tests/exec.rs).

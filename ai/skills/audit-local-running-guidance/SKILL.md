@@ -642,6 +642,12 @@ both launch orders, a second large job on a machine with room, and
 repeated local observations. For garbage-collected hosts, look for
 evidence under memory pressure before inferring demand from a large heap.
 
+For direct Cargo, compare admission with a retained build at the 8 GiB
+threshold, above it and without a reading. Check the toolchain and plain
+forms, unrelated programs, inherited compiler slots, explicit serialization
+and release of permits. A pending Cargo request must leave the compiler
+queue available.
+
 For compiler tests, verify the ordinary profile at and below 8 GiB
 in automatic mode, the optimized profile above it and the fallback
 when capacity is unknown. Exercise both explicit modes. Vary pressure

@@ -53,6 +53,12 @@ pub struct Memory {
 }
 
 impl Memory {
+    /// Capacity class shared by Cargo admission and the compiler test profile.
+    /// Use total memory so another build cannot change the decision mid-run.
+    pub fn small_build_host(self) -> bool {
+        self.total <= 8 * 1024 * 1024 * 1024
+    }
+
     pub fn read() -> Option<Self> {
         let sample = host::memory_sample()?;
         Some(Self {

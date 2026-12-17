@@ -117,11 +117,6 @@ pub(in crate::checks) fn serial(env: &Environment) -> bool {
 // This is an estimate for the pair, not a cap on an individual process.
 const COMPILER_JOB_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 
-// The optimized test harness alone can exceed 8 GiB during codegen.
-// Use capacity for this decision so transient pressure does not invalidate
-// a warm build. Available memory only affects parallelism.
-const SMALL_MACHINE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(super) struct TestBuild {
     pub optimize: bool,
@@ -165,7 +160,8 @@ impl Policy {
                     (usable / COMPILER_JOB_BYTES).max(1)
                 };
                 TestBuild {
-                    optimize: memory.total > SMALL_MACHINE_BYTES,
+                    // The optimized harness alone can exhaust a small build host.
+                    optimize: !memory.small_build_host(),
                     jobs: Some(jobs),
                 }
             }

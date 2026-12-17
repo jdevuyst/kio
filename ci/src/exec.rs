@@ -45,7 +45,23 @@ impl Tool {
             }
             return Ok(Standalone::SerializedCargo);
         }
-        Ok(Standalone::Compiler)
+        // An explicit environment uses the generic command form even
+        // for Cargo. Look at the executable, never the command's arguments.
+        let cargo = match self {
+            Self::Cargo => true,
+            Self::Program(program) => Path::new(program).file_name().is_some_and(|name| {
+                name == "cargo"
+                    || cfg!(windows)
+                        && (name.eq_ignore_ascii_case("cargo")
+                            || name.eq_ignore_ascii_case("cargo.exe"))
+            }),
+            _ => false,
+        };
+        Ok(if cargo {
+            Standalone::Cargo
+        } else {
+            Standalone::Compiler
+        })
     }
 
     fn wrappers(&self) -> impl Iterator<Item = OsString> {
