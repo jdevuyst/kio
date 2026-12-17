@@ -1,5 +1,6 @@
 //! Progress and the final report come from the same set of obligations.
 use super::{Task, Verdict};
+use crate::presentation::{Progress, plain, span};
 use std::{
     collections::BTreeMap,
     io::{self, IsTerminal},
@@ -11,36 +12,87 @@ pub(super) fn count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "check" } else { "checks" })
 }
 
-fn progress_interval() -> Duration {
-    Duration::from_secs(if io::stderr().is_terminal() { 5 } else { 60 })
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Display {
+    Terminal,
+    Log,
+    Detailed,
+    Final,
+}
+
+impl Display {
+    pub(super) fn for_run(options: &super::options::Options<'_>) -> Self {
+        if options.no_live {
+            Self::Final
+        } else if options.detailed {
+            Self::Detailed
+        } else if options.output == super::options::Output::Compare
+            && crate::presentation::interactive()
+        {
+            Self::Terminal
+        } else {
+            Self::Log
+        }
+    }
+
+    pub(super) fn live(self) -> bool {
+        self != Self::Final
+    }
+
+    fn interval(self) -> Duration {
+        if self == Self::Terminal {
+            Duration::from_secs(1)
+        } else if io::stderr().is_terminal() {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_secs(60)
+        }
+    }
+
+    fn update(self, progress: &mut Progress, line: &str) {
+        if self == Self::Terminal {
+            progress.show(line);
+        } else {
+            eprintln!("{line}");
+        }
+    }
 }
 
 // Cargo can wait for a permit or build tools before any case can start.
 // Dropping the sender wakes the reporter even on an error or unwind.
 pub(super) fn preparing<T>(
-    live: bool,
+    display: Display,
     started: Instant,
     monitor: &mut super::limits::Monitor,
     work: impl FnOnce() -> T,
 ) -> T {
-    if !live {
+    if !display.live() {
         return work();
     }
     std::thread::scope(|scope| {
         let (_stop, done) = std::sync::mpsc::channel::<()>();
-        let interval = progress_interval();
+        let interval = display.interval();
         let reporter = std::thread::Builder::new().spawn_scoped(scope, move || {
+            let mut line = Progress::default();
             let mut next = Instant::now() + interval;
-            while let Err(RecvTimeoutError::Timeout) = done.recv_timeout(Duration::from_secs(5)) {
-                monitor.refresh(true);
-                if Instant::now() < next {
-                    continue;
+            let cadence = Duration::from_secs(5);
+            let mut sample = Instant::now() + cadence;
+            while let Err(RecvTimeoutError::Timeout) = done.recv_timeout(
+                next.min(sample).saturating_duration_since(Instant::now())
+            ) {
+                let now = Instant::now();
+                if now >= sample {
+                    line.clear();
+                    monitor.refresh(true);
+                    sample = now + cadence;
                 }
-                next = Instant::now() + interval;
-                eprintln!(
-                    "{}s elapsed  preparing compiler and runner binaries before the first check",
-                    started.elapsed().as_secs()
-                );
+                if now >= next {
+                    display.update(&mut line, &format!(
+                        "{}s elapsed  preparing compiler and runner binaries before the first check",
+                        started.elapsed().as_secs()
+                    ));
+                    next = now + interval;
+                }
             }
         });
         if let Err(error) = reporter {
@@ -106,14 +158,25 @@ impl<'a> Results<'a> {
         Ok(())
     }
 
-    fn progress(&self, now: Instant, started: Instant, last: Instant) -> String {
+    fn progress(
+        &self,
+        now: Instant,
+        started: Instant,
+        last: Instant,
+        terminal: bool,
+        estimate: &str,
+    ) -> String {
+        let mut failed = 0;
         let mut queued = 0;
         let mut done = 0;
         let mut oldest = None;
         for (&id, state) in &self.0 {
             match state {
                 State::Pending | State::Deferred => queued += 1,
-                State::Done(_) => done += 1,
+                State::Done(result) => {
+                    done += 1;
+                    failed += usize::from(result.is_err());
+                }
                 State::Active(t) | State::Retrying(t) => {
                     if oldest.is_none_or(|(first, _)| *t < first) {
                         oldest = Some((*t, id));
@@ -124,6 +187,20 @@ impl<'a> Results<'a> {
         let total = self.0.len();
         let active = total - done - queued;
         let age = |t| now.duration_since(t).as_secs();
+        if terminal {
+            let mut line = format!("{done}/{total} done");
+            if failed != 0 {
+                line.push_str(&format!("  {failed} failed"));
+            }
+            line.push_str(&format!(
+                "  {active} active  {} elapsed{estimate}",
+                span(age(started))
+            ));
+            if let Some((time, id)) = oldest {
+                line.push_str(&format!("  {} {id}", span(age(time))));
+            }
+            return line;
+        }
         let mut line = format!(
             "{}s elapsed  {done}/{total} done  {active} active  {queued} queued",
             age(started)
@@ -135,6 +212,7 @@ impl<'a> Results<'a> {
                 age(time)
             ));
         }
+        line.push_str(estimate);
         line
     }
 
@@ -207,8 +285,10 @@ impl<'a> Results<'a> {
         run: &mut super::observations::Run,
         mut logs: Option<&mut super::logs::Logs>,
     ) -> Result<(), String> {
-        let interval = progress_interval();
-        let live = run.live;
+        let display = run.display;
+        let interval = display.interval();
+        let live = display.live();
+        let mut progress = Progress::default();
         let started = run.started;
         let dispatch = run.dispatch;
         let mut last = dispatch;
@@ -238,6 +318,12 @@ impl<'a> Results<'a> {
             match event {
                 Ok(Event::Started(id, time, probe)) => {
                     self.start(id, time)?;
+                    if display == Display::Detailed {
+                        eprintln!(
+                            "{:.3}s START {id}",
+                            time.saturating_duration_since(started).as_secs_f64()
+                        );
+                    }
                     if let Some(probe) = probe
                         && (run.stats || history.is_some())
                     {
@@ -255,6 +341,7 @@ impl<'a> Results<'a> {
                     *slot = State::Deferred;
                     last = Instant::now();
                     if live {
+                        progress.clear();
                         eprintln!("DEFER {id}: {reason}");
                     }
                 }
@@ -265,6 +352,7 @@ impl<'a> Results<'a> {
                     *slot = State::Retrying(now);
                     last = now;
                     if live {
+                        progress.clear();
                         eprintln!("RETRY {id} in isolation");
                     }
                 }
@@ -288,7 +376,18 @@ impl<'a> Results<'a> {
                     }
                     last = Instant::now();
                     if live && let Err(reason) = &result {
-                        eprintln!("FAIL {id}\n{reason}");
+                        progress.clear();
+                        let reason = plain(reason);
+                        if display == Display::Terminal {
+                            eprintln!("\x1b[1;31mFAIL\x1b[0m {id}\n{reason}");
+                        } else {
+                            eprintln!("FAIL {id}\n{reason}");
+                        }
+                    }
+                    if display == Display::Detailed
+                        && let Ok(detail) = &result
+                    {
+                        println!("PASS {id}: {detail}");
                     }
                     self.record(id, result)?;
                 }
@@ -308,6 +407,7 @@ impl<'a> Results<'a> {
             if now >= sample
                 && let Some(monitor) = monitor.as_deref_mut()
             {
+                progress.clear();
                 monitor.refresh(true);
             }
             let mut range = None;
@@ -325,17 +425,18 @@ impl<'a> Results<'a> {
             }
             if now >= next {
                 if live {
-                    let mut line = self.progress(now, started, last);
-                    if let Some((lower, upper)) = range {
+                    let estimate = range.map_or_else(String::new, |(lower, upper)| {
                         let lo = lower / 1_000_000;
                         let hi = upper.div_ceil(1_000_000);
                         if lo == hi {
-                            line.push_str(&format!("  about {lo}s left"));
+                            format!("  about {lo}s left")
                         } else {
-                            line.push_str(&format!("  about {lo}–{hi}s left"));
+                            format!("  about {lo}–{hi}s left")
                         }
-                    }
-                    eprintln!("{line}");
+                    });
+                    let line =
+                        self.progress(now, started, last, display == Display::Terminal, &estimate);
+                    display.update(&mut progress, &line);
                 }
                 next = now + interval;
             }
@@ -355,28 +456,47 @@ impl<'a> Results<'a> {
     pub fn report(
         self,
         plan: &BTreeMap<String, Task>,
-        live: bool,
+        display: Display,
         elapsed: Duration,
         replay: &[String],
     ) -> Result<i32, String> {
+        let terminal = display == Display::Terminal;
         let mut failures = Vec::new();
         for (id, verdict) in self.finish()? {
             match verdict {
-                Ok(detail) => println!("PASS {id}: {detail}"),
+                Ok(_) if display == Display::Detailed => (),
+                Ok(detail) if !terminal => println!("PASS {id}: {detail}"),
+                Ok(detail) if plan.len() <= 8 => println!("\x1b[32mPASS\x1b[0m {id}: {detail}"),
+                Ok(_) => (),
                 Err(error) => {
-                    if !live {
-                        eprintln!("FAIL {id}\n{error}");
+                    if !display.live() {
+                        eprintln!("FAIL {id}\n{}", plain(&error));
                     }
                     failures.push(id);
                 }
             }
         }
-        eprintln!(
-            "{} finished, {} failed in {:.2}s",
-            count(plan.len()),
-            failures.len(),
-            elapsed.as_secs_f64()
-        );
+        if terminal {
+            let passed = plan.len() - failures.len();
+            let failed = failures.len();
+            let color = if failed == 0 { 32 } else { 31 };
+            let duration = if elapsed.as_secs() >= 60 {
+                span(elapsed.as_secs())
+            } else {
+                format!("{:.2}s", elapsed.as_secs_f64())
+            };
+            eprintln!("\x1b[1;{color}m{passed} passed  {failed} failed\x1b[0m  {duration}");
+            if plan.len() > 8 && failed == 0 {
+                eprintln!("Use --detailed to see each result or --keep-logs to save it.");
+            }
+        } else {
+            eprintln!(
+                "{} finished, {} failed in {:.2}s",
+                count(plan.len()),
+                failures.len(),
+                elapsed.as_secs_f64()
+            );
+        }
         if failures.is_empty() {
             return Ok(0);
         }
@@ -415,7 +535,11 @@ impl<'a> Results<'a> {
                 let settings = replay.iter().map(String::as_str).filter(|s| {
                     matches!(
                         *s,
-                        "--scheduler-stats" | "--no-history" | "--keep-logs" | "--keep-failed"
+                        "--scheduler-stats"
+                            | "--detailed"
+                            | "--no-history"
+                            | "--keep-logs"
+                            | "--keep-failed"
                     ) || s.starts_with("--jobs=")
                         || s.starts_with("--scheduler-compiler-jobs=")
                         || s.starts_with("--memory=")
@@ -554,14 +678,18 @@ mod tests {
         batch.start("a", at(3)).unwrap();
         batch.record("a", Ok("done".into())).unwrap();
         assert_eq!(
-            batch.progress(at(20), start, at(5)),
+            batch.progress(at(20), start, at(5), false, ""),
             "20s elapsed  1/3 done  1 active  1 queued  15s since progress  longest b (18s)"
         );
         batch.start("c", at(21)).unwrap();
         batch.record("c", Err("failed".into())).unwrap();
         assert_eq!(
-            batch.progress(at(90), start, at(22)),
+            batch.progress(at(90), start, at(22), false, ""),
             "90s elapsed  2/3 done  1 active  0 queued  68s since progress  longest b (88s)"
+        );
+        assert_eq!(
+            batch.progress(at(90), start, at(22), true, "  about 2s left"),
+            "2/3 done  1 failed  1 active  1m30s elapsed  about 2s left  1m28s b"
         );
         assert_eq!(batch.finish().unwrap_err(), "missing result b");
     }
@@ -581,7 +709,7 @@ mod tests {
                 rx,
                 None,
                 None,
-                &mut super::super::observations::Run::new(false, start, false),
+                &mut super::super::observations::Run::new(Display::Final, start, false),
                 None,
             )
         };

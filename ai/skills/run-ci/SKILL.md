@@ -13,6 +13,13 @@ Respect explicit coverage. For “test my changes”, use the diff and the
 smallest sufficient checks. Say why. A formatter migration and a change to
 what a case asserts need different evidence.
 
+Prefer [agent-readable output](../../../ci/README.md#follow-a-run).
+Start with the exit status and stderr for coverage, failures and retries.
+Inspect stdout when you need a successful result or requested data.
+Add `--detailed` for live per-check events. For long runs, use `--keep-logs`,
+check `exit` and open just the relevant logs. Avoid rereading the same
+results in the console and saved files.
+
 Use automatic scheduling for ordinary checks. If a run stalls or
 exhausts memory, follow the [contention guidance](../../topics/local-performance.md#machine-shape-and-contention).
 When evaluating the scheduler, reproduce and verify with defaults.

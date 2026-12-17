@@ -5,7 +5,8 @@ and GitHub CI entry points. It schedules work; it does not discover checks or
 decide which corpus cases and implementations run.
 
 `kio-ci test run` and `kio-ci exec` use this crate directly. Both resolve
-the shared scheduling directory through Git. Native test runners link the
+the [shared scheduling directory](../../README.md#scheduling-history)
+in the primary worktree. Native test runners link the
 same crate, so a Rust compile on a cache miss competes for capacity with a
 Cargo build in another worktree. Resource policy, queue state, locking,
 held-resource validation and process-tree supervision live here.
@@ -55,7 +56,7 @@ native-tree bound. This policy does not count individual compiler processes,
 limit compiler-internal fan-out or guarantee against memory exhaustion.
 
 `KIO_CI_SERIALIZE_CARGO=1` opts a top-level `kio-ci exec cargo` invocation into the
-Git-common `cargo` resource. It replaces the old arbitrary-path external Cargo
+shared `cargo` resource. It replaces the old arbitrary-path external Cargo
 lock: it intentionally coordinates this repository and its sibling worktrees,
 not unrelated repositories. Cargo invoked inside emitted projects or fixture
 crates remains direct so it cannot recursively acquire repository resources.
@@ -88,7 +89,7 @@ unknown live protocol record fails admission closed. Queue tickets derive from
 live claims, so there is no truncate-and-rewrite counter that can poison later
 admission after a crash; an empty queue may safely restart at ticket one.
 
-All active clients use the same protocol and Git-common state root. Separate
+All active clients use the same protocol and shared state root. Separate
 concurrent state layouts would permit oversubscription.
 When changing claim formats, drain all clients and rebuild both the scheduler
 and linked runners before admitting new work. Unknown live claims fail closed;
@@ -256,7 +257,8 @@ waits are emitted only when their semantic queue state or blocker changes.
 
 Trace files persist until explicitly removed; the scheduler does not rotate or
 garbage-collect them. With the default state discovery, find a token's files at
-`<git-common-dir>/kio-ci-schedule/debug/compiler-admission/<run-token>/`.
+`scheduler/debug/compiler-admission/<run-token>/` under the primary
+worktree's [machine directory](../../README.md#scheduling-history).
 After every process in that traced run has exited, remove that token directory
 when its evidence is no longer needed. A trace setup or write failure fails the
 affected acquisition as a compiler-admission error rather than silently leaving

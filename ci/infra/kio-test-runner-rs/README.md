@@ -455,7 +455,7 @@ environment supplies an external class path or Java options, the runner
 compiles directly. The JVM always runs with the staged directory as its
 class path.
 
-Native compiler invocations share one Git-common scheduler resource with
+Native compiler invocations share a scheduler resource across worktrees with
 top-level Cargo. `kio-ci` sets `KIO_CI_SCHEDULE_DIR` and supplies
 `KIO_CI_SCHEDULE_COMPILER_JOBS` only for a numeric fixed override. Runner setup
 turns that state into an injected `CompilerAdmission` capability, using

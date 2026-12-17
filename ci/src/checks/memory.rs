@@ -4,6 +4,15 @@
 use crate::toolchain::{Environment, Installation, Origin};
 use std::{env, fs, path::Path};
 
+// Host scripts compile the whole loader. Building its generated Haskell
+// also runs GHC. These estimates guide overlap until repeated local peaks
+// are available. A sampled GC heap can include considerable spare space.
+pub(super) fn loader_bytes(host: &str) -> u64 {
+    // Calibration and limits of the sample are in evidence/ci-performance.md.
+    let mib = if host == "haskell" { 6 * 1024 } else { 1792 };
+    mib << 20
+}
+
 const SERIAL: &str = "KIO_TEST_RUNNER_JAVAC_SERIAL_GC";
 
 #[derive(Clone, Copy, Default, Debug, Hash)]

@@ -9,11 +9,18 @@ use std::process::Command;
 
 pub fn schedule_root(repository: &Path) -> Result<PathBuf, String> {
     let root = match env::var_os("KIO_CI_SCHEDULE_DIR").filter(|s| !s.is_empty()) {
-        Some(value) => PathBuf::from(value),
-        None => crate::git::common_dir(repository)?.join("kio-ci-schedule"),
+        Some(value) => {
+            let root = PathBuf::from(value);
+            std::fs::create_dir_all(&root).map_err(|e| {
+                format!("cannot create scheduler directory {}: {e}", root.display())
+            })?;
+            root
+        }
+        None => crate::git::primary(repository)
+            .and_then(|primary| crate::scratch::machine_directory(&primary, "scheduler"))
+            .map_err(|e| format!("{e}. Set KIO_CI_SCHEDULE_DIR to a shared writable directory"))?,
     };
-    std::fs::create_dir_all(&root)
-        .and_then(|()| root.canonicalize())
+    root.canonicalize()
         .map_err(|e| format!("cannot open scheduler directory {}: {e}", root.display()))
 }
 

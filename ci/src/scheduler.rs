@@ -26,7 +26,7 @@ pub(crate) fn label(value: Option<NonZeroUsize>) -> String {
 pub fn command(root: &Path, args: &[String]) -> Result<i32, String> {
     let status = match args {
         [flag] if matches!(flag.as_str(), "-h" | "--help") => {
-            println!("{HELP}");
+            println!("{}", crate::presentation::help(HELP));
             return Ok(0);
         }
         [action] if action == "status" => {
@@ -42,7 +42,8 @@ pub fn command(root: &Path, args: &[String]) -> Result<i32, String> {
         _ => return Err(HELP.into()),
     };
     println!(
-        "Shared compiler queue: {}. Limit: {}. Active: {}. Waiting: {}.",
+        "{} {}. Limit: {}. Active: {}. Waiting: {}.",
+        crate::presentation::heading("Shared compiler queue:"),
         if status.live { "live" } else { "idle" },
         label(status.setting.jobs),
         status.active,

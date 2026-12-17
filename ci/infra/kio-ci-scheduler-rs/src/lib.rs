@@ -1896,7 +1896,10 @@ wait
             .env(FINAL_TRANSITION_RELEASE, root.join("transition-release"))
             .env(FINAL_TRANSITION_FORWARDED, root.join("forwarded-child"));
         let mut supervisor = command.spawn().unwrap();
-        assert!(path_appears(&root.join("transition-ready")));
+        if !path_appears(&root.join("transition-ready")) {
+            kill_tree_fixture(&mut supervisor, &root);
+            panic!("process group did not drain before the final transition");
+        }
         // SAFETY: the supervisor is live until the transition fixture is released.
         assert_eq!(
             unsafe { libc::kill(supervisor.id() as i32, libc::SIGTERM) },
@@ -1907,8 +1910,10 @@ wait
             panic!("final-transition supervisor did not observe SIGTERM");
         }
         std::fs::write(root.join("transition-release"), b"release").unwrap();
-        let status = wait_for_child_exit(&mut supervisor)
-            .expect("signal-safe final transition did not complete");
+        let status = wait_for_child_exit(&mut supervisor).unwrap_or_else(|| {
+            kill_tree_fixture(&mut supervisor, &root);
+            panic!("signal-safe final transition did not complete")
+        });
         assert_eq!(status.code(), Some(143));
         assert_eq!(
             std::fs::read_to_string(root.join("forwarded-child")).unwrap(),

@@ -39,6 +39,14 @@ A `mutation-sources/` directory inside a report or older CI run holds original s
 from an interrupted in-place mutation test. Compare them with `kio-rs/`.
 Keep them until restoration is verified and any concurrent edits are safe.
 
+For [compiler traces](../../topics/local-performance.md), locate the
+primary checkout's `scratchpad/ci/<machine>/scheduler/` or the recorded
+`KIO_CI_SCHEDULE_DIR`. Match the run token under `debug/compiler-admission/`
+to a finished trial. Check for writers across linked worktrees. Retire
+only that trial's verified JSONL files once its diagnostic purpose is
+served and any needed results are recorded. Leave locks, claims, feedback,
+other trials and unknown entries alone. Never remove the queue itself.
+
 For [scheduling history](../../topics/ci-development.md#scheduling-history)
 check the checkout and machine first. Inspect regular files under
 `scheduling/` without following links. Match the filename, format

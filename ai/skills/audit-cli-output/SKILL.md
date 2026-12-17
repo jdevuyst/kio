@@ -129,6 +129,17 @@ The same developer-friendly contract covers *non-error* output too — what
 `kio build` / `kio test` / `kio fmt` / `kio doc` / the REPL / `kio lsp`
 print on the happy path.
 
+Include every `kio-ci` command family in the
+[terminal and automation review](../../../ci/DESIGN.md#make-ci-useful-to-people-and-automation).
+Inspect help, results and errors. Check long operations in a narrow terminal
+and with each stream redirected separately. Inspect detailed logs for
+missing updates, terminal controls and enough information to reproduce
+failures. For commands that emit data, run the actual consumer and compare
+the bytes. Check the flags used by hosted jobs and agent guidance.
+When a command provides detailed logs or structured output, check that the
+relevant skills direct agents to those options. Exercise the documented
+invocation and verify that it exposes failures and the final status.
+
 ### B1. No literal markup leaking into terminal output
 
 User-facing terminal output must be **richly formatted with ANSI styling

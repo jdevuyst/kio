@@ -69,6 +69,7 @@ pub(super) struct Options<'a> {
     pub cache_base: Option<&'a str>,
     pub logs: Option<Destination<'a>>,
     pub no_live: bool,
+    pub detailed: bool,
     pub output: Output,
     pub no_history: bool,
     pub scheduler_stats: bool,
@@ -161,6 +162,12 @@ impl<'a> Options<'a> {
             if arg == "--show-output" {
                 if std::mem::replace(&mut options.output, Output::Show) != Output::Compare {
                     return Err("repeated --show-output".into());
+                }
+                continue;
+            }
+            if arg == "--detailed" {
+                if std::mem::replace(&mut options.detailed, true) {
+                    return Err("repeated --detailed".into());
                 }
                 continue;
             }

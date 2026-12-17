@@ -10,6 +10,12 @@ A contributor should be able to tell which checks a job requires without reading
 
 Represent required work and its results together so that missing, interrupted or failed checks cannot silently count as passes. Make the scope of a sample clear. Give contributors enough information to repeat the selection, including which tools ran it.
 
+## Make CI useful to people and automation
+
+In a terminal, use layout and color to make results easy to scan. Update progress in place during long operations. Make it easy to see what went wrong and what to do next.
+
+Give scripts and coding agents access to detailed results and progress updates that preserve earlier output. Commands may offer additional detail through flags.
+
 ## Use the machine well
 
 CI should finish reliably and keep the machine responsive, including on the first run. Aim to keep every available core doing useful work while staying within the machine’s memory budget. Consider CPU cores and available memory independently. A machine with many cores may have room for only a few compilers. A machine with few cores may still have ample memory. Evaluate performance across all four combinations of few or many cores and little or ample memory.

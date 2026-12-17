@@ -12,7 +12,7 @@ mod timing;
 /// Live accounting spans both the initial pass and any isolated retries.
 /// Publishing scheduling history is independent of reporting this run.
 pub(super) struct Run {
-    pub live: bool,
+    pub display: super::results::Display,
     pub stats: bool,
     pub started: Instant,
     pub dispatch: Instant,
@@ -21,9 +21,9 @@ pub(super) struct Run {
 }
 
 impl Run {
-    pub fn new(live: bool, started: Instant, stats: bool) -> Self {
+    pub fn new(display: super::results::Display, started: Instant, stats: bool) -> Self {
         Self {
-            live,
+            display,
             started,
             stats,
             dispatch: Instant::now(),

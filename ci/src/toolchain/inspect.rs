@@ -114,7 +114,9 @@ fn list(hosts: &[&Host], root: &Path) -> Result<i32, String> {
                 println!("  {}: {reason}", range.floor.environment);
             }
         }
-        let local = search.discover(host.name)?;
+        let local = crate::presentation::during(&format!("Looking for {}", tool.command), || {
+            search.discover(host.name)
+        })?;
         if local.is_empty() {
             println!("  no local {} found", tool.command);
         }
@@ -130,7 +132,7 @@ pub fn inspect(from: &Path, args: &[String]) -> Result<i32, String> {
         return Err(HELP.into());
     };
     if matches!(action.as_str(), "-h" | "--help") || args == ["--help"] {
-        println!("{HELP}");
+        println!("{}", crate::presentation::help(HELP));
         return Ok(0);
     }
     if action == "env" {
@@ -201,7 +203,11 @@ pub fn inspect(from: &Path, args: &[String]) -> Result<i32, String> {
         println!("{}", super::key::cache_key(&repo, &root, &recipe)?);
         return Ok(0);
     }
-    println!("Tool store: {}", root.display());
+    println!(
+        "{} {}",
+        crate::presentation::heading("Tool store:"),
+        root.display()
+    );
     if action == "list" {
         return list(&request.hosts, &root);
     }
@@ -231,7 +237,9 @@ pub fn inspect(from: &Path, args: &[String]) -> Result<i32, String> {
     let mut status = 0;
     for pin in request.groups.into_iter().flatten() {
         let host = CATALOG.get(pin.host).expect("selected host");
-        match pin.verify(&repo, &root) {
+        match crate::presentation::during(&format!("Verifying {} {}", pin.host, pin.id), || {
+            pin.verify(&repo, &root)
+        }) {
             Ok(tool) => println!(
                 "verified {} {}  {}",
                 pin.host,

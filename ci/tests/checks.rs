@@ -57,6 +57,13 @@ impl Project {
         project
     }
 
+    fn machine(&self) -> PathBuf {
+        let mut entries = fs::read_dir(self.0.join("scratchpad/ci")).unwrap();
+        let dir = entries.next().unwrap().unwrap().path();
+        assert!(entries.next().is_none(), "unexpected second machine");
+        dir
+    }
+
     fn command(&self, exe: &str) -> Command {
         let mut c = Command::new(exe);
         c.current_dir(&self.0);
@@ -321,6 +328,7 @@ fn history_is_local_optional_and_cannot_hide_failures() {
     p.test(&["preview", BUDGET], 0);
     p.test(&["preview", BUDGET, "--no-history"], 2);
     p.test(&["run", BUDGET, "--no-history", "--no-history"], 2);
+    assert!(!ci.exists());
     let plain = p.test(&["run", BUDGET, "--no-history"], 0);
     assert!(!plain.contains("workers occupied"));
     p.test(&["preview", BUDGET, "--scheduler-stats"], 2);
@@ -350,17 +358,10 @@ fn history_is_local_optional_and_cannot_hide_failures() {
         failed
             .contains("kio-ci test run repo-lint/skill-frontmatter --no-history --scheduler-stats")
     );
-    assert!(!ci.exists());
+    let dir = p.machine().join("scheduling");
+    assert!(!dir.exists());
     let text = p.test(&["run", BUDGET, SKILLS], 1);
     assert!(text.contains("FAIL repo-lint/skill-frontmatter"));
-    let dir = ci
-        .read_dir()
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path()
-        .join("scheduling");
     let entries = || {
         dir.read_dir()
             .unwrap()
@@ -549,6 +550,18 @@ fn frontmatter_is_scoped_to_each_header_and_uses_the_skill_directory() {
     assert!(p.test(&["run", SKILLS], 1).contains("no skill files"));
     let good = "---\nname: demo\ndescription: text\nallowed-tools: Read\n---\nname: example";
     p.put("ai/skills/demo/SKILL.md", good);
+    let detail = p.test(&["run", "--detailed", BUCKETS, SKILLS], 1);
+    assert_eq!(detail.matches(" START ").count(), 2, "{detail}");
+    assert_eq!(detail.matches(&format!("PASS {SKILLS}")).count(), 1);
+    assert_eq!(detail.matches(&format!("FAIL {BUCKETS}")).count(), 1);
+    assert!(!detail.contains('\x1b'));
+    for args in [
+        vec!["preview", "--detailed", SKILLS],
+        vec!["run", "--detailed", "--no-live", SKILLS],
+        vec!["run", "--detailed", "--detailed", SKILLS],
+    ] {
+        assert!(p.test(&args, 2).contains("--detailed"));
+    }
     let mixed = p.test(&["run", BUCKETS, SKILLS], 1);
     assert!(
         mixed.contains(&format!("PASS {SKILLS}")) && mixed.contains(&format!("FAIL {BUCKETS}"))
@@ -955,12 +968,7 @@ fn compiler_scripts_execute_the_whole_file() {
         .output()
         .unwrap();
     assert!(observed.status.success(), "{observed:?}");
-    let machine = fs::read_dir(p.0.join("scratchpad/ci"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
+    let machine = p.machine();
     let record = fs::read_dir(machine.join("scheduling"))
         .unwrap()
         .next()
@@ -1106,6 +1114,62 @@ printf 'private\n' > generated
     assert!(String::from_utf8_lossy(&out.stderr).contains("completed kio test"));
     put("run.sh", &format!("{script}if invalid\n"));
     assert!(p.test(&["preview", "--impls=js", id], 2).contains("run.sh"));
+}
+
+#[test]
+fn linked_worktrees_share_machine_state_outside_git() {
+    let p = Project::new();
+    p.git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "test",
+    ]);
+    p.git(&["worktree", "add", "--quiet", "--detach", "linked"]);
+    let linked = p.0.join("linked");
+    let run = |dir: &std::path::Path, trial: Option<&str>| {
+        let mut command = p.command(env!("CARGO_BIN_EXE_kio-ci"));
+        command
+            .current_dir(dir)
+            .args(["exec", "--", "git", "--version"]);
+        if let Some(trial) = trial {
+            command.env("KIO_DEBUG_CI_SCHEDULER_TRACE", trial);
+        }
+        let result = command.output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    run(&linked, None);
+    assert!(!p.0.join(".git/kio-ci-schedule").exists());
+    assert!(!linked.join("scratchpad").exists());
+    let machine = p.machine();
+    let scheduler = machine.join("scheduler");
+    assert!(scheduler.join("compiler/state.lock").is_file());
+    let traces = scheduler.join("debug/compiler-admission");
+    assert!(!traces.exists());
+    for (dir, trial) in [(&p.0, "primary"), (&linked, "sibling")] {
+        run(dir, Some(trial));
+        let trace = fs::read_dir(traces.join(trial))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(
+            fs::read_to_string(trace)
+                .unwrap()
+                .contains("kio-ci-compiler-admission")
+        );
+    }
+    assert!(!p.0.join(".git/kio-ci-schedule").exists());
 }
 
 #[test]
@@ -3019,6 +3083,10 @@ exit "$CODE"
 #[test]
 fn poc_checks_the_library_separately_from_its_scripted_demo() {
     let p = Project::new();
+    p.put(
+        "test-data/meta/poc.tsv",
+        "macro-library\tdemo1\ndynamic-loader\tdemo2\n",
+    );
     p.put("test-data/poc/README.md", "");
     for i in 0..11 {
         let put = |path: &str, text: &str| p.put(&format!("test-data/poc/demo{i}/{path}"), text);
@@ -4614,7 +4682,7 @@ fn retained_statistics_identify_completed_work_without_persistent_history() {
     assert!(row["start_us"].is_u64());
     assert_eq!(row["peak_bytes"].is_null(), row["samples"] == 0);
     assert!(!out.contains("Finished last"));
-    assert!(!p.0.join("scratchpad/ci").exists());
+    assert!(!p.machine().join("scheduling").exists());
 }
 
 #[test]

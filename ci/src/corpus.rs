@@ -126,6 +126,19 @@ pub(crate) fn prime_marker(dir: &Path) -> Result<bool, String> {
     }
 }
 
+pub(crate) const LOADER_HOST: &str = "DYN_LOAD_HOST";
+
+pub(crate) fn loader_host(dir: &Path) -> io::Result<bool> {
+    match dir.join(LOADER_HOST).symlink_metadata() {
+        Ok(m) if m.is_file() && m.len() == 0 => Ok(true),
+        Ok(_) => Err(io::Error::other(format!(
+            "{LOADER_HOST} must be an empty regular file"
+        ))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }

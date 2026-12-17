@@ -50,7 +50,7 @@ backend mix, replay those assignments or check another representative seed.
 
 ## Machine shape and contention
 
-On constrained CPU or memory, start with the scoped checks named in [`local-ci.md`](local-ci.md) before launching a broad gate. Focused corpus commands and `kio-ci test run` share Git-common work admission; standalone Cargo does not consume work slots, while participating Cargo invocations, compiler-producing Kio commands, and actual native compiler commands share best-effort adaptive admission. Its aggregate feedback reduces new admissions under observed memory pressure but cannot bound an arbitrary command's allocation burst. A deliberately lower fixed compiler cap can constrain concurrent producers; `CARGO_BUILD_JOBS` separately constrains one Cargo invocation's internal fan-out. Neither is an ordinary default recommendation or a universal memory guarantee.
+On constrained CPU or memory, start with the scoped checks named in [`local-ci.md`](local-ci.md) before launching a broad gate. Focused corpus commands and `kio-ci test run` share work admission across worktrees; standalone Cargo does not consume work slots, while participating Cargo invocations, compiler-producing Kio commands, and actual native compiler commands share best-effort adaptive admission. Its aggregate feedback reduces new admissions under observed memory pressure but cannot bound an arbitrary command's allocation burst. A deliberately lower fixed compiler cap can constrain concurrent producers; `CARGO_BUILD_JOBS` separately constrains one Cargo invocation's internal fan-out. Neither is an ordinary default recommendation or a universal memory guarantee.
 
 On many-core machines, start with default work and compiler admission.
 When investigating oversubscription, distinguish the number of concurrent
@@ -224,7 +224,7 @@ Cache and memo probes are deliberately opt-in because they write extra stderr:
   [README](../../ci/infra/kio-test-runner-rs/README.md#runner-build-cache-and-compiler-wrappers)
   for exact nesting and readiness semantics.
 - `KIO_DEBUG_CI_SCHEDULER_TRACE=<run-token>` — write one versioned JSONL file
-  per independent compiler acquisition below the Git-common scheduler root at
+  per independent compiler acquisition below the shared scheduler root at
   `debug/compiler-admission/<run-token>/`. The portable token accepts 1–64
   ASCII letters, digits, `-`, or `_` and excludes reserved filenames. Schema
   `kio-ci-compiler-admission-v6` records exact queue state and typed blockers
@@ -240,11 +240,11 @@ Cache and memo probes are deliberately opt-in because they write extra stderr:
   its `adaptive_capacity` is null rather than an invented current target.
   Program attribution is an opaque hex-encoded basename, never a tool
   classification. Disabled scheduling and inherited compiler-lease reuse create
-  no file. Traces persist until explicitly removed; after the run exits, inspect
-  or remove them at
-  `<git-common-dir>/kio-ci-schedule/debug/compiler-admission/<run-token>/` (or
-  below the explicit `KIO_CI_SCHEDULE_DIR`). Setup or write failure fails the
-  affected acquisition so an incomplete trace is not silently accepted.
+  no file. A trace setup or write failure fails the acquisition.
+  Record the token and any reason for retaining the trace with the results.
+  After the last writer exits, [retire unneeded traces](../skills/clear-scratchpad-output/SKILL.md)
+  under the primary checkout's `scratchpad/ci/<machine>/scheduler/` or
+  the explicit `KIO_CI_SCHEDULE_DIR`. Never move a queue to redirect a trace.
 
 ### Reading frontend timing
 
@@ -295,7 +295,7 @@ the bytes once the build or behavior has established their provenance.
 Sibling worktrees *do* share the test-runner **artifact** cache: the orchestrators default it to a machine-stable shared root, and because the key is path-normalized and the cached binaries are path-neutral, a golden / castle / POC binary compiled in one worktree is reused by another without recompiling. So for the backends (not the `kio-rs` toolchain build itself), a fresh worktree starts warm against whatever a sibling already built. See [`local-tools.md`](local-tools.md) § Compiler cache for the location and the size-LRU bound; clearing that shared cache is machine-wide.
 
 Concurrent Cargo across sibling worktrees is correct. Top-level `kio-ci exec cargo`
-commands share the Git-common compiler resource with compiler-producing Kio
+commands share the compiler resource with compiler-producing Kio
 commands and native runner compilers. Adaptive feedback adjusts new admissions
 within live CPU and explicit fixed ceilings; fixed-only activity ignores the
 feedback record; see the [policy](../../ci/infra/kio-ci-scheduler-rs/README.md#omitted-compiler-capacity).

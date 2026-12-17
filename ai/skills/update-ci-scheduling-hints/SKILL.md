@@ -34,6 +34,9 @@ well as unmarked cases.
 4. For memory, compare sampled `peak_bytes` with similar jobs. Check
    sample counts, overlapping processes and pressure. Missing samples
    give no evidence either way. Time alone says nothing about peak memory.
+   A garbage collector may use spare memory to delay collection. Compare
+   similar work under different headroom and check isolated runs before
+   turning an observed peak into a shared estimate or case hint.
 5. Rank jobs within each run for each property separately. Compare
    relative ranks and ratios to typical peers across repeats on each
    machine. Give each machine equal weight. Investigate disagreements

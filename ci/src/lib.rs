@@ -8,6 +8,7 @@ pub mod exec;
 mod git;
 pub mod plan;
 mod poc;
+pub mod presentation;
 pub mod proxy;
 pub mod reports;
 mod sample;

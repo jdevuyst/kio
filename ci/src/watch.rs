@@ -101,7 +101,7 @@ fn build(dir: &Path, cancel: &dyn Fn() -> io::Result<bool>) -> Result<i32, Strin
 
 pub fn run(root: &Path, args: &[String]) -> Result<i32, String> {
     if args == ["-h"] || args == ["--help"] {
-        println!("{HELP}");
+        println!("{}", crate::presentation::help(HELP));
         return Ok(0);
     }
     let options = parse(args)?;

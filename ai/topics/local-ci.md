@@ -4,6 +4,18 @@ Pointer: read before running Kio's check scripts locally, invoking `cargo` throu
 
 This page explains how Kio's local check infrastructure works. It does not cover third-party tool wiring; see [`local-tools.md`](local-tools.md). It does not prescribe local performance strategy; see [`local-performance.md`](local-performance.md).
 
+When running `kio-ci` as an agent, prefer its [automation output](../../ci/README.md#follow-a-run).
+For a normal `test run`, read the selection, failures, retry commands
+and summary on stderr first. Check the exit status. Keep stdout available
+for a specific successful result or requested data such as `--show-output`.
+Use `--detailed` when you need individual starts or results as they happen.
+For a long run, use `--keep-logs` and read only new events or the check
+log you need. Successful results can span many lines and appear in stdout,
+`run.log` and the individual logs. Avoid loading all three into context.
+Use the command’s data format when available, for example
+`toolchain list --format=local-ids` for discovery. Preserve the exact command
+when reproducing a display or timing issue.
+
 For instruction budgets, golden exit codes or skill headers, see
 [individual repository checks](ci-development.md#run-individual-repository-checks).
 Keep these focused runs distinct from a complete gate.
@@ -225,8 +237,8 @@ The persistent per-tool targets retain these artifacts across invocations;
 no additional named profile or dependency tree is introduced. Reach for
 `--release` only when measuring or shipping a real artifact.
 
-The native scheduler state lives under the Git common directory, so sibling
-worktrees coordinate even when a focused corpus command or top-level
+The native scheduler uses the primary checkout's
+[machine directory](scratchpad.md#ci-machines), so linked worktrees coordinate even when a focused corpus command or top-level
 `kio-ci exec cargo` invocation starts outside `kio-ci test run`. Default work capacity is
 the host's `std::thread::available_parallelism`; omit `--jobs` in ordinary use.
 Compiler capacity starts in automatic mode. The active queue retains any
@@ -249,7 +261,7 @@ The scheduler has three independent resources:
   consume this resource, so a queue of build requests cannot block fresh corpus
   admission. Cargo invoked by an already-scheduled worker retains that worker's
   existing work lease.
-- `cargo` is a capacity-one, Git-common serialization resource for top-level
+- `cargo` is a capacity-one serialization resource shared across worktrees for top-level
   repository Cargo commands. `KIO_CI_SERIALIZE_CARGO=1` opts ordinary
   top-level commands into it; the shared corpus-tool helper described below
   requests it explicitly regardless of that variable. Cargo subprocesses,
@@ -292,8 +304,8 @@ protocol requires drained clients and coherent scheduler/runner rebuilds, not
 live state deletion.
 
 The launcher and linked helpers use the same Rust scheduler. The
-default state directory is `kio-ci-schedule` under the Git common
-directory. Leave `KIO_CI_SCHEDULE_DIR` unset unless coordinating an
+default state directory is `scratchpad/ci/<machine>/scheduler/` in the
+primary checkout. Drain active clients before switching locations. Leave `KIO_CI_SCHEDULE_DIR` unset unless coordinating an
 explicit shared root or isolating a test. Do not edit claims or delete
 live state to unblock a queue.
 
@@ -711,8 +723,12 @@ requested work was selected and reported even when the exit status is zero.
 
 ### Progress heartbeat: reading a long task while it runs
 
-The runner reports progress every five seconds on a terminal and every
-minute when redirected. The first updates can show tool preparation
+Use `--scheduler-stats` with `--keep-logs` for resource investigations.
+Read the per-check `TIMING` records in the saved log alongside the summary.
+
+The runner updates capable terminals in place every second. Plain
+progress appears every five seconds on a terminal and every minute
+when redirected. The first updates can show tool preparation
 while Cargo builds the compiler or host runners or waits for a permit.
 Once dispatch starts, look for the active count and the time since the
 last completion. A compiler job can remain active without finishing a check. Inspect the longest

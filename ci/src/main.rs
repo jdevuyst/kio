@@ -5,21 +5,17 @@ const HELP: &str = "Usage: kio-ci exec <cargo|kio|wasm-pack> [arguments...]
        kio-ci exec package-kio package|publish [Cargo options]
        kio-ci exec -- PROGRAM [arguments...]
        kio-ci exec --toolchain=LANG,... [--environment=ID | --helpers=ID,...] -- PROGRAM [arguments...]
-       kio-ci watch-builds [--debounce=SECONDS] [--poll=SECONDS] [--once]
-       kio-ci test <list|profile|preview|run|snapshots|update-expected|update-sources> [CHECK...]
-       kio-ci toolchain env LANGUAGES [--environment=ID | --helpers=ID,...] --format=sh|github
-       kio-ci toolchain setup
-       kio-ci toolchain smoke LANGUAGES
-       kio-ci toolchain test-install RECEIPT_DIR
-       kio-ci toolchain bootstrap
-       kio-ci toolchain install LANGUAGES [OPTIONS]
-       kio-ci toolchain list [LANGUAGES] [--format=ids|local-ids]
-       kio-ci toolchain plan [LANGUAGES] [OPTIONS]
-       kio-ci toolchain key [LANGUAGES] [--environment=ID]
-       kio-ci toolchain verify [LANGUAGES] [OPTIONS]
-       kio-ci scheduler <status|set --compiler-jobs=N|auto>
-       kio-ci cache <info|path|gc|clear> [options...]
-       kio-ci report <list|run> [NAME] [options...]
+       kio-ci COMMAND --help
+
+Checks and reports:
+  test          List, preview or run checks. Start with kio-ci test list.
+  report        List or run longer investigations.
+  watch-builds  Rebuild the compiler after each edit.
+
+Development tools:
+  toolchain     Set up, inspect and verify tools.
+  scheduler     Inspect or adjust the shared compiler queue.
+  cache         Inspect and manage shared runner artifacts.
 
 Run from the checkout with the shared compiler scheduler.
 Use KIO_BIN to select a Kio executable. Arguments after the tool name
@@ -32,7 +28,7 @@ fn run() -> Result<i32, String> {
     let mut args = env::args_os().skip(1);
     let command = args.next().ok_or(HELP)?;
     if command == "--help" || command == "-h" {
-        println!("{HELP}");
+        println!("{}", kio_ci::presentation::help(HELP));
         return Ok(0);
     }
     if command == "report" {
@@ -96,7 +92,7 @@ fn run() -> Result<i32, String> {
         Some(name) if name == "wasm-pack" => Tool::WasmPack,
         Some(name) if name == "kio" => Tool::Kio,
         Some(name) if name == "--help" || name == "-h" => {
-            println!("{HELP}");
+            println!("{}", kio_ci::presentation::help(HELP));
             return Ok(0);
         }
         Some(name) => return Err(format!("unknown tool {name:?}\n{HELP}")),
@@ -114,7 +110,7 @@ fn main() {
     match run() {
         Ok(status) => process::exit(status),
         Err(error) => {
-            eprintln!("error: {error}");
+            kio_ci::presentation::error(&error);
             process::exit(2);
         }
     }

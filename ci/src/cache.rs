@@ -177,8 +177,8 @@ impl Size {
     fn print(&self, suite: &str, backend: &str, kind: &str, root: &Path) -> Result<(), String> {
         let total = self.total();
         line(format_args!(
-            "{suite}/{}  {total} B  {}",
-            backend,
+            "{}  {total} B  {}",
+            crate::presentation::heading(&format!("{suite}/{backend}")),
             root.display()
         ))?;
         if kind == "rlib" {
@@ -250,7 +250,9 @@ fn budget_bytes() -> Result<u64, String> {
 
 fn clean(root: &Path, kind: &str, max_bytes: u64, preview: bool) -> Result<i32, String> {
     reject_link(root)?;
-    let size = Size::inspect(root, kind).map_err(|e| format!("{}: {e}", root.display()))?;
+    let size =
+        crate::presentation::during("Measuring runner artifacts", || Size::inspect(root, kind))
+            .map_err(|e| format!("{}: {e}", root.display()))?;
     let mut report = eviction::Sweep::default();
     for partition in &size.partitions {
         if partition
@@ -269,7 +271,11 @@ fn clean(root: &Path, kind: &str, max_bytes: u64, preview: bool) -> Result<i32, 
         report.matched_bytes += part.matched_bytes;
         report.reclaimed_bytes += part.reclaimed_bytes;
     }
-    line(format_args!("Shared runner cache: {}", root.display()))?;
+    line(format_args!(
+        "{} {}",
+        crate::presentation::heading("Shared runner cache:"),
+        root.display()
+    ))?;
     if max_bytes != 0 {
         line(format_args!("Budget per partition: {max_bytes} B"))?;
     }
@@ -303,7 +309,7 @@ pub fn command(args: &[String]) -> Result<i32, String> {
     };
     match action.as_str() {
         "--help" | "-h" if args.is_empty() => {
-            line(format_args!("{HELP}"))?;
+            line(format_args!("{}", crate::presentation::help(HELP)))?;
             line(format_args!("Suites: {}", SUITES.join(", ")))?;
             let hosts = CATALOG
                 .hosts()
@@ -379,7 +385,10 @@ pub fn command(args: &[String]) -> Result<i32, String> {
             }
             let root = suite_root.join(host.name);
             let size =
-                Size::inspect(&root, kind).map_err(|e| format!("{}: {e}", root.display()))?;
+                crate::presentation::during(&format!("Measuring {suite}/{}", host.name), || {
+                    Size::inspect(&root, kind)
+                })
+                .map_err(|e| format!("{}: {e}", root.display()))?;
             if size.total() == 0
                 && size.links == 0
                 && (filter.suite.is_none() || filter.backend.is_none())

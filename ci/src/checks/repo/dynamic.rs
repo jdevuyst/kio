@@ -1,7 +1,7 @@
 //! Check the two different uses of the dynamic loader. Interpreter cases
 //! depend on adapter coverage. Scripted hosts compile the loader itself.
 use super::{Verdict, report};
-use crate::corpus::arguments;
+use crate::corpus::{LOADER_HOST as HOST, arguments, loader_host};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -15,7 +15,6 @@ mod protocol;
 
 const ENABLE: &str = "DYN_LOAD_PRIME";
 const SKIP: &str = "SKIP_DYN_LOAD_PRIME";
-const HOST: &str = "DYN_LOAD_HOST";
 
 fn directories(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut result = Vec::new();
@@ -220,16 +219,7 @@ fn invokes_runner(script: &str) -> bool {
 }
 
 fn scripted_host(case: &Path, expected: &str) -> io::Result<bool> {
-    let marked = match case.join(HOST).symlink_metadata() {
-        Ok(m) if m.is_file() && m.len() == 0 => true,
-        Ok(_) => {
-            return Err(io::Error::other(format!(
-                "{HOST} must be an empty regular file"
-            )));
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-        Err(e) => return Err(e),
-    };
+    let marked = loader_host(case)?;
     let script = match fs::read_to_string(case.join("run.sh")) {
         Ok(s) => s,
         Err(e) if !marked && e.kind() == io::ErrorKind::NotFound => return Ok(false),

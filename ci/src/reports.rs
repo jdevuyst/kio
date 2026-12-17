@@ -62,7 +62,9 @@ impl Report {
 
 pub fn report(from: &Path, args: &[OsString]) -> Result<i32, String> {
     match args {
-        [verb] if verb == "-h" || verb == "--help" => println!("{HELP}"),
+        [verb] if verb == "-h" || verb == "--help" => {
+            println!("{}", crate::presentation::help(HELP))
+        }
         [verb] if verb == "list" => {
             for item in REPORTS {
                 println!("{}\t{}", item.name, item.description);
@@ -82,7 +84,10 @@ pub fn report(from: &Path, args: &[OsString]) -> Result<i32, String> {
             let root = crate::git::worktree(from)?;
             let mut failed = Vec::new();
             for item in REPORTS {
-                println!("\n========== {} ==========", item.name);
+                println!(
+                    "\n========== {} ==========",
+                    crate::presentation::heading(item.name)
+                );
                 match item.run(&root, &[]) {
                     Ok(0) => continue,
                     Ok(status) => eprintln!("{} exited with status {status}", item.name),

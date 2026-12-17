@@ -401,8 +401,9 @@ the repository root. The launcher preserves the working directory.
 Keep Cargo's own subprocesses on the executable supplied by Cargo.
 Emitted crates, fixture crates and public host builds use direct Cargo.
 
-When `KIO_CI_SCHEDULE_DIR` is unset the launcher discovers
-`<git-common-dir>/kio-ci-schedule`. The native scheduler owns all three resource
+When `KIO_CI_SCHEDULE_DIR` is unset the launcher uses the
+[shared queue](../../ci/README.md#scheduling-history) under
+`scratchpad/ci/<machine>/scheduler/` in the primary checkout. The native scheduler owns all three resource
 classes, and their only valid order is `work -> cargo -> compiler`. A
 standalone invocation therefore takes `cargo -> compiler` when serialization
 is enabled and only `compiler` otherwise. A caller already inside a scheduled
@@ -431,9 +432,8 @@ serialization independently.
 The internal `KIO_CI_SCHEDULE_HELD` and lease-descriptor inventory prevent
 nested wrappers from reacquiring resources and are not user-facing bypasses.
 
-The capacity-one Cargo resource is automatically shared by sibling worktrees
-because its state lives below the Git common directory. There is no arbitrary
-lock path to configure and no external lock utility. Enable it for launched
+Sibling worktrees on one machine share the same Cargo permit. The scheduler
+handles locking internally. Enable it for launched
 commands that should serialize whole Cargo invocations:
 
 ```sh

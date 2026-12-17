@@ -809,6 +809,13 @@ and the shared compiler queue responds to load. For a diagnostic run,
 `--jobs=4` limits this run to four workers. Other runs can use the
 remaining work slots.
 
+Linked worktrees on one machine share the queue in the primary checkout
+under `scratchpad/ci/<machine>/scheduler/`. The queue must remain available
+while any participant is active. If the primary checkout is unavailable
+or read-only, set `KIO_CI_SCHEDULE_DIR` to the same writable directory
+for every participant. Let active jobs finish before changing locations.
+Each checkout keeps its own timing history.
+
 To change the shared limit when starting a run, pass
 `--scheduler-compiler-jobs=N`. Omit the flag to leave the current setting
 alone. Both job flags appear in the commands printed for failed checks.
@@ -872,7 +879,14 @@ only if at least 20% of memory is available. It checks again after 250 milliseco
 If the system cannot report memory, dispatch follows the queue order.
 Duration and memory hints are independent.
 
-If a job's recent peak would exceed available memory alongside
+When a host script builds the dynamic loader, the runner initially
+reserves 1.75 GiB, or 6 GiB for Haskell. These [estimates](../evidence/ci-performance.md#dynamic-loader-memory)
+apply even with `--no-history`. A higher local peak increases the
+reservation immediately. After two matching runs with measurements,
+the largest recent peak replaces the estimate. A garbage collector
+can retain spare heap space, so a peak can exceed what the job needs.
+
+If a job's reservation would exceed available memory alongside
 active jobs, the runner can start a smaller job in the same group
 first. With no headroom or under memory pressure, workers wait before
 overlapping more jobs, even on a first run without measurements.
@@ -939,12 +953,32 @@ Compare the same workload and tool versions on the same kind of runner.
 Check cache hits before attributing a change in preparation time to
 scheduling. High occupancy alone says little about CPU use.
 
+### Follow a run
+
+In a terminal, `kio-ci test run` updates one line each second. It shows
+how many checks have finished, how many are active and which has been
+running longest. Failures stay on screen. For up to eight checks you
+also see each success. Larger runs end with totals and, on failure,
+[commands to repeat the failed checks](#repeat-failures).
+
+Use `--detailed` to see every start and result as it happens. Starts
+include seconds since the run began. Progress, starts and failures go
+to standard error, along with the final counts and retry commands.
+Successful results go to standard output. For a short summary, read
+standard error and check the exit status. Use [saved logs](#keep-run-logs)
+to look up an individual result. Add `--scheduler-stats` for timings.
+
+Redirecting either stream, setting `NO_COLOR` or `CI`, or using
+`TERM=dumb` disables live redraws. In this mode the default final report
+lists each success in check order. Progress updates appear every five
+seconds on a terminal or once a minute when standard error is redirected.
+Choose `--no-live` instead of `--detailed` to defer results until the end.
+
 ### Time remaining
 
-The runner prints the selection before it prepares the compiler and host
-runners. During a long build or wait for those tools, it reports elapsed
-time every five seconds in a terminal or once a minute in logs. No check
-has started at this point. Preparation counts toward total run time.
+The runner prints the selection before preparing the compiler and host
+runners. A long build or a wait for a permit shows up as preparation.
+No check has started yet. Preparation counts toward total run time.
 The estimate uses only work after dispatch.
 
 Live progress includes an approximate range when every selected job has
@@ -1058,8 +1092,7 @@ Copy the retry commands from the end of `kio-ci test run` into a POSIX
 shell or Git Bash. Keep the same checkout and tool paths. Each command
 groups failures that can run together. If all checks failed, the runner
 prints the original command once and includes any generated seed.
-Use the original arguments and printed seeds to repeat a wider sample. Add `--no-live` to defer progress and failure output to
-the final report.
+Use the original arguments and printed seeds to repeat a wider sample.
 
 ## Prepare the source crate
 

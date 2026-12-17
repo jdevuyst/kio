@@ -82,6 +82,7 @@ impl Tools {
 
 pub(super) struct Script {
     pub(super) expected: Expected,
+    pub(super) initial_bytes: u64,
     package: Option<String>,
     pub(super) host: host::Build,
     checks: Checks,
@@ -95,9 +96,11 @@ impl Script {
         plan: &host::Plan<'_>,
         ordinal: usize,
         checks: Checks,
+        initial_bytes: u64,
     ) -> Result<Job, String> {
         crate::shell::validate(&entry.dir.join("run.sh"))?;
         let script = Self {
+            initial_bytes,
             expected: Expected::load(entry, Stderr::load(entry.dir)?)?,
             package: match &entry.case.shape {
                 Shape::Exact(name) => Some(name.clone()),

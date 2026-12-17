@@ -15,7 +15,7 @@ use crate::resource_admission::{
 /// Exercise native work/cargo/compiler admission and one supervised child.
 ///
 /// `state_root` must not already exist. The caller supplies a unique path so
-/// this smoke test cannot contend with or mutate the live Git-common scheduler
+/// this smoke test cannot contend with or mutate the shared scheduler
 /// state. The directory is removed before a successful return.
 pub fn run(state_root: &Path) -> Result<(), SelfTestError> {
     let mut child = Command::new(

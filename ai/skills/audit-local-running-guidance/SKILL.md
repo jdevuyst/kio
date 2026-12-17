@@ -322,7 +322,9 @@ Check discovery of [run-ci](../run-ci/SKILL.md) and
 the ordinary gate, a missing backend and an exhaustive request. Verify
 coverage, durable status and language reporting. Follow local and SSH
 container launch, disconnection, failure, cancellation, evidence transfer
-and teardown. Record untested hosts. Walk a preparation decision through
+and teardown. Verify the container reaps orphaned children by running
+`hygiene/kio-ci-scheduler-rs` with the documented launch procedure.
+Record untested hosts. Walk a preparation decision through
 push and release. Test an accepted broad run, a declined one and recent
 applicable results. No path should repeat the question or silently start
 another broad run. Verify that the proposed commands match the stated
@@ -600,7 +602,12 @@ Check that the runner can fill gaps beside large jobs, recover from low
 headroom at startup, respect duration hints and finish an oversized job
 alone. Compare sampled process trees with independent measurements,
 including compressed or swapped memory. Check unavailable readings and
-that a cache hit cannot erase a larger recent peak.
+that a cache hit cannot erase a larger recent peak. Check that cold
+reservations follow loader host scripts and the indexed POC across renames.
+Exclude source checks and interpreted guest cases. Test mixed work in
+both launch orders, a second large job on a machine with room, and
+repeated local observations. For garbage-collected hosts, look for
+evidence under memory pressure before inferring demand from a large heap.
 
 For compiler tests, verify the ordinary profile at and below 8 GiB
 in automatic mode, the optimized profile above it and the fallback
@@ -613,6 +620,11 @@ Run two `--jobs=1` commands sharing two work slots. Check that each uses
 one worker and both can hold a slot together. An inherited single slot
 must still constrain `--jobs=2`. Verify that `--scheduler-compiler-jobs` sets
 the shared limit once and a second run can join without resetting it.
+Exercise the scheduler from two linked worktrees. Verify a single queue
+under the primary checkout's [machine directory](../../topics/scratchpad.md#ci-machines),
+no new files in Git metadata and no trace unless requested. Check a named
+trial and a shared directory override. Follow the cleanup instructions
+without removing locks, other trials or timing history.
 Check `scheduler status` and `scheduler set` across processes. Exercise
 raising, lowering, automatic mode, idle rejection, exit without cleanup,
 quiet intervals and notifications. Exclude mixed settings from timing
@@ -662,6 +674,13 @@ with its resolved seed and compare the entire selection.
 Check that `repo-lint/golden-reference-deps` detects tracked links to
 the reference library both as links and as files on a checkout without
 symlink support. Keep ordinary re-rooted dependencies valid.
+
+Follow the local and container instructions as an agent would. Check that
+they recommend the launcher's current automation options and let agents
+assess ordinary runs without reading every success. Run a passing and
+failing check together with `--detailed`. Separate the two streams and
+verify the starts, verdicts, exit status and retry selection against the
+saved log. Check that progress never overwrites an earlier line.
 
 Exercise `--keep-logs` with `--no-history`, `--no-live` and an explicit
 empty directory with spaces. Check that retries preserve earlier evidence,

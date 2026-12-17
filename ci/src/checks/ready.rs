@@ -281,6 +281,63 @@ mod tests {
     }
 
     #[test]
+    fn loader_admission_uses_capacity_in_both_launch_orders() {
+        use super::super::memory::loader_bytes;
+        let small = || {
+            Some(Memory {
+                total: 4_905 << 20,
+                available: 4_000 << 20,
+                constrained: false,
+            })
+        };
+        let haskell = || job("haskell", loader_bytes("haskell"));
+        let js = || job("js", loader_bytes("js"));
+        let other = || job("other", 0);
+        let ready = Ready::new([haskell(), js(), other()].into_iter());
+        ready.queue.lock().unwrap().refresh(small());
+        let (id, _, permit) = ready.next_with(small).unwrap();
+        assert_eq!(id, "haskell");
+        {
+            let mut pending = ready.queue.lock().unwrap();
+            pending.refresh(small());
+            assert_eq!(pending.select(), None, "still alone after a fresh reading");
+        }
+        drop(permit);
+        assert_eq!(ready.next_with(small).unwrap().0, "js");
+
+        let ready =
+            Ready::new([other(), haskell(), js(), js(), job("light", 256 << 20)].into_iter());
+        ready.queue.lock().unwrap().refresh(small());
+        let (id, _, first) = ready.next_with(small).unwrap();
+        assert_eq!(id, "other");
+        let (id, _, second) = ready.next_with(small).unwrap();
+        assert_eq!(id, "js");
+        let mut pending = ready.queue.lock().unwrap();
+        assert_eq!(pending.select(), Some(2), "only the light job fits");
+        assert_eq!(pending.jobs.remove(2).unwrap().id, "light");
+        assert_eq!(pending.select(), None);
+        drop(pending);
+        drop((first, second));
+        assert_eq!(ready.next_with(small).unwrap().0, "haskell");
+
+        let large = || {
+            Some(Memory {
+                total: 24 << 30,
+                available: 20 << 30,
+                constrained: false,
+            })
+        };
+        let ready = Ready::new([haskell(), haskell(), js()].into_iter());
+        ready.queue.lock().unwrap().refresh(large());
+        let (_, _, _running) = ready.next_with(large).unwrap();
+        assert_eq!(
+            ready.queue.lock().unwrap().select(),
+            Some(0),
+            "two large jobs fit"
+        );
+    }
+
+    #[test]
     fn fill_a_gap_then_run_a_large_job_alone() {
         let ready = Ready::new([job("long", 6), job("heavy", 6), job("light", 1)].into_iter());
         let sample = || {

@@ -32,7 +32,7 @@ only the requested selectors with `kio cache clear NAME... --dry-run`.
 
 - **Worktree-local** — `kio-rs/target/` and the other Cargo `target/` dirs, the kio **build** cache (`out/.kio-cache/` inside each workdir, cleared per-package by `kio cache clear pkg`), the golden / POC `out/` trees, and `node_modules` / tree-sitter build. Check for redirects, links, user files and active consumers before choosing any of these paths.
 - **Shared, machine-wide** — the test-runner **artifact** cache (`KIO_TEST_RUNNER_BUILD_CACHE_DIR`), which the orchestrators default to `$XDG_CACHE_HOME/kio/<suite>/` (else `~/.cache/kio/<suite>/`) so sibling worktrees reuse one cache. Clearing it affects **every** parallel worktree, exactly like clearing `~/.cache/sccache`. It is content-addressed (a stale entry is never *wrong*, only disk) and self-bounding (size-LRU), so manual clearing is rarely warranted — disk pressure only. The default run **does not touch it**; see § Shared test-runner artifact cache below for the deliberate, separate step.
-- **Shared within this repository** — immutable CI-scheduler binaries and their keyed Cargo targets live below the Git common directory, so sibling worktrees reuse the exact helper build. The default run **does not touch them**; see § Shared scheduler bootstrap cache below.
+- **Shared within this repository** — leave the scheduler queue intact. For named traces use [scratchpad cleanup](../clear-scratchpad-output/SKILL.md).
 - **Docker daemon state** — local devcontainer images and BuildKit layer cache live under the Docker daemon's storage root, outside the checkout, and are shared by every Docker build using that daemon. The default run **does not touch Docker**; see § Docker / BuildKit cache below for the deliberate, separate step.
 
 ## Scope
@@ -49,7 +49,7 @@ The default run is worktree-local only. **Never** touches:
   [local-tools.md](../../topics/local-tools.md#toolchains-on-path-selected-execution-environments)
   and [INSTALL.md](../../../INSTALL.md#tool-ownership-and-storage).
 - The shared test-runner artifact cache under `~/.cache/kio/` (or `$XDG_CACHE_HOME/kio/`) — machine-wide, shared across worktrees; clearing it is a separate explicit step (below), not part of the default wipe.
-- The CI scheduler bootstrap cache below the Git common directory — shared by sibling worktrees; clearing it is a separate explicit step (below), not part of the default wipe.
+- The [shared scheduler directory](../../../ci/README.md#scheduling-history) holds coordination state for every worktree on this machine.
 - Docker images and BuildKit cache — daemon-wide, shared across builds; clearing them is a separate explicit step (below), not part of the default wipe.
 - Sibling worktrees of this checkout (`git worktree list` enumerates them) — they have their own `target/` and `out/` trees; wiping theirs could disrupt parallel work.
 
@@ -88,8 +88,7 @@ from the repository root. Measure the space recovered.
 
 ## Preflight
 
-This shell preflight protects the **bulk wipe** below and the shared
-scheduler wipe. For targeted cleanup use the [per-resource checks](../free-disk-space/SKILL.md#before-removal)
+This shell preflight protects the **bulk wipe** below. For targeted cleanup use the [per-resource checks](../free-disk-space/SKILL.md#before-removal)
 instead. A live job elsewhere does not block removing verified independent
 data. A quiet snapshot alone never authorizes deletion.
 
@@ -251,41 +250,6 @@ Report the actual bytes reclaimed and any skips. Status 1 means a selected
 entry was busy, changed or unavailable. Reinspect before retrying. Older
 caches without the access lock need separate ownership and activity
 checks. Never escalate a partial cleanup to deleting the whole suite.
-
-## Earlier scheduler bootstrap cache
-
-Check for keyed binaries and Cargo targets left by the shell launcher
-below `<git-common-dir>/kio-ci-scheduler/`. The cache is rebuildable but
-shared by every worktree registered to the repository. Clear it only under disk
-pressure, after checking consumers across worktrees and passing the bulk
-preflight:
-
-```sh
-repo_root=$(git rev-parse --show-toplevel)
-git_common=$(git -C "$repo_root" rev-parse \
-  --path-format=absolute --git-common-dir) || exit $?
-case "$git_common" in
-  /*) ;;
-  [A-Za-z]:[\\/]*)
-    command -v cygpath >/dev/null 2>&1 || {
-      printf '%s\n' 'clear-caches: cygpath is required on Windows.' >&2
-      exit 2
-    }
-    git_common=$(cygpath -u "$git_common") || exit $?
-    ;;
-  *)
-    printf 'clear-caches: non-absolute Git common directory: %s\n' \
-      "$git_common" >&2
-    exit 2
-    ;;
-esac
-scheduler_cache=$git_common/kio-ci-scheduler
-du -sh "$scheduler_cache" 2>/dev/null || true
-rm -rf "$scheduler_cache"
-```
-
-The next scheduler entry point rebuilds one exact key before fan-out. This step
-does not touch worktree-local Cargo targets or the machine-wide sccache.
 
 ## Shared Git downloads
 

@@ -1698,3 +1698,51 @@ swiftc and one each of go and javac. Repeating just the Rust case, then
 switching to `exec_hello_world` and back to `exec_smoke`, produced zero,
 two and zero compiler calls. These measurements demonstrate reuse on
 one fixture. They do not estimate whole-suite throughput.
+
+## Dynamic loader memory
+
+The ARM64 Linux matrix at `e2a3dec73` ran the 41 `DYN_LOAD_HOST`
+goldens and the loader POC on eight hosts. Two GHC processes were
+killed under memory pressure. Both checks passed in isolation, with
+sampled peaks of 5,709 and 7,755 MiB. For the 40 successful Haskell
+checks in the matrix the median was 5,516 MiB and the 90th percentile
+was 5,767 MiB. For the other seven hosts, each with 42 successes,
+the medians ranged from 1,867 to 1,937 MiB and the 90th percentiles
+from 1,962 to 1,971 MiB.
+
+Two native ARM64 macOS runs with one sampled host per case had
+medians of 1,254 and 1,093 MiB across 42 jobs each. Heap growth,
+shared pages, swap, cache hits and missed samples can all affect
+these observations. They guide overlap on a cold start. They do
+not establish minimum RAM requirements.
+
+For hosts other than Haskell, the 90th percentiles were 1,971 MiB
+on Linux and 1,388 and 1,421 MiB on macOS. Give each machine
+equal weight and round up to the next 256 MiB for the initial
+1,792 MiB reservation. Use 6 GiB for Haskell. Only Linux supplied
+a large sample of GHC invocations, including two failures under
+pressure. The ten successful Mac observations had peaks below
+1,500 MiB, so check cache state when comparing GHC builds.
+
+To repeat the comparison, retain `--scheduler-stats --keep-logs`,
+select the host jobs by marker and the dynamic loader role in
+`test-data/meta/poc.tsv`, and exclude source checks. Group successful
+`TIMING` rows with samples by machine and host. Compare with isolated
+runs when a host struggles under contention.
+
+The queue test `loader_admission_uses_capacity_in_both_launch_orders`
+uses a controlled reading of 4,905 MiB total and 4,000 MiB available.
+In the original queue, four unmeasured jobs could all start within
+one second even with high-memory hints. With initial reservations a
+Haskell loader runs alone at that capacity, while a JavaScript loader
+can overlap smaller work. A 24 GiB machine with 20 GiB available
+admits two Haskell loaders together.
+
+On macOS a focused run with two JavaScript loader checks, a small
+program, their source checks and the two loader inventory checks
+passed all eight checks with history disabled in both trials.
+With a 2 GiB estimate the second loader waited 69 seconds. The checks
+took 197 seconds excluding preparation. At 1,792 MiB the loaders
+started together and checks took 156 seconds. No pressure was reported
+in 39 and 31 readings respectively. These two runs illustrate admission
+on one machine. They do not predict full matrix timing.

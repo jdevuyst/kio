@@ -15,15 +15,15 @@ pub(crate) fn path(bytes: &[u8]) -> Result<PathBuf, String> {
         .map_err(|e| format!("invalid Git path: {e}"))
 }
 
-fn directory(repository: &Path, kind: &str) -> Result<PathBuf, String> {
+pub fn worktree(repository: &Path) -> Result<PathBuf, String> {
     let output = Command::new("git")
         .current_dir(repository)
-        .args(["rev-parse", "--path-format=absolute", kind])
+        .args(["rev-parse", "--path-format=absolute", "--show-toplevel"])
         .output()
         .map_err(|e| format!("cannot launch git: {e}"))?;
     if !output.status.success() {
         return Err(format!(
-            "cannot locate Git directory ({kind}): {}",
+            "cannot locate Git directory (--show-toplevel): {}",
             String::from_utf8_lossy(&output.stderr).trim_end()
         ));
     }
@@ -40,10 +40,67 @@ fn directory(repository: &Path, kind: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-pub fn common_dir(from: &Path) -> Result<PathBuf, String> {
-    directory(from, "--git-common-dir")
+pub fn primary(repo: &Path) -> Result<PathBuf, String> {
+    let output = Command::new("git")
+        .current_dir(repo)
+        .args(["worktree", "list", "--porcelain", "-z"])
+        .output()
+        .map_err(|e| format!("cannot inspect Git worktrees: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "git worktree list: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let dir = first_worktree(&output.stdout)?;
+    if !dir.is_dir() || !dir.join(".git").exists() {
+        return Err(format!("cannot access primary worktree {}", dir.display()));
+    }
+    Ok(dir)
 }
 
-pub fn worktree(from: &Path) -> Result<PathBuf, String> {
-    directory(from, "--show-toplevel")
+// Git lists the primary worktree first. The other records, including any
+// locked or stale linked checkouts, cannot take its place.
+fn first_worktree(data: &[u8]) -> Result<PathBuf, String> {
+    let mut fields = data.split(|b| *b == 0);
+    let raw = fields
+        .next()
+        .and_then(|line| line.strip_prefix(b"worktree "))
+        .ok_or("missing Git worktree")?;
+    let path = path(raw)?;
+    if !path.is_absolute() {
+        return Err("expected an absolute worktree path".into());
+    }
+    match fields.next() {
+        Some(b"bare") => Err("a bare repository has no primary checkout".into()),
+        Some(head) if head.starts_with(b"HEAD ") => Ok(path),
+        _ => Err("incomplete primary worktree record".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+
+    #[test]
+    fn only_the_primary_worktree_owns_shared_state() {
+        let dir = env::temp_dir().join("a path with spaces");
+        let main = format!("worktree {}\0", dir.display());
+        let linked = format!(
+            "worktree {}\0HEAD 876\0branch refs/heads/main\0\0",
+            env::temp_dir().display()
+        );
+        for head in ["branch refs/heads/alternate", "detached"] {
+            let data = format!("{main}HEAD 123\0{head}\0\0{linked}");
+            assert_eq!(first_worktree(data.as_bytes()).unwrap(), dir);
+        }
+        for data in [
+            format!("{main}bare\0\0{linked}"),
+            main,
+            "worktree relative\0HEAD 123\0\0".to_owned(),
+        ] {
+            assert!(first_worktree(data.as_bytes()).is_err());
+        }
+    }
 }

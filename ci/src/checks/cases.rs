@@ -543,6 +543,11 @@ pub(super) fn prepare(
                 .map(|entry| (Suite::Generated, entry)),
         );
     }
+    let loader = suites
+        .contains_key(&Suite::Poc)
+        .then(|| crate::poc::Libraries::read(root))
+        .transpose()?
+        .map(|pocs| root.join(pocs.loader));
     let mut jobs = BTreeMap::new();
     for (ordinal, (suite, entry)) in entries.into_iter().enumerate() {
         let id = format!("{}/{}", suite.name(), entry.name);
@@ -623,10 +628,20 @@ pub(super) fn prepare(
                     plans.len(),
                 ))),
             });
+            let builds_loader = script_checks.is_some()
+                && (loader.as_deref() == Some(entry.dir)
+                    || (suite.golden()
+                        && crate::corpus::loader_host(entry.dir)
+                            .map_err(|e| format!("{id}: {e}"))?));
             for plan in plans {
                 let target = plan.host;
                 let mut job = if let Some(checks) = &script_checks {
-                    script::Script::prepare(&entry, &plan, ordinal, checks.clone())
+                    let bytes = if builds_loader {
+                        super::memory::loader_bytes(target)
+                    } else {
+                        0
+                    };
+                    script::Script::prepare(&entry, &plan, ordinal, checks.clone(), bytes)
                 } else {
                     let Route::Run(action) = route(&entry, target) else {
                         return Err(format!("{id}: cannot run {target}"));
@@ -716,6 +731,18 @@ impl Run {
                 .hash(state);
         }
     }
+    // Print paths together after the transient preparation line is gone.
+    pub fn report_paths(&self) {
+        if let Some(path) = &self.prime {
+            eprintln!("Reduced compiler: {}", path.display());
+        }
+        for (target, path) in &self.runners {
+            eprintln!("Host runner ({target}): {}", path.display());
+        }
+        eprintln!("Compiler: {}", self.compiler.display());
+        eprintln!("Work: {}", self.scratch.work().display());
+    }
+
     pub fn prepare<'a>(
         root: &Path,
         builds: &super::hygiene::compiler::Build,
@@ -761,7 +788,6 @@ impl Run {
                 Some(path) => path.clone(),
                 None => builds.reduced_binary(root)?.to_owned(),
             };
-            eprintln!("Reduced compiler: {}", path.display());
             Some(path)
         } else {
             None
@@ -791,11 +817,8 @@ impl Run {
                 super::hygiene::tools::runner(root, &scratch.work(), target)
                     .map_err(|e| format!("cannot build the {target} runner: {e}"))?
             };
-            eprintln!("Host runner ({target}): {}", path.display());
             runners.insert(target, path);
         }
-        eprintln!("Compiler: {}", compiler.display());
-        eprintln!("Work: {}", scratch.work().display());
         // Finish copying executable files before any worker forks a child.
         // An inherited writer can keep Linux from executing the copy.
         let proxy = if jobs.iter().any(|job| job.requires_script()) {
@@ -1003,6 +1026,13 @@ impl Job {
             flags.extend(programs.batch.retry_options());
         }
         flags
+    }
+
+    pub(super) fn initial_bytes(&self) -> u64 {
+        match &self.task {
+            Task::HostScript(script) => script.initial_bytes,
+            _ => 0,
+        }
     }
 
     fn requires_script(&self) -> bool {

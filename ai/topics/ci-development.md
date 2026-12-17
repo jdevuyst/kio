@@ -13,6 +13,17 @@ Use [local CI](local-ci.md) for run behavior, [testing strategy](../../TESTING.m
 for required coverage and [local tools](local-tools.md) for provisioning
 and script portability.
 
+## Design command output
+
+Apply the [CI output standard](../../ci/DESIGN.md#make-ci-useful-to-people-and-automation)
+to every subcommand. Follow the same terminal conventions as `kio` while
+keeping their implementations independent. Check a real terminal, redirected
+streams, `NO_COLOR` and `TERM=dumb`. Review the plain output as carefully
+as the styled version. Keep progress and diagnostics out of data streams
+such as shell exports. Show how automation can retain detailed updates.
+Update the caller, guide and [output audit](../skills/audit-cli-output/SKILL.md)
+when the way to request those details changes.
+
 ## Check the dependency boundary
 
 Follow [Keep CI independent](../../ci/DESIGN.md#keep-ci-independent) in both
@@ -427,9 +438,10 @@ compiler and runner preparation. Keep this phase visible on slow starts
 and separate from the per-check timings. During execution,
 `kio-ci test run` reports elapsed time, finished, active and queued
 checks and the longest active check. Active includes workers waiting
-for permits. Progress goes to stderr every five seconds in a terminal
-or once a minute in captured logs. Use `--no-live` to defer diagnostics
-until the final report. Both modes group failed checks with the same
+for permits. Follow the [output modes](../../ci/README.md#follow-a-run).
+Check the compact live display and the separate streams. Use `--detailed`
+for an append-only transcript or `--no-live` to defer results until the
+final report. All modes group failed checks with the same
 arguments. When every check fails, repeat the original command with
 any generated seed included.
 
@@ -1017,6 +1029,15 @@ Test a cold run, recovery and loss of the sensor. A single large job
 must still progress. The shared queue controls actual compiler
 admission. Measurements never authorize source validation or artifact reuse.
 
+For operations with recurring memory pressure, compare the same work
+on several machines and backends before choosing a cold estimate.
+A garbage-collected runtime can expand its heap when memory is plentiful.
+Check cache hits, pressure and isolated completions on smaller machines
+before treating a large peak as evidence of demand. Keep local observations
+on that machine. For [loader builds](../../evidence/ci-performance.md#dynamic-loader-memory),
+use the host marker and POC index. A larger peak raises the reservation
+immediately. Require two measured runs before lowering the estimate.
+
 On macOS compare resident memory with the process footprint, which
 also accounts for compressed pages. On Linux include reported swap.
 Discard a reading when a child changes parent or the process tree
@@ -1056,11 +1077,16 @@ and argument boundaries in the [execution tests](../../ci/tests/exec.rs).
 Run the binary directly for contention tests. Launching it through
 Cargo can give it the outer build's lease. Use two worktrees and
 `KIO_CI_SCHEDULE_COMPILER_JOBS=1`. Check that both commands resolve
-the same Git common directory, wait in both orders and release capacity
+the same [queue](../../ci/README.md#scheduling-history) in the primary
+checkout, wait in both orders and release capacity
 after cancellation. Test paths with spaces, child failures and invalid
 wrapper paths. A failed readiness probe must prevent the build. Check
 the scheduler's standalone lockfile against its entries in `ci/Cargo.lock`.
-Use [cache cleanup](caches.md) for build outputs and scheduler state.
+Keep CI state and diagnostics out of Git metadata. Follow the
+[machine directory rules](scratchpad.md#ci-machines) for shared state,
+run logs and optional traces. Verify the actual destination with tracing
+enabled and disabled. Keep [cache cleanup](caches.md) separate from
+queue coordination.
 
 ### Baseline coverage
 

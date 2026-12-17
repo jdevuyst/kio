@@ -222,12 +222,21 @@ mod tests {
                             rx,
                             None,
                             None,
-                            &mut crate::checks::observations::Run::new(false, started, false),
+                            &mut crate::checks::observations::Run::new(
+                                crate::checks::results::Display::Final,
+                                started,
+                                false,
+                            ),
                             logs.as_deref_mut(),
                         )
                     },
                 )?;
-                results.report(&BTreeMap::from(plan), false, started.elapsed(), &[])
+                results.report(
+                    &BTreeMap::from(plan),
+                    crate::checks::results::Display::Final,
+                    started.elapsed(),
+                    &[],
+                )
             })
             .unwrap();
             assert_eq!(status, expected);

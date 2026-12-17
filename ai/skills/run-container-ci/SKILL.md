@@ -64,11 +64,16 @@ unique run name and `SOURCE` and `LOGS` to absolute directories on the engine
 host. Run this from a POSIX shell with those paths passed unchanged.
 
 ```sh
-docker run -d --name "$NAME" --user vscode \
+docker run -d --init --name "$NAME" --user vscode \
   --mount "type=bind,src=$SOURCE,dst=/work" \
   --mount "type=bind,src=$LOGS,dst=/results" \
   --workdir /work "$IMAGE" sleep infinity
 ```
+
+Use an init process that reaps orphaned children. On other engines check
+the equivalent of Docker's `--init`. Without it, a long-running command such
+as `sleep` can leave exited children in a process group indefinitely.
+The scheduler tests wait for those groups to disappear.
 
 Check that the development account can read Git metadata and write in both
 mounts. Use `docker exec` to run setup and the supervised gate there. Set
@@ -105,6 +110,13 @@ eval "$settings" || exit 1
 
 For a narrower request, replace the gate arguments or use the exact
 launcher command from [test selection](../../topics/local-ci.md#scoping-a-test-pass).
+Read the selection and summary on stderr first. Use `--detailed` for
+live per-check events when needed. For the run above, inspect new entries
+in `$RUN_DIR/tasks/run.log` on the execution host. Retrieve individual
+failures and `$RUN_DIR/tasks/exit`. Avoid transferring repeated copies
+of successful output into the conversation. See
+[how to follow a run](../../../ci/README.md#follow-a-run).
+
 Record the command, inputs, tool versions and seeds. After a disconnect,
 reconnect to the recorded host and check the same supervisor, container,
 process and logs. An SSH exit status can reflect a lost connection. Verify

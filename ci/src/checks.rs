@@ -285,6 +285,7 @@ pub const HELP: &str = "Usage: kio-ci test list [PATH]
        kio-ci test preview [--profile=NAME] [CHECK...]
        kio-ci test run [--profile=NAME] [CHECK...]
 
+Choosing checks:
 Without paths, run the standard checks for this platform. The default
 discovers hosts and samples one per case. Use --profile=linux-ci for the
 pinned sample or --profile=exhaustive for every case and both pinned endpoints.
@@ -294,8 +295,8 @@ Use host-docs-snippets or host-docs-snippets/HOST for guide examples.
 Use scheduler-self-test for a supervised child and scheduler-tests for the crate.
 Use compiler-library for default library tests, compiler-tests to include
 integrations, or compiler-smoke to check, test and build for every host.
-Use golden-compile for the JavaScript portability
-sweep. Run builds the required tools. Preview never builds. This sweep samples
+Use golden-compile for the JavaScript portability sweep. Preview never builds.
+Run builds the required tools. This sweep samples
 100 successes before checking applicability. It does not run host code.
 Use test list baseline for fixed host programs. Run or preview one
 baseline/HOST/GENERATION alone. Append /lower or /upper for just one endpoint.
@@ -320,17 +321,23 @@ format and warning checks for the other cases of each selected backend.
 For corpus checks KIO_BIN and KIO_PRIME_BIN override the two compiler builds.
 Use test preview to inspect the selected checks before running them.
 
+Selection:
   --all-cases | --sample-cases[=N]          Set the default case policy for all suites in this run.
   --case-coverage=SUITE:POLICY              Override golden-compile, goldens, kio-prime, dyn-load-prime, castles, poc, emissions or contrib with all, sample or N.
   --exclude=PATH                            Omit a selected check or group.
+
+Resources:
   --jobs=N                                  Limit checks running at once in this run.
-  --scheduler-compiler-jobs=N               Set the shared compiler limit once across worktrees. Omit to leave it unchanged.
+  --scheduler-compiler-jobs=N                Set the shared compiler limit once across worktrees. Omit to leave it unchanged.
   --memory=auto|normal|low                  Request lower memory use from supported runners.
   --cache-base=DIR                          Use a custom runner cache for one suite.
+
+Output and replay:
   --keep-failed                             Retain failed scripted case directories for inspection.
   --keep-logs[=DIR]                         Keep run and check logs and the final exit status.
   --scheduler-stats                         Summarize worker time, permit waits and memory pressure.
   --no-history                              Run without reading or updating scheduling history.
+  --detailed                                Log starts and results as they happen, without redrawing.
   --no-live                                 Show results only at the end of a run.
   --show-output                             Print captured case streams and exit status in case order.
   --gen-count=N --gen-seed=N                Reproduce generative-tests (default 200 programs)
@@ -361,6 +368,13 @@ enum Task {
 }
 
 impl Task {
+    fn initial_bytes(&self) -> u64 {
+        match self {
+            Self::Case(job) => job.initial_bytes(),
+            Self::Repository(_) => 0,
+        }
+    }
+
     fn hints(&self) -> crate::corpus::Hints {
         match self {
             Self::Case(job) => job.hints,
@@ -450,9 +464,9 @@ pub fn test(root: &Path, args: &[String]) -> Result<i32, String> {
         return Err(HELP.into());
     };
     match action.as_str() {
-        "-h" | "--help" if names.is_empty() => println!("{HELP}"),
+        "-h" | "--help" if names.is_empty() => println!("{}", crate::presentation::help(HELP)),
         "run" | "preview" if matches!(names, [flag] if matches!(flag.as_str(), "-h" | "--help")) => {
-            println!("{HELP}");
+            println!("{}", crate::presentation::help(HELP));
         }
         "profile" => profile::describe(names)?,
         "snapshots" => return snapshots::run(root, names),
@@ -505,6 +519,9 @@ pub fn test(root: &Path, args: &[String]) -> Result<i32, String> {
                     .any(|arg| options::HostOption::of(arg).is_some());
             if options.output == options::Output::Show && (action == "preview" || options.no_live) {
                 return Err("--show-output requires test run without --no-live".into());
+            }
+            if options.detailed && (action == "preview" || options.no_live) {
+                return Err("--detailed requires test run without --no-live".into());
             }
             if options.no_live && action == "preview" {
                 return Err("--no-live only applies to test run".into());
@@ -631,7 +648,8 @@ fn execute(
             slot.insert(crate::toolchain::verified::for_check(root, tools)?);
         }
     }
-    let live = !options.no_live;
+    let display = results::Display::for_run(options);
+    let live = display.live();
     if let Some(logs) = &mut logs {
         logs.replay(replay)?;
     }
@@ -686,11 +704,18 @@ fn execute(
         })
         .peekable();
     let runs = results::preparing(
-        live && cases.peek().is_some(),
+        if cases.peek().is_some() {
+            display
+        } else {
+            results::Display::Final
+        },
         started,
         &mut monitor,
         || cases::Run::prepare(root, &compilers, options.keep_failed, cases),
     )?;
+    for run in runs.values() {
+        run.report_paths();
+    }
     monitor.refresh(live);
     let mut history = scope.and_then(|scope| {
         match history::History::open(
@@ -716,7 +741,10 @@ fn execute(
         history.as_ref().map(history::History::predictions),
     );
     let jobs = ready::Ready::new(jobs.map(|(id, task)| {
-        let peak = history.as_ref().map_or(0, |data| data.peak(id));
+        let initial = task.initial_bytes();
+        let peak = history
+            .as_ref()
+            .map_or(initial, |data| data.reservation(id, initial));
         ready::Entry {
             id,
             task,
@@ -724,7 +752,7 @@ fn execute(
             bytes: peak,
         }
     }));
-    let mut run = observations::Run::new(live, started, options.scheduler_stats);
+    let mut run = observations::Run::new(display, started, options.scheduler_stats);
     let usage = workers::run(
         workers,
         measure,
@@ -755,7 +783,7 @@ fn execute(
         },
     )?;
     let elapsed = run.dispatch.elapsed();
-    let status = results.report(plan, live, started.elapsed(), replay)?;
+    let status = results.report(plan, display, started.elapsed(), replay)?;
     let summary = run.finish(elapsed, workers, usage, plan, logs);
     monitor.refresh(live);
     if history.is_some() && !monitor.unchanged() {
@@ -815,6 +843,62 @@ mod tests {
         };
         assert_eq!(order(2), ["6", "7", "0", "1", "2", "3", "4", "5"]);
         assert_eq!(order(1), ["0", "1", "2", "3", "4", "5", "6", "7"]);
+    }
+
+    #[test]
+    fn loader_reservations_follow_the_operation_only() {
+        let root = std::env::temp_dir().join(format!("kio-loader-plan-{}", std::process::id()));
+        let data = root.join("test-data");
+        std::fs::create_dir_all(data.join("meta")).unwrap();
+        std::fs::write(
+            data.join("meta/poc.tsv"),
+            "macro-library\tutil\ndynamic-loader\tengine\n",
+        )
+        .unwrap();
+        for case in [
+            "goldens/b/renamed",
+            "goldens/b/other",
+            "poc/engine",
+            "poc/util",
+        ] {
+            let dir = data.join(case);
+            std::fs::create_dir_all(dir.join("workdir")).unwrap();
+            for file in ["expected.stdout", "expected.stderr"] {
+                std::fs::write(dir.join(file), "").unwrap();
+            }
+            std::fs::write(
+                dir.join("workdir/package.pkg.kio"),
+                "build {\n target js {\n }\n}\n",
+            )
+            .unwrap();
+            std::fs::write(dir.join("run.sh"), "true\n").unwrap();
+            std::fs::write(dir.join("expected.exit"), "0").unwrap();
+        }
+        std::fs::write(data.join("poc/README.md"), "").unwrap();
+        std::fs::write(data.join("goldens/b/renamed/DYN_LOAD_HOST"), "").unwrap();
+        let args = [
+            "--impls=js",
+            "goldens/b/renamed/full",
+            "goldens/b/other/full",
+            "poc",
+        ]
+        .map(String::from);
+        let (mut options, names) = options::Options::parse(&args).unwrap();
+        let result = select(&root, &mut options, names, true);
+        std::fs::remove_dir_all(root).unwrap();
+        let (plan, _) = result.unwrap();
+        let reserved = plan
+            .iter()
+            .filter(|(_, task)| task.initial_bytes() > 0)
+            .map(|(id, task)| (id.as_str(), task.initial_bytes()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            reserved,
+            [
+                ("goldens/b/renamed/full", memory::loader_bytes("js")),
+                ("poc/engine", memory::loader_bytes("js")),
+            ]
+        );
     }
 
     #[test]

@@ -70,6 +70,14 @@ With `--keep-failed`, `runs/<run-id>/case-<ordinal>/` holds a failed
 script's inputs, outputs, temporaries and private cache. Keep that evidence
 through diagnosis, then apply [run cleanup](../skills/clear-worktrees/SKILL.md).
 
+Linked worktrees use the primary checkout's `scheduler/` directory on this
+machine for their [shared queue](../../ci/README.md#scheduling-history).
+Protect its locks and claims. Optional [compiler traces](local-performance.md)
+under `scheduler/debug/compiler-admission/<run-token>/` record one named
+trial. When enabling traces, record where they went and why any are kept.
+After analysis follow [scratchpad cleanup](../skills/clear-scratchpad-output/SKILL.md).
+Keep CI files out of Git metadata.
+
 Native CI stores one disposable JSON file per completed run under
 `scheduling/`. Each contains hashed job identifiers and service times
 in microseconds. A short summary records elapsed time, the range of

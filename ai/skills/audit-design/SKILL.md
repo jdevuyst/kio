@@ -79,6 +79,11 @@ source and compare them with the plan and results. Look for missing work,
 unexplained platform exclusions and samples reported as complete runs.
 Check that the recorded inputs allow replay.
 
+Check [terminal and automation output](../../../ci/DESIGN.md#make-ci-useful-to-people-and-automation)
+on both a test run and another command. Compare the interactive view with
+what scripts and agents receive. Verify that any flags they need are
+documented and used by the relevant workflows.
+
 For scheduling changes, examine evidence for cold runs with few and many
 cores, each with little and ample memory. Check that recovery preserves
 completed work, reports the interruption and cannot hide a failed or

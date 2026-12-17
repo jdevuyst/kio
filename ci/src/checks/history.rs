@@ -185,6 +185,12 @@ pub(super) struct Forecast<'a> {
     pub times: BTreeMap<&'a str, [u64; 3]>,
 }
 
+#[derive(Default)]
+struct Peaks {
+    largest: u64,
+    runs: usize,
+}
+
 pub(super) struct History<'a> {
     jobs: BTreeMap<u64, Resources>,
     pub forecast: Forecast<'a>,
@@ -192,7 +198,7 @@ pub(super) struct History<'a> {
     scope: Scope,
     keys: BTreeMap<&'a str, u64>,
     predicted: BTreeMap<&'a str, u64>,
-    peaks: BTreeMap<u64, u64>,
+    peaks: BTreeMap<u64, Peaks>,
     measured: Timings,
 }
 
@@ -253,7 +259,7 @@ impl<'a> History<'a> {
             .map(|&key| (key, Samples::default()))
             .collect::<BTreeMap<_, _>>();
         let now = clock().map_err(|e| e.to_string())?;
-        let mut peaks = BTreeMap::<u64, u64>::new();
+        let mut peaks = BTreeMap::<u64, Peaks>::new();
         store
             .visit(now, false, |times, run| {
                 for (key, time) in times {
@@ -273,10 +279,11 @@ impl<'a> History<'a> {
                     // A cache hit or a missed peak cannot erase a larger
                     // recent observation.
                     if job.samples > 0
-                        && let Some(bytes) = job.peak_bytes
+                        && let Some(bytes @ 1..) = job.peak_bytes
                     {
                         let peak = peaks.entry(key).or_default();
-                        *peak = (*peak).max(bytes);
+                        peak.largest = peak.largest.max(bytes);
+                        peak.runs += 1;
                     }
                 }
             })
@@ -319,8 +326,14 @@ impl<'a> History<'a> {
         })
     }
 
-    pub(super) fn peak(&self, id: &str) -> u64 {
-        self.peaks.get(&self.keys[id]).copied().unwrap_or_default()
+    pub(super) fn reservation(&self, id: &str, initial: u64) -> u64 {
+        // A single observation may be a cache hit. Raise the estimate
+        // immediately but require a repeat before lowering it.
+        match self.peaks.get(&self.keys[id]) {
+            None => initial,
+            Some(p) if p.runs < 2 => initial.max(p.largest),
+            Some(p) => p.largest,
+        }
     }
 
     pub(super) fn predictions(&self) -> &BTreeMap<&'a str, u64> {
@@ -501,8 +514,9 @@ mod tests {
         completed.save(Observations::default()).unwrap();
         let repeated = open(2);
         assert_eq!(repeated.predictions()[id], 300);
-        assert_eq!(repeated.peak(id), 600);
-        assert_eq!(open(3).peak(id), 0);
+        assert_eq!(repeated.reservation(id, 0), 600);
+        assert_eq!(repeated.reservation(id, 800), 800);
+        assert_eq!(open(3).reservation(id, 800), 800);
         assert!(open(3).predictions().is_empty());
         let mut dispatched = super::super::dispatch(&plan, 2, Some(repeated.predictions()));
         assert_eq!(dispatched.next().unwrap().0, id);
@@ -516,7 +530,7 @@ mod tests {
         }
         assert_eq!(open(2).forecast.times[id], [1100, 1200, 1300]);
         assert_eq!(open(2).predictions()[id], 300);
-        assert_eq!(open(2).peak(id), 600);
+        assert_eq!(open(2).reservation(id, 800), 600);
         assert!(open(3).forecast.times.is_empty());
     }
 
@@ -560,7 +574,11 @@ mod tests {
             let mut history = open();
             assert!(history.forecast.times.is_empty());
             let mut results = Results::new(ids()).unwrap();
-            let mut run = observations::Run::new(false, std::time::Instant::now(), false);
+            let mut run = observations::Run::new(
+                crate::checks::results::Display::Final,
+                std::time::Instant::now(),
+                false,
+            );
             let queue = ready::Ready::new(plan.keys().map(|id| ready::Entry {
                 id,
                 task: id,

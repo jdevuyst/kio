@@ -1021,8 +1021,10 @@ dependencies = [
  "serde_json",
  "sha2",
  "syn 2.0.119",
+ "terminal_size",
  "tokio",
  "toml",
+ "unicode-width",
 ]
 
 [[package]]
