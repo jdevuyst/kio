@@ -21,6 +21,23 @@ For a closed body satisfying T-PureBody, the initial references can name checked
 
 ## What Lean checks
 
+A linked package can have host imports even when the selected expression
+uses none of them. For the explicit fragment, [`Host.localResult`](../../verification/lean/KioPrime/Resumption.lean)
+starts with separately checked modules and a typed client. After linking,
+`localOnly` checks every term variable against the number of enclosing
+term binders. It descends into closures, counts the binder of a let only
+in its body and ignores type binders. A successful check means that
+`Host.trim` can remove the unused host slots from the typing context.
+The closed result then follows by strong normalization and progress.
+This is a test on the linked term, independent of whether an execution
+would have invoked a captured function.
+
+The [example](../../verification/lean/KioPrime/BoundaryExamples.lean)
+chooses between two definitions of the same type in one module.
+Applying the local identity returns a typed value without a host.
+Selecting the other definition, an alias for an imported function,
+fails the host-free check.
+
 In the explicit fragment, `Execution.progress` selects left-to-right CBV steps and `CBV.compatible` embeds them in compatible reduction. [`Normalization.strongNormalization`](normalization.md#explicit-terms) now supplies the finiteness premise of `Execution.returnsValue`. The resulting `Normalization.closedEvaluation` and `Normalization.noClosedBottom` require no separate normalization hypothesis. `loopTrialBottom` checks both type applications and the full product-domain trial against the existing left-intrinsic scheme. The left intrinsic is supplied as a resolved reference in the typing context. [Typed model](../../verification/lean/KioPrime/Execution.lean)
 
 For all core head-rule families, `RefTree.Contracts.derives` checks the operations on executable references listed in step 1. The projection drops static types and fixed primitive heads, groups executable siblings in pairs and retains local binders. `RefTree.Move.hostFree` proves preservation, including transitive definition lookup. `pureHostFree` checks closure of the purity argument. `closedHostFreeReturns` composes these results with explicit hypotheses for typed CBV progress, preservation, strong normalization and the mapping of real steps to projected steps. The correspondence of full Kio′ terms, recursive nominal typing, and the Rust checkers to those hypotheses has the written argument above. The [positivity development](variance-positivity.md) checks the path condition and the monotonicity step for resolved payloads. Lean also checks [termination for resolved operations](normalization.md#resolved-operations-and-recursive-types). Connecting a full module to that model still uses the written argument. [Executable references and theorem](../../verification/lean/KioPrime/ExecutableReferences.lean)

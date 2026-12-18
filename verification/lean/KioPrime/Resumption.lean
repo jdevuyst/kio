@@ -79,6 +79,50 @@ theorem loaded (plan : Admitted k ys us) (scope : needs ⊆ available ys us)
   rw [shape] at bindings
   exact ((infer_sound _ checked).renameValue _ (covered scope)).substituteValues _ bindings
 
+/-- After linking, every executable reference outside a term binder
+    selects an external slot. Type binders introduce no term slots. -/
+def localOnly : Nat → Term → Bool
+  | n, .var i => i < n
+  | _, .unit => true
+  | n, .pair x y | n, .app x y => localOnly n x && localOnly n y
+  | n, .lam _ body => localOnly (n+1) body
+  | n, .letE x body => localOnly n x && localOnly (n+1) body
+  | n, .tlam _ body | n, .tapp body _ => localOnly n body
+
+theorem trim (h : HasType k ks ctx e t) (only : localOnly n e = true) :
+    HasType k ks (ctx.take n) e t := by
+  induction h generalizing n with
+  | var lookup =>
+    simp only [localOnly, decide_eq_true_eq] at only
+    exact .var (by rw [List.getElem?_take_of_lt only]; exact lookup)
+  | unit => exact .unit
+  | pair _ _ l r =>
+    simp only [localOnly, Bool.and_eq_true] at only
+    exact .pair (l only.1) (r only.2)
+  | lam kind _ body => exact .lam kind (body (n := n+1) only)
+  | tlam _ body =>
+    apply HasType.tlam
+    rw [List.map_take]
+    exact body only
+  | app _ _ f x =>
+    simp only [localOnly, Bool.and_eq_true] at only
+    exact .app (f only.1) (x only.2)
+  | letE _ _ rhs body =>
+    simp only [localOnly, Bool.and_eq_true] at only
+    exact .letE (rhs only.1) (body (n := n+1) only.2)
+  | tapp _ kind replaced f => exact .tapp (f only) kind replaced
+
+/-- An instance may import host functions even though the requested
+    expression and its reachable definitions use none of them. -/
+theorem localResult (plan : Admitted k ys us) (scope : needs ⊆ available ys us)
+    (checked : infer k [] (types needs) e = some t)
+    (only : localOnly 0 (linked ys us needs e) = true) :
+    ∃ v, Execution.Steps Execution.CBV (linked ys us needs e) v ∧
+      PureValue v ∧ HasType k [] [] v t := by
+  have closed : HasType k [] [] (linked ys us needs e) t := by
+    simpa using trim (loaded plan scope checked) only
+  exact Execution.returnsValue (strongNormalization closed) closed
+
 inductive Local : Term → Term → Prop where
   | step : Context c → Redex a b → Local (c a) (c b)
 

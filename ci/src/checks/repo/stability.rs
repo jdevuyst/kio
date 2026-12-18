@@ -43,6 +43,22 @@ fn roster(root: &Path, dir: &str) -> Result<BTreeSet<String>, String> {
     Ok(names)
 }
 
+pub(super) fn check_backend_pages(root: &Path) -> Result<(), String> {
+    let mut pages = roster(root, SPECS)?;
+    for host in crate::toolchain::CATALOG.hosts() {
+        if !pages.remove(host.name) {
+            return Err(format!(
+                "emissions roster entry has no backend spec: {}",
+                host.name
+            ));
+        }
+    }
+    if let Some(id) = pages.first() {
+        return Err(format!("backend spec has no emissions roster entry: {id}"));
+    }
+    Ok(())
+}
+
 fn current(root: &Path, file: &str) -> Verdict {
     let page = fs::read_to_string(root.join(file)).map_err(|e| format!("{file}: {e}"))?;
     if page.matches("Host API stability:").count() != 1 {

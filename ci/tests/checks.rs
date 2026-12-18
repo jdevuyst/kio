@@ -4287,6 +4287,26 @@ fn emission_project() -> Project {
 }
 
 #[test]
+fn emission_selection_is_independent_of_the_published_pages() {
+    let p = emission_project();
+    let list = p.test(&["list", "emissions"], 0);
+    let args = [
+        "preview",
+        "emissions/js/probe",
+        "--impls=js@es2020",
+        "--impl-seed=4",
+    ];
+    let preview = p.test(&args, 0);
+    fs::rename(p.0.join("specs"), p.0.join("relocated")).unwrap();
+    assert_eq!(p.test(&["list", "emissions"], 0), list);
+    assert_eq!(p.test(&args, 0), preview);
+    fs::rename(p.0.join("relocated"), p.0.join("specs")).unwrap();
+    fs::remove_file(p.0.join("specs/backends/js.md")).unwrap();
+    let lint = p.test(&["run", "repo-lint/emissions-corpus", "--no-history"], 1);
+    assert!(lint.contains("no backend spec: js"), "{lint}");
+}
+
+#[test]
 fn emission_selection_checks_the_inventory_before_sampling_within_a_host() {
     let p = emission_project();
     let list = p.test(&["list", "emissions"], 0);

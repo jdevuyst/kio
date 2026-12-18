@@ -33,6 +33,15 @@ source and an object supplied by the caller’s `LEAN_PATH`.
 The [inventory check](lean/check_inventory.py) requires every Lean source to
 run as a driver or supply an import in that fresh build. It also checks that
 each expected axiom list was compared with the driver’s output.
+Matching an updated transcript alone cannot justify a new assumption.
+The inventory accepts only Lean's propositional extensionality
+(`propext`), quotient soundness (`Quot.sound`) and classical choice
+(`Classical.choice`) in those reports. An empty report fails too.
+The [assumption check](lean/assumptions.lean.in) asks Lean for the
+transitive dependencies of every theorem in the imported modules and
+the executable drivers, including private helpers. Each driver is
+loaded separately because several define `main`. An extra axiom fails
+the check even if no printed result mentions it.
 
 To run one suite, use `sh verification/lean/check.sh` with Lean on `PATH` and
 `KIO` and `KIO_PRIME` selecting the two compiler binaries, or

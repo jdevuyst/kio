@@ -12,6 +12,12 @@ root. The [driver](BackendExamples.lean) prints the transitive axioms of
 each result. The [negative controls](../check_mutations.py) first compute
 a wrong outcome, then require the indicated theorem to reject the change.
 
+The [comparison scripts](host_packages.py) obtain the host targets
+from the compiler's baseline inventory. For each projection and dispatch
+case, the scripts require one observation per host and a second
+observation for Rust with `thread_safety send_sync`. These checks detect
+omissions and duplicates. The Lean drivers check what the readers observed.
+
 ## What a caller can observe
 
 A computation takes a heap and produces a trace, a final heap and either
@@ -991,14 +997,29 @@ For Haskell, a directory uses its full component budget. A leaf reserves
 the longest of the module suffixes. Restoring a fixed parent preserves
 the inverse. For Java, use the budget for that class after accounting
 for enclosing names, storage and the classfile suffix. The compact
-Java alphabet beyond the readable prefix is a separate source of keys.
-[The comparison](check_bounded.py) checks both separators, 5,016 choices
-of stem, budget and ordinal, the Haskell filename check and Java's
-readable prefix. For budgets through three bytes it also enumerates the
-entire compact Java alphabet independently and compares folded sets
-through exhaustion. The caller must still exclude illegal spellings
-such as the single underscore. A larger compact alphabet, a change of
-owner or a digest-based relocation needs its own collision check.
+Java class names start after the last readable ordinal. For a nonempty
+ASCII stem and budget $b$, the readable count is the larger of the
+number of extra separators that fit and $10^{\max(0,b-2)}-1$, limited
+to representable ordinals. If the power of ten overflows, the readable
+branch already covers every representable ordinal.
+
+In the compact sequence, width $n+1$ adds $28 \cdot 38^n$ keys.
+The first character excludes digits. Both alphabets remain injective
+under ASCII case folding. `enumerate` proves the digit bounds, the
+inverse rank and exact exhaustion for every index below the machine
+limit, even when the counts saturate. The offset into this sequence
+and the preceding readable count must fit together. `assignedCompact`
+uses only compact keys in the allocation bound, since some also occur
+in the readable prefix. Count illegal keys such as a single underscore
+among the exclusions.
+
+[The comparison](check_bounded.py) checks 5,016 choices of stem, budget,
+separator and ordinal against Rust, including Haskell filename checks
+and the Java readable prefix. It compares compact names at width and
+word boundaries, and independently enumerates the entire folded set
+through three bytes. It also exercises the last representable ordinal
+in both branches that produce Java names. A change of alphabet, owner
+or digest-based relocation needs its own collision check.
 
 The [comparison](check_allocation.py) compiles the production allocation
 function. It checks the exact spelling for each identity and the ordered
@@ -1051,6 +1072,24 @@ Induction over successful generations gives `stable`. A renewed owner
 must compete again. `renewal` puts the new assignment among its legal
 candidates and recovers its identity at every applicable site.
 
+`inventory` proves that the owners in the result and those reported
+as failures together are exactly a permutation of the active owners.
+Partition the requests by survival, then apply the permutation law for
+each allocation pass. Thus even a failed allocation cannot silently
+lose a request or retain an inactive owner. Given enough distinct keys,
+the failure list is empty. `lawful` shows that every resulting key is
+allowed and either survives from the previous table or comes from the
+owner's current candidates. A key can survive a change of preference.
+
+[Delivery.publish](BackendDelivery.lean) starts with an empty record
+and a supplied history. It obtains one table for all the exports. For
+each applicable receiver, assume coverage of the declarations, faithful
+file layout and reading, a sound test for competing names and the local
+operation rules. Every active export visible there has a legal name
+that reads back its own signature and code. In particular, no separate
+assumption of successful allocation or prior publication is required.
+The proof uses the same pages and writes for every export in a scope.
+
 The model assumes a unique request per owner, priority order, stable
 native equivalence and a sound overlap test for the chosen site.
 [The comparison](recorded.rs) starts the Rust recorder with complete
@@ -1061,6 +1100,22 @@ disjoint receivers. Removing an owner and restoring it later is distinct
 from replacing an owner in a single version, even with an identical
 signature. Comparing every prefix catches a wrong decision that a later
 removal might hide.
+
+How many keys suffice across a history? Count only the current requests
+in one scope. Each owner occurs once. Give each request at least that
+many distinct normalized keys plus the number it excludes. The keys
+can include the preferred spelling and any fallbacks. This is a
+sufficient bound. Disjoint receivers can often share a smaller set.
+
+In [the history proof](BackendHistory.lean), `owners` shows that moving
+a request to the assigned or retry list preserves the multiset of
+owners. Retained and incoming owners are disjoint and active, so their
+total count is bounded by the size of the current inventory. Apply
+`enough_names` to the incoming requests. The new table again has no
+duplicate owner (`allocated`). Induction gives `succeeds` for every
+finite history meeting this bound. For example, after the only export
+is withdrawn, its replacement can win the very same key even if
+neither has any fallback.
 
 A saved caller needs only the names it uses. For example, another
 export may disappear and surrender its key to a new declaration.
@@ -1073,8 +1128,11 @@ inherited or new. Thus `build` constructs a rendering for any body
 scoped over those owners. By [lexical lookup](BackendReferences.lean)
 and `stable`, the same text still resolves to that body after any
 successful sequence in which the owners used by the body keep their
-legal assignments. This argument fixes the use site. Each host must
-also justify its scope and overload rules.
+legal assignments. `generate` combines these results. Starting from an
+empty record and the stated supply, it constructs the allocation and
+the body, and derives successful lookup after compatible changes
+without assuming either run succeeds. This argument fixes the use
+site. Each host must also justify its scope and overload rules.
 
 Check closure on the candidate prefix actually tried, including its last
 element. These are the cases for the shared allocator.
@@ -2289,6 +2347,19 @@ For every specialization and matching arguments, the execution
 relation of [Signatures.published](BackendSignatures.lean) applies,
 including its hypotheses on operations, closures, heap and events.
 
+What if the caller uses a key it saved from a previous build?
+`Delivery.recorded` starts with that build's delivered entry. Replaying
+the signature history from an empty table gives coherent lookups.
+Suppose the owner keeps its assignment and the current body checks at
+the same signature. By `History.stable`, the key still selects that owner,
+even when other entries disappear. Apply `run` to the new pages. The
+caller reads exactly the earlier signature and executes the current
+implementation. The results of the two builds can differ. To check
+this distinction, the [projection comparison](check_projections.py)
+changes the returned input under a sealed signature. It checks that
+the signature still passes and that the recorded and fresh builds
+now both select the new input.
+
 The public reader premise includes manifest selection, module visibility,
 typing and native interpretation. A private file opened by name cannot
 establish it. The [projection comparison](check_projections.py) checks
@@ -2685,6 +2756,22 @@ export, a constructor and a projector. The remaining elements are the
 name or the newtype and member names. Decoding recovers all components,
 even when a name needs escaping. Given distinct prepared identities, no
 insertion overwrites another site. Each instance closes over its own plan.
+
+[The site proof](BackendDomains.lean) treats names as interned identities
+and uses the decoded arrays. Equality of keys implies equality of module,
+owner kind and all name components (`identity`). For an inventory with
+distinct sites, `lookupSite` proves that installing the entire inventory
+leaves each inactive site absent and each live site paired with its own
+argument groups and result index. `checkedSite` connects this lookup to
+the actual arguments under the stage alignment condition below.
+
+[The compiler comparison](check_packets.py) builds two modules with the
+same names and different product widths. Two newtypes in each module use
+the same member names. It checks all twelve plans per target. For JS and
+TS it pairs the emitted key with each callee. For Python it records which
+keys the running package reads, calls through both host bindings and
+round-trips each payload. Swapping two site keys can leave the set of
+keys unchanged, so checking just the set would miss a wrong call.
 
 [Stage alignment](../../../kio-rs/src/backends/boundary_facade.rs)
 checks equal lengths, stage kinds and slot counts before the matching

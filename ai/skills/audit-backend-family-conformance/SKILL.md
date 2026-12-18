@@ -455,7 +455,10 @@ Preserve existing correctness and contract obligations in the recommended repair
 
 ### Check proof coverage against the current emitter
 
-For each target, apply all five [proof obligations](../../topics/emit.md#backend-proof-obligations).
+For each target, apply the [proof obligations](../../topics/emit.md#backend-proof-obligations).
+Compare the compiler's backend inventory with the observed projection
+and dispatch results. A missing reader, a duplicated result in place of
+another target or an omitted mode must fail the comparison.
 Start at the current production entry points and follow each changed path
 through body generation, native names, packaging, declarations and runtime
 support. Compare them with the [emitter map](../../../verification/lean/KioSurface/Backend.md).

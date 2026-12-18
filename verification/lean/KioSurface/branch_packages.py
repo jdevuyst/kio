@@ -1,7 +1,7 @@
 """Read dispatch and callback arguments from packages built by the compiler."""
 import re
 
-from host_packages import build_hosts, java_ir, python_ir, require, rust_carrier
+from host_packages import build_hosts, check_readers, java_ir, python_ir, require, rust_carrier
 
 
 def program(n, rotate):
@@ -156,7 +156,7 @@ def read(root, n):
     yield "java", vector(java, n)
     yield "go", go(text("go/pkg.go"), n)
     yield "rust", rust(text("rust/src/lib.rs"), n, False)
-    yield "shared", rust(text("rust-shared/src/lib.rs"), n, True)
+    yield "rust-shared", rust(text("rust-shared/src/lib.rs"), n, True)
     yield "swift", swift(text("swift/pkg.swift"), n)
     yield "haskell", haskell(text("haskell/Probe/Internal/Core.hs"), n)
 
@@ -166,7 +166,9 @@ def packages(work, kio):
         for rotate in (False, True):
             package = work / f"choice-{n}-{int(rotate)}"
             out = build_hosts(package, kio, program(n, rotate))
-            for language, pieces in read(out, n):
+            rows = list(read(out, n))
+            check_readers(kio, package.name, (name for name, _ in rows))
+            for language, pieces in rows:
                 yield n, language, pieces
             if n == 3 and not rotate:
                 check_shadow((out / "go/pkg.go").read_text(encoding="utf-8"), n)

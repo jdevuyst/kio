@@ -186,7 +186,7 @@ pub(crate) fn bounded_stem_ordinal(
     separator: char,
     count: usize,
 ) -> Option<String> {
-    if leaf.len().checked_add(count)? <= limit {
+    if leaf.len() <= limit && count <= limit - leaf.len() {
         return Some(format!("{leaf}{}", separator.to_string().repeat(count)));
     }
     let suffix = format!("{separator}{count}");

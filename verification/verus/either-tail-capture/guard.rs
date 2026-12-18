@@ -20,7 +20,7 @@ impl Name {
 
 struct Node(NodeId);
 enum CallArg { Value(Node), Type }
-enum Type { Sum { left: Box<Type>, right: Box<Type> }, Other(NodeId) }
+enum Type { Unit {}, Sum { left: Box<Type>, right: Box<Type> }, Other(NodeId) }
 
 struct Signature { names: Vec<NameId> }
 impl Signature {
@@ -320,28 +320,44 @@ struct Recovery {
 }
 
 impl Recovery {
-    // Abstract the fresh scan after establishing the local transfer cases.
+    spec fn consistent(&self) -> bool {
+        hash_map_wf(&self.either_tail_captures) &&
+        forall|key: NodeId| #[trigger] self.either_tail_captures@.contains_key(key) &&
+            recognized(key) ==> self.either_tail_captures@[key] == captures_tail(key)
+    }
+
+    proof fn initialized(&self)
+        requires
+            hash_map_wf(&self.either_tail_captures),
+            self.either_tail_captures@.dom().is_empty(),
+        ensures self.consistent(),
+    {}
+
+    // Each row after a scan either survived unchanged or was computed
+    // by scanning the handlers. The query proves it can reuse either.
     #[verifier::external_body]
     fn scan_from_empty(&mut self, node: &Node)
         requires
-            hash_map_wf(&old(self).either_tail_captures),
+            old(self).consistent(),
             recognized(node.0),
         ensures
             hash_map_wf(&final(self).either_tail_captures),
             final(self).either_tail_captures@.contains_key(node.0),
-            final(self).either_tail_captures@[node.0] == captures_tail(node.0),
+            forall|key: NodeId| #[trigger] final(self).either_tail_captures@.contains_key(key)
+                && recognized(key) ==>
+                (old(self).either_tail_captures@.contains_key(key)
+                    && final(self).either_tail_captures@[key] == old(self).either_tail_captures@[key])
+                || final(self).either_tail_captures@[key] == captures_tail(key),
     {
         unimplemented!()
     }
 
     fn either_tail_is_captured(&mut self, continuation: &Node) -> (captured: bool)
         requires
-            hash_map_wf(&old(self).either_tail_captures),
+            old(self).consistent(),
             recognized(continuation.0),
-            old(self).either_tail_captures@.contains_key(continuation.0) ==>
-                old(self).either_tail_captures@[continuation.0] == captures_tail(continuation.0),
         ensures
-            hash_map_wf(&final(self).either_tail_captures),
+            final(self).consistent(),
             captured == captures_tail(continuation.0),
     {
         /* PRODUCTION_QUERY */
@@ -349,11 +365,9 @@ impl Recovery {
 
     fn can_flatten(&mut self, fr: &Node, right_ty: &Type) -> (flatten: bool)
         requires
-            hash_map_wf(&old(self).either_tail_captures),
-            old(self).either_tail_captures@.contains_key(fr.0) ==>
-                old(self).either_tail_captures@[fr.0] == captures_tail(fr.0),
+            old(self).consistent(),
         ensures
-            hash_map_wf(&final(self).either_tail_captures),
+            final(self).consistent(),
             flatten == (
                 recognized(fr.0) && matches!(right_ty, Type::Sum { .. }) && !captures_tail(fr.0)
             ),
@@ -381,23 +395,14 @@ spec fn expected_arms<'ty>(
     seq![(fl.0, fl.1, left_ty)] + tail
 }
 
-struct ArmRecovery;
-
-impl ArmRecovery {
-    // The scope proof supplies this result under its memo and traversal
-    // contracts. The constructor projection records its arguments.
-    #[verifier::external_body]
-    fn either_tail_is_captured(&mut self, node: &Node) -> (captured: bool)
-        requires recognized(node.0),
-        ensures captured == captures_tail(node.0),
-    {
-        unimplemented!()
-    }
-
+impl Recovery {
     fn arm_from_handler<'ty>(
         &mut self, handler: &Node, binding: Option<&'ty NameId>, payload: &'ty Type,
     ) -> (arm: Arm<'ty>)
-        ensures arm == (handler.0, binding, payload),
+        requires old(self).consistent(),
+        ensures
+            final(self).consistent(),
+            arm == (handler.0, binding, payload),
     {
         (handler.0, binding, payload)
     }
@@ -410,13 +415,119 @@ impl ArmRecovery {
         right_ty: &'ty Type,
         arms: &mut Vec<Arm<'ty>>,
     )
-        ensures final(arms)@ == old(arms)@ +
-            expected_arms((left_handler.0.0, left_handler.1), (right_handler.0.0, right_handler.1), left_ty, right_ty),
+        requires old(self).consistent(),
+        ensures
+            final(self).consistent(),
+            final(arms)@ == old(arms)@ + expected_arms((left_handler.0.0, left_handler.1), (right_handler.0.0, right_handler.1), left_ty, right_ty),
         decreases right_ty,
     {
         let (fl, fl_binding) = left_handler;
         let (fr, fr_binding) = right_handler;
         /* PRODUCTION_COLLECT_ARMS */
+    }
+}
+
+// Observe the binder, the body or callee passed to recursive recovery
+// with its lexical environment, and the operands of any constructed call.
+enum Literal {
+    Unary(NameId, Node),
+    Nullary(Node),
+    Other,
+}
+
+struct Handler {
+    node: Node,
+    literal: Literal,
+}
+
+enum Value {
+    Local(NameId),
+    Recovered(NodeId),
+}
+
+enum Expr {
+    Call { callee: Box<Value>, arg: Value },
+    Direct(Value),
+}
+
+struct EnrichedArm { param: NameId, body: Expr }
+
+struct ArmBuilder {
+    locals: Vec<NameId>,
+    fresh: Option<NameId>,
+    calls: Ghost<Seq<(NodeId, Seq<NameId>)>>,
+}
+
+spec fn application(arm: EnrichedArm, f: Value, fresh: NameId) -> bool {
+    arm.param == fresh && match arm.body {
+        Expr::Call { callee, arg } => *callee == f && arg == Value::Local(fresh),
+        _ => false,
+    }
+}
+
+spec fn built(
+    handler: &Handler, binding: Option<&NameId>, ty: &Type,
+    arm: EnrichedArm, before: &ArmBuilder, after: &ArmBuilder,
+) -> bool {
+    let scope = before.locals@;
+    let calls = before.calls@;
+    let fresh = before.fresh.unwrap();
+    if let Some(name) = binding {
+        after.fresh.is_none() && after.calls@ == calls &&
+            application(arm, Value::Local(*name), fresh)
+    } else {
+        match &handler.literal {
+            Literal::Unary(param, body) =>
+                after.fresh == before.fresh &&
+                after.calls@ == calls.push((body.0, scope.push(*param))) &&
+                arm.param == *param && arm.body == Expr::Direct(Value::Recovered(body.0)),
+            Literal::Nullary(body) if matches!(ty, Type::Unit { .. }) =>
+                after.fresh.is_none() && after.calls@ == calls.push((body.0, scope)) &&
+                arm.param == fresh && arm.body == Expr::Direct(Value::Recovered(body.0)),
+            _ => after.fresh.is_none() && after.calls@ == calls.push((handler.node.0, scope)) &&
+                application(arm, Value::Recovered(handler.node.0), fresh),
+        }
+    }
+}
+
+fn enriched_local_path(name: &NameId) -> (v: Value)
+    ensures v == Value::Local(*name),
+{
+    Value::Local(*name)
+}
+
+impl ArmBuilder {
+    fn fresh_name(&mut self) -> (name: NameId)
+        requires old(self).fresh.is_some(),
+        ensures
+            name == old(self).fresh.unwrap(),
+            final(self).fresh.is_none(),
+            final(self).locals@ == old(self).locals@,
+            final(self).calls@ == old(self).calls@,
+    {
+        self.fresh.take().unwrap()
+    }
+
+    fn recover_expr(&mut self, node: &Node) -> (v: Value)
+        ensures
+            v == Value::Recovered(node.0),
+            final(self).locals@ == old(self).locals@,
+            final(self).fresh == old(self).fresh,
+            final(self).calls@ == old(self).calls@.push((node.0, old(self).locals@)),
+    {
+        proof { self.calls@ = self.calls@.push((node.0, self.locals@)); }
+        Value::Recovered(node.0)
+    }
+
+    fn build_arm(
+        &mut self, handler: &Handler, binding: Option<&NameId>, payload_ty: &Type,
+    ) -> (arm: EnrichedArm)
+        requires old(self).fresh.is_some(),
+        ensures
+            final(self).locals@ == old(self).locals@,
+            built(handler, binding, payload_ty, arm, old(self), final(self)),
+    {
+        /* PRODUCTION_ARM */
     }
 }
 

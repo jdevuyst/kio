@@ -589,6 +589,18 @@ private def run (term : Expr Nat) := execute sample (fun i => i+1) (emit id term
 
 def check_growth(lean, build):
     slots = dict(module="KioPrime/Imports.lean", namespace="Kio.Prime.Normalization.Modules")
+    check_mutation(lean, build, "lose-import-on-growth",
+                   "  sites.mapM (port decode w env c)\n",
+                   "  if env.length > 1 then none else sites.mapM (port decode w env c)\n",
+                   """example :
+    let world : Header.World := fun _ _ => some ⟨.all, 7, 0, false⟩
+    let env : Header.Header := [(2, .item [1] 0)]
+    let larger : Header.Header := (3, .qualifier [4]) :: env
+    let sites : List Site := [(fun _ => none, .bare 2)]
+    Header.admit env = true ∧ Header.admit larger = true ∧
+      importSlots Ty.atom world env [] sites = some [(7, .atom 0)] ∧
+      importSlots Ty.atom world larger [] sites = none := ⟨rfl,rfl,rfl,rfl⟩""",
+                   **slots, theorem="theorem preservedImports ", until="theorem slotAt ")
     check_mutation(lean, build, "identify-import-by-signature",
                    "=> some (d.identity, decode d.signature)", "=> some (d.signature, decode d.signature)",
                    """example :
@@ -754,6 +766,29 @@ def check_components(lean, build):
                    """example : Fresh (fun i => i = 0) (fun i => if i = 0 then some () else none) :=
   fun _ h => by simp [h]""",
                    **layers, theorem="theorem preserve ", until="inductive Supply ")
+
+
+def check_providers(lean, build):
+    data = dict(module="KioPrime/Providers.lean",
+                namespace="Kio.Prime.Normalization.Modules.Providers")
+    check_mutation(lean, build, "wrong-provider-name",
+                   "r.name == (path, name)", "r.name == (path, name + 1)",
+                   """example :
+    let x : Row := ⟨([3],2), ⟨.all,7,0,false⟩, .unit⟩
+    world [x] [3] 1 = some x.declaration := rfl""",
+                   **data, theorem="theorem published ", until="theorem grows ")
+    check_mutation(lean, build, "reverse-provider-block",
+                   "rows.map fun r => (r.declaration.identity, r.entry decode)",
+                   "(rows.map (fun r => r.declaration.identity)).zip (rows.reverse.map (Row.entry decode))",
+                   """example :
+    let x : Row := ⟨([3],2), ⟨.all,7,0,false⟩, .lam .unit (.var 0)⟩
+    let y : Row := ⟨([3],3), ⟨.all,8,0,false⟩, .lam .unit .unit⟩
+    let decode := fun (_ : Nat) => Ty.binary .arrow .unit .unit
+    let entries := assemble [] [block decode [x,y]]
+    accepts (fun _ => none) [] entries = true ∧
+      available [] [block decode [x,y]] = [(8,decode 0), (7,decode 0)] ∧
+      entries.map Entry.body = [y.body, x.body] := ⟨rfl, rfl, rfl⟩""",
+                   **data, theorem="private theorem installed ", until="theorem supplied ")
 
 
 def check_modules(lean, build):
@@ -938,6 +973,16 @@ def check_opening(lean, build):
 
 def check_resumption(lean, build):
     client = dict(module="KioPrime/Resumption.lean", namespace="Kio.Prime.Host")
+    check_mutation(lean, build, "type-binder-hides-host",
+                   "| n, .tlam _ body | n, .tapp body _ => localOnly n body",
+                   "| n, .tlam _ body => localOnly (n+1) body\n  | n, .tapp body _ => localOnly n body",
+                   "example : localOnly 0 (.tlam .star (.var 0)) = true := rfl",
+                   **client, theorem="theorem trim ", until="theorem localResult ")
+    check_mutation(lean, build, "skip-captured-host",
+                   "| n, .lam _ body => localOnly (n+1) body",
+                   "| _, .lam _ _ => true",
+                   "example : localOnly 0 (.lam .unit (.var 1)) = true := rfl",
+                   **client, theorem="theorem trim ", until="theorem localResult ")
     check_mutation(lean, build, "omit-linked-substitution",
                    "0 => d.body.substituteValues env", "0 => d.body",
                    """example :
@@ -1245,6 +1290,34 @@ def check_families(lean, build):
                    **families, theorem="theorem history ", until="end Kio.Backend.Families")
 
 
+def check_compact(lean, build):
+    data = dict(module="KioSurface/BackendBounded.lean", namespace="Kio.Backend.Bounded")
+    check_mutation(lean, build, "drop-compact-initial",
+                   "min cap (28 * suffixes)", "min cap (27 * suffixes)",
+                   "example : compact 100 1 0 27 = none := rfl",
+                   **data, theorem="theorem enumerate ", until="theorem assignedCompact ")
+    check_mutation(lean, build, "reuse-compact-digit",
+                   "i % 38 :: digits n (i / 38)", "i % 38 :: digits n i",
+                   "example : digits 2 1 = [1, 1] := rfl",
+                   **data, theorem="private theorem places ", until="theorem enumerate ")
+
+
+def check_sites(lean, build):
+    data = dict(module="KioSurface/BackendDomains.lean",
+                namespace="Kio.Backend.Typed.Packets")
+    check_mutation(lean, build, "merge-member-kinds",
+                   "| .projector t m => [3,t,m]", "| .projector t m => [2,t,m]",
+                   """example : siteKey ([0], .ctor 1 2) = siteKey ([0], .projector 1 2) := rfl""",
+                   **data, theorem="theorem identity ", until="abbrev Entry ")
+    check_mutation(lean, build, "wrong-checked-result",
+                   "some (stages.flatMap domains, result)",
+                   "some (stages.flatMap domains, result + 1)",
+                   """example :
+    readSite (V := Nat) [(([], .host 0), some ([], 3))] ([], .host 0) =
+      some ([], 4) := rfl""",
+                   **data, theorem="theorem lookupSite ", until="theorem checkedSite ")
+
+
 def check_history(lean, build):
     data = dict(module="KioSurface/BackendHistory.lean", namespace="Kio.Backend.History")
     check_mutation(lean, build, "retain-renewed-owner",
@@ -1255,10 +1328,26 @@ def check_history(lean, build):
                    "!r.excluded.contains p.1", "true",
                    """example : survivors ⟨[⟨2,0,[],[1]⟩], []⟩ [(1,2)] = [(1,2)] := rfl""",
                    **data, theorem="theorem retained ", until="theorem request ")
+    check_mutation(lean, build, "reserve-withdrawn-name",
+                   "allocate o (survivors g env) (incoming g env)",
+                   "allocate o env (incoming g env)",
+                   """example :
+    let a : Generation := ⟨[⟨1,0,[],[]⟩], []⟩
+    let b : Generation := ⟨[⟨2,0,[],[]⟩], []⟩
+    run (fun _ _ => true) [] [a,b] = none := rfl""",
+                   **data, theorem="theorem inventory ", until="theorem allocated ")
+    check_mutation(lean, build, "forget-name-exhaustion",
+                   "  allocate o (survivors g env) (incoming g env)",
+                   "  ((allocate o (survivors g env) (incoming g env)).1, ([] : List Request))",
+                   """example :
+    let g : Generation := ⟨[⟨2,0,[],[0]⟩], []⟩
+    run (fun _ _ => true) [] [g] = some [] := rfl""",
+                   **data, theorem="theorem inventory ", until="theorem allocated ")
     check_mutation(lean, build, "skip-replacement",
-                   "let saved := survivors g env", "let saved := env",
+                   "let saved := survivors g env\n  g.active.filter",
+                   "let saved := env\n  g.active.filter",
                    """example : incoming ⟨[⟨2,0,[],[1]⟩], []⟩ [(1,2)] = [] := rfl""",
-                   **data, theorem="theorem request ", until="theorem filter_lookup ")
+                   **data, theorem="theorem request ", until="private theorem owners ")
     check_mutation(lean, build, "history-ignores-last-removal",
                    "(k,n) ∈ env → ∀ g ∈ changes,", "(k,n) ∈ env → ∀ g ∈ changes.dropLast,",
                    """example :
@@ -2115,6 +2204,7 @@ example : canPick (tick 1) [tick 2] = true ∧
     check_family_arguments(exe, Path(workspace))
     check_payloads(exe, Path(workspace))
     check_components(exe, Path(workspace))
+    check_providers(exe, Path(workspace))
     check_modules(exe, Path(workspace))
     check_splice(exe, Path(workspace))
     check_alias_relocation(exe, Path(workspace))
@@ -2135,6 +2225,8 @@ example : canPick (tick 1) [tick 2] = true ∧
     check_callbacks(exe, Path(workspace))
     check_signatures(exe, Path(workspace))
     check_families(exe, Path(workspace))
+    check_compact(exe, Path(workspace))
+    check_sites(exe, Path(workspace))
     check_history(exe, Path(workspace))
     check_package(exe, Path(workspace))
     check_files(exe, Path(workspace))

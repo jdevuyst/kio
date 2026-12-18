@@ -97,6 +97,36 @@ pieces["COLLECT_ARMS"] = (
     + "            return;\n        }\n    }\n}\n"
     + terminal
 )
+# Project the recursive calls to their operands and the ambient local stack.
+# Keep binder and operand identities, omitting only non-executable fields.
+arm = exactly(
+    r"^    fn arm_from_handler\(\n.*?^    \) -> EnrichedArm<Enriched> \{\n(.*?)^    \}",
+    source, "handler body construction",
+)
+arm = re.sub(
+    r"^ +(?:let span = handler.span\(\);|(?:source_trivia|occurrence|diagnostic): "
+    r"Default::default\(\),|meta: Meta::new\(span\),|ext: \(\),)\n",
+    "", arm, flags=re.MULTILINE,
+)
+arm = arm.replace("param.to_owned()", "*param")
+arm = arm.replace("Some((param, body)) = as_unary_fn(handler)", "Literal::Unary(param, body) = &handler.literal")
+arm = arm.replace("self.recover_expr(handler)", "self.recover_expr(&handler.node)")
+arm = arm.replace(", span)", ")")
+arm = re.sub(r"args: vec!\[CallArg::Value\((.*)\)\],", r"arg: \1,", arm)
+arm = arm.replace("                body,\n", "                body: Expr::Direct(body),\n")
+arm = re.sub(r"body: self.recover_expr\((.*)\),", r"body: Expr::Direct(self.recover_expr(\1)),", arm)
+start = arm.index("        } else if matches!")
+test, thunk, tail = exactly(
+    r"^        \} else if (.*?)\n            && let Some\(body\) = as_nullary_fn\(handler\)\n"
+    r"        \{\n(.*?)^        \} else \{\n(.*?)^        \}\n\Z",
+    arm[start:], "unit handler selection",
+)
+pieces["ARM"] = (
+    arm[:start] + "        } else {\n"
+    + f"if {test} {{\n    if let Literal::Nullary(body) = &handler.literal {{\n"
+    + "return " + thunk.strip() + ";\n    }\n}\n" + tail + "}\n"
+)
+
 pieces["MASK"] = exactly(
     r"^                    (let shadowed: Vec<_> = sig.*?collect\(\);)",
     pieces["FUNCTION"], "function parameter iterator",

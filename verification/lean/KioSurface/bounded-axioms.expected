@@ -2,3 +2,5 @@
 'Kio.Backend.Bounded.fits' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Backend.Bounded.folded' depends on axioms: [propext, Quot.sound]
 'Kio.Backend.Bounded.assigned' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Bounded.enumerate' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Bounded.assignedCompact' depends on axioms: [propext, Classical.choice, Quot.sound]

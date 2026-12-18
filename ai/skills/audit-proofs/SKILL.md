@@ -18,9 +18,19 @@ Follow claims to their owners, including library arguments in the
    has no proof or compiler comparison.
    Confirm that the standalone suite and CI check the same releases and
    that setup owns provisioning. Exercise missing-tool behavior after changes.
+   Check [how the suite selects implementations](../../topics/specs.md#proof-obligations).
+   Run the affected comparisons with a built compiler and the proof
+   inputs in isolation, without the documentation trees. Omit a reader
+   and require failure. Check separately that the documentation audit
+   catches a missing or stale page.
    Trace each proof from the suite entry point. Look for Lean modules outside
    the checked imports, theorem dependencies missing from the axiom review,
-   and Verus bodies replaced by assumed contracts. Check that a negative
+   and Verus bodies replaced by assumed contracts. Challenge the
+   [axiom review](../../../verification/lean/check_inventory.py) with
+   an extra assumption in a matching report. Also try a private proof
+   absent from the report, both in a library and in the executable
+   driver. Check that each intended result still appears
+   in a driver. Check that a negative
    control fails at the intended obligation. A broken harness can also exit
    with a failure.
    Record one entry for each obligation, including ones whose proof is missing.
@@ -96,13 +106,19 @@ Follow claims to their owners, including library arguments in the
    permute imports of the same type with different bodies. Check origin,
    lifting under binders and linked expressions. Require a wrong choice
    that still typechecks to fail the behavioral comparison. Derive the
-   ordered imports from qualified and selective lookups. Swap a declaration
+   ordered imports from qualified and selective lookups. Follow a
+   [provider row](../../../verification/lean/KioPrime/Providers.lean) into
+   both the lookup table and the installed block. Exchange the bodies
+   alone, keeping every identity and signature in place. Swap a declaration
    number with its signature number. Redirect every qualified occurrence
    to another host function of that type. A comparison using that same
    lookup on both sides cannot distinguish the change. Redirect the
    host in both layouts as well. They can still agree. Check the
    receiving operation against the source declaration, including
    after type applications and a host call inside the argument.
+   For [host freedom](../../../specs/formal/host-free-evaluation.md#what-lean-checks)
+   distinguish an unused import from a captured host reference. Test
+   both a term binder and a type binder above the reference.
    For [host replies](../../../specs/formal/normalization.md#resuming-a-linked-client)
    distinguish the input, the immediate reply and the enclosing result.
    Swap the replies of two nested calls with different result types.
@@ -257,6 +273,9 @@ Follow claims to their owners, including library arguments in the
    For [bounded names](../../../verification/lean/KioSurface/BackendBounded.lean),
    subtract all fixed parts of the native filename. Check the transition
    to numbered stems, changes of digit width and any compact alphabet.
+   For a bounded alphabet, test the first and last key at each width,
+   saturation of the count and the final representable ordinal. Mutate
+   the initial and subsequent alphabets independently.
    Exercise truncation collisions in bounded namespaces, exhaustion and
    preservation of surviving names. Compare both allocation passes and
    the order of failures with the production allocator.
@@ -323,6 +342,12 @@ Follow claims to their owners, including library arguments in the
    Trace [staged operands](../../../verification/verus/either-tail-capture/argument.md#staging-the-three-operands)
    from the original packet through the let fold to the collector.
    Check immediacy, purity, freshness and binding use independently.
+   Follow the collector into the production capture query on both a hit
+   and a miss. Verify initialization, preservation through recursive
+   arm construction and clearing before node identities can be reused.
+   Follow [each arm](../../../verification/verus/either-tail-capture/argument.md#from-an-arm-position-to-its-body)
+   into its body. Check the binding in scope during recursive recovery,
+   including the difference between staging a function and applying it.
    For [Boolean dispatch](../../../verification/lean/KioSurface/Backend.md#boolean-control-flow),
    trace the recovered operands through the backend. Challenge the same
    bound name and identical calls, the identity of a skipped operand,
@@ -370,11 +395,21 @@ Follow claims to their owners, including library arguments in the
    through the last candidate tried. Compare grouped replay with the
    whole scope after removals and changes to reserved or forbidden keys.
    Check the recorder against [complete generations](../../../verification/lean/KioSurface/BackendHistory.lean).
+   Challenge the [allocation bound](../../../verification/lean/KioSurface/BackendHistory.lean)
+   with a replacement that needs a withdrawn owner's only key. Reconcile
+   every owner across assignments and failures. Drop a failed request
+   and check that the inventory proof rejects the apparent success. Derive
+   successful allocation before applying a conditional lookup proof.
    Try renewing an unchanged claim in the same generation as a higher
    priority addition. Inspect every prefix, including the provisional one.
    Replay a saved caller after an unrelated export loses its key to
    another owner. Check that the argument covers just the owners used
    by the caller. Withdrawing a used owner must invalidate that premise.
+   Change a body under the same sealed signature. Check both the old
+   caller's public type and the result from the new implementation.
+   For [checked host calls](../../../verification/lean/KioSurface/Backend.md#checked-host-calls),
+   swap two keys while keeping their inventory intact. Check the callee,
+   domain groups and result node at the point where each key is used.
    For a [hidden payload](../../../verification/lean/KioSurface/Backend.md#calling-the-continuation-of-a-hidden-payload)
    trace each stage through packet construction and consumption. Check
    reified witness order, handler identity and restart after a reply.
@@ -442,6 +477,9 @@ Follow claims to their owners, including library arguments in the
    check both front ends on admitted and conflicting headers. Compare
    the visibility operations and the host identities observed after
    evaluation. Include provider growth and independent caller imports.
+   With the original references, derive success of the second lookup
+   and compare the ordered sequence of identities and types. Test
+   adding and reordering references separately.
    For [alias members](../../../specs/formal/prime.md#72-following-aliases-to-newtype-members),
    trace each edge from its defining scope. Check the Rust index and
    suffix cache in different orders, including cycles, missing targets

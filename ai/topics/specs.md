@@ -77,6 +77,18 @@ smaller argument at every recursive call. Update the [proof index](../../PROOFS.
 owner. Reuse an applicable argument, update it when its premises change, or
 record the missing obligation there.
 
+Use `specs/` to define expected behavior. Write down the rule a proof
+establishes and encode it independently of the implementation.
+Discover the implementations under test from the compiler or code
+being verified. For example, use `kio debug baselines` to enumerate
+host backends. Proofs and compiler comparisons must work independently
+of the location, layout and wording of pages in `specs/` and `docs/`.
+
+Keep documentation checks separate. They may read the pages, run
+examples and compare the published rules or coverage with the
+implementation. Where coverage must agree, report missing entries on
+either side. Passing examples alone cannot establish a general theorem.
+
 Write the argument and its assumptions before selecting a tool. A short
 written argument can settle a property that follows directly from the rules.
 A proof assistant can check a theorem about a formal model. A verifier that
@@ -94,7 +106,8 @@ to every new or changed member in the same change. Show that the production
 path satisfies the premises of a shared proof, or supply the missing argument
 in the required form. Include new machine-checked cases in the owning
 verification target. For Lean, import the theorem from a checked driver
-and inspect its transitive axioms. For Verus, identify the verified
+and inspect its transitive axioms. Check the [reviewed assumptions](../../verification/README.md)
+before updating an axiom list. For Verus, identify the verified
 functions and contracts supplied by external bodies. Show how a wrong
 result would fail the check. A gap in a required proof remains open
 until covered.

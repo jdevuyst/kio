@@ -16,6 +16,9 @@ open Kio.Backend.Typed Kio.Backend.Typed.Erasure Kio.Backend.Typed.Packets
 #print axioms nativeArgs
 #print axioms covered
 #print axioms complete
+#print axioms Kio.Backend.Typed.Packets.identity
+#print axioms lookupSite
+#print axioms checkedSite
 
 namespace PacketExamples
 

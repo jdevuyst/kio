@@ -1,0 +1,38 @@
+import Lean
+-- IMPORTS
+
+open Lean Elab Command
+
+private def inspectModule (moduleName : Name) : CommandElabM Nat := do
+  let env ← getEnv
+  let some idx := env.getModuleIdx? moduleName | throwError "missing module {moduleName}"
+  let mut reviewed : Nat := 0
+  for info in env.header.moduleData[idx.toNat]!.constants do
+    let name := info.name
+    match info with
+    | .axiomInfo _ => logError m!"unproved declaration {name}"
+    | .thmInfo _ =>
+      reviewed := reviewed + 1
+      for dep in ← collectAxioms name do
+        unless (-- FOUNDATIONS
+            : List Name).contains dep do
+          logError m!"unexpected assumption {dep} in {name}"
+    | _ => pure ()
+  return reviewed
+
+run_cmd do
+  let mut reviewed : Nat := 0
+  for name in (-- MODULES
+      : List Name) do
+    reviewed := reviewed + (← inspectModule name)
+  let drivers := (-- DRIVERS
+      : List Name)
+  for name in drivers do
+    let file := (name.components.foldl (fun p n => p / n.toString (escape := false))
+      (System.FilePath.mk "drivers")).addExtension "olean"
+    let files : ImportArtifacts := ⟨#[#[file]]⟩
+    let env ← importModules #[{ module := name }] {} (arts := ({} : NameMap _).insert name files)
+    reviewed := reviewed + (← withEnv env (inspectModule name))
+  if drivers.isEmpty && reviewed == 0 then throwError "no theorems examined"
+  let label := drivers.head?.map toString |>.getD "libraries"
+  logInfo m!"Lean inventory checked dependencies of {reviewed} theorems in {label}"

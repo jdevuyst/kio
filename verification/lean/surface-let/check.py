@@ -147,7 +147,10 @@ if __name__ == "__main__":
     work = Path(root) / "surface-let"
     work.mkdir()
     cases = work / "cases"
-    result = invoke([lean, "-DwarningAsError=true", "--run", PROOF, cases], work)
+    driver = Path(root) / "drivers/surface-let/PatternLet.olean"
+    driver.parent.mkdir(parents=True)
+    result = invoke([lean, "-DwarningAsError=true", "-R", SUITE.parent, "-o", driver,
+                     "--run", PROOF, cases], work)
     expect(result, 0, "surface product-let proof")
     require(result.stdout == (SUITE / "axioms.expected").read_text(),
             f"unexpected proof assumptions\n{result.stdout}")

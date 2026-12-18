@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from host_packages import build_hosts, rebuild_hosts, java_ir, python_ir, require, rust_carrier
+from host_packages import build_hosts, check_readers, rebuild_hosts, java_ir, python_ir, require, rust_carrier
 
 
 def one(pattern, text):
@@ -722,6 +722,8 @@ def historical(package, kio):
     rows = list(probes())
     out = build_hosts(package, kio, source(rows))
     original = list(observe(out))
+    for f, *_ in rows:
+        check_readers(kio, f, (host for host, name, *_ in original if name == f))
     seal()
 
     # Both functions project a value of A from (A, A). In Go both
@@ -755,9 +757,15 @@ def historical(package, kio):
 def main():
     path, root, kio = map(Path, sys.argv[1:])
     check_java_stages(root / "java-stages", kio)
-    rows = historical(root / "projections", kio)
+    package = root / "projections"
+    rows = historical(package, kio)
     redirect = source(reversed(list(probes(True))))
     changed = list(observe(build_hosts(root / "redirected", kio, redirect)))
+    # A sealed interface preserves the caller's key, not the old body.
+    (package / "api.kio").write_text(redirect, encoding="utf-8")
+    subprocess.run([kio, "sig", "status"], cwd=package, check=True, stdout=subprocess.DEVNULL)
+    require(changed == list(observe(rebuild_hosts(package, kio))),
+            "recorded signature changed the body selected by the new build")
     # Reordering cannot affect lookup. Changing a body must be visible,
     # including for two exports with exactly the same public signature.
     layout = {f: (width, count) for f, width, count, _ in probes()}

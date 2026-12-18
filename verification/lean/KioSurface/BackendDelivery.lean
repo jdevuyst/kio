@@ -1,5 +1,6 @@
 import KioSurface.BackendSignatures
 import KioSurface.BackendFiles
+import KioSurface.BackendHistory
 
 namespace Kio.Backend.Delivery
 
@@ -170,5 +171,86 @@ theorem client {table : Nat → Option (Export P)} {tag : P → Q}
     (partition table tag left right unique a b) ok hit entry typed
     (by rw [files]; exact unique) reads order
   rwa [files] at proof
+
+private theorem entry_of_lookup (env : Entries) (seen : resolve key env = some owner) :
+    (key,owner) ∈ env := by
+  induction env with
+  | nil => contradiction
+  | cons pair tail ih =>
+    rcases pair with ⟨k,n⟩
+    by_cases eq : key = k
+    · simp [resolve, eq] at seen
+      exact List.mem_cons.mpr (.inl (by simp [eq, seen]))
+    · exact List.mem_cons_of_mem _ (ih (by simpa [resolve, eq] using seen))
+
+/-- A client keeps the key and signature it obtained earlier. Unrelated
+    owners may be withdrawn. The surviving export can have a new body,
+    which is the one whose execution must agree with the host call. -/
+theorem recorded {table : Nat → Option (Export P)} {tag : P → Q}
+    {print : Nat → Page Q → Bytes} {parse : Nat → Bytes → Option (Page Q)} {pages : Plan Q}
+    (o : Overlap) (site : Nat → Bool)
+    (sound : ∀ a b, site a = true → site b = true → o a b = true)
+    (history changes : List History.Generation) (env later : Entries)
+    (before : History.run o [] history = some env)
+    (after : History.run o env changes = some later)
+    (saved : (key,owner) ∈ visible site env)
+    (live : History.continuous (visible site env) changes owner)
+    (prior : Export P) (previous : List (Page Q))
+    (publishedBefore : Delivered (S:=S) (H:=H) (A:=A) (B:=B) (E:=E) key prior ops tag previous)
+    (entry : table owner = some d) (same : declare d = declare prior)
+    (typed : Checks ops d.parameters d.value d.result)
+    (layout : LayoutOk table tag (visible site later) (pages.map Prod.snd))
+    (unique : (pages.map Prod.fst).Nodup)
+    (reads : ∀ k p, (k,p) ∈ pages → parse k (print k p) = some p)
+    (order : (save print pages).Perm writes) :
+    let result := load parse (writeAll writes) (pages.map Prod.fst)
+    readKey key (result.flatMap Page.signature) = readKey key (previous.flatMap Page.signature) ∧
+    Delivered (S:=S) (H:=H) (A:=A) (B:=B) (E:=E) key d ops tag result := by
+  have old := History.coherent_run o site sound history [] env
+    (by simp [References.Coherent, visible]) before
+  have new := History.coherent_run o site sound changes env later old after
+  have lookup := History.stable o site sound env later changes key owner
+    (old key owner saved) (live key saved) after
+  have proof := run (S:=S) (H:=H) (A:=A) (B:=B) (E:=E)
+    layout new (entry_of_lookup _ lookup) entry typed unique reads order
+  refine ⟨?_, proof⟩
+  exact proof.1.trans ((congrArg some same).trans publishedBefore.1.symm)
+
+/-- Start with complete inventories, without selecting an already
+    published method or assuming successful allocation. The same final
+    table must deliver every visible export through one set of files. -/
+theorem publish {table : Nat → Option (Export P)} {tag : P → Q}
+    {print : Nat → Page Q → Bytes} {parse : Nat → Bytes → Option (Page Q)}
+    (o : Overlap) (site : Nat → Bool)
+    (sound : ∀ a b, site a = true → site b = true → o a b = true)
+    (history : List History.Generation) (g : History.Generation)
+    (past : ∀ c ∈ history, History.Supplied c) (now : History.Supplied g)
+    (checked : ∀ r ∈ g.active, site r.owner = true →
+      ∃ d, table r.owner = some d ∧ Checks ops d.parameters d.value d.result) :
+    ∃ out, History.run o [] (history ++ [g]) = some out ∧
+      (out.map Prod.snd).Perm (g.active.map Request.owner) ∧
+      ∀ (pages : Plan Q) (writes : Files.Writes),
+        LayoutOk table tag (visible site out) (pages.map Prod.snd) →
+        (pages.map Prod.fst).Nodup →
+        (∀ k p, (k,p) ∈ pages → parse k (print k p) = some p) →
+        (save print pages).Perm writes →
+        ∀ r ∈ g.active, site r.owner = true →
+          ∃ key d, (key,r.owner) ∈ visible site out ∧ key ∉ r.excluded ∧
+            table r.owner = some d ∧
+            Delivered (S:=S) (H:=H) (A:=A) (B:=B) (E:=E) key d ops tag
+              (load parse (writeAll writes) (pages.map Prod.fst)) := by
+  obtain ⟨env, prior, valid⟩ := History.succeeds o history [] (by simp) past
+  obtain ⟨out, ok, _⟩ := History.allocated o g env valid now
+  have completed := History.extend o history g env out prior ok
+  have exactSet := History.inventory o g env valid now.1
+  rw [ok] at exactSet
+  refine ⟨out, completed, by simpa using exactSet, ?_⟩
+  intro pages writes layout unique reads order r mem here
+  obtain ⟨key, hit, legal, _⟩ := History.lawful o g env out now.1 ok r mem
+  have visibleKey : (key, r.owner) ∈ visible site out := List.mem_filter.mpr ⟨hit, here⟩
+  have consistent := History.coherent_run o site sound _ [] out
+    (by simp [References.Coherent, visible]) completed
+  obtain ⟨d, entry, typed⟩ := checked r mem here
+  exact ⟨key, d, visibleKey, legal, entry, run layout consistent visibleKey entry typed unique reads order⟩
 
 end Kio.Backend.Delivery

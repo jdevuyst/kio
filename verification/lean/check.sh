@@ -41,7 +41,10 @@ check_axioms() {
   module=$(printf '%s' "${1%.lean}" | tr '/' '.')
   LAKE_CACHE_DIR=${LAKE_CACHE_DIR-"$suite/../../target/verification/lean-cache"} \
     "$lake" -d "$build" --no-cache --rehash build "+$module:deps"
-  "$lean" -DwarningAsError=true --run "$@" > "$build/axioms" || {
+  # Retain the driver's own declarations outside the library import path.
+  object="$build/drivers/${1%.lean}.olean"
+  mkdir -p "$(dirname "$object")"
+  "$lean" -DwarningAsError=true -o "$object" --run "$@" > "$build/axioms" || {
     status=$?
     cat "$build/axioms" >&2
     return "$status"
@@ -114,7 +117,7 @@ if [ "$model_only" = false ]; then
     python3 -B KioSurface/check_splice.py "$build/splice.tsv" "$build/splice" "$full"
     python3 -B KioSurface/check_selecting.py "$build/selecting.tsv" "$build"
     python3 -B KioSurface/check_allocation.py "$build/allocations.tsv" "$build/recorded.tsv" "$build"
-    python3 -B KioSurface/check_packets.py "$build/packets.tsv" "$build"
+    python3 -B KioSurface/check_packets.py "$build/packets.tsv" "$build" "$full"
     python3 -B KioSurface/check_carriers.py "$build/carriers.tsv" "$build"
     python3 -B KioSurface/check_nominal.py "$build/nominal.tsv" "$build" "$full" "$prime"
     python3 -B KioSurface/check_spelling.py "$build/spelling.tsv" "$build"

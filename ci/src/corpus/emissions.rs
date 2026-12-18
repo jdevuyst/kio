@@ -30,30 +30,7 @@ fn directory(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_dir())
 }
 
-fn roster(specs: &Path) -> Result<(), String> {
-    let mut expected = BTreeSet::new();
-    for host in CATALOG.0 {
-        if !expected.insert(host.name) {
-            return Err(format!("duplicate emissions roster entry: {}", host.name));
-        }
-    }
-    for file in files(specs)? {
-        if let Some(id) = name(&file)?.strip_suffix(".md")
-            && file.is_file()
-            && id != "README"
-            && !expected.remove(id)
-        {
-            return Err(format!("backend spec has no emissions roster entry: {id}"));
-        }
-    }
-    if let Some(id) = expected.first() {
-        return Err(format!("emissions roster entry has no backend spec: {id}"));
-    }
-    Ok(())
-}
-
-pub(crate) fn inventory(root: &Path, specs: &Path) -> Result<Inventory, String> {
-    roster(specs)?;
+pub(crate) fn inventory(root: &Path) -> Result<Inventory, String> {
     if !directory(root) {
         return Err(format!(
             "missing emissions corpus directory: {}",
@@ -97,7 +74,9 @@ pub(crate) fn inventory(root: &Path, specs: &Path) -> Result<Inventory, String> 
                 "{id} must contain at least one HOST_INTERFACE case"
             ));
         }
-        inventory.insert(id, cases);
+        if inventory.insert(id, cases).is_some() {
+            return Err(format!("duplicate emissions roster entry: {id}"));
+        }
     }
     Ok(inventory)
 }

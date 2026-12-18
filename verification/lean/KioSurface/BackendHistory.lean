@@ -43,6 +43,133 @@ theorem request (g : Generation) (env : Entries) (r : Request) :
   · rintro h k _ mem rfl
     exact h k mem
 
+/-- Moving a request to the assigned or retry list accounts for the
+    same owner exactly once. This holds even for a failed pass. -/
+private theorem owners (o : Overlap) (keys : Candidates) (env : Entries) (rs : List Request) :
+    ((passNames o keys env rs).1.map Prod.snd ++
+      (passNames o keys env rs).2.map Request.owner).Perm
+    (env.map Prod.snd ++ rs.map Request.owner) := by
+  induction rs generalizing env with
+  | nil => simp [passNames]
+  | cons r rs ih =>
+    cases found : (keys r).find? (available o env r) with
+    | some k =>
+      simp only [passNames, found, List.map_cons]
+      exact (ih ((k,r.owner) :: env)).trans List.perm_middle.symm
+    | none =>
+      simp only [passNames, found, List.map_cons]
+      exact List.perm_middle.trans (((ih env).cons r.owner).trans List.perm_middle.symm)
+
+/-- Supply depends only on the current inventory. Even a long sequence of
+    withdrawn declarations cannot occupy extra positions in this bound. -/
+def Supplied (g : Generation) : Prop :=
+  (g.active.map Request.owner).Nodup ∧ ∀ r ∈ g.active, ∃ ks : List Nat,
+    ks ⊆ r.keys ∧ ks.Nodup ∧ r.excluded.length + g.active.length ≤ ks.length
+
+private theorem partition (g : Generation) (env : Entries)
+    (valid : (env.map Prod.snd).Nodup) (distinct : (g.active.map Request.owner).Nodup) :
+    ((survivors g env).map Prod.snd ++ (incoming g env).map Request.owner).Perm
+      (g.active.map Request.owner) := by
+  let saved := survivors g env
+  let todo := incoming g env
+  have unique : (saved.map Prod.snd ++ todo.map Request.owner).Nodup := by
+    refine List.nodup_append.mpr ⟨valid.sublist (List.filter_sublist.map _),
+      distinct.sublist (List.filter_sublist.map _), ?_⟩
+    intro x hx y hy eq
+    obtain ⟨⟨k,n⟩, savedKey, rfl⟩ := List.mem_map.mp hx
+    obtain ⟨r, incomingRequest, rfl⟩ := List.mem_map.mp hy
+    exact ((request g env r).mp incomingRequest).2 k (by rw [← eq]; exact savedKey)
+  have scope : saved.map Prod.snd ++ todo.map Request.owner ⊆ g.active.map Request.owner := by
+    intro n use
+    rcases List.mem_append.mp use with original | incomingRequest
+    · obtain ⟨⟨k,m⟩, hit, rfl⟩ := List.mem_map.mp original
+      obtain ⟨r, mem, identity, _⟩ := ((retained g env k m).mp hit).2.2
+      exact List.mem_map.mpr ⟨r, mem, identity⟩
+    · obtain ⟨r, mem, rfl⟩ := List.mem_map.mp incomingRequest
+      exact List.mem_map_of_mem ((request g env r).mp mem).1
+  apply (List.perm_ext_iff_of_nodup unique distinct).mpr
+  intro n
+  refine ⟨fun h => scope h, ?_⟩
+  intro h
+  obtain ⟨r, mem, rfl⟩ := List.mem_map.mp h
+  apply List.mem_append.mpr
+  by_cases hit : ∃ k, (k,r.owner) ∈ saved
+  · obtain ⟨k, kept⟩ := hit
+    exact .inl (List.mem_map.mpr ⟨(k,r.owner), kept, rfl⟩)
+  · exact .inr (List.mem_map_of_mem ((request g env r).mpr ⟨mem, fun k h => hit ⟨k,h⟩⟩))
+
+/-- Every active owner appears exactly once, even at exhaustion. An
+    unsuccessful request appears in the failure list instead of the map. -/
+theorem inventory (o : Overlap) (g : Generation) (env : Entries)
+    (valid : (env.map Prod.snd).Nodup) (distinct : (g.active.map Request.owner).Nodup) :
+    ((advance o g env).1.map Prod.snd ++ (advance o g env).2.map Request.owner).Perm
+      (g.active.map Request.owner) := by
+  let first := passNames o (fun r => [r.preferred]) (survivors g env) (incoming g env)
+  exact ((owners o Request.fallbacks first.1 first.2).trans
+    (owners o (fun r => [r.preferred]) (survivors g env) (incoming g env))).trans
+      (partition g env valid distinct)
+
+theorem allocated (o : Overlap) (g : Generation) (env : Entries)
+    (valid : (env.map Prod.snd).Nodup) (supply : Supplied g) :
+    ∃ out, advance o g env = (out, []) ∧ (out.map Prod.snd).Nodup := by
+  let saved := survivors g env
+  let todo := incoming g env
+  have bound := (partition g env valid supply.1).length_eq
+  simp only [List.length_append, List.length_map] at bound
+  change saved.length + todo.length = g.active.length at bound
+  have success : (allocate o saved todo).2 = [] := by
+    apply enough_names
+    intro r mem
+    obtain ⟨ks, sub, distinct, size⟩ := supply.2 r ((request g env r).mp mem).1
+    exact ⟨ks, sub, distinct, by omega⟩
+  have validOut := (inventory o g env valid supply.1).symm.nodup supply.1
+  exact ⟨(allocate o saved todo).1, Prod.ext rfl success, (List.nodup_append.mp validOut).1⟩
+
+private theorem sameRequest (rs : List Request) (distinct : (rs.map Request.owner).Nodup)
+    (h : r ∈ rs) (k : s ∈ rs) (eq : s.owner = r.owner) : s = r := by
+  induction rs with
+  | nil => contradiction
+  | cons t ts ih =>
+    obtain ⟨fresh, tail⟩ := List.nodup_cons.mp distinct
+    rcases List.mem_cons.mp h with rfl | a <;> rcases List.mem_cons.mp k with rfl | b
+    · rfl
+    · exact False.elim (fresh (List.mem_map.mpr ⟨_, b, eq⟩))
+    · exact False.elim (fresh (List.mem_map.mpr ⟨_, a, eq.symm⟩))
+    · exact ih tail a b
+
+/-- A retained key must still be legal, but need not be among a new
+    request's candidates. A fresh assignment must come from that list. -/
+theorem lawful (o : Overlap) (g : Generation) (env out : Entries)
+    (distinct : (g.active.map Request.owner).Nodup)
+    (ok : advance o g env = (out, [])) (r : Request) (mem : r ∈ g.active) :
+    ∃ k, (k,r.owner) ∈ out ∧ k ∉ r.excluded ∧
+      ((k,r.owner) ∈ env ∧ r.owner ∉ g.renewed ∨ k ∈ r.keys) := by
+  have facts := epoch_correct o (fun _ => false) (by simp) (survivors g env) (incoming g env)
+  unfold advance at ok
+  by_cases hit : ∃ k, (k,r.owner) ∈ survivors g env
+  · obtain ⟨k, saved⟩ := hit
+    obtain ⟨prior, old, s, current, id, legal⟩ := (retained g env k _).mp saved
+    have stays := facts.keeps saved
+    rw [ok] at stays
+    have eq := sameRequest g.active distinct mem current id
+    exact ⟨k, stays, eq ▸ legal, .inl ⟨prior,old⟩⟩
+  · have req := (request g env r).mpr ⟨mem, fun k h => hit ⟨k,h⟩⟩
+    have found := facts.covers r req
+    rw [ok] at found
+    rcases found with ⟨k, candidate, legal, assigned, _⟩ | miss
+    · exact ⟨k, assigned, legal, .inr candidate⟩
+    · contradiction
+
+theorem succeeds (o : Overlap) (gs : List Generation) (env : Entries)
+    (valid : (env.map Prod.snd).Nodup) (supply : ∀ g ∈ gs, Supplied g) :
+    ∃ out, run o env gs = some out ∧ (out.map Prod.snd).Nodup := by
+  induction gs generalizing env with
+  | nil => exact ⟨env, rfl, valid⟩
+  | cons g gs ih =>
+    obtain ⟨next, ok, good⟩ := allocated o g env valid (supply g (by simp))
+    obtain ⟨out, hit, final⟩ := ih next good (fun x mem => supply x (by simp [mem]))
+    exact ⟨out, by rw [run, ok]; exact hit, final⟩
+
 /-- Old entries other than the resolved one may disappear, even
     entries that share its key but are inapplicable at the site. -/
 theorem filter_lookup (site : Nat → Bool) (f : Nat × Nat → Bool)
@@ -209,6 +336,26 @@ theorem build (o : Overlap) (site : Nat → Bool)
   refine ⟨text, emitted, resolves table (fun _ _ h => h) emitted .nil (by simp), ?_⟩
   intro changes later ran used
   exact (client o site sound _ changes out later created ran emitted used).2
+
+/-- With enough legal candidates at each step, an arbitrary saved body
+    can be linked at publication and after any compatible extension. -/
+theorem generate (o : Overlap) (site : Nat → Bool)
+    (sound : ∀ a b, site a = true → site b = true → o a b = true)
+    (history : List Generation) (g : Generation)
+    (past : ∀ step ∈ history, Supplied step) (now : Supplied g) (body : Source)
+    (scope : Scoped (fun n => site n = true ∧ ∃ r ∈ g.active, r.owner = n) 0 body) :
+    ∃ out text, run o [] (history ++ [g]) = some out ∧
+      Emit (visible site out) [] body text ∧ link (visible site out) [] text = some body ∧
+      ∀ changes : List Generation, (∀ step ∈ changes, Supplied step) →
+        Scoped (continuous (visible site out) changes) 0 body →
+        ∃ later, run o out changes = some later ∧ link (visible site later) [] text = some body := by
+  obtain ⟨env, prior, unique⟩ := succeeds o history [] (by simp) past
+  obtain ⟨out, ok, distinct⟩ := allocated o g env unique now
+  obtain ⟨text, emitted, initial, keep⟩ := build o site sound history g env out prior ok body scope
+  refine ⟨out, text, extend o history g env out prior ok, emitted, initial, ?_⟩
+  intro changes enough preserved
+  obtain ⟨later, ran, _⟩ := succeeds o changes out distinct enough
+  exact ⟨later, ran, keep changes later ran preserved⟩
 
 /-- Key 1 now belongs to a new export, and a new global has the same key
     as a binder. Neither change invalidates the saved call through key 0. -/

@@ -5,6 +5,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from host_packages import proof_hosts
+
 
 def build(kio, root, *args):
     env = dict(os.environ, KIO_DEBUG_TIMING="build")
@@ -47,11 +49,7 @@ def check(kio, root, outputs, reference, markers, target, state, warm, expected)
 
 def main():
     table, work, kio = map(Path, sys.argv[1:])
-    specs = Path(__file__).resolve().parents[3] / "specs/backends"
-    hosts = sorted(p.stem for p in specs.glob("*.md") if p.name != "README.md")
-    if not hosts:
-        sys.exit("no backend specs for output admission")
-    targets = hosts + ["kio-prime"]
+    targets = [*proof_hosts(kio), "kio-prime"]
     cases = [line.split() for line in table.read_text(encoding="utf-8").splitlines()]
     if len(cases) != 10:
         sys.exit("incomplete admission comparison")

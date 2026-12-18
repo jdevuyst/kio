@@ -1969,30 +1969,28 @@ pub(super) fn java_owner_wide<'a>(
 
 fn java_owner_fallback(name: &str, index: usize, limit: usize) -> Option<String> {
     let count = index.checked_add(1)?;
-    if name.len().checked_add(count)? <= limit {
-        return Some(format!("{name}{}", "_".repeat(count)));
+    let readable = crate::backends::skin::bounded_stem_ordinal(name, limit, '_', count);
+    if limit > 2 || readable.is_some() {
+        return readable;
     }
-    if limit <= 2 {
-        const FIRST: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ_$";
-        const REST: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_$";
-        if limit == 1 {
-            return FIRST
-                .iter()
-                .copied()
-                .filter(|ch| *ch != b'_')
-                .nth(index)
-                .map(|ch| (ch as char).to_string());
-        }
-        if limit == 0 {
-            return None;
-        }
-        let first_tiny_index = limit.saturating_sub(name.len());
-        let tiny_index = index.checked_sub(first_tiny_index)?;
-        let first = *FIRST.get(tiny_index / REST.len())?;
-        let second = REST[tiny_index % REST.len()];
-        return Some(format!("{}{}", first as char, second as char));
+    const FIRST: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ_$";
+    const REST: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_$";
+    if limit == 1 {
+        return FIRST
+            .iter()
+            .copied()
+            .filter(|ch| *ch != b'_')
+            .nth(index)
+            .map(|ch| (ch as char).to_string());
     }
-    crate::backends::skin::bounded_stem_ordinal(name, limit, '_', count)
+    if limit == 0 {
+        return None;
+    }
+    let first_tiny_index = limit.saturating_sub(name.len());
+    let tiny_index = index.checked_sub(first_tiny_index)?;
+    let first = *FIRST.get(tiny_index / REST.len())?;
+    let second = REST[tiny_index % REST.len()];
+    Some(format!("{}{}", first as char, second as char))
 }
 
 impl JavaHostNames {

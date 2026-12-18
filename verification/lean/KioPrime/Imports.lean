@@ -27,6 +27,29 @@ private theorem images {f : Site → Option Port} {sites : List Site}
     subst slots
     simp only [List.map_cons, a, ih b]
 
+/-- No second successful pass is assumed. Old occurrences still resolve
+    in order, including repeated references and distinct aliases. -/
+theorem preservedImports (growth : Header.Grows w v) (ok : Header.admit env = true)
+    (also : Header.admit larger = true) (add : env ⊆ larger)
+    (built : importSlots decode w env c sites = some slots) :
+    importSlots decode v larger c sites = some slots := by
+  unfold importSlots at *
+  induction sites generalizing slots with
+  | nil => exact built
+  | cons site sites ih =>
+    cases a : port decode w env c site <;>
+      cases b : sites.mapM (port decode w env c) <;>
+      simp [List.mapM_cons, a, b] at built
+    subst slots
+    have keep : port decode v larger c site = port decode w env c site := by
+      unfold port at a ⊢
+      split at a
+      · rename_i p n d hit
+        rw [Header.selected growth ok also add _ _ _ hit]
+      · contradiction
+    simp only [List.mapM_cons, keep, a, ih b]
+    rfl
+
 /-- The import at a given index has the identity and decoded type of
     that occurrence. Inclusion alone would not detect a permutation. -/
 theorem slotAt {i : Nat} (built : importSlots decode w env c sites = some slots)

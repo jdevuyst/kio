@@ -141,11 +141,54 @@ Given positional selection, each right injection at a flattened level
 advances one slot. A left injection selects the corresponding left slot,
 and the final right slot receives the entire remaining payload.
 
-The checked collector uses the scope and capture decision as a premise.
-The source correspondence for `arm_from_handler` relates the verified
-arguments to the parameter, body and metadata it returns. A staged handler
-is applied through its binding. A literal arm retains its body and parameter
-scope, and a computed handler is applied to the payload. The enclosing
-match's scrutinee type carries the sum shape used for positional selection.
-Handler-body reconstruction, evaluation order, downstream routing and
-the host's positional selection are separate from the collector theorem.
+The checked collector calls the extracted memo query. Start with an
+empty map. For each live recognized node with an entry, the stored bit
+must equal the lexical capture predicate for that node. A hit reads
+this bit. On a miss the scan described above records the queried node.
+Each resulting recognized entry either retained its value or received
+the result of its own scan. Verus proves that either case preserves
+the invariant and that the new lookup gives the right answer. Recursive
+calls can therefore query other nodes without a new assumption.
+
+The projection records each call to `arm_from_handler`. In production
+a staged handler needs no recursive recovery. The remaining cases
+recover a unary body, a nullary body for a unit payload, or the handler
+expression itself. Each is a strict subtree of the dispatch. By induction
+these calls preserve the invariant, though they can populate more
+entries. Any two consistent maps give the same answer at the next
+query, so the projection can leave the map unchanged for this step.
+
+### From an arm position to its body
+
+Apply the `build_arm` result at each position supplied by the collector.
+Identify a function literal by the parameter list of its checked signature.
+One value parameter supplies the name and body to `as_unary_fn`. An empty
+list supplies the body to `as_nullary_fn`. These cases are disjoint.
+Project the next fresh name at this arm to an arbitrary unused identifier.
+The source generates it from the reserved prefix and the function's
+counter. The argument requires the counter to fit and the name to be
+distinct from all enclosing and staged binders.
+
+The extracted constructors preserve four cases.
+
+- A staged handler takes priority over either literal shape. Apply the
+  saved function to the new parameter. There is no second recovery of
+  the handler.
+- For a unary literal, recover its body once under the extended local
+  stack. The arm binds that same parameter.
+- With a unit payload and a nullary literal, recover the body once in
+  the original scope. The new parameter is unused.
+- Otherwise recover the whole handler once and apply its result to the
+  new parameter.
+
+Verus checks the stack at the recursive call and on return, along with
+the callee, argument and binder identities. The child result is labeled
+by the expression being recovered. By induction on that strict subtree
+it has the child's meaning in the recorded scope. A recovered local
+path reads the staged function or payload because the corresponding
+binder is still in scope and the new parameter is fresh. These are the
+same operations as applying the original handler to the selected value.
+The source location and trivia fields do not participate in this
+argument. The enclosing match still supplies the payload type through
+its scrutinee. The staging and emission arguments cover when the
+handler runs and which native branch is taken.

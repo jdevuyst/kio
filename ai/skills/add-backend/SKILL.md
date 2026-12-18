@@ -457,8 +457,11 @@ as a per-backend limitation.
 
 ### Proofs for this host
 
-Before writing the emitter, work through all five
+Before writing the emitter, work through the
 [backend proof obligations](../../topics/emit.md#backend-proof-obligations).
+Confirm that `kio debug baselines` lists the new backend. Extend the
+projection and dispatch readers and check their observations against
+the emitted files for each supported mode.
 Identify what each shared theorem leaves to this target. Supply the required
 proofs and evidence with the implementation, update the emitter map and
 proof index, and run the affected proof checks. Include the partially

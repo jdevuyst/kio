@@ -429,6 +429,10 @@ manual public-interface/durable-shape judgment below.
 Run the [native inventory check](../../topics/ci-development.md#run-individual-repository-checks)
 and compare the case and bucket counts with the actual corpus. A structural
 pass still requires separate evidence from the selected hosts.
+In a disposable fixture, move the backend pages. Check that listing and
+previewing the same cases still work and the separate repository lint
+reports the missing documentation. Restore the pages, remove a required
+case and check that selection itself catches the omission.
 Use [native execution](../../../ci/README.md#check-generated-host-code) to
 check an independent client. Confirm that a mismatched backend fails,
 sampling leaves source checks intact and a failing host assertion fails

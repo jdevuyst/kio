@@ -3,6 +3,7 @@ import ast
 import json
 import re
 import subprocess
+from functools import cache
 from pathlib import Path
 
 
@@ -114,11 +115,23 @@ def build_hosts(package, kio, source):
     return rebuild_hosts(package, kio)
 
 
+@cache
+def proof_hosts(kio):
+    # Several generation baselines may belong to the same host.
+    rows = subprocess.check_output([kio, "debug", "baselines"], encoding="utf-8").splitlines()
+    hosts = {target for target, _, _ in (row.split("\t") for row in rows)}
+    require(hosts, "empty compiler backend inventory")
+    return tuple(sorted(hosts))
+
+
+def check_readers(kio, case, observed):
+    expected = sorted((*proof_hosts(kio), "rust-shared"))
+    actual = sorted(observed)
+    require(actual == expected, f"{case}: expected readers for {expected}, got {actual}")
+
+
 def rebuild_hosts(package, kio):
-    hosts = sorted(p.stem for p in (Path(__file__).resolve().parents[3] / "specs/backends").glob("*.md")
-                   if p.name != "README.md")
-    require(set(hosts) == {"js", "ts", "python", "java", "go", "rust", "swift", "haskell"},
-            "update the projection and dispatch readers for the current backends")
+    hosts = proof_hosts(kio)
     for targets in [" ".join(f'target {h} {{ out "out/{h}"; }};' for h in hosts),
                     'target rust { out "out/rust-shared"; thread_safety send_sync; };']:
         (package / "probe.pkg.kio").write_text(

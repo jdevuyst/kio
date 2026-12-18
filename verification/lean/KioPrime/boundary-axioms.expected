@@ -12,6 +12,8 @@
 'Kio.Prime.Host.eraseLinked' depends on axioms: [propext, Quot.sound]
 'Kio.Prime.Host.freshClient' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Prime.Host.loaded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Prime.Host.trim' depends on axioms: [propext]
+'Kio.Prime.Host.localResult' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Prime.Host.maintained' depends on axioms: [propext, Quot.sound]
 'Kio.Prime.Host.segment' depends on axioms: [propext, Quot.sound]
 'Kio.Prime.Host.client' depends on axioms: [propext, Classical.choice, Quot.sound]

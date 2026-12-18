@@ -152,7 +152,7 @@ pub(super) fn index(root: &Path, group: &str) -> Result<Index, String> {
     let path = directory(root, group);
     let index = Index::scan(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if group == Suite::Emissions.name() {
-        let inventory = crate::corpus::emissions::inventory(&path, &root.join("specs/backends"))?;
+        let inventory = crate::corpus::emissions::inventory(&path)?;
         let required = inventory
             .values()
             .flatten()

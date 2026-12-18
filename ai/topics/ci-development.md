@@ -366,10 +366,16 @@ any write. Verify that `update-sources SUITE/CASE` honors the same source
 exemptions and marker rules as the gate and preserves expected output.
 
 Run `kio-ci test run repo-lint/emissions-corpus` to validate the whole
-emissions corpus before execution. The native inventory checks the
-backend catalog against `specs/backends/`. For a temporary test corpus,
-`KIO_EMISSIONS_CORPUS_ROOT` changes the input root. Keep the backend
-specs from the checkout and check all buckets before any host filter.
+emissions corpus before execution. The lint also compares the backend
+catalog with `specs/backends/`. For a temporary test corpus,
+`KIO_EMISSIONS_CORPUS_ROOT` changes the input root for the cases alone.
+
+Keep documentation checks separate from test selection. Discover
+implementations and cases from the tools and corpus. Listing, previewing
+and running implementation tests must work when a page moves or a
+heading changes. A test of the documentation itself may read the pages,
+run their examples and report disagreements with the implementation.
+Check all emissions buckets before any host filter.
 For [execution](../../ci/README.md#check-generated-host-code), keep
 the case tied to its own backend. Validate the whole inventory even
 on a focused run. Check a missing client tool and a mismatched explicit

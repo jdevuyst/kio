@@ -341,6 +341,9 @@ identifier equivalence, legal fallbacks and limits. For a bounded component,
 establish how many distinct legal keys the allocator can try after native
 normalization. Account for the parent, suffixes and any helper files before
 applying the [ordinal proof](../../verification/lean/KioSurface/BackendBounded.lean).
+For compact names, justify the inverse after host normalization. Count
+reserved keys and overlaps with earlier spellings only once. Show that
+the sequence remains reachable with machine-sized counters.
 Pass the checked signature
 history from the build. Native overload sets are not independent
 namespaces: do not introduce overload resolution that can redirect an existing
@@ -348,8 +351,14 @@ host call when a distinct Kio declaration is added. Include past collisions and
 fallback-name chains; a surviving name must not change merely because its former
 competitor disappears. Supply the active owners, changes to legal keys
 and same-generation reintroductions required by the [history proof](../../verification/lean/KioSurface/BackendHistory.lean).
+Justify the supply of distinct legal keys at each generation. Count an
+owner once, including when its old key is lost and it needs a fresh one.
+Reconcile assignments and failures with the entire active inventory.
+Check each visible owner against the same published declarations and bodies.
 Check each sealed boundary and the provisional inventory against a client.
 Show why its references still resolve when unrelated keys change owners.
+For a retained assignment, follow the saved key to the published type
+and the current body as in `Delivery.recorded`.
 Reuse validated history instead of repeating signature
 typechecking for naming. Evidence must distinguish an algorithm model from an
 integrated backend and measured compilation cost.
@@ -456,6 +465,9 @@ module loads. Check nested aliases on return and same-instance re-entry.
 For each checked backend derive the native arguments from the same
 partition as the [domain proof](../../verification/lean/KioSurface/BackendDomains.lean).
 Account for implicit unit separately from an explicit unit argument.
+For runtime checks keyed by call site, prove that lookup after installing
+all sites returns the intended checks. Exercise repeated names across
+modules and owners through the emitted interface.
 Check that the [forwarding and observation proofs](../../verification/lean/KioSurface/Backend.md#where-the-check-runs)
 apply to each callback and type stage. Exercise a return crossing two
 distinct operations. Make an invalid result identify the inner operation

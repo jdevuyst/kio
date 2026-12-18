@@ -51,6 +51,38 @@ MUTANTS = (
      "fn visit_function"),
     ("negate-memo-hit", "            return captured;", "            return !captured;",
      "fn either_tail_is_captured"),
+    ("poison-next-query",
+     "            return captured;",
+     "            self.either_tail_captures.insert(key, !captured);\n            return captured;",
+     "fn either_tail_is_captured"),
+    ("negate-memo-miss",
+     "        self.either_tail_captures[&key]\n",
+     "        !self.either_tail_captures[&key]\n",
+     "fn either_tail_is_captured"),
+    ("staged-wrong-callee",
+     "                    callee: Box::new(enriched_local_path(binding, span)),\n"
+     "                    args: vec![CallArg::Value(enriched_local_path(&param, span))],",
+     "                    callee: Box::new(enriched_local_path(&param, span)),\n"
+     "                    args: vec![CallArg::Value(enriched_local_path(&param, span))],",
+     "fn build_arm"),
+    ("early-arm-pop",
+     "            self.locals.push(param.to_owned());\n"
+     "            let body = self.recover_expr(body);\n            self.locals.pop();",
+     "            self.locals.push(param.to_owned());\n"
+     "            self.locals.pop();\n            let body = self.recover_expr(body);",
+     "fn build_arm"),
+    ("unrestored-arm-scope",
+     "            let body = self.recover_expr(body);\n            self.locals.pop();",
+     "            let body = self.recover_expr(body);",
+     "fn build_arm"),
+    ("wrong-unit-test",
+     "        } else if matches!(payload_ty, Type::Unit { .. })",
+     "        } else if matches!(payload_ty, Type::Sum { .. })",
+     "fn build_arm"),
+    ("recover-handler-twice",
+     "            let callee = self.recover_expr(handler);",
+     "            self.recover_expr(handler);\n            let callee = self.recover_expr(handler);",
+     "fn build_arm"),
     ("swap-handler-slots",
      "    Some((value_arg(values, 1)?, value_arg(values, 2)?))",
      "    Some((value_arg(values, 2)?, value_arg(values, 1)?))",
@@ -175,8 +207,8 @@ def main():
         verify_slots(verus, scratch)
         code, result, _ = verify(verus, source, scratch, "actual")
         print(result, end="")
-        if code != 0:
-            raise SystemExit("production guard failed verification")
+        if code != 0 or "24 verified, 0 errors" not in result:
+            raise SystemExit("expected all 24 production guard checks to pass")
         for name, old, new, subject in MUTANTS:
             if source.count(old) != 1:
                 raise SystemExit(f"mutant {name} has no unique production location")

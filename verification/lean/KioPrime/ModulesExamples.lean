@@ -1,13 +1,18 @@
-import KioPrime.Imports
+import KioPrime.Providers
 import KioPrime.Components
 import KioPrime.Payloads
 
 open Kio.Prime Kio.Prime.Normalization Kio.Prime.Normalization.Declarations
 open Modules
 
+#print axioms preservedImports
 #print axioms slotAt
 #print axioms retained
 #print axioms importedSubset
+#print axioms Providers.published
+#print axioms Providers.grows
+#print axioms Providers.supplied
+#print axioms Providers.delivered
 #print axioms origin
 #print axioms covered
 #print axioms accepted
@@ -111,36 +116,30 @@ end TwoComponents
 private def signature : Ty :=
   .all .star (.binary .arrow (.bound 0) (.binary .arrow (.bound 0) (.bound 0)))
 
-private def provider (key answer : Nat) (grow : Bool) : UnitPlan :=
-  let pick : Term := .tlam .star (.lam (.bound 0) (.lam (.bound 0) (.var answer)))
-  let extra : Entry := ⟨.binary .arrow .unit .unit, .lam .unit (.var 0)⟩
-  ⟨[], [(key, ⟨signature, pick⟩)] ++ if grow then [(2+key, extra)] else []⟩
-
--- Provider 0 is right, 1 is left and 5 supplies the additional
--- function. Both original providers export choose with signature 0.
-private def world (grow : Bool) : Header.World
-  | [i], 0 => if i < 2 then some ⟨.all, i, 0, false⟩ else none
-  | [5], 1 => some ⟨.all, 5, 0, false⟩
-  | [i], 2 => if grow && i < 2 then some ⟨.all, i+2, 1, false⟩ else none
-  | _, _ => none
+private def providers (grow : Bool) (wanted : Nat) : List Providers.Row :=
+  let pick (answer : Nat) : Term := .tlam .star (.lam (.bound 0) (.lam (.bound 0) (.var answer)))
+  let pair (key : Nat) : List Providers.Row :=
+    [⟨([key], 0), ⟨.all, key, 0, false⟩, pick key⟩] ++
+    if grow then [⟨([key], 2), ⟨.all, 2+key, 1, false⟩, .lam .unit (.var 0)⟩] else []
+  pair 0 ++ pair 1 ++ [⟨([5], 1), ⟨.all, 5, 0, false⟩, pick (1-wanted)⟩]
 
 private def decode (code : Nat) : Ty :=
   if code == 0 then signature else .binary .arrow .unit .unit
 
-private def layoutOf (grow reverse widen : Bool) : Option Layout := do
+private def layoutOf (rows : List Providers.Row) (reverse widen : Bool) : Option Layout := do
   let (q, f) := if reverse then (1, 0) else (0, 1)
   let header : Header.Header := [(0, .qualifier [q]), (1, .item [f] 0), (3, .localItem 0)]
   let sites : List Site := [(fun _ => none, .member 0 0), (fun _ => none, .bare 1)]
   let env := if widen then (2, .item [5] 1) :: header else header
   let visible := if widen then (fun _ => none, Header.Use.bare 2) :: sites else sites
   guard (Header.admit env)
-  importSlots decode (world grow) env [4] visible
+  importSlots decode (Providers.world rows) env [4] visible
 
 -- Two imports can share a declaration. Shadowing the bare use or
 -- requesting an absent member must prevent constructing this layout.
 example :
     let env : Header.Header := [(0, .qualifier [0]), (1, .item [0] 0)]
-    let slots := importSlots decode (world true) env [4]
+    let slots := importSlots decode (Providers.world (providers true 0)) env [4]
     let q : Site := (fun _ => none, .member 0 0)
     slots [q, (fun _ => none, .bare 1)] = some [(0, signature), (0, signature)] ∧
     slots [q, (fun _ => some 0, .bare 1)] = none ∧
@@ -159,13 +158,13 @@ private def cases (root : System.FilePath) (grow reverse widen : Bool) (slot : N
   IO.FS.createDirAll dir
   let keys := if reverse then [1,0] else [0,1]
   let some wanted := keys[slot]? | throw (IO.userError "unknown selector")
-  let some old := layoutOf false reverse false | throw (IO.userError "unresolved original import")
-  let some inputs := layoutOf grow reverse widen | throw (IO.userError "unresolved import")
+  let rows := providers grow wanted
+  let some old := layoutOf (providers false wanted) reverse false | throw (IO.userError "unresolved original import")
+  let some inputs := layoutOf rows reverse widen | throw (IO.userError "unresolved import")
   let expectedKeys := if widen then 5 :: keys else keys
   unless inputs == expectedKeys.map (fun n => (n, signature)) do
     throw (IO.userError "header selected the wrong declaration")
-  let plan := [provider 0 0 grow, provider 1 1 grow, provider 5 (1-wanted) false,
-    consumer old inputs slot widen]
+  let plan := [Providers.block decode rows, consumer old inputs slot widen]
   let entries := assemble [] plan
   unless accepts (fun _ => none) [] entries do throw (IO.userError "ill-typed assembly")
   let some d := entries.getLast? | throw (IO.userError "missing client")

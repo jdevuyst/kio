@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from check_inventory import check_inventory
+from check_inventory import check_inventory, inspect_library
 
 
 suite = Path(__file__).resolve().parent
@@ -69,12 +69,51 @@ with tempfile.TemporaryDirectory() as work:
     (inputs / "KioPrime").mkdir(parents=True)
     (inputs / "KioPrime/Types.lean").touch()
     (inputs / "Run.lean").touch()
-    (inputs / "axioms.expected").touch()
+    (inputs / "axioms.expected").write_text(proof + "\n")
     (inputs / ".lake").mkdir()
     (inputs / ".lake/Hidden.lean").touch()
     receipt = build / "checked"
     receipt.write_text("Run.lean\naxioms.expected\n")
+    drivers = build / "drivers"
+    drivers.mkdir()
+    # Keep the printed report identical, then add an axiom to a private proof.
+    program = inputs / "Run.lean"
+    program.write_text("theorem checkedDigit : 7 = 7 := rfl\n#print axioms checkedDigit\n"
+                       "def main : IO Unit := pure ()\n"
+                       "axiom hiddenDriver : False\nprivate theorem concealed : False := hiddenDriver\n")
+    output = subprocess.check_output(["lean", "-DwarningAsError=true", "-o", drivers / "Run.olean",
+                                      "--run", "Run.lean"], cwd=inputs, text=True)
+    if output.strip() != proof:
+        raise SystemExit(f"unexpected driver report: {output}")
     check_inventory(inputs, build)
+    report = inputs / "axioms.expected"
+    for row, reason in [
+        ("", "empty axiom review"),
+        ("'checkedDigit' depends on axioms: [propext, skippedCheck]", "unexpected axioms ['skippedCheck']"),
+        ("'checkedDigit' depends on axioms: [sorryAx]", "unexpected axioms ['sorryAx']"),
+        ("'checkedDigit' depends on axioms: ", "invalid axiom report"),
+    ]:
+        report.write_text(row)
+        try:
+            check_inventory(inputs, build)
+        except SystemExit as failure:
+            if reason not in str(failure):
+                raise
+        else:
+            raise SystemExit(f"axiom review accepted {row!r}")
+    report.write_text(proof + "\n")
+    # This proof never appears in the driver's report. Inspect the actual
+    # imported object, with the approved report still in place.
+    helper = inputs / "KioPrime/Types.lean"
+    helper.write_text("axiom skippedCheck : False\nprivate theorem unused : False := skippedCheck\n")
+    subprocess.run(["lean", "-DwarningAsError=true", "-o", objects / "KioPrime/Types.olean",
+                    "KioPrime/Types.lean"], cwd=inputs, check=True)
+    library, driver = inspect_library(build, check_inventory(inputs, build))
+    for review, axiom in [(library, "skippedCheck"), (driver, "hiddenDriver")]:
+        if (review.returncode != 1 or f"unproved declaration {axiom}" not in review.stdout
+                or f"unexpected assumption {axiom} in" not in review.stdout):
+            raise SystemExit(f"expected rejection of an unreported assumption\n{review.stdout}")
+    print("Lean inventory: unreported assumptions, unchecked premises and missing reports detected")
     (inputs / "KioPrime/Unused.lean").touch()
     (inputs / "KioPrime/Unused.olean").touch()
     (ambient / "Unused.olean").touch()

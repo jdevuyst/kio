@@ -66,6 +66,19 @@ example :
     Nominal.collect (.tapp (.tapp make .unit) product) 3 2 = none :=
   ⟨rfl, rfl, rfl⟩
 
+open Normalization.Modules in
+example :
+    let op := Ty.binary .arrow .unit .unit
+    let ports : Layout := [(10,op)]
+    let u : UnitPlan := ⟨ports, [(11,⟨op,.lam .unit (.var 0)⟩), (12,⟨op,.var 1⟩)]⟩
+    let call := Term.app (.var 0) .unit
+    let e := Host.linked ports [u] [(11,op)] call
+    (∃ v, Execution.Steps Execution.CBV e v ∧ PureValue v ∧ HasType (fun _ => none) [] [] v .unit) ∧
+      Host.localOnly 0 (Host.linked ports [u] [(12,op)] call) = false := by
+  intro op ports u call e
+  exact ⟨Host.localResult (ys := ports) (needs := [(11,op)]) (us := [u]) (e := call)
+    (.next (by exact List.Subset.refl _) rfl .done) (by decide) rfl rfl, rfl⟩
+
 private def operations := [Ty.binary .arrow product .unit, Ty.binary .arrow .unit product]
 
 example : Execution.Steps (Host.Exchange (fun _ => none) operations)
@@ -130,6 +143,8 @@ example :
 #print axioms Host.eraseLinked
 #print axioms Host.freshClient
 #print axioms Host.loaded
+#print axioms Host.trim
+#print axioms Host.localResult
 #print axioms Host.maintained
 #print axioms Host.segment
 #print axioms Host.client

@@ -36,6 +36,8 @@ open Kio.Backend
 #print axioms Delivery.partition
 #print axioms Delivery.run
 #print axioms Delivery.client
+#print axioms Delivery.recorded
+#print axioms Delivery.publish
 #print axioms Callbacks.rules
 #print axioms Callbacks.returned
 #print axioms Lexical.push
@@ -116,6 +118,10 @@ open Kio.Backend
 #print axioms Families.history
 #print axioms History.retained
 #print axioms History.request
+#print axioms History.inventory
+#print axioms History.allocated
+#print axioms History.lawful
+#print axioms History.succeeds
 #print axioms History.filter_lookup
 #print axioms History.stable
 #print axioms History.renewal
@@ -124,6 +130,7 @@ open Kio.Backend
 #print axioms History.available_name
 #print axioms History.extend
 #print axioms History.build
+#print axioms History.generate
 #print axioms blocked_bound
 #print axioms enough_names
 #print axioms suffix_lookup

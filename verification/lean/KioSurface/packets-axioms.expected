@@ -12,3 +12,6 @@
 'Kio.Backend.Typed.Packets.nativeArgs' depends on axioms: [propext, Quot.sound]
 'Kio.Backend.Typed.Packets.covered' depends on axioms: [propext, Quot.sound]
 'Kio.Backend.Typed.Packets.complete' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Typed.Packets.identity' depends on axioms: [propext]
+'Kio.Backend.Typed.Packets.lookupSite' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Typed.Packets.checkedSite' depends on axioms: [propext, Quot.sound]

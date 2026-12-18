@@ -42,10 +42,12 @@ identity model.
 The negative checks edit the production text before extracting it. They
 remove the final capture guard, miss a path observation, omit the right
 handler, mask the let initializer, incorrectly expose a function parameter,
-and negate a memo hit. The selection controls swap the two packet positions
-and reverse the immediate-continuation forwarding. The collector controls
-swap nested handlers and give the terminal right arm the left payload type.
-Each must fail a proof in the associated function.
+and negate the answer on a memo hit or miss. Another control returns the
+correct bit and corrupts the entry for the next query. The selection controls
+swap the two packet positions and reverse the immediate-continuation
+forwarding. The collector controls swap nested handlers and give the
+terminal right arm the left payload type. Each must fail a proof in
+the associated function.
 An unrelated verifier error does not satisfy this check.
 
 ## Recovering the payload type at the emitter
@@ -82,9 +84,9 @@ for the callers and the independent check of payload values.
 
 The extraction adapts Rust let chains to nested conditions and reference
 patterns to dereference bindings. The isolated capture selector observes
-only the Boolean decision. The separate collector proof runs the extracted
-arm construction, append and recursive call statements against a projected
-accumulator.
+only the Boolean decision. The collector proof runs the extracted
+memo query, arm construction, append and recursive call statements
+against a projected accumulator.
 It projects singleton segments, value versus type arguments, and sum types
 to the corresponding small Rust types in `guard.rs`. There is no separate
 implementation of the visitor. The source digests fence the scanner,
@@ -127,16 +129,19 @@ and the abstract checks.
   that slice. The root packet is reviewed separately in the source.
 - **Arm construction.** The collector proof records arguments to
   `arm_from_handler` under the existing recognition and capture contracts.
-  An actual `EnrichedArm` stores its parameter, body and metadata, and the
-  enclosing match's scrutinee type carries the sum shape. The reviewed
-  `arm_from_handler` implementation connects the arguments to the body
-  and parameter it builds. Native tests exercise the selected branch
-  separately from the collector proof.
-- **Memo lifetime.** The proof of the query takes the memo row and the
-  fresh empty-scope scan result as premises. The written argument relates
-  those premises to the scan, node identity and the per-function clearing
-  in production. It is not a machine-checked proof of the complete
-  memo, recursive traversal, Prime lowering, or any emitter.
+  [Arm construction](argument.md#from-an-arm-position-to-its-body)
+  then checks the extracted `arm_from_handler` statements for any such
+  arguments. Its controls redirect a staged call, pop a binding too
+  early or leave it in scope, change the unit test and recover a
+  computed handler twice. Classification of literals, fresh names
+  and recursive recovery of each child have separate arguments.
+- **Memo lifetime.** Verus checks that the empty map is consistent
+  and that the collector preserves the correctness of all recognized
+  entries still in the map. The scan must populate
+  the requested row and either retain or correctly compute each surviving
+  recognized entry. The [written argument](argument.md) establishes
+  those facts, node identity, clearing between definitions and the effect
+  of recursive arm construction on the map.
 
 The [captured-tail golden](../../../test-data/goldens/00_success/exec_either_captured_tail/)
 observes the source-level behavior. The unfixed shared pass emitted a JS

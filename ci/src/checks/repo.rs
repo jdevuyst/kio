@@ -59,7 +59,8 @@ pub(super) fn emissions(root: &Path) -> Verdict {
     let corpus = std::env::var_os("KIO_EMISSIONS_CORPUS_ROOT")
         .filter(|s| !s.is_empty())
         .map_or_else(|| root.join("test-data/emissions"), PathBuf::from);
-    let cases = crate::corpus::emissions::inventory(&corpus, &root.join("specs/backends"))?;
+    stability::check_backend_pages(root)?;
+    let cases = crate::corpus::emissions::inventory(&corpus)?;
     let total = cases.values().map(Vec::len).sum::<usize>();
     Ok(format!(
         "checked {total} emission cases for {} backends",

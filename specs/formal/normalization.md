@@ -402,9 +402,33 @@ declaration.
 Provider growth preserves each earlier declaration. Header admission
 checks name conflicts independently of the body. When both headers
 are admitted and the old entries and references remain, each earlier
-lookup selects the same declaration. Thus `importedSubset` derives
-the inclusion of the old ports in the new layout, even if their order
-changes.
+lookup selects the same declaration. For the original list of uses,
+`preservedImports` proves the second lookup pass succeeds and returns
+the identical ordered layout. This includes repeated names and aliases.
+When the consumer also adds or reorders uses, `importedSubset` proves
+that the new layout still contains every old port.
+
+[Providers.lean](../../verification/lean/KioPrime/Providers.lean) derives
+the lookup table and the installed definitions from a single block of
+resolved declarations. A row gives the defining module and name, the
+declaration (including its identity and signature) and the body.
+
+- With distinct qualified names, each row supplies its declaration to
+  lookup (`published`). Keeping the rows and adding more at fresh names
+  therefore supplies the world extension used above (`grows`).
+- Check the block against the empty external context. At each definition
+  the renaming fixes all earlier slots. Typing ensures there is no other
+  free reference to change. Crossing a binder fixes the new slot and
+  shifts the others, so installation keeps the entire body.
+- For an imported occurrence, `delivered` recovers the row selected by
+  resolution and finds its checked definition at the relocated slot.
+  Distinct declaration identities exclude selecting another definition
+  with the same type. The comparison swaps two such bodies while leaving
+  the layout unchanged. The swapped block still typechecks.
+
+This result identifies a definition in its block. When earlier definitions
+are inserted, references in a later body can move. The block and chain
+arguments below address those relocations.
 
 In [Growth.lean](../../verification/lean/KioPrime/Growth.lean),
 `consumerExtension` uses this inclusion. Locating an old import in

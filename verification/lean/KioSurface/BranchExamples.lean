@@ -19,7 +19,7 @@ def row (s : String) : Option Row := do
 
 def parse (host : String) (pieces : List String) : Option Program := do
   match host with
-  | "go" | "js" | "ts" | "rs" | "rust" | "shared" | "sw" | "swift" =>
+  | "go" | "js" | "ts" | "rs" | "rust" | "rust-shared" | "sw" | "swift" =>
     let bound :: rest := pieces | none
     return .table (← bound.toNat?) (← rest.mapM row)
   | "wire" | "java" | "python" => return .vector (← pieces.mapM binding)
@@ -56,7 +56,7 @@ def main (args : List String) : IO Unit := do
       pos := pos + 1
   for n in [2, 3, 5, 11, 17] do
     for rotate in [false, true] do
-      for host in ["js", "ts", "python", "java", "go", "rust", "shared", "swift", "haskell"] do
+      for host in ["js", "ts", "python", "java", "go", "rust", "rust-shared", "swift", "haskell"] do
         let some row := lines[pos]? | throw (IO.userError s!"missing {host} package of arity {n}")
         unless BranchExamples.check n host row rotate && !BranchExamples.check n host row (!rotate) do
           throw (IO.userError s!"wrong {host} callback at arity {n} in {row}")
