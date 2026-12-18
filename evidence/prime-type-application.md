@@ -90,9 +90,25 @@ the hidden witness equals `A`.
 The [nominal proof](../verification/lean/KioPrime/Nominal.lean) allows
 any finite sequence of hidden binders. It assumes the constructor and
 projector have been resolved to the same declaration at the same public
-arguments. `Opens.specialize` follows the kind-checked witnesses in order.
-It derives the instantiated payload type while the result type remains
-unchanged. Under the fresh answer binder, `Opens.underAnswer` shifts
+arguments. `construction` characterizes an accepted application in both
+directions. `Opens.specialize` follows the supplied witnesses to the
+instantiated payload type. Conversely, `Opens.ofApplied` inverts each
+type application. Uniqueness of typing fixes the next binder and its
+kind. Reaching the value argument requires exactly as many witnesses
+as the declaration has hidden binders. The result type stays fixed.
+
+The [compiler comparison](../verification/lean/KioSurface/check_nominal.py)
+uses two declarations whose payloads mention their hidden variables in
+different orders. Each repeats one variable. The explicit checker tries
+all nine assignments of three rigid caller types to the two binders.
+A source call may omit a suffix. Among assignments consistent with the
+written prefix, six of the 28 calls have a unique solution and the other
+22 have none. Both compilers must reject the latter and write the whole
+ordered argument list for each accepted call. The comparison reads that
+list and rechecks the output. Rechecking alone could infer an omitted
+witness a second time.
+
+Under the fresh answer binder, `Opens.underAnswer` shifts
 both the payload and its witnesses. `projectPreserves` recovers the payload's
 typing from the original application and proves that the generated
 continuation has the projector's result type. `directPreserves` covers

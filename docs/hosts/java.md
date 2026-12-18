@@ -440,6 +440,13 @@ allocation and classfile limits. Provider interface
 names also account for case-insensitive classfile collisions and the complete
 classfile filename limit; getter and method names remain case-sensitive.
 
+A Kio function can share a name with a method Java inherits from `Object`.
+For example, call a zero-argument `get_class` as `api.getClass_()`.
+The extra underscore leaves Java’s `api.getClass()` available. A function
+that takes an argument can use `api.getClass(value)` directly. If another
+function already has the suffixed name, look for the next free spelling,
+such as `getClass__()`.
+
 A public nullary newtype owns a Java class. Construct it with
 `new ContactId<>(key)` when its constructor is public. Read its payload
 with `id.value()` when its projector is public. An opaque type can still

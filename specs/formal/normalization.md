@@ -170,6 +170,52 @@ check also reverses a prefix and discards the remaining arguments
 independently. Each wrong interpretation computes its expected witness
 before its proof fails.
 
+### Substitution under hidden types
+
+Consider `N[*F] <X>: F[X] | N[F]`. At `N[Pair[A]]`, the handler
+that opens the value receives a fresh `X` and a value of type
+`Pair[A][X] | N[Pair[A]]`. The handler cannot choose `X`. In both
+arms the `A` is still the caller's type.
+
+[Instantiation.lean](../../verification/lean/KioPrime/Instantiation.lean)
+connects substitution in the resolved tree to the simultaneous equations.
+A payload can use its public parameter slots and the locals introduced
+inside it. `withinScope` checks the latter condition at each depth.
+
+1. To insert an argument under several binders, shift each reference to
+   the caller past those binders. Keep references bound inside the argument
+   unchanged. `lifted` proves that lookup has the same meaning at every
+   remaining list of type arguments.
+2. Replace each public parameter by its shifted argument. `applied`
+   proves the same interpretation as assigning each slot its argument
+   family in the caller's environment. At a hidden binder the two
+   interpretations need agree only for lists with exactly the declared
+   number of witnesses.
+3. `instance_eq` now identifies the candidate of the nominal application
+   with that of the substituted payload. `pack` uses the actual witnesses.
+   `project` returns the encoding with those witnesses still hidden.
+4. `meaning` reads the caller's explicit type as a tree. The resulting
+   family agrees with the interpretation of the type at every list of
+   later arguments. In particular, `Pair[A]` can still accept `X`.
+   `explicitArgs` connects that interpretation to the recursive equation
+   after substitution. For declarations with proper slots, `closedRow`
+   derives the scope check from the resolved fields and `rowView`
+   identifies the substituted payload with the accessor's result type.
+
+`Dictionary.readCaptured` starts with the explicit application of the
+two-argument atom to the caller's bound variable. The projection after
+two introductions has the interpretation of that same partial application
+in the recursive equation. The proof check reverses the application,
+captures the outer variable under a quantifier and evaluates a constructor
+too early. Each change breaks `meaning`.
+
+`Dictionary.captured` constructs the first arm with a product witness,
+wraps it recursively with a unit witness and projects the result. The
+proof gives strong normalization for that expression. Both compilers also
+check a client with a handler and reject replacing `A` by `X` separately
+in either arm. These comparisons exercise the mapping from source names
+to the slots used by the proof.
+
 ## Linking explicit declarations
 
 [Declarations.lean](../../verification/lean/KioPrime/Declarations.lean)
@@ -342,13 +388,49 @@ and distinct origins. Membership alone says nothing about visibility.
    on recursive components and the initial bindings. No reduction order
    or eager expansion of the client is required.
 
-The argument concerns explicit terms after resolution. The compiler
-comparison varies import order, qualified and item imports, and unrelated
-exports in two providers. Both compilers must accept all eight packages.
-A surface equivalence claim observes which argument the selected function
-returns through a closure. Redirecting the call must break that claim.
-Two proof controls select by type alone and move a local reference as
-though it were an import.
+An accepted import addition may also shift the consumer's own slots.
+[Header admission](prime.md#71-binding-preservation-for-ordinary-names)
+preserves the origins of existing references.
+[Imports.lean](../../verification/lean/KioPrime/Imports.lean) constructs
+the layout from a list of import references in their lexical scopes.
+`slotAt` identifies the declaration and its decoded type at each
+position. Local bindings and failed lookups cannot fill import slots.
+The input supplies distinct declaration identities and a fixed
+interpretation of signature numbers. Two aliases can name the same
+declaration.
+
+Provider growth preserves each earlier declaration. Header admission
+checks name conflicts independently of the body. When both headers
+are admitted and the old entries and references remain, each earlier
+lookup selects the same declaration. Thus `importedSubset` derives
+the inclusion of the old ports in the new layout, even if their order
+changes.
+
+In [Growth.lean](../../verification/lean/KioPrime/Growth.lean),
+`consumerExtension` uses this inclusion. Locating an old import in
+the enlarged list and then in the package finds the same port as going
+straight to the package. At a value binder, both routes fix the new
+local and shift the old slots. A type binder leaves the slots unchanged.
+The relocated terms are equal before erasure and the type is preserved.
+
+The consumer may itself supply definitions to another module.
+`reindex` attaches each relocated body to its original declaration key.
+`relocateBlock` advances past earlier definitions in the module as it
+would past local binders. Thus adding a new import beside an old one
+cannot redirect a reference to either a local or an earlier provider.
+`chainExtension` applies this argument at every module whose imports
+change. Each added port must be available at that point. The new plans
+are admitted, the exported layouts agree and the assembled lists of
+typed definitions are identical.
+
+The compiler comparison varies import order, qualified and item imports
+and unrelated exports in two providers. Each of eight pairs differs only
+by an import from a third provider. Both compilers must accept all
+sixteen packages. A surface equivalence claim observes which argument
+the selected function returns through a closure. Redirecting the call
+to either alternative in scope must break that claim. The proof controls
+select by type alone, move a local as though it were an import or reuse
+a stale slot after inserting an import.
 
 ### Resuming a linked client
 
@@ -362,6 +444,25 @@ declared type and retains all earlier typings one slot farther out.
 `loaded` uses the port renaming above and substitutes the definitions
 into a separately checked client. Its remaining free slots have exactly
 the original external context.
+
+This typing alone cannot tell two external operations of the same
+type apart. `eraseLinked` connects the typed client to the expression
+used in the [linking argument](#assembling-independently-checked-modules).
+Install one definition at a time. At slot zero, erasure commutes with
+substituting the preceding definitions. Composing that substitution with
+an arbitrary assignment of external operations gives exactly the new
+body in the erased environment. Each older slot retains its meaning one
+position farther out. The same equation applies to the client's final
+substitution. Consequently `freshClient` transfers the
+[fresh export result](#adding-an-export-before-a-chain-of-clients)
+to the erasure of the typed client, with the same operations assigned
+to the old ports.
+
+In the [example](../../verification/lean/KioPrime/BoundaryExamples.lean)
+the first definition refers to the second host operation. The second
+definition refers to the first definition. Installing the definitions
+in reverse order gives a call to the first host operation instead. The
+call still typechecks. The erasure equation fails.
 
 A local step contracts the next strict redex. Induction on the surrounding
 context lifts that contraction to a compatible step on the whole term.
@@ -380,6 +481,21 @@ a value or a host request with a typed argument and a continuation that
 accepts every correctly typed reply. `client` proves this after any
 finite interaction. It gives no deadline for a host operation and puts
 no bound on the number of interactions initiated by a host.
+
+The type of the whole expression cannot tell us whether two replies
+were exchanged. `record` pairs the calls and replies of the preceding
+steps in order. `Responses` requires the typechecker to produce the
+same list of **successful** results for the applications and for the
+replies. Each call has exactly one reply in this part of the record.
+`Responses.pair` recovers the two typing derivations at any position.
+The nested call above accepts a pair followed by unit. Reversing those
+answers fails, as does pairing two expressions that both fail to typecheck.
+
+`boundary` accounts separately for the final observation. A returned
+value has the client's result type. Otherwise there is exactly one
+unanswered request, with a typed application. Withholding an earlier
+reply keeps the calls through its own request and removes every later
+observation. This [same record drives the closure machine](../../verification/lean/KioSurface/Backend.md#replaying-calls-from-a-linked-client).
 
 This is the explicit term judgment. A reference must resolve to its
 declared port, and a native response must actually represent its result
@@ -417,8 +533,22 @@ In the [Rust evaluator](../../kio-rs/src/normalization/nominal.rs)
 a partial constructor retains its type applications. At full arity
 the outermost application is the last hidden operand. Walk back by
 the hidden arity and reverse the collected list. `witnesses` proves
-this strips exactly the public prefix. Projection checks constructor
-identity before recovering the stored payload. The generated closure
+this strips exactly the public prefix when given the suffix length.
+For a checked application at the declared public arguments,
+`constructorSuffix` derives that length. Each hidden binder consumes
+one type application, substitution preserves the number of remaining
+binders and the payload must check at the resulting domain. This uses
+the explicit application after inference. A host supplying an opaque
+reply still has to supply a valid representation independently.
+`peelApplied` proves that walking a saved constructor after supplying
+more arguments visits the new ones first, in reverse order, then the
+saved ones. `reassemble` reconstructs the original term from this walk.
+`collectAt` counts both sets of arguments. A partially applied member
+remains available for the next call. With `constructorSuffix`,
+`collected` proves that a checked
+application passes the arity test and supplies exactly the hidden
+arguments in declaration order. Projection checks constructor identity
+before recovering the stored payload. The generated closure
 captures that value in slot zero, takes the result type and handler in
 the next two slots and applies the handler to the recovered types in
 order, then to slot zero. This realizes the two substitutions above
@@ -430,6 +560,8 @@ through four hidden types and zero through two public parameters. It
 compares each opening to a direct call. Reversing the type and value
 pairs together remains well typed. So does substituting a different
 variable at the first type. Both must fail equivalence in every case.
+A second observer always takes unit. Reversing only its type arguments
+must also fail, even though every value argument is identical.
 
 ### Adding an export before a chain of clients
 
@@ -440,6 +572,13 @@ slot moves one position and still holds its prior expression. The inserted
 expression can be arbitrary. This step concerns references to existing
 declarations and grants no permission to use an ill-typed new definition.
 
+The same insertion argument proves `external`. If the definitions in
+each intervening module use identities distinct from the external
+ones, the final layout still supplies each original operation. This
+requires no restriction on the order or types of those definitions.
+The [direct call proof](../../verification/lean/KioSurface/Backend.md#replaying-calls-from-a-linked-client)
+uses this result to identify the host that receives the argument.
+
 Project each layout onto a module's resolved imports. The projected
 environments agree up to the end of its context. `confined` proves that
 a typed term can observe no other position, including below either kind
@@ -447,6 +586,14 @@ of binder. Thus the first definition links to equal expressions on the
 two sides. Prepending these equal expressions preserves the relation,
 and lifting both renamings fixes the new local. Induction handles the
 rest of the block and then the remaining modules.
+
+The induction over blocks and modules takes one premise about the
+representation of a body. `ReadsWithin` requires that a checked body
+give the same result under two relocations whenever the corresponding
+entries of its context agree. For erased expressions this follows from
+`confined` and composition of renaming with substitution. The
+[executable projection](../../verification/lean/KioSurface/Backend.md#replaying-calls-from-a-linked-client)
+proves the premise separately, preserving type stages and calls.
 
 `extension` concludes both admission of the original suffix and equality
 of the fully linked client expressions. It needs no equality of the

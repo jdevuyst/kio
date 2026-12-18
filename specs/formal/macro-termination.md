@@ -81,13 +81,27 @@ sufficiently large depths and always gives the unique expansion
 to the executable comparison. The theorem supplies a bound for each
 input. The resulting tree feeds the bounded stack calculation (`reflected`).
 
+An import or an independent definition can change the positions of
+aliases in dependency order. [Relocation](../../verification/lean/KioSurface/AliasRelocation.lean)
+maps each existing alias to a position holding the same declaration
+with all alias references updated. Formal indices stay local to their
+declaration. A saved argument can come from another module, so its
+environment must move with it. Induction on expansion and its child
+derivations gives the same tree (`expansion`). In particular, mapping
+a list of arguments commutes with splitting off the formals. The
+original typing derivation suffices to recover both the tree and the
+bounded measure in either mode (`preserved`).
+
 [The compiler comparison](../../verification/lean/KioSurface/check_aliases.py)
-tries each of eight types as both initial and recursive fuel. It checks
-the descent verdict and, on rejection, all three reported measures.
-The types include duplicated and unused arguments, a constructor passed
-through an alias and a formal applied twice. This checks examples of
-the correspondence. The general argument assumes the Rust resolver
-supplies those scoped definitions, formal indices and protected heads.
+tries each of eight local types as both initial and recursive fuel. It
+also tests twelve expressions across modules, before and after adding
+declarations and an import and changing the order of independent types.
+For example, the caller's `T` has five nodes, the provider's `T` three,
+and the bound `T` in `[T] T -> T` one per occurrence. Inside that binder
+`ext.T` still has three. The checker compares the descent verdict and, on
+rejection, the exact initial, current and proposed measures. The proof
+uses positions to model resolved identities. The Rust resolver supplies
+the scoped definitions, formal indices and protected heads.
 
 The [reflected-type proof](../../verification/verus/structural-fuel/aliases.rs.in)
 checks the nested loops of `materialized_node_measure`. Use one node per
@@ -218,10 +232,18 @@ The primitive cases of that typing induction have the following termination argu
 
 The [primitive inventory](../../verification/lean/KioSurface/inventory.rs)
 is compiled against the production `ComptimeBuiltin` enum. Its exhaustive
-match separates type names, finite operations, one or two possible callbacks,
-fixed folds and structural recursion. Counts bound direct callback
-applications in one attempt. Nested work uses the computability premise
-of the callback. A compiled operation with a proof expression can make
+match separates type names, finite operations, binder and branch builders,
+conditional thunks, folds and structural recursion. The
+[comparison](../../verification/lean/KioSurface/check_fuel.py) compiles
+the evaluator's dispatch predicates and tests them on every variant.
+For example, only the binder guard should select `TermLet`.
+If it also matches a fold, an earlier return can hide the overlap when
+running a program. Checking each guard separately exposes it. The Boolean
+guard in branch preparation determines which branch operations need only
+one body. Both fold paths must agree with the catalogue's fold predicate.
+
+The callback counts bound direct applications in one attempt. Nested
+work uses the computability premise of the callback. A compiled operation with a proof expression can make
 a second attempt as explained below.
 [Binder construction](../../kio-rs/src/normalization/execution/callback.rs)
 invokes at most one body. [Branch construction](../../kio-rs/src/normalization/execution/branch_callback.rs)
@@ -342,12 +364,16 @@ fault slot and with a fault already recorded. This tests the continuation
 logic after extraction. The computability of each callback body comes
 from the premise on its function type.
 
-These are written arguments about the production paths. The compiler checks
-coverage of the inventory. It cannot infer which termination argument is
-appropriate for a new implementation. The Lean proofs establish the stack,
-fold and callback results. They assume finite authenticated observations,
-computable callbacks and enough resources to represent the inputs and
-intermediate structures.
+These are written arguments about the production paths. The inventory
+checks dispatch by primitive identity. It assumes the extracted guards
+control the corresponding calls. The [evaluator tests](../../kio-rs/src/normalization.rs)
+compare specialized instructions with generic dispatch on valid and invalid
+operands. The proof for a handler must also account for its body, including
+what it schedules when observations are missing.
+
+The Lean proofs establish the stack, fold and callback results. They
+assume finite authenticated observations, computable callbacks and enough
+resources to represent the inputs and intermediate structures.
 
 ### The arity bound
 
@@ -377,6 +403,21 @@ result would fit after some arguments have been consumed.
   above assumes representable intermediate arities. Finiteness alone
   gives no machine bound. The [structural measure](../../kio-rs/src/normalization/structural_recursion.rs)
   checks its own additions and can return an unavailable measurement.
+
+[Verus](../../verification/verus/structural-fuel/check.py) checks the
+increment under its bound and the evaluator's subtraction for all operand
+sizes. After unfolding a reflected type, only a path with one segment can
+refer to a local variable. If the environment binds it, applying `k`
+arguments to an arity `n` leaves `max(n − k, 0)`. Otherwise the evaluator
+uses the canonical type's arity. A qualified path cannot pick up a
+same-spelled binder.
+
+The extraction checks the shape of the path guard, translates a
+one-element slice pattern to a length test and retains the Rust arithmetic.
+It takes the result of unfolding, lookup and canonical kind inspection as
+inputs. The Rust test `reflected_arity_consumes_arguments_of_the_open_binder_only`
+opens a two-argument binder and observes the arity before and after
+application, including a qualified name that must use the fallback.
 
 ## Faults and checking the proof
 

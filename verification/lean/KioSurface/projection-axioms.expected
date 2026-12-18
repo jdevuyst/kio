@@ -1,2 +1,5 @@
 'Kio.Backend.Typed.Erasure.published' depends on axioms: [propext, Quot.sound]
 'Kio.Backend.Typed.Erasure.result' depends on axioms: [propext, Quot.sound]
+'ProjectionExamples.reaches' depends on axioms: [propext]
+'Kio.Backend.Machine.Staging.mismatch' depends on axioms: [propext, Quot.sound]
+'ProjectionExamples.invoked' depends on axioms: [propext, Quot.sound]

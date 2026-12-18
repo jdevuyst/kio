@@ -31,11 +31,9 @@ Each prose spec page that has a formal counterpart links here:
 - [`../language.md`](../language.md) § Equivalence claims → [`equiv.md`](equiv.md)
 - [`../cli.md`](../cli.md) § kio test → [`equiv.md`](equiv.md)
 
-## Not formalized
+## Scope of the formal arguments
 
-The following Kio' / surface concerns have written-down prose but no formal companion. They are intentionally out of scope here; the prose specs are the contract.
-
-- The **construction of module contexts**, including import resolution and the import-cycle rule. [`prime.md` § 2.7](prime.md#27-module-well-formedness) states module well-formedness relative to those contexts, and [§ 7](prime.md#7-open-world) gives the open-world argument; the detailed resolution rules remain in the prose module-system contract.
-- The **codegen contract** for each backend (`../backends/`). Codegen is described at the value-shape and host-record level; nothing here commits to a specific operational semantics on the host side.
-- **Source-level static rules** that are not type-directed (parse productions, naming conventions, `pub` visibility, import resolution). These are grammar / front-end concerns; the inference-rule presentation in `prime.md` assumes a well-formed elaborated tree as input.
-- **Host items** beyond their declared signatures. Host operations are opaque in `prime.md` and `equiv.md`; their argument subterms still normalize. Whatever the host actually does is outside Kio's contract by design (see [`../prime.md`](../prime.md) § Host declarations).
+- **Modules.** [Ordinary name resolution](prime.md#71-binding-preservation-for-ordinary-names) covers header admission, visibility, lookup and binding preservation as providers and imports grow. It starts with resolved module paths. Package discovery and the check for import cycles belong to the [module rules](../language.md#module-system).
+- **Generated code.** The [backend proofs](../../verification/lean/KioSurface/Backend.md) connect shared operations to the code produced for each host. They rely on the host compiler and runtime implementing the operations in those arguments. The [backend specifications](../backends/README.md) define the public interfaces.
+- **Source syntax.** The typing rules take a well-formed tree as input. The [grammar](../grammar.md) defines the spellings and parse rules. The [surface coverage map](../../verification/lean/KioSurface/README.md#coverage-of-the-formal-elaboration-rules) identifies the inputs to each elaboration proof.
+- **Host calls.** Kio evaluates the arguments. A host can then return a value of the declared type, fail or never respond. [Typed resumption](normalization.md#resuming-a-linked-client) covers a reply at that type. It places no termination requirement on the host.

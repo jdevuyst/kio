@@ -71,4 +71,19 @@ const checked = crossings(api, checkedPeer.create<Bindings>(host).api);
 if (plain !== "call,advance,call" || checked !== plain) {
   throw new Error("repeated crossings changed the calls");
 }
+
+// A checked callback can change the representation of the enclosing sum.
+// The caller and the callee can each retain an alias to their own value.
+for (const original of [true, false]) {
+  for (const tag of [true, false]) {
+    const input = {_1: () => null};
+    reject(() => api.passChoice(input, received => {
+      const alias = original ? input : received;
+      if (tag) Object.assign(alias, {_0: null});
+      else Object.assign(alias, {_1: () => null});
+      return null;
+    }), tag ? /alternative changed/ : /_1.*changed/);
+  }
+}
+
 console.log("checked");

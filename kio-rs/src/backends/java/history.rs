@@ -4,14 +4,15 @@ mod callback_epochs;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::emit::{
-    JAVA_EXPORT_POLICY, JavaClaimOwner, host_claim, java_export_projection, java_host_claims,
-    java_object_erased_parameters, java_owner_wide,
+    JAVA_EXPORT_POLICY, JavaClaimOwner, export_method_claim, export_method_family, host_claim,
+    java_export_projection, java_host_claims, java_object_erased_parameters, java_owner_wide,
 };
-use super::naming::{CANONICAL_TYPES, JavaNominalNames, NominalKind};
+use super::naming::{CANONICAL_TYPES, JavaNominalNames, NominalKind, OBJECT_NULLARY_METHODS};
 use crate::ast::{Prime, SigItem, SignatureFile, Surface, TypeRecMember};
 use crate::backends::boundary_facade::{
     BoundaryFacadeSiteOwner, BoundaryHostTypeBinding, QualifiedTypeName,
-    checked_epoch_named_row_aliases, plan_checked_epoch_host,
+    checked_epoch_named_row_aliases, checked_epoch_semantic_nominals, plan_checked_epoch_export,
+    plan_checked_epoch_host,
 };
 use crate::backends::public_names::{PublicNameDelta, PublicNameHistory, group_name_deltas};
 use crate::pass::resolve::{Package, bridged_module_paths, for_each_item_declaration};
@@ -122,6 +123,7 @@ impl JavaHistoryIndex {
             }
         }
         let mut callback_possible = false;
+        let mut selected = BTreeSet::new();
         for version in &file.versions {
             for section in version.with.iter().chain(
                 version
@@ -134,6 +136,16 @@ impl JavaHistoryIndex {
                 for item in &section.items {
                     callback_possible = callback_possible || callback_epochs::possible(item);
                     match item {
+                        SigItem::ExportFn(f) => {
+                            // A signature change can make a previously legal overload
+                            // conflict. Replay its whole suffix family in that module.
+                            let family = export_method_family(&owner, &f.function.name);
+                            if OBJECT_NULLARY_METHODS.contains(&family.1.as_str())
+                                || family.1 == "equals"
+                            {
+                                selected.insert(family);
+                            }
+                        }
                         SigItem::Newtype(n) => add_shape(&owner, &n.name, NominalKind::Newtype),
                         SigItem::TypeAlias(alias) => {
                             add_shape(&owner, &alias.name, NominalKind::Row)
@@ -206,26 +218,23 @@ impl JavaHistoryIndex {
                 .or_default()
                 .push(claim);
         }
-        let selected = groups
-            .into_iter()
-            .filter_map(|(key, claims)| {
-                let mut seen = BTreeSet::new();
-                let collision = claims.iter().any(|claim| {
-                    let native_key = if key.0 == "owner-types" {
-                        claim.preferred.to_ascii_lowercase()
-                    } else {
-                        claim.preferred.clone()
-                    };
-                    !seen.insert(native_key.clone())
-                        || reserved
-                            .get(&key.0)
-                            .is_some_and(|r| r.contains(&native_key))
-                        || !claim.forbidden_keys.is_empty()
-                        || (claim.scope.starts_with("owner:") && claim.preferred == "equals")
-                });
-                collision.then_some(key)
-            })
-            .collect();
+        selected.extend(groups.into_iter().filter_map(|(key, claims)| {
+            let mut seen = BTreeSet::new();
+            let collision = claims.iter().any(|claim| {
+                let native_key = if key.0 == "owner-types" {
+                    claim.preferred.to_ascii_lowercase()
+                } else {
+                    claim.preferred.clone()
+                };
+                !seen.insert(native_key.clone())
+                    || reserved
+                        .get(&key.0)
+                        .is_some_and(|r| r.contains(&native_key))
+                    || !claim.forbidden_keys.is_empty()
+                    || (claim.scope.starts_with("owner:") && claim.preferred == "equals")
+            });
+            collision.then_some(key)
+        }));
         // Only homonymous host parameters need the order of their live episodes.
         let mut parameter_families = BTreeMap::<String, Vec<_>>::new();
         for (name, kinds) in &shape_candidates {
@@ -408,13 +417,22 @@ impl JavaHistoryIndex {
         let mut owners = BTreeMap::<String, JavaClaimOwner>::new();
         let mut live_nullary_hosts = BTreeSet::new();
         let mut live_functions = Vec::new();
+        let mut current = BTreeMap::new();
+        let mut renewed = BTreeSet::new();
         for (name, entry) in epoch.live() {
-            if entry.side != ContractSide::Env {
+            if entry.side == ContractSide::Export {
+                if matches!(entry.kind, ContractKind::Fn { .. })
+                    && self
+                        .selected
+                        .contains(&export_method_family(&name.module_path, &name.leaf))
+                {
+                    live_functions.push((name, entry.side));
+                }
                 continue;
             }
             match &entry.kind {
                 ContractKind::Fn { .. } => {
-                    live_functions.push(name.clone());
+                    live_functions.push((name, entry.side));
                 }
                 ContractKind::HostType { param_kinds, role } => {
                     if role.is_some() {
@@ -434,46 +452,47 @@ impl JavaHistoryIndex {
         let live_host = |name: &QualifiedTypeName| {
             live_nullary_hosts.contains(&(name.module_segments().join("/"), name.name().to_owned()))
         };
-        let mut semantic_nominals = BTreeSet::new();
         if let Some(package) = epoch.package {
-            for (module, entry) in package.modules() {
-                for item in &entry.module.items {
-                    for_each_item_declaration(item, |decl| {
-                        if let Some(n) = decl.newtype().filter(|n| n.host_surface().is_some())
-                            && let Some(q) = QualifiedTypeName::new(
-                                module.split('/').map(str::to_owned).collect(),
-                                &n.name,
-                            )
-                        {
-                            semantic_nominals.insert(q);
-                        }
-                    });
+            let semantic_nominals = checked_epoch_semantic_nominals(epoch, package);
+            for (name, side) in live_functions {
+                let module = package
+                    .module(&name.module_path)
+                    .expect("checked callable owner");
+                let id = module
+                    .scope
+                    .lookup(&name.leaf)
+                    .expect("checked callable name");
+                let decl = crate::pass::resolve::declaration_by_id(&module.module, id)
+                    .expect("checked callable declaration");
+                let plan = match side {
+                    ContractSide::Export => plan_checked_epoch_export(
+                        package,
+                        decl.fn_def().expect("checked export"),
+                        &semantic_nominals,
+                    ),
+                    ContractSide::Env => plan_checked_epoch_host(
+                        package,
+                        decl.host_fn().expect("checked host function"),
+                        &semantic_nominals,
+                    ),
                 }
-            }
-            for name in &live_functions {
-                let entry = package.module(&name.module_path).ok_or_else(|| {
-                    format!("checked Java epoch lost module `{}`", name.module_path)
-                })?;
-                let mut function = None;
-                for item in &entry.module.items {
-                    for_each_item_declaration(item, |decl| {
-                        if let Some(f) = decl.host_fn().filter(|f| f.name == name.leaf) {
-                            function = Some(f);
-                        }
-                    });
-                }
-                let function = function
-                    .ok_or_else(|| format!("checked Java epoch lost host fn `{}`", name.leaf))?;
-                let plan = plan_checked_epoch_host(package, function, &semantic_nominals)
-                    .map_err(|e| e.to_string())?;
+                .map_err(|e| e.to_string())?;
                 let erased =
                     java_object_erased_parameters(plan.plan(), plan.head_stages(), live_host)
                         .map_err(|e| e.to_string())?;
-                owners
-                    .entry(name.module_path.clone())
-                    .or_default()
-                    .functions
-                    .insert(name.leaf.clone(), erased);
+                if side == ContractSide::Export {
+                    let claim = export_method_claim(&name.module_path, &name.leaf, &erased);
+                    if epoch.reintroduced().contains(name) {
+                        renewed.insert(claim.id.clone());
+                    }
+                    current.insert(claim.id.clone(), claim);
+                } else {
+                    owners
+                        .entry(name.module_path.clone())
+                        .or_default()
+                        .functions
+                        .insert(name.leaf.clone(), erased);
+                }
             }
         }
         if epoch.retired().next().is_some() {
@@ -506,23 +525,23 @@ impl JavaHistoryIndex {
         }
         owners.retain(|_, value| !value.bindings.is_empty() || !value.functions.is_empty());
         let (claims, _) = java_host_claims(&owners, &self.handle);
-        let current = claims
-            .into_iter()
-            .filter(|claim| {
-                self.selected.contains(&(
-                    claim.scope.clone(),
-                    if claim.scope == "owner-types" && self.wide {
-                        String::new()
-                    } else if claim.scope == "owner-types" {
-                        claim.preferred.trim_end_matches('_').to_ascii_lowercase()
-                    } else {
-                        claim.preferred.trim_end_matches('_').to_owned()
-                    },
-                ))
-            })
-            .map(|claim| (claim.id.clone(), claim))
-            .collect::<BTreeMap<_, _>>();
-        let mut renewed = BTreeSet::new();
+        current.extend(
+            claims
+                .into_iter()
+                .filter(|claim| {
+                    self.selected.contains(&(
+                        claim.scope.clone(),
+                        if claim.scope == "owner-types" && self.wide {
+                            String::new()
+                        } else if claim.scope == "owner-types" {
+                            claim.preferred.trim_end_matches('_').to_ascii_lowercase()
+                        } else {
+                            claim.preferred.trim_end_matches('_').to_owned()
+                        },
+                    ))
+                })
+                .map(|claim| (claim.id.clone(), claim)),
+        );
         for name in epoch.reintroduced() {
             if let Some(entry) = epoch
                 .get(name)

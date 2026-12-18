@@ -1,0 +1,9 @@
+mod overloads;
+
+pub fn get_class[A](value: A) -> A { value }
+
+pub fn wait[A](value: A) -> A { value }
+
+pub fn equals() { () }
+
+pub fn clone() -> . & . { ((), ()) }

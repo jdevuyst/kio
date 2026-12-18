@@ -297,8 +297,10 @@ help people navigate the API or express a real native boundary.
 Include inherited members in native lookup. Determine whether signatures
 compete using the host's actual parameter grouping, erasure and overload
 rules. Share the decision across the applicable roles and the history
-reader. For example, [Java providers](../../verification/lean/KioSurface/Backend.md#inherited-java-methods)
-must still implement their methods in a class inheriting from `Object`.
+reader. For example, [Java exports and providers](../../verification/lean/KioSurface/Backend.md#inherited-java-methods)
+both live on classes that inherit from `Object`. Use the same signature
+test and fallback rules for both. Keep the runtime key tied to the
+source declaration when the Java method needs a different name.
 
 Carry each reference's owner through emission. A declaration and its uses
 read the spelling allocated for the same identity. When generating imports
@@ -331,8 +333,10 @@ Reuse the [source declaration census](../../kio-rs/src/backends/name_candidates.
 and the [public name allocator](../../kio-rs/src/backends/public_names.rs).
 They identify candidates and combine changes from the same sealed version
 before allocating names. When using the [shared casing proof](../../verification/lean/KioSurface/BackendSpelling.lean),
-establish that each input follows the source naming rules. Check any
-additional transformation under the host's own lookup rules. Backend planners supply the native namespace,
+establish that each input follows the source naming rules. If some names
+need escaping, prove that a direct name cannot occupy an escaped key.
+Check any additional transformation under the host's own lookup rules.
+Backend planners supply the native namespace,
 identifier equivalence, legal fallbacks and limits. For a bounded component,
 establish how many distinct legal keys the allocator can try after native
 normalization. Account for the parent, suffixes and any helper files before
@@ -342,7 +346,11 @@ history from the build. Native overload sets are not independent
 namespaces: do not introduce overload resolution that can redirect an existing
 host call when a distinct Kio declaration is added. Include past collisions and
 fallback-name chains; a surviving name must not change merely because its former
-competitor disappears. Reuse validated history instead of repeating signature
+competitor disappears. Supply the active owners, changes to legal keys
+and same-generation reintroductions required by the [history proof](../../verification/lean/KioSurface/BackendHistory.lean).
+Check each sealed boundary and the provisional inventory against a client.
+Show why its references still resolve when unrelated keys change owners.
+Reuse validated history instead of repeating signature
 typechecking for naming. Evidence must distinguish an algorithm model from an
 integrated backend and measured compilation cost.
 
@@ -452,6 +460,8 @@ Check that the [forwarding and observation proofs](../../verification/lean/KioSu
 apply to each callback and type stage. Exercise a return crossing two
 distinct operations. Make an invalid result identify the inner operation
 first. Include a second visit to the same instance after visiting another.
+When a wrapper copies an aggregate, account for [both sets of fields](../../verification/lean/KioSurface/Backend.md#fields-of-an-argument-containing-callbacks).
+Exercise mutations through the original and the argument passed on.
 Release observations on unwind and leave opaque storage alone. Cover both
 output modes and direct versus emitted Kio′.
 Keep a [paired host case](../../test-data/emissions/README.md#host_interface)
@@ -577,6 +587,11 @@ its premises. Record open claims and their consequences.
   For [hidden payloads](../../verification/lean/KioSurface/Backend.md#calling-the-continuation-of-a-hidden-payload)
   justify direct calls against opening the packet. Account separately for
   the public arguments, hidden witnesses, result type and payload ABI.
+  Derive the hidden stages from the instantiated declaration. Exercise
+  inferred and explicit witnesses in a payload that repeats one of them
+  and uses them out of declaration order.
+  Keep the enclosing computation in the comparison. Follow a reply
+  through the caller's next effect.
   Account for [publication](../../verification/lean/KioSurface/Backend.md#from-the-package-entry-point-to-a-call)
   of both declarations and bodies. Show how a public client reaches each
   file and exercise a broken export with the same underlying code.
@@ -626,8 +641,14 @@ its premises. Record open claims and their consequences.
   for a new general rule about erased or polymorphic values. Check the
   implementation separately from acceptance of its declaration.
   Include the backend in the [projection comparison](../../verification/lean/KioSurface/Backend.md#reading-a-declaration-and-its-implementation).
-  Read both the chosen slot and any public type from generated artifacts.
+  Read the chosen slot, leading type applications and any public type
+  from generated artifacts. Connect acceptance to the source argument's
+  position and value at every valid specialization.
   Exercise applications where the type and value arguments differ in order.
+  For runtime type checks, follow the type stored at construction and
+  the type recovered at invocation. Relate both to the declared type.
+  Include the witnesses used to pack arguments. A successful host build
+  alone cannot rule out a failed downcast on the first call.
   When [partitioning claims](../../verification/lean/KioSurface/Backend.md#partitioning-the-allocation-history),
   show every competing fallback stays in its preferred group. Include
   shortened names and historical owners in the argument.
@@ -638,8 +659,10 @@ its premises. Record open claims and their consequences.
   index the argument and result relations by their types. Justify each
   conversion on the corresponding relation and follow the failure path.
   Prove [lookup by owner](../../verification/lean/KioSurface/Backend.md#joining-a-public-name-to-a-body)
-  independently of declaration order. Exercise different return bindings
-  with a single type parameter shared by every argument and the result.
+  independently of declaration order. Follow public properties through
+  wrappers to the bindings visible at each call. Account for later writes
+  and shadowing. Exercise different return bindings with a single type
+  parameter shared by every argument and the result.
   Trace [erased values](../../verification/lean/KioSurface/Backend.md#checking-an-untyped-implementation)
   from each argument position to its binding, through substitution and
   back through result conversion. Establish the inverse on each encoder's
@@ -656,10 +679,18 @@ its premises. Record open claims and their consequences.
   takes a whole product and where a unit is supplied. Check the slot
   boundaries before and after substituting a product or unit.
   Include a control that changes the body while keeping the declaration.
+  Follow each type application from the public method to the value call.
+  Account for stages consumed by a named method and stages returned as
+  closures. Check that an older intermediate cannot supply the callee.
+  For an interpreter, follow the stored program through decoding and
+  factory construction to the instance. Check that the code inspected
+  is the code the interpreter receives.
 - **Composing a body.** Map every [routed form](../../verification/lean/KioSurface/Backend.md#composing-an-expression-body)
   to the control operations and prove the local value, heap and event
   relations. Extend the induction for a new control form. Keep the
   interpreter and native dispatch checks aligned with the production paths.
+  Account for separate dispatches independently, including a backend's
+  pure and effectful routes. Explain which forms can reach each route.
   Read [dispatch in delivered files](../../verification/lean/KioSurface/Backend.md#from-nested-calls-to-delivered-dispatch)
   through the call and its result. Distinguish same-typed callbacks by
   position and check that changing their order changes the decoded calls.
@@ -690,9 +721,19 @@ its premises. Record open claims and their consequences.
   [instance proof](../../verification/lean/KioSurface/BackendInstances.lean).
   Show how each [closure](../../verification/lean/KioSurface/Backend.md#saving-and-resuming-a-closure)
   retains free slots and receives new arguments. Keep the caller's
-  pending work across a host reply. Trace retained handles through
-  each supported ownership or threading mode and exercise sharing where
-  permitted. Distinguish binding identity from ordering across threads.
+  pending work across a host reply. For a [linked client](../../verification/lean/KioSurface/Backend.md#replaying-calls-from-a-linked-client),
+  compare the requests in order. Match each reply to the result type
+  of its own application. Include the last unanswered request or the
+  returned value. Explain how the renderer carries the callee, type
+  stages and argument into each request. When a provider changes slots,
+  trace each reference from the resolved declaration to the host binding.
+  Account for different aliases of one declaration, different declarations
+  of the same type, delayed code and import additions in intervening
+  modules. Compare the receiving host against the selected declaration
+  independently of agreement between builds. Trace retained handles
+  through each supported ownership or threading mode and exercise
+  sharing where permitted. Distinguish binding identity from ordering
+  across threads.
 
 Lean can prove a semantic model. Verus can check a decision extracted from
 the production Rust with explicit assumptions about its inputs. Include a
@@ -780,6 +821,11 @@ projection separately. For each try a client that uses the public operation
 and one that tries to use it when private. Confirm the failure is due to
 the missing capability. Check the hidden witness and payload together
 when the projector takes a polymorphic consumer.
+Follow a renamed alias to the declaring module before selecting a member.
+Use that declaration's visibility, witness order and host identity.
+Distinguish a body that calls a member through an alias from a public
+signature that exposes the alias and its dependencies. Check that a
+second owner with the same name and payload cannot supply the operation.
 
 Separate these occurrences in the representation argument:
 

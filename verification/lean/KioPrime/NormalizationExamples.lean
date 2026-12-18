@@ -1,5 +1,6 @@
 import KioPrime.Unfolding
 import KioPrime.Payloads
+import KioPrime.Instantiation
 import KioPrime.Render
 
 open Kio.Prime Kio.Prime.Normalization Kio.Prime.Positivity
@@ -132,6 +133,70 @@ private def compare (root : System.FilePath) (label : String) (swap drop : Bool)
   IO.FS.writeFile (dir / "expected.exit") (if ok then "0\n" else "14\n")
   unless ok do IO.FS.writeFile (dir / "expected.diagnostic") "type mismatch\n"
 
+private def inside : Tree unary (Fin 1) :=
+  .sum (.apply (.param 0) (.bound 0)) (.member () fun _ => .param 0)
+
+private def vault : Body unary := fun _ => .hide 1 inside
+
+private def pairArg := Ty.binary .apply (.atom 0) (.bound 0)
+
+example : kindOf (fun _ => some (.constructor (.constructor .star))) [.star] pairArg =
+    some (.constructor .star) := rfl
+
+private def outer : Params unary () → Tree unary Unit :=
+  fun _ => Instantiation.argument (fun _ => pair) pairArg
+
+private def enclose (s : Sums.Side) (v : Expr) :=
+  Normalization.wrap 1 (Primitive.inject s v)
+
+/-- Pack with a product witness and recursively repackage with a unit
+    witness. The first argument of Pair still belongs to the caller. -/
+theorem readCaptured {x : Index unary → Candidate} (eq : Linkage.Equation vault x)
+    {Γ : Nat → Candidate} {v : Expr} (ρ : Env)
+    (h : Checked Γ v (both (ρ 0 []) (both top top))) :
+    Checked Γ (.app Primitive.unit (enclose .right (enclose .left (.app Primitive.unit v))))
+      (x (slot (pairWith (ρ 0 [])))) := by
+  let p : Unit → Family := fun _ => trivial
+  have closed : Instantiation.withinScope (fun d i => i < d) 0 (vault ()) :=
+    ⟨⟨True.intro, Nat.zero_lt_succ _⟩, fun _ => True.intro⟩
+  have first := Instantiation.pack eq p ρ () outer [fun _ => both top top]
+    (t := inside) rfl closed (Γ := Γ) (e := Primitive.inject .left (.app Primitive.unit v))
+    (.inject (.box rfl h))
+  have second := Instantiation.pack eq p ρ () outer [trivial]
+    (t := inside) rfl closed (Γ := Γ) (e := Primitive.inject .right _)
+    (.inject first)
+  have actual := Instantiation.explicitArgs eq p (fun _ => pair) ρ () (fun _ => pairArg) closed
+  change x (slot (pairWith (ρ 0 []))) = evaluate x p ρ (Instantiation.supply outer (vault ())) [] at actual
+  rw [actual]
+  exact Instantiation.project eq p ρ () outer closed second
+
+theorem captured {Γ : Nat → Candidate} {v : Expr} (ρ : Env)
+    (h : Checked Γ v (both (ρ 0 []) (both top top))) :
+    Acc (fun u w => CoreStep w u)
+      (.app Primitive.unit (enclose .right (enclose .left (.app Primitive.unit v)))) := by
+  obtain ⟨x, eq⟩ := equations_hold vault covered (by intro m; rfl)
+  exact (readCaptured eq ρ h).normalizes
+
+private def checkHidden (root : System.FilePath) (label head tail : String) : IO Unit := do
+  let dir := root / ("dictionary-hidden-" ++ label)
+  if ← dir.pathExists then throw (IO.userError s!"duplicate hidden case {label}")
+  IO.FS.createDirAll dir
+  let src := "mod api;\nimport __intrinsics__;\n" ++
+    "pub type { Pair[A][B]: A & B { pub mk; pub get } }\n" ++
+    "pub rec type { N[*F] <X>: F[X] | N[F] { pub mk; pub get } }\n" ++
+    "pub fn pack[A](x: A & (. & .)) -> N[Pair[A]] { " ++
+      "N.mk[Pair[A]][. & .](__left__[Pair[A][. & .]][N[Pair[A]]](Pair.mk[A][. & .](x))) }\n" ++
+    "pub fn step[A](n: N[Pair[A]]) -> N[Pair[A]] { " ++
+      "N.mk[Pair[A]][.](__right__[Pair[A][.]][N[Pair[A]]](n)) }\n" ++
+    "pub fn open[A](n: N[Pair[A]]) -> . { " ++
+      "N.get[Pair[A]](n)[.](.[X](_v: Pair[" ++ head ++ "][X] | N[Pair[" ++ tail ++ "]]) -> . { () }) }\n" ++
+    "pub fn client[A](x: A & (. & .)) -> . { open[A](step[A](pack[A](x))) }\n"
+  IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
+  IO.FS.writeFile (dir / "api.kio") src
+  let ok := acceptsOne vault && head == "A" && tail == "A"
+  IO.FS.writeFile (dir / "expected.exit") (if ok then "0\n" else "14\n")
+  unless ok do IO.FS.writeFile (dir / "expected.diagnostic") "type mismatch\n"
+
 end Dictionary
 
 #print axioms Component.specialized
@@ -140,6 +205,17 @@ end Dictionary
 #print axioms Dictionary.unfolds
 #print axioms Dictionary.pairOrder
 #print axioms Dictionary.client
+#print axioms Instantiation.lifted
+#print axioms Instantiation.applied
+#print axioms Instantiation.instance_eq
+#print axioms Instantiation.project
+#print axioms Instantiation.pack
+#print axioms Instantiation.meaning
+#print axioms Instantiation.explicitArgs
+#print axioms Instantiation.closedRow
+#print axioms Instantiation.rowView
+#print axioms Dictionary.readCaptured
+#print axioms Dictionary.captured
 
 #print axioms Component.ordered
 #print axioms Component.inferred
@@ -329,6 +405,9 @@ def main (args : List String) : IO Unit := do
   Dictionary.compare root "pack" false false
   Dictionary.compare root "swap" true false
   Dictionary.compare root "drop" false true
+  Dictionary.checkHidden root "original" "A" "A"
+  Dictionary.checkHidden root "capture-head" "X" "A"
+  Dictionary.checkHidden root "capture-tail" "A" "X"
   Vault.compare root "opened" false false
   Vault.compare root "wrong-mk" true false
   Vault.compare root "wrong-get" false true

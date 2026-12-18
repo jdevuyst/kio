@@ -13,6 +13,9 @@ Follow claims to their owners, including library arguments in the
 [evidence](../../../evidence/README.md).
 
 1. Start with the [proof index](../../../PROOFS.md) and follow each entry to its evidence. Check the written arguments and the executable Lean and Verus subjects in the reverse direction as well.
+   Check the [surface coverage map](../../../verification/lean/KioSurface/README.md#coverage-of-the-formal-elaboration-rules)
+   against the individual judgments, including statements that a rule
+   has no proof or compiler comparison.
    Confirm that the standalone suite and CI check the same releases and
    that setup owns provisioning. Exercise missing-tool behavior after changes.
    Trace each proof from the suite entry point. Look for Lean modules outside
@@ -76,6 +79,11 @@ Follow claims to their owners, including library arguments in the
    use a partially applied type and a nontrivial later argument. Challenge
    both their order and the retention of the earlier argument through a
    recursive step. Distinguish proper arguments from constructor families.
+   Start with the explicit caller type. Check agreement at every remaining
+   argument list and derive the scope of the substituted row from its fields.
+   [Instantiate the payload](../../../specs/formal/normalization.md#substitution-under-hidden-types)
+   beneath its hidden binders. Capture the outer variable in the applied
+   head and in a forwarded argument separately. Check both compilers.
    For [payloads](../../../specs/formal/normalization.md#deriving-the-signature-and-the-recursive-equation-together),
    derive the signature and variance tree from one declaration. Vary the
    order and kinds of binders and the identity of a recursive member.
@@ -87,16 +95,38 @@ Follow claims to their owners, including library arguments in the
    For [separately checked modules](../../../specs/formal/normalization.md#assembling-independently-checked-modules),
    permute imports of the same type with different bodies. Check origin,
    lifting under binders and linked expressions. Require a wrong choice
-   that still typechecks to fail the behavioral comparison.
+   that still typechecks to fail the behavioral comparison. Derive the
+   ordered imports from qualified and selective lookups. Swap a declaration
+   number with its signature number. Redirect every qualified occurrence
+   to another host function of that type. A comparison using that same
+   lookup on both sides cannot distinguish the change. Redirect the
+   host in both layouts as well. They can still agree. Check the
+   receiving operation against the source declaration, including
+   after type applications and a host call inside the argument.
    For [host replies](../../../specs/formal/normalization.md#resuming-a-linked-client)
    distinguish the input, the immediate reply and the enclosing result.
+   Swap the replies of two nested calls with different result types.
+   Two failed inferences must never count as type agreement.
    For [opening a reply](../../../specs/formal/normalization.md#opening-a-reply-without-changing-its-payload)
    compare with a direct call to an opaque observer. Change the hidden
-   type order and substitute a distinct payload at the same type.
-   Check repeated replies and hidden payloads after linking.
+   type order with a fixed unit argument. Separately substitute a
+   distinct payload at the same type.
+   Derive the witness count from the checked constructor. Vary the
+   source prefix, repeat a variable out of declaration order and read
+   back every inferred witness. Rechecking can silently infer it again.
+   Check repeated replies and hidden payloads after linking. Compare
+   erasing the typed client with linking erased definitions. Reverse two
+   definitions so that the client calls a different host at the same type.
    Check [extension through consumers](../../../specs/formal/normalization.md#adding-an-export-before-a-chain-of-clients)
    under both binder kinds. Distinguish changed slot numbers from changed
    origins. Test a stale lookup even when the type stays unchanged.
+   Check the premise of the module induction on both erased expressions
+   and executable code. Insert an unrelated provider before a captured
+   one and compare the host identity at the next request. Separately
+   add an accepted import both in an intermediate module and in its
+   client. Include a reference across an earlier local definition.
+   Keep the bodies unchanged and redirect the call to the new import
+   in a failing control.
    For [unfolding](../../../specs/formal/normalization.md#unfolding-one-reference-at-a-time)
    check that every definition lookup takes a real step, including under
    binders. Verify that local and opaque host slots cannot unfold.
@@ -127,6 +157,11 @@ Follow claims to their owners, including library arguments in the
    follow the first candidate, retries, remaining macro stages and nested
    goals or placeholders. Compare the Rust guard with Lean and check the
    actual quoted type and specialization point in emitted Kio′.
+   For [compile-time primitives](../../../specs/formal/macro-termination.md#other-primitive-operations),
+   compare the termination argument with each dispatch path. Redirect one
+   binder to a leaf and give a fold two handlers. Check that the inventory
+   detects each mistake. Compare specialized and generic instructions with
+   the Rust `comptime_builtin_` tests.
    For [structural recursion](../../../specs/formal/macro-termination.md),
    trace both entry points through the extracted loops to the queued task.
    Check both saved bounds, step identity, operand order and rejection.
@@ -139,7 +174,12 @@ Follow claims to their owners, including library arguments in the
    at higher kinds. Verify declaration order, restoration of each
    argument's scope, transfer of extra operands and protected variables.
    Use a repeated formal and a discarded argument in both fuel positions.
-   Check the actual reported measures as well as the descent verdict.
+   Move declarations in dependency order. Compare a bare name under
+   a universal binder with a qualified use of the same leaf and a
+   captured argument from another module. Require relocation to update
+   the saved environment and leave formal slots unchanged.
+   Check the exact reported measures as well as the descent verdict.
+   Challenge a single digit against a longer number with that prefix.
    Check the view supplied at each redirect and compare argument order,
    repeated views and split remainders against the actual arena methods.
    Recheck the iterator and filter expansions against the source. Require
@@ -199,13 +239,17 @@ Follow claims to their owners, including library arguments in the
    For [name conversion](../../../verification/lean/KioSurface/BackendSpelling.lean),
    compare the accepted spelling, casing and path split with the actual
    Rust operations. Distinguish exact spelling from equality under native
-   lookup. Include affixes, digit runs and internal separators.
+   lookup. Include affixes, digit runs and internal separators. Check
+   complete module keys and challenge collisions between direct and
+   escaped names, including across different choices of the escape rule.
    Where names can be shared, compare the overlap predicate with the
    emitted constraints and check a conflict with a later owner of the key.
    For [inherited members](../../../verification/lean/KioSurface/Backend.md#inherited-java-methods),
    derive the native signatures after grouping, erasure and unit elision.
-   Exercise both a conflicting signature and a legal overload. Check
-   which method actually runs when an ordinary name occupies the fallback.
+   Check both directions of the binding. Implement a provider and call
+   the generated exports. Exercise a conflicting signature and a legal
+   overload. Check which method actually runs when an ordinary name
+   occupies the fallback, then add that name in a later sealed version.
    For [Swift getters](../../../verification/lean/KioSurface/Backend.md#when-two-swift-getters-can-apply),
    check the path used in the claim, requirements, type and body. Include
    a nominal tail, two siblings and a product in the last field.
@@ -224,6 +268,15 @@ Follow claims to their owners, including library arguments in the
    Locate each saved callee, each type stage that can produce an effect,
    the host slot and the use of the response. Check that the protocol
    starts from the public declaration and the actual body independently.
+   [Replay a linked call](../../../verification/lean/KioSurface/Backend.md#replaying-calls-from-a-linked-client)
+   with a closure as the reply. Reverse the import order and keep two
+   equally typed providers distinct. Check every call and argument,
+   including the first call after the reply. Withhold replies in turn.
+   Require exactly the calls through the unanswered request, without
+   a fabricated result. Check that replay rejects extra replies even
+   when all correctly matched transcripts still pass. Move the provider
+   inside the returned closure's captures. Adjusting its slot should
+   preserve the trace. A stale slot must expose the other provider.
    For a [generic carrier](../../../verification/lean/KioSurface/Backend.md#keeping-the-same-generic-carrier),
    compare the declaration, specialization and actual use. Exercise nested
    binders, repeated captures of a shared node and a partial constructor.
@@ -232,6 +285,8 @@ Follow claims to their owners, including library arguments in the
    with every live routed form. Trace both success and a failing prefix
    through temporaries, payload bindings and captured code. Swap two
    serializer tags and require detection even with an unchanged tag set.
+   Remove an arm from one route while leaving it on another. Check that
+   a nested use of the same form cannot mask the omission.
    For [Rust callback storage](../../../verification/lean/KioSurface/Backend.md#rust-callback-storage),
    check the generated type grammar against the span boundaries and
    matching-angle proof. Include nested arrows, literal text that looks
@@ -294,16 +349,43 @@ Follow claims to their owners, including library arguments in the
    the published declaration is unchanged. Repeat with just the declaration
    changed. Check that the [projection readers](../../../verification/lean/KioSurface/check_projections.py)
    account for each backend and follow the actual bindings and conversions.
+   Compare real builds across withdrawals and reintroductions. Use a
+   pair of names with one preferred host spelling and distinct results.
+   Verify the effect of removing the signature record on the same source.
+   Require the observed count of leading type applications and the
+   identity of the returned argument, even when all arguments have one
+   type. Check a missing and an extra application in the model.
+   Skip a type application without changing the signature or return
+   binding. Check the caller, the callee it invokes and any captured
+   witnesses, including all supported storage modes.
+   Hold the signature, stage count and selected argument fixed. Change
+   just the stored type or the type used for recovery. For native type
+   witnesses, disturb packing, construction and invocation separately.
+   Check that the comparison detects each change and run a client with
+   distinguishable argument types and values.
+   For serialized bodies, redirect a binding between storage and loading
+   without changing the stored literal. Check every factory and confirm
+   the reader catches the change.
    Check [name grouping](../../../verification/lean/KioSurface/Backend.md#partitioning-the-allocation-history)
    through the last candidate tried. Compare grouped replay with the
    whole scope after removals and changes to reserved or forbidden keys.
+   Check the recorder against [complete generations](../../../verification/lean/KioSurface/BackendHistory.lean).
+   Try renewing an unchanged claim in the same generation as a higher
+   priority addition. Inspect every prefix, including the provisional one.
+   Replay a saved caller after an unrelated export loses its key to
+   another owner. Check that the argument covers just the owners used
+   by the caller. Withdrawing a used owner must invalidate that premise.
    For a [hidden payload](../../../verification/lean/KioSurface/Backend.md#calling-the-continuation-of-a-hidden-payload)
    trace each stage through packet construction and consumption. Check
    reified witness order, handler identity and restart after a reply.
+   Drop the enclosing call in a control. The first request should still
+   match but the next observation must expose the missing call.
    Follow the [public entry point](../../../verification/lean/KioSurface/Backend.md#from-the-package-entry-point-to-a-call)
    to the declaration and body. Break the route while preserving the files.
    Require a failure for that edge. Check every applicable layout and name
-   the native reader assumptions that remain.
+   the native reader assumptions that remain. For object exports try
+   shadowing the receiver in a wrapper and replacing a property after
+   construction or with a spread. Keep the original definitions intact.
    For [lexical renaming](../../../verification/lean/KioSurface/Backend.md#from-a-shadowed-source-name-to-a-native-reference),
    recover the nearest owner independently before and after renaming.
    Include later occupied names, inserted heads and the scope of a let
@@ -331,6 +413,9 @@ Follow claims to their owners, including library arguments in the
    through that relay. Challenge a fresh allocation and the order of
    the saved wrappers independently. Check nested result checks, per-instance observations and
    cleanup on failure against the actual wrapper loop.
+   For a sum containing a callback, drop the reads of the alternative and
+   payload independently on both the input and the forwarded copy. Check
+   that each omission lets a corresponding invalid call succeed.
    State where the evidence stops. Flag claims of whole-program verification
    based on a fragment or a declaration.
    For [folds](../../../verification/lean/KioSurface/Fold.lean), trace
@@ -350,13 +435,25 @@ Follow claims to their owners, including library arguments in the
    the complete event history, including another live thread and another
    operation using the same evaluator. Check the origin and growth of
    each reflected arity against the representability bound.
+   Check both the successor and the arguments consumed. A qualified
+   head must bypass a same-spelled local binder. Challenge the canonical
+   fallback as well as the arithmetic.
    For [binding preservation](../../../specs/formal/prime.md#71-binding-preservation-for-ordinary-names),
    check both front ends on admitted and conflicting headers. Compare
    the visibility operations and the host identities observed after
    evaluation. Include provider growth and independent caller imports.
+   For [alias members](../../../specs/formal/prime.md#72-following-aliases-to-newtype-members),
+   trace each edge from its defining scope. Check the Rust index and
+   suffix cache in different orders, including cycles, missing targets
+   and equal arities with different kinds. Vary the alias, terminal
+   member and bridge visibility separately. Verify the owner and hidden
+   witness order through an independent use of the terminal declaration.
    For [equivalence checking](../../../specs/formal/equiv.md), compare the
    extracted grouping loop and argument cursor with Lean. Check original
-   arm indices, fault priority and the final packet boundary. Challenge
+   arm indices, fault priority and the final packet boundary. Make two
+   closures fail with different measures and add a later arm that fails
+   during evaluation. Verify which fault wins and whether its span belongs
+   to an arm or the claim, with and without that later arm. Challenge
    a nonfinal pair and a nested application. Review the class relation
    independently of the partition proof.
    For [verdict reuse](../../../verification/lean/KioSurface/EquivReplay.md),

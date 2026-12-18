@@ -1,7 +1,7 @@
 """Read dispatch and callback arguments from packages built by the compiler."""
 import re
 
-from host_packages import build_hosts, java_ir, python_ir, require
+from host_packages import build_hosts, java_ir, python_ir, require, rust_carrier
 
 
 def program(n, rotate):
@@ -67,8 +67,7 @@ def javascript(text, n):
 
 
 def rust(text, n, shared):
-    ty = ("::std::sync::Arc<dyn ::std::any::Any + ::std::marker::Send + ::std::marker::Sync>"
-          if shared else "::std::rc::Rc<dyn ::std::any::Any>")
+    ty = rust_carrier(shared)
     params = ", ".join(f"{v}: {ty}" for v in ["input", *(f"h{i}" for i in range(1, n + 1))])
     return table(text,
                  f"move |{params}| -> {ty} {{ {{ let __m: {ty} = input.clone(); "
@@ -153,7 +152,8 @@ def read(root, n):
     for target in ("js", "ts"):
         yield target, javascript(text(f"{target}/probe.js"), n)
     yield "python", vector(python_ir(text("python/src/probe/__init__.py"))[0], n)
-    yield "java", vector(java_ir(text("java/probe/Probe.java"))[0], n)
+    java, _ = java_ir(text("java/probe/Probe.java"), text("java/probe/KioRuntime.java"))
+    yield "java", vector(java, n)
     yield "go", go(text("go/pkg.go"), n)
     yield "rust", rust(text("rust/src/lib.rs"), n, False)
     yield "shared", rust(text("rust-shared/src/lib.rs"), n, True)

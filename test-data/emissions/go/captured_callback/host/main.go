@@ -9,6 +9,16 @@ type host string
 
 func (h host) Touch() { fmt.Print(h) }
 
+func (h host) Decorate(callback probe.DecorateArg0) probe.DecorateResult {
+	fmt.Print(h)
+	return func(value probe.Value) probe.Value {
+		fmt.Print("(")
+		result := callback(value)
+		fmt.Print(")")
+		return result
+	}
+}
+
 func main() {
 	a := probe.New(host("A")).Api
 	saved := a.Capture()
@@ -21,5 +31,6 @@ func main() {
 	c.Deliver(chain)
 	a.Deliver(chain)
 	b.Deliver(c.Relay(a.Relay(chain)))
+	b.Resume(saved)
 	fmt.Println()
 }

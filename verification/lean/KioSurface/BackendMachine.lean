@@ -303,6 +303,72 @@ theorem protocol (h : Implements atoms ks ctx t e) (n : Nat) : Protocol atoms ks
         obtain ⟨_, eq, typed, _⟩ := next r reply
         exact ih ⟨_, typed, eq⟩
 
+namespace Staging
+
+/-- The body is a value abstraction after all leading type stages.
+    For these projections none of the type stages itself calls the host. -/
+def closeOver : Nat → Code → Code
+  | 0, body => .lam body
+  | n+1, body => .delay (closeOver n body)
+
+def advanceBy : Nat → Code → Code
+  | 0, f => f
+  | n+1, f => .force (advanceBy n f)
+
+def call (suppliedCount expected : Nat) (body x : Code) :=
+  Code.app (advanceBy suppliedCount (closeOver expected body)) x
+
+theorem consume (m n : Nat) (body : Code) :
+    tick (advanceBy (m+1) (closeOver (n+1) body)) =
+      .step (advanceBy m (closeOver n body)) := by
+  induction m with
+  | zero => rfl
+  | succ m ih =>
+    rw [advanceBy, tick, ih]
+    rfl
+
+theorem next (m n : Nat) (body x : Code) :
+    tick (call (m+1) (n+1) body x) = .step (call m n body x) := by
+  rw [call, tick, consume]
+  rfl
+
+/-- With paired stages, the argument runs after all the type applications.
+    The first return, request or fault is unchanged. -/
+theorem paired (n : Nat) : Runs (call n n body x) out ↔ Runs (.app (.lam body) x) out := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    rw [← ih]
+    constructor
+    · intro run
+      cases run <;> simp_all only [next, reduceCtorEq, Event.step.injEq]
+    · exact fun r => .step (next n n body x) r
+
+private theorem excess (m : Nat) (body : Code) :
+    tick (advanceBy (m+1) (closeOver 0 body)) = .fault := by
+  induction m with
+  | zero => rfl
+  | succ m ih => rw [advanceBy, tick, ih]; rfl
+
+/-- A missing stage attempts a value call on a suspended computation.
+    An extra one tries to force a value abstraction. -/
+theorem mismatch {m n : Nat} (value : tick x = .value) (wrong : m ≠ n) :
+    Runs (call m n body x) .fault := by
+  induction m generalizing n with
+  | zero =>
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      apply Runs.fault
+      simp only [call, advanceBy, closeOver, tick, value, liftEvent, invoke, supplied]
+      rfl
+  | succ m ih =>
+    cases n with
+    | zero => exact .fault (by rw [call, tick, excess]; rfl)
+    | succ n => exact .step (next m n body x) (ih (by omega))
+
+end Staging
+
 namespace Witness
 
 def hosts : List Ty := [.binary .arrow .unit .unit, .binary .arrow .unit .unit]

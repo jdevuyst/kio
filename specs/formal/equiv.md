@@ -418,6 +418,21 @@ a mismatch and the next comparison raises a fault, the loop returns that
 fault without consulting later representatives or arms (`first_error`).
 This result requires no assumption about keys.
 
+[Discharge](../../verification/lean/KioSurface/Discharge.lean) takes an
+evaluation result for each arm. The first error in source order determines
+both the fault and the arm to report, even if comparing earlier values
+would itself have failed (`fault_first`). If every arm evaluates, the
+grouping loop receives those values with their original indices. After
+any successful prefix, its first comparison fault belongs to the whole
+claim (`comparison`). A successful discharge gives exactly the groups of
+that loop (`success`).
+
+The compiler comparison forces a failing recursive call either while
+evaluating an arm or inside a closure during comparison. Unit and pair
+arguments give distinct measures. For all pairs and triples drawn from
+these four failures and a successful closure, it checks the verdict or
+the precise error site and measures against Lean.
+
 For stuck applications, `read` expresses the unread packet at every state
 of the [argument cursor](../../kio-rs/src/normalization/execution/comparison.rs).
 A step consumes exactly one component. The length of the unread packet

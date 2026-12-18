@@ -56,6 +56,67 @@ theorem Opens.specialize (h : Opens atoms ks t us p)
     rw [Payload.subScheme, subst_lift] at next
     exact ih next
 
+def Payload.count : Payload → Nat
+  | .body _ => 0
+  | .bind _ p => p.count + 1
+
+private theorem Payload.countSub (p : Payload) (i : Nat) (u : Ty) :
+    (p.sub i u).count = p.count := by
+  induction p generalizing i u with
+  | body => rfl
+  | bind _ _ ih => exact congrArg Nat.succ (ih (i+1) (liftAt 0 u))
+
+theorem Opens.length (h : Opens atoms ks t us p) : us.length = t.count := by
+  induction h with
+  | done => rfl
+  | supply _ _ ih => exact congrArg Nat.succ (ih.trans (Payload.countSub _ _ _))
+
+private theorem typedHead (typed : HasType atoms ks ctx (applyTypes f us) t) :
+    ∃ ty, HasType atoms ks ctx f ty := by
+  induction us generalizing f with
+  | nil => exact ⟨_,typed⟩
+  | cons u us ih =>
+    obtain ⟨_,h⟩ := ih (f := .tapp f u) typed
+    cases h with
+    | tapp head _ _ => exact ⟨_,head⟩
+
+/-- A value application forces every hidden binder to be supplied.
+    The kind of each argument comes from its own type application. -/
+theorem Opens.ofApplied (mk : HasType atoms ks ctx f (t.scheme result))
+    (typed : HasType atoms ks ctx (applyTypes f us) (arrow p result)) :
+    Opens atoms ks t us p := by
+  induction us generalizing f t with
+  | nil =>
+    have eq := (infer_complete mk).symm.trans (infer_complete typed)
+    cases t with
+    | body => cases eq; exact .done
+    | bind => simp [Payload.scheme, arrow] at eq
+  | cons u us ih =>
+    obtain ⟨_,h⟩ := typedHead (f := .tapp f u) (us := us) typed
+    cases h with
+    | tapp head kind _ =>
+      have eq := (infer_complete mk).symm.trans (infer_complete head)
+      cases t with
+      | body => simp [Payload.scheme, arrow] at eq
+      | bind k rest =>
+        simp only [Payload.scheme, Option.some.injEq, Ty.all.injEq] at eq
+        cases eq.1
+        have step := HasType.tapp mk kind (subst_sound 0 _ _)
+        rw [Payload.subScheme, subst_lift] at step
+        exact .supply kind (ih step typed)
+
+/-- Read a constructor application using the ordinary checker. A
+    successful result fixes both the witnesses and the payload type. -/
+theorem construction (mk : HasType atoms ks ctx f (t.scheme result)) :
+    infer atoms ks ctx (.app (applyTypes f us) v) = some result ↔
+      ∃ p, Opens atoms ks t us p ∧ infer atoms ks ctx v = some p := by
+  constructor
+  · intro accepted
+    cases infer_sound _ accepted with
+    | app ctor payload => exact ⟨_, .ofApplied mk ctor, infer_complete payload⟩
+  · rintro ⟨p,openAt,checked⟩
+    exact infer_complete (.app (openAt.specialize mk) (infer_sound _ checked))
+
 theorem Opens.underAnswer (h : Opens atoms ks t us p) :
     Opens atoms (.star :: ks) (t.lift 0) (us.map (liftAt 0)) (liftAt 0 p) := by
   induction h with
@@ -90,7 +151,6 @@ theorem exposeTyped (witnesses : Opens atoms ks t us p)
 /-- Preservation for ι-NewtypeExists. The public arguments are fixed on
     both primitives. The payload typing is recovered from the redex. -/
 theorem projectPreserves (context : WellKindedContext atoms ks ctx)
-    (witnesses : Opens atoms ks (.bind k t) us p)
     (mk : HasType atoms ks ctx introTerm ((Payload.bind k t).scheme n))
     (get : HasType atoms ks ctx project (arrow n (answer (.bind k t))))
     (typed : HasType atoms ks ctx
@@ -103,9 +163,7 @@ theorem projectPreserves (context : WellKindedContext atoms ks ctx)
     cases same
     cases x with
     | app constructor payload =>
-      have unique := (infer_complete (witnesses.specialize mk)).symm.trans (infer_complete constructor)
-      cases unique
-      exact exposeTyped witnesses valid payload
+      exact exposeTyped (.ofApplied mk constructor) valid payload
 
 /-- With no hidden binders, the projector gives the payload back directly. -/
 theorem directPreserves

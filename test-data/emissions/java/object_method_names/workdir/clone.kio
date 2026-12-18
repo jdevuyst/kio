@@ -5,3 +5,5 @@ host fn equals();
 host fn get_class[A](value: A);
 
 host fn wait[A](value: A);
+
+pub fn relay[A](value: A) { wait[A](value) }

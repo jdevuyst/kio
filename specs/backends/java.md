@@ -544,6 +544,17 @@ until the field name is available. The root field for module `java` first tries
 `java_` to preserve access to Java's package qualifier. A function named `java`
 uses the method `java()`.
 
+Exported methods and provider methods each use their own Java method
+namespace. A method cannot take the signature of a method inherited from
+`java.lang.Object`, even when Java permits an override. Compare the name
+and erased parameter types after unit parameters have been omitted and
+wide argument lists have been grouped. A conflicting method tries trailing
+underscores under the shared allocation rules. For example, `wait()` becomes
+`wait_()`. If a sibling already owns `wait_()`, the next candidate is
+`wait__()`. An overload such as `getClass(T value)` keeps its name.
+Recheck legality at each sealed signature change. A surviving method keeps
+its spelling while it remains legal.
+
 Declaration-owned types follow their source modules under `Shapes`.
 For example, `contacts.Contact_id` has the preferred name
 `Shapes.Contacts.ContactId`. Module holder classes use title word casing.

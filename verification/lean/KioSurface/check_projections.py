@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from host_packages import build_hosts, java_ir, python_ir, require
+from host_packages import build_hosts, rebuild_hosts, java_ir, python_ir, require, rust_carrier
 
 
 def one(pattern, text):
@@ -35,26 +35,73 @@ def parameters(text, sep=": "):
     return [p[0] for p in pairs], [p[1] for p in pairs]
 
 
+def node_factory(source):
+    # The module's shorthand properties and the public wrappers are
+    # separate scopes. Read both and reject extra statements or spreads
+    # that could replace a property between construction and use.
+    start = """export function create(host) {
+  if (host === undefined || host === null) host = {};
+  const __host__ = Object.freeze({});
+  const __kioNominals = __kioNominalContext([], new Map([]), __kioOpaqueIn, __kioOpaqueOut);
+  const API = (() => {
+"""
+    require(source.count("export function create(") == 1 and start in source, "js factory")
+    module, end, rest = source.partition(start)[2].partition("\n  })();\n")
+    require(end, "js module")
+    definitions, _, returned = module.rpartition("\n")
+    record = re.fullmatch(r"  return \{ (choose\d+(?:, choose\d+)*) \};", returned)
+    names = sorted(name for name, *_ in probes())
+    require(record and sorted(record[1].split(", ")) == names, "js module")
+    bodies = {}
+    for line in definitions.splitlines():
+        if line:
+            item = re.fullmatch(r"  const (choose\d+) = (.*);", line)
+            require(item and item[1] not in bodies, "js definition")
+            bodies[item[1]] = item[2]
+    require(sorted(bodies) == names, "js definitions")
+
+    lines = rest.splitlines()
+    require(len(lines) >= 3, "js return")
+    *methods, public, result, close = lines
+    require(result == "  return Object.assign(Object.create(null), __export_record__);" and
+            close == "}", "js return")
+    wrappers = {}
+    for line in methods:
+        method = re.fullmatch(r"  function (__export_fn_\d+)\((\w+(?:, \w+)*)\) \{ return (.*); \}", line)
+        require(method and method[1] not in wrappers, "js wrapper")
+        wrappers[method[1]] = method[2], method[3]
+    fields = re.fullmatch(r"  const __export_record__ = \{api: \{(.*)\}\};", public)
+    require(fields, "js properties")
+    exports = {}
+    for field in fields[1].split(", "):
+        pair = re.fullmatch(r"(choose\d+): (__export_fn_\d+)", field)
+        require(pair and pair[1] in bodies and pair[1] not in exports and
+                pair[2] in wrappers, "js properties")
+        name, wrapper = pair.groups()
+        exports[name] = (*wrappers.pop(wrapper), bodies[name])
+    require(not wrappers and sorted(exports) == names, "js properties")
+    return exports
+
+
 def javascript(js, name, n, quantifiers):
-    # Follow the exported property to its wrapper and check the product
-    # it constructs. Destructuring consumes one tail per non-final binder.
-    wrapper, = one(rf"\b{name}: (__export_fn_\d+)\b", js)
-    args, call = one(rf"function {wrapper}\(([^)]*)\) {{ return (.*); }}$", js)
+    # The public wrapper must call the same name in the module scope.
+    args, call, line = js[name]
     names = args.split(", ")
     require(len(set(names)) == len(names) == n, args)
+    require("API" not in names, "js shadowed module")
     packed = names[-1]
     for arg in reversed(names[:-1]):
         packed = f"({{ _0: {arg}, _1: {packed} }})"
     require(call == "(" * (quantifiers + 1) + "API." + name + ").advance()" * quantifiers + f")({packed})", call)
-    public, = one(r"^  return \{ (choose\d+(?:, choose\d+)*) \};$", js)
-    require(name in public.split(", "), name)
-    line, = one(rf"^  const {name} = (.*);$", js)
-    body = line.removeprefix("__kioPoly(() => " * quantifiers).removesuffix(")" * quantifiers)
+    start, end = "__kioPoly(() => " * quantifiers, ")" * quantifiers
+    require(line.startswith(start) and line.endswith(end), "js type stages")
+    body = line[len(start):-len(end)]
     bindings, used = one(r"^\(__kioDomain => \{ (.*)return (\w+); \}\)$", body)
     variables = re.findall(r"const (\w+) =", bindings)
     require(bindings == "".join(f"const {v} = __kioDomain._0; __kioDomain = __kioDomain._1; "
                                 for v in variables[:-1]) + f"const {variables[-1]} = __kioDomain; ", body)
-    return slot(variables, used, n)
+    require("__kioDomain" not in variables, "js shadowed domain")
+    return slot(variables, used, n), call.count(".advance()")
 
 
 def typescript(text, name):
@@ -65,13 +112,13 @@ def typescript(text, name):
 def bound(function, n, quantifiers, decl):
     sig = function["sig"]
     *stages, body = sig["stages"]
-    require(stages == [{"kind": "type"}] * quantifiers and body["kind"] == "value", sig)
+    require(stages == [{"kind": "type"}] * quantifiers and body["kind"] == "value", "serialized stages")
     values = [p["Value"] for p in sig["params"] if "Value" in p]
     require(body["params"] == [v["name"] for v in values], body)
     refs = [function["ret"], *(v["ty"] for v in values)]
     for t, binder in zip(refs, decl, strict=True):
         require(t["TypeVar"]["id"] == f"fn:api:{function['name']}\x00{binder}", t)
-    return slot(body["params"], function["body"]["LowBoundRef"]["name"], n)
+    return slot(body["params"], function["body"]["LowBoundRef"]["name"], n), len(stages)
 
 
 def read_plan(plan, width, quantifiers):
@@ -184,7 +231,8 @@ def check_java_stages(package, kio):
         'pkg probe; build { target java { out "out/"; }; } bridge { api; }\n', encoding="utf-8")
     subprocess.run([kio, "build", "--no-cache"], cwd=package, check=True)
     root = package / "out/probe"
-    functions, plans = java_ir((root / "Probe.java").read_text(encoding="utf-8"))
+    functions, plans = java_ir((root / "Probe.java").read_text(encoding="utf-8"),
+                               (root / "KioRuntime.java").read_text(encoding="utf-8"))
     require(functions["alias"]["value_plan"] == functions["keep0"]["value_plan"],
             "expected a shared body plan")
     text = (root / "Shapes.java").read_text(encoding="utf-8")
@@ -216,44 +264,134 @@ def java_decl(text, name):
     return positions(keys.split(", "), ret, types)
 
 
-def rust(text, name, n):
+def rust(text, shared, name, n):
     formals, args, ret, call = one(
-        rf"pub fn {name}<(.*)>\(&self, (.*)\) -> (\w+) \{{\n.*\n(.*)$", text)
+        rf"pub fn {name}<(.*)>\(&self, (.*)\) -> (\w+) \{{\n"
+        r" +let __kio_pkg = crate::__kio_from_shared\(self\.__host\.clone\(\)\);\n(.*)$", text)
     types = re.findall(r"(\w+): crate::shapes::KioType\b", formals)
     reps = re.findall(r"(\w+): crate::shapes::KioRepresentation<(\w+)>", formals)
     names, params = parameters(args)
     values = {v: t for v, t in reps}
-    require(len(values) == len(types) and f"__kio_pkg.__mod_api_{name}()" in call, name)
-    require(f"<{ret} as crate::shapes::__kio_type_private::Representation<{values[ret]}>>::unpack_value" in call, name)
-    given = re.findall(r"<(\w+) as crate::shapes::__kio_type_private::Representation<(\w+)>>::into_stored\((\w+)\)", call)
-    require(given == [(t, values[t], p) for p, t in zip(names, params)], given)
+    require(len(values) == len(types), name)
+    # The method itself consumes the first type argument. Further
+    # applications must recover the exact trait object stored at each step.
+    raw = rust_carrier(shared)
+
+    def closure(arity):
+        domain = ", ".join([raw] * arity)
+        return rust_carrier(shared, f"::std::ops::Fn({domain}) -> {raw}")
+
+    carriers = [closure(0)] * (len(types) - 1) + [closure(n)]
+    current = f"__kio_pkg.__mod_api_{name}()"
+    for carrier in carriers[:-1]:
+        current = f"(crate::__kio_runtime::from_any::<{carrier}>({current}))()"
+    require(call.count("crate::__kio_runtime::from_any::<") == len(types), "rust type stages")
+    representation = "crate::shapes::__kio_type_private::Representation"
+    given = ", ".join(f"<{t} as {representation}<{values[t]}>>::into_stored({p}).into_raw()"
+                      for p, t in zip(names, params))
+    require(call.strip() == f"<{ret} as {representation}<{values[ret]}>>::unpack_value("
+            f"crate::shapes::KioStoredValue::from_raw((crate::__kio_runtime::from_any::"
+            f"<{carriers[-1]}>({current}))({given})).assume_type())", "rust carrier recovery")
     line, = one(rf"fn __mod_api_{name}\(&self\).*\n(.*)$", text)
     bound_names, use = one(r"move \|([^|]+)\| -> [^{}]+ \{ (\w+)\.clone\(\) \}", line)
+    require(line.count("move || -> ") == len(types) - 1, "rust type closures")
+    # After the return expression every stage must erase the local
+    # function just constructed. Erasing unit also compiles.
+    require(re.findall(r"let __f: (.*?) = ", line) == carriers, "rust carrier storage")
+    erase = " }); crate::__kio_runtime::as_any(__f) }"
+    require(line.endswith(f"{{ {use}.clone()" + erase * len(types) + " }"), "rust carrier return")
     bindings = parameters(bound_names)[0]
-    return slot(bindings, use, n), positions(types, values[ret], [values[t] for t in params])
+    decl = positions(types, values[ret], [values[t] for t in params])
+    return slot(bindings, use, n), 1 + line.count("move || -> "), decl
+
+
+def swift_arrow(recipe, leaves, params, ret, label):
+    # Interpret straight-line witness construction in definition order.
+    # Distinct parameters can have an identical erased calling convention.
+    block = re.fullmatch(r"\{ \(\) -> any __KioTypeWitness in (.*); return (\w+) \}\(\)", recipe)
+    require(block, label)
+    env = leaves.copy()
+    for statement in block[1].split("; "):
+        binding = re.fullmatch(r"let (\w+): any __KioTypeWitness = (.+)", statement)
+        require(binding and binding[1] not in env, label)
+        key, rhs = binding.groups()
+        node = re.fullmatch(r"__kio(Product|Function)Type\((\w+), (\w+)\)", rhs)
+        if node:
+            op, x, y = node.groups()
+            require(x in env and y in env, label)
+            env[key] = (op, env[x], env[y])
+        else:
+            require(rhs in env, label)
+            env[key] = env[rhs]
+    domain = params[-1]
+    for param in reversed(params[:-1]):
+        domain = ("Product", param, domain)
+    require(env.get(block[2]) == ("Function", domain, ret), label)
 
 
 def swift(text, name, n):
     formals, args, ret, call = one(
         rf"public func {name}<(.+)>\((.+)\) -> (\w+) \{{\n(.*)$", text)
     names, params = parameters(args.replace("_ ", ""))
-    given = re.findall(r"\(\((\w+) as (\w+)\) as Any\)", call)
-    require(given == list(zip(names, params)) and f"__kio_mod_api_{name}()" in call
-            and call.endswith(f"as: ({ret}).self)"), name)
+    types = formals.split(", ")
+    native = {f"__KioNativeWitness<{t}>()": t for t in types}
+    recipe, = one(r"^\s*return __kioChecked\(__kioChecked\((.*), as: \(any __KioFunctionWitness\)"
+                  r"\.self\)\.invoke\(", call)
+    swift_arrow(recipe, native, params, ret, "swift invocation witness")
+    current = f"self.__kio_pkg.__kio_mod_api_{name}()"
+    for t in types:
+        current = f"__kioAdvance({current}, __KioNativeWitness<{t}>())"
+    require(f".invoke({current}, __kioProduct(" in call, "swift type stages")
+    args = ", ".join(f"(({arg} as {t}) as Any)" for arg, t in zip(names, params))
+    witnesses = ", ".join(f"__KioNativeWitness<{t}>()" for t in params)
+    require(call.endswith(f".invoke({current}, __kioProduct([{args}], [{witnesses}])), as: ({ret}).self)"),
+            "swift product witnesses")
     line, = one(rf"func __kio_mod_api_{name}\(\).*\n(.*)$", text)
+    stages = re.findall(r"Self\.(__kioRecipe_api_\d+)\(([^)]*)\), as: \(any __Kio(Forall|Function)Witness\)"
+                        r"\.self\)\.construct \{ (\w+) in", line)
+    require([kind for _, _, kind, _ in stages] == ["Forall"] * len(types) + ["Function"],
+            "swift type closures")
+    binders = []
+    for _, captures, _, binder in stages:
+        require(captures == ", ".join(binders) and binder not in binders, "swift captures")
+        binders.append(binder)
+    definition = stages[-1][0]
+    inputs, body = one(rf"private static func {definition}\(([^)]*)\) -> any __KioTypeWitness "
+                       r"\{ return (.*) \}$", text)
+    bind, kinds = parameters(inputs.replace("_ ", ""))
+    require(kinds == ["any __KioTypeWitness"] * len(types) and len(set(bind)) == len(types),
+            "swift recipe parameters")
+    swift_arrow(body, dict(zip(bind, types)), params, ret, "swift construction witness")
     bindings = re.findall(r"let (\w+): Any = kioProductSlot\((\w+), (\d+), (\d+)\)", line)
     domain, = one(r"__KioFunctionWitness\).self\).construct \{ (\w+) in", line)
     require([(v, int(i), int(m)) for _, v, i, m in bindings] ==
             [(domain, i, n) for i in range(n)], line)
     use, = one(r"return (\w+)(?: \})+$", line)
-    return slot([b[0] for b in bindings], use, n), positions(formals.split(", "), ret, params)
+    return slot([b[0] for b in bindings], use, n), call.count("__kioAdvance("), positions(types, ret, params)
 
 
-def go(text, name, n):
+def go_projection(text, name, n):
     formals, args, ret, block = one(
         rf"func \(ns Api\) {name.capitalize()}\[(.+)\]\((.+)\) (\w+) \{{\n([^}}]+)\}}", text)
     names, params = parameters(args, " ")
-    require(f"ns.pkg.mod_api_{name}\n" in block, name)
+    types, constraints = parameters(formals, " ")
+    require(constraints == ["any"] * len(types), formals)
+    # Follow assignments, including copies, from the method value to
+    # the final call. A stale intermediate also has type any.
+    assigns = re.findall(r"^\s*(\w+) = (.*)$", block, re.MULTILINE)
+    require(len(assigns) > 2 * len(types), "go type stages")
+    require(len({v for v, _ in assigns}) == len(assigns), "go repeated assignment")
+    method, = one(r"^ns\.pkg\.(\w+)$", assigns[0][1])
+    current = f"ns.pkg.{method}"
+    for i in range(len(types)):
+        (callee, binding), (result, call) = assigns[2*i:2*i + 2]
+        require(binding == current and call == f"kioDeferredBodyValue(ns.pkg.host, {callee}).(func() any)()",
+                "go type stages")
+        current = result
+    callee, binding = assigns[2*len(types)]
+    require(binding == current and
+            f" = kioDeferredBodyValue(ns.pkg.host, {callee}).(func({', '.join(['any'] * n)}) any)(" in block,
+            "go value callee")
     aliases = dict(re.findall(r"type (\w+) = (\w+)", block))
     result, var, carrier = one(
         r"(__kio_value_result\d+) = .*\n\s*var (\w+) (\w+)\s+\2 = "
@@ -263,10 +401,18 @@ def go(text, name, n):
     converted = dict(re.findall(r"(\w+) = kioDeferredNative\((\w+), nil\)", block))
     packed, = one(r"__kio_value_result\d+ = .*\)\((\w+(?:, \w+)*)\)$", block)
     require([locals_[converted[p]] for p in packed.split(", ")] == names, name)
-    body, = one(rf"func \(pkg \*Package\) mod_api_{name}\(\) any \{{([^}}]+)", text)
+    body, = one(rf"func \(pkg \*Package\) {method}\(\) any \{{([^}}]+)", text)
+    require(body.count("return any(func() any {") == len(types) - 1, "go type closures")
     bound_names, _, use = one(
         r"func\(([^)]+)\) any \{\s+var (\w+) any\s+\2 = (\w+)\s+return \2\s*$", body)
-    return slot(parameters(bound_names, " ")[0], use, n), positions(parameters(formals, " ")[0], ret, params)
+    selection = slot(parameters(bound_names, " ")[0], use, n)
+    return method, (selection, block.count(".(func() any)()"), positions(types, ret, params))
+
+
+def go(text, name, n):
+    method, result = go_projection(text, name, n)
+    require(method == f"mod_api_{name}", name)
+    return result
 
 
 def haskell(module, core, name, n):
@@ -279,10 +425,11 @@ def haskell(module, core, name, n):
     prefix = "".join(f"kioEval {a} $ \\__ea{i} -> " for i, a in enumerate(arguments.split()))
     symbol, passed = one(rf"^{re.escape(prefix)}kioPure \((\w+__api__{name}) _pkg (.*)\)$", call)
     types = ["@" + t for t in variables]
-    require(passed.split() == types + [f"__ea{i}" for i in range(n)], call)
+    require(passed.split() == types + [f"__ea{i}" for i in range(n)], "haskell stage order")
     bound_names, use = one(rf"^{symbol} _pkg (.*) = (\w+)$", core)
     require(bound_names.split()[:len(types)] == types, name)
-    return slot(bound_names.split()[len(types):], use, n), positions(variables, ret, args.split(" -> "))
+    selection = slot(bound_names.split()[len(types):], use, n)
+    return selection, len(passed.split()) - n, positions(variables, ret, args.split(" -> "))
 
 
 def probes(redirect=False):
@@ -314,10 +461,8 @@ def node_entry(read, host):
         require(exports == "./probe.js", "js entry")
         decl = None
     body = read(f"{host}/probe.js")
-    one(r"^export function create\(host\) \{$", body)
-    one(r"^  const __export_record__ = \{api: \{.*\}\};\n"
-        r"  return Object.assign\(Object.create\(null\), __export_record__\);$", body)
-    return body, decl
+    one(r"^function __kioPoly\(advance\) \{\n  return \{ advance \};\n\}$", body)
+    return node_factory(body), decl
 
 
 def python_entry(read):
@@ -390,19 +535,45 @@ def entries(read):
         require(lib == "src/lib.rs", target + " entry")
         crate = read(target + "/src/lib.rs")
         one(r"^    pub api: crate::exports::Api<__KioHost>,$", crate)
-        readers[target] = rust, [crate]
+        readers[target] = rust, [crate, target == "rust-shared"]
     readers["swift"] = swift, [main]
     readers["haskell"] = haskell, haskell_entry(read)
-    return js, ts, decl, runtime, stub, source, readers
+    return (js, ts, decl, python_ir(runtime), stub, source,
+            java_ir(source, read("java/probe/KioRuntime.java")), readers)
+
+
+def factory_controls(host):
+    path = f"{host}/probe.js"
+    yield path, "  const API = (() => {", "  const other = (() => {", "js factory"
+    yield path, "  })();\n", "  })();\n  API.choose202 = API.choose212;\n", "js wrapper"
+    tail = "}};\n  return Object.assign"
+    yield path, tail, ', ...{["choose202"]: API.choose212}' + tail, "js properties"
 
 
 def check_routes(read):
     # Change only the publication route. Every body remains in its original file.
     for path, before, after, diagnostic in [
         ("js/package.json", "./probe.js", "./missing.js", "js entry"),
+        *factory_controls("js"),
+        *factory_controls("ts"),
         ("ts/package.json", '"types": "./probe.d.ts",\n    "import"',
          '"types": "./hidden.d.ts",\n    "import"', "ts entry"),
         ("python/src/probe/__init__.pyi", "from ._kio_stub_0000", "from ._other", "python import"),
+        ("python/src/probe/__init__.py", "_KIO_PACKAGE = _CompiledPackage(_KIO_IR)",
+         '_KIO_IR["modules"][0]["module"]["items"][0]["FnDef"]["body"]["LowBoundRef"]["name"] = "_p1"\n'
+         '_KIO_PACKAGE = _CompiledPackage(_KIO_IR)', "python package handoff"),
+        ("python/src/probe/__init__.py", "_KIO_IR = json.loads(", "_KIO_IR = dict(",
+         "python decoder for _KIO_IR"),
+        ("python/src/probe/__init__.py", "_KIO_IR = json.loads(",
+         "json.loads = lambda _: {}\n_KIO_IR = json.loads(", "python package handoff"),
+        ("python/src/probe/__init__.py", "self.ir = ir\n", "self.ir = {}\n", "python interpreter"),
+        ("java/probe/Probe.java", "return out.toString();",
+         r'return out.toString().replace("\"LowBoundRef\":{\"name\":\"_p0\"", "\"LowBoundRef\":{\"name\":\"_p1\"");',
+         "java IR builder"),
+        *(("java/probe/Probe.java", f"createPackage(KIO_IR_JSON, {host}", f'createPackage("{{}}", {host}',
+           "java package handoff") for host in ("__hostRecord(host)", "new KioRuntime.KioObject()")),
+        ("java/probe/KioRuntime.java", "Json.parseObject(irJson)", 'Json.parseObject("{}")',
+         "java interpreter"),
         ("java/pom.xml", "probe/**/*.java", "hidden/**/*.java", "java sources"),
         ("go/go.mod", "module probe", "module other", "go module"),
         ("haskell/probe.cabal", ", Probe.Modules.Api", "", "haskell exposure"),
@@ -421,6 +592,95 @@ def check_routes(read):
             raise ValueError(f"invisible publication change in {path}")
 
 
+def check_type_stages(read, python, java):
+    # Preserve the public signature and the selected slot. Bypass a type
+    # application between the public method and its value call.
+    def reject(label, inspect, original, changed):
+        require(original != changed, f"missing stage control for {label}")
+        try:
+            inspect(changed)
+        except ValueError as err:
+            require(str(err) == label, (label, err))
+        else:
+            raise ValueError(f"invisible stage change in {label}")
+
+    for program in (python, java):
+        function = program["choose200"]
+        sig = function["sig"]
+        short = dict(function, sig=dict(sig, stages=sig["stages"][1:]))
+        reject("serialized stages", lambda f: bound(f, 2, 2, [0, 0, 1]), function, short)
+
+    module = read("haskell/Probe/Modules/Api.hs")
+    core = read("haskell/Probe/Internal/Core.hs")
+    missing = core.replace("__api__choose200 _pkg @t_a @t_b __ea0", "__api__choose200 _pkg @t_b __ea0")
+    reject("haskell stage order", lambda s: haskell(module, s, "choose200", 2), core, missing)
+
+    for host in ("js", "ts"):
+        source = read(f"{host}/probe.js")
+        body, = one(r"^  const choose200 = __kioPoly\(\(\) => __kioPoly\(\(\) => (.+)\)\);$", source)
+        direct = re.sub(r"^  const choose200 = .+;$", f"  const choose200 = {body};",
+                       source, flags=re.MULTILINE)
+
+        def inspect_js(s):
+            return javascript(node_factory(s), "choose200", 2, 2)
+
+        reject("js type stages", inspect_js, source, direct)
+        method, arg = one(r"^(  function __export_fn_\d+\((\w+), .*API\.choose200\).*)$", source)
+        shadow = source.replace(method, method.replace(arg, "API"))
+        reject("js shadowed module", inspect_js, source, shadow)
+
+    for host in ("rust", "rust-shared"):
+        source = read(f"{host}/src/lib.rs")
+        direct = re.sub(r"\(crate::__kio_runtime::from_any::<[^\n(]+Fn\(\)[^\n(]+"
+                        r"\((__kio_pkg\.__mod_api_choose200\(\))\)\)\(\)", r"\1", source)
+
+        def inspect(s):
+            return rust(s, host == "rust-shared", "choose200", 2)
+
+        reject("rust type stages", inspect, source, direct)
+        # An extra auto trait gives a different downcast key even when
+        # both sides accept the same native arguments.
+        line, = one(r"^(.*__kio_pkg\.__mod_api_choose200\(\).*)$", source)
+        for signature in ("Fn()", "Fn(::std"):
+            end = line.index(">>(", line.index(signature))
+            other = line[:end] + " + ::std::marker::Unpin" + line[end:]
+            reject("rust carrier recovery", inspect, source, source.replace(line, other))
+        line, = one(r"(fn __mod_api_choose200\(&self\).*\n.*)$", source)
+        other = line.replace("> = ::std", " + ::std::marker::Unpin> = ::std", 1)
+        reject("rust carrier storage", inspect, source, source.replace(line, other))
+        other = line.replace("as_any(__f)", "as_any(())", 1)
+        reject("rust carrier return", inspect, source, source.replace(line, other))
+
+    source = read("go/pkg.go")
+    block, = one(r"func \(ns Api\) Choose200\[.*\{\n([^}]+)\}", source)
+    early, late = re.findall(r"(__kio_type_result\d+) = ", block)
+    callee, = one(rf"(__kio_value_callee\d+) = {late}$", block)
+    assignment = f"{callee} = {late}"
+    stale = block.replace(assignment, assignment + f"\n\t{callee} = {early}")
+    invalid = block.replace(assignment, f"{callee} = {early}")
+    for why, edit in [("go repeated assignment", stale), ("go value callee", invalid)]:
+        reject(why, lambda s: go(s, "choose200", 2), source, source.replace(block, edit))
+
+    source = read("swift/pkg.swift")
+    entry = "self.__kio_pkg.__kio_mod_api_choose200()"
+    omitted = source.replace(f"__kioAdvance({entry}, __KioNativeWitness<A>())", entry)
+    reject("swift type stages", lambda s: swift(s, "choose200", 2), source, omitted)
+    swapped = source.replace("(__kio_binder0, __kio_binder1), as:", "(__kio_binder1, __kio_binder0), as:")
+    reject("swift captures", lambda s: swift(s, "choose200", 2), source, swapped)
+
+    def alter(label, line, left, right):
+        changed = source.replace(line, line.replace(left, right, 1))
+        reject(label, lambda s: swift(s, "choose200", 2), source, changed)
+
+    call, = one(r"public func choose200<.*\n(.*)$", source)
+    a, b = "__KioNativeWitness<A>()", "__KioNativeWitness<B>()"
+    alter("swift product witnesses", call, f"[{a}, {b}]", f"[{b}, {a}]")
+    alter("swift invocation witness", call, a + ";", b + ";")
+    definition, = one(r"func __kio_mod_api_choose200\(\).*\n.*Self\.(__kioRecipe_api_\d+)\(", source)
+    line, = one(rf"^(.*func {definition}\(.*)$", source)
+    alter("swift construction witness", line, " = w0;", " = w1;")
+
+
 def observe(root):
     files = {}
 
@@ -429,39 +689,75 @@ def observe(root):
             files[path] = (root / path).read_text(encoding="utf-8")
         return files[path]
 
-    js, ts, decl, runtime, stub, source, readers = entries(read)
+    js, ts, decl, python, stub, source, jvm, readers = entries(read)
     check_routes(read)
-    py, facades, export_paths = python_ir(runtime)
-    java, plans = java_ir(source)
+    py, facades, export_paths = python
+    java, plans = jvm
     for f, n, quantifiers, _ in probes():
-        yield "js", f, javascript(js, f, n, quantifiers)
-        yield "ts", f, javascript(ts, f, n, quantifiers), *typescript(decl, f)
+        yield "js", f, *javascript(js, f, n, quantifiers)
+        yield "ts", f, *javascript(ts, f, n, quantifiers), *typescript(decl, f)
         require(export_paths[f"api.{f}"] == ["api", f], f)
         py_decl = python_decl(stub, f)
         require(read_plan(facades[f], n, quantifiers) == py_decl, f)
-        yield "python", f, bound(py[f], n, quantifiers, py_decl), *py_decl
+        yield "python", f, *bound(py[f], n, quantifiers, py_decl), *py_decl
         j_decl = java_decl(source, f)
         index = java[f]["value_plan"]
         require(0 <= index < len(plans) and read_plan(plans[index], n, quantifiers) == j_decl, f)
-        yield "java", f, bound(java[f], n, quantifiers, j_decl), *j_decl
+        yield "java", f, *bound(java[f], n, quantifiers, j_decl), *j_decl
         for host, (check, inputs) in readers.items():
-            selection, declaration = check(*inputs, f, n)
-            yield host, f, selection, *declaration
+            selection, stages, declaration = check(*inputs, f, n)
+            yield host, f, selection, stages, *declaration
+    check_type_stages(read, py, java)
 
 
-def build(package, kio, redirect):
-    definitions = list(probes(redirect))
-    if redirect:
-        definitions.reverse()
-    sources = ["mod api;", *(source for _, _, _, source in definitions)]
-    return list(observe(build_hosts(package, kio, "\n".join(sources) + "\n")))
+def source(definitions):
+    return "\n".join(["mod api;", *(text for _, _, _, text in definitions)]) + "\n"
+
+
+def historical(package, kio):
+    def seal(*options):
+        for args in (["stage", *options], ["commit"]):
+            subprocess.run([kio, "sig", *args], cwd=package, check=True, stdout=subprocess.DEVNULL)
+
+    rows = list(probes())
+    out = build_hosts(package, kio, source(rows))
+    original = list(observe(out))
+    seal()
+
+    # Both functions project a value of A from (A, A). In Go both
+    # prefer Choose202. Only the original one returns the first input.
+    retained = [row for row in rows if row[1] != 4]
+    entrant = "pub fn _choose202[A](_p0: A, _p1: A) -> A { _p1 }\n"
+    middle = source(retained) + entrant
+    (package / "api.kio").write_text(middle, encoding="utf-8")
+    seal("--force")
+    rebuild_hosts(package, kio)
+
+    def pair(directory):
+        text = (directory / "go/pkg.go").read_text(encoding="utf-8")
+        return [go_projection(text, key, 2) for key in ("choose202", "choose202_")]
+
+    recorded = pair(out)
+    require(recorded[0] == ("mod_api_choose202", (0, 1, [0, 0, 0]))
+            and recorded[1][1] == (1, 1, [0, 0, 0]), "Go saved projection")
+    # Without the record the earlier lexical contender takes the key.
+    bare = build_hosts(package.parent / "unrecorded", kio, middle)
+    require(pair(bare) == recorded[::-1], "Go unrecorded projections")
+
+    restored = source(reversed(rows))
+    (package / "api.kio").write_text(restored, encoding="utf-8")
+    seal("--force")
+    require(original == list(observe(rebuild_hosts(package, kio))),
+            "declarations or bodies changed across withdrawal and restoration")
+    return original
 
 
 def main():
     path, root, kio = map(Path, sys.argv[1:])
     check_java_stages(root / "java-stages", kio)
-    rows = build(root / "projections", kio, False)
-    changed = build(root / "redirected", kio, True)
+    rows = historical(root / "projections", kio)
+    redirect = source(reversed(list(probes(True))))
+    changed = list(observe(build_hosts(root / "redirected", kio, redirect)))
     # Reordering cannot affect lookup. Changing a body must be visible,
     # including for two exports with exactly the same public signature.
     layout = {f: (width, count) for f, width, count, _ in probes()}

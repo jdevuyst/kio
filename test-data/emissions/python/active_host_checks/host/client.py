@@ -200,4 +200,16 @@ stage.advance = 1
 bad(retained.advance, "relay", "advance", "expected")
 host.flag_to_kio = 1
 bad(lambda: api.choose("no"), "flag_to_kio", "callable")
+
+# Replacing a callable by another valid one still changes an active field.
+for original in (True, False):
+    for key in ("tag", "value"):
+        choice = {"tag": "right", "value": lambda _: None}
+
+        def change(received):
+            target = choice if original else received
+            target[key] = "left" if key == "tag" else lambda _: None
+
+        bad(lambda: api.pass_choice(choice, change), "." + key, "changed")
+
 print("checked")

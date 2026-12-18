@@ -10,7 +10,7 @@ fn main() {
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
         let fields: Vec<_> = line.split(' ').collect();
-        let [source, value, ty, path] = fields[..] else {
+        let [source, value, ty, path, expected_key] = fields[..] else {
             panic!("{line}")
         };
         for (role, expected) in [(NameRole::Type, ty), (NameRole::Value, value)] {
@@ -31,10 +31,12 @@ fn main() {
             .split('/')
             .all(|x| validate_user_name(x, NameRole::Module).is_ok());
         assert_eq!(valid, path != "!", "{line}");
+        assert_eq!(valid, expected_key != "!", "{line}");
         if valid {
             let exact = encode_source_identity(path);
             assert_eq!(encode_host_identity(source), exact, "{line}");
             let key = host_module_key(source);
+            assert_eq!(key, expected_key, "{line}");
             if source.contains('_') {
                 assert_eq!(key, format!("KioModule_{exact}"));
             } else {

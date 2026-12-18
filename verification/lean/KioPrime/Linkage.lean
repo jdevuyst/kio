@@ -6,10 +6,6 @@ open Expr Candidate Component Nominal.Payload
 /- A constructor can escape as a value, be supplied just some of its
    hidden arguments or be used through an import. Link it at the full
    type in the context, before checking any of those uses. -/
-def count : Nominal.Payload → Nat
-  | .body _ => 0
-  | .bind _ p => count p + 1
-
 def inner : Nominal.Payload → Ty
   | .body t => t
   | .bind _ p => inner p
@@ -43,7 +39,7 @@ private theorem lift_read (a : Env) (p : Nominal.Payload) (h : Inserted ρ τ i 
     | nil => simp [count] at size
     | cons v vs => exact ih (h.next v) vs (Nat.succ.inj size)
 
-private theorem same_handler {p q : List Family → Candidate}
+theorem same_handler {p q : List Family → Candidate}
     (h : ∀ xs, xs.length = n → p xs = q xs) (r : Candidate) :
     handler n p r = handler n q r := by
   induction n generalizing p q with
@@ -169,7 +165,7 @@ inductive Fits (pick : Nat → Option M) (other : Env) (args : P → Ty) :
         (xs[j.val]'(size.symm ▸ j.isLt)) (children j)) :
       Fits pick other args n 0 (application (.atom i) xs) (.member m fun j => .proper (children j))
 
-private theorem fromRight {motive : List Family → Prop} (xs : List Family)
+theorem fromRight {motive : List Family → Prop} (xs : List Family)
     (nil : motive []) (snoc : ∀ xs x, motive xs → motive (xs ++ [x])) : motive xs := by
   rw [← List.reverse_reverse xs]
   generalize xs.reverse = ys
@@ -187,7 +183,7 @@ private theorem skip (a ρ : Env) (xs : List Family) (t : Ty) :
     rw [interp_lift _ _ (Inserted.head _ x)]
     exact ih
 
-private theorem recent (ρ τ : Env) (xs : List Family) (ok : i < xs.length) :
+theorem recent (ρ τ : Env) (xs : List Family) (ok : i < xs.length) :
     stack ρ xs i = stack τ xs i := by
   induction xs using fromRight generalizing i with
   | nil => contradiction

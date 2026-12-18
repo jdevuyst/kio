@@ -20538,6 +20538,32 @@ mod tests {
     }
 
     #[test]
+    fn reflected_arity_consumes_arguments_of_the_open_binder_only() {
+        let ctx = EvalCtx::new();
+        let arity = |ty| {
+            let value = apply(
+                Value::Primitive(ComptimeBuiltin::TypeArityFn),
+                vec![Value::ReflType(ty)],
+                &ctx,
+            );
+            as_refl_type_arity(&value).expect("known reflected arity")
+        };
+        for (supplied, remaining) in [(0, 2), (1, 1), (2, 0)] {
+            let args = (0..supplied)
+                .map(|_| Type::Unit { meta: zero_meta() })
+                .collect();
+            let body = Type::synth_path(vec!["F".into()], args, zero_span());
+            let scheme = ReflectedType::new_trusted(prefix_test_type(&[("F", 2)], body));
+            let (_, opened) = scheme.open_forall().unwrap();
+            assert_eq!(arity(scheme), 2);
+            assert_eq!(arity(opened), remaining);
+        }
+        let qualified = Type::synth_path(vec!["F".into(), "F".into()], vec![], zero_span());
+        let scheme = ReflectedType::new_trusted(prefix_test_type(&[("F", 2)], qualified));
+        assert_eq!(arity(scheme.open_forall().unwrap().1), 0);
+    }
+
+    #[test]
     fn apply_reflection_type_arity_builtins_reduce_and_stick() {
         let ctx = EvalCtx::new();
 

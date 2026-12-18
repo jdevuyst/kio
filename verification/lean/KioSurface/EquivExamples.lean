@@ -1,4 +1,4 @@
-import KioSurface.Equiv
+import KioSurface.Discharge
 import KioSurface.EquivReplay
 open Kio.Equiv
 
@@ -15,6 +15,13 @@ open Kio.Equiv
 #print axioms Kio.Equiv.Replay.retain
 #print axioms Kio.Equiv.Replay.finish
 #print axioms Kio.Equiv.Replay.replay
+
+#print axioms Kio.Equiv.Discharge.armAt
+#print axioms Kio.Equiv.Discharge.fault_first
+#print axioms Kio.Equiv.Discharge.ready
+#print axioms Kio.Equiv.Discharge.resume
+#print axioms Kio.Equiv.Discharge.comparison
+#print axioms Kio.Equiv.Discharge.success
 
 namespace EquivExamples
 
@@ -49,15 +56,45 @@ def packets : List Term :=
 
 def packetLine (xs : List Term) : String :=
   s!"p:{String.join (xs.map encode)}:{String.join ((packet xs).map encode)}\n"
+
+/- A nondecreasing recursive call on unit or on a pair gives the two
+   distinguishable measures. Upper case forces the call before comparison. -/
+inductive Trial where
+  | good
+  | delayed (size : Nat)
+  | eager (size : Nat)
+
+def trial : Trial → Except Nat Nat
+  | .good => .ok 0
+  | .delayed n => .ok n
+  | .eager n => .error n
+
+def force (left right : Nat) : Except Nat Bool :=
+  if left != 0 then .error left
+  else if right != 0 then .error right
+  else .ok true
+
+def trialLine (xs : List (String × Trial)) : String :=
+  let result := match Discharge.run force (xs.map (trial ∘ Prod.snd)) with
+    | .error (.arm i n) => s!"{i}:{n}"
+    | .error (.comparison n) => s!"claim:{n}"
+    | .ok _ => "pass"
+  s!"{String.join (xs.map Prod.fst)}:{result}\n"
+
+def trials : List (String × Trial) :=
+  [("a", .good), ("n", .delayed 1), ("b", .delayed 3), ("N", .eager 1), ("B", .eager 3)]
 end EquivExamples
 
 open EquivExamples
 
 def main (args : List String) : IO Unit := do
-  let [file] := args | throw (IO.userError "expected comparison path")
+  let [file, faults] := args | throw (IO.userError "expected comparison and fault paths")
   let out ← IO.FS.Handle.mk file .write
   for n in [:7] do
     for xs in rows [0, 1, 2] n do
       for bad in [:10] do out.putStr (groupsLine xs bad)
   for n in [:4] do
     for xs in rows packets n do out.putStr (packetLine xs)
+  let reports ← IO.FS.Handle.mk faults .write
+  for n in [2, 3] do
+    for xs in rows trials n do reports.putStr (trialLine xs)

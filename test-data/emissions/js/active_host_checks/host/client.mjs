@@ -120,4 +120,19 @@ stage.advance = retained.advance;
 bad(() => retained.advance(), /relay.*cyclic/);
 stage.advance = () => callback;
 assert.equal(retained.advance()(null), null);
+
+// A checked callback can change the representation of the enclosing sum.
+// The caller and the callee can each retain an alias to their own value.
+for (const original of [true, false]) {
+  for (const tag of [true, false]) {
+    const input = {_1: () => null};
+    bad(() => api.passChoice(input, received => {
+      const alias = original ? input : received;
+      if (tag) Object.assign(alias, {_0: null});
+      else Object.assign(alias, {_1: () => null});
+      return null;
+    }), tag ? /alternative changed/ : /_1.*changed/);
+  }
+}
+
 console.log("checked");

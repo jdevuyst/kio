@@ -243,6 +243,23 @@ def task_packets(execution, recur, template):
     return once(once(template, "START", task(start)), "ADVANCE", task(advance))
 
 
+def reflected_arity(parent):
+    # The local environment owns only a bare, unqualified head. Supply the
+    # lookup and canonical kind as inputs, leaving the precedence in Rust.
+    code = body(parent, "reflected_type_arity")
+    start = """    let ty = unfold_reflected_carrier(ty, ctx);
+    if let Type::Path { segments, args, .. } = ty.as_type()
+        && let [head] = segments.as_slice()
+        && let Some(variable) = ty.environment.get(head.as_str())
+    {"""
+    code = once(code, start, """    if let ReflectedHead::Path { segments, args, binding } = ty {
+        if segments.len() == 1 {
+            if let Some(variable) = binding {""")
+    code = once(code, "    }\n    type_arity_of_type(ty.as_type(), ctx)",
+                "            }\n        }\n    }\n    canonical")
+    return code
+
+
 def subject(here, src, budget):
     recur = (src / "normalization/structural_recursion.rs").read_text(encoding="utf-8")
     parent = (src / "normalization.rs").read_text(encoding="utf-8")
@@ -260,6 +277,7 @@ def subject(here, src, budget):
         if diff:
             sys.exit(f"review {name} fuel cases for {sorted(diff)}")
     for key, code in (
+        ("REMAINING", reflected_arity(parent)),
         ("ARITY", once(arity[0], "as_refl_type_arity(prev)?", "prev")),
         ("INITIAL", body(recur, "initial_fuel_measure")),
         ("RECURSIVE", body(recur, "fuel_measure")),
@@ -276,7 +294,7 @@ def subject(here, src, budget):
 def verify(exe, folder, source, name, failure=None, *, alias=False):
     path = folder / f"{name}.rs"
     path.write_text(source, encoding="utf-8")
-    expected = 9 if alias else 31
+    expected = 9 if alias else 32
     # The nested loop must discharge both its progress and its exit obligations.
     options = ["--rlimit", "120"] if alias else []
     run = subprocess.run([exe, *options, "--edition", "2024", "--crate-type=lib", "--cfg", 'feature="surface"', path],
@@ -301,6 +319,9 @@ def main():
         verify_branches(sys.argv[1], src, work)
         verify(sys.argv[1], work, proof, "original")
         for name, old, new, failure in (
+            ("no_arity_consumption", "variable.arity.saturating_sub(args.len())", "variable.arity", result),
+            ("local_qualified_head", "if segments.len() == 1 {", "if segments.len() >= 1 {", result),
+            ("zero_canonical_arity", "    canonical\n}", "    0\n}", result),
             ("entry_slot", "current_measure: measure,", "current_measure: 0,", result),
             ("restore_parent", "current_measure: next,", "current_measure,", result),
             ("replace_root", "root_measure,\n                    current_measure: next,",
@@ -330,7 +351,7 @@ def main():
             if views.count(old) != (2 if name == "drop_appended" else 1):
                 sys.exit(f"review alias control {name}")
             verify(sys.argv[1], work, changed, name, failure, alias=True)
-    print("Verified value, projected and reflected fuel walks, callback tasks and representable arity successor.")
+    print("Verified value, projected and reflected fuel walks, callback tasks and reflected arity operations.")
 
 
 if __name__ == "__main__":

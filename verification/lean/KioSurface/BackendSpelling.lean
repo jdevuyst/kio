@@ -130,37 +130,38 @@ theorem injective (h : render leftRole xs = some out)
   (inverse h).symm.trans (inverse g)
 
 
-private theorem slashUndo (xs : List Nat) (has : 47 ∈ xs) : 47 ∈ undo xs := by
+private theorem keptUndo (low : ¬ upper sep) (xs : List Nat) (has : sep ∈ xs) : sep ∈ undo xs := by
   induction xs with
   | nil => contradiction
   | cons x xs ih =>
     rcases List.mem_cons.mp has with rfl | member
-    · simp [undo, upper]
+    · simp [undo, low]
     · rw [undo]
       split <;> simp [ih member]
 
-private theorem slashFirst (xs : List Nat) (has : 47 ∈ xs) : 47 ∈ first xs := by
+private theorem keptFirst (low : ¬ upper sep) (xs : List Nat) (has : sep ∈ xs) : sep ∈ first xs := by
   cases xs with
   | nil => contradiction
   | cons x xs =>
     rcases List.mem_cons.mp has with rfl | member
     · simp [first]
-    · simp [first, slashUndo xs member]
+    · simp [first, keptUndo low xs member]
 
-theorem separated (ok : render role xs = some out) (valid : 47 ∉ xs) : 47 ∉ out := by
+theorem separated (low : ¬ upper sep) (ok : render role xs = some out) (valid : sep ∉ xs) : sep ∉ out := by
   intro has
   apply valid
   rw [← inverse ok, recover.eq_def]
   split
   next rest =>
-    simp at has
-    exact .tail _ (slashFirst rest has)
-  next => exact slashFirst _ has
+    rcases List.mem_cons.mp has with rfl | later
+    · exact .head _
+    · exact .tail _ (keptFirst low rest later)
+  next => exact keptFirst low _ has
 
 def segments (xs : List (List Nat)) : Option (List (List Nat)) := xs.mapM (render false)
 
-theorem unpack (h : segments xs = some ys) (valid : ∀ x ∈ xs, 47 ∉ x) :
-    ys.map recover = xs ∧ (∀ y ∈ ys, 47 ∉ y) := by
+theorem unpack (h : segments xs = some ys) (low : ¬ upper sep) (valid : ∀ x ∈ xs, sep ∉ x) :
+    ys.map recover = xs ∧ (∀ y ∈ ys, sep ∉ y) := by
   unfold segments at h
   induction xs generalizing ys with
   | nil => simp at h; subst ys; simp
@@ -174,14 +175,86 @@ theorem unpack (h : segments xs = some ys) (valid : ∀ x ∈ xs, 47 ∉ x) :
     · rw [List.map_cons, inverse hy, eq]
     · intro a ha
       rcases List.mem_cons.mp ha with rfl | after
-      · exact separated hy (valid _ (.head _))
+      · exact separated low hy (valid _ (.head _))
       · exact safe a after
 
-theorem path (h : segments xs = some ys) (valid : ∀ x ∈ xs, 47 ∉ x)
+theorem path (h : segments xs = some ys) (low : ¬ upper sep) (valid : ∀ x ∈ xs, sep ∉ x)
     (nonempty : xs ≠ []) :
-    (([47].intercalate ys).splitOn 47).map recover = xs := by
-  obtain ⟨eq, safe⟩ := unpack h valid
+    (([sep].intercalate ys).splitOn sep).map recover = xs := by
+  obtain ⟨eq, safe⟩ := unpack h low valid
   have hne : ys ≠ [] := by rintro rfl; exact nonempty eq.symm
   rw [List.splitOn_intercalate _ safe hne, eq]
+
+/-- Direct value and module names start with a lowercase letter or
+    underscore. Escaped components with an uppercase tag cannot collide
+    with them, even when the escaping decision depends on the signature. -/
+private theorem head {x out : List Nat} (ok : render false x = some out) :
+    ∃ b bs, out = b :: bs ∧ ¬ upper b := by
+  rw [render.eq_def] at ok
+  split at ok
+  next =>
+    obtain ⟨a, _, rfl⟩ := Option.map_eq_some_iff.mp ok
+    exact ⟨_, _, rfl, by decide⟩
+  next =>
+    cases x with
+    | nil => contradiction
+    | cons x xs =>
+      rw [body] at ok
+      split at ok
+      next h =>
+        obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ok
+        simp [initial, lower] at h
+        exact ⟨_, _, rfl, by unfold upper; omega⟩
+      next => contradiction
+
+def keyed (tag : Nat) (exact : List Nat → List Nat) (direct full : List Nat)
+    (escape : Bool) := if escape then tag :: exact full else direct
+
+private theorem origin (exact : List Nat → List Nat) (one : ∀ a b, exact a = exact b → a = b)
+    (high : upper tag) (left : ∃ b bs, l = b :: bs ∧ ¬ upper b)
+    (right : ∃ b bs, r = b :: bs ∧ ¬ upper b)
+    (same : keyed tag exact l a x = keyed tag exact r b y) :
+    (x = false ∧ y = false ∧ l = r) ∨ a = b := by
+  obtain ⟨_, _, rfl, lsmall⟩ := left
+  obtain ⟨_, _, rfl, rsmall⟩ := right
+  cases x <;> cases y <;> simp [keyed] at same
+  · exact .inl ⟨rfl, rfl, by simp [same]⟩
+  · exact False.elim (lsmall (same.1.symm ▸ high))
+  · exact False.elim (rsmall (same.1 ▸ high))
+  · exact .inr (one _ _ same)
+
+theorem member (exact : List Nat → List Nat) (one : ∀ a b, exact a = exact b → a = b)
+    (high : upper tag) (hx : render false x = some a) (hy : render false y = some b)
+    (same : keyed tag exact a a u = keyed tag exact b b v) : x = y := by
+  have found := origin exact one high (head hx) (head hy) same
+  have eq := found.elim (fun h => h.2.2) id
+  exact injective hx (eq.symm ▸ hy)
+
+def moduleKey (exact : List Nat → List Nat) (xs ys : List (List Nat)) :=
+  keyed 75 exact ([95].intercalate ys) ([47].intercalate ys) (xs.any (·.contains 95))
+
+private theorem firstSegment {xs ys : List (List Nat)} (h : segments xs = some ys)
+    (ne : xs ≠ []) : ∃ b bs, [95].intercalate ys = b :: bs ∧ ¬ upper b := by
+  cases xs with
+  | nil => contradiction
+  | cons x xs =>
+    rw [segments, List.mapM_cons] at h
+    obtain ⟨y, hy, rest⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨zs, _, last⟩ := Option.bind_eq_some_iff.mp rest
+    cases Option.some.inj last
+    obtain ⟨b, bs, rfl, small⟩ := head hy
+    cases zs <;> exact ⟨b, _, rfl, small⟩
+
+theorem modules (exact : List Nat → List Nat) (one : ∀ a b, exact a = exact b → a = b)
+    (hx : segments xs = some a) (hy : segments ys = some b)
+    (nx : xs ≠ []) (ny : ys ≠ []) (vx : ∀ x ∈ xs, 47 ∉ x) (vy : ∀ y ∈ ys, 47 ∉ y)
+    (same : moduleKey exact xs a = moduleKey exact ys b) : xs = ys := by
+  rcases origin exact one (tag := 75) (by decide) (firstSegment hx nx) (firstSegment hy ny)
+    same with ⟨fx, fy, eq⟩ | eq
+  · simp at fx fy
+    exact (path (sep := 95) hx (by decide) fx nx).symm.trans
+      (eq.symm ▸ path (sep := 95) hy (by decide) fy ny)
+  · exact (path (sep := 47) hx (by decide) vx nx).symm.trans
+      (eq.symm ▸ path (sep := 47) hy (by decide) vy ny)
 
 end Kio.Backend.Spelling

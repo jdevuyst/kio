@@ -9,6 +9,13 @@ newtype Host = Host Char
 
 instance Provider.Host Host IO where
   touch (Host name) = putChar name
+  decorate (Host name) callback = do
+    putChar name
+    pure $ \value -> do
+      putChar '('
+      result <- callback value
+      putChar ')'
+      pure result
 
 main :: IO ()
 main = do
@@ -23,4 +30,5 @@ main = do
   Api.deliver c chain
   Api.deliver a chain
   Api.relay a chain >>= Api.relay c >>= Api.deliver b
+  Api.resume b saved
   putStrLn ""

@@ -2,6 +2,10 @@ mod api;
 
 host fn touch();
 
+host fn decorate[A](callback: A -> A) -> A -> A;
+
+pub fn resume(f: . -> .) { decorate[.](f)(()) }
+
 pub fn capture() -> . -> . {
   .() { touch() };
 }

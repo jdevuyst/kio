@@ -4,16 +4,20 @@
 
 include!("builtins.rs");
 
-pub enum Work {
+#[derive(Debug, Eq, PartialEq)]
+enum Work {
     TypeOnly,
     FiniteInput,
-    OneCallback,
+    Thunk,
+    Binder,
+    Boolean,
     TwoCallbacks,
-    FixedFold,
+    ArityFold,
+    TypeFold,
     Descent,
 }
 
-pub fn work(builtin: ComptimeBuiltin) -> Work {
+fn work(builtin: ComptimeBuiltin) -> Work {
     use ComptimeBuiltin::*;
     match builtin {
         ComptimeProof | Type | CheckedTerm | TypeVar | TypeName | TypeArity | DiagnosticText
@@ -29,15 +33,44 @@ pub fn work(builtin: ComptimeBuiltin) -> Work {
         | IntrinsicSnd | IntrinsicLeft | IntrinsicRight | IntrinsicAbsurd | Fill
         | TermSpecialize | FillResult => Work::FiniteInput,
 
-        TypeForall | TermLet | TermFn | TermTypeFn | IntrinsicAnd | IntrinsicOr
-        | ComptimeIfThenElse => Work::OneCallback,
+        TypeForall | TermLet | TermFn | TermTypeFn => Work::Binder,
+        ComptimeIfThenElse => Work::Thunk,
+        IntrinsicAnd | IntrinsicOr => Work::Boolean,
         IntrinsicEither | IntrinsicIfThenElse => Work::TwoCallbacks,
-        TypeProductSpineFold
-        | TypeSumSpineFold
-        | TypeArgsFold
-        | TypeArityFold
-        | TypeNameParamAritiesFold
-        | TypeForallPrefixFold => Work::FixedFold,
+        TypeArityFold | TypeNameParamAritiesFold => Work::ArityFold,
+        TypeProductSpineFold | TypeSumSpineFold | TypeArgsFold | TypeForallPrefixFold => {
+            Work::TypeFold
+        }
         StructuralRecur => Work::Descent,
     }
+}
+
+pub fn check() {
+    use Work::*;
+    for &b in ComptimeBuiltin::ALL {
+        let expected = work(b);
+        // Compare the guards separately. An earlier guard can mask a
+        // second match that would route the same primitive elsewhere.
+        assert_eq!(b.is_type_name(), expected == TypeOnly, "{b:?} type");
+        assert_eq!(thunk(b), expected == Thunk, "{b:?} conditional");
+        assert_eq!(binder_callback(b), expected == Binder, "{b:?} binder");
+        assert_eq!(boolean(b), expected == Boolean, "{b:?} Boolean");
+        assert_eq!(
+            reflected_branch(b),
+            matches!(expected, Boolean | TwoCallbacks),
+            "{b:?} branch"
+        );
+        assert_eq!(fold_items(b), expected == ArityFold, "{b:?} arity fold");
+        assert_eq!(type_fold(b), expected == TypeFold, "{b:?} type fold");
+        assert_eq!(
+            b.is_fold(),
+            matches!(expected, ArityFold | TypeFold),
+            "{b:?} fold"
+        );
+        assert_eq!(recur(b), expected == Descent, "{b:?} recursion");
+    }
+    println!(
+        "Checked {} primitive classifications.",
+        ComptimeBuiltin::ALL.len()
+    );
 }

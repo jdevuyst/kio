@@ -977,7 +977,61 @@ still supplies the connection from resolved names to inferred types.
 runs the three Rust visibility operations on segmented paths. Both
 compilers check generated packages with different import positions,
 provider additions, used and unused names, and conflicting entries.
-Full Kio also evaluates a claim in every accepted package.
+Full Kio also evaluates a claim in every accepted package. When the
+body calls an import, the claim reaches the same function through
+the other spelling. Redirecting every qualified use to a second host
+function with the same type must break the claim. This detects a
+comparison that relies on the same lookup on both sides.
+
+### 7.2. Following aliases to newtype members
+
+For `Alias.mk`, preserving the lookup of `Alias` is only the first step.
+A sequence of identity aliases may lead to a newtype in another module.
+The newtype supplies the constructor, its visibility and the order of any
+hidden type arguments. The alias has its own visibility.
+
+The [scope proof](../../verification/lean/KioPrime/AliasScope.lean)
+starts with each definition's header, locally available type names,
+effective parameter kinds and path-shaped alias bodies. In an admitted
+header, lookup selects exactly the local declaration, selective import
+or qualified provider named by the corresponding entry (`lookup`).
+Even a self-qualified local target must already be in scope (`localTarget`).
+A forwarding edge requires exactly one bare argument per parameter,
+in order (`exactEdge`). Extending the headers and the set of available
+local types while retaining definitions preserves every edge (`extend`).
+
+In the [resolver](../../kio-rs/src/pass/resolve.rs),
+`identity_alias_binding_target_in_scope` checks the count before zipping
+the arguments with the parameters. A bare argument has one path
+segment and no type arguments. The imported prefix and source name
+identify a renamed type. A qualified path appends its remaining
+segments to the imported prefix. Building the headers in source order,
+supplying effective kinds and classifying these syntax shapes are the
+premises connecting Rust to the model.
+
+An alias reaches a newtype exactly when a finite path ends there with
+the same ordered list of parameter kinds throughout (`Reaches`). To rule
+out cycles, first forget the kinds. Each step on any terminating path
+must strictly decrease the remaining distance to its end. Revisiting
+a key would give that key two different distances. On the way back,
+check kinds at each edge and save the answer for that suffix. A mismatch
+invalidates earlier steps but leaves a valid suffix usable.
+
+[The index proof](../../verification/lean/KioPrime/AliasMembers.lean)
+shows that a walk preserves the correctness of all saved answers
+(`resolve`). Visiting every alias in any order gives exactly the relation
+above (`indexed`). Induction on a successful path preserves its terminal
+under extension. Combined with `selected`, this preserves the member
+owner of an imported alias (`survives`). A failed lookup can become
+successful after growth. The memo belongs to a single analysis.
+
+[The comparison](../../verification/lean/KioSurface/check_nominal.py)
+checks the Rust index against Lean on 1,000 three-declaration graphs.
+It compares the memo in all six traversal orders, including misses,
+cycles and equal arities with different kinds. Both compilers accept
+64 alias definitions before checking which of them provide a constructor.
+A separate comparison checks member visibility, hidden witnesses and
+[bridge selection](../../verification/lean/KioSurface/Backend.md#which-newtype-operations-a-host-can-use).
 
 ## 8. References
 

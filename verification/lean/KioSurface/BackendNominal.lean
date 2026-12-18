@@ -1,4 +1,4 @@
-import KioPrime.Header
+import KioPrime.AliasScope
 import KioSurface.BackendErasure
 
 namespace Kio.Backend.Typed.Nominal
@@ -62,6 +62,47 @@ theorem stable {w w' : Inventory} {b b' : Path → Bool}
   have on : b p = true := ((exactSurface _ d).1.mp (by rw [eq]; rfl)).1
   simp only [site, add _ _ _ lookup, Option.bind_some, retain p on, ← on]
   exact eq
+
+/-- Importing an alias changes the route to the declaration. The host
+    gets the terminal declaration's independently selected bridge surface. -/
+def via (head : Option Resolved) (w : Kio.Prime.AliasMembers.Table)
+    (keys : List Kio.Prime.AliasMembers.Key) (bridge : Path → Bool) (decls : Inventory) :=
+  (Kio.Prime.AliasMembers.through w keys head).bind fun r =>
+    (site bridge decls r.1.1 r.1.2).map fun s => (r.1, s)
+
+open Kio.Prime.AliasMembers in
+theorem terminalSurface {w : Table} {owner : Key}
+    (all : Covers w keys) (alias : w (p,n) = some (.alias y ks)) :
+    via (some (.imported p n d)) w keys bridge decls = some (owner,s) ↔
+      (∃ kinds, Reaches w (p,n) (owner,kinds)) ∧
+      site bridge decls owner.1 owner.2 = some s := by
+  simp only [via, through, Option.bind_eq_some_iff, Option.map_eq_some_iff]
+  constructor
+  · rintro ⟨⟨actual,kinds⟩,hit,surface,chosen,eq⟩
+    cases eq
+    exact ⟨⟨kinds, (indexed all alias _).mp hit⟩,chosen⟩
+  · rintro ⟨⟨kinds,reached⟩,chosen⟩
+    exact ⟨_,(indexed all alias _).mpr reached,s,chosen,rfl⟩
+
+open Kio.Prime.AliasMembers in
+theorem sameOwner {result : Key × Surface} {defs defs' : Scope.Source}
+    {scopes scopes' : Scope.Scopes} {decls decls' : Inventory}
+    {b b' : Path → Bool} (grow : Grows heads heads')
+    (ok : admit env = true) (also : admit more = true) (add : env ⊆ more)
+    (definitions : ∀ k d, defs k = some d → defs' k = some d)
+    (contexts : ∀ k, Scope.Extension (scopes k) (scopes' k))
+    (old : Covers (Scope.graph defs scopes) before) (new : Covers (Scope.graph defs' scopes') after)
+    (selected : resolve heads env locals c use = some (.imported p n d))
+    (alias : (Scope.graph defs scopes) (p,n) = some (.alias y ks))
+    (keep : ∀ p i d, decls p i = some d → decls' p i = some d)
+    (retain : ∀ p, b p = true → b' p = true)
+    (hit : via (resolve heads env locals c use) (Scope.graph defs scopes) before b decls = some result) :
+    via (resolve heads' more locals c use) (Scope.graph defs' scopes') after b' decls' = some result := by
+  obtain ⟨r,path,chosen⟩ := Option.bind_eq_some_iff.mp hit
+  obtain ⟨s,seen,rfl⟩ := Option.map_eq_some_iff.mp chosen
+  have later := survives grow ok also add (Scope.extend definitions contexts) old new selected alias path
+  rw [via, later, Option.bind_some, stable keep retain seen]
+  rfl
 
 /-- Resource labels describe the values legitimately available to an
     ordinary client. They can include handles returned by another export.

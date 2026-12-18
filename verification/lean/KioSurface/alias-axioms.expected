@@ -4,3 +4,7 @@
 'Kio.AliasExpansion.sound' depends on axioms: [propext, Quot.sound]
 'Kio.AliasExpansion.eventually' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.AliasExpansion.stable' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.AliasExpansion.Relocation.expansion' depends on axioms: [propext, Quot.sound]
+'Kio.AliasExpansion.Relocation.agreement' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.AliasExpansion.Relocation.preserved' depends on axioms: [propext, Classical.choice, Quot.sound]
+'AliasExamples.Imported.linked' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -5,6 +5,8 @@ v(1) {
     add {
       mod api {
         host fn get_class[A](value: A);
+        pub fn notify();
+        pub fn to_string[A](value: A);
       };
     };
   };
@@ -15,6 +17,8 @@ v(2) {
     add {
       mod api {
         host fn get_class_();
+        pub fn notify_[T](value: T) -> T;
+        pub fn to_string_() -> . & .;
       };
     };
   };
@@ -25,6 +29,7 @@ v(3) {
     modify {
       mod api {
         host fn get_class();
+        pub fn to_string();
       };
     };
   };

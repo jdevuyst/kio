@@ -1,4 +1,5 @@
 """Compare the production representative loop and packet cursor with Lean."""
+from itertools import product
 import os
 from pathlib import Path
 import re
@@ -12,7 +13,10 @@ def opening(root, kio):
     # The observer is opaque. Each type and value operand stays visible
     # even when two inputs have identical types.
     root.mkdir()
-    for change in ("none", "values", "witnesses"):
+    for change in ("none", "values", "witnesses", "unit", "unit-reversed"):
+        # Reversing pairs also changes the argument. A unit observer
+        # distinguishes the type applications even with identical values.
+        unit = change in ("unit", "unit-reversed")
         lines = ["mod main;", "host type Text role(str);"]
         lines.extend(f"host type H{i};" for i in range(4))
         names = []
@@ -20,10 +24,12 @@ def opening(root, kio):
             types = list("ABCD"[:width])
             binders = "".join(f"[{t}]" for t in types)
             hidden = " ".join(f"<{t}>" for t in types)
+            local = "_v" if unit else "v"
+            args = ", ".join(f"{local}{i}: {t}" for i, t in enumerate(types))
             fields = " & ".join(types)
-            args = ", ".join(f"v{i}: {t}" for i, t in enumerate(types))
-            values = ", ".join(f"v{i}" for i in range(width))
-            observer = f"{binders} ({fields}) -> Text"
+            domain = "." if unit else f"({fields})"
+            values = "()" if unit else ", ".join(f"v{i}" for i in range(width))
+            observer = f"{binders} {domain} -> Text"
             for public in range(3):
                 name = f"open{width}{public}"
                 names.append(name)
@@ -40,11 +46,14 @@ def opening(root, kio):
                 inputs = ", ".join(terms)
                 partial = "".join(f"[{t}]" for t in slots[:-1])
                 packed = "(), " * public + ", ".join(terms)
+                if unit:
+                    terms = ["()"]
                 if change == "values":
                     terms[0] = "_second"
+                if change in ("witnesses", "unit-reversed"):
+                    slots.reverse()
                 if change == "witnesses":
                     terms.reverse()
-                    slots.reverse()
                 expected = "".join(f"[{t}]" for t in slots)
                 lines.append(f"""type {{ {box}{prefix} {hidden}: {layout}{fields} }}
 fn reveal{width}{public}(observe: {observer}, {params}) -> Text {{
@@ -58,12 +67,12 @@ equiv {name}(observe: {observer}, {params}, _second: H0) {{
 }}""")
         (root / "main.kio").write_text("\n".join(lines) + "\n", encoding="utf-8")
         result = subprocess.run([kio, "test", "--no-cache"], cwd=root, capture_output=True)
-        status, word = (0, "pass") if change == "none" else (50, "fail")
+        status, word = (0, "pass") if change in ("none", "unit") else (50, "fail")
         if result.returncode != status or any(
             f"{word} equiv `{name}` in main" not in result.stdout.decode() for name in names
         ):
             raise ValueError((change, result))
-    print("Verified nine hidden argument lists and rejected all 18 changes of order or payload.")
+    print("Verified 18 openings and rejected 27 changes of witness order, payload or both.")
 
 
 def replay(root, kio):
@@ -107,8 +116,59 @@ pub fn delayed() -> . -> Bool { .(_x: .) -> Bool { hidden() } }
     print("Replayed passing and failing claims across private edits and comparison-time calls.")
 
 
+def faults(root, kio, table):
+    root.mkdir()
+    (root / "app.pkg.kio").write_text("pkg app;\n", encoding="utf-8")
+    header = """mod main;
+import __comptime__;
+pure fn narrow(ct: __Comptime__) {
+  __structural_recur__(ct)[.][.][.](
+    (), (), .(again: ((.) & .) -> ., _fuel: ., _state: .) -> . { again((), ()) }
+  )
+}
+pure fn broad(ct: __Comptime__) {
+  __structural_recur__(ct)[. & .][.][.](
+    ((), ()), (), .(again: ((. & .) & .) -> ., _fuel: . & ., _state: .) -> . { again(((), ()), ()) }
+  )
+}
+equiv timing(ct: __Comptime__) {
+"""
+    arms = {
+        "a": ".(_unit: .) { () }",
+        "n": ".(_unit: .) { narrow(ct) }",
+        "b": ".(_unit: .) { broad(ct) }",
+        "N": ".{ let _ignored = narrow(ct); .(_unit: .) { () } }()",
+        "B": ".{ let _ignored = broad(ct); .(_unit: .) { () } }()",
+    }
+    claim = header.count("\n")
+    seen = set()
+    for row in table.read_text(encoding="utf-8").splitlines():
+        case, expected = row.split(":", 1)
+        seen.add(case)
+        source = header + "".join(f"  {arms[c]};\n" for c in case) + "}\n"
+        (root / "main.kio").write_text(source, encoding="utf-8")
+        result = subprocess.run([kio, "test", "--no-cache"], cwd=root, capture_output=True,
+                                text=True, env={**os.environ, "NO_COLOR": "1"})
+        errors = [s for s in result.stderr.splitlines() if "error[" in s]
+        if expected == "pass":
+            if result.returncode or errors or "pass equiv `timing`" not in result.stdout:
+                raise ValueError((row, result))
+            continue
+        site, size = expected.split(":")
+        line, col = (claim, 1) if site == "claim" else (claim + 1 + int(site), 3)
+        location = f"main.kio:{line}:{col}: error[totality-error]: "
+        measure = f"(root={size}, current={size}, next={size})"
+        if not (result.returncode == 16 and len(errors) == 1
+                and errors[0].startswith(location) and errors[0].endswith(measure)):
+            raise ValueError((row, result))
+    if seen != {"".join(xs) for n in (2, 3) for xs in product(arms, repeat=n)}:
+        raise ValueError("incomplete evaluation and comparison trials")
+    print(f"Checked {len(seen)} claim outcomes including fault precedence, measure and span.")
+
+
 def main():
-    table, work, kio = map(Path, sys.argv[1:])
+    table, trials, work, kio = map(Path, sys.argv[1:])
+    faults(work / "equiv-faults", kio, trials)
     opening(work / "equiv-opening", kio)
     replay(work / "equiv-replay", kio)
     src = Path(__file__).resolve().parents[3] / "kio-rs/src"

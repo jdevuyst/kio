@@ -102,28 +102,44 @@ theorem inner (env : Entries) (locals : List Nat) (uniq : locals.Nodup)
         exact (List.nodup_cons.mp uniq).1 (List.mem_of_getElem? entry)
       simp [lookup, ne, ih (List.nodup_cons.mp uniq).2 entry]
 
-theorem resolves (table : Coherent env) (extendsTable : Extends env later)
-    (out : Emit env locals term text) (uniq : locals.Nodup)
+def Scoped (allowed : Nat → Prop) (depth : Nat) : Source → Prop
+  | .global owner => allowed owner
+  | .bound i => i < depth
+  | .call f a => Scoped allowed depth f ∧ Scoped allowed depth a
+  | .lam body => Scoped allowed (depth + 1) body
+
+theorem resolves_used (allowed : Nat → Prop)
+    (kept : ∀ k n, allowed n → (k, n) ∈ env → resolve k later = some n)
+    (out : Emit env locals term text) (scope : Scoped allowed locals.length term)
+    (uniq : locals.Nodup)
     (clear : ∀ key ∈ locals, key ∉ env.map Prod.fst) : link later locals text = some term := by
   induction out with
   | @global key owner locals mem =>
     have free : key ∉ locals := fun h => clear key h (List.mem_map.mpr ⟨_, mem, rfl⟩)
-    exact outer _ _ free (extendsTable _ _ (table key owner mem))
+    exact outer _ _ free (kept key owner scope mem)
   | bound atIndex => exact inner _ _ uniq atIndex
-  | call _ _ f a => simp [link, f uniq clear, a uniq clear]
+  | call _ _ f a =>
+    rw [Scoped] at scope
+    simp [link, f scope.1 uniq clear, a scope.2 uniq clear]
   | lam fresh free _ ih =>
-    have tail := ih (List.nodup_cons.mpr ⟨fresh, uniq⟩) (by
+    have tail := ih scope (List.nodup_cons.mpr ⟨fresh, uniq⟩) (by
       intro k h
       rcases List.mem_cons.mp h with rfl | mem
       · exact free
       · exact clear k mem)
     simp [link, tail]
 
-def Scoped (allowed : Nat → Prop) (depth : Nat) : Source → Prop
-  | .global owner => allowed owner
-  | .bound i => i < depth
-  | .call f a => Scoped allowed depth f ∧ Scoped allowed depth a
-  | .lam body => Scoped allowed (depth + 1) body
+theorem resolves (table : Coherent env) (extendsTable : Extends env later)
+    (out : Emit env locals term text) (uniq : locals.Nodup)
+    (clear : ∀ key ∈ locals, key ∉ env.map Prod.fst) : link later locals text = some term := by
+  have scope : Scoped (fun _ => True) locals.length term := by
+    clear uniq clear
+    induction out with
+    | global => exact True.intro
+    | bound h => obtain ⟨lt, _⟩ := List.getElem?_eq_some_iff.mp h; exact lt
+    | call _ _ f a => exact ⟨f, a⟩
+    | lam _ _ _ body => exact body
+  exact resolves_used _ (fun k n _ mem => extendsTable _ _ (table k n mem)) out scope uniq clear
 
 private theorem member_le_sum (xs : List Nat) (h : n ∈ xs) : n ≤ xs.sum := by
   induction xs with

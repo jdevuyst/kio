@@ -3,11 +3,15 @@ import app.AppHost;
 
 public final class Driver implements AppHost {
   private final StringBuilder trace = new StringBuilder();
+  private final Integer token = Integer.valueOf(1024);
 
   @Override public AppHost.Clone clone_() { return new AppHost.Clone() {
     @Override public void equals() {}
     @Override public <T> void getClass(T value) {}
-    @Override public <T> void wait(T value) {}
+    @Override public <T> void wait(T value) {
+      if (value != token) throw new AssertionError("lost argument");
+      trace.append("boxed");
+    }
   }; }
   @Override public AppHost.Finalize finalize_() { return () -> {}; }
   @Override public AppHost.Api api() { return new AppHost.Api() {
@@ -24,8 +28,27 @@ public final class Driver implements AppHost {
   }; }
   public static void main(String[] args) {
     var driver = new Driver();
-    App.create(driver).api.ping();
-    if (!"firstsecond".contentEquals(driver.trace)) throw new AssertionError(driver.trace);
+    var app = App.create(driver);
+    app.api.ping();
+    app.clone.relay(driver.token);
+    app.exposed.clone_();
+    app.exposed.finalize_();
+    app.exposed.getClass_();
+    app.exposed.hashCode_();
+    app.exposed.notify_();
+    app.exposed.notifyAll_();
+    app.exposed.toString_();
+    if (app.exposed.wait__(driver.token) != driver.token) throw new AssertionError("wrong sibling");
+    app.exposed.wait_();
+    if (app.exposed.wait___() == null)
+      throw new AssertionError("wrong wait method");
+    if (app.exposed.equals_(driver.token) != driver.token ||
+        app.overloads.getClass(driver.token) != driver.token ||
+        app.overloads.wait(driver.token) != driver.token)
+      throw new AssertionError("wrong overload");
+    app.overloads.equals();
+    if (app.overloads.clone_() == null) throw new AssertionError("clone lost its result");
+    if (!"firstsecondboxed".contentEquals(driver.trace)) throw new AssertionError(driver.trace);
     System.out.println("inherited method names remain legal");
   }
 }

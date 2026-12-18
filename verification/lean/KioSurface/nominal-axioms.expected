@@ -1,5 +1,18 @@
 'Kio.Backend.Typed.Nominal.exactSurface' depends on axioms: [propext]
 'Kio.Backend.Typed.Nominal.stable' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.AliasMembers.growth' does not depend on any axioms
+'Kio.Prime.AliasMembers.resolve' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Prime.AliasMembers.indexed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Prime.AliasMembers.preserved' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Prime.AliasMembers.survives' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Prime.AliasMembers.Scope.identity' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Prime.AliasMembers.Scope.lookup' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Prime.AliasMembers.Scope.localTarget' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Prime.AliasMembers.Scope.retained' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Prime.AliasMembers.Scope.exactEdge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Prime.AliasMembers.Scope.extend' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Typed.Nominal.terminalSurface' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Typed.Nominal.sameOwner' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Backend.Typed.Nominal.confinement' does not depend on any axioms
 'Kio.Backend.Typed.Nominal.supports' depends on axioms: [propext]
 'Kio.Backend.Typed.Nominal.client' depends on axioms: [propext]

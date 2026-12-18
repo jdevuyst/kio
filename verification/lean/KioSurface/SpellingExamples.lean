@@ -7,6 +7,8 @@ open Kio.Backend.Spelling
 #print axioms injective
 #print axioms separated
 #print axioms path
+#print axioms member
+#print axioms modules
 
 namespace SpellingExamples
 
@@ -17,11 +19,21 @@ def words : Nat → List (List Nat)
 def text (xs : List Nat) := String.ofList (xs.map Char.ofNat)
 def showName (input : Option (List Nat)) := (input.map text).getD "!"
 
+-- The leading K of KioModule_ is the tag in moduleKey.
+def framed (xs : List Nat) :=
+  "ioModule_".toList.map Char.toNat ++ xs.flatMap fun
+    | 95 => [95, 117]
+    | 47 => [95, 115]
+    | x => [x]
+
 def write (stream : IO.FS.Handle) (xs : List Nat) : IO Unit := do
   let value := showName (render false xs)
   let typeName := showName (render true xs)
-  let joined := showName ((segments (xs.splitOn 47)).map ([47].intercalate ·))
-  stream.putStrLn s!"{text xs} {value} {typeName} {joined}"
+  let path := xs.splitOn 47
+  let cased := segments path
+  let joined := showName (cased.map ([47].intercalate ·))
+  let key := showName (cased.map (moduleKey framed path))
+  stream.putStrLn s!"{text xs} {value} {typeName} {joined} {key}"
 
 end SpellingExamples
 

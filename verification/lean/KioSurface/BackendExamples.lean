@@ -1,9 +1,10 @@
+import KioSurface.BackendObservations
 import KioSurface.BackendOpening
 import KioSurface.BackendCallbacks
 import KioSurface.BackendLexical
 import KioSurface.Backend
 import KioSurface.BackendPackage
-import KioSurface.BackendFamilies
+import KioSurface.BackendHistory
 import KioSurface.BackendSignatures
 import KioSurface.BackendPlans
 import KioSurface.BackendFiles
@@ -14,16 +15,21 @@ import KioSurface.BackendErasure
 import KioSurface.BackendPrefix
 import KioSurface.BackendWrappers
 import KioSurface.BackendInstances
-import KioSurface.BackendClosures
+import KioSurface.BackendInteraction
 import KioSurface.BackendReferences
 
 open Kio.Backend
 
+#print axioms Observations.fields
+#print axioms Observations.detects
+#print axioms Observations.returned
 #print axioms Opening.applied
 #print axioms Opening.fused
+#print axioms Opening.replayOpening
 #print axioms Opening.count
 #print axioms Opening.opened
 #print axioms Opening.captured
+#print axioms Opening.fromConstructor
 #print axioms Opening.prepared
 #print axioms Delivery.restored
 #print axioms Delivery.grouped
@@ -108,10 +114,21 @@ open Kio.Backend
 #print axioms Families.pass
 #print axioms Families.grouped
 #print axioms Families.history
+#print axioms History.retained
+#print axioms History.request
+#print axioms History.filter_lookup
+#print axioms History.stable
+#print axioms History.renewal
+#print axioms History.coherent_run
+#print axioms History.client
+#print axioms History.available_name
+#print axioms History.extend
+#print axioms History.build
 #print axioms blocked_bound
 #print axioms enough_names
 #print axioms suffix_lookup
 #print axioms References.coherent
+#print axioms References.resolves_used
 #print axioms References.resolves
 #print axioms References.generate
 #print axioms Stages.reads
@@ -169,6 +186,21 @@ open Kio.Backend
 #print axioms Closures.simulate
 #print axioms Closures.follows
 #print axioms Closures.installed
+#print axioms Interaction.replies
+#print axioms Interaction.replay
+#print axioms Interaction.surplus
+#print axioms Interaction.withhold
+#print axioms Interaction.delivered
+#print axioms Interaction.sameRun
+#print axioms Interaction.skipLocal
+#print axioms Interaction.reads
+#print axioms Interaction.linked
+#print axioms Interaction.preserve
+#print axioms Interaction.moreImports
+#print axioms Interaction.stable
+#print axioms Interaction.byName
+#print axioms Interaction.importedCall
+#print axioms Interaction.interaction
 #print axioms Closures.Relay.sequence
 #print axioms Closures.Relay.chain
 #print axioms Closures.Relay.client
@@ -196,8 +228,35 @@ private def assignment (a b c limit reserved forbidden shared seed : Nat) : Stri
   let retry := failed.map fun r => toString r.owner
   String.intercalate " " (assigned ++ ["|"] ++ retry)
 
+-- Normalized keys count trailing underscores. A module arrives after a
+-- helper, withdraws and returns. The helper can lose its spelling by
+-- renewal or by a change in the legality of its original signature.
+private def recorded (a b c mask count : Nat) : IO String := do
+  let o : Overlap := fun i j => !mask.testBit 3 || i == j || i == 1 || j == 1
+  let reserved := if mask.testBit 0 then [1] else []
+  let req := fun i k => Request.mk i k ((List.range 6).map fun n => k + n + 1) reserved
+  let m := req 0 a
+  let s := req 1 b
+  let h := req 2 c
+  let change := if mask.testBit 1 then { h with excluded := c :: reserved } else h
+  let renew := if mask.testBit 2 then [2] else []
+  let steps : List History.Generation :=
+    [⟨[h], []⟩, ⟨[m, change], renew⟩, ⟨[s, h], []⟩, ⟨[m, s, h], []⟩]
+  let some out := History.run o [] (steps.take count)
+    | throw (IO.userError "unexpected exhaustion")
+  let answers := [0, 1, 2].map fun i =>
+    match out.find? (fun p => p.2 == i) with
+    | some (k, _) => toString k
+    | none => "-"
+  return String.intercalate " " (([a, b, c, mask, count].map toString) ++ answers)
+
 def main (args : List String) : IO Unit := do
-  let [file] := args | throw (IO.userError "expected a name allocation output path")
+  let [file, replay] := args | throw (IO.userError "expected allocation and history paths")
+  IO.FS.withFile replay .write fun stream => do
+    for code in [:27] do
+      for mask in [:16] do
+        for count in [1:5] do
+          stream.putStrLn (← recorded (code / 9) (code / 3 % 3) (code % 3) mask count)
   IO.FS.withFile file .write fun stream => do
     for code in [:27] do
       let (a, b, c) := (code / 9, code / 3 % 3, code % 3)

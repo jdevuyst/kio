@@ -1,6 +1,7 @@
 import KioPrime.Linkage
 
 namespace Kio.Prime.Normalization.Payloads
+open Nominal.Payload (count)
 open Component Linkage
 
 variable {M P : Type} {ar : M → Nat} {pick : Nat → Option M}

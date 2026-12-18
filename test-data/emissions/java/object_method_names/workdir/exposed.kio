@@ -1,0 +1,23 @@
+mod exposed;
+
+pub fn clone() { () }
+
+pub fn finalize() { () }
+
+pub fn get_class() { () }
+
+pub fn hash_code() { () }
+
+pub fn notify() { () }
+
+pub fn notify_all() { () }
+
+pub fn to_string() { () }
+
+pub fn wait() -> . & . { ((), ()) }
+
+pub fn wait_() { () }
+
+pub fn wait__[T](value: T) -> T { value }
+
+pub fn equals[A](value: A) -> A { value }

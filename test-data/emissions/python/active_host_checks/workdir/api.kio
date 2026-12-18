@@ -39,3 +39,5 @@ pub type { Secret: . { pub mk; get } }
 pub fn secret(x: Secret) { x.>Secret.get }
 
 pub fn either(x: . | .) -> . | . { x }
+
+pub fn pass_choice(value: . | (. -> .), call: (. | (. -> .)) -> .) { call(value) }

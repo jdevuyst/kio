@@ -1,4 +1,8 @@
+from typing import Callable, TypeVar
+
 from probe import create
+
+A = TypeVar("A")
 
 trace: list[str] = []
 
@@ -10,6 +14,17 @@ class Host:
 
     def touch(self) -> None:
         trace.append(self.name)
+
+    def decorate(self, callback: Callable[[A], A]) -> Callable[[A], A]:
+        trace.append(self.name)
+
+        def wrapped(value: A) -> A:
+            trace.append("(")
+            result = callback(value)
+            trace.append(")")
+            return result
+
+        return wrapped
 
 
 a = create(Host("A")).api
@@ -23,4 +38,5 @@ c = create(Host("C")).api
 c.deliver(chain)
 a.deliver(chain)
 b.deliver(c.relay(a.relay(chain)))
+b.resume(saved)
 print("".join(trace))

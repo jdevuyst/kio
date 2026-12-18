@@ -102,6 +102,7 @@ theorem use (ok : accepts k ctx ds = true) (env : Valid a ρ ctx σ)
   obtain ⟨linked, sim⟩ := expansion_ok ok env h
   exact normalizes (typed.substitution linked) sim
 
+open Nominal.Payload (count)
 open Component Linkage Positivity
 
 /-- A host slot stays opaque. The only reducible imports in a binding

@@ -26,6 +26,7 @@ def vis : Visibility → String
 
 def provider (name : String) (grow : Bool) :=
   s!"mod {name};\npub host type T;\npub host fn id(x: T) -> T;\n" ++
+    "pub host fn other(x: T) -> T;\n" ++
     (if grow then "pub fn use_it() { () }\npub fn x() { () }\n" else "")
 
 def extras : List (String × Header) :=
@@ -44,7 +45,8 @@ def cases (root : System.FilePath) : IO Unit := do
   let original := "import m { type T; fn id as use_it }\nimport m as q;\n"
   for i in [:extras.length] do
     let some (line, fields) := extras[i]? | throw (IO.userError "missing header")
-    for (body, code) in [("unused", "x"), ("selected", "use_it(x)"), ("qualified", "q.id(x)")] do
+    for (body, code, witness) in [("unused", "x", "x"),
+        ("selected", "use_it(x)", "q.id(x)"), ("qualified", "q.id(x)", "use_it(x)")] do
       for grow in [false, true] do
         for front in [false, true] do
           let dir := root / s!"header-{i}-{body}-{grow}-{front}"
@@ -54,7 +56,6 @@ def cases (root : System.FilePath) : IO Unit := do
           let header := if front then fields ++ fixed else fixed ++ fields
           IO.FS.writeFile (dir / "m.kio") (provider "m" grow)
           IO.FS.writeFile (dir / "n.kio") (provider "n" grow)
-          let witness := if body == "unused" then "x" else "q.id(x)"
           IO.FS.writeFile (dir / "client.kio") ("mod client;\n" ++ imports ++
             "pub fn call(x: T) -> T { " ++ code ++ " }\n")
           if admit header then IO.FS.writeFile (dir / "expected.equiv") (

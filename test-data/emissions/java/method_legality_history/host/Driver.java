@@ -6,7 +6,12 @@ public final class Driver implements AppHost {
     @Override public void getClass_() {}
   }; }
   public static void main(String[] args) {
-    App.create(new Driver());
+    var api = App.create(new Driver()).api;
+    api.notify_();
+    Object token = new Object();
+    if (api.notify__(token) != token) throw new AssertionError("lost recorded name");
+    api.toString__();
+    if (api.toString_() == null) throw new AssertionError("sibling was displaced");
     System.out.println("only the newly illegal method moves");
   }
 }

@@ -264,7 +264,7 @@ pub(crate) fn lower_package_with_history(
     );
 
     let host_names = JavaHostNames::new(&handle, &prepared, &mut shapes, history)?;
-    let facade_names = JavaFacadeNames::new(&prepared, history)?;
+    let facade_names = JavaFacadeNames::new(&prepared, &shapes, history)?;
 
     let handle_java = render_handle(
         namespace,
@@ -359,6 +359,7 @@ struct ExportNode {
 
 struct ExportFn {
     leaf: String,
+    method: String,
     /// Every value parameter's boundary Java type, across all value
     /// groups in declaration order — the interpreter's exported fn takes
     /// them flat (`runtime.java`'s `exportFn`).
@@ -599,6 +600,35 @@ pub(super) fn java_object_erased_parameters(
         .iter()
         .map(|ty| ty == "Object")
         .collect())
+}
+
+fn live_erased_parameters(
+    site: PreparedBoundaryCallableSite<'_>,
+    shapes: &JavaShapes<'_>,
+) -> Result<Vec<bool>, EmitError> {
+    let erased =
+        java_object_erased_parameters(site.plan(), site.presentation().head_stages(), |name| {
+            shapes
+                .host_binding(name)
+                .is_some_and(|binding| binding.type_arity == 0 && binding.retained_at.is_none())
+        })?;
+    #[cfg(debug_assertions)]
+    {
+        let callable = render_prepared_callable(site, shapes)?;
+        let params = JavaParameters::head(site, shapes.names.support("Product"))
+            .types(&callable.param_javas)?;
+        debug_assert_eq!(
+            erased,
+            params
+                .iter()
+                .map(|param| param == "Object"
+                    || param == "java.lang.Object"
+                    || shapes.live_root_type_parameters().contains(param)
+                    || callable.method_type_parameters.contains(param))
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(erased)
 }
 
 fn prepared_site<'a>(
@@ -1252,6 +1282,7 @@ fn export_node<'t>(root: &'t mut ExportNode, module_key: &str) -> &'t mut Export
 fn collect_export_tree(
     prepared: &PreparedBoundaryCallableSites,
     shapes: &JavaShapes<'_>,
+    names: &JavaFacadeNames,
 ) -> Result<ExportNode, EmitError> {
     let mut root = ExportNode::default();
     // The prepared transaction is the sole public export inventory; module
@@ -1264,6 +1295,7 @@ fn collect_export_tree(
         let module_key = site.site().module_segments().join("/");
         export_node(&mut root, &module_key).fns.push(ExportFn {
             leaf: name.clone(),
+            method: names.0[&export_method_id(&module_key, name)].clone(),
             param_javas: callable.param_javas,
             ret_java: callable.ret_java,
             site: site.site().clone(),
@@ -1318,7 +1350,7 @@ fn render_handle(
     facade_names: &JavaFacadeNames,
     ir_json: &str,
 ) -> Result<String, EmitError> {
-    let tree = collect_export_tree(prepared, shapes)?;
+    let tree = collect_export_tree(prepared, shapes, facade_names)?;
     validate_facade_class_names(handle, &tree)?;
     let root_parameters = shapes.live_root_type_parameters().to_vec();
     let root_declaration = java_generic_declaration(&root_parameters);
@@ -1504,13 +1536,13 @@ pub(super) fn java_export_projection(
 fn java_export_preferred(_: crate::backends::return_names::ReturnNameRole, source: &str) -> String {
     java_public_item_name(source)
 }
-fn java_export_family(name: &str) -> String {
+fn java_member_family(name: &str) -> String {
     name.trim_end_matches('_').to_owned()
 }
-fn java_export_key(name: &str) -> String {
+fn java_member_key(name: &str) -> String {
     name.to_owned()
 }
-fn java_export_fallback(name: &str, index: usize) -> Option<String> {
+fn java_member_fallback(name: &str, index: usize) -> Option<String> {
     Some(format!("{name}{}", "_".repeat(index + 1)))
 }
 fn java_export_reserved() -> BTreeMap<String, BTreeSet<String>> {
@@ -1523,28 +1555,81 @@ fn java_export_reserved() -> BTreeMap<String, BTreeSet<String>> {
 pub(super) const JAVA_EXPORT_POLICY: crate::backends::return_names::ReturnNamePolicy =
     crate::backends::return_names::ReturnNamePolicy {
         preferred: java_export_preferred,
-        family: java_export_family,
-        key: java_export_key,
-        fallback: java_export_fallback,
+        family: java_member_family,
+        key: java_member_key,
+        fallback: java_member_fallback,
         reserved: java_export_reserved,
     };
+
+fn method_claim(
+    id: String,
+    scope: String,
+    leaf: &str,
+    erased: &[bool],
+) -> crate::backends::public_names::PublicNameClaim {
+    let preferred = java_public_item_name(leaf);
+    let forbidden_keys = if conflicts_with_object(&preferred, erased) {
+        BTreeSet::from([preferred.clone()])
+    } else {
+        BTreeSet::new()
+    };
+    crate::backends::public_names::PublicNameClaim {
+        id,
+        scope,
+        preferred,
+        is_module: false,
+        is_source: true,
+        forbidden_keys,
+    }
+}
+
+fn export_method_id(owner: &str, leaf: &str) -> String {
+    format!("java-export-method:{owner}:{leaf}")
+}
+
+fn export_method_scope(owner: &str) -> String {
+    format!("java-export-methods:{owner}")
+}
+
+#[cfg(feature = "cli")]
+pub(super) fn export_method_family(owner: &str, leaf: &str) -> (String, String) {
+    (
+        export_method_scope(owner),
+        java_member_family(&java_public_item_name(leaf)),
+    )
+}
+
+pub(super) fn export_method_claim(
+    owner: &str,
+    leaf: &str,
+    erased: &[bool],
+) -> crate::backends::public_names::PublicNameClaim {
+    method_claim(
+        export_method_id(owner, leaf),
+        export_method_scope(owner),
+        leaf,
+        erased,
+    )
+}
 
 struct JavaFacadeNames(BTreeMap<String, String>);
 impl JavaFacadeNames {
     fn new(
         prepared: &PreparedBoundaryCallableSites,
+        shapes: &JavaShapes<'_>,
         history: &[crate::backends::public_names::PublicNameDelta],
     ) -> Result<Self, EmitError> {
         use crate::backends::return_names::SourceDeclaration;
         let mut claims = BTreeMap::new();
         for site in prepared.sites().filter(|site| site.execution().is_some()) {
             if let BoundaryFacadeSiteOwner::ExportedFunction { name } = site.site().owner() {
+                let owner = site.site().module_segments().join("/");
+                let method =
+                    export_method_claim(&owner, name, &live_erased_parameters(site, shapes)?);
+                claims.insert(method.id.clone(), method);
                 claims.extend(
-                    java_export_projection(
-                        &site.site().module_segments().join("/"),
-                        SourceDeclaration::Function { leaf: name },
-                    )
-                    .claims,
+                    java_export_projection(&owner, SourceDeclaration::Function { leaf: name })
+                        .claims,
                 );
             }
         }
@@ -1555,13 +1640,13 @@ impl JavaFacadeNames {
                 added: delta
                     .added
                     .iter()
-                    .filter(|claim| claim.scope.starts_with("java-export-fields:"))
+                    .filter(|claim| claim.scope.starts_with("java-export-"))
                     .cloned()
                     .collect(),
                 removed: delta
                     .removed
                     .iter()
-                    .filter(|id| id.starts_with("java-export-field:"))
+                    .filter(|id| id.starts_with("java-export-"))
                     .cloned()
                     .collect(),
             })
@@ -1570,9 +1655,9 @@ impl JavaFacadeNames {
             &claims.into_values().collect::<Vec<_>>(),
             &history,
             &java_export_reserved(),
-            java_export_family,
-            java_export_key,
-            java_export_fallback,
+            java_member_family,
+            java_member_key,
+            java_member_fallback,
         )
         .map_err(EmitError::internal)?;
         Ok(Self(names))
@@ -1631,7 +1716,7 @@ fn render_ns_class(
     for f in &node.fns {
         out.push_str(&format!(
             "    private final KioRuntime.KioFn __fn_{};\n",
-            java_public_item_name(&f.leaf)
+            f.method
         ));
     }
     out.push('\n');
@@ -1647,7 +1732,7 @@ fn render_ns_class(
         ));
     }
     for f in &node.fns {
-        let field = java_public_item_name(&f.leaf);
+        let field = &f.method;
         out.push_str(&format!(
             "      this.__fn_{field} = (KioRuntime.KioFn) __node.get(\"{}\");\n",
             escape_java(&f.leaf)
@@ -1658,7 +1743,7 @@ fn render_ns_class(
     for f in &node.fns {
         let site = prepared_site(prepared, &f.site)?;
         let binders = prepared_callable_binders(site, shapes);
-        let method = java_public_item_name(&f.leaf);
+        let method = &f.method;
         let method_generics = java_generic_declaration(&f.method_type_parameters);
         let method_prefix = if method_generics.is_empty() {
             String::new()
@@ -1846,20 +1931,12 @@ pub(super) fn java_host_claims(
             }
         }
         for (name, erased) in &owner.functions {
-            let preferred = java_public_item_name(name);
-            let invalid = conflicts_with_object(&preferred, erased);
-            claims.push(PublicNameClaim {
-                id: host_claim("fn", path, name),
-                scope: scope.clone(),
-                preferred: preferred.clone(),
-                is_module: false,
-                is_source: true,
-                forbidden_keys: if invalid {
-                    [preferred].into_iter().collect()
-                } else {
-                    BTreeSet::new()
-                },
-            });
+            claims.push(method_claim(
+                host_claim("fn", path, name),
+                scope.clone(),
+                name,
+                erased,
+            ));
         }
     }
     (claims, reserved)
@@ -1963,28 +2040,7 @@ impl JavaHostNames {
                 let BoundaryFacadeSiteOwner::HostFunction { name } = site.site().owner() else {
                     unreachable!()
                 };
-                let callable = render_prepared_callable(site, shapes)?;
-                let params = JavaParameters::head(site, shapes.names.support("Product"))
-                    .types(&callable.param_javas)?;
-                let erased = java_object_erased_parameters(
-                    site.plan(),
-                    site.presentation().head_stages(),
-                    |name| {
-                        shapes.host_binding(name).is_some_and(|binding| {
-                            binding.type_arity == 0 && binding.retained_at.is_none()
-                        })
-                    },
-                )?;
-                debug_assert_eq!(
-                    erased,
-                    params
-                        .iter()
-                        .map(|param| param == "Object"
-                            || param == "java.lang.Object"
-                            || shapes.live_root_type_parameters().contains(param)
-                            || callable.method_type_parameters.contains(param))
-                        .collect::<Vec<_>>()
-                );
+                let erased = live_erased_parameters(site, shapes)?;
                 entry.functions.insert(name.clone(), erased);
             }
         }
@@ -2007,7 +2063,7 @@ impl JavaHostNames {
                         .filter(|claim| {
                             claim.scope != super::skin::ROOT_PARAMETER_SCOPE
                                 && !claim.scope.starts_with("java-shapes:")
-                                && !claim.scope.starts_with("java-export-fields:")
+                                && !claim.scope.starts_with("java-export-")
                                 && (claim.scope == "owner-types") == owner_types
                         })
                         .cloned()
@@ -2020,9 +2076,9 @@ impl JavaHostNames {
             &partition(false),
             &history_partition(false),
             &reserved,
-            |name| name.trim_end_matches('_').to_owned(),
-            str::to_owned,
-            |name, index| Some(format!("{name}{}", "_".repeat(index + 1))),
+            java_member_family,
+            java_member_key,
+            java_member_fallback,
         )
         .map_err(EmitError::internal)?;
         let type_claims = partition(true);

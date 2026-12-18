@@ -36,7 +36,8 @@ or rollback; it only makes one repeated successful write harmless.
 When adding or changing a compile-time primitive, check its
 [termination argument](../../specs/formal/macro-termination.md#other-primitive-operations)
 against every dispatch path. Update the [exhaustive classification](../../verification/lean/KioSurface/inventory.rs)
-and the affected proofs. Check which callbacks it runs, what bounds their
+and the affected proofs. Keep the [dispatch comparison](../../verification/lean/KioSurface/check_fuel.py)
+aligned with the evaluator. Check which callbacks it runs, what bounds their
 number and which observations can be incomplete. Run `kio-ci test run verify-proofs`.
 
 ## Quoted inputs and runtime sharing
