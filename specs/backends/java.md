@@ -534,9 +534,11 @@ history and collision rules.
 
 At the package surface, a root module and ordinary function/member leaves use
 [shared word casing](README.md#source-derived-public-names) (`do_work` → `doWork`,
-`Native_token` → `NativeToken`). A Java keyword or otherwise restricted
-identifier uses `KioItem_<exact-component>`. Exact components apply word casing
-before escaping remaining `_` as `_u`; exact paths also escape `/` as `_s`.
+`Native_token` → `NativeToken`). A Java keyword is unavailable as a field,
+method or provider getter. Allocate trailing underscores in the same
+namespace as other members. For example, `native` becomes `native_`. If
+`native_` first appears in the same version, it keeps its spelling and
+`native` becomes `native__`. A sealed `native_` keeps its earlier owner.
 Module fields share the Java field namespace at each level.
 Sealed signature history preserves prior allocations. Among new claims, modules
 receive their preferred spelling first. A collision adds trailing underscores

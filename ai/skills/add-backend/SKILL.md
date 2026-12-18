@@ -99,6 +99,12 @@ fail the change if violated:
   [`ai/topics/implementation.md`](../../topics/implementation.md) § Generated
   binding hygiene; [`audit-generated-binder-hygiene`](../audit-generated-binder-hygiene/SKILL.md)
   is a backend acceptance gate.
+- **Design the uncommon spellings too.** For each [naming rule](../../topics/emit.md#source-names-and-interoperability)
+  that changes a public name, show the declaration and a call or type
+  annotation in the host, including a sibling competing for the escape.
+  Explain why the native spelling or existing fallback suffices or where
+  the host rules it out.
+
 - **The public FFI is a human-facing API.** A backend is not acceptable merely
   because its generated facade is deterministic, collision-free, and accepted
   by the host compiler. A normal host author must be able to discover, name,
@@ -113,7 +119,8 @@ fail the change if violated:
   discharge
   [`audit-backend-family-conformance`](../audit-backend-family-conformance/SKILL.md)
   § Human-usable host facade. Before implementation, write short complete
-  proposed host examples and public declarations, and
+  proposed host examples and public declarations. Identify which native
+  namespace owns each name and why a caller needs each qualifier. Then
   [compare native representations](../../topics/emit.md#compare-native-representations),
   covering ordinary
   capability setup, package creation, calls and data/callback operations in
@@ -1479,7 +1486,10 @@ The backend is accepted only when **all** of the following hold:
    public declaration excerpts and independently authored host call sites,
    separate from their compilation/runtime results. Reconcile the proposed
    host examples and native alternatives against the actual API using that
-   audit's existing record. Any `ARTIFACT_SHAPE` case pins only a durable
+   audit's existing record. Account for every rule that produces public
+   names, including exposed helpers and names visible only in signatures.
+   A missing rule or an avoidable encoding blocks acceptance. Any
+   `ARTIFACT_SHAPE` case pins only a durable
    spec- or recorded-measurement-backed fact, and emissions were not counted as
    runtime cells. For long generated identifiers or filenames, distinguish
    generator amplification on ordinary input from extreme supplied names under

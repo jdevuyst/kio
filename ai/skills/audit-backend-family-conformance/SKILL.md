@@ -69,6 +69,28 @@ values through ordinary host-language tools and idioms, using
 `specs/backends/<lang>.md` and `docs/hosts/<lang>.md` rather than reverse-
 engineering generated source.
 
+Start from the public interface a host developer can see, including
+completion lists, generated documentation and types shown by the checker.
+Group entries by the rule that produces them. Reconcile those groups with
+the emitter, including paths for keywords, collisions, long names,
+compatibility entries and generated helpers absent from the first example.
+Check each group even if the guide never mentions it. Record the native
+owner, the name a caller would choose, the actual spelling and a verdict.
+For each extra qualifier, prefix or suffix, demonstrate what ambiguity or
+native restriction requires it. Try moving the operation to its natural
+owner before accepting a flattened name. Confirm the same short name
+can be used under two independent owners when the host permits it.
+Follow aliases through type expansion to tell a private implementation
+name from one a caller must read, write or find in completion.
+For each rule inspect an actual declaration and the shortest call,
+implementation or explicit annotation that would use it. Include generated
+aliases, providers and nested owners. Check the first proposed spelling
+against the [naming guidance](../../topics/emit.md#source-names-and-interoperability).
+If a rule substitutes a generic prefix or a serialized identity, try
+the established native disambiguation rule and report the specific
+constraint, if any, that prevents it. Treat an avoidable encoding as a
+finding even when the spec and a passing client both require it.
+
 Read a generated signature as a caller would see it in an editor. Follow each
 displayed parameter name back to the argument it describes, including when the
 host omits a Unit argument or combines several call stages. A call can still

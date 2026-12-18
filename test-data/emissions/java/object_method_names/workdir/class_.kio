@@ -1,0 +1,5 @@
+mod class_;
+
+host fn tick();
+
+pub fn run() { tick() }

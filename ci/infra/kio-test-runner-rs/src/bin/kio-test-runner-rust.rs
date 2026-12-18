@@ -779,13 +779,15 @@ fn host_api_for_contract(contract: ProtocolContract) -> HostApi {
 
 fn rust_ident(source: &str) -> String {
     match source {
-        "self" | "super" | "crate" | "extern" | "Self" => format!("__kio_kw_{source}"),
+        word if ["self", "super", "crate", "Self"].contains(&word.trim_end_matches('_')) => {
+            format!("{word}_")
+        }
         "as" | "async" | "await" | "break" | "const" | "continue" | "dyn" | "else" | "enum"
-        | "false" | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop" | "match" | "mod"
-        | "move" | "mut" | "pub" | "ref" | "return" | "static" | "struct" | "trait" | "true"
-        | "type" | "unsafe" | "use" | "where" | "while" | "do" | "gen" | "macro" | "try"
-        | "typeof" | "unsized" | "virtual" | "yield" | "abstract" | "become" | "box" | "final"
-        | "override" | "priv" | "union" => format!("r#{source}"),
+        | "extern" | "false" | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop" | "match"
+        | "mod" | "move" | "mut" | "pub" | "ref" | "return" | "static" | "struct" | "trait"
+        | "true" | "type" | "unsafe" | "use" | "where" | "while" | "do" | "gen" | "macro"
+        | "try" | "typeof" | "unsized" | "virtual" | "yield" | "abstract" | "become" | "box"
+        | "final" | "override" | "priv" | "union" => format!("r#{source}"),
         _ => source.to_owned(),
     }
 }
@@ -3266,7 +3268,7 @@ mod tests {
 
     #[test]
     fn owner_and_method_keywords_use_rust_identifier_escapes() {
-        assert_eq!(rust_owner("extern/try"), "__kio_kw_extern::r#try");
+        assert_eq!(rust_owner("extern/try"), "r#extern::r#try");
         assert_eq!(rust_ident("loop"), "r#loop");
         assert_eq!(rust_ident("ordinary_name"), "ordinary_name");
     }
@@ -3307,25 +3309,25 @@ mod tests {
         assert_eq!(api.types[0].rendered.name, "Self");
         assert_eq!(
             api.types[0].rendered.boundary_name.as_deref(),
-            Some("__kio_kw_Self")
-        );
-        assert_eq!(
-            api.types[1].rendered.boundary_name.as_deref(),
             Some("Self_")
         );
         assert_eq!(
+            api.types[1].rendered.boundary_name.as_deref(),
+            Some("Self__")
+        );
+        assert_eq!(
             rust_host_projection("test_pkg", &TYPES[0]),
-            "<Self as test_pkg::host::data_api::inner::Host>::__kio_kw_Self"
+            "<Self as test_pkg::host::data_api::inner::Host>::Self_"
         );
         assert_eq!(
             rust_host_projection("test_pkg", &TYPES[1]),
-            "<Self as test_pkg::host::data_api::inner::Host>::Self_"
+            "<Self as test_pkg::host::data_api::inner::Host>::Self__"
         );
         let input =
             "Self::__kio_host_dataApi_sinner__Self + Self::__kio_host_dataApi_sinner__Self_";
         assert_eq!(
             qualify_rust_host_projections(input, TYPES, "test_pkg"),
-            "<Self as test_pkg::host::data_api::inner::Host>::__kio_kw_Self + <Self as test_pkg::host::data_api::inner::Host>::Self_"
+            "<Self as test_pkg::host::data_api::inner::Host>::Self_ + <Self as test_pkg::host::data_api::inner::Host>::Self__"
         );
         let longer = "Self::__kio_host_dataApi_sinner__Self_Extra + OtherSelf::__kio_host_dataApi_sinner__Self";
         assert_eq!(

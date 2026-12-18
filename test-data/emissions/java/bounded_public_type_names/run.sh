@@ -25,7 +25,7 @@ def stage(method):
     assert match, method
     return match.group(1)
 
-identity = stage("KioItem_short")
+identity = stage("short_")
 assert identity == stage("applyPolymorphicIdentityWithADeliberatelyLongPublicName")
 assert shapes.count(f"public interface {identity} {{") == 1, "one interface for both public uses"
 threaded = re.search(r"\b(Shapes\.Callbacks\.[\w]+) passStage\(\1 value\)", package)

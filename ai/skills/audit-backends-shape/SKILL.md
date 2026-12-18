@@ -72,8 +72,12 @@ For each `specs/backends/*.md` file other than `README.md`, check the page cover
    uniform checking policy or treating unchecked behavior as contract authority.
 8. **Item naming** — how each native spelling is derived, what the host's
    scope and equivalence rules are, and when disambiguation is necessary.
+   Check whether the host can put members on their natural owner instead
+   of repeating that owner in each name.
    A package coordinate, language import, and public member name can have
-   different rules. Use the shared [spec authoring
+   different rules. Compare keyword and collision examples with actual
+   host declarations and the [caller review](../audit-backend-family-conformance/SKILL.md#3-human-usable-host-facade).
+   Use the shared [spec authoring
    guidance](../../topics/specs.md#what-goes-into-a-backend-spec).
 9. **Worked example** — minimal end-to-end snippet.
 

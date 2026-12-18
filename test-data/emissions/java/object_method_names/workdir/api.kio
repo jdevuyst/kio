@@ -16,8 +16,12 @@ host fn notify_all();
 
 host fn to_string();
 
+host fn native();
+
+host fn native_();
+
 host fn wait();
 
 host fn wait_();
 
-pub fn ping() { wait(); wait_() }
+pub fn ping() { wait(); wait_(); native(); native_() }

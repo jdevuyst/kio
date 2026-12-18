@@ -1031,10 +1031,12 @@ segments with underscores. The exact form begins with the uppercase
 `K` of `KioModule_` and encodes the slash-separated path. A direct
 value or module name starts with a lowercase letter or an underscore,
 so the two forms cannot coincide. `member` proves the same separation
-for individual values, including Java's `KioItem_` escape. It permits
-the escape decision to depend on the signature. The comparison also
-checks the completed module keys against Rust. Native name equivalence
-still needs a separate check.
+for individual values with a disjoint tagged escape. It permits the escape
+decision to depend on the signature. The comparison also checks the completed
+module keys against Rust. Native name equivalence still needs a separate
+check. Java keywords use the allocation argument below. The preferred key
+is forbidden, so the allocator considers legal siblings before assigning
+a suffix. Word casing alone cannot establish distinctness after suffixing.
 
 An allocation identifies an owner and the key by which the host looks it
 up. The key includes the native scope. Compare spellings as the host does,

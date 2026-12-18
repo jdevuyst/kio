@@ -440,6 +440,11 @@ allocation and classfile limits. Provider interface
 names also account for case-insensitive classfile collisions and the complete
 classfile filename limit; getter and method names remain case-sensitive.
 
+Java reserves `native`, so call a Kio function with that name as
+`api.native_()`. If another declaration already owns `native_`, use
+`api.native__()`. The same rule applies to module fields, provider
+getters and the methods you implement on a provider.
+
 A Kio function can share a name with a method Java inherits from `Object`.
 For example, call a zero-argument `get_class` as `api.getClass_()`.
 The extra underscore leaves Java’s `api.getClass()` available. A function

@@ -612,75 +612,76 @@ fn java_host_type_identity(module: &str, leaf: &str) -> String {
     format!("{}__{}", encode(module), encode(leaf))
 }
 
+// Fixed protocol members have no competing source siblings. The
+// independent Java clients exercise collisions and recorded allocations.
 fn java_module_selector(source: &str, root: bool) -> String {
     let name = host_api::host_name_core(source);
     if root && name == "java" {
         return "java_".to_owned();
     }
-    // The fixed public driver paths also admit Java keywords as Kio modules.
-    const RESTRICTED: &[&str] = &[
-        "_",
-        "abstract",
-        "assert",
-        "boolean",
-        "break",
-        "byte",
-        "case",
-        "catch",
-        "char",
-        "class",
-        "const",
-        "continue",
-        "default",
-        "do",
-        "double",
-        "else",
-        "enum",
-        "extends",
-        "false",
-        "final",
-        "finally",
-        "float",
-        "for",
-        "goto",
-        "if",
-        "implements",
-        "import",
-        "instanceof",
-        "int",
-        "interface",
-        "long",
-        "native",
-        "new",
-        "null",
-        "package",
-        "private",
-        "protected",
-        "public",
-        "return",
-        "short",
-        "static",
-        "strictfp",
-        "super",
-        "switch",
-        "synchronized",
-        "this",
-        "throw",
-        "throws",
-        "transient",
-        "true",
-        "try",
-        "void",
-        "volatile",
-        "while",
-    ];
-    if RESTRICTED.contains(&name.as_str()) {
-        format!("KioItem_{}", name.replace('_', "_u"))
+    if JAVA_KEYWORDS.contains(&name.as_str()) {
+        format!("{name}_")
     } else {
         name
     }
 }
 
+const JAVA_KEYWORDS: &[&str] = &[
+    "_",
+    "abstract",
+    "assert",
+    "boolean",
+    "break",
+    "byte",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extends",
+    "false",
+    "final",
+    "finally",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "implements",
+    "import",
+    "instanceof",
+    "int",
+    "interface",
+    "long",
+    "native",
+    "new",
+    "null",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "short",
+    "static",
+    "strictfp",
+    "super",
+    "switch",
+    "synchronized",
+    "this",
+    "throw",
+    "throws",
+    "transient",
+    "true",
+    "try",
+    "void",
+    "volatile",
+    "while",
+];
 /// The fixed typed fixture declarations use these source-owned paths. The
 /// collision protocols spell their competing entries in the individual driver.
 fn java_nominal_type(module: &str, leaf: &str, role: &str) -> String {
@@ -1464,7 +1465,7 @@ fn build_driver_source(
             .filter(|(_, binding)| binding.module == owner.as_str())
         {
             let mut method = method.clone();
-            method.name = host_api::host_name_core(binding.leaf);
+            method.name = java_module_selector(binding.leaf, false);
             let kind = canonical_kind(binding.body);
             out.push_str(&render_method(&method, &kind, binding, contract.host_types));
         }
@@ -1601,17 +1602,21 @@ fn java_owner_names(
     let getters = allocate(
         owners,
         java_owner_getter,
-        [
-            "getClass",
-            "wait",
-            "notify",
-            "notifyAll",
-            "hashCode",
-            "toString",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect(),
+        JAVA_KEYWORDS
+            .iter()
+            .copied()
+            .chain([
+                "clone",
+                "finalize",
+                "getClass",
+                "wait",
+                "notify",
+                "notifyAll",
+                "hashCode",
+                "toString",
+            ])
+            .map(str::to_owned)
+            .collect(),
     );
     let types = allocate(
         owners,
@@ -3105,6 +3110,12 @@ mod tests {
 
     #[test]
     fn nominal_paths_use_independent_readable_and_bounded_identities() {
+        assert_eq!(java_module_selector("class", false), "class_");
+        let owners = ["native", "native_", "clone"].map(str::to_owned).into();
+        let names = java_owner_names(&owners, "App");
+        assert_eq!(names["native"].0, "native__");
+        assert_eq!(names["native_"].0, "native_");
+        assert_eq!(names["clone"].0, "clone_");
         assert_eq!(java_module_selector("java", true), "java_");
         assert_eq!(java_module_selector("java", false), "java");
         assert_eq!(java_module_selector("testapi", true), "testapi");

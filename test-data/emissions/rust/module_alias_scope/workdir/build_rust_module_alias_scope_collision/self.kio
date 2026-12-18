@@ -1,0 +1,11 @@
+mod build_rust_module_alias_scope_collision/self;
+
+host fn crate();
+
+host fn crate_();
+
+pub fn self() { crate() }
+
+pub fn self_() { crate_() }
+
+pub fn extern() { () }

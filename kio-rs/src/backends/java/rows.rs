@@ -243,12 +243,7 @@ fn field_names(fields: &[BoundaryRowField<'_>]) -> Vec<String> {
             {
                 preferred[first..=first].make_ascii_lowercase();
             }
-            let forbidden_keys =
-                if crate::backends::namespace::java_member_identifier_ok(&preferred) {
-                    BTreeSet::new()
-                } else {
-                    BTreeSet::from([preferred.clone()])
-                };
+            let forbidden_keys = super::member_exclusions(&preferred, false);
             let id = format!("{index:020}");
             (
                 id.clone(),

@@ -1,5 +1,5 @@
 #!/bin/sh
-# SUBJECT: Java provider and generic member names avoid actual inherited method conflicts.
+# SUBJECT: Java members avoid keywords and inherited methods while preserving literal siblings.
 set -eu
 scratch=$PWD/workdir
 cp host/Driver.java "$scratch/"

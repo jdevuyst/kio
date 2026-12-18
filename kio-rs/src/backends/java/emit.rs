@@ -29,7 +29,7 @@ use crate::backends::boundary_facade::{
     PreparedBoundaryCallableSite, PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
 };
 use crate::backends::public_names::{
-    FacadeSelector, encode_host_identity, host_module_key, host_name_core, role_adapter_suffix,
+    FacadeSelector, host_module_key, host_name_core, role_adapter_suffix,
 };
 use crate::backends::skin::{FfiDir, fnv1a_64_hex};
 use crate::backends::value_plan::{ValueCapture, ValuePlan, ValueStageShape, ValueUse, ValueUseId};
@@ -1497,11 +1497,11 @@ fn java_field_claim(
         .map(FacadeSelector::source)
         .collect::<Vec<_>>()
         .join("/");
-    let preferred = java_public_item_name(selector.source());
-    let mut forbidden_keys = BTreeSet::new();
-    if owner.is_empty() && shadows_support_package(&preferred) {
-        forbidden_keys.insert(preferred.clone());
-    }
+    let preferred = host_name_core(selector.source());
+    let forbidden_keys = member_exclusions(
+        &preferred,
+        owner.is_empty() && shadows_support_package(&preferred),
+    );
     PublicNameClaim {
         id: format!("java-export-field:module:{owner}:{}", selector.source()),
         scope: format!("java-export-fields:{owner}"),
@@ -1534,7 +1534,7 @@ pub(super) fn java_export_projection(
 
 #[cfg(feature = "cli")]
 fn java_export_preferred(_: crate::backends::return_names::ReturnNameRole, source: &str) -> String {
-    java_public_item_name(source)
+    host_name_core(source)
 }
 fn java_member_family(name: &str) -> String {
     name.trim_end_matches('_').to_owned()
@@ -1567,12 +1567,8 @@ fn method_claim(
     leaf: &str,
     erased: &[bool],
 ) -> crate::backends::public_names::PublicNameClaim {
-    let preferred = java_public_item_name(leaf);
-    let forbidden_keys = if conflicts_with_object(&preferred, erased) {
-        BTreeSet::from([preferred.clone()])
-    } else {
-        BTreeSet::new()
-    };
+    let preferred = host_name_core(leaf);
+    let forbidden_keys = member_exclusions(&preferred, conflicts_with_object(&preferred, erased));
     crate::backends::public_names::PublicNameClaim {
         id,
         scope,
@@ -1595,7 +1591,7 @@ fn export_method_scope(owner: &str) -> String {
 pub(super) fn export_method_family(owner: &str, leaf: &str) -> (String, String) {
     (
         export_method_scope(owner),
-        java_member_family(&java_public_item_name(leaf)),
+        java_member_family(&host_name_core(leaf)),
     )
 }
 
@@ -1667,16 +1663,13 @@ impl JavaFacadeNames {
     }
 }
 
-/// One public Kio value/module component as an injective Java identifier.
-///
-/// Word-cased Java-safe names are direct. A Java keyword or another
-/// unspellable source component uses the disjoint exact `KioItem_` class.
-fn java_public_item_name(source: &str) -> String {
-    let rendered = host_name_core(source);
-    if crate::backends::namespace::java_member_identifier_ok(&rendered) {
-        rendered
+/// Block the illegal spelling itself. The allocator then tries underscores
+/// after reserving preferred names such as a sibling's literal `native_`.
+fn member_exclusions(preferred: &str, conflicts: bool) -> BTreeSet<String> {
+    if conflicts || !crate::backends::namespace::java_member_identifier_ok(preferred) {
+        BTreeSet::from([preferred.to_owned()])
     } else {
-        format!("KioItem_{}", encode_host_identity(source))
+        BTreeSet::new()
     }
 }
 
@@ -1897,13 +1890,15 @@ pub(super) fn java_host_claims(
         let stem = owner_stem(path);
         for (role, scope, preferred) in [
             ("type", "owner-types", owner_type_stem(&stem)),
-            ("getter", "getters", java_public_item_name(&stem)),
+            ("getter", "getters", stem),
         ] {
-            let forbidden_keys = if scope == "owner-types"
-                && (preferred == format!("{handle}Host")
-                    || !crate::backends::skin::native_ascii_component_fits(&format!(
-                        "{handle}Host${preferred}.class"
-                    ))) {
+            let forbidden_keys = if scope == "getters" {
+                member_exclusions(&preferred, false)
+            } else if preferred == format!("{handle}Host")
+                || !crate::backends::skin::native_ascii_component_fits(&format!(
+                    "{handle}Host${preferred}.class"
+                ))
+            {
                 [preferred.to_ascii_lowercase()].into_iter().collect()
             } else {
                 BTreeSet::new()
@@ -1923,7 +1918,7 @@ pub(super) fn java_host_claims(
                 claims.push(PublicNameClaim {
                     id: host_claim(role, path, binding),
                     scope: scope.clone(),
-                    preferred: java_public_item_name(&binding_member(binding, direction)),
+                    preferred: binding_member(binding, direction),
                     is_module: false,
                     is_source: false,
                     forbidden_keys: BTreeSet::new(),
@@ -3872,7 +3867,11 @@ mod tests {
                 .forbidden_keys
                 .is_empty()
         );
-        assert_eq!(java_public_item_name("java"), "java");
+        assert!(
+            export_method_claim("java", "java", &[])
+                .forbidden_keys
+                .is_empty()
+        );
         let package = build_package(&["mod java; pub fn java() -> . { () }"], "bridge { java; }");
         let emitted = lower_package(&package, "pkg", None).expect("module and method java");
         assert!(emitted.handle_java.contains("Ns_M_java java_;"));

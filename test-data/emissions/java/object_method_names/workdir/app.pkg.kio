@@ -11,6 +11,8 @@ bridge {
   finalize;
   clone;
   api;
+  class;
+  class_;
   exposed;
   overloads;
 }

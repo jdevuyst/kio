@@ -137,10 +137,11 @@ impl JavaHistoryIndex {
                     callback_possible = callback_possible || callback_epochs::possible(item);
                     match item {
                         SigItem::ExportFn(f) => {
-                            // A signature change can make a previously legal overload
-                            // conflict. Replay its whole suffix family in that module.
+                            // A keyword or inherited method can take a sibling's
+                            // ordinary spelling. Replay the whole suffix family.
                             let family = export_method_family(&owner, &f.function.name);
-                            if OBJECT_NULLARY_METHODS.contains(&family.1.as_str())
+                            if !crate::backends::namespace::java_member_identifier_ok(&family.1)
+                                || OBJECT_NULLARY_METHODS.contains(&family.1.as_str())
                                 || family.1 == "equals"
                             {
                                 selected.insert(family);

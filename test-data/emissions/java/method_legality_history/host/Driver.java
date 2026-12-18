@@ -9,6 +9,8 @@ public final class Driver implements AppHost {
     var api = App.create(new Driver()).api;
     api.notify_();
     Object token = new Object();
+    api.native_();
+    if (api.native__(token) != token) throw new AssertionError("keyword lost its recorded name");
     if (api.notify__(token) != token) throw new AssertionError("lost recorded name");
     api.toString__();
     if (api.toString_() == null) throw new AssertionError("sibling was displaced");

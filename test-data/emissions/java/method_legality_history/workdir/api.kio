@@ -4,6 +4,10 @@ host fn get_class();
 
 host fn get_class_();
 
+pub fn native() { () }
+
+pub fn native_[T](value: T) -> T { value }
+
 pub fn notify() { () }
 
 pub fn notify_[T](value: T) -> T { value }

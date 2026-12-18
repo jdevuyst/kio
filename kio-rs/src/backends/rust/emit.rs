@@ -6134,9 +6134,7 @@ fn unpack_prepared_public_source_arguments<'a>(
 
 fn rust_parameter_names(site: PreparedBoundaryCallableSite<'_>) -> Vec<String> {
     site.presentation()
-        .native_parameter_names(false, "arg", |name| {
-            (!RUST_STRICT_RESERVED.contains(&name)).then(|| rust_public_ident(name))
-        })
+        .native_parameter_names(false, "arg", |name| Some(rust_public_ident(name)))
 }
 
 fn render_prepared_callable_source_parameters(
@@ -11638,10 +11636,7 @@ fn emit_prepared_host_fn_method(
         }
         HostFnMethodBody::Required => None,
     };
-    out.push_str(&format!(
-        "    fn {}{generic_declaration}(&self",
-        escape_rust_keyword(&method_name)
-    ));
+    out.push_str(&format!("    fn {method_name}{generic_declaration}(&self"));
     if !parameters.is_empty() {
         out.push_str(", ");
         out.push_str(&parameters.join(", "));
@@ -11716,31 +11711,20 @@ fn rust_public_ident(source: &str) -> String {
 }
 
 fn escape_rust_keyword(name: &str) -> String {
-    // `_` is special — Rust disallows it as a raw identifier, but
-    // accepts it bare as the wildcard binder. Pass it through.
-    if name == "_" {
-        return name.to_owned();
-    }
-    // Strict-reserved keywords cannot be raw-identified (`r#self`,
-    // `r#super`, `r#crate`, `r#extern`, `r#Self` are all rejected by
-    // rustc with "<kw> cannot be a raw identifier"). Mangle them to
-    // a fresh `__kio_kw_<keyword>` form that is guaranteed not to
-    // collide with any other emitted identifier.
-    if RUST_STRICT_RESERVED.contains(&name) {
-        return format!("__kio_kw_{name}");
-    }
-    if RUST_KEYWORDS.contains(&name) {
+    // Rust forbids raw paths for these four words. Shift their entire
+    // suffix families once, so independently emitted paths cannot alias
+    // a literal sibling or change when one appears. Leave the wildcard alone.
+    if matches!(
+        name.trim_end_matches('_'),
+        "self" | "Self" | "crate" | "super"
+    ) {
+        format!("{name}_")
+    } else if RUST_KEYWORDS.contains(&name) {
         format!("r#{name}")
     } else {
         name.to_owned()
     }
 }
-
-// Keywords rustc rejects as raw identifiers. The set is small and
-// fixed (per the Rust reference); mangling to `__kio_kw_<kw>` is
-// safe because the underscore-prefix space is reserved-by-convention
-// for emitter internals.
-const RUST_STRICT_RESERVED: &[&str] = &["self", "Self", "crate", "extern", "super"];
 
 const RUST_KEYWORDS: &[&str] = &[
     "as", "async", "await", "break", "const", "continue", "crate", "do", "dyn", "else", "enum",
@@ -11949,6 +11933,20 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
     }
 
     #[test]
+    fn keyword_paths_preserve_literal_suffixes() {
+        for word in ["self", "Self", "crate", "super"] {
+            for count in 0..=4 {
+                let source = format!("{word}{}", "_".repeat(count));
+                assert_eq!(rust_public_ident(&source), format!("{source}_"));
+            }
+        }
+        assert_eq!(rust_public_ident("extern"), "r#extern");
+        assert_eq!(rust_public_ident("extern_"), "extern_");
+        assert_eq!(rust_public_ident("self_test"), "self_test");
+        assert_eq!(escape_rust_keyword("_"), "_");
+    }
+
+    #[test]
     fn export_receiver_names_preserve_source_paths() {
         assert_eq!(
             rust_export_receiver_path(&["foo".to_owned(), "bar".to_owned()]),
@@ -11964,7 +11962,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         );
         assert_eq!(
             rust_export_receiver_path(&["self".to_owned(), "self".to_owned()]),
-            "crate::exports::__kio_kw_self::__kio_kw_Self"
+            "crate::exports::self_::Self_"
         );
     }
 
@@ -13462,7 +13460,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             .expect("existential constructor witness");
         assert!(
             krate.shapes_rs.contains("Witness<__KioHost, A, AN2> {")
-                && witness_constructor.contains("<__kio_kw_Self: crate::shapes::KioType>")
+                && witness_constructor.contains("<Self_: crate::shapes::KioType>")
                 && witness_constructor.contains("AN2"),
             "constructor witnesses must extend, not perturb, the declaration-binder prefix:\n{}\n{witness_constructor}",
             krate.shapes_rs,
@@ -13512,9 +13510,9 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
                     "pub struct Shadow<__KioHost: crate::host::Host, A: crate::shapes::KioType, A: crate::shapes::KioType>",
                 )
                 && krate.shapes_rs.contains(
-                    "struct Keyword<__KioHost: 'static, __kio_kw_Self: ::std::clone::Clone + 'static>",
+                    "struct Keyword<__KioHost: 'static, Self_: ::std::clone::Clone + 'static>",
                 )
-                && krate.shapes_rs.contains("Box<__kio_kw_Self>"),
+                && krate.shapes_rs.contains("Box<Self_>"),
             "public/private newtype headers and payloads must share collision-safe escaped binders:\n{}",
             krate.shapes_rs,
         );

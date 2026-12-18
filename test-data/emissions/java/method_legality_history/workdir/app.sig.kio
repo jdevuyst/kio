@@ -5,6 +5,7 @@ v(1) {
     add {
       mod api {
         host fn get_class[A](value: A);
+        pub fn native();
         pub fn notify();
         pub fn to_string[A](value: A);
       };
@@ -17,6 +18,7 @@ v(2) {
     add {
       mod api {
         host fn get_class_();
+        pub fn native_[T](value: T) -> T;
         pub fn notify_[T](value: T) -> T;
         pub fn to_string_() -> . & .;
       };

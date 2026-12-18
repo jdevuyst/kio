@@ -223,7 +223,10 @@ a retained callback can still use it after the original handle is dropped.
 Source-derived module and value components keep snake case (`my_module`,
 `mk_pair`), and type components use word casing (`Native_token` →
 `NativeToken`). Both preserve outer underscore runs.
-Rust keywords then use the documented raw or reserved identifier escape.
+Call a function named `match` as `r#match()`. Rust disallows that syntax for
+`self`, `Self`, `crate` and `super`. For these words, add an underscore
+even if the name already has trailing underscores. For example, call
+`self` as `self_()` and `self_` as `self__()`.
 Source-readable carrier and slot frames use the same conversion while keeping
 their fixed role and index suffixes; semantic nominal identity is unchanged.
 

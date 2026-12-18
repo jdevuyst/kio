@@ -119,6 +119,14 @@ declarations and generated argument types. Distinct semantic identities must
 remain distinguishable where native lookup requires it; pervasive encoded
 public names are not a substitute for historical allocation.
 
+Check for a manufactured collision too. Two names on different receivers
+or in different modules can coexist unless the host merges their scopes.
+Trace the preferred spelling back through keyword handling and casing.
+Challenge an escape with a literal sibling of that spelling in the same
+generation and in a later one. Verify both references reach their own
+declarations. A private key that leaks into a public spelling also needs
+the [host usability review](../audit-backend-family-conformance/SKILL.md#3-human-usable-host-facade).
+
 Follow an allocated reference through any later qualification, import
 generation, or splitting into files. Check a source declaration sharing a
 spelling with a native library member and with literal or documentation text.

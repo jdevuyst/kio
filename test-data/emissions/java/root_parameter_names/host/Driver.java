@@ -37,12 +37,12 @@ public final class Driver {
     }
     if (!api.getMethod("generic", Object.class).getTypeParameters()[0].getName().equals("Text_")
         || !provider.getMethod("former", Object.class).getTypeParameters()[0].getName().equals("PastValue")
-        || !Arrays.stream(api.getMethod("KioItem_native", Object.class, Object.class).getTypeParameters())
+        || !Arrays.stream(api.getMethod("native_", Object.class, Object.class).getTypeParameters())
             .map(TypeVariable::getName).toList().equals(List.of("String__", "String_"))) {
       throw new AssertionError("lexical method parameters");
     }
     if (!pkg.contacts.echo(new Label("generic")).value().equals("generic")
-        || pkg.contacts.KioItem_native(23, true) != 23
+        || pkg.contacts.native_(23, true) != 23
         || pkg.alpha.keep(17) != 17 || pkg.original.keep(43L) != 43L
         || !pkg.contacts.generic("method binder").equals("method binder")
         || !pkg.contacts.literal().equals(new Label("Ada"))) {

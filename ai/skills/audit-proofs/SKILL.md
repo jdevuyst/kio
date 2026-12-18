@@ -512,8 +512,12 @@ Follow claims to their owners, including library arguments in the
    from its public type through the actual invocation. Check argument
    order, heap changes and independent captures on interleaved calls.
    For [export lookup](../../../verification/lean/KioSurface/Backend.md#joining-a-public-name-to-a-body)
-   check equal signatures with different behavior. Reorder the definitions,
-   change only bodies and verify the observed binding for every host.
+   check both the preferred spelling and any fallback through native lookup.
+   A proof that private keys are unique cannot establish the spelling or
+   usability of the public declaration. Exercise the same spelling family
+   across a sealed change. Check equal signatures with different behavior.
+   Reorder the definitions, change only bodies and verify the observed
+   binding for every host.
    For callbacks, trace the saved binding in each ownership mode.
    Check [closure creation and entry](../../../verification/lean/KioSurface/Backend.md#saving-and-resuming-a-closure)
    against the lexical slots. Challenge a hidden shift of a host slot,

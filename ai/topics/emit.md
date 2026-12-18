@@ -295,6 +295,24 @@ argument types. Do not require encoded kind prefixes or extra namespace layers
 merely to prevent hypothetical cross-kind collisions. Use namespaces when they
 help people navigate the API or express a real native boundary.
 
+Start by writing the interface a host developer would choose. Use the
+host's modules, packages, nested declarations, associated types and
+receiver methods where they give an operation a natural owner. For
+example, when a host can write `contacts.find(key)`, the method need
+not repeat the module name. Check what the host can nest for each role.
+A receiver may own methods even where the language requires a type
+alias at package level. In a shared namespace, start with a short name
+that explains the role and let the existing allocator resolve conflicts.
+
+Check how the first spelling reaches the allocator. For a keyword, an inherited member or a
+collision, try the host's ordinary escape or the backend's existing
+disambiguation rule. Do not prepend a generic tool or item label, expose
+an encoded lookup key or join a declaration's entire path to avoid a
+collision. Keep private identities separate from the names people type.
+For independently derived paths, show that each segment remains distinct
+and readable when a sibling has the escaped spelling. Check the same
+examples at the next sealed version.
+
 Include inherited members in native lookup. Determine whether signatures
 compete using the host's actual parameter grouping, erasure and overload
 rules. Share the decision across the applicable roles and the history

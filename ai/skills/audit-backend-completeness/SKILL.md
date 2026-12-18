@@ -57,6 +57,10 @@ alongside the sum crossing cases. A trace must distinguish the selected
 handler, the payload and when the handler factories run. Credit this as
 execution evidence only for the paths that the case actually crosses.
 
+When a witness supplies a host implementation or names an exported type,
+route its public spellings through the [caller review](../audit-backend-family-conformance/SKILL.md#3-human-usable-host-facade).
+A runner can reproduce an awkward spelling exactly and pass every call.
+
 For each callable adapter follow the [slot proof](../../../verification/lean/KioSurface/Backend.md#how-the-argument-slots-reach-the-body)
 through the actual binder and wrapper. Distinguish an empty source list,
 a synthesized unit and a visible unit. Check the final product, including

@@ -14,6 +14,12 @@ pub fn notify_all() { () }
 
 pub fn to_string() { () }
 
+pub fn native[T](value: T) -> T { value }
+
+pub fn native_() { () }
+
+pub fn native__() { () }
+
 pub fn wait() -> . & . { ((), ()) }
 
 pub fn wait_() { () }

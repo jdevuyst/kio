@@ -1,0 +1,3 @@
+mod build_rust_module_alias_scope_collision/self_;
+
+pub fn super() { () }

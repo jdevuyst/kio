@@ -1208,10 +1208,13 @@ Source-derived public Rust identifiers use
 components retain snake case (`do_work` → `do_work`), while type components
 use word casing (`Native_token` → `NativeToken`). Rust-reserved words require escaping, and
 several lexical type binders sharing one Rust generic scope require
-alpha-renaming. A keyword uses Rust's `r#`
-raw-identifier escape when legal; the strict reserved spellings that Rust
-forbids as raw identifiers use the backend's reserved `__kio_kw_` escape. A
-host calling a Kio fn named `match` calls `pkg.r#match()`. For a repeated type
+alpha-renaming. A keyword uses Rust's `r#` raw identifier syntax when
+legal, as in `pkg.r#match()` and `pkg.r#extern()`. Rust disallows raw
+identifiers for `self`, `Self`, `crate` and `super`. Append one underscore
+to each of these words and to each spelling formed by adding only trailing
+underscores to it. Thus `self` becomes `self_` and `self_` becomes `self__`
+even when only one of the two is present. Independently generated paths
+stay distinct as modules and declarations are added. For a repeated type
 binder spelling, the first binder keeps the readable source spelling and each
 later binder uses a deterministic `__KioType_<binder identity>` spelling. Kio
 type identifiers cannot begin `__`, so that class is outside the image of

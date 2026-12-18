@@ -53,7 +53,7 @@ public final class Driver {
     if (pkg.api.repeatRound(repeated) != repeated) throw new AssertionError("ancestor escape");
     var reserved = new Shapes.Java.Class.Token<String>();
     if (pkg.api.reservedRound(reserved) != reserved) throw new AssertionError("reserved modules");
-    pkg.java_.KioItem_class.java();
+    pkg.java_.class_.java();
     new Shapes.Java.Class.Token<String>().value();
     var deep = new Shapes.A.A_.A__.A___.A____.A_____.A______.A_______.A________.A_________.A__________.A___________.A____________.A_____________.A______________.A_______________.A________________.A_________________.A__________________.A___________________.Token<String>();
     if (pkg.api.deepRound(deep) != deep) throw new AssertionError("bounded deep nominal");

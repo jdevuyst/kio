@@ -5,6 +5,8 @@ public final class Driver implements AppHost {
   private final StringBuilder trace = new StringBuilder();
   private final Integer token = Integer.valueOf(1024);
 
+  @Override public AppHost.Class class__() { return () -> trace.append("module"); }
+  @Override public AppHost.Class_ class_() { return () -> trace.append("sibling"); }
   @Override public AppHost.Clone clone_() { return new AppHost.Clone() {
     @Override public void equals() {}
     @Override public <T> void getClass(T value) {}
@@ -23,14 +25,22 @@ public final class Driver implements AppHost {
     @Override public void notify_() {}
     @Override public void notifyAll_() {}
     @Override public void toString_() {}
+    @Override public void native__() { trace.append("keyword"); }
+    @Override public void native_() { trace.append("literal"); }
     @Override public void wait__() { trace.append("first"); }
     @Override public void wait_() { trace.append("second"); }
   }; }
   public static void main(String[] args) {
     var driver = new Driver();
     var app = App.create(driver);
+    app.class__.run();
+    app.class_.run();
     app.api.ping();
     app.clone.relay(driver.token);
+    app.exposed.native_();
+    app.exposed.native__();
+    if (app.exposed.native___(driver.token) != driver.token)
+      throw new AssertionError("keyword captured a sibling");
     app.exposed.clone_();
     app.exposed.finalize_();
     app.exposed.getClass_();
@@ -48,7 +58,7 @@ public final class Driver implements AppHost {
       throw new AssertionError("wrong overload");
     app.overloads.equals();
     if (app.overloads.clone_() == null) throw new AssertionError("clone lost its result");
-    if (!"firstsecondboxed".contentEquals(driver.trace)) throw new AssertionError(driver.trace);
+    if (!"modulesiblingfirstsecondkeywordliteralboxed".contentEquals(driver.trace)) throw new AssertionError(driver.trace);
     System.out.println("inherited method names remain legal");
   }
 }
