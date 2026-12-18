@@ -85,8 +85,8 @@ A different root such as `other/api` lives in `Greeter.Modules.Other.Api`.
 Host capability classes follow the same owner under `Greeter.Host`, and a
 nominal's public members live under `Greeter.Types.<owner>.<type>`. Ordinary
 entry names use Haskell casing (`round_trip` → `roundTrip`); trailing source
-underscores become primes (`round_trip_` → `roundTrip'`). Exceptional reserved
-names have fixed escapes. The [item-naming rules](../../specs/backends/haskell.md#item-naming)
+underscores become primes (`round_trip_` → `roundTrip'`). A reserved word
+gets an extra prime, so `data` becomes `data'` and `data_` becomes `data''`. The [item-naming rules](../../specs/backends/haskell.md#item-naming)
 make these choices independent of unrelated declarations.
 
 ### Building the sources yourself

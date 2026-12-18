@@ -610,11 +610,11 @@ source-component mapping.
 
 Public value names use lower camel case; every trailing source underscore
 becomes one terminal prime: `round_trip` → `roundTrip`, `round_trip_` →
-`roundTrip'`, and `round_trip__` → `roundTrip''`. A source-leading underscore
-or a target reserved value name uses `k'` followed by exact source spelling:
-`_value` → `k'_value`, `case` → `k'case`. Reserved names include contextual
-keywords used by generated source extensions. The escape class has an
-internal prime and is disjoint from normal names' terminal prime run.
+`roundTrip'`, and `round_trip__` → `roundTrip''`. If the stem is a reserved Haskell word,
+including a contextual keyword used by the generated extensions, append
+one more prime. Thus `data` becomes `data'` and `data_` becomes `data''`,
+even when only one of the two occurs. A leading underscore uses `k'`
+followed by the exact source spelling, as in `_value` → `k'_value`.
 
 Types use title camel case and the same terminal-prime rule: `Foo_bar_` →
 `FooBar'`. A leading underscore uses `K'` plus exact source spelling. Owner

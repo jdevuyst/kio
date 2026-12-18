@@ -27,7 +27,7 @@ import qualified BuildHaskellAbiNameCollisions.Types.Modules.Slot0.Y as Y
 
 data HostTypes = HostTypes (IORef [String])
 instance HostAB.Types HostTypes where
-  type Token HostTypes = ()
+  type Token HostTypes = Int
 instance HostMarked.Types HostTypes where
   type Edge HostTypes = Int
 instance HostTrailing.Types HostTypes where
@@ -36,6 +36,8 @@ instance HostSlot.Types HostTypes where
   type Value HostTypes = Int
 instance HostAB.Host HostTypes IO where
   f _ = pure
+  class' _ value = pure (value + 1)
+  class'' _ value = pure (value * 2)
 instance HostMarked.Host HostTypes IO where
   g (HostTypes calls) value = do
     modifyIORef' calls (++ ["a/_b.g"])
@@ -68,6 +70,9 @@ main = do
   observed <- readIORef calls
   unless (first == 11 && second == 20 && observed == ["a/_b.g", "a_/b.g"]) $
     fail (show (first, second, observed))
+  one <- AB.data' package 6
+  two <- AB.data'' package 6
+  unless ((one, two) == (7, 12)) $ fail (show (one, two))
   AB.c package
   A.bC package
   TypeAB.mk package

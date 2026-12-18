@@ -110,8 +110,8 @@ pub(super) fn value_name(source: &str) -> String {
         return format!("k'{source}");
     }
     let mut name = camel_words(source, false);
-    if is_reserved_value(&name) {
-        name = format!("k'{source}");
+    if is_reserved_value(name.trim_end_matches('\'')) {
+        name.push('\'');
     }
     name
 }
@@ -198,10 +198,12 @@ mod leaf_tests {
             ("foo_bar_", "fooBar'"),
             ("foo_bar__", "fooBar''"),
             ("_foo", "k'_foo"),
-            ("case", "k'case"),
-            ("by", "k'by"),
+            ("case", "case'"),
+            ("by", "by'"),
             ("as", "as"),
-            ("case_", "case'"),
+            ("case_", "case''"),
+            ("case__", "case'''"),
+            ("data_", "data''"),
             ("a1_b2", "a1B2"),
         ] {
             assert_eq!(value_name(source), expected);

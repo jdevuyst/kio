@@ -4,4 +4,12 @@ host type Token;
 
 host fn f(value: Token) -> Token;
 
+host fn class(value: Token) -> Token;
+
+host fn class_(value: Token) -> Token;
+
+pub fn data(value: Token) -> Token { class(value) }
+
+pub fn data_(value: Token) -> Token { class_(value) }
+
 pub fn c(value: .) { value }

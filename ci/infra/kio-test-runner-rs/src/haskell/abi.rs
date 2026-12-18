@@ -77,7 +77,7 @@ pub(crate) fn public_value_name(source: &str) -> String {
     }
     name.extend(std::iter::repeat_n('\'', source.len() - stem.len()));
     if matches!(
-        name.as_str(),
+        name.trim_end_matches('\''),
         "by" | "case"
             | "class"
             | "data"
@@ -108,10 +108,9 @@ pub(crate) fn public_value_name(source: &str) -> String {
             | "using"
             | "where"
     ) {
-        format!("k'{source}")
-    } else {
-        name
+        name.push('\'');
     }
+    name
 }
 
 /// Associated type leaf in an owner capability class.
@@ -154,7 +153,9 @@ mod public_name_tests {
             ("foo_bar_", "fooBar'"),
             ("foo_bar__", "fooBar''"),
             ("_foo", "k'_foo"),
-            ("case", "k'case"),
+            ("case", "case'"),
+            ("case_", "case''"),
+            ("data_", "data''"),
         ] {
             assert_eq!(public_value_name(source), expected);
         }
