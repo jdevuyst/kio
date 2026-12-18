@@ -24,6 +24,11 @@ evidence out of public messages. Record the source, who decided, the outcome
 and the evidence. Split independent choices, combine duplicates and add new
 suggestions as they arise.
 
+Before relying on a private summary as approval, trace the decision to
+what the maintainer actually said. Preserve the distinction between a
+suggestion and a decision when updating the notes. Label the agent’s own
+conclusions and leave unsupported claims of approval open.
+
 - **Open** includes adopted work awaiting implementation or verification.
 - **Pending decision** needs a question with a recommendation, tradeoffs and
   alternatives. Continue independent work while waiting.

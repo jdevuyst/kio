@@ -6465,15 +6465,9 @@ fn resolve_called_fn(mangled: &str, module_key: &str, package: &Package<Routed>)
     module_fn_mangled(module_key, mangled)
 }
 
-/// Resolve a `LowQualifiedModuleCall` (`<alias>.<fn>` from `import <pkg>/<mod>
-/// as <alias>;`) to the called fn's top-level mangled name. The lower pass
-/// resolves the callee to a concrete module: for the recognized case
-/// `mangled` is `<target-module-slash-path>.<member>` and `alias` is the
-/// same slash path (see `route::lower_exact_module_fn_call`); for
-/// the unrecognized-placeholder case `mangled` is `<user-alias>.<member>`
-/// and the user alias resolves through the calling module's
-/// `import … as <alias>;` map. Either way the result uses the resolved module
-/// and member identity, not the alias spelling.
+/// A normal qualified call carries the caller's import alias. An exact
+/// call can already carry the target module path. Both must identify the
+/// same declaration when effects and constraints propagate to callers.
 fn resolve_qualified_called_fn(
     alias: &str,
     mangled: &str,

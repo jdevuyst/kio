@@ -1,7 +1,109 @@
 import KioPrime.Opening
+import KioPrime.LinkedGrowth
 import KioPrime.Source
 
 open Kio.Prime
+
+namespace ExtraExport
+open Kio.Prime.Host Kio.Prime.Normalization.Modules
+
+private def fn := Ty.binary .arrow .unit .unit
+private def old : Layout := [(30, fn), (31, fn)]
+private def added : UnitPlan := ⟨old, [(50, ⟨fn, .lam .unit (.app (.var 1) (.var 0))⟩)]⟩
+private def proxy : Code := [(40, ⟨fn, .lam .unit (.app (.var 1) (.var 0))⟩)]
+private def uses : Layout := [(31, fn)]
+private def more : Layout := [(50, fn), (31, fn)]
+private def before := [UnitPlan.mk uses proxy]
+private def afterAdd := [added, UnitPlan.mk more (reindex (locate uses more) proxy)]
+private def client : Layout := [(40, fn)]
+private def both : Layout := [(50, fn), (40, fn)]
+private def ask := Term.app (.var 0) .unit
+
+theorem unchanged : linked old before client ask = linked old afterAdd client ask := by
+  have cover : uses ⊆ old := by
+    intro i h
+    simp [uses] at h
+    simp [h, old]
+  have fresh : ∀ u ∈ [added], ∀ d ∈ u.code, d.1 ∉ old.map Prod.fst := by
+    simp [added, old]
+  have reordered : uses ⊆ more := by
+    intro i h
+    simp [uses] at h
+    simp [h, more]
+  have scope : more ⊆ available old [added] := by
+    intro i h
+    simp [more] at h
+    rcases h with rfl | rfl <;> decide +kernel
+  have finalScope : client ⊆ available old before := by
+    intro i h
+    simp [client] at h
+    rw [h]
+    decide +kernel
+  exact (inserted (k := fun _ => none) (ys := old) (us := [])
+    (vs := [added]) (ws := before) (zs := afterAdd.tail) (t := .unit)
+    .done (.next (List.Subset.refl _) rfl .done) fresh
+    (.next cover rfl .done) (.next reordered scope .done) finalScope rfl).2.2
+
+example : History (linked old afterAdd both (widen client both ask)) [] [(.var 1, .unit)] none := by
+  have grow : client ⊆ both := by
+    intro i h
+    simp [client] at h
+    simp [both, h]
+  have scope : both ⊆ available old afterAdd := by
+    intro i h
+    simp [both] at h
+    rcases h with rfl | rfl <;> decide +kernel
+  have first : History (linked old before client ask) [] [(.var 1, .unit)] none :=
+    .localStep (.step (c := id) (.hole) (.beta (a := .unit) (b := .app (.var 2) (.var 0)) (x := .unit) .unit))
+      (.wait (c := id) (f := .var 1) (x := .unit) .hole .item .unit)
+  exact (sameRequests (k := fun _ => none) (t := .unit) unchanged grow scope rfl first).2.1
+
+-- Reuse of the original slot number still typechecks, but calls host 30.
+example : infer (fun _ => none) [] (types both) ask = some .unit := rfl
+example : linked old afterAdd both ask =
+    .app (.lam .unit (.app (.var 1) (.var 0))) .unit := rfl
+
+private def portName (ports : Layout) (slot : Nat) : IO String := do
+  let some (key, _) := ports[slot]? | throw (IO.userError "missing forwarding declaration")
+  match key with
+  | 30 => return "first"
+  | 31 => return "second"
+  | _ => throw (IO.userError "unknown host operation")
+
+private def forwarding (ports : Layout) (entries : Code) : IO String := do
+  let [(_, ⟨_, .lam _ (.app (.var (slot+1)) (.var 0))⟩)] := entries
+    | throw (IO.userError "expected one forwarding function")
+  portName ports slot
+
+def cases (root : System.FilePath) : IO Unit := do
+  for grow in [false, true] do
+    let dir := root / s!"forward-{grow}"
+    IO.FS.createDirAll dir
+    let extra := if grow then "import extra { fn intercept }\n" else ""
+    let plan := if grow then afterAdd else before
+    let deps := if grow then both else client
+    let body := if grow then widen client both ask else ask
+    let .app (.lam _ (.app (.var (slot+1)) (.var 0))) .unit := linked old plan deps body
+      | throw (IO.userError "expected a call through one provider")
+    let target ← portName old slot
+    let relay ← forwarding uses proxy
+    let intercepted ← forwarding old added.code
+    IO.FS.writeFile (dir / "ports.kio") ("mod ports;\n" ++
+      "pub host fn first(x: .) -> .;\npub host fn second(x: .) -> .;\n")
+    if grow then
+      IO.FS.writeFile (dir / "extra.kio") ("mod extra;\nimport ports as ops;\n" ++
+        "pub fn intercept(x: .) -> . { ops." ++ intercepted ++ "(x) }\n")
+    IO.FS.writeFile (dir / "provider.kio") ("mod provider;\n" ++ extra ++
+      "import ports as ops;\npub fn send(x: .) -> . { ops." ++ relay ++ "(x) }\n")
+    IO.FS.writeFile (dir / "client.kio") ("mod client;\n" ++ extra ++
+      "import provider { fn send }\nimport ports { fn " ++ target ++ " as expected }\n" ++
+      "pub fn probe() -> . { send(()) }\n")
+    IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { ports; client }\nbuild { cache (); }\n"
+    IO.FS.writeFile (dir / "expected.exit") "0\n"
+    IO.FS.writeFile (dir / "expected.equiv")
+      "equiv same() { probe(); expected(()) }\n"
+
+end ExtraExport
 
 -- Specialize a polymorphic host function and wait for its reply before
 -- binding the second component of a pair.
@@ -112,6 +214,30 @@ example : ¬ Host.Responses (fun _ => none) [] [(.unit, .unit)] [.var 0] := by
   cases bad with
   | var missing => contradiction
 
+-- The two ports have the same type. Swapping them passes the reply
+-- check but does not describe an execution of this pair.
+private def unitPorts := [Ty.binary .arrow .unit .unit, Ty.binary .arrow .unit .unit]
+private def both := Term.pair (.app (.var 0) .unit) (.app (.var 1) .unit)
+private def reversed : List (Term × Term) := [(.var 1, .unit), (.var 0, .unit)]
+
+example : ∃ u, Execution.Steps (Host.Exchange (fun _ => none) unitPorts) both u ∧
+    Host.Endpoint (fun _ => none) unitPorts product u ∧
+    Host.History u [] [(.var 1, .unit)] none := by
+  have trace : Host.History both [.unit] [(.var 0, .unit), (.var 1, .unit)] none :=
+    .answer (.pairLeft .hole) .item .unit .unit (.wait (.pairRight .unit .hole) .item .unit)
+  exact trace.checked (infer_sound _ rfl) ⟨[.unit], rfl, rfl⟩
+
+example : Host.Responses (fun _ => none) unitPorts reversed [.unit, .unit] :=
+  ⟨[.unit, .unit], rfl, rfl⟩
+
+example : ¬ Host.History both [.unit, .unit] reversed v := by
+  have left : Host.History both [] [(.var 0, .unit)] none :=
+    .wait (.pairLeft .hole) .item .unit
+  intro wrong
+  have impossible := left.prefix wrong (j := 0) (by decide) (by decide) rfl
+  change [(Term.var 0, Term.unit)] = [(.var 1, .unit)] at impossible
+  cases impossible
+
 example : Execution.Steps Host.Local
     (waiting (Nominal.invoke hidden [.unit, .bottom] (.var 1) .unit (.var 0)))
     (waiting (.app (.tapp (.tapp (.var 0) .unit) .bottom) (.var 1))) :=
@@ -142,6 +268,10 @@ example :
 
 #print axioms Host.eraseLinked
 #print axioms Host.freshClient
+#print axioms Host.typedSlots
+#print axioms Host.inserted
+#print axioms Host.sameRequests
+#print axioms ExtraExport.unchanged
 #print axioms Host.loaded
 #print axioms Host.trim
 #print axioms Host.localResult
@@ -149,6 +279,9 @@ example :
 #print axioms Host.segment
 #print axioms Host.client
 #print axioms Host.History.withhold
+#print axioms Host.History.determined
+#print axioms Host.History.prefix
+#print axioms Host.History.checked
 #print axioms Host.Responses.pair
 #print axioms Host.Responses.count
 #print axioms Host.record
@@ -189,5 +322,6 @@ private def constructors (file : System.FilePath) : IO Unit := do
   IO.FS.writeFile file rows
 
 def main (args : List String) : IO Unit := do
-  let [file] := args | throw (IO.userError "expected a constructor comparison file")
+  let [file, root] := args | throw (IO.userError "expected a constructor table and sample directory")
+  ExtraExport.cases root
   constructors file

@@ -288,4 +288,65 @@ theorem specialize (σ : Nat → Ty) (closed : ∀ i, dep (σ i) = none)
     stage i (subst σ t) = (stage i t).fill σ := by
   simp [stage, stable σ closed, bindAt, Plan.fill]
 
+
+/- A native family closes one binder after closing its children. Its
+   descriptor is a name with a vector of captures. A partial application
+   has the same form, with the previous constructor and one argument.
+   Tags distinguish constructors and carry no free variables. -/
+inductive Marker where
+  | var (id : Nat)
+  | named (tag : Nat) (args : List Marker)
+
+def mentions (j : Nat) : Marker → Bool
+  | .var k => j == k
+  | .named _ args => args.any (mentions j)
+
+def captures (i : Nat) : Marker → List Marker
+  | .var k => if i == k then [] else [.var k]
+  | .named tag args =>
+    if args.any (mentions i) then args.flatMap (captures i)
+    else [.named tag args]
+
+theorem visible (i j : Nat) (m : Marker) :
+    (∃ a ∈ captures i m, mentions j a = true) ↔ mentions j m = true ∧ j ≠ i := by
+  cases m with
+  | var k =>
+    by_cases h : i = k <;> simp [captures, mentions, h] <;> grind
+  | named tag args =>
+    rw [captures]
+    split
+    · simp only [List.mem_flatMap, mentions, List.any_eq_true]
+      constructor
+      · rintro ⟨a, ⟨child, mem, ha⟩, found⟩
+        obtain ⟨yes, ne⟩ := (visible i j child).mp ⟨a, ha, found⟩
+        exact ⟨⟨child, mem, yes⟩, ne⟩
+      · rintro ⟨⟨child, mem, yes⟩, ne⟩
+        obtain ⟨a, ha, found⟩ := (visible i j child).mpr ⟨yes, ne⟩
+        exact ⟨a, ⟨child, mem, ha⟩, found⟩
+    · rename_i h
+      by_cases eq : j = i
+      · simp [eq, mentions, h]
+      · simp [eq]
+termination_by sizeOf m
+decreasing_by
+  all_goals
+    have := List.sizeOf_lt_of_mem mem
+    simp only [Marker.named.sizeOf_spec]
+    omega
+
+/-- Applying an enclosing binder must still see precisely the free
+    variables, however many families have already been closed. -/
+def pack (tag binder : Nat) (m : Marker) : Marker := .named tag (captures binder m)
+
+theorem outside_pack (tag i j : Nat) (m : Marker) :
+    mentions j (pack tag i m) = true ↔ mentions j m = true ∧ j ≠ i := by
+  simp only [pack, mentions, List.any_eq_true, visible]
+
+theorem outside_many (stages : List (Nat × Nat)) (m : Marker) (j : Nat) :
+    mentions j (stages.foldl (fun x s => pack s.1 s.2 x) m) = true ↔
+    mentions j m = true ∧ j ∉ stages.map Prod.snd := by
+  induction stages generalizing m with
+  | nil => simp
+  | cons s tail ih => simp [ih, outside_pack, and_assoc]
+
 end Kio.Backend.Carrier

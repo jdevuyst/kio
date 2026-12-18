@@ -1,4 +1,4 @@
-import KioSurface.BackendSpelling
+import KioSurface.NominalKey
 
 open Kio.Backend.Spelling
 
@@ -9,6 +9,9 @@ open Kio.Backend.Spelling
 #print axioms path
 #print axioms member
 #print axioms modules
+#print axioms Kio.Backend.NominalKey.component
+#print axioms Kio.Backend.NominalKey.exactName
+#print axioms Kio.Backend.NominalKey.identity
 
 namespace SpellingExamples
 
@@ -33,7 +36,9 @@ def write (stream : IO.FS.Handle) (xs : List Nat) : IO Unit := do
   let cased := segments path
   let joined := showName (cased.map ([47].intercalate ·))
   let key := showName (cased.map (moduleKey framed path))
-  stream.putStrLn s!"{text xs} {value} {typeName} {joined} {key}"
+  let moduleFrame := showName (Kio.Backend.NominalKey.key path [84, 95, 120])
+  let typeFrame := showName (Kio.Backend.NominalKey.key [[97], [98]] xs)
+  stream.putStrLn s!"{text xs} {value} {typeName} {joined} {key} {moduleFrame} {typeFrame}"
 
 end SpellingExamples
 
@@ -42,6 +47,8 @@ open SpellingExamples
 def main (args : List String) : IO Unit := do
   let [file] := args | throw (IO.userError "expected spelling table")
   IO.FS.withFile file .write fun stream => do
+    write stream ("twelve_chars/path_ten/a/b/c/d/e/f/g/h/i/j".toList.map Char.toNat)
+    write stream ("_Long_type_name__".toList.map Char.toNat)
     for length in [:7] do
       for name in words length do write stream name
     for i in [:26] do

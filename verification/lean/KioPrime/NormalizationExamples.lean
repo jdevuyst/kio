@@ -282,6 +282,48 @@ open Linkage
 #print axioms Linkage.realizes
 #print axioms Linkage.package
 
+#print axioms Intrinsic.Binding.closed
+#print axioms Intrinsic.Binding.typed
+#print axioms Intrinsic.injection_call
+#print axioms Intrinsic.pair_call
+#print axioms Intrinsic.fst_call
+#print axioms Intrinsic.snd_call
+#print axioms Intrinsic.either_call
+#print axioms Intrinsic.branch_call
+#print axioms Intrinsic.logical_call
+
+namespace Saved
+private def slots := Expr.cons Intrinsic.eitherValue Expr.var
+private def imports := [("__either__", Sums.eliminationScheme)]
+private def context := imports.map Prod.snd
+private theorem provided : Bindings (fun _ => none) (fun _ => trivial) nest context slots :=
+  .prepend (.external []) (.intrinsic .either)
+
+private def secondType := Ty.binary .product .unit .unit
+private def client (swap : Bool) : Entry :=
+  let a := if swap then secondType else .unit
+  let b := if swap then Ty.unit else secondType
+  let call := Term.app (.tapp (.tapp (.var 0) b) .unit) (.var 1)
+  ⟨Sums.eliminationType .unit secondType .unit,
+    .lam (.binary .product (.binary .sum .unit secondType)
+      (.binary .product (.binary .arrow .unit .unit) (.binary .arrow secondType .unit)))
+      (.letE (.tapp (.var 1) a) call)⟩
+
+example : accepts (fun _ => none) context [client true] = false := by decide +kernel
+
+theorem terminates : Acc (fun u v => Unfolding.Reduce
+    (Unfolding.definitions (Unfolding.imports slots) [client false]) v u)
+    (erase (.var 0)) := by
+  apply Unfolding.package nest covered _ provided (k := fun _ => none)
+    _ (t := (client false).signature)
+  · decide +kernel
+  · intro m; cases m; decide +kernel
+  · decide +kernel
+
+#print axioms terminates
+
+end Saved
+
 namespace Vault
 private def pick (i : Nat) := if i = 0 then some () else none
 private def base : Env := fun _ => trivial
@@ -376,18 +418,19 @@ private def renderEntry (names : List String) (d : Entry) : String := Id.run do
   return "pub fn " ++ name ++ binders ++ "(x: " ++ Source.typeIn scope domain ++ ") -> " ++
     Source.typeIn scope codomain ++ " { " ++ value ++ " }"
 
-private def sample (root : System.FilePath) (label : String) (ds : List Entry) : IO Unit := do
+private def sample (root : System.FilePath) (label : String) (ds : List Entry)
+    (imports : List (String × Ty) := []) : IO Unit := do
   let dir := root / ("declarations-" ++ label)
   if ← dir.pathExists then throw (IO.userError s!"duplicate declaration case {label}")
   IO.FS.createDirAll dir
-  let mut names := []
+  let mut names := imports.map Prod.fst
   let mut text := "mod api;\nimport __intrinsics__;\n"
   for d in ds do
     text := text ++ renderEntry names d ++ "\n"
     names := ("f" ++ toString names.length) :: names
   IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
   IO.FS.writeFile (dir / "api.kio") text
-  let ok := accepts (fun _ => none) [] ds
+  let ok := accepts (fun _ => none) (imports.map Prod.snd) ds
   IO.FS.writeFile (dir / "expected.exit") (if ok then "0\n" else "14\n")
   unless ok do IO.FS.writeFile (dir / "expected.diagnostic") "type mismatch\n"
 
@@ -411,6 +454,8 @@ def main (args : List String) : IO Unit := do
   Vault.compare root "opened" false false
   Vault.compare root "wrong-mk" true false
   Vault.compare root "wrong-get" false true
+  sample root "saved" [Saved.client false] Saved.imports
+  sample root "swapped" [Saved.client true] Saved.imports
   sample root "linked" (entries pairType)
   sample root "extended" (entries pairType ++ [extra])
   sample root "wrong-argument" (entries .unit)

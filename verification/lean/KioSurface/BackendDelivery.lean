@@ -183,6 +183,107 @@ private theorem entry_of_lookup (env : Entries) (seen : resolve key env = some o
       exact List.mem_cons.mpr (.inl (by simp [eq, seen]))
     · exact List.mem_cons_of_mem _ (ih (by simpa [resolve, eq] using seen))
 
+private theorem absent {order : Entries} (table : Nat → Option A) (print : A → B)
+    (missing : ∀ owner, (key, owner) ∈ order → table owner = none) :
+    readKey key (render table print order) = none := by
+  induction order with
+  | nil => rfl
+  | cons row more ih =>
+    obtain ⟨k, owner⟩ := row
+    have tail := ih (fun i mem => missing i (List.mem_cons_of_mem _ mem))
+    cases hit : table owner with
+    | none => simpa [render, hit] using tail
+    | some d =>
+      have different : key ≠ k := by
+        intro eq
+        subst k
+        have bad := missing owner (List.mem_cons_self ..)
+        rw [bad] at hit
+        contradiction
+      simpa [render, hit, readKey, different] using tail
+
+private theorem read_export (table : Nat → Option A) (print : A → B)
+    (consistent : References.Coherent names) (order : names.Perm rows) (key : Nat) :
+    readKey key (render table print rows) =
+      ((resolve key names).bind table).map print := by
+  cases lookup : resolve key names with
+  | none =>
+    apply absent
+    intro i mem
+    have found := consistent key i (order.mem_iff.mpr mem)
+    rw [lookup] at found
+    contradiction
+  | some owner =>
+    cases entry : table owner with
+    | none =>
+      simp only [Option.bind_some, entry, Option.map_none]
+      apply absent
+      intro i mem
+      cases Option.some.inj (lookup.symm.trans (consistent _ _ (order.mem_iff.mpr mem)))
+      exact entry
+    | some d =>
+      simpa [entry] using Package.retrieve table print consistent order
+        (entry_of_lookup _ lookup) entry
+
+/-- Ask for any public key, even one that no longer occurs. The bytes
+    selected at the package boundary either expose both parts of the
+    current export or expose neither. -/
+theorem lookup {table : Nat → Option (Export P)} {tag : P → Q}
+    {print : Nat → Page Q → Bytes} {parse : Nat → Bytes → Option (Page Q)} {pages : Plan Q}
+    (layout : LayoutOk table tag names (pages.map Prod.snd))
+    (consistent : References.Coherent names)
+    (unique : (pages.map Prod.fst).Nodup)
+    (reads : ∀ k p, (k,p) ∈ pages → parse k (print k p) = some p)
+    (order : (save print pages).Perm writes) (key : Nat) :
+    let ps := load parse (writeAll writes) (pages.map Prod.fst)
+    let entry := (resolve key names).bind table
+    readKey key (ps.flatMap Page.signature) = entry.map declare ∧
+    readKey key (ps.flatMap Page.code) = entry.map (compileBody tag) := by
+  obtain ⟨ds, left, decl⟩ := layout.declarations
+  obtain ⟨bs, right, impl⟩ := layout.definitions
+  dsimp only
+  rw [restored unique reads order, decl, impl]
+  exact ⟨read_export _ _ consistent left _, read_export _ _ consistent right _⟩
+
+private theorem renderedKeys {names : Entries} (table : Nat → Option A) (print : A → B)
+    (order : names.Perm rows)
+    (present : ∀ k i, (k,i) ∈ names → (table i).isSome) :
+    (names.map Prod.fst).Perm ((render table print rows).map Prod.fst) := by
+  refine (order.map Prod.fst).trans (List.Perm.of_eq ?_)
+  have allRows := fun k i h => present k i (order.mem_iff.mpr h)
+  clear order present
+  induction rows with
+  | nil => rfl
+  | cons p rows ih =>
+    obtain ⟨k,i⟩ := p
+    obtain ⟨d,hit⟩ := Option.isSome_iff_exists.mp (allRows k i (List.mem_cons_self ..))
+    have tail := ih fun j n h => allRows j n (List.mem_cons_of_mem _ h)
+    simp [render, hit] at tail ⊢
+    exact tail
+
+private theorem uniqueKeys (consistent : References.Coherent names)
+    (once : (names.map Prod.snd).Nodup) : (names.map Prod.fst).Nodup := by
+  rw [List.Nodup, List.pairwise_map] at once ⊢
+  refine once.imp_of_mem ?_
+  intro a b left right different same
+  have found := consistent a.1 a.2 left
+  rw [same, consistent b.1 b.2 right] at found
+  exact different (Option.some.inj found.symm)
+
+/-- Visible exports have exactly one public signature and one body,
+    even if they are enumerated in different orders. -/
+theorem inventory {table : Nat → Option (Export P)} {tag : P → Q}
+    (layout : LayoutOk table tag names ps)
+    (consistent : References.Coherent names) (once : (names.map Prod.snd).Nodup)
+    (present : ∀ k i, (k,i) ∈ names → (table i).isSome) :
+    let keys := names.map Prod.fst
+    keys.Nodup ∧ keys.Perm ((ps.flatMap Page.signature).map Prod.fst) ∧
+      keys.Perm ((ps.flatMap Page.code).map Prod.fst) := by
+  obtain ⟨ds, left, decl⟩ := layout.declarations
+  obtain ⟨bs, right, impl⟩ := layout.definitions
+  rw [decl, impl]
+  exact ⟨uniqueKeys consistent once, renderedKeys _ _ left present, renderedKeys _ _ right present⟩
+
 /-- A client keeps the key and signature it obtained earlier. Unrelated
     owners may be withdrawn. The surviving export can have a new body,
     which is the one whose execution must agree with the host call. -/

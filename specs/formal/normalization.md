@@ -326,7 +326,28 @@ cannot rule out an infinite sequence of lookups.
 
 [Unfolding.lean](../../verification/lean/KioPrime/Unfolding.lean) uses a
 table of optional bodies. Bindings for locals and opaque host operations
-have no body. A constructor or accessor supplies its closed implementation.
+have no body. A constructor, accessor or intrinsic supplies its closed
+implementation.
+
+An intrinsic can reach a call through a saved value. For example, a
+program may bind `__either__[A]` and supply the other two types later.
+[Intrinsic.Binding](../../verification/lean/KioPrime/IntrinsicValues.lean)
+links each of the ten [intrinsic schemes](prime.md#24-intrinsic-typing)
+before the first ordinary type application. For a Boolean operation,
+the caller of the theorem must first supply the concrete Boolean role.
+`Binding.typed` shows membership at the whole scheme, including the
+remaining type binders. `Binding.closed` shows why lookup beneath a
+local binder cannot capture that binder.
+
+`either_call` consumes three type stages and one product. It contracts
+to the selected handler applied to its payload. The other call proofs
+cover the two injections, pair construction and projections, branching,
+and both outcomes of each short-circuit operation. Absurd elimination
+has no source head step. Its encoding retains the operand at bottom.
+`Saved.terminates` applies the package theorem to the saved dispatch.
+Both compilers check the same client and reject a swap of the two
+distinct payload types.
+
 An ordinary declaration can refer to earlier entries. Inserting a slot
 shifts the free references of every body, including the new one.
 
@@ -521,11 +542,48 @@ unanswered request, with a typed application. Withholding an earlier
 reply keeps the calls through its own request and removes every later
 observation. This [same record drives the closure machine](../../verification/lean/KioSurface/Backend.md#replaying-calls-from-a-linked-client).
 
+Two requests may have the same type. For a pair of calls to different
+unit operations, checking the replies alone would also accept the calls
+in reverse order. [Request order](../../verification/lean/KioPrime/RequestOrder.lean)
+rules that out. Inspecting the expression identifies the next local
+step or the request and its continuation. Induction on the recorded
+execution then proves that the same replies give exactly the same calls
+and outcome (`History.determined`). Two histories that agree on their
+first `j` replies agree through request `j + 1` whenever both reach it,
+even if one stops there (`History.prefix`).
+
+Conversely, start with a well-typed expression and a history admitted
+by the evaluation rules. Check the types of just the answered calls
+and their replies. `History.checked` reconstructs a typed execution
+that ends at the recorded value or the one outstanding request. At
+each answered call it obtains the result type from the application
+and plugs the checked reply into that call's context.
+
 This is the explicit term judgment. A reference must resolve to its
 declared port, and a native response must actually represent its result
 type. The [backend argument](../../verification/lean/KioSurface/Backend.md#declared-results-of-effectful-calls)
 checks the latter obligation at the representation boundary. The model's
 external replies do not perform silent unfolding of definitions.
+
+### Returning a callback without invoking it
+
+A client can return a function that calls the host without needing a
+reply during evaluation. In the [linked evaluation proof](../../verification/lean/KioSurface/LocalEvaluation.lean),
+`certify` checks each marked function against its predecessors, starting
+with no trusted external ports. A marked function can invoke its own
+argument. It cannot capture a host operation, even under a type binder.
+Installing a function shifts older bindings. The strong purity test
+therefore implies that substitution leaves no free host references.
+
+`inspect` resolves the client's imports before applying the weak test.
+This test permits a reference to a host operation in a returned function.
+At an application it requires both the callee and the argument to pass
+the strong test. Specialization also counts as an application. After
+linking, each invocation typechecks in the empty term context. A local
+step preserves this property, including substitution for a let binding.
+Consequently the next redex can never be a host call. By normalization
+the client returns a value of its inferred type. `delivered` transfers
+that empty history and the lowered result to the closure machine.
 
 ### Opening a reply without changing its payload
 
@@ -627,6 +685,33 @@ origin assignment justify this premise separately. The result concerns
 the meaning of a linked expression under substitution, without asserting
 that two arbitrary interactions with an external host get equal replies.
 
+[Typed growth](../../verification/lean/KioPrime/LinkedGrowth.lean)
+compares the actual terms before erasure. First link the shared prefix.
+Insert a block of checked declarations whose identities are fresh for
+that prefix. The new definitions can refer to earlier bindings. Old
+references still select the earlier definitions. `typedSlots` proves this
+under both kinds of binder. A term binder shifts the selected value.
+A type binder lifts the annotations on that value. These operations
+preserve equality of the installed terms. The proof keeps annotations
+even inside a function that the client returns without applying it.
+
+Now let the downstream modules add imports from the enlarged layout.
+`inserted` uses the import relocation result at each module and proves
+that the same client links to the same typed term. `sameRequests` also
+allows the client to add imports. For any history of the original client,
+supply exactly its replies, stopping at the same point. The enlarged
+client makes the same requests in order, including any final unanswered
+one, and returns the same value if the original client returned.
+
+In the [forwarding example](../../verification/lean/KioPrime/BoundaryExamples.lean),
+two host functions have the same type. A new function forwards to the
+first. The old provider forwards to the second. Both the provider and
+the client import the new function. Retaining a slot number can change
+the selected operation without changing its type. Both compilers check
+the two packages. A surface equivalence claim compares the qualified
+call against a separate selective import. Redirecting either reference
+or calling the new function instead must break the comparison.
+
 ## Linking several recursive components
 
 A later group of type declarations can mention an earlier one in its
@@ -660,21 +745,43 @@ lookup is closed under substitution, and earlier lookups remain closed
 when their indices shift. This last fact matters when a reference is
 unfolded under a binder.
 
-The result of `step` is again a ready environment, so induction on the
-finite component order discharges the initial environment premise of
-`client`. The latter composes module assembly with stepwise unfolding.
-The argument assumes resolved component membership, fresh numbering and
-correct correspondence between each payload and its variance tree.
-It does not identify an abstract type with its payload in the typechecker.
+[Installation](../../verification/lean/KioPrime/Installation.lean)
+derives the starting environment for `client` by induction on the
+resolved groups. The initial slots are opaque. Each new group specifies
+which operations are visible and the public type arguments at each use.
+For every request, `port` and `operation` read the same member of the
+same payload table. A constructor gets a type abstraction for each
+hidden witness. A projector gets the type of the payload or its
+eliminator. The theorem `block` puts the types and operations in the
+same order and shifts all earlier slots by the same amount.
+
+There is no need to know the interpretation of earlier groups when
+checking positivity. An external reference contributes a fixed leaf to
+the variance tree. Theorem `shapeIndependent` preserves this fact
+under binders, type applications and arguments of recursive members.
+Consequently the entire table of inferred variances and the positivity
+decision stay the same when the real external bindings are installed.
+
+Each application of `step` now has a positive component and a proved
+list of operations. The result is again a ready environment. After the
+last group, `normalizes` combines module assembly with stepwise unfolding.
+This argument assumes resolved membership, fresh numbering, permission
+to use the requested operations and well-scoped signatures. The typechecker
+continues to distinguish a nominal type from its payload.
 
 [The example](../../verification/lean/KioPrime/ModulesExamples.lean)
-wraps the identity function in an inner type and that value in an outer
-type. Each belongs to a different component. The example derives
-normalization from the two constructor bindings. Both compilers must
-accept the nested application and reject bypassing the inner constructor.
-The surface comparison invokes the recovered function after projecting
-both values. The proof controls omit the second half of a dependency,
-forget an earlier slot and allow overwriting an occupied slot.
+wraps a function in an inner type and that value in an outer type.
+Each belongs to a different component. Lean proves normalization with
+just the constructors and with both projections followed by a call.
+The reduction `originalCall` recovers the original function and argument.
+For the identity function applied to unit, the result is unit.
+
+Both compilers must accept the nested application and reject bypassing
+the inner constructor. A second example uses an opaque type to distinguish
+two functions of the same type and two possible arguments. The surface
+comparison must fail if either one changes. The proof controls also
+reverse the installed slots, omit a witness stage and drop the handler
+that opens a hidden payload.
 
 ## Correspondence and checks
 

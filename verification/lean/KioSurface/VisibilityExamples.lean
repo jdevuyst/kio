@@ -1,4 +1,4 @@
-import KioSurface.Visibility
+import KioSurface.ReturnedBinders
 import KioPrime.Render
 
 open Kio.Prime Kio.Prime.Examples Kio.Surface.Ordinary.Visibility
@@ -40,6 +40,43 @@ def row (probe : String × Option Ty × Option Ty × Ty) : IO String := do
     | _, _, _ => throw (IO.userError s!"unexpected type application in {name}")
   return s!"{name}\t{view}\t{stage}\t{blockText ["keep", "supply"] t.output}\n"
 
+open Kio.Surface.Ordinary.ReturnedBinders
+
+def two := selector
+def instanceType := Ty.binary .arrow .unit (.binary .arrow product .unit)
+def residual := Ty.all .star (.binary .arrow .unit (.binary .arrow (.bound 0) .unit))
+
+def pairs : List (String × Option Ty × Option Ty × Ty) := [
+  ("two-inside", some instanceType, none, instanceType),
+  ("two-middle", some instanceType, some two, instanceType),
+  ("two-outside", none, none, instanceType),
+  ("two-complete", none, none, two)]
+
+def select := choose (fun _ => none) [] two
+
+example : select residual none none = none := by decide
+example : select instanceType (some residual) none = none := by decide
+example : select instanceType (some instanceType) (some residual) = none := by decide
+example : select (.binary .arrow .unit (.binary .arrow product product)) none none = none := by decide
+
+def pairRow (probe : String × Option Ty × Option Ty × Ty) : IO String := do
+  let (name, outer, inner, expected) := probe
+  let some r := select expected outer inner |
+    throw (IO.userError s!"no type argument list for {name}")
+  let view ← if r.seen == instanceType then pure "mono"
+    else if r.seen == two then pure "poly"
+    else throw (IO.userError s!"unexpected type read in {name}")
+  let stage ← match r.inside, r.middle, r.outside with
+    | [.unit, .binary .product .unit .unit], [], [] => pure "inside"
+    | [], [.unit, .binary .product .unit .unit], [] => pure "between"
+    | [], [], [.unit, .binary .product .unit .unit] => pure "after"
+    | [], [], [] => pure "unchanged"
+    | _, _, _ => throw (IO.userError s!"unexpected bracket order in {name}")
+  let output := term (.var 0) input r
+  unless infer (fun _ => none) [] [scheme, .binary .arrow .unit two] output == some expected do
+    throw (IO.userError s!"unexpected type for {name}")
+  return s!"{name}\t{view}\t{stage}\t{blockText ["keep", "supply"] output}\n"
+
 end VisibilityCases
 
 #print axioms Kio.Surface.Ordinary.Visibility.delay
@@ -52,6 +89,17 @@ end VisibilityCases
 #print axioms Kio.Surface.Ordinary.Visibility.in_callback
 #print axioms Kio.Surface.Ordinary.Visibility.between_calls
 
+#print axioms Kio.Surface.Ordinary.ReturnedBinders.valid
+#print axioms Kio.Surface.Ordinary.ReturnedBinders.whole
+#print axioms Kio.Surface.Ordinary.ReturnedBinders.checked
+#print axioms Kio.Surface.Ordinary.ReturnedBinders.unique
+#print axioms Kio.Surface.Ordinary.ReturnedBinders.solve
+#print axioms Kio.Surface.Ordinary.ReturnedBinders.stages
+#print axioms Kio.Surface.Ordinary.ReturnedBinders.location
+#print axioms Kio.Surface.Ordinary.ReturnedBinders.sound
+
 def main (args : List String) : IO Unit := do
   let [file] := args | throw (IO.userError "expected visibility table path")
-  IO.FS.writeFile file (String.join (← VisibilityCases.probes.mapM VisibilityCases.row))
+  let singles ← VisibilityCases.probes.mapM VisibilityCases.row
+  let pairs ← VisibilityCases.pairs.mapM VisibilityCases.pairRow
+  IO.FS.writeFile file (String.join (singles ++ pairs))

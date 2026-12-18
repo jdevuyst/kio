@@ -1,6 +1,5 @@
 import KioPrime.Providers
-import KioPrime.Components
-import KioPrime.Payloads
+import KioPrime.Installation
 
 open Kio.Prime Kio.Prime.Normalization Kio.Prime.Normalization.Declarations
 open Modules
@@ -43,6 +42,12 @@ open Modules
 #print axioms Payloads.signature
 #print axioms Payloads.describes
 #print axioms Payloads.exports
+
+#print axioms Installation.block
+#print axioms Installation.shapeIndependent
+#print axioms Installation.fixed
+#print axioms Installation.ready
+#print axioms Installation.normalizes
 
 namespace TwoComponents
 
@@ -92,6 +97,79 @@ theorem nested :
 
 #print axioms nested
 
+open Installation (Request Resolved port install)
+
+private def pairFor (n : Nat) : List (Request ar) :=
+  [⟨n, (), Fin.elim0, .construct⟩, ⟨n+1, (), Fin.elim0, .project⟩]
+
+private def innerPorts := (pairFor 2).map (port firstTable)
+private def both := (pairFor 4).map (port secondTable) ++ innerPorts
+private def installed := install secondTable (pairFor 4) (install firstTable (pairFor 2) Expr.var)
+private def nestedCall : Term :=
+  .app (.app (.var 3) (.app (.var 1)
+    (.app (.var 0) (.app (.var 2) (.lam .unit (.var 0)))))) .unit
+
+theorem recovered :
+    Acc (fun u v => Unfolding.Reduce (Unfolding.imports installed) v u)
+      (erase (nestedCall.renameValue (locate both both))) := by
+  let first := add (fun _ => False) (atSlot 0)
+  let second := add first (atSlot 1)
+  have firstBlock : Resolved first innerPorts (install firstTable (pairFor 2) Expr.var) := by
+    refine .group firstTable (pairFor 2) (.external (fun _ => False) [])
+      (fun _ h => h.elim) noFields (by intro m; cases m; rfl) ?_
+    intro r h
+    simp [pairFor] at h
+    rcases h with rfl | rfl
+    · exact ⟨⟨True.intro, True.intro⟩, .inr ⟨(),rfl⟩⟩
+    · exact ⟨.inr ⟨(),rfl⟩, True.intro, True.intro⟩
+  have all : Resolved second both installed := by
+    refine .group secondTable (pairFor 4) firstBlock ?_ noFields
+      (by intro m; cases m; rfl) ?_
+    · simp [first, add, Fresh, atSlot]
+    intro r h
+    simp [pairFor] at h
+    rcases h with rfl | rfl
+    · exact ⟨.inl (.inr ⟨(),rfl⟩), .inr ⟨(),rfl⟩⟩
+    · exact ⟨.inr ⟨(),rfl⟩, .inl (.inr ⟨(),rfl⟩)⟩
+  exact Installation.normalizes (needs := both) (us := []) (k := atom)
+    (t := .unit) (e := nestedCall) all .done (fun _ h => h) (by decide +kernel)
+
+#print axioms recovered
+
+private def exposeTwice (f x : Expr) : Expr :=
+  .app (.app (.var 3) (.app (.var 1) (.app (.var 0) (.app (.var 2) f)))) x
+
+theorem originalCall (f x : Expr) :
+    Execution.Steps (Unfolding.Reduce (Unfolding.imports installed))
+      (exposeTwice f x) (.app f x) := by
+  have atKey (i : Nat) (h : i < 4) :
+      Unfolding.Reduce (Unfolding.imports installed) (.var i) Primitive.unit := by
+    apply Unfolding.Reduce.lookup
+    match i with
+    | 0 | 1 | 2 | 3 => rfl
+    | i+4 => omega
+  unfold exposeTwice
+  exact .next (.left (.left (atKey 3 (by decide))))
+    (.next (.left (.right (.left (atKey 1 (by decide)))))
+    (.next (.left (.right (.right (.left (atKey 0 (by decide))))))
+    (.next (.left (.right (.right (.right (.left (atKey 2 (by decide)))))))
+    (.next (.left (.right (.core .direct))) (.next (.left (.core .direct)) .done)))))
+
+theorem returnsUnit :
+    Execution.Steps (Unfolding.Reduce (Unfolding.imports installed))
+      (erase (nestedCall.renameValue (locate both both))) (erase .unit) := by
+  have run := originalCall Primitive.unit Primitive.unit
+  have finish {a b : Expr} (h : Execution.Steps (Unfolding.Reduce (Unfolding.imports installed)) a b)
+      (beta : CoreStep b Primitive.unit) :
+      Execution.Steps (Unfolding.Reduce (Unfolding.imports installed)) a Primitive.unit := by
+    induction h with
+    | done => exact .next (.core beta) .done
+    | next step _ ih => exact .next step (ih beta)
+  exact finish run (CoreStep.beta (b := .var 0))
+
+#print axioms originalCall
+#print axioms returnsUnit
+
 def probe (root : System.FilePath) (skip : Bool) : IO Unit := do
   let dir := root / (if skip then "components-missing" else "components-wrapped")
   IO.FS.createDirAll dir
@@ -110,6 +188,20 @@ def probe (root : System.FilePath) (skip : Bool) : IO Unit := do
       "equiv same() { Inner.get(Outer.get(nested()))(()); () }\n"
   else
     IO.FS.writeFile (dir / "expected.diagnostic") "Inner\n"
+
+def forwarded (root : System.FilePath) : IO Unit := do
+  let dir := root / "components-forwarded"
+  IO.FS.createDirAll dir
+  IO.FS.writeFile (dir / "client.kio")
+    ("mod client;\nhost type T;\n" ++
+     "pub type { Inner: T -> T { pub mk; pub get } }\n" ++
+     "pub type { Outer: Inner { pub mk; pub get } }\n" ++
+     "pub fn nested(f: T -> T) -> Outer { Outer.mk(Inner.mk(f)) }\n")
+  IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { client }\nbuild { cache (); }\n"
+  IO.FS.writeFile (dir / "expected.exit") "0\n"
+  IO.FS.writeFile (dir / "expected.equiv")
+    ("equiv same(f: T -> T, g: T -> T, x: T, y: T) { " ++
+     "Inner.get(Outer.get(nested(f)))(x); f(x) }\n")
 
 end TwoComponents
 
@@ -199,6 +291,7 @@ private def cases (root : System.FilePath) (grow reverse widen : Bool) (slot : N
 
 def main (args : List String) : IO Unit := do
   let [root] := args | throw (IO.userError "expected sample directory")
+  TwoComponents.forwarded root
   for skip in [false,true] do TwoComponents.probe root skip
   for grow in [false,true] do
     for reverse in [false,true] do

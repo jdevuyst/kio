@@ -11,3 +11,6 @@
 'Kio.Backend.Carrier.one' depends on axioms: [propext]
 'Kio.Backend.Carrier.stable' depends on axioms: [propext]
 'Kio.Backend.Carrier.specialize' depends on axioms: [propext]
+'Kio.Backend.Carrier.visible' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Carrier.outside_pack' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Carrier.outside_many' depends on axioms: [propext, Classical.choice, Quot.sound]

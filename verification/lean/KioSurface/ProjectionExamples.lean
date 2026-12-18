@@ -1,3 +1,4 @@
+import KioSurface.PackageCalls
 import KioSurface.BackendPackets
 import KioSurface.BackendMachine
 
@@ -135,6 +136,46 @@ theorem invoked {xs args : List Nat} {pick stages ret pos : Nat}
   exact ⟨_, y, w, read, src, run, rel, fun _ other => unique other run⟩
 
 #print axioms invoked
+
+private theorem parameters (xs ys : List Nat) (same : domain xs = domain ys) : xs = ys := by
+  induction xs generalizing ys with
+  | nil => cases ys with
+    | nil => rfl
+    | cons y ys => cases ys <;> simp [domain] at same
+  | cons x xs ih =>
+    cases ys with
+    | nil => cases xs <;> simp [domain] at same
+    | cons y ys =>
+      cases xs <;> cases ys <;> simp only [domain] at same
+      · cases same; rfl
+      · contradiction
+      · contradiction
+      · obtain ⟨head, tail⟩ := Shape.pair.inj same
+        obtain rfl := Shape.param.inj head
+        exact congrArg (x :: ·) (ih _ tail)
+
+theorem formed {xs args : List Nat} {pick stages ret pos : Nat}
+    (ok : entry xs pick stages args ret pos = true)
+    (layout : Formation.Layout T) (dst : Formation.NativeOps Q T) :
+    Formation.accepts layout dst ((args.map Shape.param).map layout.rep)
+      (.load pos) (layout.rep (.param ret)) := by
+  obtain ⟨types, has, rfl, _⟩ := selected ok
+  rw [parameters _ _ types]
+  simp [Formation.accepts, List.getElem?_map, has]
+
+#print axioms formed
+#print axioms Formation.formed
+#print axioms Formation.planned
+#print axioms Formation.complete
+#print axioms Formation.inverse
+#print axioms Formation.assign
+#print axioms Formation.linked
+#print axioms PackageCalls.twice
+#print axioms PackageCalls.bindings
+#print axioms PackageCalls.forward
+#print axioms PackageCalls.entered
+#print axioms PackageCalls.rules
+#print axioms PackageCalls.invoke
 
 def accept (xs : List Nat) (pick : Nat) (host name line : String) : Bool := Id.run do
   let h :: f :: values := line.splitOn " " | return false

@@ -20,6 +20,17 @@ def main():
                       "fn identity(", "fn use_at(", "fn binder("]:
         code += method(plan, "pub(crate) " + operation)
     code += method(plan, "fn push(") + "}\n"
+    rank = (src.parent / "rust/rank_n.rs").read_text(encoding="utf-8")
+    code += "mod rust_stage {\n"
+    code += "#[derive(Clone, Copy, Debug, Eq, PartialEq)]\n"
+    code += definition(rank, "enum Kind {")
+    code += "#[derive(Clone)]\n" + definition(rank, "enum Marker {")
+    code += definition(rank, "impl Marker {")
+    code += "#[derive(Clone, Debug, Eq, PartialEq)]\n"
+    code += definition(rank, "pub(super) struct Family {")
+    code += "impl Builder<'_> {\n" + method(rank, "fn marker(") + "}\n"
+    code += Path(__file__).with_name("rust_stage.rs").read_text(encoding="utf-8")
+    code += "}\n"
     compare(table, work, "carriers", "planner.rs", code)
 
 

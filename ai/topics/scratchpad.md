@@ -115,6 +115,8 @@ Ideas and open debates may stay private indefinitely. Under `scratchpad/issues/`
 - `draft.md` holds the proposed title and body, body edit, or comment. An issue may have a pending draft even after it has been published.
 - `published.md` is a snapshot of the title and body fetched from GitHub, with its source URL and upstream update time. Refresh it before reviewing or posting an edit. After an authorized issue edit, fetch the published revision and refresh the corresponding snapshot. Update any affected decisions or implementation notes in the same issue folder and retire the posted part of the draft. Preserve other pending edits.
 
+In private issue notes, distinguish what the maintainer asked for, suggested or approved from what an agent observed, inferred or recommends. Give enough context to trace a decision to its source. When the evidence is unclear, leave the decision open. An agent’s recommendation does not become a maintainer decision when it’s copied into a summary.
+
 When GitHub confirms an issue has closed, refresh its published snapshot and record the closure date and reason in `notes.md` when available. Move its whole local folder from `scratchpad/issues/<number>-<slug>/` to `scratchpad/orphaned/issues/<number>-<slug>/`. Update links to the folder and relative links from it, including shared research and release handoffs. If GitHub reopens the issue, move the folder back and refresh its snapshot and notes. Issues without local material need no archive entry.
 
 Put supporting files owned by an issue in its `notes/` subdirectory and link to them from `notes.md`. Use descriptive names and record where copied evidence came from. For material maintained elsewhere, link to its owner.

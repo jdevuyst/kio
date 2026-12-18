@@ -207,10 +207,14 @@ inductive History : Term → List Term → List (Term × Term) → Option Term �
 
 /-- If the next reply is withheld, the corresponding request is the
     last observation, even if more calls would follow after resumption. -/
-theorem History.withhold (h : History e answers calls v) (before : j < answers.length) :
+theorem History.withhold (h : History e answers calls v) (before : j < calls.length) :
     History e (answers.take j) (calls.take (j+1)) none := by
   induction h generalizing j with
-  | done | wait => simp at before
+  | done => simp at before
+  | wait hc hf hx =>
+    cases j with
+    | zero => exact .wait hc hf hx
+    | succ j => simp at before
   | localStep move _ ih => exact .localStep move (ih before)
   | answer hc hf hx hr _ ih =>
     cases j with
@@ -271,8 +275,8 @@ theorem record (steps : Execution.Steps (Exchange k ctx) e u)
         exact ⟨b :: ts, by simp only [List.map_cons, infer_complete (.app fn arg), req],
           by simp only [List.map_cons, infer_complete reply, resp]⟩
 
-private theorem locally (steps : Execution.Steps Local e u)
-    (h : History u [] calls v) : History e [] calls v := by
+theorem History.prepend (steps : Execution.Steps Local e u)
+    (h : History u rs calls v) : History e rs calls v := by
   induction steps with
   | done => exact h
   | next move _ ih => exact .localStep move (ih h)
@@ -295,11 +299,11 @@ theorem boundary (plan : Admitted k ys us) (scope : needs ⊆ available ys us)
   cases stop with
   | done hv ht =>
     have last := History.done hv
-    obtain ⟨rs, calls, ok, h⟩ := record steps typed (locally localSteps last)
+    obtain ⟨rs, calls, ok, h⟩ := record steps typed (History.prepend localSteps last)
     exact ⟨_, _, rs, calls, localSteps, .done hv ht, last, ok, ⟨rfl, ht⟩, by simpa using h⟩
   | wait hc hf hx fn arg resumeWith =>
     have last := History.wait hc hf hx
-    obtain ⟨rs, calls, ok, h⟩ := record steps typed (locally localSteps last)
+    obtain ⟨rs, calls, ok, h⟩ := record steps typed (History.prepend localSteps last)
     exact ⟨_, _, rs, calls, localSteps, .wait hc hf hx fn arg resumeWith, last, ok,
       ⟨_, _, _, rfl, .app fn arg⟩, by simpa using h⟩
 

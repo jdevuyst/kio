@@ -61,7 +61,7 @@ def inspect_library(build, inventory):
         yield inspect_modules(build, [], [name])
 
 
-def check_inventory(suite, build):
+def check_inventory(suite, build, *, model_only=False):
     objects = build / ".lake/build/lib/lean"
     checked = set((build / "checked").read_text().splitlines())
     skipped = []
@@ -69,9 +69,14 @@ def check_inventory(suite, build):
     for directory, children, files in os.walk(suite, onerror=fail):
         children[:] = [name for name in children if not name.startswith(".")]
         for name in files:
+            source = (Path(directory) / name).relative_to(suite)
+            if name == "check.py" or (name.startswith("check_") and name.endswith(".py")):
+                if (not model_only and source != Path("check_inventory.py")
+                        and source.as_posix() not in checked):
+                    skipped.append(source.as_posix())
+                continue
             if not name.endswith((".lean", "axioms.expected")):
                 continue
-            source = (Path(directory) / name).relative_to(suite)
             if source.as_posix() in checked:
                 if name.endswith("axioms.expected"):
                     check_assumptions(suite / source)
@@ -91,7 +96,10 @@ def check_inventory(suite, build):
 
 if __name__ == "__main__":
     work = Path(sys.argv[1])
-    for result in inspect_library(work, check_inventory(Path(__file__).resolve().parent, work)):
+    if sys.argv[2:] not in ([], ["--model-only"]):
+        sys.exit("usage: check_inventory.py BUILD [--model-only]")
+    inventory = check_inventory(Path(__file__).resolve().parent, work, model_only=bool(sys.argv[2:]))
+    for result in inspect_library(work, inventory):
         if result.returncode:
             print(result.stdout, end="", file=sys.stderr)
             if result.returncode < 0:

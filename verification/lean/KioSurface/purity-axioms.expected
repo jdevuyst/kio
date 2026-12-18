@@ -1,0 +1,14 @@
+'Kio.Backend.Purity.free' depends on axioms: [propext]
+'Kio.Backend.Purity.declared' depends on axioms: [propext]
+'Kio.Backend.Purity.untrusted' does not depend on any axioms
+'Kio.Backend.Purity.quiet' depends on axioms: [propext]
+'Kio.Backend.Purity.inert' depends on axioms: [propext]
+'Kio.Backend.Purity.stage' does not depend on any axioms
+'Kio.Backend.Purity.ordered' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Purity.strong' depends on axioms: [propext]
+'Kio.Backend.Purity.ready' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Purity.Ready.step' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Purity.noCall' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Purity.returns' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Purity.delivered' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Client.deferred' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -1,0 +1,4 @@
+'Kio.Backend.Propagation.fixed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Propagation.decreases' depends on axioms: [propext, Quot.sound]
+'Kio.Backend.Propagation.reachable' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.Propagation.same' depends on axioms: [propext, Classical.choice, Quot.sound]

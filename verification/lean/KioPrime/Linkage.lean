@@ -1,4 +1,5 @@
 import KioPrime.Component
+import KioPrime.IntrinsicValues
 
 namespace Kio.Prime.Normalization.Linkage
 open Expr Candidate Component Nominal.Payload
@@ -67,10 +68,6 @@ theorem answer_eq (a ρ : Env) (p : Nominal.Payload) :
   · intro e he
     exact introMeet trivial fun f => he.2 (f [])
 
-def delays : Nat → Expr → Expr
-  | 0, e => e
-  | n+1, e => delay (delays n e)
-
 private theorem supply {p : List Family → Candidate} {b : Candidate}
     (ok : ∀ xs, xs.length = n → (arrow (p xs) b).mem e) :
     (handler n p b).mem (delays n e) := by
@@ -106,19 +103,6 @@ theorem constructor (p : Nominal.Payload)
     change (hidden _ _).mem ((wrap (count p + 1) (var 0)).sub (cons v var))
     simp only [wrap, delay, Expr.sub, delayed_sub, stages_sub]
     exact m
-
-private theorem stages_lift (n : Nat) (h : Contracts f g) :
-    Contracts (stages n f) (stages n g) := by
-  induction n generalizing f g with
-  | zero => exact h
-  | succ _ ih => exact ih h.apply
-
-theorem discharge (n : Nat) (b v : Expr) :
-    Contracts (app (stages n (delays n (lam b))) v) (b.openAt v) := by
-  induction n with
-  | zero => exact Contracts.first .beta
-  | succ n ih =>
-    exact (stages_lift n (Primitive.discard _ _)).apply.follow ih
 
 /-- The linked entries contract to the typed accessor result, even after
     partial type application. A primitive step cannot vanish on erasure. -/
@@ -275,6 +259,8 @@ theorem layout {b : Body ar} (eq : Equation b x) (fits : Describes pick other b 
 
 inductive Provides (pick : Nat → Option M) (other : Env) (b : Body ar) :
     Ty → Expr → Prop where
+  | intrinsic : Intrinsic.Binding (fun i => pick i = none ∧ other i [] = Primitive.bool) t e →
+      Provides pick other b t e
   | intro (p : Nominal.Payload) : Describes pick other b t p →
       Provides pick other b (p.scheme t) (makeBox (count p))
   | project : Describes pick other b t p →
@@ -294,6 +280,10 @@ inductive Bindings (pick : Nat → Option M) (other : Env) (b : Body ar) :
 theorem realizes (eq : Equation b x) (d : Provides pick other b t e) (ρ : Env) :
     (interpret (atoms pick other x) ρ t []).mem e := by
   induction d generalizing ρ with
+  | intrinsic binding =>
+    refine (binding.typed (Γ := fun _ => top) (atoms pick other x) ρ ?_).mem
+    rintro i ⟨external,role⟩
+    simp [atoms, external, role]
   | intro p h => exact constructor p (layout eq h ρ)
   | project h =>
     simp only [interpret, combine, layout eq h ρ]

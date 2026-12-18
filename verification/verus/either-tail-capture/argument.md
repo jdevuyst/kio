@@ -8,6 +8,11 @@ only if neither handler can read it. The recognized dispatch scrutinee is
 consumed by the rewrite. A reference anywhere in either handler, including in
 a closure constructed by the handler, must still have its original binder.
 
+[Recognition and lexical scope](../../lean/KioSurface/Backend.md#recognizing-a-continuation)
+give the Lean specification of the candidate and the induction on reads
+under a binder. The comparison there runs the Rust recognizer, scanner and
+memo query together. The Verus contracts below use the individual steps.
+
 For a checked Prime expression, an unqualified value path resolves to the
 nearest lexical value binder of its name if one exists. A qualified path, a
 type argument, and a type parameter never read that binder. The scan tracks a
@@ -73,7 +78,8 @@ therefore prepends the last remaining binding to the already wrapped
 suffix. `fold_order` proves by induction that this yields the original
 order followed by the body. The extraction checks the fold direction
 and the let fields separately. The connection relies on Rust iterator
-semantics, fresh names, sound purity and immediacy tests, and preservation
+semantics, fresh names, [sound purity](../../lean/KioSurface/Optimization.md#when-evaluation-can-skip-an-operand)
+and immediacy tests, and preservation
 of each recursively recovered operand. A deferred producer must be
 observationally pure and total. An invoked handler can still have effects.
 

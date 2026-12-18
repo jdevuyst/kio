@@ -138,7 +138,13 @@ impl<'a> Input<'a> {
     }
 }
 
-fn check(input: &str, key: &str, fields: &str) {
+fn check(
+    arity: usize,
+    input: &str,
+    key: &str,
+    fields: &str,
+    families: &mut rust_stage::Identities,
+) {
     let mut parser = Input {
         plan: ValuePlan {
             uses: Vec::new(),
@@ -156,6 +162,9 @@ fn check(input: &str, key: &str, fields: &str) {
         spellings: Vec::new(),
         rest: input,
     };
+    parser.plan.binders[0].kind = (0..arity).fold(Kind::Star, |k, _| {
+        Kind::Arrow(Box::new(Kind::Star), Box::new(k))
+    });
     parser.plan.root = parser.ty();
     assert!(parser.rest.is_empty());
     let shaped = parser
@@ -166,6 +175,7 @@ fn check(input: &str, key: &str, fields: &str) {
             }))
         })
         .unwrap();
+    families.compare(&parser.plan, &shaped.captures, input, key);
     let p = shaped.plan;
     let actual = p.identity(p.root, &p.ambient);
     assert_eq!(actual, key, "{input}");
@@ -189,13 +199,21 @@ fn check(input: &str, key: &str, fields: &str) {
 
 fn main() {
     let mut count = 0;
+    let mut families = rust_stage::Identities::default();
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
         let parts: Vec<_> = line.split(' ').collect();
-        assert_eq!(parts.len(), 3);
-        check(parts[0], parts[1], parts[2]);
+        assert_eq!(parts.len(), 4);
+        check(
+            parts[0].parse().unwrap(),
+            parts[1],
+            parts[2],
+            parts[3],
+            &mut families,
+        );
         count += 1;
     }
-    assert_eq!(count, 14312);
+    assert_eq!(count, 14403);
+    families.finish();
     println!("Rust and Lean agree on {count} carrier shapes, captures and identities.");
 }

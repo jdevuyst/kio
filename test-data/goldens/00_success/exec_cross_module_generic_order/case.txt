@@ -1,0 +1,3 @@
+A generic relay reverses both type arguments and values on its way to
+a selector in another module. The first call distinguishes the types.
+The second uses two strings so a transposed argument can still typecheck.

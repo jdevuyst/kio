@@ -49,7 +49,8 @@ The Kio' emitter consumes validated, canonical `Prime` directly. A host emitter 
 
 ## Callable purity and dispatch recovery
 
-The shared `pass::purity` analysis distinguishes effect-free evaluation from a
+The [shared purity analysis](../../verification/lean/KioSurface/Optimization.md#when-evaluation-can-skip-an-operand)
+distinguishes effect-free evaluation from a
 value that cannot carry a host capability. Reading a path or constructing a
 closure is effect-free even when invoking that value is unknown. An ordinary
 validated `pure fn` can call its parameters, so its marker alone cannot prove
@@ -630,6 +631,24 @@ its premises. Record open claims and their consequences.
   recursive rewrites, binding or effect reordering. A local rendering step
   can use a written case analysis. Check an eligible and an ineligible
   example. A correct result alone cannot show the optimization fired.
+  For [recovered intrinsics](../../verification/lean/KioSurface/Backend.md#recognizing-the-arguments),
+  preserve the last operand's entire type after unpacking. Show that
+  a computed argument still runs exactly once before dispatch.
+  When removing a continuation, identify the binder consumed by its
+  scrutinee. Prove that a nested scan gives the same capture answer
+  as a fresh scan, including after further shadowing.
+  For lookup by a serialized identity, prove the component boundaries
+  survive encoding. Check that references use the declaration's key
+  and reach its own representation even when modules share leaf names.
+  Show why the generated body is well formed before arguing about
+  execution. Account for every binding, argument and result, including
+  dormant closures. Resolve calls against the delivered files.
+  For calls between generated bodies, show how each invocation enters
+  the selected body with its actual type arguments and value slots.
+  Derive agreement for nested calls without assuming it for the callee.
+  For requirements inherited through calls, specify which children
+  contribute facts now and which contribute them under a closure. Prove
+  propagation through chains and cycles independently of traversal order.
   For recovered sums, also exercise a chain that can flatten only partway.
   [Check the stopping point](../../verification/lean/KioSurface/Backend.md#recovering-and-emitting-a-match)
   and the remaining payload type. For a static arm lookup, connect the
@@ -644,6 +663,12 @@ its premises. Record open claims and their consequences.
   used to emit each body and the treatment of the terminal payload.
   Challenge the evidence with a change to the generated dispatch that
   preserves the returned value but changes the selected call.
+  Follow each public callback argument into the dispatch. Reject an
+  adapter that forwards another callback of the same type, even when
+  the entire inner match is correct. Establish that the wrapper
+  actually returns the result of that match. A correct expression
+  can be present in the output and never run. In a mutable language
+  account for intervening assignments, including those to parameters.
   For [product selection](../../verification/lean/KioSurface/Backend.md#projecting-a-product),
   connect type lookup and value access at the same declared width. Show
   why a computed target runs once and a final product stays intact.
@@ -686,6 +711,10 @@ its premises. Record open claims and their consequences.
   show why instantiating an outer variable preserves the carrier.
   Trace the scope, kind and position of each capture from definition
   to use, including two positions with the same actual type.
+  When a backend [closes inner stages first](../../verification/lean/KioSurface/Backend.md#closing-a-rust-callback-one-binder-at-a-time),
+  prove that the inner descriptor exposes exactly the variables the
+  enclosing stage needs. Reconstruct its result from the actual arguments
+  and compare it with an independent reading of the input type.
   Map the [argument slots](../../verification/lean/KioSurface/Backend.md#how-the-argument-slots-reach-the-body)
   to each emitted binder in both directions. Show where the last binder
   takes a whole product and where a unit is supplied. Check the slot
@@ -723,8 +752,11 @@ its premises. Record open claims and their consequences.
   Prove that a saved continuation schedules its resumption and the
   current call returns to the driver. Separate driver reuse from an
   invocation during a synchronous host wait. Recheck both on the host.
-- **Packages and callbacks.** Prove by construction where each host binding
-  lives and how closures retain it across calls. Require a machine proof
+- **Packages and callbacks.** Show how a caller obtains the receiver.
+  Check the factory's public availability and required arguments,
+  including defaults, against the path that initializes the namespace.
+  Prove by construction where each host binding lives and how closures
+  retain it across calls. Require a machine proof
   for stateful changes to capture, re-entry, observation lifetime or
   unwinding. Exercise two artifacts in one host and pass a saved callback
   between two instances of one artifact. Retain a callback that itself

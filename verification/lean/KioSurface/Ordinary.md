@@ -303,18 +303,53 @@ successful run. Each identifies the unique argument satisfying the
 returned binder. Reversing the written types in the middle row would
 require turning a monomorphic result back into a universal. That fails.
 
-The [driver](VisibilityExamples.lean) starts every accepted example with
-the same unspecialized term. The [compiler comparison](check_visibility.py)
-runs each of eight examples twice. The macro uses `__type_equal__` to
+### Several returned binders
+
+Consider a callback that supplies a function of type `[A][B] A -> B -> A`.
+If the caller needs `. -> (. & .) -> .`, which brackets can it insert?
+The first argument tells us that A is Unit. The second tells us that B
+is a pair. The result checks A a second time. A pair there would make
+the requirements inconsistent.
+
+[ReturnedBinders](ReturnedBinders.lean) uses the same observation rule
+as the single-binder proof. A left-to-right walk proposes a type for
+each leading binder from its first occurrence. The innermost binder is
+numbered zero, so the outermost argument is read at the highest index.
+Replay each proposed bracket in declaration order, checking its kind and
+substituting under the remaining binders. Compare the entire result with
+the required type. `valid` proves that replay of any length preserves
+typing and realizes the explicit Kio′ specialization judgment.
+
+For the two-binder function above, `unique` characterizes **all** lists
+of arguments yielding an arrow of that shape. Given well-kinded
+monotypes for the two inputs, `solve` computes that list exactly when the
+result agrees with the first input. This includes inputs referring to
+type variables of the caller. The more general walk can decline an
+argument it cannot determine. An unused binder supplies no occurrence.
+
+At each of the three possible sites, either the whole type survives
+or a universal becomes a monotype. Therefore at most one site can
+consume brackets. `location` gives all the placements for a successful
+run. `stages` gives the type read by the macro and the one supplied to
+the enclosing call. `sound` proves that the quotation and completed term
+have the required types. A request for a universal must match the whole
+scheme. Implicitly applying a prefix to obtain a different universal
+would fail that check.
+
+The [driver](VisibilityExamples.lean) starts each family with an
+unspecialized term. The [compiler comparison](check_visibility.py)
+runs each of twelve examples twice. The macro uses `__type_equal__` to
 test for an arrow in one version and the complete universal in the other.
 On a mismatch it returns Unit, so exactly one version can typecheck.
 The driver checks the location of the type application in emitted Kio′,
 checks the prediction with the standalone compiler and compares both
-terms with `equiv`. It also expects errors for a missing observation,
-reversed arguments and inconsistent constraints on the returned binder.
+terms with `equiv`. The rejected examples include missing information,
+a request for a different universal and inconsistent occurrences of A.
 
 Run `kio-ci test run verify-proofs`. Two negative controls expose the
-final result too early and override the macro's written argument. The
+final result too early and override the macro's written argument. Four
+more substitute at the wrong depth, reverse the type arguments, ignore
+an occurrence and move the brackets into the callback. The
 quotation proof assumes resolved types except for the one result slot.
 The decision to offer a result context has a separate proof.
 

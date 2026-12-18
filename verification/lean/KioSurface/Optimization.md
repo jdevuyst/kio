@@ -9,6 +9,73 @@ typing of the entire output tree as a separate obligation. A computation
 can produce the right result with a stale annotation that will later
 mislead an emitter.
 
+## When evaluation can skip an operand
+
+A function may call an argument. Even if the declaration is pure,
+passing a host callback to it can make the call observable. Conversely,
+creating a closure that captures a host callback has no immediate effect.
+[Purity.lean](Purity.lean) uses two judgments over resolved references.
+
+- The weak judgment rules out a host request while obtaining the value.
+  Reading even an unknown parameter and forming a closure qualify.
+- The strong judgment also protects later uses of that value provided
+  every argument to it satisfies the strong judgment. Both the callee
+  and all supplied arguments must pass this test to skip a call.
+
+`free` equates the strong judgment with checking all free executable
+references in the modeled forms. An unsupported operation fails this
+check even under a binder. `declared` extends the environment with a
+checked function. When inspecting its body we may mark a parameter
+as safe because any use of the function justified by this argument
+will supply a safe value. `untrusted` adds arbitrary inputs, including
+host functions, without that mark. For a local binding or a match
+payload the mark depends on which judgment established its origin.
+
+`quiet` proceeds by induction on a bound on evaluation depth. It excludes
+a first host request at **every** depth, even if the host would never
+reply. At a call the callee cannot be a host function. For a closure,
+recover its original environment, extend it with the checked argument
+and apply the induction hypothesis to its body. A strong pair or sum
+gives the corresponding fact for its components. A conditional keeps
+the old environment and a sum branch receives the payload.
+
+This result alone would also hold for a diverging local computation.
+Use [progress and normalization](../../../specs/formal/normalization.md)
+for the well-typed producer. The premise of `inert` says it either
+reaches a local value or reaches the first request. A local value
+depends on the immutable bindings and has the same representation
+on every heap. No constraint is placed on execution after a request.
+The theorem eliminates the latter possibility for a weakly checked
+expression, supplying exactly the premise of `Operand.sound`. The
+result may be a function with effects. `stage` and `ordered` allow the
+ready value to move into an arm while preserving all effects of other
+producers and of the selected invocation.
+
+For the [explicit term language](../../../specs/formal/normalization.md#returning-a-callback-without-invoking-it),
+`delivered` derives termination without a request from typing, the
+declarations and the weak test. The [linked example](PurityExamples.lean)
+imports a polymorphic function and a callback in a different order from
+their installed slots. The machine can return the callback immediately.
+Invoking it directly or through the polymorphic function needs a reply.
+
+[Compare](check_purity.py) both judgments with the complete
+[Rust traversal](../../../kio-rs/src/pass/purity.rs). The driver maps
+indices to names, including locals shadowing pure declarations. It
+varies local and qualified references, closures, ignored type arguments,
+projections and both alternatives of branches. It checks restoration
+of the scope after each expression. Change the analysis to trust an
+arbitrary callee, callback argument or local initialized by a host
+reference. In each case the wrong test approves an expression which
+reaches a host request.
+
+The comparison assumes resolved identities and correct classification
+of imported declarations. Read a call with several value arguments as
+a call on their product, and a type stage as a call with no new host
+capability. Packing, projection and nominal field access are local.
+Literal conversion and truth testing have the
+[host purity requirement](Backend.md#boolean-control-flow). These
+premises apply to all emitters that consume the shared result.
+
 ## Nested matches
 
 In [MatchFusion.lean](MatchFusion.lean), a sum carries an arm index and

@@ -106,7 +106,7 @@ open Nominal.Payload (count)
 open Component Linkage Positivity
 
 /-- A host slot stays opaque. The only reducible imports in a binding
-    environment are the explicit constructors and accessors. -/
+    environment are the intrinsics, constructors and accessors. -/
 def imports (env : Nat → Expr) : Table :=
   fun i => match env i with
     | .var _ => none
@@ -123,6 +123,7 @@ private theorem closedDelay (n : Nat) (h : ∀ σ, e.sub σ = e) :
 private theorem closedMember (member : Provides pick other b t e) :
     ∀ σ, e.sub σ = e := by
   induction member with
+  | intrinsic binding => exact binding.closed
   | intro p _ =>
     cases count p with
     | zero => exact fun _ => rfl

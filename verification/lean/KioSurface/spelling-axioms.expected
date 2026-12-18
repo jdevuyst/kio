@@ -5,3 +5,6 @@
 'Kio.Backend.Spelling.path' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Backend.Spelling.member' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Backend.Spelling.modules' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.NominalKey.component' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.NominalKey.exactName' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.NominalKey.identity' depends on axioms: [propext, Classical.choice, Quot.sound]

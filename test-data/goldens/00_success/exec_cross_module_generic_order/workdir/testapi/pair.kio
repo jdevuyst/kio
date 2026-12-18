@@ -1,0 +1,3 @@
+mod testapi/pair;
+
+pub fn second[X][Y](_x: X, y: Y) -> Y { y }

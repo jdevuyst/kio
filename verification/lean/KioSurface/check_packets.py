@@ -1,4 +1,5 @@
 """Compare the callable layout planner with the typed packet model."""
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -47,27 +48,69 @@ pub fn see(x: {domain}) -> . {{ touch(x) }}
         data = script.split("const __kioCheck = __kioHostChecks(")
         require(len(data) == 2, target)
         plan, _ = json.JSONDecoder().raw_decode(data[1])
-        verify_plan(plan["sites"], expected)
+        check_plan(plan, expected)
         verify_wraps(script, expected)
     exercise_python(root / "out/python/src/probe/__init__.py", expected)
 
 
-def verify_plan(sites, expected):
+def frame(module, name):
+    return f"M1_C{len(module)}_{module}N{len(name)}_{name}"
+
+
+def verify_plan(checks, expected):
+    # Compare serialized indices directly. Looking them up in a Python list
+    # would silently accept negative offsets that are invalid in JavaScript.
+    def same(actual, wanted, context):
+        require(json.dumps(actual, sort_keys=True) == json.dumps(wanted, sort_keys=True), context)
+
+    def plan(uses):
+        return dict(binders=[], uses=uses, root=len(uses) - 1)
+
+    def product(shell, start, arity):
+        return dict(kind="product", args=list(range(start, start + arity)), shell=shell)
+
+    sites = checks["sites"]
+    payloads = checks["payloads"]
+    same(checks["hosts"], {}, "unexpected host type")
+    require(set(payloads) == {frame(m, n) for m in MODULES for n in MEMBERS},
+            "wrong visible payload identities")
     require(sites.keys() == expected.keys(), "missing or additional checked sites")
     for key, (module, arity, owner) in expected.items():
-        entry = sites[key]
         projector = owner[0] == "projector"
         slots = [0] if projector else list(range(arity))
-        result = arity + 1 if projector else arity
-        require(entry["domains"] == [slots] and entry["result"] == result, key)
-        require(entry["label"] == ".".join([module, *owner[1:]]), key)
-        plan = entry["plan"]
-        uses = plan["uses"]
-        require(uses[plan["root"]] == dict(kind="function", slots=slots, result=result), key)
+        units = [dict(kind="unit")] * arity
+        uses = units + [dict(kind="unit")]
         if len(owner) == 3:
-            nominal = uses[0 if projector else result]
-            require(nominal["kind"] == "nominal" and nominal["name"]["module"] == [module]
-                    and nominal["name"]["name"] == owner[1], key)
+            identity = frame(module, owner[1])
+            nominal = dict(kind="nominal", name=dict(frame=identity, module=[module], name=owner[1]))
+            payload = payloads[identity]
+            name = payload["plan"]["uses"][arity]["shell"]["name"]
+            require(isinstance(name, str) and name, identity)
+            shell = dict(kind="product", name=name, keys=[f"_{i}" for i in range(arity)])
+            body = plan(units + [product(shell, 0, arity)])
+            same(payload, dict(binders=[], plan=body, root=arity), "wrong nominal payload")
+            if projector:
+                uses = [nominal] + units + [product(shell, 1, arity)]
+            else:
+                uses = units + [nominal]
+        result = len(uses) - 1
+        uses.append(dict(kind="function", slots=slots, result=result))
+        label = ".".join([module, *owner[1:]])
+        same(sites[key], dict(domains=[slots], result=result, label=label, plan=plan(uses)), key)
+
+
+def check_plan(checks, expected):
+    verify_plan(checks, expected)
+    for table in ("payloads", "sites"):
+        damaged = deepcopy(checks)
+        entry = next(iter(damaged[table].values()))
+        root = entry if table == "payloads" else entry["plan"]
+        root["root"] = -1
+        try:
+            verify_plan(damaged, expected)
+        except ValueError:
+            continue
+        raise ValueError(f"accepted negative root in {table}")
 
 
 def verify_wraps(script, expected):
@@ -98,7 +141,7 @@ def exercise_python(path, expected):
             return super().__getitem__(key)
 
     checks = program["_KIO_CHECKS"]
-    verify_plan(checks["sites"], expected)
+    check_plan(checks, expected)
     checks["sites"] = Trace(checks["sites"])
     calls = []
     exports = program["create"]({

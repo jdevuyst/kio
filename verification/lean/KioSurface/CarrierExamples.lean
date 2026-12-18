@@ -15,6 +15,9 @@ open Kio.Backend.Carrier
 #print axioms one
 #print axioms stable
 #print axioms specialize
+#print axioms visible
+#print axioms outside_pack
+#print axioms outside_many
 
 namespace CarrierExamples
 
@@ -41,16 +44,16 @@ def kind (t : Ty) : String :=
 
 /-- Count holes from the left. Binders, including ambient capture slots,
     are addressed from the right in the current scope. -/
-def key : Shape → Nat → Nat → String × Nat
+def key (root : String) : Shape → Nat → Nat → String × Nat
   | .hole, d, left => (s!"b{left - 1 + d};", left - 1)
   | .bound i, d, left => (s!"b{d - 1 - i};", left)
   | .node op a b, d, left =>
-    let (x, next) := key a d left
-    let (y, rest) := key b d next
+    let (x, next) := key root a d left
+    let (y, rest) := key root b d next
     ((if op = .app then "a1;" else symbol op) ++ x ++ y, rest)
   | .quant _ t, d, left =>
-    let (body, rest) := key t (d + 1) left
-    ("q*" ++ body, rest)
+    let (body, rest) := key root t (d + 1) left
+    ("q" ++ (if d = 0 then root else "*") ++ body, rest)
 
 def terms (d : Nat) : List Ty :=
   let xs := [.outside 0, .outside 1, .outside 2] ++ (List.range d).map Ty.bound
@@ -59,13 +62,14 @@ def terms (d : Nat) : List Ty :=
   xs ++ app ++ xs.flatMap fun x => xs.flatMap fun y =>
     [Op.prod, .sum, .fn].map fun op => .node op x y
 
-def emit (h : IO.FS.Handle) (t : Ty) : IO Unit := do
+def emit (h : IO.FS.Handle) (t : Ty) (arity : Nat := 0) : IO Unit := do
   let plan := stage 0 t
   let n := plan.fields.length
-  let (body, 0) := key plan.shape 0 n | throw (IO.userError "unconsumed captures")
+  let root := String.join (List.replicate arity ">*") ++ "*"
+  let (body, 0) := key root plan.shape 0 n | throw (IO.userError "unconsumed captures")
   let kinds := String.join (plan.fields.map kind)
   let slots := String.intercalate "," (plan.fields.map code)
-  h.putStrLn s!"{code (.quant 0 t)} e{n};{kinds}{body} [{slots}]"
+  h.putStrLn s!"{arity} {code (.quant 0 t)} e{n};{kinds}{body} [{slots}]"
 
 end CarrierExamples
 
@@ -83,3 +87,14 @@ def main (args : List String) : IO Unit := do
       emit h (.node .prod (.quant 1 b) (.bound 0))
     for c in terms 3 do
       emit h (.quant 1 (.quant 2 c))
+
+    -- F is itself a ternary type constructor. The final argument can
+    -- refer to a variable introduced after F.
+    for nested in [false, true] do
+      let xs := [.outside 0, .outside 1, .outside 2] ++
+        (if nested then [Ty.bound 1] else [])
+      for x in xs do
+        for y in xs do
+          for z in xs do
+            let t := Ty.node .app (.node .app (.node .app (.bound 0) x) y) z
+            emit h (if nested then .quant 1 t else t) 3

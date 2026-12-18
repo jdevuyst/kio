@@ -86,6 +86,23 @@ with tempfile.TemporaryDirectory() as work:
     if output.strip() != proof:
         raise SystemExit(f"unexpected driver report: {output}")
     check_inventory(inputs, build)
+    # A successful Lean proof alone does not run a compiler comparison.
+    comparison = inputs / "KioSurface/check_example.py"
+    comparison.parent.mkdir(exist_ok=True)
+    comparison.touch()
+    (comparison.parent / "support.py").touch()
+    check_inventory(inputs, build, model_only=True)
+    try:
+        check_inventory(inputs, build)
+    except SystemExit as failure:
+        if str(failure).splitlines()[1:] != ["KioSurface/check_example.py"]:
+            raise
+    else:
+        raise SystemExit("skipped compiler comparison went undetected")
+    with receipt.open("a") as log:
+        log.write("KioSurface/check_example.py\n")
+    check_inventory(inputs, build)
+    print("Lean inventory: a missing compiler comparison fails the full suite")
     report = inputs / "axioms.expected"
     for row, reason in [
         ("", "empty axiom review"),
@@ -118,7 +135,7 @@ with tempfile.TemporaryDirectory() as work:
     (inputs / "KioPrime/Unused.olean").touch()
     (ambient / "Unused.olean").touch()
     (inputs / "extra-axioms.expected").touch()
-    receipt.write_text("axioms.expected\n")
+    receipt.write_text("axioms.expected\nKioSurface/check_example.py\n")
     try:
         check_inventory(inputs, build)
     except SystemExit as failure:

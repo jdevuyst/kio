@@ -18,6 +18,145 @@ case, the scripts require one observation per host and a second
 observation for Rust with `thread_safety send_sync`. These checks detect
 omissions and duplicates. The Lean drivers check what the readers observed.
 
+## Checking a package before execution
+
+A test that invokes a function can miss an unbound name in its other
+branch. [Formation](Formation.lean) starts with a derivation of
+[the source body's type](BackendSignatures.lean). It checks the
+[generated plan](BackendBody.lean) against its target signature before
+taking any branch. The target judgment `accepts` uses a finite list of
+local types and the declarations available to a caller.
+
+- A load needs an entry at its exact position. Mapping the parameter
+  types to host representations preserves that position. A closure
+  extends the list with its formal parameter. A local binding extends
+  the list for the body only. Discarding a result adds no binding.
+- A branch needs a value with the sum representation. Each arm gets
+  its own payload type, and both must give the requested result.
+- A call needs an applicable signature and a write for every input in
+  order. A write checks the next operand and consumes one slot.
+  `complete` proves that every accepted plan has exactly the required
+  arity, including an empty plan. `formed` and `planned` prove that
+  emission meets these conditions by mutual induction.
+
+This argument allows distinct Kio types to use the same representation.
+Closure and sum representations must respect their component types.
+Each primitive operation must accept the translated input types and
+offer the translated result type. A uniform carrier can meet this
+static test even if a cast at run time would fail. The
+[value relation](#what-a-declaration-proves) is essential in that case.
+
+### Checking all the bodies together
+
+In `linked`, an operation is either a primitive or a reference to a
+declaration in the package. Start with the requests for each generation
+and [enough admissible names](#choosing-a-name-and-proving-there-is-room).
+The requests visible in the current scope and the declarations of the
+program must describe exactly the same owners. The two directions matter.
+An owner without a key can break a call. A key without an owner could
+advertise a declaration the program never supplied.
+
+`assign` runs the allocation argument over the history. Each visible owner
+occurs once. Looking up that owner gives its actual key, even if a
+different owner has that number as its key. The result excludes reserved
+names and holds for any fallback value used outside the program's domain.
+
+Route signatures and bodies separately to a finite list of files
+with distinct paths. Both routes must be total and each file must read
+back as printed. [Delivery](BackendDelivery.lean) lets us look up
+both parts after any ordering of the writes. Each part has exactly
+the assigned keys, without duplicates.
+
+Take a call whose source identifies a declaration and a type
+substitution. Look up its assigned key in the files. Coherent allocation
+and the two routing proofs give the declaration **and** the body of
+that same owner. Apply the substitution to the declaration before
+mapping its argument and result types. This supplies the operation rule
+needed by `formed` for the call. Apply this reasoning to every body
+using the same delivered files. It works even for cycles, since
+looking up the callee's signature does not require executing its body.
+For the same code and key the theorem gives the execution result of
+[the typed call argument](#declared-results-of-effectful-calls) under
+its additional hypotheses about values and operations.
+
+### Calling a delivered body
+
+For a call within the package, signature lookup alone would leave an
+important assumption. The operation that calls the other function would
+itself have to preserve types and effects. [PackageCalls](PackageCalls.lean)
+derives that fact by induction on the depth of calls to named declarations.
+
+Use the same pages for each invocation. `Formation.linked` supplies
+`Published` by taking the delivered result for every owner at the chosen
+state, event and value types. The source uses the declaration number to
+find the expression. The target uses its allocated key to read code.
+`entered` proves that, given another level, each side actually begins
+the appropriate body with the supplied arguments in order. This excludes
+a lookup that silently skips the call on both sides.
+
+Suppose the caller chooses type arguments τ for the callee, and the
+caller itself runs at σ. Substitute σ into each argument in τ.
+`twice` proves the resulting equation for every type. `forward` uses
+it for the entire packet. `bindings` puts each value at the position
+specified by the declaration. What occupies slots beyond that list
+cannot affect a well-typed load.
+
+At depth zero a further named call stops with a distinct failure.
+Wrap host events and exceptions in `some`, leaving `none` for the
+depth limit. The lookup proof excludes a missing body, the other
+way to stop with this answer. At the next depth, use the preceding
+depth's rules for **every** callee at its composed substitution.
+Then the [typed body theorem](#declared-results-of-effectful-calls)
+gives agreement of the calls, including their trace and the state at
+the first fault. This gives the operation rule in `rules` and the
+entry point result in `invoke`. Siblings each have the same depth
+available. A finite execution fits once the depth exceeds the deepest
+chain of nested calls. The depth measures a derivation. No target has
+to keep a counter, and the argument makes no termination claim for
+foreign code.
+
+The remaining local rules are for primitive operations, choice and
+the representation of captured closures. Calling a function **value**
+uses the [callback argument](#using-a-function-returned-by-a-package).
+The [cross-module example](../../../test-data/goldens/00_success/exec_cross_module_generic_order)
+passes a string and unit in reverse order through two type arguments
+and then passes two different strings through a common parameter.
+The latter call can typecheck while returning the wrong string.
+
+### Relating the plan to the emitted program
+
+Use the [routed expression cases](#composing-an-expression-body) for
+the local induction and [the package paths](#delivering-the-emitted-package)
+for the file argument. A logical declaration and body can share one
+native definition. An internal call can address a private definition
+instead of the public wrapper. Resolve the key in its own scope.
+
+| Emitter | How to interpret a checked plan |
+| --- | --- |
+| JavaScript | Each load refers to an enclosing parameter or a local in the emitted block. Check the factory's property and follow its wrapper through the type stages to the value call. JavaScript can accept a wrong argument count, so count the supplied slots independently. |
+| TypeScript | Use the JavaScript body and compare its parameter positions with the declaration after applying its binders. An accepted declaration alone cannot justify a JavaScript load. |
+| Python | The stub supplies the signature. Read the generated package's actual method and follow its parameter packet into the interpreter's environment. A dictionary lookup needs the right binding even when no type checker runs. |
+| Java | Check both the public method and its erased descriptor. Continue through the registered plan to the interpreter. A successful cast cannot identify which parameter of that type supplied the value. |
+| Rust | Typecheck the generic wrapper and its bounds in the selected storage mode. Connect each opaque handle to its input or capture slot and decode the result with the witness for that slot's type. |
+| Go | Check the receiver and generic argument order. Follow the method through the argument temporaries to the final conversion. Assignability of the carrier alone cannot distinguish two incoming handles. |
+| Swift | Check the receiver constraints and callable stages at the selected member. Each closure must use the environment at its creation and the argument list for its own stage. |
+| Haskell | Check the exposed binding and its internal worker together. Carry the constraints and effect context [inherited from callees](#propagating-requirements-through-haskell-calls). The binding's type must also hold for an unevaluated body. |
+
+For the [projection comparison](#reading-a-declaration-and-its-implementation),
+`ProjectionExamples.formed` derives the load judgment from the actual
+reader's acceptance condition. A right-nested packet of parameter leaves
+determines a unique list of indices. Its empty, single and paired cases
+have distinct outer constructors. Successively stripping a pair
+recovers the whole list. The selected position therefore has the
+published result type even if several parameters have that type.
+The [result proof](ProjectionExamples.lean) also identifies the exact
+position and checks its value after specialization.
+
+These results cover the body plan and its delivery. Translating a
+particular host file into that plan requires a faithful reader.
+Native syntax, resource limits and the behavior of external libraries
+remain assumptions of the corresponding host arguments.
+
 ## What a caller can observe
 
 A computation takes a heap and produces a trace, a final heap and either
@@ -201,6 +340,61 @@ These checks detect drift in the scope of the induction. The semantic premises
 are separate. In particular the theorem requires related operations,
 consistent tag inspection, and faithful closure storage. Testing for the
 presence of a match arm cannot discharge any of these premises.
+
+### Propagating requirements through Haskell calls
+
+A Haskell function that invokes a host operation through another
+function needs the same effect context. A function that merely returns
+a closure need not run its body. Yet compiling that body can require
+a type class constraint, even if nobody invokes the closure.
+
+Fix a single fact, either the need for the monad or membership of one
+constraint in a signature. Give each module function a vertex. Seed
+the vertices that need this fact directly. Put an edge from a caller
+to each function whose requirement it inherits. The intended result
+is the set of vertices with a finite path to a seed, including paths
+of length zero. A cycle alone supplies no evidence.
+
+In [the emitter](../../../kio-rs/src/backends/haskell/native.rs)
+the two graphs have different edges.
+
+- `EffectFacts` visits evaluated children, leaving closure bodies for
+  invocation. Host calls, calls through closures or indirect values,
+  computed type applications and CPS projector applications seed the
+  analysis conservatively. Module calls with no residual stages add
+  edges. Arguments contribute their own effects even at partial calls.
+  `is_pure_expr` queries the closed table for those same edges.
+- `ExactConstraintFacts` descends under closures and records the
+  constraints of literal annotations and Boolean tests. It follows
+  module function values and partial applications as well as saturated
+  calls. Bindings in lets, parameters and match arms supply the local
+  types for that traversal. Membership of a particular constraint in a
+  union is the disjunction of its memberships in the input sets, so
+  the argument applies independently to every constraint.
+
+Both analyses key a reference by the emitting declaration. Selective
+imports use their source module and member. For qualified calls the
+[router](../../../kio-rs/src/pass/route.rs) checks the import alias
+before trying an exact module path. The emitter observes this same
+priority. The proof assumes those resolved keys, direct facts and edges.
+
+[Lean](Propagation.lean) proves that adding a caller preserves a path
+witness and never removes an earlier one. After a pass, each caller of
+a previously marked callee is marked. At stability induction on path
+length therefore gives the converse. Every changing pass decreases the
+number of unmarked rows, including when rows repeat. For sets of
+constraints, sum that measure over the finite union of direct labels.
+This proves termination and the same result for any enumeration of the
+rows. The effect loop sees earlier insertions in the same pass. The
+constraint loop reads a snapshot. The theorem covers both.
+
+The [native comparison](check_propagation.py) extracts the propagation
+part of `compute_effects`, including initialization and final labels,
+and all of `propagate_exact_constraints`. It compares both against
+[Lean's results](PropagationExamples.lean) on every graph and seed set
+on three vertices, then on longer chains and cycles. Each constraint
+table includes the labels for all its seed sets at once. These graphs
+test the loops independently of routing and collection.
 
 ### Carrying a numeric value into a host
 
@@ -434,8 +628,87 @@ the tail value and the conditional timing of any nested factory. [Verus](../../v
 checks the actual staging branches and the order of the resulting lets.
 The
 [Verus checks](../../verus/either-tail-capture/README.md) cover the stated
-capture and ordering decisions. The classification of purity and recognition
-of the intrinsic remain premises.
+capture and ordering decisions. The [purity argument](Optimization.md#when-evaluation-can-skip-an-operand)
+justifies moving a checked producer. It requires the right resolved
+bindings. The argument below starts at a resolved intrinsic.
+
+#### Recognizing the arguments
+
+[Recovery](Recovery.lean) distinguishes a list of value arguments
+from an expression that computes their product. In the latter form,
+`components` peels applications of the pair constructor to an existing
+pair. Such an application returns the pair unchanged. An application
+to two values constructs a pair. No other expression reveals a boundary.
+For three operands, read two boundaries along the right spine and stop,
+even if the last operand is itself a product. `direct` and `grouped`
+prove recognition for both spellings. `wrapped` permits any number of
+identity applications at each exposed boundary.
+
+`accepted` checks the number and order of type and value positions.
+The shared classifier also accepts an absent type prefix. Each consumer
+that needs the types must obtain them before rewriting. In particular,
+`recover_either` reads all three type slots before constructing the sum
+and result. The Boolean operations count their concrete role type as
+an explicit input to this pass.
+
+`complete` compares recovery with evaluating the whole argument and
+reading the declared number of components from the result. With a
+visible spine, `order` and `staged` give the same heap, trace, first
+exception and values as evaluating the component expressions in order.
+The continuation can be any consumer of those values. With a hidden
+boundary, `recover_opaque_intrinsic_packet` recovers the expression
+once. For a match it binds the result and projects the scrutinee at
+zero. The arms call projections one and two respectively on the bound
+payload. For a conditional those projections are thunks. The pair
+constructor returns the original expression, and the Boolean operations
+use [their own staging](#boolean-control-flow). These cases rely on
+the declared product representation and on each projection being local.
+
+The [classifier comparison](check_recovery.py) runs the production
+arity, pair recognition and operand reads on all type and value orders
+up to one beyond the longest intrinsic call. It also checks nested
+products, redundant wrappers, malformed calls and qualified paths.
+Only an unqualified intrinsic can expose a pair. The comparisons
+exercise those Rust decisions. The general proof covers the model.
+[Computed packets](../../../test-data/goldens/00_success/exec_match_computed_packet_once)
+and [direct calls](../../../test-data/goldens/00_success/exec_control_direct_packet_once)
+exercise the connection to emitted code.
+
+#### Recognizing a continuation
+
+A right handler can bind a tail named `rest`. Dispatch on that parameter
+may let the compiler combine two matches. Dispatch on `other.rest` cannot.
+Nor is it safe to pull a call that constructs an inner handler across the
+outer choice. The caller might have taken the other branch.
+
+In [Recovery](Recovery.lean), `exactly` characterizes the continuation
+that reaches the capture test. It has one value parameter and calls the
+unqualified intrinsic. The three components come from either a direct
+call or the product decomposition above. The first component names the
+parameter, and both handlers must be immediate. Recognition returns those
+two expressions in their original order. The remaining tests concern
+the type of the tail and references to the binder inside the handlers.
+
+Fix a live candidate and track reads of its key. `lexical` proves that
+a scan observes that key exactly when a free name in the scanned body
+has that key in the incoming scope. A function masks all of its value
+parameters. A let masks its binder only in its body. A nested candidate
+uses a different key, even if its parameter has the same spelling.
+Consequently `local_capture` reduces the answer for a newly bound tail
+to a free occurrence of its name. This works with an empty scope and
+with an enclosing scope in which the new node is fresh.
+
+The [comparison](check_recovery.py) extracts the unary function test,
+intrinsic and handler tests, parameter iterators, recursive scan and
+memo lookup. It models literal leaves as inert and omits variants
+uninhabited in Prime. The [driver](recovery.rs) queries nested nodes in
+both orders and compares every cached answer after each query with the
+free names computed by Lean. It exercises the production use of addresses
+for live nodes. Distinct and stable addresses during a scan and clearing
+the memo between definitions are justified in the
+[traversal argument](../../verus/either-tail-capture/argument.md).
+
+#### Selecting an arm
 
 The following argument applies to an `EnrichedMatch` that reaches a host
 emitter. Consider a sum with `n + 1` arms and zero-based position `i ≤ n`.
@@ -662,6 +935,39 @@ in each delivered dispatch. Check the result path as well.
 - Python and Java store the match in the delivered module. Decode the
   embedded JSON and check the parameter list, input reference and each
   closure call in vector order.
+
+A public method can pass the second callback twice without changing
+the dispatch or its type. Start at the package entry point, as in the
+projection checks. Follow each argument through the public adapter.
+
+- For JS and TS, follow the exported property through its wrapper to
+  the module definition. Check the input sum and callback types in
+  the TypeScript declaration.
+- For Python and Java, follow the serialized type plan from its root.
+  For a sum of `n` copies of `A`, the public method takes that sum and
+  `n` callbacks of type `A → A` and returns an `A`. Check the Python stub,
+  export path and positional layout, and the Java method, stored
+  function and invocation.
+- For Rust and Swift, check the arguments passed through storage
+  conversion and product construction respectively. Check the Swift
+  type alias that names the sum.
+- In Go, follow each callback through its deferred adapter. Compare
+  each incoming sum case with the tag injected into the internal value.
+- In Haskell, follow the exported name to its definition. Check that
+  converting the input preserves each path of `Left` and `Right`
+  constructors. Check the binding and use of each callback and the
+  order of the arguments to the internal function.
+
+A correct match can also be dead code. In JavaScript a function
+expression is truthy, so a wrapper can place another function before
+the correct one with `||` or after it with `&&`. In both cases the other
+function wins. Read the entire expression in both JS and TS. In Rust
+and Swift check the enclosing method, including the construction of
+the callable. Interpret the Swift type witnesses at construction and
+invocation, including each slot of the supplied product. In Go follow
+the result out of each deferred callback and out of the public method.
+In the serialized programs check the sequence of type and value stages
+as well as the match and its arms.
 
 The same `sound` theorem applies to the resulting tables, binary cases
 and vectors. This comparison trusts the readers and the interpretation
@@ -1699,6 +2005,15 @@ The comparison removes or bypasses type applications independently on
 each path. It also swaps captured binders in Swift and reassigns a Go
 temporary to a stale callee. Each change must fail at the affected step.
 
+The Go reader consumes the public method one statement at a time in
+both the projection and the dispatch comparison. Each binding gets
+a fresh temporary. Follow its value through the type applications,
+the conversion of each argument and the final return. For dispatch,
+check each assignment to the common sum result in its own case and
+follow the deferred callback from its parameter to its return.
+Otherwise an extra assignment like `h1 = h2` could change the result
+while leaving every expected call in place.
+
 The readers send the observed count to Lean with the slot and declaration.
 Here every binder occurs in the argument types. Count distinct binders,
 so that two positions of type `A` still require just one application.
@@ -1918,6 +2233,60 @@ scope filtering, identity writer and hexadecimal encoding. It checks
 leaves, nested stages and identical source binder names. The comparison
 checks the projection to these operations. The correspondence from the
 emitter to the native type system is a written argument.
+
+### Closing a Rust callback one binder at a time
+
+[Rust](../../../kio-rs/src/backends/rust/rank_n.rs) builds the descriptor
+for an inner callback before closing the outer one. In `[A][B] B -> A`,
+the inner family takes A as a parameter. Closing B must leave A visible
+to the outer family. If the inner result is instead `B -> B`, the outer
+family can capture the entire inner descriptor.
+
+Read a variable as its binder ID. A host parameter and a closed constructor
+have no free variables. Products, sums, functions, application descriptors
+and partial constructors carry the union of their children's variables.
+A nominal constructor stores its host and leading arguments directly.
+Each remaining application binds one argument, reducing the arity by one.
+For the last argument the associated type takes the place of another
+partial constructor. In both cases the head precedes the argument.
+
+Now close one binder. At a subtree independent of it, `marker` stores
+the descriptor as one argument and writes a fresh capture slot. At that
+binder's own variable it writes the selected parameter. Every other
+dependent node keeps its constructor and visits its children in order.
+Induct on the descriptor. Substitution for the slot in the first case
+restores the whole subtree. Substitution for the parameter in the second
+restores the selected type. In the last case each child consumes just
+the consecutive slots it introduced. Putting the constructor back gives
+the specialized result, including repeated occurrences of a shared child.
+
+The emitted declaration enumerates the captured kinds in the same order
+as those arguments. The associated result uses the residual expression
+and the selected parameter with the original binder's kind. Collection
+checks the arity, parameter kinds and residual expression on a repeated
+family name, both within one plan and across plans. A digest collision
+between different families stops generation.
+
+For the induction over stages, `visible` in [BackendCarrier](BackendCarrier.lean)
+proves that some captured argument mentions a variable exactly when the
+original result mentions it and it differs from the binder just closed.
+The theorem permits arbitrary argument vectors. Read a family as a closed
+tag applied to those arguments. `outside_pack` proves the same equivalence
+for that descriptor and `outside_many` extends it to a sequence of stages.
+The extra wrapper around a family has one child, so it preserves this set.
+
+[The Rust comparison](rust_stage.rs) uses the compiler's marker builder,
+dependency test and renderer. The harness supplies one ternary nominal
+and represents each complete family key by its bytes in hexadecimal.
+It substitutes the actual arguments and the selected variable into each
+associated result. The expected result comes directly from the input
+arena. With one binder it also checks captures against the shared planner
+and compares key equality in both directions. For nested binders the
+two algorithms may group captures differently. Each inner result must
+pass before its descriptor can appear in the enclosing result.
+[Constructor stages](../../../test-data/emissions/rust/forall_constructor_stages)
+and [residual stages](../../../test-data/emissions/rust/forall_residual_stages)
+exercise the real names, nominal declarations and Rust type checker.
 
 ### How the argument slots reach the body
 
@@ -2347,6 +2716,25 @@ For every specialization and matching arguments, the execution
 relation of [Signatures.published](BackendSignatures.lean) applies,
 including its hypotheses on operations, closures, heap and events.
 
+Looking up the expected methods alone would also accept a package
+containing a stale method. `Delivery.lookup` starts with any key. Both
+readers resolve it through the same owner table. If there is no current
+entry, both lookups fail. If the key has been reassigned, both select
+the new entry. The statement concerns the public scope, which excludes
+private implementation helpers.
+
+A duplicate can hide behind the first successful lookup. Under the same
+layout assumption, `Delivery.inventory` proves that each public key occurs
+exactly once in each list. Distinct owners in the same scope cannot share
+a key because resolving it would have to return both owners. Each owner
+occurs once by the allocation argument. Rendering a present entry keeps
+its key, so rendering either traversal preserves the whole list up to
+permutation. For the projection and dispatch families, compare the
+method lists in the emitted interfaces with all the source exports.
+At the withdrawal step below, read the intermediate package before
+restoring any withdrawn methods. An extra method must fail this
+comparison even if every original method still works.
+
 What if the caller uses a key it saved from a previous build?
 `Delivery.recorded` starts with that build's delivered entry. Replaying
 the signature history from an empty table gives coherent lookups.
@@ -2387,6 +2775,28 @@ argument and result slots.
   and the API field is exported. Swift's library target includes the
   source containing its public API property. Both Rust storage modes
   publish the crate root containing the public field.
+
+To reach those methods the caller must also be able to construct the
+package. For these probes there are no host declarations to supply.
+Follow the [factory](host_packages.py) from its public signature to the
+receiver on which the methods operate.
+
+- Calling JavaScript’s `create()` supplies an empty host. TypeScript’s
+  default binding is the empty interface. It is neither `any` nor
+  `never`, so the binding error type reduces to `never`. The rest
+  parameter consequently has type `[]` and the result is the handle.
+- Python’s stub allows an omitted host. The implementation supplies
+  `None` and delegates to the compiled package.
+- Both Java overloads pass the exports record to the constructor. It
+  must select the `api` entry when constructing the namespace. An
+  incorrect string can pass the Java typechecker and fail at creation.
+- Go’s `New` stores the host and sets the namespace’s package pointer
+  before returning. Swift’s `create` goes through the initializer that
+  sets the corresponding reference to `self`. Rust’s `create` wraps the
+  host in `Rc` or `Arc`. Cloning that handle for the namespace retains the
+  same allocation as the package.
+- Haskell’s exposed root module exports `create`. The internal constructor
+  installs the empty host record in the package passed to the API module.
 
 For each backend change only a publication edge, leaving the bodies
 intact. The reader must reject that change for its specific reason.
@@ -2592,6 +3002,23 @@ as the proof of host replies. It retains the executable type stages.
    corresponding source call. The machine cannot recover a unique
    source type just by looking at a closure.
 
+The [converse](BackendReplay.lean) starts with the running machine.
+Suppose the linked client typechecks, the machine succeeds and the
+host provides values of the requested types. Can we recover a source
+execution without assuming which calls it made? `observed` proves
+that we can. Its source record accounts for every reply, projects to
+exactly the logged calls and gives the declared type to any result.
+
+The host promise matters. A host of type unit to unit can reply with a
+pair. The machine returns that pair but the reply violates `Answers`.
+To check this condition, look at the call reached after each prefix
+of replies. Only the next answer to that call has to match its type.
+`History.accepted` shows that every checked record meets this condition.
+Conversely, `consume` uses normalization between requests to reconstruct
+the source record, stopping at a return or an unanswered call. If the
+source returned with replies left over, `surplus` would contradict
+machine success. The forward proof now identifies the events and result.
+
 Two checks distinguish replay from a final-result comparison.
 Withhold the reply at any position in a successful run. With the same
 instruction budget, `withhold` gives the same events through that
@@ -2756,6 +3183,32 @@ export, a constructor and a projector. The remaining elements are the
 name or the newtype and member names. Decoding recovers all components,
 even when a name needs escaping. Given distinct prepared identities, no
 insertion overwrites another site. Each instance closes over its own plan.
+
+Looking up the payload of a visible nominal value uses a different
+key. [The serializer](../../../kio-rs/src/backends/serialized_runtime_ir.rs)
+writes `M` and the number of path components, then a `C` record for
+each component and an `N` record for the type name. Each record gives
+the length of the cased spelling in bytes before the spelling itself.
+For example, the key for `api.Visible` is `M1_C3_apiN7_Visible`.
+
+[NominalKey](NominalKey.lean) proves that equal keys recover the same
+module path and type name. The first underscore ends a decimal count.
+The next component consumes exactly the indicated number of bytes, so
+underscores and digits inside it cannot move the next boundary. The
+count of components separates the path from the leaf. The casing
+inverse then gives the original spellings. The argument uses the ASCII
+name grammar. It also applies to the identities in serialized bodies
+that share this encoder.
+
+[The spelling comparison](check_spelling.py) runs the production encoder,
+including its qualified name accessors. [The site comparison](check_packets.py)
+also reads the factories and Python package. It checks both directions
+of each exposed nominal operation against the payload reached through
+the actual key. The same names in two modules have different payload
+arities, so exchanging the plans leaves every key present but fails
+the check. All live occurrences of a declaration must agree on its
+payload. The check uses two independent operations per declaration.
+Opaque storage does not expose a payload for this traversal.
 
 [The site proof](BackendDomains.lean) treats names as interned identities
 and uses the decoded arrays. Equality of keys implies equality of module,

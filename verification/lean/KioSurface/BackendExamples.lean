@@ -15,7 +15,7 @@ import KioSurface.BackendErasure
 import KioSurface.BackendPrefix
 import KioSurface.BackendWrappers
 import KioSurface.BackendInstances
-import KioSurface.BackendInteraction
+import KioSurface.BackendReplay
 import KioSurface.BackendReferences
 
 open Kio.Backend
@@ -35,6 +35,8 @@ open Kio.Backend
 #print axioms Delivery.grouped
 #print axioms Delivery.partition
 #print axioms Delivery.run
+#print axioms Delivery.lookup
+#print axioms Delivery.inventory
 #print axioms Delivery.client
 #print axioms Delivery.recorded
 #print axioms Delivery.publish
@@ -208,6 +210,9 @@ open Kio.Backend
 #print axioms Interaction.byName
 #print axioms Interaction.importedCall
 #print axioms Interaction.interaction
+#print axioms Kio.Prime.Host.History.accepted
+#print axioms Kio.Prime.Host.consume
+#print axioms Interaction.observed
 #print axioms Closures.Relay.sequence
 #print axioms Closures.Relay.chain
 #print axioms Closures.Relay.client

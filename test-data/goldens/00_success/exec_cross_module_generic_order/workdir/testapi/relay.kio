@@ -1,0 +1,7 @@
+mod testapi/relay;
+
+import testapi/pair { fn second }
+
+pub fn first[A][B](x: A, y: B) -> A { second[B][A](y, x) }
+
+pub fn first_same[A](x: A, y: A) -> A { first[A][A](x, y) }

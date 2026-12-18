@@ -179,15 +179,15 @@ def check_linkage(lean, build):
     check_mutation(lean, build, "leak-constructor-witness",
                    "(lam (wrap (n+1) (var 0)))", "(lam (var 0))",
                    "example : makeBox 2 = delays 2 Primitive.unit := rfl",
-                   **linkage, theorem="theorem constructor", until="private theorem stages_lift")
+                   **linkage, theorem="theorem constructor", until="theorem expose")
     check_mutation(lean, build, "skip-witness-stage",
                    "delays (n+1) (lam (wrap", "delays n (lam (wrap",
                    "example : makeBox 1 = lam (wrap 1 (var 0)) := rfl",
-                   **linkage, theorem="theorem constructor", until="private theorem stages_lift")
+                   **linkage, theorem="theorem constructor", until="theorem expose")
     check_mutation(lean, build, "expose-payload-type",
                    "p@(.bind _ _) => Nominal.answer p", "p@(.bind _ _) => inner p",
                    "example : view (.bind .star (.body (.bound 0))) = .bound 0 := rfl",
-                   **linkage, theorem="theorem constructor", until="private theorem stages_lift")
+                   **linkage, theorem="theorem constructor", until="theorem expose")
     check_mutation(lean, build, "capture-visible-parameter",
                    "liftAt 0 (raiseBy n t)", "liftAt 1 (raiseBy n t)",
                    "example : raiseBy 2 (.bound 0) = .bound 0 := rfl",
@@ -202,6 +202,18 @@ def check_linkage(lean, build):
 
 
 def check_normalization(lean, build):
+    values = dict(module="KioPrime/IntrinsicValues.lean",
+                  namespace="Kio.Prime.Normalization.Intrinsic")
+    check_mutation(lean, build, "forget-saved-result-type",
+                   "delay (delay (delay (lam (choose (var 0)))))",
+                   "delay (delay (lam (choose (var 0))))",
+                   "example : eitherValue = delay branchValue := rfl",
+                   **values, theorem="theorem Binding.typed", until="theorem injection_call")
+    check_mutation(lean, build, "always-demand-on-true",
+                   "logicalValue (on : Sums.Side) := lam (short on",
+                   "logicalValue (_on : Sums.Side) := lam (short .left",
+                   "example : logicalValue .right = logicalValue .left := rfl",
+                   **values, theorem="theorem logical_call", until="end Kio.Prime.Normalization.Intrinsic")
     check_mutation(lean, build, "forget-type-stage",
                    "def force (e : Expr) := app e (lam (var 0))", "def force (e : Expr) := e",
                    """example : erase (.tapp (.tlam .star .unit) .unit) =
@@ -242,6 +254,224 @@ example : infer (fun _ => none) [] [] (.var 0) = none := rfl
 """,
                    module="KioPrime/Nominal.lean", namespace="Kio.Prime.Nominal",
                    theorem="theorem exposeTyped", until="theorem projectPreserves")
+
+
+def check_nominal_key(lean, build):
+    rules = dict(module="KioSurface/NominalKey.lean", namespace="Kio.Backend.NominalKey")
+    check_mutation(lean, build, "omit-name-width",
+                   "header tag word.length ++ word", "header tag 0 ++ word",
+                   """example : piece 67 [97] ++ [98] = piece 67 [97,98] ++ [] := rfl""",
+                   **rules, theorem="theorem component", until="theorem exactName")
+    check_mutation(lean, build, "omit-first-module",
+                   "modules.flatMap (piece 67)", "modules.tail.flatMap (piece 67)",
+                   """example : encode [[97]] [84] = encode [[98]] [84] := rfl""",
+                   **rules, theorem="theorem exactName", until="private theorem recovered")
+
+
+def check_returned_binders(lean, build):
+    rules = dict(module="KioSurface/ReturnedBinders.lean",
+                 namespace="Kio.Surface.Ordinary.ReturnedBinders")
+    check_mutation(lean, build, "substitute-past-a-binder",
+                   "replay atoms ks (substAt 0 x b) xs",
+                   "replay atoms ks (substAt 1 x b) xs",
+                   """example : replay (fun _ => none) [] (.all .star (.bound 0)) [.unit] =
+    some (.bound 0) := rfl""",
+                   **rules, theorem="theorem valid", until="def brackets")
+    check_mutation(lean, build, "reverse-returned-arguments",
+                   "(List.range n).reverse.mapM", "(List.range n).mapM",
+                   """example : candidates selector (arrows .unit .bottom .unit) =
+    some [.bottom,.unit] := rfl""",
+                   **rules, theorem="theorem solve", until="structure Route")
+    check_mutation(lean, build, "ignore-repeated-type",
+                   "guard (replay atoms ks source xs == some target)",
+                   "guard (replay atoms ks source xs).isSome",
+                   """example : brackets (fun _ => none) []
+    (.all .star (.binary .arrow (.bound 0) (.bound 0)))
+    (.binary .arrow .unit .bottom) = some [.unit] := by decide""",
+                   **rules, theorem="theorem checked", until="def arrows")
+    check_mutation(lean, build, "brackets-moved-into-callback",
+                   "(invoke (applyTypes input r.inside)) r.middle",
+                   "(invoke (applyTypes input (r.inside ++ r.middle))) []",
+                   """example : term (.var 0) (.var 2) ⟨selector, .unit, [], [.unit], []⟩ =
+    call (.var 0) .unit (invoke (.tapp (.var 2) .unit)) := rfl""",
+                   **rules, theorem="theorem sound", until="end Kio.Surface.Ordinary.ReturnedBinders")
+
+
+def check_package_calls(lean, build):
+    rules = dict(module="KioSurface/PackageCalls.lean", namespace="Kio.Backend.PackageCalls")
+    check_mutation(lean, build, "reverse-type-substitution",
+                   "subst outer (inner i)", "subst inner (outer i)",
+                   """example : compose (fun _ => .unit) (fun _ => .pair .unit .unit) 1 = .unit := rfl""",
+                   **rules, theorem="theorem twice", until="def bindArgs")
+    check_mutation(lean, build, "transpose-forwarded-values",
+                   "xs.foldr push", "xs.reverse.foldr push",
+                   """example : bindArgs 0 [7, 11] 0 = 11 := rfl""",
+                   **rules, theorem="theorem bindings", until="theorem forward")
+    setup = """private def machine : Output Nat Nat Nat Nat :=
+  ⟨fun _ _ => 0, fun x => (true, x), fun _ _ => stop⟩
+private def page : Page (Nat ⊕ Nat) := ⟨[], [(5, .load 0), (6, .load 1)]⟩
+"""
+    check_mutation(lean, build, "adjacent-function",
+                   "readKey k (ps.flatMap Page.code)", "readKey (k+1) (ps.flatMap Page.code)",
+                   setup + """example :
+    ((native machine 0 [page] 1).op (.inr 5) [8, 4] 0).answer = .ok 4 := rfl""",
+                   **rules, theorem="theorem entered", until="theorem rules")
+    check_mutation(lean, build, "suppress-both-calls",
+                   "match lookup key with",
+                   "match (lookup key).filter (fun _ => false) with",
+                   setup + """example :
+    ((native machine 0 [page] 1).op (.inr 5) [8, 4] 0).answer = .error none := rfl""",
+                   **rules, theorem="theorem entered", until="theorem rules")
+
+
+def check_formation(lean, build):
+    rules = dict(module="KioSurface/Formation.lean", namespace="Kio.Backend.Formation")
+    setup = """private def native : Layout Shape := ⟨id, .arrow, .choice, fun _ _ => rfl, fun _ _ => rfl⟩
+private def empty : NativeOps Nat Shape := fun _ _ _ => False
+"""
+    check_mutation(lean, build, "wrong-slot",
+                   "env[i]? = some t", "env[i+1]? = some t",
+                   setup + """example : ¬ accepts native empty [.unit] (.load 0) .unit := by
+  simp [accepts]""",
+                   **rules, theorem="mutual\n  theorem formed", until="def arity")
+    check_mutation(lean, build, "drop-operand",
+                   "| .done, ts => ts = []", "| .done, _ => True",
+                   setup + """example : supplies native empty [] .done [.unit] := by
+  simp [supplies]""",
+                   **rules, theorem="theorem complete", until="open Delivery Files")
+    check_mutation(lean, build, "extra-operand",
+                   "| .store _ _, [] => False", "| .store _ _, [] => True",
+                   setup + """example : supplies native empty [.unit] (.store (.load 0) .done) [] := by
+  simp [supplies]""",
+                   **rules, theorem="theorem complete", until="open Delivery Files")
+    check_mutation(lean, build, "index-by-key",
+                   "if owner = i then some key", "if owner = key then some i",
+                   """example : keyAt 2 [(2,5),(7,2)] = some 5 := rfl""",
+                   **rules, theorem="theorem inverse", until="def Exact")
+    check_mutation(lean, build, "missing-issued-owner",
+                   "↔ site i = true ∧ i ∈ g.active.map Request.owner",
+                   "→ site i = true ∧ i ∈ g.active.map Request.owner",
+                   """example : Exact ⟨[⟨4,9,[],[]⟩],[]⟩ (fun _ => true)
+    (P := Nat) (fun _ => none) := by simp [Exact]""",
+                   **rules, theorem="theorem assign", until="theorem linked")
+    check_mutation(lean, build, "other-body",
+                   "readKey key (ps.flatMap Page.code)", "readKey (key+1) (ps.flatMap Page.code)",
+                   setup + """private def one : Page (Nat ⊕ Nat) :=
+  ⟨[(0, ([.unit], .unit))], [(0, .load 0)]⟩
+example : ¬ hosted native empty [one] (.inr 0) [.unit] .unit := by
+  simp [hosted, one, readKey]""",
+                   **rules, theorem="theorem linked", until="end Kio.Backend.Formation")
+
+
+def check_propagation(lean, build):
+    rules = dict(module="KioSurface/Propagation.lean", namespace="Kio.Backend.Propagation")
+    check_mutation(lean, build, "invent-at-leaf",
+                   "row.2.any (consult view start now)", "row.2.all (consult view start now)",
+                   """private def empty : Facts := ⟨fun _ => false⟩
+example : sweep .live [(0, [])] empty 0 = true := rfl""",
+                   **rules, theorem="private theorem soundVisit", until="private theorem soundRows")
+    check_mutation(lean, build, "lose-caller",
+                   "i == row.1 || now i", "i == row.1 + 1 || now i",
+                   """private def second : Facts := ⟨fun i => i == 1⟩
+example : sweep .snapshot [(0,[1])] second 0 = false := rfl""",
+                   **rules, theorem="private theorem soundVisit", until="def stable")
+    check_mutation(lean, build, "premature-stability",
+                   "a r.1 == b r.1", "a r.1 == b (r.1 + 2)",
+                   """private def second : Facts := ⟨fun i => i == 1⟩
+example : stable [(0,[1])] second (sweep .snapshot [(0,[1])] second) = true := rfl""",
+                   **rules, theorem="theorem fixed", until="def missing")
+
+
+def check_recovery(lean, build):
+    rules = dict(module="KioSurface/Recovery.lean", namespace="Kio.Backend.Recovery")
+    check_mutation(lean, build, "ignore-outer-shadow",
+                   "if x = y then some id else s x", "if x = y then s x <|> some id else s x",
+                   """example : observed 1 (fun _ => some 1) (.inner 2 "x" (.read "x")) = true := rfl""",
+                   **rules, theorem="theorem lexical ", until="theorem local_capture ")
+    check_mutation(lean, build, "ignore-function-shadow",
+                   "if x ∈ ps then none else s x", "if x ∈ ps then s x else none",
+                   """example : observed 1 (fun _ => some 1) (.mask ["x"] (.read "x")) = true := by decide""",
+                   **rules, theorem="theorem lexical ", until="theorem local_capture ")
+    check_mutation(lean, build, "ignore-tail-name",
+                   "if path test = some name", "if path test ≠ none",
+                   """example : continuation (fun _ => some "other") (fun _ => true)
+    [some "tail"] ["__either__"] [.value (.leaf 1), .value (.leaf 2), .value (.leaf 3)] =
+      some ("tail", .leaf 2, .leaf 3) := by decide""",
+                   **rules, theorem="theorem exactly ", until="end Kio.Backend.Recovery")
+    check_mutation(lean, build, "allow-one-computed-handler",
+                   "immediate left ∧ immediate right", "(immediate left ∨ immediate right)",
+                   """example : continuation (fun _ => some "tail") (fun t => t == .leaf 2)
+    [some "tail"] ["__either__"] [.value (.leaf 1), .value (.leaf 2), .value (.leaf 3)] =
+      some ("tail", .leaf 2, .leaf 3) := by decide""",
+                   **rules, theorem="theorem exactly ", until="end Kio.Backend.Recovery")
+    check_mutation(lean, build, "reverse-components",
+                   "| .pair x y => some (x, y)", "| .pair x y => some (y, x)",
+                   """example : expose 1 (.pair (.leaf 0) (.leaf 1)) =
+    some (.leaf 1, [.leaf 0]) := rfl""",
+                   **rules, theorem="theorem exactCut", until="def wrappers")
+    check_mutation(lean, build, "stop-at-wrapper",
+                   "| .wrap inner => components inner", "| .wrap _ => none",
+                   """example : expose 1 (.wrap (.pair (.leaf 0) (.leaf 1))) = none := rfl""",
+                   **rules, theorem="theorem wrapped", until="abbrev Effects")
+    check_mutation(lean, build, "evaluate-packet-twice",
+                   "| none => project f n p", "| none => seqRun (eval f p) fun _ => project f n p",
+                   """private def record : Effects Unit Nat Unit :=
+  fun i s => ⟨[i], s, .ok (.pair .unit .unit)⟩
+example : (prepared record 1 (.leaf 7) ()).trace = [7, 7] := rfl""",
+                   **rules, theorem="theorem recovered", until="theorem consumed")
+    check_mutation(lean, build, "incomplete-type-arguments",
+                   "n != 0 && n != types", "n > types",
+                   """example : classify 2 0 [.ty, .value (.leaf 0)] =
+    some (1, [.leaf 0]) := rfl""",
+                   **rules, theorem="theorem accepted", until="theorem typed")
+
+
+def check_purity(lean, build):
+    rules = dict(module="KioSurface/Purity.lean", namespace="Kio.Backend.Purity")
+    check_mutation(lean, build, "forget-closure-capture",
+                   "!strong || analyze true (push true scope) b",
+                   "!strong || analyze true (fun _ => true) b",
+                   "example : analyze true (fun _ => false) (.fn (.ref 1)) = true := rfl",
+                   **rules, theorem="theorem free", until="inductive Value")
+    call = ".call (.ref 0) .literal"
+    for name, old, new, expr in [
+            ("trust-let-host", "scope x && analyze strong (push strong scope) b",
+             "scope x && analyze strong (push true scope) b", f".bind (.ref 0) ({call})"),
+            ("trust-callback-argument", "analyze true scope f && analyze true scope x",
+             "analyze true scope f && analyze strong scope x", f".call (.fn ({call})) (.ref 0)"),
+            ("trust-callee", "analyze true scope f && analyze true scope x",
+             "analyze strong scope f && analyze true scope x", call),
+    ]:
+        check_mutation(lean, build, name, old, new,
+                       f"""example : analyze false (fun _ => false) ({expr}) = true := rfl
+example : run 5 (fun _ => .host) ({expr}) = .request := rfl""",
+                       **rules, theorem="theorem quiet", until="inductive Evaluates")
+
+    local = dict(module="KioSurface/LocalEvaluation.lean", namespace="Kio.Backend.Purity")
+    check_mutation(lean, build, "capture-type-slot",
+                   ".tlam _ b => .fn (translate (Nat.succ ∘ pos) b)",
+                   ".tlam _ b => .fn (translate pos b)",
+                   """example : analyze true (fun _ => false)
+    (translate id (.tlam .star (.var 0))) = true := rfl""",
+                   **local, theorem="theorem strong", until="inductive Ready")
+    check_mutation(lean, build, "ignore-specialization",
+                   ".tapp f _ => .call (translate pos f) .literal",
+                   ".tapp f _ => .pair (translate pos f) .literal",
+                   """example : analyze false (fun _ => false)
+    (translate id (.tapp (.tlam .star (.app (.var 0) .unit)) .unit)) = true := rfl""",
+                   **local, theorem="theorem ready", until="theorem Ready.substitute")
+    check_mutation(lean, build, "trust-provider-label",
+                   "(!flag || admitted scope (refs (translate id d.body)))", "true",
+                   """example : certify [⟨.binary .arrow .unit .unit,
+    .lam .unit (.app (.var 1) (.var 0))⟩] [true] (fun _ => false) =
+      some (push true (fun _ => false)) := rfl""",
+                   **local, theorem="private theorem definitions", until="theorem delivered")
+    check_mutation(lean, build, "trust-import-position",
+                   "(locate needs ports)", "(locate needs (needs ++ ports))",
+                   """private def fn := Ty.binary .arrow .unit .unit
+example : inspect (push false (push true (fun _ => false)))
+    [(1, fn), (2, fn)] [(2, fn), (1, fn)] (.app (.var 1) .unit) = true := rfl""",
+                   **local, theorem="theorem delivered", until="end Kio.Backend.Purity")
 
 
 def check_backend(lean, build):
@@ -495,6 +725,14 @@ def check_operations(lean, build):
 
 def check_carrier(lean, build):
     carrier = dict(module="KioSurface/BackendCarrier.lean", namespace="Kio.Backend.Carrier")
+    check_mutation(lean, build, "erase-outer-argument",
+                   "then args.flatMap (captures i)", "then []",
+                   """example : captures 1 (.named 7 [.var 1, .var 0]) = [] := by simp [captures, mentions]""",
+                   **carrier, theorem="theorem visible ", until="def pack ")
+    check_mutation(lean, build, "retain-closed-argument",
+                   "if i == k then [] else [.var k]", "if i == k then [.var i] else [.var k]",
+                   """example : (captures 1 (.var 1)).length = 1 := by simp [captures]""",
+                   **carrier, theorem="theorem visible ", until="def pack ")
     check_mutation(lean, build, "forget-enclosing-order",
                    "some (min i j)", "some (max i j)",
                    """example : dep (.quant 1 (.node .fn (.bound 1) (.bound 0))) = none := rfl""",
@@ -588,6 +826,14 @@ private def run (term : Expr Nat) := execute sample (fun i => i+1) (emit id term
 
 
 def check_growth(lean, build):
+    check_mutation(lean, build, "wrong-typed-provider",
+                   "e.substituteValues slots",
+                   "e.substituteValues (fun i => slots (i+1))",
+                   """example :
+    read Term.var (.tlam .star (.lam .unit (.app (.var 1) (.var 0)))) =
+      .tlam .star (.lam .unit (.app (.var 2) (.var 0))) := rfl""",
+                   module="KioPrime/LinkedGrowth.lean", namespace="Kio.Prime.Host",
+                   theorem="private theorem reads ", until="private theorem steps ")
     slots = dict(module="KioPrime/Imports.lean", namespace="Kio.Prime.Normalization.Modules")
     check_mutation(lean, build, "lose-import-on-growth",
                    "  sites.mapM (port decode w env c)\n",
@@ -746,6 +992,33 @@ def check_payloads(lean, build):
                    """example : (hide [.constructor .star] .unit).scheme .unit =
   .all .star (.binary .arrow .unit .unit) := rfl""",
                    **row, theorem="theorem signature ", until="structure Row ")
+
+
+def check_installation(lean, build):
+    rules = dict(module="KioPrime/Installation.lean",
+                 namespace="Kio.Prime.Normalization.Installation",
+                 theorem="theorem block", until="theorem shapeIndependent")
+    setup = """private def findSlot (n : Nat) := if n = 0 then some () else none
+private abbrev count (_ : Unit) := 0
+private def table : Payloads.Table count findSlot :=
+  fun _ => ⟨0, rfl, [.star], .bound ⟨0, by decide⟩⟩
+private def make : Request count := ⟨3, (), Fin.elim0, .construct⟩
+private def get : Request count := ⟨4, (), Fin.elim0, .project⟩
+"""
+    check_mutation(lean, build, "drop-witness-stage",
+                   "makeBox (table r.member).witnesses.length", "makeBox ((table r.member).witnesses.length - 1)",
+                   setup + """example : operation table make = operation table get := rfl""",
+                   **rules)
+    check_mutation(lean, build, "reverse-installed-slots",
+                   "rs.foldr", "rs.reverse.foldr",
+                   setup + """example : install table [make, get] Expr.var 0 =
+    operation table get := rfl""",
+                   **rules)
+    check_mutation(lean, build, "omit-projector-handler",
+                   ".binary .arrow t (view p)", ".binary .arrow t t",
+                   setup + """example : (port table get).2 =
+    .binary .arrow (.atom 0) (.atom 0) := rfl""",
+                   **rules)
 
 
 def check_components(lean, build):
@@ -2190,6 +2463,13 @@ example : canPick (tick 1) [tick 2] = true ∧
     check_result_head(exe, Path(workspace))
     check_editor(exe, Path(workspace))
     check_repl(exe, Path(workspace))
+    check_nominal_key(exe, Path(workspace))
+    check_formation(exe, Path(workspace))
+    check_package_calls(exe, Path(workspace))
+    check_returned_binders(exe, Path(workspace))
+    check_propagation(exe, Path(workspace))
+    check_recovery(exe, Path(workspace))
+    check_purity(exe, Path(workspace))
     check_backend(exe, Path(workspace))
     check_returned_stage(exe, Path(workspace))
     check_machine(exe, Path(workspace))
@@ -2203,6 +2483,7 @@ example : canPick (tick 1) [tick 2] = true ∧
     check_growth(exe, Path(workspace))
     check_family_arguments(exe, Path(workspace))
     check_payloads(exe, Path(workspace))
+    check_installation(exe, Path(workspace))
     check_components(exe, Path(workspace))
     check_providers(exe, Path(workspace))
     check_modules(exe, Path(workspace))

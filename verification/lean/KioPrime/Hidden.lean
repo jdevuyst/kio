@@ -37,6 +37,23 @@ theorem stages_sub (n : Nat) (f : Expr) (σ : Nat → Expr) :
   | zero => rfl
   | succ _ ih => exact ih _
 
+def delays : Nat → Expr → Expr
+  | 0, e => e
+  | n+1, e => delay (delays n e)
+
+private theorem stages_lift (n : Nat) (h : Contracts f g) :
+    Contracts (stages n f) (stages n g) := by
+  induction n generalizing f g with
+  | zero => exact h
+  | succ _ ih => exact ih h.apply
+
+theorem discharge (n : Nat) (b v : Expr) :
+    Contracts (app (stages n (delays n (lam b))) v) (b.openAt v) := by
+  induction n with
+  | zero => exact Contracts.first .beta
+  | succ n ih =>
+    exact (stages_lift n (Primitive.discard _ _)).apply.follow ih
+
 theorem handle {p : List Family → Candidate} (ws : List Family)
     (hf : (handler ws.length p r).mem f) :
     (arrow (p ws) r).mem (stages ws.length f) := by

@@ -36,4 +36,12 @@
 'Kio.Prime.Normalization.Payloads.signature' does not depend on any axioms
 'Kio.Prime.Normalization.Payloads.describes' depends on axioms: [propext, Quot.sound]
 'Kio.Prime.Normalization.Payloads.exports' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Normalization.Installation.block' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Normalization.Installation.shapeIndependent' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Normalization.Installation.fixed' depends on axioms: [propext, Quot.sound]
+'Kio.Prime.Normalization.Installation.ready' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Prime.Normalization.Installation.normalizes' depends on axioms: [propext, Classical.choice, Quot.sound]
 'TwoComponents.nested' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TwoComponents.recovered' depends on axioms: [propext, Classical.choice, Quot.sound]
+'TwoComponents.originalCall' depends on axioms: [propext, Quot.sound]
+'TwoComponents.returnsUnit' depends on axioms: [propext, Quot.sound]

@@ -33,6 +33,10 @@ source and an object supplied by the caller’s `LEAN_PATH`.
 The [inventory check](lean/check_inventory.py) requires every Lean source to
 run as a driver or supply an import in that fresh build. It also checks that
 each expected axiom list was compared with the driver’s output.
+A full run also checks that each `check.py` and `check_*.py` driver in the
+Lean suite completed successfully. This catches an omitted comparison
+even when its input examples and proofs still pass. `--model-only` omits
+the compiler comparisons.
 Matching an updated transcript alone cannot justify a new assumption.
 The inventory accepts only Lean's propositional extensionality
 (`propext`), quotient soundness (`Quot.sound`) and classical choice

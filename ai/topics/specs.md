@@ -107,7 +107,10 @@ path satisfies the premises of a shared proof, or supply the missing argument
 in the required form. Include new machine-checked cases in the owning
 verification target. For Lean, import the theorem from a checked driver
 and inspect its transitive axioms. Check the [reviewed assumptions](../../verification/README.md)
-before updating an axiom list. For Verus, identify the verified
+before updating an axiom list. Register executable comparisons under
+`verification/lean/` as `check.py` or `check_*.py` and invoke them through
+`run_check`. The full suite checks their completion independently of the
+proof that supplies their inputs. For Verus, identify the verified
 functions and contracts supplied by external bodies. Show how a wrong
 result would fail the check. A gap in a required proof remains open
 until covered.

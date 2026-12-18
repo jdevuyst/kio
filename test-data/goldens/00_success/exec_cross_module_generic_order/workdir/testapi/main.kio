@@ -1,0 +1,10 @@
+mod testapi/main;
+
+import testapi { type String }
+import testapi/io { fn print }
+import testapi/relay { fn first; fn first_same }
+
+pub fn main() {
+  print(first[String][.]("left "[String], ()));
+  print(first_same[String]("first\n"[String], "second\n"[String]));
+}
