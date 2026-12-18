@@ -32,6 +32,8 @@ Code in `ci/` and code elsewhere in this repository must not compile, link or im
 
 Code that CI builds or tests must also work without CI at run time. Keep calls to CI out of repository-root entry points. GitHub Actions and development environment setup may invoke the documented CI commands.
 
+Contributors should be able to set up a checkout and see what CI would run before building Kio. Running tests can justify the cost of building a compiler. Someone trying to free disk space should be able to decide whether to incur that cost.
+
 ## Keep case selection with the corpus
 
 Contributors should be able to move or rename a test case without changing CI code. Discover cases from the layout of `test-data/`. Use a marker for a property that any case can have independently. When a check needs particular examples, select them through an index in `test-data/meta/`. A required selection must fail if it is empty or any of its entries is missing or ineligible.
