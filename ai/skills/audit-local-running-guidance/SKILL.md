@@ -226,10 +226,14 @@ the mechanics. The skill handles decisions about active use and retention.
 - **Rows resolve** — every owning-doc citation in the index (file § heading) points at a file and heading that exist; verify with anchor greps like § 2's.
 - **Cleanup scopes** — Match the resource tables to actual command previews.
   Verify that `clean cases` covers private caches and owned output,
-  `clean build` covers published drivers and the default Lean cache,
+  `clean build` covers CI compiler targets, published drivers and the default Lean cache,
   and `cache clear downloads` includes the published editor archives.
   Exercise the driver, proof, editor and toolchain paths with unrelated
-  files nearby. Use isolated roots for removal tests.
+  files nearby. Check old and current CI builds beside an unrelated
+  target. Preserve the running launcher. Exercise fixture cleanup with
+  a compatible release build and with no compiler. Only interactive cleanup
+  may offer to build one, with a negative default. Verify previews and
+  redirected runs never build. Use isolated roots for removal tests.
 - **No orphan caches** — compare each local topic, compiler cache layer,
   CLI reference, [checkout cleanup](../../../ci/README.md#clean-a-checkout)
   and [shared downloads](../../../ci/README.md#clearing-shared-downloads)

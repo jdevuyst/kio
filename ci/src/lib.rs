@@ -2,6 +2,7 @@
 pub mod cache;
 pub mod checks;
 pub mod clean;
+mod compilers;
 pub mod corpus;
 mod diagnostics;
 mod digest;

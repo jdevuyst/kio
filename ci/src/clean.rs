@@ -13,10 +13,12 @@ const HELP: &str = "Usage: kio-ci clean
        kio-ci clean cases [--dry-run]
 
 With no selection, inspect this checkout without changing it.
-build removes local compilation products, generated site and editor files,
-and project npm installs. Keep the running launcher and release bundles.
+build removes local compilation products including CI's compiler builds,
+generated site and editor files, and project npm installs. It keeps the
+running launcher and release bundles.
 cases clears private package caches and removes owned code and documentation
-in fixture workspaces. Set KIO_BIN to the compiler for this checkout.
+in fixture workspaces. This needs kio to inspect package settings. Use
+KIO_BIN to override discovery. Only interactive cleanup may offer a build.
 Preview with --dry-run. Stop independent builds and editors using these files
 before removal. Shared caches and installed toolchains have separate commands.";
 
@@ -179,6 +181,7 @@ fn build_paths(root: &Path) -> Result<Vec<PathBuf>, String> {
                 }
             }
             if dir == Path::new("kio-rs") {
+                paths.extend(crate::compilers::TEST_TARGETS.map(|target| dir.join(target)));
                 files.extend(crate::checks::MANUAL_OUTPUTS.map(|path| dir.join(path)));
             }
         } else if manifest.ends_with("package.json") {
@@ -255,6 +258,8 @@ impl Builds {
 
     fn apply(self, root: &Path, preview: bool) -> Result<(), String> {
         println!("{}", presentation::heading("Checkout build output"));
+        let launcher = env::current_exe().map_err(|e| e.to_string())?;
+        println!("Keeping the running launcher at {}", launcher.display());
         if !preview {
             let current = build_paths(root)?;
             if !current.iter().eq(self.paths.iter().map(|(p, _)| p)) {
@@ -356,11 +361,24 @@ fn run(
 ) -> Result<i32, String> {
     let root = checkout(from)?;
     let overview = !build && !cases;
+    // A consented build takes its own checkout guard. Acquire the exclusive
+    // cleanup lock afterwards and inspect the complete plan under that lock.
+    let compiler = if cases {
+        cases::compiler(&root, preview)?
+    } else {
+        None
+    };
     let _owner = guard(&root, !overview && !preview)?;
-    let plan = cases
-        .then(|| {
+    if cases && compiler.is_none() {
+        if !crate::checks::case_workspaces(&root)?.is_empty() {
+            return Err("case selection changed during discovery. Repeat the preview".into());
+        }
+        println!("No fixture outputs to clean.");
+    }
+    let plan = compiler
+        .map(|kio| {
             presentation::during("Checking fixture outputs", || {
-                cases::Plan::prepare(&root, cache_only)
+                cases::Plan::prepare(&root, cache_only, &kio)
             })
         })
         .transpose()?;

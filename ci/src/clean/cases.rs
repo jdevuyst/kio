@@ -3,6 +3,7 @@
 use super::{bytes, error, local, untracked};
 use std::{
     env,
+    io::{self, BufRead, Write},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -32,23 +33,105 @@ impl Action {
     }
 }
 
-fn compiler(root: &Path) -> Result<PathBuf, String> {
+const BUILD: &[&str] = &[
+    "exec",
+    "--toolchain=rust",
+    "--",
+    "cargo",
+    "build",
+    "--locked",
+    "--manifest-path",
+    "kio-rs/Cargo.toml",
+    "--target-dir",
+    "kio-rs/target",
+    "--bin",
+    "kio",
+];
+
+fn offer_build(mut input: impl BufRead, mut out: impl Write) -> io::Result<bool> {
+    writeln!(
+        out,
+        "Building kio can take several minutes and use several GiB of disk space."
+    )?;
+    write!(out, "Build it now? [y/N] ")?;
+    out.flush()?;
+    let mut reply = String::new();
+    input.read_line(&mut reply)?;
+    Ok(matches!(
+        reply.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
+}
+
+fn candidates(root: &Path) -> impl Iterator<Item = PathBuf> {
+    let workspace = root.join("kio-rs");
+    let local = ["target/debug", "target/release"].map(|path| workspace.join(path));
+    let tests = crate::compilers::TEST_TARGETS.map(|target| workspace.join(target).join("debug"));
+    let search = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .filter(|dir| dir.is_absolute())
+        .collect::<Vec<_>>();
+    local
+        .into_iter()
+        .chain(tests)
+        .chain(search)
+        .map(|dir| crate::compilers::executable(&dir, "kio"))
+        .filter(|path| path.is_file())
+}
+
+pub(super) fn compiler(root: &Path, preview: bool) -> Result<Option<PathBuf>, String> {
+    let reader = super::guard(root, false)?;
+    let dirs = crate::checks::case_workspaces(root)?;
+    let Some(first) = dirs.first() else {
+        return Ok(None);
+    };
     if let Some(path) = env::var_os("KIO_BIN").filter(|v| !v.is_empty()) {
         let path = PathBuf::from(path);
         return if path.components().count() > 1 {
-            path.canonicalize().map_err(|e| error(&path, e))
+            path.canonicalize()
+                .map(Some)
+                .map_err(|e| format!("KIO_BIN {}: {e}", path.display()))
         } else {
-            Ok(path)
+            Ok(Some(path))
         };
     }
-    let local = root
-        .join("kio-rs/target/debug")
-        .join(format!("kio{}", env::consts::EXE_SUFFIX));
-    Ok(if local.is_file() {
-        local
-    } else {
-        PathBuf::from("kio")
-    })
+    let mut failures = Vec::new();
+    for path in candidates(root) {
+        match inventory(root, &path, std::slice::from_ref(first)) {
+            Ok(_) => return Ok(Some(path)),
+            Err(e) => failures.push(e),
+        }
+    }
+    drop(reader);
+    let why = format!(
+        "Fixture cleanup needs kio to identify package outputs. No compatible compiler found.\n{}Set KIO_BIN to an existing kio or run kio-ci {}.",
+        failures
+            .into_iter()
+            .map(|e| format!("{e}\n"))
+            .collect::<String>(),
+        BUILD.join(" ")
+    );
+    if preview || !crate::presentation::can_prompt() {
+        return Err(why);
+    }
+    eprintln!("{why}");
+    if !offer_build(io::stdin().lock(), io::stderr().lock()).map_err(|e| e.to_string())? {
+        return Err("Build declined. No fixture outputs removed.".into());
+    }
+    let launcher = env::current_exe().map_err(|e| e.to_string())?;
+    let status = Command::new(launcher)
+        .args(BUILD)
+        .current_dir(root)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!(
+            "Building kio failed ({status}). No fixture outputs removed."
+        ));
+    }
+    Ok(Some(crate::compilers::executable(
+        &root.join("kio-rs/target/debug"),
+        "kio",
+    )))
 }
 
 fn inventory(root: &Path, kio: &Path, dirs: &[PathBuf]) -> Result<Vec<Vec<Package>>, String> {
@@ -150,10 +233,10 @@ fn existing(root: &Path, pkg: &Path, configured: &Path) -> Result<Option<PathBuf
 }
 
 impl Plan {
-    fn collect(root: &Path, cache_only: bool) -> Result<Self, String> {
+    fn collect(root: &Path, cache_only: bool, kio: &Path) -> Result<Self, String> {
         let dirs = crate::checks::case_workspaces(root)?;
         let mut plan = Self {
-            kio: compiler(root)?,
+            kio: kio.to_owned(),
             cache_only,
             ..Self::default()
         };
@@ -226,8 +309,8 @@ impl Plan {
         Ok(plan)
     }
 
-    pub(super) fn prepare(root: &Path, cache_only: bool) -> Result<Self, String> {
-        let plan = Self::collect(root, cache_only)?;
+    pub(super) fn prepare(root: &Path, cache_only: bool, kio: &Path) -> Result<Self, String> {
+        let plan = Self::collect(root, cache_only, kio)?;
         for job in &plan.jobs {
             job.run(root, &plan.kio, true)?;
         }
@@ -236,11 +319,10 @@ impl Plan {
 
     pub(super) fn apply(&self, root: &Path, preview: bool) -> Result<i32, String> {
         if !preview {
-            let current = Self::collect(root, self.cache_only)?;
+            let current = Self::collect(root, self.cache_only, &self.kio)?;
             if current.jobs != self.jobs
                 || current.retained != self.retained
                 || current.sizes != self.sizes
-                || current.kio != self.kio
             {
                 return Err("case selection changed during inspection. Repeat the preview".into());
             }
@@ -289,4 +371,27 @@ pub(super) fn summary(root: &Path) -> Result<(), String> {
         work.len()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn building_during_cleanup_requires_an_explicit_yes() {
+        for (input, expected) in [
+            ("", false),
+            ("\n", false),
+            ("no\n", false),
+            ("maybe\n", false),
+            ("YES\n", true),
+            ("y\n", true),
+        ] {
+            let mut out = Vec::new();
+            assert_eq!(
+                super::offer_build(input.as_bytes(), &mut out).unwrap(),
+                expected
+            );
+            let prompt = String::from_utf8(out).unwrap();
+            assert!(prompt.contains("GiB") && prompt.ends_with("[y/N] "));
+        }
+    }
 }

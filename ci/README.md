@@ -724,10 +724,14 @@ kio-ci cache clear cases --dry-run
 
 Omit `--dry-run` to apply a selection. To do both, use
 `kio-ci clean build cases`. This runs the case operations while the compiler
-is still available. Set `KIO_BIN` to the compiler built from this checkout.
-Otherwise the command looks in `kio-rs/target/debug` and then on `PATH`.
+is still available. To inspect fixture outputs, CI looks for a compatible
+`kio` in the checkout's debug, release and test builds, then on `PATH`.
+Set `KIO_BIN` to choose one explicitly. If none is available, interactive
+cleanup offers to build one. Press Enter to decline. Previews and
+noninteractive cleanup never start a build.
 
-- `build` removes ordinary Cargo profiles, the two generated manual files,
+- `build` removes ordinary Cargo profiles, the CI compiler builds under
+  `kio-rs/target/kio-corpus-tools/`, the two generated manual files,
   local npm installs, generated editor assets, site output, published
   loader drivers and the default Lean import cache. It keeps the
   running launcher, distribution workspace, release bundles and custom

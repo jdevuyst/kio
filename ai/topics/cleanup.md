@@ -40,7 +40,7 @@ Distinguish this checkout from neighboring worktrees and shared stores.
 
 | Producer and location | Owner | Scope and exceptions |
 | --- | --- | --- |
-| Cargo profiles under `target/` for the compiler, fuzzing, WebAssembly, CI and its workspaces, plus the generated compiler manual | [`kio-ci clean build`](../../ci/README.md#clean-a-checkout) | Checkout only. Preserve the launcher, custom targets and distribution output |
+| Cargo profiles under `target/` for the compiler, fuzzing, WebAssembly, CI and its workspaces, the CI compiler builds under `kio-rs/target/kio-corpus-tools/` and the generated compiler manual | [`kio-ci clean build`](../../ci/README.md#clean-a-checkout) | Checkout only. Preserve the launcher, custom targets and distribution output |
 | Local `node_modules/`, tree-sitter builds, editor assets and test editors, website staging, WebAssembly and VitePress output | [`kio-ci clean build`](../../ci/README.md#clean-a-checkout) | Project installations and generated output only |
 | Lean proof imports under `target/verification/lean-cache/` | [`kio-ci clean build`](../../ci/README.md#clean-a-checkout) | Check [`LAKE_CACHE_DIR`](../../verification/README.md) overrides separately |
 | Published dynamic loading drivers under `.kio-cache/goldens/dyn-load-prime-driver/` | [`kio-ci clean build`](../../ci/README.md#clean-a-checkout) | [Published files](../../ci/src/checks/cases/dynamic.rs) only |

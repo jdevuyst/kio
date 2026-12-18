@@ -83,8 +83,8 @@ substitute recursive deletion for a refused cleanup.
 For combined checkout cleanup, use the [bulk preflight](references/cache-preflight.md)
 on Unix to check for independent builds. On other systems inspect equivalent
 process and open-file information. If the scope is uncertain, handle only
-independently verified resources. Verify `KIO_BIN` belongs to this checkout
-before asking it to clean fixture packages. Keep the launcher usable.
+independently verified resources. Use the [fixture cleanup command](../../../ci/README.md#clean-a-checkout)
+to find a compatible compiler. Prefer an installed one when disk space is tight. Keep the launcher usable.
 
 Require authority to lose any edits or backups in disposable output.
 Check other projects and pending offline use before collecting Git

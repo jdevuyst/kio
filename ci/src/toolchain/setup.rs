@@ -1,10 +1,7 @@
 //! Both bootstrap scripts finish here. The choices are ordinary requests
 //! so the plan, the installation and the printed commands agree.
 use super::request::Request;
-use std::{
-    env,
-    io::{self, BufRead, IsTerminal, Write},
-};
+use std::io::{self, BufRead, Write};
 
 struct Choice {
     args: Vec<String>,
@@ -78,13 +75,6 @@ fn choose(
     }
 }
 
-fn interactive() -> bool {
-    env::var_os("CI").is_none()
-        && io::stdin().is_terminal()
-        && io::stdout().is_terminal()
-        && io::stderr().is_terminal()
-}
-
 // Print the complete, repeatable request before asking. Both refusal and
 // noninteractive failure leave the same recovery instructions on screen.
 fn confirm_install(
@@ -126,7 +116,7 @@ pub(crate) fn install_missing(
     eprintln!("Required tools unavailable. {problem}\nTo install them, run");
     if !confirm_install(
         commands,
-        interactive().then(|| io::stdin().lock()),
+        crate::presentation::can_prompt().then(|| io::stdin().lock()),
         io::stderr().lock(),
     )
     .map_err(|e| format!("toolchain selection: {e}"))?
@@ -151,7 +141,7 @@ pub(super) fn prompt() -> Result<Option<Vec<String>>, String> {
     choose(
         core,
         all,
-        interactive().then(|| io::stdin().lock()),
+        crate::presentation::can_prompt().then(|| io::stdin().lock()),
         io::stderr().lock(),
     )
     .map_err(|e| format!("toolchain selection: {e}"))

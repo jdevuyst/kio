@@ -14,6 +14,13 @@ fn capable(stream: impl IsTerminal) -> bool {
         && env::var_os("CI").is_none()
 }
 
+pub(crate) fn can_prompt() -> bool {
+    env::var_os("CI").is_none()
+        && io::stdin().is_terminal()
+        && io::stdout().is_terminal()
+        && io::stderr().is_terminal()
+}
+
 pub(crate) fn interactive() -> bool {
     capable(io::stderr()) && io::stdout().is_terminal()
 }

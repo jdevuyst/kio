@@ -32,6 +32,9 @@ fn worktree_cleanup_has_a_read_only_default_and_scoped_plan() {
     let p = checkout();
     let build = [
         "kio-rs/target/debug/deps/lib.rlib",
+        "kio-rs/target/kio-corpus-tools/kio-lsp-cli/debug/kio",
+        "kio-rs/target/kio-corpus-tools/kio-prime/debug/kio-prime",
+        "kio-rs/target/kio-corpus-tools/compilers/debug/kio",
         "ci/target/release/build/temporary",
         "website/.vitepress/dist/index.html",
         "website/node_modules/pkg/app.js",
@@ -44,6 +47,7 @@ fn worktree_cleanup_has_a_read_only_default_and_scoped_plan() {
         "target/releases/pkg.vsix",
         "kio-rs/dist/target/release/kio",
         "kio-rs/target/personal/notes",
+        "kio-rs/target/kio-corpus-tools/personal/debug/kio",
         "website/index.md",
         "kio-rs/manual/extra",
         ".toolchains/downloads/installer",
@@ -67,6 +71,9 @@ fn worktree_cleanup_has_a_read_only_default_and_scoped_plan() {
         clean(&p, invalid, false);
     }
     let preview = clean(&p, &["build", "--dry-run"], true);
+    for name in ["kio-lsp-cli", "kio-prime", "compilers"] {
+        assert!(preview.contains(name), "{preview}");
+    }
     for path in build {
         assert!(p.0.join(path).is_file());
     }
@@ -138,6 +145,7 @@ fn rejects_nested_checkouts_and_preserves_the_running_launcher() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Keeping the running launcher"));
     assert!(exe.is_file());
     assert!(!p.0.join("ci/target/debug/deps/product").exists());
 }
@@ -155,6 +163,66 @@ fn git_environment_cannot_redirect_cleanup_to_another_checkout() {
         .unwrap();
     assert!(!result.status.success(), "{result:?}");
     assert!(other.0.join("ci/target/debug/private").is_file());
+}
+
+#[test]
+fn fixture_cleanup_discovers_an_existing_compiler_and_honors_explicit_selection() {
+    let p = checkout();
+    let probe = p.compiler_probe();
+    let work = "test-data/goldens/a/workdir";
+    p.put(&format!("{work}/a.pkg.kio"), "pkg a;");
+    p.put(&format!("{work}/out/.cache/typed/cache"), "cache");
+    let log = p.0.join("actions.log");
+    let preview = || {
+        let mut cmd = ci(&p);
+        cmd.args(["clean", "cases", "--dry-run"])
+            .env_remove("KIO_BIN")
+            .env("CLEAN_PROBE", &log)
+            .env("PROBE_CACHE", "out/.cache");
+        cmd
+    };
+    let stale = format!("kio-rs/target/debug/kio{}", std::env::consts::EXE_SUFFIX);
+    p.put(&stale, "unusable");
+    for parent in [
+        "kio-rs/target/release",
+        "kio-rs/target/kio-corpus-tools/compilers/debug",
+    ] {
+        let dir = p.0.join(parent);
+        fs::create_dir_all(&dir).unwrap();
+        let kio = dir.join(format!("kio{}", std::env::consts::EXE_SUFFIX));
+        fs::copy(&probe, &kio).unwrap();
+        fs::write(&log, "").unwrap();
+        let output = preview().output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            fs::read_to_string(&log).unwrap(),
+            "cache clear pkg --dry-run\n"
+        );
+        let explicit = preview()
+            .env("KIO_BIN", p.0.join("missing"))
+            .output()
+            .unwrap();
+        assert!(!explicit.status.success());
+        assert!(String::from_utf8_lossy(&explicit.stderr).contains("KIO_BIN"));
+        fs::remove_file(kio).unwrap();
+    }
+}
+
+#[test]
+fn empty_fixture_cleanup_does_not_need_a_compiler() {
+    let p = checkout();
+    for args in [
+        ["clean", "cases"].as_slice(),
+        &["cache", "clear", "cases", "--dry-run"],
+    ] {
+        let result = ci(&p)
+            .env("KIO_BIN", p.0.join("missing"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(!p.0.join("kio-rs/target").exists());
+    }
 }
 
 #[test]
