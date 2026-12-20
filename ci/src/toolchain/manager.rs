@@ -1,10 +1,10 @@
 //! Install just the manager, before resolving any language tools.
 //! Check downloads and restored executables before asking for a version.
-use sha2::{Digest, Sha256};
+pub(super) use crate::digest::checksum;
 use std::{
     env,
     fs::{self, File},
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -168,19 +168,6 @@ pub(super) fn download(name: &str, url: &str, file: File) -> Result<(), String> 
         return Err(format!("{name} download failed ({status})"));
     }
     Ok(())
-}
-
-pub(super) fn checksum(path: &Path) -> io::Result<[u8; 32]> {
-    let mut input = File::open(path)?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; 32 * 1024];
-    loop {
-        let n = input.read(&mut buffer)?;
-        if n == 0 {
-            return Ok(hash.finalize().into());
-        }
-        hash.update(&buffer[..n]);
-    }
 }
 
 pub(super) fn directory(parent: &Path, name: &str) -> Result<PathBuf, String> {

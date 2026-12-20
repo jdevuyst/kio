@@ -25,9 +25,9 @@ include = [
 # subcommand and the `lsp` module); the `repl` feature gates the
 # module inspector (`kio repl` subcommand and the `repl` module). The
 # `required-features` blocks below also exclude each binary from a
-# feature-restricted build that lacks its typer, so CI building each
-# binary with only its own feature catches cross-binary leakage at
-# compile time.
+# feature-restricted build that lacks its typer. CI checks the reduced
+# feature sets separately with cargo check. Its executable tests share
+# one build of both binaries with the distribution features plus prime.
 #
 # The `parallel` feature (default-on) pulls in rayon and routes every
 # fan-out through a rayon `.par_iter()`; with it off, each fan-out

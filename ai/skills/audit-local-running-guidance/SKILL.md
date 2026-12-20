@@ -473,6 +473,19 @@ target-free scripts, check-only cases, host scripts and missing
 JavaScript targets. Require a reason for every exclusion. Reject
 replacing an inapplicable draw with another name to reach the cap.
 
+### Release binary comparison
+
+Exercise [the comparison](../../../ci/README.md#verify-an-unpacked-release-binary)
+with a tested compiler before and after the version bump. Change only
+the version mirrors, then consolidate with the same inputs. Make Cargo
+and rustc fail on any invocation during comparison. Check the reported
+versions including dirty provenance, one numerical increment with resets,
+overflow, skipped and later versions. Change compiler inputs, features,
+the comparator executable, a help page, stderr and an emitted file in turn.
+Each must fail. Follow the
+[publication audit](../audit-github/SKILL.md#publication-dependencies-and-artifact-identity)
+for the unpacked artifact and hosted gate.
+
 ### CI feature discovery
 
 Start from the behavior changed in CI and the tasks it enables. Follow the
@@ -490,6 +503,13 @@ leave the command syntax intact. The missing guidance must be a finding
 even when every flag below still matches.
 
 ## 6. The CI command-line surface stays paired with the instructions
+
+Check changes to [`kio-ci` interfaces](../../topics/ci-development.md#replace-superseded-interfaces)
+against the previous revision. Follow changed options and formats through
+the parser, help, generated reruns, workflows, documentation and skills.
+Flag obsolete callers and compatibility-only branches. Exercise a removed
+spelling or obsolete record and check that it cannot select work or affect
+a result. Verify that rejecting unknown data leaves unrelated files intact.
 
 Read the [change checklist](../../topics/local-ci.md#changing-the-ci-command-line-surface-updates-the-instructions-with-it).
 Check flags in both directions with the launcher from this checkout.
@@ -562,10 +582,17 @@ separate lock policies. A failing tool must fail its workspace.
 Check that the compiler test uses the two binaries from one build,
 rejects negative test gates and failed searches, verifies every baseline
 and checks the packaged manual even when using warm build outputs.
-Exercise the five reduced feature builds with warnings denied.
+Exercise all six reduced feature checks with warnings denied, including
+`prime,cli,parallel` without the surface compiler. Introduce a transitive
+feature in only one Cargo graph and require the check to name it.
+A default feature or a distribution build with `prime` must fail too.
 Follow [corpus tool preparation](../../topics/ci-development.md#check-corpus-tool-preparation).
-Verify automatic builds, per-tool overrides, separate reduced features
-and cleanup of the retained copies after a failing run.
+Verify one build for both frontends, sibling discovery, explicit overrides
+and cleanup of the retained copies after a failing run. Redirect a Cargo
+artifact to leave an old executable behind and require rejection. Check
+that neither script invocation form can select a stray `kio-prime` on
+`PATH`. With only `KIO_PRIME_BIN` set, run a direct Kio′ case with
+`/full` and verify both compilations use the same executable.
 Select the builtins, tracked formatting, LSP and Rust determinism checks
 together. Confirm one build supplies all four. Change a guide, introduce
 formatting drift and vary one generated Rust file on the second cold
@@ -918,10 +945,10 @@ Compare with the integrated per-case checks.
 
 For a selected castle, change one byte after a NUL in an output,
 add an empty directory and introduce a link. Each must fail the
-comparison with the reduced build. Reject malformed Kio′ before
-starting the reduced compiler. Fail each compiler separately too.
+comparison with the Kio′ build. Reject malformed Kio′ before
+starting `kio-prime`. Fail each compiler separately too.
 Verify the Python checker sees the full source inventory on a source-only
-retry without a reduced compiler. Omit a successful check's report,
+retry without `kio-prime`. Omit a successful check's report,
 change an operational warning from emitted Kio′ and remove the emitted
 report. Each must fail. Check a declared warning, a stale expectation
 and an unreported authored root in a multi-host run. The last host
@@ -955,7 +982,7 @@ Check the [compiler portability commands](../../topics/ci-development.md#reprodu
 Request `compiler-smoke` and a named `golden-compile` case together.
 Without a compiler override, check that they use one default-feature
 build and neither requires a second binary. Include a separate
-all-features consumer to detect accidental sharing across configurations.
+consumer of the compiler pair to detect accidental sharing across configurations.
 Confirm the library-only and full Cargo arguments separately. Omit one
 emitter’s output in a successful smoke build and fail the package test
 before the build. Both must fail the check. Keep this evidence separate

@@ -53,14 +53,14 @@ fn features(workspace: &Workspace) -> Result<(), String> {
 // compiler slot, and every consumer sees the same failure or binaries.
 #[derive(Default)]
 pub(in crate::checks) struct Build {
-    full: OnceLock<Result<Snapshot, String>>,
-    default: Binary,
-    reduced: Binary,
+    pair: OnceLock<Result<Snapshot, String>>,
+    default: OnceLock<Result<(Scratch, PathBuf), String>>,
+    quiet: bool,
 }
 
 pub(in crate::checks) struct Snapshot {
     scratch: Scratch,
-    pub(in crate::checks) full: PathBuf,
+    pub(in crate::checks) kio: PathBuf,
     pub(in crate::checks) prime: PathBuf,
 }
 
@@ -70,44 +70,40 @@ impl Snapshot {
     }
 }
 
-#[derive(Default)]
-struct Binary(OnceLock<Result<(Scratch, PathBuf), String>>);
+impl Build {
+    pub(in crate::checks) fn new(quiet: bool) -> Self {
+        Self {
+            quiet,
+            ..Self::default()
+        }
+    }
 
-impl Binary {
-    fn get(
-        &self,
-        root: &Path,
-        build: fn(&Path, &Path) -> Result<PathBuf, String>,
-    ) -> Result<&Path, String> {
-        self.0
+    pub(in crate::checks) fn default_binary(&self, root: &Path) -> Result<&Path, String> {
+        self.default
             .get_or_init(|| {
+                if !self.quiet {
+                    eprintln!("Building kio with default features");
+                }
                 let scratch = Scratch::create(root)?;
-                let binary = build(root, &scratch.work())?;
+                let binary = super::tools::default_compiler(root, &scratch.work())?;
                 Ok((scratch, binary))
             })
             .as_ref()
             .map(|(_, bin)| bin.as_path())
             .map_err(Clone::clone)
     }
-}
-
-impl Build {
-    pub(in crate::checks) fn default_binary(&self, root: &Path) -> Result<&Path, String> {
-        self.default.get(root, super::tools::default_compiler)
-    }
-
-    pub(in crate::checks) fn reduced_binary(&self, root: &Path) -> Result<&Path, String> {
-        self.reduced.get(root, super::tools::reduced)
-    }
 
     pub(in crate::checks) fn get(&self, root: &Path) -> Result<&Snapshot, String> {
-        self.full
+        self.pair
             .get_or_init(|| {
                 let scratch = Scratch::create(root)?;
-                let [full, prime] = super::tools::full(root, &scratch.work())?;
+                if !self.quiet {
+                    eprintln!("Building kio and kio-prime with distribution features plus prime");
+                }
+                let [kio, prime] = super::tools::compilers(root, &scratch.work())?;
                 Ok(Snapshot {
                     scratch,
-                    full,
+                    kio,
                     prime,
                 })
             })
@@ -121,10 +117,7 @@ pub(in crate::checks) fn proofs(
     builds: &Build,
     environment: &crate::toolchain::Environment,
 ) -> Verdict {
-    // The all-features build also produces a kio-prime. Only the reduced
-    // build demonstrates that the verifier works without the surface compiler.
-    let full = &builds.get(root)?.full;
-    let reduced = builds.reduced_binary(root)?;
+    let pair = builds.get(root)?;
     let scratch = Scratch::create(root)?;
     let mut suite = Command::new(root.join("verification/check.sh"));
     environment.apply(&mut suite);
@@ -132,8 +125,8 @@ pub(in crate::checks) fn proofs(
         .current_dir(root)
         .env("TMPDIR", scratch.work())
         .arg("--compilers")
-        .arg(full)
-        .arg(reduced);
+        .arg(&pair.kio)
+        .arg(&pair.prime);
     let work = kio_ci_scheduler::Work::acquire(&crate::exec::schedule_root(root)?)?;
     Workspace::success("verification/check.sh", work.compiler_output(suite)?)?;
     Ok("Lean and Verus proofs, negative controls and compiler comparisons".into())
@@ -142,7 +135,7 @@ pub(in crate::checks) fn proofs(
 pub(in crate::checks) fn lsp(root: &Path, tools: &Snapshot) -> Verdict {
     let workspace = Workspace::open(root, "kio-rs")?;
     let mut test = workspace.tool("cargo", &["test", "--test", "lsp_smoke"]);
-    test.env("KIO_DEBUG_TEST_KIO_BIN", &tools.full);
+    test.env("KIO_DEBUG_TEST_KIO_BIN", &tools.kio);
     workspace.check(test)?;
     Ok("LSP smoke tests".to_owned())
 }
@@ -167,10 +160,10 @@ pub(in crate::checks) fn raw_comments(root: &Path, batch: &Path, seed: u64) -> R
 fn all_features(
     root: &Path,
     workspace: &Workspace,
-    Snapshot { full, prime, .. }: &Snapshot,
+    Snapshot { kio, prime, .. }: &Snapshot,
     build: TestBuild,
 ) -> Result<usize, String> {
-    let mut inventory = Command::new(full);
+    let mut inventory = Command::new(kio);
     inventory
         .current_dir(&workspace.dir)
         .args(["debug", "baselines"]);
@@ -193,7 +186,7 @@ fn all_features(
     if let Some(n) = build.jobs {
         test.env("CARGO_BUILD_JOBS", n.to_string());
     }
-    test.env("KIO_DEBUG_TEST_KIO_BIN", full)
+    test.env("KIO_DEBUG_TEST_KIO_BIN", kio)
         .env("KIO_DEBUG_TEST_KIO_PRIME_BIN", prime);
     workspace.check(test)?;
     Ok(pins)
@@ -225,7 +218,14 @@ pub(in crate::checks) fn check(root: &Path, tools: &Snapshot, build: TestBuild) 
     workspace.lint(&["--all-features"])?;
     let pins = all_features(root, &workspace, tools, build)?;
     package::check(root, &workspace)?;
-    for slice in ["", "surface", "prime", "prime,cli", "repl-core"] {
+    for slice in [
+        "",
+        "surface",
+        "prime",
+        "prime,cli",
+        "prime,cli,parallel",
+        "repl-core",
+    ] {
         let mut cmd = workspace.tool("cargo", &["check", "--no-default-features"]);
         if !slice.is_empty() {
             cmd.args(["--features", slice]);
@@ -235,6 +235,6 @@ pub(in crate::checks) fn check(root: &Path, tools: &Snapshot, build: TestBuild) 
         workspace.check(cmd)?;
     }
     Ok(format!(
-        "compiler tests, {pins} baseline pins, packaged manual and five reduced builds"
+        "compiler tests, {pins} baseline pins, packaged manual and six reduced builds"
     ))
 }

@@ -62,7 +62,7 @@ pub(super) fn website(root: &Path, tools: &Snapshot) -> Verdict {
         };
         cmd.current_dir(root.join("website"))
             .args(args)
-            .env("KIO_BIN", &tools.full);
+            .env("KIO_BIN", &tools.kio);
         check(&work, cmd)?;
     }
     Ok("examples, WebAssembly and website build, audit, smoke and Firefox history checks".into())

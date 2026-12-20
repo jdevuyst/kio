@@ -75,14 +75,14 @@ pub(super) fn editor(root: &Path, tools: &Snapshot) -> Verdict {
     build_extension(&work, &dir, &["build", "build:test"])?;
     let node = || {
         let mut cmd = command("node");
-        cmd.env("KIO_E2E_SERVER", &tools.full);
+        cmd.env("KIO_E2E_SERVER", &tools.kio);
         cmd
     };
     let mut probe = node();
     probe
         .arg(root.join("ci/infra/devcontainer-acceptance/driver.cjs"))
         .arg("selftest")
-        .arg(&tools.full);
+        .arg(&tools.kio);
     run(&work, probe, false)?;
     with_display(command("Xvfb"), &tools.directory(), |display, mode| {
         let mut cmd = node();

@@ -5,6 +5,7 @@ use std::{env, os::unix::fs::PermissionsExt};
 #[test]
 fn generated_files_are_verified_before_assembling_the_editor_parser() {
     let p = Project::new();
+    p.distribution();
     let program = |name: &str, body: &str| {
         let path = format!("bin/{name}");
         p.put(&path, &format!("#!/bin/sh\nset -eu\n{body}\n"));
@@ -30,7 +31,8 @@ fn generated_files_are_verified_before_assembling_the_editor_parser() {
     p.put("tools/highlight-agreement-js/package-lock.json", "{}");
     program(
         "cargo",
-        r#"test "$1" = build
+        r#". ./fixture-cargo.sh
+test "$1" = build
 mkdir -p "$3/debug"
 for name in kio kio-prime; do
   cp stub "$3/debug/$name"

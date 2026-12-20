@@ -14,7 +14,7 @@ pub(super) fn format_tree(root: &Path, tools: &Snapshot) -> Verdict {
     let mut skipped = 0;
     let mut errors = Vec::new();
     for path in paths {
-        let mut fmt = Command::new(&tools.full);
+        let mut fmt = Command::new(&tools.kio);
         fmt.current_dir(root)
             .args(["fmt", "--check"])
             .arg(Path::new(".").join(&path));
@@ -60,7 +60,7 @@ pub(super) fn rust_output(root: &Path, tools: &Snapshot) -> Verdict {
                 "rust-output",
                 ordinal,
             )?;
-            let mut cmd = source::command(&tools.full, &stage.0);
+            let mut cmd = source::command(&tools.kio, &stage.0);
             cmd.args(["build", "rust"])
                 .env_remove("KIO_DEBUG_TYPED_CACHE_ROOT");
             let result = work.compiler_output(cmd)?;

@@ -101,23 +101,23 @@ struct Setup {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Compiler {
     Default,
-    AllFeatures,
-    Reduced,
+    Kio,
+    Prime,
 }
 
 impl Compiler {
     pub(super) fn name(self) -> &'static str {
         match self {
-            Self::Reduced => "kio-prime",
-            Self::Default | Self::AllFeatures => "kio",
+            Self::Prime => "kio-prime",
+            Self::Default | Self::Kio => "kio",
         }
     }
 
     fn for_suite(suite: Suite) -> Self {
         match suite {
             Suite::Compile => Self::Default,
-            Suite::Prime => Self::Reduced,
-            _ => Self::AllFeatures,
+            Suite::Prime => Self::Prime,
+            _ => Self::Kio,
         }
     }
 }
@@ -262,7 +262,7 @@ pub(super) fn list(root: &Path, group: &str) -> Result<(), String> {
             }
         }
     });
-    super::write_lines(std::io::stdout().lock(), rows)
+    super::write_lines(std::io::stdout().lock(), rows).map(drop)
 }
 
 fn select<'a>(
@@ -691,10 +691,7 @@ pub(super) struct Run {
     kind: Compiler,
     pub(super) fixtures: PathBuf,
     pub(super) compiler: PathBuf,
-    // Scripts use the compiler pair from one build. Castle round trips
-    // independently require the reduced compiler, even in a mixed run.
-    script_prime: Option<PathBuf>,
-    pub(super) prime: Option<PathBuf>,
+    companion: Option<PathBuf>,
     runners: BTreeMap<&'static str, PathBuf>,
     schedule: PathBuf,
     driver: OnceLock<Result<PathBuf, String>>,
@@ -704,18 +701,44 @@ pub(super) struct Run {
     pub(super) scratch: Scratch,
 }
 
-pub(super) fn executable(key: &str) -> Result<PathBuf, String> {
-    let raw = env::var_os(key)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| format!("set {key} to the built executable"))?;
-    let exe = fs::canonicalize(&raw).map_err(|e| format!("{key} {raw:?}: {e}"))?;
+pub(super) fn executable(key: &str, raw: &std::ffi::OsStr) -> Result<PathBuf, String> {
+    if raw.is_empty() {
+        return Err(format!("set {key} to the built executable"));
+    }
+    let exe = fs::canonicalize(raw).map_err(|e| format!("{key} {raw:?}: {e}"))?;
     if !exe.is_file() {
         return Err(format!("{key}: {} is not a file", exe.display()));
     }
     Ok(exe)
 }
 
+fn sibling_prime(kio: &Path) -> Result<Option<PathBuf>, String> {
+    let sibling = crate::compilers::executable(
+        kio.parent().expect("validated executable path"),
+        "kio-prime",
+    );
+    match fs::canonicalize(&sibling) {
+        Ok(path) if path.is_file() => Ok(Some(path)),
+        Ok(_) => Err(format!(
+            "{} must be a separate kio-prime executable",
+            sibling.display()
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", sibling.display())),
+    }
+}
+
 impl Run {
+    pub(super) fn prime(&self) -> &Path {
+        match self.kind {
+            Compiler::Prime => &self.compiler,
+            _ => self
+                .companion
+                .as_deref()
+                .expect("Kio′ compiler in round-trip plan"),
+        }
+    }
+
     fn script_tools(&self) -> &script::Tools {
         self.proxy.as_ref().expect("script tools in the case plan")
     }
@@ -723,8 +746,7 @@ impl Run {
     pub(super) fn hash_tools(&self, state: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         for path in std::iter::once(&self.compiler)
-            .chain(&self.script_prime)
-            .chain(&self.prime)
+            .chain(&self.companion)
             .chain(self.runners.values())
         {
             path.metadata()
@@ -735,8 +757,8 @@ impl Run {
     }
     // Print paths together after the transient preparation line is gone.
     pub fn report_paths(&self) {
-        if let Some(path) = &self.prime {
-            eprintln!("Reduced compiler: {}", path.display());
+        if let Some(path) = &self.companion {
+            eprintln!("Prime compiler: {}", path.display());
         }
         for (target, path) in &self.runners {
             eprintln!("Host runner ({target}): {}", path.display());
@@ -778,43 +800,44 @@ impl Run {
         }
         let schedule = schedule_root(root)?;
         let scratch = Scratch::create(root)?;
-        let full = env::var_os("KIO_BIN")
-            .map(|_| executable("KIO_BIN"))
+        let selected = env::var_os("KIO_BIN");
+        let kio = selected
+            .as_deref()
+            .map(|raw| executable("KIO_BIN", raw))
             .transpose()?;
-        let companion = env::var_os("KIO_PRIME_BIN")
-            .filter(|_| full.is_some() || needs_prime || kind == Compiler::Reduced)
-            .map(|_| executable("KIO_PRIME_BIN"))
-            .transpose()?;
-        let prime = if needs_prime || kind == Compiler::Reduced {
-            let path = match &companion {
-                Some(path) => path.clone(),
-                None => builds.reduced_binary(root)?.to_owned(),
-            };
-            Some(path)
-        } else {
-            None
+        let companion = match (kind, env::var_os("KIO_PRIME_BIN"), selected) {
+            (Compiler::Default, _, _) => None,
+            (_, Some(raw), _) => Some(executable("KIO_PRIME_BIN", &raw)?),
+            // Use the sibling of the selected path even when kio is a symlink.
+            (_, None, Some(raw)) => sibling_prime(Path::new(&raw))?,
+            (_, None, None) => None,
         };
-        if let Some(path) = &full
-            && companion.as_ref().or(prime.as_ref()) == Some(path)
-        {
-            return Err("KIO_PRIME_BIN must select a separate reduced compiler".into());
+        if kio.is_some() && kio == companion {
+            return Err("KIO_PRIME_BIN must select a separate kio-prime executable".into());
         }
-        let (compiler, script_prime) = match (kind, full) {
-            (Compiler::Reduced, _) => (prime.clone().expect("reduced compiler selected"), None),
-            (_, Some(path)) => (path, companion),
-            (Compiler::Default, None) => (builds.default_binary(root)?.to_owned(), None),
-            (Compiler::AllFeatures, None) => {
+        let (compiler, companion) = match (kind, kio, companion) {
+            (Compiler::Prime, _, Some(prime)) => (prime, None),
+            (Compiler::Prime, Some(_), None) => {
+                return Err("set KIO_PRIME_BIN or place kio-prime beside KIO_BIN".into());
+            }
+            (Compiler::Prime, None, None) => (builds.get(root)?.prime.clone(), None),
+            (_, Some(kio), companion) => (kio, companion),
+            (Compiler::Default, None, _) => (builds.default_binary(root)?.to_owned(), None),
+            (Compiler::Kio, None, companion) => {
                 let pair = builds.get(root)?;
-                (pair.full.clone(), Some(pair.prime.clone()))
+                (
+                    pair.kio.clone(),
+                    Some(companion.unwrap_or_else(|| pair.prime.clone())),
+                )
             }
         };
-        if kind != Compiler::Reduced && prime.as_ref() == Some(&compiler) {
-            return Err("KIO_PRIME_BIN must select a separate reduced compiler".into());
+        if needs_prime && kind != Compiler::Prime && companion.is_none() {
+            return Err("this run needs kio-prime for a round trip. Set KIO_PRIME_BIN or place kio-prime beside KIO_BIN".into());
         }
         let mut runners = BTreeMap::new();
         for target in hosts {
-            let path = if env::var_os("KIO_RUNNER").is_some() {
-                executable("KIO_RUNNER")?
+            let path = if let Some(raw) = env::var_os("KIO_RUNNER") {
+                executable("KIO_RUNNER", &raw)?
             } else {
                 super::hygiene::tools::runner(root, &scratch.work(), target)
                     .map_err(|e| format!("cannot build the {target} runner: {e}"))?
@@ -824,17 +847,13 @@ impl Run {
         // Finish copying executable files before any worker forks a child.
         // An inherited writer can keep Linux from executing the copy.
         let proxy = if jobs.iter().any(|job| job.requires_script()) {
-            let launcher = crate::checks::launcher::path()?;
-            let bin = scratch.work().join("bin");
-            if let Some(prime) = &script_prime {
-                crate::proxy::install(&bin, &launcher, root, prime, true)?;
-            }
             let common = crate::proxy::CaseTools::install(
-                &bin,
-                &launcher,
+                &scratch.work().join("bin"),
+                &crate::checks::launcher::path()?,
                 root,
                 &compiler,
-                kind == Compiler::Reduced,
+                kind == Compiler::Prime,
+                companion.as_deref(),
             )?;
             Some(script::Tools::prepare(common, root, &runners, jobs)?)
         } else {
@@ -844,8 +863,7 @@ impl Run {
             kind,
             fixtures: root.join("test-data"),
             compiler,
-            script_prime,
-            prime,
+            companion,
             runners,
             schedule,
             driver: OnceLock::new(),
@@ -864,7 +882,7 @@ impl Job {
         let expected = Expected::load(entry, Stderr::load(dir)?)?;
         Ok(Self {
             known_failing: false,
-            compiler: Compiler::AllFeatures,
+            compiler: Compiler::Kio,
             generated: None,
             sources: None,
             recheck: None,

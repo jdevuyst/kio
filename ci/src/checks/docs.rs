@@ -83,7 +83,7 @@ fn examples(text: &str) -> Result<Vec<Example>, String> {
 }
 
 fn check(work: &Work, tools: &Snapshot, dir: &Path, args: &[&str]) -> Result<(), String> {
-    let mut cmd = source::command(&tools.full, dir);
+    let mut cmd = source::command(&tools.kio, dir);
     cmd.args(args).env_remove("KIO_DEBUG_TYPED_CACHE_ROOT");
     let out = work.compiler_output(cmd)?;
     if out.status.success() {

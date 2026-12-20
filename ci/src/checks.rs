@@ -16,6 +16,7 @@ mod memory;
 mod observations;
 pub(crate) use hygiene::package::GENERATED as MANUAL_OUTPUTS;
 pub use hygiene::package::package_kio;
+pub(crate) use hygiene::tools::retain_prime;
 mod integration;
 mod launcher;
 mod limits;
@@ -64,6 +65,7 @@ mod warnings;
 mod website;
 mod workers;
 
+use crate::presentation::write_lines;
 use results::Results;
 use selection::{Cases, Suite};
 
@@ -331,7 +333,7 @@ Run builds the required tools. This sweep samples
 Use test list baseline for fixed host programs. Run or preview one
 baseline/HOST/GENERATION alone. Append /lower or /upper for just one endpoint.
 Use dyn-load-prime to interpret marked Kio′ images through the Kio loader.
-Use kio-prime to run eligible goldens on the reduced compiler with JavaScript.
+Use kio-prime to run eligible goldens through the Kio′ frontend with JavaScript.
 Goldens include both fixed verifiers unless you name a host list with --impls.
   --impl-verification=kio-prime             Add direct Kio′ to a named pool.
   --impl-verification=dyn-load-prime        Add dynamic Kio′ to a named pool.
@@ -348,7 +350,8 @@ output. Use SUITE/NAME/source for source checks. Contributions use upper pins.
 Use emissions for independent host clients and artifact checks, or
 emissions/HOST/NAME for one. Sampling selects one per backend and keeps
 format and warning checks for the other cases of each selected backend.
-For corpus checks KIO_BIN and KIO_PRIME_BIN override the two compiler builds.
+Corpus checks build kio and kio-prime together. Set KIO_BIN to select kio.
+Set KIO_PRIME_BIN to select kio-prime or place it beside KIO_BIN.
 Use test preview to inspect the selected checks before running them.
 
 Selection:
@@ -472,21 +475,6 @@ fn select(
         return Err("no checks selected".into());
     }
     Ok((selected, scope))
-}
-
-// The consumer of a list or preview may stop after the first few rows.
-fn write_lines(
-    mut out: impl std::io::Write,
-    rows: impl IntoIterator<Item = impl std::fmt::Display>,
-) -> Result<(), String> {
-    for row in rows {
-        match writeln!(out, "{row}") {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => break,
-            Err(e) => return Err(format!("writing check list: {e}")),
-        }
-    }
-    Ok(())
 }
 
 pub fn test(root: &Path, args: &[String]) -> Result<i32, String> {
@@ -725,7 +713,7 @@ fn execute(
             }
         }
     }
-    let compilers = hygiene::compiler::Build::default();
+    let compilers = hygiene::compiler::Build::new(!live);
     let mut cases = plan
         .values()
         .filter_map(|task| match task {
@@ -831,28 +819,6 @@ fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn check_lists_stop_on_closed_pipes_and_report_other_write_failures() {
-        use std::io::{self, ErrorKind};
-
-        struct Fail(ErrorKind);
-        impl io::Write for Fail {
-            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-                Err(self.0.into())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-
-        let rows = std::iter::once("first").chain(std::iter::from_fn(|| panic!("read too far")));
-        write_lines(Fail(ErrorKind::BrokenPipe), rows).unwrap();
-        assert!(write_lines(Fail(ErrorKind::PermissionDenied), ["first"]).is_err());
-        let mut buf = Vec::new();
-        write_lines(&mut buf, ["first", "second"]).unwrap();
-        assert_eq!(buf, b"first\nsecond\n");
-    }
 
     #[test]
     fn several_expensive_jobs_can_form_a_tail_together() {

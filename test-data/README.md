@@ -39,7 +39,7 @@ judge the result.
 3. **Select checks.** The package targets and available tools determine
    which hosts can run the example. Its `IS_KIO_PRIME` and `DYN_LOAD_PRIME`
    markers also make it eligible for two other suites. `kio-prime` uses
-   the smaller Kio′ compiler. `dyn-load-prime` loads and runs the compiled
+   the strict Kio′ frontend. `dyn-load-prime` loads and runs the compiled
    Kio′ program.
    Sampling cases and choosing hosts are separate decisions. A case left
    out of a runtime sample can still have its sources checked.
@@ -232,9 +232,8 @@ Each case is a directory containing:
     enter the shared compiler resource without reacquiring the case's work
     slot or the optional capacity-one `cargo` resource, while cheap Kio
     management commands and non-compiling `go` commands pass through directly.
-    Scripts use `$KIO_BIN`
-    when they need the configured implementation rather than an ambient
-    spelling. The
+    Scripts use `$KIO_BIN` for the configured implementation. A script
+    invoking `kio-prime` uses the [selected companion](../ci/README.md#run-a-host-example). The
     script must preserve the inherited `PATH` prefix and invoke those tools by
     bare command name; absolute or previously captured tool paths bypass the
     harness proxy and are not valid corpus authoring. A case with more than one

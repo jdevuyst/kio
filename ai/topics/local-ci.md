@@ -221,8 +221,7 @@ and executable origins intact.
 
 Cargo invocations in `ci/` use the `dev` or `test` profile (output under
 `target/debug/`). The shared corpus-tool helper uses dev opt-level 2 for `kio-lang`
-and `blake3` when building full and reduced compiler snapshots (`kio-lsp-cli`
-and `kio-prime`). It keeps debug assertions and overflow checks enabled.
+and `blake3` when building the shared pair (`kio` and `kio-prime`). It keeps debug assertions and overflow checks enabled.
 This also covers editor and subprocess tests using those snapshots.
 The [runner manifest](../../ci/infra/kio-test-runner-rs/Cargo.toml)
 optimizes `blake3` for cache keys and `rquickjs-sys` for interpreter
@@ -435,11 +434,11 @@ directly. Never infer a marker from the spelling of a shell command.
 Keep mutable targets and published snapshots distinct. Never have a
 worker execute a binary from a path another build can replace.
 
-CI consumers of the full compiler share a dedicated full-feature tool cache
-and retain guarded executable snapshots for their own task lifetime. The
-all-features Rust hygiene suite retains both binaries through
-`KIO_DEBUG_TEST_KIO_BIN` and `KIO_DEBUG_TEST_KIO_PRIME_BIN`; consumers that
-only invoke `kio` retain only that snapshot.
+Corpus, integration and proof checks share a private pair of executables
+from one build using the distribution features plus `prime`, with defaults
+off. The [build checks](ci-development.md#check-corpus-tool-preparation)
+confirm feature parity. The all-features Rust hygiene suite receives the
+same pair through `KIO_DEBUG_TEST_KIO_BIN` and `KIO_DEBUG_TEST_KIO_PRIME_BIN`.
 The website orchestrator exports its snapshot as `KIO_BIN` for example checks
 and documentation generation. It schedules `npm run check:examples`
 and `npm run build` from outside the site. The standalone site calls
@@ -752,8 +751,9 @@ ci/target/debug/kio-ci test run generative-tests --gen-count=10 --gen-seed=42 --
 
 A literal path selects that case. A suite path selects a group. Suffix
 `/source` repeats source checks alone. Check each [verifier](../../ci/README.md#run-regular-goldens)
-when restricting the host pool. For a custom compiler set `KIO_BIN` and,
-where required, `KIO_PRIME_BIN` to absolute executable paths. `KIO_RUNNER`
+when restricting the host pool. For a custom compiler set `KIO_BIN` to its absolute
+path and place `kio-prime` beside it or [select a companion](../../ci/README.md#run-a-host-example)
+with `KIO_PRIME_BIN`. `KIO_RUNNER`
 can override the runner for one backend. Use `--show-output` for a named
 comparison or `--keep-failed` to examine a failed script's private inputs.
 

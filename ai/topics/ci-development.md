@@ -20,6 +20,20 @@ for package declarations and calls the compiler's own cleanup commands.
 Keep traversal, path checks and previews aligned with the corresponding
 write operation.
 
+## Replace superseded interfaces
+
+`kio-ci` does not require backward compatibility. When changing a command,
+flag, environment variable, output or stored format, remove the superseded
+interface and update callers, workflows, examples, tests and agent guidance
+in the same change. Include generated commands such as rerun suggestions.
+Do not add aliases, fallback readers or migration code solely to keep older
+callers working.
+
+Treat unrecognized data as untrusted. Ignore unusable cache entries and
+preserve files whose ownership cannot be established. Keep the supported
+platforms, toolchains and test coverage intact. This policy applies only to
+`kio-ci`.
+
 ## Design command output
 
 Apply the [CI output standard](../../ci/DESIGN.md#make-ci-useful-to-people-and-automation)
@@ -73,8 +87,8 @@ after installation. Never download or install a tool in a test worker.
 Test a missing store and a declined prompt. Preview, redirected streams
 and CI must never start installation. Preserve optional host discovery.
 
-For `kio-ci test run verify-proofs`, pass the retained all-features Kio
-and reduced Kio′ binaries to the standalone verification suite. Keep
+For `kio-ci test run verify-proofs`, pass the retained `kio` and `kio-prime`
+binaries from the same build to the standalone verification suite. Keep
 corpus overrides out of this check. Exercise both the independent command
 and the runner when changing compiler selection or proof provisioning.
 
@@ -191,9 +205,14 @@ to meet a timeout requires its own decision.
 
 Test a program from a clean checkout without setting tool overrides.
 Only selected runner features should build. A library needs no runner.
-Use one retained full compiler across corpus and integration checks,
-and build the reduced compiler with its own feature set for phase
-comparisons. Hold the Cargo permit through the copy. Use a private
+Share a single build of `kio` and `kio-prime` across corpus, integration
+and proof checks. Read the feature list from the distribution manifest,
+disable defaults and add only `prime`. Compare the resolved `kio-lang`
+features in both Cargo graphs and the artifacts for the library and both
+executables. Fail even on a transitive difference. Reject an unexpected
+output path or changed compiler inputs during the build.
+Keep all-feature Rust tests and check `prime,cli,parallel` without
+`surface` separately. Hold the Cargo permit through both copies. Use a private
 target directory with the scheduler disabled. Preserve standalone
 overrides for controlled comparisons. Check `test preview` without
 any tool binaries and confirm that it builds nothing.
@@ -235,7 +254,7 @@ an earlier build cannot supply a missing output.
 
 Run `compiler-smoke` and `golden-compile` together without `KIO_BIN`
 to exercise a shared default-feature `kio` build. A mixed plan can
-also require the all-features compiler. Keep each case attached to the
+also require the shared compiler pair. Keep each case attached to the
 build selected by its suite and keep both snapshots until workers drain.
 
 ## Validate the CI workspace
@@ -503,6 +522,8 @@ Keep a zero-program control and a treatment that reaches additional
 lines. Fail an incomplete batch or a batch with only rejections before
 running the authored suite. Check the compiler identity, isolation of
 LLVM profiles and the exact source and line totals across both exports.
+Supply the shared build’s uninstrumented `kio-prime` to each workload.
+Exercise both script lookup and recompilation of the emitted package.
 When changing instrumentation, use a small isolated compiler fixture
 with real LLVM tools to verify that the added lines are measured.
 
@@ -609,11 +630,13 @@ extended regular expressions. Each pattern must match a line. Errors
 in patterns fail the check. Any temporary copy of stderr belongs to the
 invocation's private work directory.
 
-Keep both compiler commands available to host scripts. Pair the full
-compiler with its own `kio-prime` through the same resource and diagnostic
-proxies. With a custom `KIO_BIN`, supply its companion as `KIO_PRIME_BIN`.
-Exercise the pair in isolation and alongside a castle. A castle always
-requires a reduced build for its independent round trip.
+Keep both compiler commands available to host scripts through the same
+resource and diagnostic proxies. With a custom `KIO_BIN`, use its sibling
+`kio-prime` or supply an explicit `KIO_PRIME_BIN`. Exercise the pair in
+isolation and alongside a castle. Check both script lookup forms. A
+missing companion must leave ordinary scripts usable and block accidental
+selection from `PATH`. Direct Kio′ checks reuse their selected frontend to
+compile the emitted package on a `/full` rerun.
 
 A script with the `# ROUTING: case-binary` header can also supply
 the frontend verdict. Only use it when the whole script is independent
@@ -629,7 +652,7 @@ of selected programs and host assignments. Check that host exclusions
 leave source checks in the plan and that the printed `/full` command
 retains the validation that failed. Keep a named case without this
 suffix available for the program alone. Check the
-[reduced compiler selection](../../TESTING.md#checking-the-reduced-compiler)
+[Kio′ frontend selection](../../TESTING.md#checking-the-kio-frontend)
 against the tracked markers and exemptions, including cases at the top
 level. Verify a focused rerun with `KIO_BIN` set to a failing program.
 For the [dynamic loader](../../TESTING.md#checking-the-dynamic-loader),
@@ -875,10 +898,8 @@ the independent parser in `ci/infra/kio-prime-check-rs`. Include tracked
 dependencies, exclude package files and the top-level output tree, and
 check all sources in drafts with no tracked files.
 
-The runner builds a separate reduced compiler for the selected castle
-programs. It builds `kio-prime` from the same sources with only `prime,cli,parallel`
-enabled. Check the reported path or set `KIO_PRIME_BIN` to the matching
-build. In a private stage, the full compiler builds the direct target
+For the selected castle programs, check the reported `kio-prime`
+path or set `KIO_PRIME_BIN` to the matching executable. In a private stage, the full compiler builds the direct target
 and Kio′ together without caching. Check every emitted regular module
 with the independent grammar before compiling the Kio′ package. Compare
 relative paths, file kinds and bytes, including empty directories.
@@ -889,7 +910,7 @@ Use `ci/src/diagnostics.rs` to verify reports from direct invocations and
 script proxies. Keep native path units intact through comparison, even for
 distinct names with the same lossy display. Give each compiler invocation a separate report, including the shared test.
 Check source and operational warnings on authored inputs. Require an
-operational report from a successful reduced build and keep it separate
+operational report from a successful Kio′ build and keep it separate
 from evidence for the original package. After the last selected host
 finishes, check the whole inventory once, including any authored roots
 missing from those reports. For a source-only case run that inventory
@@ -1109,6 +1130,12 @@ Keep CI state and diagnostics out of Git metadata. Follow the
 run logs and optional traces. Verify the actual destination with tracing
 enabled and disabled. Keep [cache cleanup](cleanup.md) separate from
 queue coordination.
+
+For [release comparisons](../../ci/README.md#verify-an-unpacked-release-binary),
+test the receipt written under the compiler build permit. The release
+workflow uses a native archive from the same run. Check both the verifier
+and its caller through the
+[release comparison audit](../skills/audit-local-running-guidance/SKILL.md#release-binary-comparison).
 
 ### Baseline coverage
 

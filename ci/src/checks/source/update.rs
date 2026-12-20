@@ -81,8 +81,8 @@ pub(in crate::checks) fn run(from: &Path, args: &[String]) -> Result<i32, String
     }
     let order = dependencies::order(packages)?;
     let build = Build::default();
-    let compiler = if env::var_os("KIO_BIN").is_some() {
-        cases::executable("KIO_BIN")?
+    let compiler = if let Some(raw) = env::var_os("KIO_BIN") {
+        cases::executable("KIO_BIN", &raw)?
     } else {
         build.default_binary(&root)?.to_owned()
     };

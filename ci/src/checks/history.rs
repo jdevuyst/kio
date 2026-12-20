@@ -25,6 +25,17 @@ pub(super) enum Scope {
 
 type Timings = BTreeMap<u64, u64>;
 
+const FORMAT: &str = "kio-ci-service-v2";
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Sample {
+    format: String,
+    file: String,
+    us: Timings,
+    observations: Observations,
+}
+
 struct Store(PathBuf);
 struct Record {
     timestamp: Duration,
@@ -69,21 +80,11 @@ impl Record {
         if bytes.len() as u64 > LIMIT {
             return None;
         }
-        let mut json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-        if json["file"].as_str() != self.path.file_name()?.to_str() {
+        let sample: Sample = serde_json::from_slice(&bytes).ok()?;
+        if sample.format != FORMAT || sample.file != self.path.file_name()?.to_str()? {
             return None;
         }
-        let observations = match (json["format"].as_str()?, json.as_object()?.len()) {
-            ("kio-ci-service-v1", 3) => Observations::default(),
-            ("kio-ci-service-v2", 4) => {
-                serde_json::from_value::<Observations>(json["observations"].take()).ok()?
-            }
-            _ => return None,
-        };
-        Some((
-            serde_json::from_value(json["us"].take()).ok()?,
-            observations,
-        ))
+        Some((sample.us, sample.observations))
     }
 }
 
@@ -148,9 +149,12 @@ impl Store {
         let name = format!("{:020}-{}-{kind}.json", now.as_nanos(), std::process::id());
         let path = self.0.join(&name);
         let tmp = path.with_extension("tmp");
-        let data = serde_json::to_vec(
-            &serde_json::json!({"format":"kio-ci-service-v2","file":name,"us":times,"observations":observations}),
-        )?;
+        let data = serde_json::to_vec(&Sample {
+            format: FORMAT.into(),
+            file: name,
+            us: times,
+            observations,
+        })?;
         if data.len() as u64 > LIMIT {
             return Err(io::Error::other("run too large for scheduling history"));
         }
@@ -444,30 +448,34 @@ mod tests {
     }
 
     #[test]
-    fn older_timings_remain_readable_and_unrecognized_diagnostics_are_preserved() {
+    fn ignore_and_preserve_records_outside_the_current_format() {
         let fixture = Fixture::new();
         let store = &fixture.0;
         let now = Duration::from_secs(10);
-        let legacy = "00000000001000000000-1-broad.json";
-        let path = store.0.join(legacy);
-        let data = serde_json::json!({"format":"kio-ci-service-v1","file":legacy,"us":{"7":23}});
-        fs::write(&path, data.to_string()).unwrap();
-        let future = "00000000002000000000-1-broad.json";
-        let other = store.0.join(future);
-        let mut summary = serde_json::to_value(Observations::default()).unwrap();
-        summary["future"] = true.into();
-        let data = serde_json::json!({"format":"kio-ci-service-v2","file":future,"us":{"7":87},"observations":summary});
-        fs::write(&other, data.to_string()).unwrap();
-        let mut samples = Vec::new();
-        store
-            .visit(now, false, |times, _| samples.push(times[&7]))
-            .unwrap();
-        assert_eq!(samples, [23]);
-        store
-            .visit(now + LIFETIME, true, |_, _| panic!("expired"))
-            .unwrap();
-        assert!(!path.exists());
-        assert!(other.exists());
+        let name = "00000000001000000000-1-broad.json";
+        let path = store.0.join(name);
+        let sample = serde_json::json!({
+            "format": FORMAT, "file": name, "us": {"7": 23},
+            "observations": Observations::default()
+        });
+        let mut old = sample.clone();
+        old["format"] = "kio-ci-service-v1".into();
+        let mut missing = old.clone();
+        missing.as_object_mut().unwrap().remove("observations");
+        let mut unknown_field = sample.clone();
+        unknown_field["future"] = true.into();
+        let mut unknown_observation = sample;
+        unknown_observation["observations"]["future"] = true.into();
+        for data in [old, missing, unknown_field, unknown_observation] {
+            let original = data.to_string();
+            fs::write(&path, &original).unwrap();
+            for time in [now, now + LIFETIME] {
+                store
+                    .visit(time, true, |_, _| panic!("accepted {original}"))
+                    .unwrap();
+                assert_eq!(fs::read_to_string(&path).unwrap(), original);
+            }
+        }
     }
 
     #[test]

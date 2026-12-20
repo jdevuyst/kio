@@ -101,7 +101,7 @@ pub(super) fn check(
                 "combined build failed after direct target succeeded",
             )?;
         }
-        success(compile(&[PRIME])?, "full compiler emitting Kio′")?;
+        success(compile(&[PRIME])?, "emitting Kio′")?;
     }
     let tree = inventory(&direct)?;
     for (file, kind) in inventory(&emitted)? {
@@ -112,12 +112,9 @@ pub(super) fn check(
                 .map_err(|e| format!("invalid emitted Kio′ module {}: {e}", file.display()))?;
         }
     }
-    let reduced = emitted.join(DIRECT);
-    vacant(&reduced)?;
-    let mut cmd = source::command(
-        run.prime.as_ref().expect("reduced compiler in plan"),
-        &emitted,
-    );
+    let recompiled = emitted.join(DIRECT);
+    vacant(&recompiled)?;
+    let mut cmd = source::command(run.prime(), &emitted);
     cmd.args(["--no-cache", "build"]);
     for warning in [
         "unused-binding",
@@ -130,9 +127,9 @@ pub(super) fn check(
     cmd.args([DIRECT, "--package", package]);
     success(
         warnings.compile(work, run, cmd, Invocation::Emitted(build.target))?,
-        "reduced Kio′ build",
+        "kio-prime build",
     )?;
-    let mut other = inventory(&reduced)?;
+    let mut other = inventory(&recompiled)?;
     for (path, kind) in tree {
         if other.remove(&path) != Some(kind) {
             return Err(format!(
@@ -141,7 +138,7 @@ pub(super) fn check(
             ));
         }
         if kind == Kind::File
-            && !identical(&direct.join(&path), &reduced.join(&path))
+            && !identical(&direct.join(&path), &recompiled.join(&path))
                 .map_err(|e| format!("comparing {}: {e}", path.display()))?
         {
             return Err(format!("Kio′ output differs at {}", path.display()));

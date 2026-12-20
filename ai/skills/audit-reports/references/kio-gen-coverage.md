@@ -49,7 +49,9 @@ Before accepting a real run, inspect `compiler.hash`, `verified.hash`,
 `compiler.meta`, `compiler-build.log` and the recorded coverage settings.
 The runner builds one default-feature release compiler in an isolated
 target. It executes a snapshot of that binary for both workloads.
-The reduced Kio′ compiler and host tools stay uninstrumented.
+Check that both workloads use an uninstrumented `kio-prime` from the
+shared CI build for scripts and round trips. Host tools also stay
+uninstrumented.
 
 Review both `*-selected.txt` files. Each lists successful checks,
 including the host assignments and standalone source checks. Count a

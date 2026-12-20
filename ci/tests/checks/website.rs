@@ -6,6 +6,7 @@ use std::{env, os::unix::fs::PermissionsExt};
 #[test]
 fn website_uses_one_compiler_and_releases_its_build_slot_before_browser_checks() {
     let p = Project::new();
+    p.distribution();
     p.put("website/package.json", "{}");
     p.put("kio-rs/kio", "#!/bin/sh\necho retained\n");
     let tool = |name: &str, body: &str| {
@@ -28,6 +29,7 @@ test "$MISE_DATA_DIR" = "$KIO_GENERAL_MISE_DATA_DIR""#,
     tool(
         "cargo",
         r#"if test "$1" = --version; then exit 0; fi
+. ./fixture-cargo.sh
 test "$1" = build
 mkdir -p "$3/debug"
 for file in kio kio-prime; do
@@ -41,7 +43,7 @@ done"#,
 test -f package.json
 echo "$KIO_CI_SCHEDULE_HELD $*" >> steps
 test "$("$KIO_BIN")" = retained
-echo changed > ../kio-rs/target/kio-corpus-tools/kio-lsp-cli/debug/kio
+echo changed > ../kio-rs/target/kio-corpus-tools/compilers/debug/kio
 test "$("$KIO_BIN")" = retained
 if test "$*" = 'run smoke' && test -f fail; then echo 'rejected site' >&2; exit 17; fi"#,
     );

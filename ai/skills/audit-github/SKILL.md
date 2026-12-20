@@ -136,6 +136,19 @@ recovery machinery retained after its stated purpose has ended.
   pass and cannot waive the existing publication graph. Generated release jobs
   use the shared exact provisioning action before their first tool use, not
   rolling Rustup or cargo-dist installer scripts.
+- Trace the Linux x86-64 musl archive from the cargo-dist build through
+  download, checksum and extraction to
+  [verify-release-binary](../../../ci/README.md#verify-an-unpacked-release-binary).
+  Verify that the tested CI compiler and the actual archive executable reach
+  the comparison before hosting. Match the release tag, source and build
+  revisions, platform, digests, versions, features, output and timing.
+  With `node ci/infra/release-workflow-selftest.cjs`, exercise a bad archive,
+  missing success output and failed command behind a logging pipeline.
+  Reject drift in the archive target's resolved features and missing or
+  duplicate compiler packages even when the native host graph is correct.
+  Check that a skipped comparison or missing witness prevents the reusable
+  workflow from asserting readiness. The preparation evidence must stay
+  outside the host job's release-asset pattern.
 - For release-workflow changes, including repairs and cleanup, verify the
   `publish-release` independent-review gate: a non-author reviewer examined the
   actual candidate, findings were resolved, and later changes received affected-

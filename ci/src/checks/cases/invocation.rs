@@ -5,7 +5,7 @@ use crate::checks::Verdict;
 use kio_ci_scheduler::Work;
 use std::{
     collections::BTreeSet,
-    fs, io,
+    env, fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -75,7 +75,18 @@ impl Invocation {
         let mut cmd = source::command(&run.compiler, &self.case);
         self.configure(&mut cmd);
         let tools = &run.script_tools().common;
+        let bin = tools
+            .compiler
+            .parent()
+            .expect("script tools have a directory");
+        let path = env::join_paths(
+            std::iter::once(bin.to_owned())
+                .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
+        )
+        .map_err(|e| e.to_string())?;
         cmd.env("KIO_BIN", &tools.compiler)
+            .env("PATH", path)
+            .env_remove("KIO_PRIME_BIN")
             .env("KIO_ENCODE_PRIME", &tools.encoder)
             .env(
                 "KIO_TEST_ROOT",

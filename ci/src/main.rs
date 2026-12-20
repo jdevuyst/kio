@@ -8,9 +8,10 @@ const HELP: &str = "Usage: kio-ci exec <cargo|kio|wasm-pack> [arguments...]
        kio-ci COMMAND --help
 
 Checks and reports:
-  test          List, preview or run checks. Start with kio-ci test list.
-  report        List or run longer investigations.
-  watch-builds  Rebuild the compiler after each edit.
+  test                   List, preview or run checks. Try kio-ci test list.
+  report                 List or run longer investigations.
+  watch-builds           Rebuild the compiler after each edit.
+  verify-release-binary  Compare unpacked kio with the tested CI build.
 
 Development tools:
   toolchain     Install, inspect, verify or remove tools.
@@ -40,12 +41,15 @@ fn run() -> Result<i32, String> {
     }
     let _worktree = if matches!(
         command.to_str(),
-        Some("exec" | "test" | "report" | "watch-builds")
+        Some("exec" | "test" | "report" | "watch-builds" | "verify-release-binary")
     ) {
         kio_ci::clean::reader(Path::new("."))?
     } else {
         None
     };
+    if command == "verify-release-binary" {
+        return kio_ci::verify_release::command(Path::new("."), &args.collect::<Vec<_>>());
+    }
     if command == "report" {
         return reports::report(Path::new("."), &args.collect::<Vec<_>>());
     }

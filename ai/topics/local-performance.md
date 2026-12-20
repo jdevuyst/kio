@@ -82,8 +82,7 @@ establish that it was idle. Check cache statistics and concurrent load.
 
 Cargo's worktree-local `target/` cache is the main accelerator for repeated Rust checks in one worktree. `cargo build` and `cargo test` share dependency artifacts at the default `dev` profile, and a populated `target/` lets Cargo skip most local crate rebuilds and link work on reruns.
 
-The native tool builder builds full and reduced
-compiler snapshots with dev opt-level 2 for `kio-lang` and `blake3`. The
+The native tool builder compiles `kio` and `kio-prime` together with dev opt-level 2 for `kio-lang` and `blake3`. The
 compiler hashes every rendered module for the artifact key. The
 test runner crate also optimizes `blake3` for
 [toolchain fingerprints](../../evidence/ci-performance.md#runner-cache-fingerprints).
@@ -96,11 +95,10 @@ the dev output layout reuses each tool's existing persistent target without a
 second dependency tree. A warm target can retain package artifacts for multiple
 optimization levels, so compiler preparation still needs disk and rebuild accounting.
 
-Account for rebuild time and disk separately for the full and reduced feature
-tuples; neither cost follows from the other or from compiler execution speed.
-Compare the builds in [tool preparation](../../ci/src/checks/hygiene/tools.rs)
-with the normal developer and test profiles. Keep the full and reduced
-snapshots separate and verify their features, arguments and lifetime.
+Measure rebuild time and disk for the [shared compiler build](../../ci/src/checks/hygiene/tools.rs)
+and compare them with the normal developer and test profiles. Include feature
+resolution, input and binary hashing and both retained copies in preparation time.
+Verify each executable's features, arguments and lifetime.
 
 For Rust-heavy editing sessions, keep shared binaries warm during editing with:
 
@@ -108,7 +106,7 @@ For Rust-heavy editing sessions, keep shared binaries warm during editing with:
 kio-ci watch-builds
 ```
 
-With `--once` the watcher builds immediately and exits with the build status. Otherwise `--poll=1` and `--debounce=2` set the scan interval and quiet period in seconds. The watcher debounces source edits, cancels stale in-flight builds, and reruns only `cargo build` for `kio-rs`, producing ordinary developer `kio` and `kio-prime` debug binaries and warming artifacts shared with ordinary Cargo tests. Corpus checks prepare separate immutable compiler snapshots in persistent `target/kio-corpus-tools/` targets; the watcher does not populate those targets or their full/reduced feature tuples. It may still share compiler-cache work. It intentionally does not run tests, clippy, format checks, golden tests, generative tests, or support-crate builds. The watcher shares the [Cargo permit](local-tools.md#scheduler-native-cargo-serialization) with the retained build automatically on machines with at most 8 GiB. On larger machines, use `KIO_CI_SERIALIZE_CARGO=1` only if measurements show a need.
+With `--once` the watcher builds immediately and exits with the build status. Otherwise `--poll=1` and `--debounce=2` set the scan interval and quiet period in seconds. The watcher debounces source edits, cancels stale in-flight builds, and reruns only `cargo build` for `kio-rs`, producing ordinary developer `kio` and `kio-prime` debug binaries and warming artifacts shared with ordinary Cargo tests. Corpus checks retain private copies from `target/kio-corpus-tools/compilers/`. The watcher does not populate that target. It may still share compiler-cache work. It intentionally does not run tests, clippy, format checks, golden tests, generative tests, or support-crate builds. The watcher shares the [Cargo permit](local-tools.md#scheduler-native-cargo-serialization) with the retained build automatically on machines with at most 8 GiB. On larger machines, use `KIO_CI_SERIALIZE_CARGO=1` only if measurements show a need.
 
 Run the watcher with the same Cargo cache environment as the final gate. If a session uses `sccache` for `kio-ci test run`, use the same `RUSTC_WRAPPER` / `SCCACHE_DIR` setup for `kio-ci watch-builds`.
 

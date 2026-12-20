@@ -411,7 +411,7 @@ grep -nE 'deep_publication_closes_payloads_without_rewalking_command_shape|nonca
 test -f test-data/goldens/00_success/test_equiv_cache_warm_invalidation/run.sh
 grep -nE 'function edit|private-helper edit|alias edit|qualified-alias/local edit' \
   test-data/goldens/00_success/test_equiv_cache_warm_invalidation/run.sh
-git grep -nE 'retain_cargo_output|kio-corpus-tools|proofs_receive_distinct_private' -- \
+git grep -nE 'retain_cargo_output|kio-corpus-tools|proofs_receive_both_private_frontends' -- \
   ci/src/checks/hygiene/tools.rs ci/tests/checks/hygiene.rs
 git grep -nE 'profile.dev.package.(kio-lang|blake3)|profile.test.(package.kio-lang|debug-assertions|overflow-checks)|test --test lsp_smoke' -- \
   ci/src/checks/hygiene ci/tests/checks/hygiene.rs ci/infra/kio-test-runner-rs/Cargo.toml
@@ -707,8 +707,8 @@ retain the measurement's stated limits.
 - **Standalone Cargo compiler-only admission** (`kio-ci exec cargo`) — a scheduled standalone Cargo command takes the optional scheduler-native capacity-one `cargo` resource and one compiler permit without also taking `work`. Cargo invoked by an already-scheduled corpus worker retains that inherited work lease. This prevents a queue of independent top-level Cargo commands from blocking admission of corpus work while preserving `work -> cargo -> compiler` order. This is perf-only. [Recorded comparison and controls](../../../evidence/ci-performance.md#standalone-cargo-compiler-only-admission).
 
 - **Persistent compiler targets and private snapshots** (`ci/src/checks/hygiene/tools.rs`).
-  Check separate full and reduced targets, reuse through Cargo fingerprints,
-  and private copies made while the Cargo lease is held. Disabling scheduling
+  Check one shared target for both frontends, reuse through Cargo fingerprints,
+  and private copies and build records made while the Cargo lease is held. Disabling scheduling
   must isolate targets. Run the [hygiene tests](../../../ci/tests/checks/hygiene.rs)
   to verify that consumers receive the right binaries and cleanup removes
   private copies. Compare warm and fresh builds against the [original measurement](../../../evidence/ci-performance.md#persistent-corpus-tool-cargo-targets).
@@ -759,7 +759,7 @@ retain the measurement's stated limits.
   change. Keep all tool identity checks and debug assertions enabled.
 
 - **Compiler profiles** (`ci/src/checks/hygiene/tools.rs` and `compiler.rs`).
-  For both full and reduced snapshots require dev opt-level 2 for
+  For the shared snapshot build require dev opt-level 2 for
   `kio-lang` and `blake3`. In the all-features hygiene run, verify the
   [memory policy](../../../ci/README.md#scheduling-history) selects either
   the ordinary test profile or level 2 for `kio-lang` alone. Compare the

@@ -7,6 +7,21 @@ use std::{
 };
 use unicode_width::UnicodeWidthChar;
 
+/// False means the consumer stopped reading. Skip further discovery in that case.
+pub(crate) fn write_lines(
+    mut out: impl std::io::Write,
+    rows: impl IntoIterator<Item = impl std::fmt::Display>,
+) -> Result<bool, String> {
+    for row in rows {
+        match writeln!(out, "{row}") {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => return Ok(false),
+            Err(e) => return Err(format!("writing list: {e}")),
+        }
+    }
+    Ok(true)
+}
+
 fn capable(stream: impl IsTerminal) -> bool {
     stream.is_terminal()
         && env::var_os("NO_COLOR").is_none()
@@ -180,6 +195,28 @@ pub(crate) fn during<T>(message: &str, work: impl FnOnce() -> T) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_stop_on_closed_pipes_and_report_other_write_failures() {
+        use std::io::{self, ErrorKind};
+
+        struct Fail(ErrorKind);
+        impl io::Write for Fail {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(self.0.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let rows = std::iter::once("first").chain(std::iter::from_fn(|| panic!("read too far")));
+        assert!(!write_lines(Fail(ErrorKind::BrokenPipe), rows).unwrap());
+        assert!(write_lines(Fail(ErrorKind::PermissionDenied), ["first"]).is_err());
+        let mut buf = Vec::new();
+        assert!(write_lines(&mut buf, ["first", "second"]).unwrap());
+        assert_eq!(buf, b"first\nsecond\n");
+    }
 
     #[test]
     fn reports_keep_diagnostics_visible_and_large_durations_readable() {

@@ -25,7 +25,7 @@ pub fn install(
     prime: bool,
 ) -> Result<PathBuf, String> {
     let name = if prime { "kio-prime" } else { "kio" };
-    install_as(dir, launcher, root, compiler, name)
+    install_as(dir, launcher, root, Some(compiler), name)
 }
 
 pub(crate) struct CaseTools {
@@ -40,7 +40,13 @@ impl CaseTools {
         root: &Path,
         compiler: &Path,
         prime: bool,
+        companion: Option<&Path>,
     ) -> Result<Self, String> {
+        // A missing companion must shadow unrelated installations on PATH.
+        // Only a script invoking it requires the second executable.
+        if !prime {
+            install_as(dir, launcher, root, companion, "kio-prime")?;
+        }
         let compiler = install(dir, launcher, root, compiler, prime)?;
         let encoder = dir.join(format!("{}{}", guest::NAME, env::consts::EXE_SUFFIX));
         // Link the private copy once per run, shared by all scripted cases.
@@ -55,20 +61,20 @@ fn install_as(
     dir: &Path,
     launcher: &Path,
     root: &Path,
-    compiler: &Path,
+    compiler: Option<&Path>,
     name: &str,
 ) -> Result<PathBuf, String> {
     let dest = dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
-    if compiler == dest || launcher == dest {
+    if compiler == Some(dest.as_path()) || launcher == dest {
         return Err(format!("compiler proxy would overwrite {}", dest.display()));
     }
-    let config = [root, compiler].map(|p| {
-        p.to_str()
-            .filter(|_| p.is_absolute())
-            .ok_or_else(|| format!("expected absolute Unicode path: {}", p.display()))
-    });
-    let [root, compiler] = config;
-    let data = serde_json::to_vec(&[root?, compiler?]).map_err(|e| e.to_string())?;
+    fn absolute(path: &Path) -> Result<&str, String> {
+        path.to_str()
+            .filter(|_| path.is_absolute())
+            .ok_or_else(|| format!("expected absolute Unicode path: {}", path.display()))
+    }
+    let config = (absolute(root)?, compiler.map(absolute).transpose()?);
+    let data = serde_json::to_vec(&config).map_err(|e| e.to_string())?;
     // Link only within our private directory. Never expose the live
     // build artifact, or duplicate a full launcher for every host tool.
     if dest.try_exists().map_err(|e| e.to_string())? {
@@ -152,8 +158,15 @@ pub fn dispatch() -> Result<Option<i32>, String> {
     }
     let config = exe.with_extension("json");
     let data = fs::read(&config).map_err(|e| format!("reading {}: {e}", config.display()))?;
-    let [root, tool]: [PathBuf; 2] =
+    let (root, tool): (PathBuf, Option<PathBuf>) =
         serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", config.display()))?;
+    let tool = tool.ok_or_else(|| {
+        if name == "kio-prime" {
+            "set KIO_PRIME_BIN or place kio-prime beside KIO_BIN".to_owned()
+        } else {
+            format!("missing tool in {}", config.display())
+        }
+    })?;
     if !root.is_absolute() || !tool.is_absolute() || tool == exe {
         return Err(format!("invalid compiler paths in {}", config.display()));
     }

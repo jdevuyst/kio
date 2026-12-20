@@ -1,17 +1,39 @@
 //! Framed content keys for CI artifacts.
 use sha2::{Digest, Sha256};
-use std::{fmt::Write, fs, path::Path};
+use std::{
+    fmt::Write,
+    fs,
+    io::{self, Read},
+    path::Path,
+};
+
+pub(crate) fn checksum(path: &Path) -> io::Result<[u8; 32]> {
+    let mut input = fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 32 * 1024];
+    loop {
+        let n = input.read(&mut buffer)?;
+        if n == 0 {
+            return Ok(hash.finalize().into());
+        }
+        hash.update(&buffer[..n]);
+    }
+}
+
+pub(crate) fn hex(bytes: [u8; 32]) -> String {
+    let mut id = String::with_capacity(64);
+    for byte in bytes {
+        write!(id, "{byte:02x}").expect("writing to a string");
+    }
+    id
+}
 
 #[derive(Default)]
 pub(crate) struct Key(Sha256);
 
 impl Key {
     pub fn finish(self) -> String {
-        let mut id = String::new();
-        for byte in self.0.finalize() {
-            write!(id, "{byte:02x}").expect("writing to a string");
-        }
-        id
+        hex(self.0.finalize().into())
     }
 
     // Frame both fields so arbitrary file contents and paths cannot

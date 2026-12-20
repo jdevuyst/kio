@@ -117,6 +117,6 @@ pub(super) fn agreement(root: &Path, tools: &Snapshot) -> Verdict {
         .arg(root.join("test-data/highlight-corpus"))
         .arg(wasm)
         .arg(root.join("tools/textmate-kio/kio.tmLanguage.json"))
-        .arg(&tools.full);
+        .arg(&tools.kio);
     check(work.compiler_output(test), "highlight-agreement")
 }

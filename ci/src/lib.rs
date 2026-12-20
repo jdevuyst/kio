@@ -18,4 +18,5 @@ pub mod scheduler;
 mod scratch;
 mod shell;
 pub mod toolchain;
+pub mod verify_release;
 pub mod watch;

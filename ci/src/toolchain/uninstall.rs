@@ -92,14 +92,15 @@ pub(super) fn command(from: &Path, action: &str, args: &[String]) -> Result<i32,
     if root.is_symlink() {
         return Err("cannot manage a linked toolchain store".into());
     }
+    let mut rows = Vec::new();
     if let Some(dir) = std::env::var_os("KIO_GENERAL_MISE_DATA_DIR")
         && !dir.is_empty()
         && Path::new(&dir) != root.join("mise/helpers")
     {
-        println!(
+        rows.push(format!(
             "External helpers stay in place. Inspect {}",
             Path::new(&dir).display()
-        );
+        ));
     }
     let inventory = presentation::during("Measuring installed tools", || Inventory::scan(&root))?;
     let list = matches!(request, Request::List);
@@ -132,7 +133,7 @@ pub(super) fn command(from: &Path, action: &str, args: &[String]) -> Result<i32,
         }
     }
     let selected = request.select(&inventory, &pins, &siblings)?;
-    println!(
+    rows.push(format!(
         "{}  {}",
         presentation::heading(if list {
             "Installed tools"
@@ -140,7 +141,7 @@ pub(super) fn command(from: &Path, action: &str, args: &[String]) -> Result<i32,
             "Toolchain cleanup"
         }),
         root.display()
-    );
+    ));
     let mut total = 0u128;
     let mut removing = 0u128;
     for tool in &inventory.tools {
@@ -156,25 +157,25 @@ pub(super) fn command(from: &Path, action: &str, args: &[String]) -> Result<i32,
         } else {
             "keep"
         };
-        println!(
+        rows.push(format!(
             "  {:>11}  {label:<6}  {:<32} {}",
             presentation::size(tool.bytes.into()),
             tool.id(),
             root.join(&tool.relative).display()
-        );
+        ));
         if !list && pins.requires(tool) {
             if chosen {
-                println!(
+                rows.push(format!(
                     "                   Warning: this checkout may need to reinstall {}",
                     tool.id()
-                );
+                ));
             } else if matches!(request, Request::Obsolete { .. }) {
-                println!("                   Required by this checkout");
+                rows.push("                   Required by this checkout".to_owned());
             }
         }
         for (dir, other) in &siblings {
             if other.requires(tool) && (chosen || (strict && !pins.requires(tool))) {
-                println!(
+                rows.push(format!(
                     "                   {} {}",
                     if chosen {
                         "Warning: may need reinstall in"
@@ -182,7 +183,7 @@ pub(super) fn command(from: &Path, action: &str, args: &[String]) -> Result<i32,
                         "Pinned by"
                     },
                     dir.display()
-                );
+                ));
             }
         }
     }
@@ -190,11 +191,11 @@ pub(super) fn command(from: &Path, action: &str, args: &[String]) -> Result<i32,
     for path in &inventory.other {
         let size = crate::clean::measure(&root.join(path), false)? as u128;
         other += size;
-        println!(
+        rows.push(format!(
             "  {:>11}  keep    Outside managed versions. Inspect {}",
             presentation::size(size),
             root.join(path).display()
-        );
+        ));
         if path.starts_with("verification")
             && let Some((_, version)) = super::inventory::verus_versions(&root, path)?
             && !list
@@ -202,16 +203,16 @@ pub(super) fn command(from: &Path, action: &str, args: &[String]) -> Result<i32,
                 .iter()
                 .any(|tool| tool.name == "rust" && tool.version == version)
         {
-            println!(
+            rows.push(format!(
                 "                 Warning: this Verus installation may need rust@{version} reinstalled."
-            );
+            ));
         }
     }
-    println!(
+    rows.push(format!(
         "{} installed versions, {}. This store can serve multiple worktrees.",
         inventory.tools.len(),
         presentation::size(total)
-    );
+    ));
     if root.is_dir()
         && root.canonicalize().map_err(|e| e.to_string())?
             == crate::git::primary(&repo)?
@@ -223,33 +224,36 @@ pub(super) fn command(from: &Path, action: &str, args: &[String]) -> Result<i32,
             crate::clean::measure(&root, false)
         })? as u128;
         let remainder = all.saturating_sub(total + other);
-        println!(
+        rows.push(format!(
             "Store total {}. Manager data, downloads and other files outside the listed paths account for {}.",
             presentation::size(all),
             presentation::size(remainder)
-        );
+        ));
     }
     if list {
-        println!(
-            "Preview removal with kio-ci toolchain uninstall TOOL@VERSION --dry-run or kio-ci toolchain uninstall --obsolete --dry-run."
-        );
+        rows.push("Preview removal with kio-ci toolchain uninstall TOOL@VERSION --dry-run or kio-ci toolchain uninstall --obsolete --dry-run.".to_owned());
     } else {
-        println!(
+        rows.push(format!(
             "Selected {} versions ({}). Retaining {} of managed versions.",
             selected.len(),
             presentation::size(removing),
             presentation::size(total - removing)
-        );
-        println!(
-            "Quit independent users first. Reinstallation may require a download. System tools and personal stores stay in place."
+        ));
+        rows.push("Quit independent users first. Reinstallation may require a download. System tools and personal stores stay in place.".to_owned());
+    }
+    if dry && !list && !selected.is_empty() {
+        rows.push(
+            "Preview only. Removal rechecks ownership, active users and the required managers."
+                .to_owned(),
         );
     }
-    if dry || selected.is_empty() {
-        if dry && !list && !selected.is_empty() {
-            println!(
-                "Preview only. Removal rechecks ownership, active users and the required managers."
-            );
+    if !presentation::write_lines(std::io::stdout().lock(), rows)? {
+        if list || dry {
+            return Ok(0);
         }
+        return Err("Tool selection could not be displayed. Nothing removed.".into());
+    }
+    if dry || selected.is_empty() {
         return Ok(0);
     }
     let _guards = readers(&worktrees)?;

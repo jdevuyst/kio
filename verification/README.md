@@ -4,8 +4,8 @@ The [proof index](../PROOFS.md) describes the claims checked by Lean and Verus, 
 
 The full Unix gate includes `verify-proofs`. Run `kio-ci test run verify-proofs`
 to select it alone or `sh verification/check.sh` to run the [proof suite](check.sh)
-directly in the repository Rust environment. The suite uses the all-features
-Kio compiler and the standalone Kio′ compiler, checks the proofs and their
+directly in the repository Rust environment. Both frontends use one build of the compiler
+library with the distribution features plus `prime`. The suite checks the proofs and their
 deliberately incorrect variants, and compares both compilers with the Lean model.
 The hosted macOS and Windows jobs run their native portability checks.
 

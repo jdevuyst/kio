@@ -12,6 +12,7 @@ pub(super) fn list(root: &Path) -> Result<(), String> {
             .iter()
             .map(|entry| format!("baseline/{}/{}", entry.host.name, entry.generation.name)),
     )
+    .map(drop)
 }
 
 pub(super) fn check(root: &Path, path: &str, preview: bool) -> Result<i32, String> {

@@ -31,6 +31,39 @@ impl Project {
         self.put(table, &contents);
     }
 
+    #[cfg(unix)]
+    fn distribution(&self) {
+        self.put(
+            "kio-rs/Cargo.toml",
+            "[package]\nname = \"kio-lang\"\nversion = \"1.0.0\"\n",
+        );
+        self.put(
+            "kio-rs/dist/Cargo.toml",
+            r#"[package]
+name = "kio"
+version = "1.0.0"
+
+[dependencies]
+kio-lang = { path = "..", default-features = false, features = ["surface", "cli"] }
+"#,
+        );
+        for name in [
+            "Cargo.lock",
+            "dist/Cargo.lock",
+            "build.rs",
+            "dist/build.rs",
+            "manual_build.rs",
+            "manual_pack.rs",
+            "src/lib.rs",
+        ] {
+            self.put(&format!("kio-rs/{name}"), "");
+        }
+        self.put(
+            "kio-rs/fixture-cargo.sh",
+            include_str!("support/fixture-cargo.sh"),
+        );
+    }
+
     fn compiler_probe(&self) -> PathBuf {
         let path = self
             .0
@@ -1075,6 +1108,52 @@ printf 'private\n' > generated
         !p.0.join(format!("test-data/{id}/workdir/generated"))
             .exists()
     );
+    let sibling =
+        p.0.join(format!("kio-prime{}", std::env::consts::EXE_SUFFIX));
+    let ambient = p.0.join("ambient");
+    fs::create_dir(&ambient).unwrap();
+    fs::copy(&prime, ambient.join(sibling.file_name().unwrap())).unwrap();
+    let sibling_run = || {
+        let path = std::env::join_paths(
+            std::iter::once(ambient.clone())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        p.command(bin)
+            .args(["test", "run", "--impls=js", "--no-history", id])
+            .env("KIO_BIN", &probe)
+            .env("PATH", path)
+            .env("KIO_RUNNER", bin)
+            .output()
+            .unwrap()
+    };
+    put("run.sh", &script.replace("prime-probe", "kio-prime"));
+    let missing = sibling_run();
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("KIO_PRIME_BIN"),
+        "{missing:?}"
+    );
+    put(
+        "run.sh",
+        &script.replace("test \"$(kio-prime --version)\" = prime-probe", ""),
+    );
+    let single = sibling_run();
+    assert!(single.status.success(), "{single:?}");
+    fs::copy(&prime, &sibling).unwrap();
+    put("run.sh", &script.replace("prime-probe", "kio-prime"));
+    let out = sibling_run();
+    assert!(out.status.success(), "{out:?}");
+    put(
+        "run.sh",
+        &script.replace("prime-probe", "kio-prime").replace(
+            "$(kio-prime --version)",
+            "$(\"$(dirname \"$KIO_BIN\")/kio-prime\" --version)",
+        ),
+    );
+    let out = sibling_run();
+    assert!(out.status.success(), "{out:?}");
+    // The explicit selection still takes precedence over the sibling.
     put("run.sh", &format!("{script}exit 19\n"));
     let out = run();
     assert_eq!(out.status.code(), Some(1));
@@ -3533,7 +3612,7 @@ esac
         ("invalid-prime", "m.kio", false),
         ("link", "link", false),
         ("combined", "combined", false),
-        ("reduced", "reduced", true),
+        ("reduced", "kio-prime build", true),
         ("extra", "empty", true),
         ("missing-emitted", "without a diagnostic report", true),
         ("unexpected-emitted", "warning set differs", true),
@@ -5231,7 +5310,7 @@ fn golden_scripts_compare_the_original_package_when_it_has_a_target() {
 }
 
 #[test]
-fn reduced_compiler_selects_eligible_goldens_independently() {
+fn prime_frontend_selects_eligible_goldens_independently() {
     let p = Project::new();
     for case in ["direct", "surface", "optout", "second"] {
         let prefix = format!("test-data/goldens/00_success/{case}");
@@ -5286,6 +5365,88 @@ fn reduced_compiler_selects_eligible_goldens_independently() {
         out.contains("Brush run.sh") && out.contains("compare direct and Kio′ output"),
         "{out}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn direct_prime_reuses_its_selected_executable_for_round_trips() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let p = Project::new();
+    let dir = "test-data/goldens/00_success/direct";
+    for (file, text) in [
+        ("workdir/demo.pkg.kio", "build {\n target js {\n }\n}\n"),
+        ("workdir/demo.kio", "mod demo;\n"),
+        ("IS_KIO_PRIME", ""),
+        ("expected.exit", "0\n"),
+        ("expected.stdout", ""),
+        ("expected.stderr", ""),
+        ("run.sh", "\"$KIO_BIN\" --version\n"),
+    ] {
+        p.put(&format!("{dir}/{file}"), text);
+    }
+    let script = r#"#!/bin/sh
+set -eu
+case "$*" in
+    'fmt --check workdir'|--version) exit 0 ;;
+    'debug kio-prime-roundtrip-package '*) cat "$3"; exit 0 ;;
+    '--no-cache build __kio_roundtrip_target __kio_roundtrip_prime '*)
+        mkdir __kio_roundtrip_target __kio_roundtrip_prime
+        cp demo.* __kio_roundtrip_prime/
+        printf '%s\n' "$0" >> "$TRACE" ;;
+    '--no-cache build --ignore-warning '*)
+        mkdir __kio_roundtrip_target
+        printf '%s\n' "$0" >> "$TRACE" ;;
+    check|'--no-cache check') ;;
+    *) echo "unexpected: $*" >&2; exit 42 ;;
+esac
+printf '{"package":"demo","root":"%s","warnings":[],"operational":{}}\n' "$PWD" >"$KIO_DEBUG_CORPUS_WARNING_REPORT"
+"#;
+    let exe = |name| {
+        p.put(name, script);
+        let path = p.0.join(name);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let prime = exe("separate-prime");
+    let kio = exe("kio");
+    let sibling = exe("kio-prime");
+    let linked = p.0.join("selection/kio");
+    fs::create_dir(linked.parent().unwrap()).unwrap();
+    symlink(&kio, &linked).unwrap();
+    symlink(&prime, linked.with_file_name("kio-prime")).unwrap();
+    let run = |full: Option<&std::path::Path>, explicit: bool, expected: &std::path::Path| {
+        let mut cmd = p.command(env!("CARGO_BIN_EXE_kio-ci"));
+        if let Some(path) = full {
+            cmd.env("KIO_BIN", path);
+        }
+        if explicit {
+            cmd.env("KIO_PRIME_BIN", &prime);
+        }
+        let trace = p.0.join("trace");
+        fs::write(&trace, "").unwrap();
+        let out = cmd
+            .args([
+                "test",
+                "run",
+                "--no-history",
+                "kio-prime/00_success/direct/full",
+            ])
+            .env("KIO_RUNNER", &kio)
+            .env("TRACE", &trace)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let expected = expected.canonicalize().unwrap();
+        let trace = fs::read_to_string(trace).unwrap();
+        assert_eq!(
+            trace.lines().map(PathBuf::from).collect::<Vec<_>>(),
+            [expected.clone(), expected]
+        );
+    };
+    run(None, true, &prime);
+    run(Some(&kio), true, &prime);
+    run(Some(&kio), false, &sibling);
+    run(Some(&linked), false, &prime);
 }
 
 #[test]

@@ -86,7 +86,7 @@ fn compare(root: &Path, tools: &Snapshot, items: &[Reference], update: bool) -> 
     for (i, item) in items.iter().enumerate() {
         let name = item.output();
         let target = root.join(&name);
-        let bytes = match item.render(&work, root, &tools.full) {
+        let bytes = match item.render(&work, root, &tools.kio) {
             Ok(bytes) => bytes,
             Err(e) => {
                 errors.push(e);

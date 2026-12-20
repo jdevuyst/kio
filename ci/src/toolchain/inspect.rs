@@ -6,6 +6,7 @@ use super::{
     store,
     verified::Pin,
 };
+use crate::presentation::write_lines;
 use std::path::Path;
 
 const HELP: &str =
@@ -96,9 +97,11 @@ fn describe(host: &Host, install: &Installation) -> String {
 }
 
 fn list(hosts: &[&Host], root: &Path) -> Result<i32, String> {
+    let mut out = std::io::stdout().lock();
     let search = Search::from_system(root);
     for host in hosts {
         let tool = Tool::for_host(host.name).ok_or("missing version probe")?;
+        let mut rows = Vec::new();
         for base in host.baselines {
             let range = base.execution.host_tool();
             let role = if base.execution.ordinary_tool().is_none() {
@@ -106,31 +109,37 @@ fn list(hosts: &[&Host], root: &Path) -> Result<i32, String> {
             } else {
                 ""
             };
-            println!(
+            rows.push(format!(
                 "{} {}  {role}{}  lower={}  upper={}",
                 host.name,
                 base.name,
                 tool.command,
                 range.floor.environment,
                 range.upper(host.latest)
-            );
+            ));
             if let Some(reason) = (Pin {
                 host: host.name,
                 id: range.floor.environment,
             })
             .restriction()
             {
-                println!("  {}: {reason}", range.floor.environment);
+                rows.push(format!("  {}: {reason}", range.floor.environment));
             }
+        }
+        if !write_lines(&mut out, rows.drain(..))? {
+            break;
         }
         let local = crate::presentation::during(&format!("Looking for {}", tool.command), || {
             search.discover(host.name)
         })?;
         if local.is_empty() {
-            println!("  no local {} found", tool.command);
+            rows.push(format!("  no local {} found", tool.command));
         }
         for candidate in local {
-            println!("  local {}", describe(host, &candidate));
+            rows.push(format!("  local {}", describe(host, &candidate)));
+        }
+        if !write_lines(&mut out, rows)? {
+            break;
         }
     }
     Ok(0)
@@ -205,7 +214,7 @@ pub fn inspect(from: &Path, args: &[String]) -> Result<i32, String> {
         } else {
             ids.extend(request.hosts.iter().map(|h| h.name));
         }
-        println!("{}", ids.join(","));
+        write_lines(std::io::stdout().lock(), [ids.join(",")])?;
         return Ok(0);
     }
     let request = Request::parse(action, args).map_err(|e| format!("{e}\n{HELP}"))?;
@@ -216,14 +225,18 @@ pub fn inspect(from: &Path, args: &[String]) -> Result<i32, String> {
         println!("{}", super::key::cache_key(&repo, &root, &recipe)?);
         return Ok(0);
     }
-    println!(
+    let heading = format!(
         "{} {}",
         crate::presentation::heading("Tool store:"),
         root.display()
     );
     if action == "list" {
+        if !write_lines(std::io::stdout().lock(), [heading])? {
+            return Ok(0);
+        }
         return list(&request.hosts, &root);
     }
+    println!("{heading}");
     if matches!(action, "plan" | "install") {
         request.warn()?;
         let recipes = request

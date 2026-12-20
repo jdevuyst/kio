@@ -56,8 +56,8 @@ Listed most-specific to most-general. Each says what it catches, what it doesn't
 - **Contributed cases under `test-data/contrib/`** — [`kio-ci test run contrib`](ci/README.md#check-contributed-examples). The external-contribution lane ([`CONTRIBUTING.md`](CONTRIBUTING.md) § Contribute an example program or library): small, self-contained cases, each in a flat directory `<github-username>-<issue#>` named after its contributor (only that contributor may open follow-up PRs against it). A case is one of three shapes — an example **program** (`run.args`), a **library** (`run.test-only`: `kio test` + `kio build`, no runner, with at least one required `equiv` law), or a **bug reproducer** marked `KNOWN_FAILING` (expected to fail: the run prints a `warn` line and the gate stays green, and a stale marker — a case that starts passing — fails so it gets cleaned up). A `run.sh` case is also allowed but runs on a PR only after a maintainer applies the `test-contrib` label. The orchestrator samples which cases build and run (`--all-cases` runs the whole corpus — see § Case coverage), because the lane grows from outside the repo without bound and is the regression net for nothing: a contrib case that exposes a bug is pinned by a focused golden. A `KNOWN_FAILING` reproducer is never sampled out, so the stale-marker gate below always runs. A maintainer-owned `example-0` keeps the harness exercised when no contribution is open. The corpus contract is deliberately relaxed relative to goldens / POCs / castles (natural Kio a user would write; see [`test-data/contrib/README.md`](test-data/contrib/README.md)); the orchestrator validates the *structural* contract mechanically (naming, layout, required files, file allowlist), while the quality bar is a matter for review. When a maintainer fixes the bug a `KNOWN_FAILING` case reproduces, they remove the marker and pin the fix with a focused regression golden under `test-data/goldens/`.
 - **The Kio' verifier (`ci/infra/kio-prime-check-rs/`).** Independent recursive-descent parser for [`specs/prime.md`](specs/prime.md) § Grammar. Used as an oracle against `kio-rs`'s emitted Kio' (kio-prime round-trip check) and against the `IS_KIO_PRIME` biconditional on every case. The redundancy is the point — bugs in the main parser don't propagate to the verifier.
 - **The `dyn_load_prime` interpreter differential (`kio-ci test run dyn-load-prime`)** exercises goldens marked `DYN_LOAD_PRIME`. A marked golden is built with `kio build kio-prime` and the **whole** emitted image tree — every module, host module, and the `.pkg.kio` manifest — is fed to `load_package_fuel` and run by its `prime_eval` CEK interpreter under QuickJS (`kio-test-runner-dyn-load-prime`), asserting stdout and exit agree with compile-and-run. Where the verifier is a *syntactic* oracle over emitted grammar, this is a *semantic* one: a Kio-authored interpreter and the compiled backends must agree on every marked program. The dyn runner resolves the same exact `RunnerProtocol` as the backend runners and projects that contract into the Kio driver. `compile-only` stops after loading; loading checks structural, import, host-contract, and export-contract edges but trusts function-body typing. `construct-only` instantiates the exact empty-host package without invoking an export. Every main protocol instantiates its selected exact host contract and invokes `main` in its exact declaring module through the loaded surface; supported export protocols instantiate the same way and drive their fixed surface scripts. Before evaluation, the driver compares the image's complete runtime host-function seed inventory with the selected protocol by exact descriptor and value-group shape; `instantiate_fuel` additionally checks retained bridge host types and functions against the adapter. The guest's host calls then flow through canonical capability bodies, while driver-local callback descriptors remain isolated implementation details for callback-valued scripts and host results. At runtime, `make_lit` receives the image's exact `Host_type`, resolves its qualified identity against the selected protocol, and uses that exact host type's `HostTypeFixture`; conditionals pass the exact host type and opaque scalar to `test_bool`, leaving interpretation to the host capability rather than a role lookup. The marker is **derived, not curated**: a `00_success` case is eligible when it runs the standard `run.args` path with expected exit `0`, has a root manifest build block, and selects a protocol with a complete dyn-load-prime adapter. An eligible case carries the marker plus a `target kio-prime` block. `repo-lint/dyn-load-prime-coverage` consumes the shared protocol registry's canonical support classification and rejects marker/build-target drift; exact entry, descriptor, group, and host-contract compatibility remain runtime questions rather than a second parser or typechecker. The rare eligible case the differential genuinely must not run carries `SKIP_DYN_LOAD_PRIME` instead, whose file content must state the reason (the lint rejects an empty one). Like the verifier bucket, it is single-impl and never trimmed by `--sample-impls`.
-- **Per-backend test runners (`ci/infra/kio-test-runner-rs/`).** One bin per executable backend — `kio-test-runner-js` evaluates emitted ES modules under rquickjs (Rust bindings around the QuickJS C engine), `kio-test-runner-ts` runs the TypeScript backend's byte-identical `<pkg>.js` through that same JS engine, `kio-test-runner-python` imports emitted Python modules with a synthesized host object, `kio-test-runner-java` compiles the emitted typed Java facade with a synthesized typed `Driver.java`, `kio-test-runner-rust` runs the emitted Rust crate via direct `rustc` invocations, and `kio-test-runner-{go,swift,haskell}` compile and run the emitted package with a synthesized driver. The runner is per *backend*, not per compiler: a runner doesn't know which compiler produced its artifact. The launcher selects a runner for the target. Custom scripts use `KIO_RUNNER` and `KIO_TARGET`. The Kio′ comparison uses a separately built reduced compiler. Golden-owned code passes generated host artifacts to these fixed protocols opaquely; a backend-specific host fact belongs in `test-data/emissions/` only when the ordinary runner cannot naturally and independently demonstrate it. The bins share a `TestRunner` trait and structured protocol/rendering helpers in files under `src/shared/`, included into each bin via `#[path]` (no lib facade) — see [`test-data/README.md`](test-data/README.md) and [`ci/infra/kio-test-runner-rs/README.md`](ci/infra/kio-test-runner-rs/README.md) for the layout.
-- **Per-case checks** cover invariants the expected output cannot show. The source check verifies formatting, dependency contents and Kio′ markers as applicable. Use `SKIP_KIO_FMT_CHECK` only for deliberately noncanonical input. The round-trip check compares file paths and bytes from direct compilation with those from emitting Kio′ and compiling it with the reduced compiler. The independent verifier checks the emitted Kio′ modules. Check the selected steps with `kio-ci test preview`.
+- **Per-backend test runners (`ci/infra/kio-test-runner-rs/`).** One bin per executable backend — `kio-test-runner-js` evaluates emitted ES modules under rquickjs (Rust bindings around the QuickJS C engine), `kio-test-runner-ts` runs the TypeScript backend's byte-identical `<pkg>.js` through that same JS engine, `kio-test-runner-python` imports emitted Python modules with a synthesized host object, `kio-test-runner-java` compiles the emitted typed Java facade with a synthesized typed `Driver.java`, `kio-test-runner-rust` runs the emitted Rust crate via direct `rustc` invocations, and `kio-test-runner-{go,swift,haskell}` compile and run the emitted package with a synthesized driver. The runner is per *backend*, not per compiler: a runner doesn't know which compiler produced its artifact. The launcher selects a runner for the target. Custom scripts use `KIO_RUNNER` and `KIO_TARGET`. The Kio′ comparison uses the strict `kio-prime` frontend. Golden-owned code passes generated host artifacts to these fixed protocols opaquely; a backend-specific host fact belongs in `test-data/emissions/` only when the ordinary runner cannot naturally and independently demonstrate it. The bins share a `TestRunner` trait and structured protocol/rendering helpers in files under `src/shared/`, included into each bin via `#[path]` (no lib facade) — see [`test-data/README.md`](test-data/README.md) and [`ci/infra/kio-test-runner-rs/README.md`](ci/infra/kio-test-runner-rs/README.md) for the layout.
+- **Per-case checks** cover invariants the expected output cannot show. The source check verifies formatting, dependency contents and Kio′ markers as applicable. Use `SKIP_KIO_FMT_CHECK` only for deliberately noncanonical input. The round-trip check compares file paths and bytes from direct compilation with those from emitting Kio′ and compiling it with `kio-prime`. The independent verifier checks the emitted Kio′ modules. Check the selected steps with `kio-ci test preview`.
 
   The round-trip check bypasses Kio caches. For successful cases it
   requests the direct and Kio′ targets in one build. A failure of that
@@ -266,8 +266,8 @@ the host pool also changes the default version policy to match the new pool.
 ## Proof checks
 
 On Linux and macOS, `kio-ci test run verify-proofs` runs the
-[verification suite](verification/README.md) with the all-features Kio
-compiler and the separate reduced Kio′ build. The suite checks Lean and
+[verification suite](verification/README.md) with `kio` and `kio-prime`
+from the same build. The suite checks Lean and
 Verus proofs, tests that deliberately incorrect variants fail, and compares
 the Lean model with both compilers. To run it independently and build the
 two compilers from source, use `sh verification/check.sh`.
@@ -278,7 +278,7 @@ Use the [backend catalog](ci/src/toolchain/catalog.rs) for the executable
 host set. Register each generation and its supported tools once. Check
 catalog coverage against the compiler and make the default selection
 and any exclusions visible in `kio-ci test preview`. A suite with narrower
-scope needs a reason. For example, the reduced compiler is exercised
+scope needs a reason. For example, the Kio′ frontend is exercised
 through JavaScript and the loader uses its own interpreter.
 
 `repo-lint/emissions-corpus` checks the backend buckets against the
@@ -305,12 +305,12 @@ assume `kio-ci` is on PATH. Replace `preview` with `run` to execute a selection.
 A case path selects that case. Append `/source` for source checks only,
 or `/full` on a golden to include those checks with its execution. Use
 the separate verifier paths below to test the same named golden with
-the reduced compiler or the loader. Use case sampling options only on
+the Kio′ frontend or the loader. Use case sampling options only on
 groups. Keep the printed pool, tools and seeds together for replay.
 
 ### Combining golden checks
 
-`kio-ci test run goldens` includes ordinary cases, the reduced compiler
+`kio-ci test run goldens` includes ordinary cases, the Kio′ frontend
 and the dynamic loader. Each verifier draws from its own eligible inputs.
 An explicit host list such as `--impls=rust` selects ordinary cases alone.
 Add `--impl-verification=kio-prime` or `--impl-verification=dyn-load-prime`
@@ -326,12 +326,13 @@ the loader inherits the golden cap. A coverage option for a verifier that
 is outside the selection is an error. Use `dyn-load-prime` on its own to
 exercise the loader without the ordinary suite.
 
-### Checking the reduced compiler
+### Checking the Kio′ frontend
 
 Run `ci/target/debug/kio-ci test preview kio-prime` to see the cases
-marked `IS_KIO_PRIME` without `SKIP_KIO_PRIME_RUN`. The reduced compiler
-reads the original sources. A successful round trip through the full
-compiler alone would miss accidental dependencies on surface features.
+marked `IS_KIO_PRIME` without `SKIP_KIO_PRIME_RUN`. The `kio-prime`
+frontend checks the original sources against the strict Kio′ grammar.
+The two executables share one compiler library. The `hygiene/kio-rs`
+check also compiles the Kio′ frontend without the surface feature.
 
 ```sh
 ci/target/debug/kio-ci test run kio-prime/00_success/exec_hello_world/full
@@ -341,7 +342,9 @@ ci/target/debug/kio-ci test preview kio-prime --sample-cases=2 --case-seed=revie
 Use `/source` to check just the sources. Omit `/full` to run the case
 alone. The host is always JavaScript with QuickJS. Cases that require a
 different host retain their source checks in a group run. To use an
-existing reduced compiler, set `KIO_PRIME_BIN` to its path.
+existing `kio-prime`, set `KIO_PRIME_BIN` to its path. See the
+[compiler selection rules](ci/README.md#run-a-host-example) for scripts,
+round trips and a custom `KIO_BIN`.
 
 ### Checking the dynamic loader
 

@@ -93,7 +93,9 @@ each runner feature on its own. `hygiene/kio-repl-wasm` also builds the
 WebAssembly target and runs the library tests with wasm-pack and Node.
 `hygiene/kio-rs` runs the JavaScript value tests, checks compiler baselines,
 runs the all-features test suite with a private copy of each compiler,
-verifies the packaged manual and checks five reduced feature sets. Commit
+verifies the packaged manual and checks six reduced feature sets. This includes
+compiling Kio′ without the surface language. Cargo must resolve exactly the
+distribution features plus `prime` for the two test binaries. Commit
 changes to the crate and manual inputs before checking the source package.
 
 ## Check the compiler's integrations
@@ -242,8 +244,9 @@ directory marked by Kio for each backend. This exercises code generation.
 It needs no host toolchains and runs no generated code.
 
 `compiler-smoke` and `golden-compile` share a single default-feature
-compiler build when run together. Other suites can use the all-features
-compiler in the same invocation. An explicit `KIO_BIN` overrides the
+compiler build when run together. Other suites share one build of `kio` and
+`kio-prime` with the [distribution features](../kio-rs/dist/Cargo.toml) plus
+`prime`, with default features off. An explicit `KIO_BIN` overrides the
 corpus compiler only. The smoke check always builds from the checkout.
 
 ### Run generated programs
@@ -524,9 +527,17 @@ why a comparison was skipped. Direct and dynamic Kio′ suites are separate.
 
 ## Run a host example
 
-The runner builds the compiler and the host runners for the selected
-programs. Preview and listing skip these builds. To check an existing
-compiler, set `KIO_BIN` to its path. A library marked `run.test-only`
+The runner builds the compiler and host runners for the selected programs.
+Preview and listing skip these builds. To check an existing compiler, set
+`KIO_BIN` to its path. For a round trip, a direct Kio′ check or a script
+that invokes `kio-prime`, put the companion beside the selected `KIO_BIN`
+path (even for a symlink) or set `KIO_PRIME_BIN` to its path. The explicit
+path takes precedence.
+Setting only `KIO_PRIME_BIN` selects that frontend for Kio′ checks and
+leaves `kio` on the automatic build path. A missing companion for a custom
+`KIO_BIN` fails when needed, even if another `kio-prime` is on `PATH`.
+
+A library marked `run.test-only`
 needs no host runner. For example, this command runs its package tests
 and builds the JavaScript output.
 
@@ -578,8 +589,7 @@ A castle is a larger integration program. List the programs with
 `kio-ci test list castles`. Choose one by name or use `castles` to
 sample ten by default. For every selected backend, compare the direct
 output with the output obtained by compiling the emitted Kio′ with
-the reduced compiler. The runner builds that compiler separately.
-To use an existing reduced build, set `KIO_PRIME_BIN` to its path.
+the [selected `kio-prime` frontend](#run-a-host-example).
 
 For example, preview five programs on each of two backends and run
 the same selection.
@@ -600,7 +610,7 @@ one castle, use `kio-ci test run castles/edit_distance_audit/source`.
 The runner verifies the diagnostics for each original
 package, even outside the sample. For emitted Kio′ it checks only
 operational warnings. A source-only run needs the full compiler. It does
-not need the reduced compiler or a host runner.
+not need `kio-prime` or a host runner.
 
 ## Check generated host code
 
@@ -1176,6 +1186,41 @@ shell or Git Bash. Keep the same checkout and tool paths. Each command
 groups failures that can run together. If all checks failed, the runner
 prints the original command once and includes any generated seed.
 Use the original arguments and printed seeds to repeat a wider sample.
+
+## Verify an unpacked release binary
+
+Use this check on the executable from a native distribution archive.
+For example, after unpacking the Linux x86-64 archive for version 0.3.6, run
+
+```sh
+kio-ci verify-release-binary ./kio-x86_64-unknown-linux-musl/kio --expected-version=0.3.6
+```
+
+On Windows pass the path to `kio.exe`. The verifier never builds a
+compiler or consults `KIO_BIN`. It reuses the shared compiler from this
+checkout's tests. If that build is missing or stale, run
+`kio-ci test run builtin-docs` with scheduling enabled to produce and
+exercise the pair. A cold build can be expensive.
+
+The shared build writes `kio-ci-build.json` beside `kio` under
+`kio-rs/target/kio-corpus-tools/compilers/debug/`. Keep both until
+verification finishes. [Build cleanup](#clean-a-checkout) removes both.
+The receipt identifies the executable by SHA-256 and records its build
+revision, version, compiler and manual inputs and resolved features.
+Consolidation or a version-only change can preserve a valid comparison.
+The candidate must report the exact release version. The tested compiler
+can have that base version or precede it by one patch, minor or major
+increment with lower components reset.
+
+Check the printed versions, hashes, platform, revisions and feature sets.
+The local check uses Cargo's resolutions from the CI build. Hosted release
+preparation also checks the distribution graph for the archive's musl target.
+A pass requires matching root and command help, including documentation
+links for each compiler's own version. The verifier initializes separate
+greeting packages, checks them and emits Kio′ without caching. It compares
+exit status, both streams and generated files, then removes its scratch
+directories. Save the output and elapsed time alongside the archive
+checksum. A failure blocks release preparation.
 
 ## Prepare the source crate
 

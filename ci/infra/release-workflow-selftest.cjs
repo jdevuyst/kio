@@ -61,3 +61,86 @@ for (const [file, mutate] of [
 assert.throws(() => inputs(read, file => file === 'kio-rs/dist/tests' || exists(file), list));
 assert.throws(() => inputs(read, exists, () => ['kio-prime.rs', 'new.rs']));
 console.log('release workflow freshness and failed/cancelled/skipped preparation guards passed');
+
+const prepare = read('.github/workflows/prepare-release.yml');
+const crate = prepare.split('\n  crate:\n')[1].split('\n  website:\n')[0];
+const ready = prepare.split('\n  ready:\n')[1];
+assert(prepare.includes('value: ${{ jobs.ready.outputs.ready }}'));
+assert(ready.includes('needs: [package, container, crate, website]'));
+assert(ready.includes("if: needs.crate.outputs.verified == 'true'"));
+assert(crate.includes('verified: ${{ steps.binary.outputs.verified }}'));
+assert(crate.includes('name: artifacts-build-local-x86_64-unknown-linux-musl'));
+assert(crate.includes('path: ${{ runner.temp }}/release-archive'));
+assert(crate.includes('test run builtin-docs --no-history'));
+assert(crate.includes('selection: js,rust'));
+assert(crate.includes('exec cargo metadata --locked --format-version=1'));
+assert(crate.includes('--manifest-path kio-rs/dist/Cargo.toml --filter-platform x86_64-unknown-linux-musl'));
+assert(crate.includes('compilers/debug/kio-ci-build.json'));
+assert.match(crate, /if: always\(\)[\s\S]*name: release-binary-check-[\s\S]*if-no-files-found: error/);
+const step = crate.split('\n      - ').find(s => s.includes('id: binary\n'));
+assert(step && step.includes('shell: bash') && !step.includes('continue-on-error') && !step.includes('if:'));
+assert(crate.indexOf('test run builtin-docs') < crate.indexOf(step));
+assert(crate.indexOf(step) < crate.indexOf('exec package-kio publish --dry-run --locked'));
+
+// Exercise the Ubuntu step on a real tarball. Missing execution, a bad
+// archive or a nonzero verifier status must leave no publication witness.
+if (process.platform !== 'win32') {
+  const {spawnSync, execFileSync} = require('node:child_process');
+  const script = step.split('        run: |\n')[1].replace(/^          /gm, '');
+  const stem = 'kio-x86_64-unknown-linux-musl';
+  const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'kio binary '));
+  const archive = path.join(temp, 'release-archive', stem + '.tar.xz');
+  const output = path.join(temp, 'output');
+  try {
+    fs.mkdirSync(path.dirname(archive));
+    fs.mkdirSync(path.join(temp, 'binary-check'));
+    fs.writeFileSync(path.join(temp, 'binary-check/kio-ci-build.json'), JSON.stringify({release: ['cli', 'surface']}));
+    fs.mkdirSync(path.join(temp, stem));
+    fs.writeFileSync(path.join(temp, stem, 'kio'), 'from archive');
+    execFileSync('tar', ['-cJf', archive, stem], {cwd: temp});
+    const digest = require('node:crypto').createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+    fs.mkdirSync(path.join(temp, 'ci/target/debug'), {recursive: true});
+    fs.writeFileSync(path.join(temp, 'ci/target/debug/kio-ci'), `#!/bin/sh
+set -eu
+if [ "$1 $2 $3" = 'exec cargo metadata' ]; then
+  cat "$RUNNER_TEMP/metadata"
+  exit 0
+fi
+test "$#" = 3
+test "$1" = verify-release-binary
+test "$2" = "$RUNNER_TEMP/release-archive/${stem}/kio"
+test "$(cat "$2")" = 'from archive'
+test "$3" = --expected-version=1.2.3
+if [ "$MODE" = missing ]; then exit 0; fi
+echo 'PASS verify-release-binary (sample)'
+if [ "$MODE" = failure ]; then exit 43; fi
+`, {mode: 0o755});
+    const cases = {success: 0, failure: 43, missing: 1, corrupt: 1, drift: 1, absent: 1, duplicate: 1, unresolved: 1};
+    for (const [mode, status] of Object.entries(cases)) {
+      const pkg = {id: 'lib', name: 'kio-lang'};
+      const features = mode === 'drift' ? ['surface', 'cli', 'prime'] : ['surface', 'cli'];
+      fs.writeFileSync(path.join(temp, 'metadata'), JSON.stringify({
+        packages: mode === 'absent' ? [] : mode === 'duplicate' ? [pkg, pkg] : [pkg],
+        resolve: {nodes: mode === 'unresolved' ? [] : [{id: pkg.id, features}]},
+      }));
+      fs.writeFileSync(output, '');
+      fs.writeFileSync(archive + '.sha256', (mode === 'corrupt' ? '0'.repeat(64) : digest) + ' *' + path.basename(archive));
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-c', script], {
+        cwd: temp, encoding: 'utf8', env: {...process.env, BASH_ENV: '', MODE: mode,
+          RUNNER_TEMP: temp, RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64', GITHUB_OUTPUT: output,
+          GITHUB_REF_NAME: 'releases/v1.2.3', GITHUB_SHA: 'a'.repeat(40)},
+      });
+      assert.equal(result.status, status, mode + ': ' + result.stderr);
+      assert.equal(fs.readFileSync(output, 'utf8'), mode === 'success' ? 'verified=true\n' : '');
+      const log = fs.readFileSync(path.join(temp, 'binary-check/verify.log'), 'utf8');
+      assert(log.includes(digest));
+      if (mode === 'corrupt') assert(log.includes('Archive SHA-256 mismatch'));
+      if (mode === 'drift') assert(log.includes('prime'));
+      if (['absent', 'duplicate', 'unresolved'].includes(mode)) assert(log.includes('expected one'));
+      assert.equal(log.includes('PASS verify-release-binary'), ['success','failure'].includes(mode));
+    }
+  } finally {
+    fs.rmSync(temp, {recursive: true, force: true});
+  }
+}
+console.log('native release archive, verification output and preparation gate passed');

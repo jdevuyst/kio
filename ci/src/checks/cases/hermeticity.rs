@@ -111,11 +111,10 @@ pub(in crate::checks) fn check(root: &Path, compiler: &Snapshot) -> Verdict {
                 .and_then(|h| h.runner_cache)
                 .expect("cache-backed selection");
             let run = Run {
-                kind: super::Compiler::AllFeatures,
+                kind: super::Compiler::Kio,
                 fixtures: root.join("test-data"),
-                compiler: compiler.full.clone(),
-                script_prime: Some(compiler.prime.clone()),
-                prime: None,
+                compiler: compiler.kio.clone(),
+                companion: Some(compiler.prime.clone()),
                 runners: [(target, runner)].into(),
                 schedule: schedule_root(root)?,
                 driver: Default::default(),

@@ -23,7 +23,7 @@ pub fn install_hosts(
     for &name in NAMES {
         if let Some(tool) = environment.find(name) {
             let tool = std::path::absolute(tool).map_err(|e| format!("resolving {name}: {e}"))?;
-            install_as(dir, launcher, root, &tool, name)?;
+            install_as(dir, launcher, root, Some(&tool), name)?;
         }
     }
     Ok(())
@@ -35,7 +35,7 @@ pub fn install_runner(
     root: &Path,
     runner: &Path,
 ) -> Result<PathBuf, String> {
-    install_as(dir, launcher, root, runner, "kio-runner")
+    install_as(dir, launcher, root, Some(runner), "kio-runner")
 }
 
 pub(super) fn runner(tool: &Path, args: &[OsString]) -> Result<i32, String> {

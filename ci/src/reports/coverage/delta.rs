@@ -65,10 +65,16 @@ pub(crate) fn run(root: &Path, args: &[OsString]) -> Result<i32, String> {
     );
     let report = Report::new(root, NAME, Build::Release)?;
     let compiler = compile(&report)?;
+    // Only the measured kio may contribute profiles to either workload.
+    eprintln!("coverage-delta: preparing uninstrumented kio-prime");
+    let prime = crate::checks::retain_prime(root, &report.output.join("work"), |cmd| {
+        report.rust.apply(cmd);
+        super::clear(cmd);
+    })?;
     let (before, after, delta) = compare(
         &report.target,
         options.count,
-        |cohort| collect(&report, &options, &compiler, cohort),
+        |cohort| collect(&report, &options, &compiler, &prime, cohort),
         |label| measure(&report, label),
     )?;
     let mut verify = Command::new("git");
@@ -160,6 +166,7 @@ fn collect(
     report: &Report<'_>,
     options: &Options,
     compiler: &Path,
+    prime: &Path,
     cohort: Cohort,
 ) -> Result<Vec<PathBuf>, String> {
     eprintln!("coverage-delta: running {}", cohort.suite());
@@ -167,7 +174,7 @@ fn collect(
     let mut cache = OsString::from("--cache-base=");
     cache.push(report.output.join("work").join(cohort.label()));
     cmd.env("KIO_BIN", compiler)
-        .env_remove("KIO_PRIME_BIN")
+        .env("KIO_PRIME_BIN", prime)
         .arg(cohort.suite())
         .arg(cache)
         .arg(options.impls_arg())

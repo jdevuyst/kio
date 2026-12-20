@@ -205,22 +205,23 @@ if [ "$1" = "$FAIL" ]; then echo 'forced failure' >&2; exit 4; fi
 
 #[cfg(unix)]
 #[test]
-fn proofs_receive_distinct_private_full_and_reduced_builds() {
+fn proofs_receive_both_private_frontends_from_one_build() {
     use std::{env, os::unix::fs::PermissionsExt};
     let p = Project::new();
+    p.distribution();
     super::bootstrap::proof_tools(&p);
-    p.put("kio-rs/Cargo.toml", "");
     p.put(
         "bin/cargo",
         r#"#!/bin/sh
 set -eu
+. ./fixture-cargo.sh
 test "$1 $2" = 'build --target-dir'
 dest=$3
 shift 3
 mkdir -p "$dest/debug"
 printf '%s\n' "$dest" "$*" >> calls
 printf '%s' full > "$dest/debug/kio"
-printf '%s' "$1" > "$dest/debug/kio-prime"
+printf '%s' prime > "$dest/debug/kio-prime"
 "#,
     );
     p.put(
@@ -232,7 +233,7 @@ test "$KIO_LEAN" = "$KIO_TOOLCHAINS_ROOT/mise/helpers/installs/http-kio-lean/bin
 test "$VERUS" = "$KIO_TOOLCHAINS_ROOT/mise/helpers/installs/http-kio-verus/bin/verus"
 test "$(command -v rustup)" = "$KIO_TOOLCHAINS_ROOT/cargo-manager/bin/rustup"
 test "$(cat "$2")" = full
-test "$(cat "$3")" = --no-default-features
+test "$(cat "$3")" = prime
 printf '%s\n' "$2" "$3" > inputs
 "#,
     );
@@ -256,23 +257,34 @@ printf '%s\n' "$2" "$3" > inputs
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("Building kio and kio-prime"),
+            "{out:?}"
+        );
         let calls = fs::read_to_string(p.0.join("kio-rs/calls")).unwrap();
         let args: Vec<_> = calls.lines().collect();
-        let [full, full_args, prime, prime_args] = args.as_slice() else {
+        let [dir, build_args] = args.as_slice() else {
             panic!("{calls}")
         };
         let profile = "--config profile.dev.package.kio-lang.opt-level=2 --config profile.dev.package.kio-lang.debug-assertions=true --config profile.dev.package.kio-lang.overflow-checks=true --config profile.dev.package.blake3.opt-level=2";
-        assert_eq!(*full_args, format!("--all-features --bins {profile}"));
         assert_eq!(
-            *prime_args,
+            *build_args,
             format!(
-                "--no-default-features --features prime,cli,parallel --bin kio-prime {profile}"
+                "--locked --no-default-features --features surface,cli,prime --bin kio --bin kio-prime --message-format=json-render-diagnostics {profile}"
             )
         );
-        for (dir, product) in [(full, "kio-lsp-cli"), (prime, "kio-prime")] {
-            assert!(dir.ends_with(&format!("/kio-rs/target/kio-corpus-tools/{product}")));
-            assert_eq!(dir.contains("scratchpad/ci"), disabled);
-            assert_eq!(std::path::Path::new(dir).exists(), !disabled);
+        assert!(dir.ends_with("/kio-rs/target/kio-corpus-tools/compilers"));
+        assert_eq!(dir.contains("scratchpad/ci"), disabled);
+        assert_eq!(std::path::Path::new(dir).exists(), !disabled);
+        if !disabled {
+            let receipt =
+                fs::read(std::path::Path::new(dir).join("debug/kio-ci-build.json")).unwrap();
+            let record: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+            assert_eq!(record["release"], serde_json::json!(["cli", "surface"]));
+            assert_eq!(
+                record["test"],
+                serde_json::json!(["cli", "prime", "surface"])
+            );
         }
         let inputs = fs::read_to_string(p.0.join("inputs")).unwrap();
         for file in inputs.lines() {
@@ -287,15 +299,151 @@ printf '%s\n' "$2" "$3" > inputs
 
 #[cfg(unix)]
 #[test]
+fn coverage_report_runs_the_measured_kio_with_an_uninstrumented_companion() {
+    use std::{env, os::unix::fs::PermissionsExt};
+    let p = Project::new();
+    p.distribution();
+    super::bootstrap::proof_tools(&p);
+    p.put(
+        ".mise/config.optional.toml",
+        "[tools]\n'cargo:cargo-llvm-cov'='1.0.0'\n",
+    );
+    p.put(
+        ".mise/mise.optional.lock",
+        "[[tools.'cargo:cargo-llvm-cov']]\nversion='1.0.0'\n",
+    );
+    let exe = |path: &str, text: &str| {
+        p.put(path, text);
+        fs::set_permissions(p.0.join(path), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    exe(
+        ".toolchains/mise/helpers/installs/cargo-cargo-llvm-cov/bin/cargo-llvm-cov",
+        "#!/bin/sh\nexit 1\n",
+    );
+    let ci = env!("CARGO_BIN_EXE_kio-ci");
+    let setup = p
+        .command(ci)
+        .args([
+            "toolchain",
+            "install",
+            "rust",
+            "--helpers=cargo:cargo-llvm-cov",
+        ])
+        .output()
+        .unwrap();
+    assert!(setup.status.success(), "{setup:?}");
+    exe(
+        ".toolchains/rustup/toolchains/test/bin/cargo",
+        r#"#!/bin/sh
+set -eu
+case "$*" in
+    'llvm-cov --release show-env --export-prefix')
+        echo "export RUSTFLAGS='-C instrument-coverage'"
+        echo "export CARGO_LLVM_COV_TARGET_DIR='$CARGO_TARGET_DIR'"
+        echo "export LLVM_PROFILE_FILE='$CARGO_TARGET_DIR/kio-%m.profraw'" ;;
+    'llvm-cov --release report --lcov --failure-mode=any')
+        printf 'SF:lib.rs\nLF:10\nLH:5\nend_of_record\n' ;;
+    'build --release --locked --bin kio')
+        test "$RUSTFLAGS" = '-C instrument-coverage'
+        mkdir -p "$CARGO_TARGET_DIR/release"
+        cp measured "$CARGO_TARGET_DIR/release/kio" ;;
+    *)
+        test -z "${RUSTFLAGS-}${LLVM_PROFILE_FILE-}"
+        . ./fixture-cargo.sh
+        mkdir -p "$3/debug"
+        cp companion "$3/debug/kio-prime"
+        printf '%s\n' 'unused' > "$3/debug/kio" ;;
+esac
+"#,
+    );
+    exe(
+        "kio-rs/companion",
+        r#"#!/bin/sh
+set -eu
+if test "$1" = --version; then echo uninstrumented; exit 0; fi
+test "$1 $2" = '--no-cache build'
+mkdir __kio_roundtrip_target
+printf '{"package":"demo","root":"%s","warnings":[],"operational":{}}\n' "$PWD" >"$KIO_DEBUG_CORPUS_WARNING_REPORT"
+"#,
+    );
+    exe(
+        "kio-rs/measured",
+        r#"#!/bin/sh
+set -eu
+echo profile > "$LLVM_PROFILE_FILE"
+case "$*" in
+    --version) echo measured; exit 0 ;;
+    'fmt --check workdir') exit 0 ;;
+    'debug kio-prime-roundtrip-package '*) cat "$3"; exit 0 ;;
+    '--no-cache build __kio_roundtrip_target __kio_roundtrip_prime '*)
+        mkdir __kio_roundtrip_target __kio_roundtrip_prime
+        cp demo.* __kio_roundtrip_prime/ ;;
+    check|'--no-cache check') ;;
+    *) echo "unexpected: $*" >&2; exit 7 ;;
+esac
+printf '{"package":"demo","root":"%s","warnings":[],"operational":{}}\n' "$PWD" >"$KIO_DEBUG_CORPUS_WARNING_REPORT"
+"#,
+    );
+    p.put("ci/infra/kio-test-runner-rs/Cargo.toml", "");
+    exe(
+        "bin/cargo",
+        "#!/bin/sh\nset -eu\nmkdir -p \"$3/debug\"\ntouch \"$3/debug/kio-test-runner-js\"\n",
+    );
+    let put = |file, data| {
+        p.put(
+            &format!("test-data/goldens/00_success/example/{file}"),
+            data,
+        )
+    };
+    put("workdir/demo.pkg.kio", "build {\n target js {\n }\n}\n");
+    put("expected.exit", "0\n");
+    put("expected.stdout", "measured\nuninstrumented\n");
+    put("expected.stderr", "");
+    put(
+        "run.sh",
+        "set -eu\n\"$KIO_BIN\" --version\nkio-prime --version\n",
+    );
+    let path = env::join_paths(
+        std::iter::once(p.0.join("bin")).chain(env::split_paths(&env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let out = p
+        .command(ci)
+        .args([
+            "report",
+            "run",
+            "kio-gen-coverage-delta",
+            "--count=0",
+            "--impls=js",
+            "--keep-work",
+        ])
+        .env("PATH", path)
+        .env("KIO_PRIME_BIN", "ignored")
+        .env("KIO_CI_SCHEDULE_READINESS", "SKIP")
+        .output()
+        .unwrap();
+    let evidence = fs::read_dir(p.0.join("scratchpad/reports/kio-gen-coverage-delta"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let logs = ["baseline-goldens.log", "compiler-build.log"]
+        .map(|file| fs::read_to_string(evidence.join(file)).unwrap_or_default());
+    assert!(out.status.success(), "{out:?}\n{logs:?}");
+}
+
+#[cfg(unix)]
+#[test]
 fn compiler_checks_inventory_manual_reduced_features_and_private_binaries() {
     use std::{env, os::unix::fs::PermissionsExt};
     let p = Project::new();
+    p.distribution();
     let root = &p.0;
     let baseline = inventory();
     p.baseline_index();
     p.put("baselines", &baseline);
     p.put("docs/page.md", "page");
-    p.put("kio-rs/Cargo.toml", "fixture");
     p.put("kio-rs/src/lib.rs", "source");
     p.put("kio-rs/.gitignore", "/manual/\n/src/ignored.rs\n");
     p.git(&["add", "--", "kio-rs", "docs"]);
@@ -318,6 +466,7 @@ fn compiler_checks_inventory_manual_reduced_features_and_private_binaries() {
             "cargo",
             r#"
 printf '%s\n' "$*" >> calls
+. ./fixture-cargo.sh
 if test "${REQUIRE_OFFLINE:-0}" = 1; then test "$CARGO_NET_OFFLINE" = true; fi
 case "$1" in
   publish) exit 37 ;;
@@ -350,6 +499,7 @@ case "$1" in
     fi
     ;;
   metadata)
+    test "$2" = --no-deps || test "$3" = --no-deps || test "$4" = --no-deps
     printf '{"target_directory":"%s/target","packages":[{"name":"kio-lang","version":"0.0.7"}]}' "$PWD"
     ;;
   check) test "$CARGO_ENCODED_RUSTFLAGS" = "$(printf '%s\037%s' -Cdebuginfo=0 -Dwarnings)" ;;
@@ -430,6 +580,7 @@ esac"#,
             "check --no-default-features --features surface --all-targets",
             "check --no-default-features --features prime --all-targets",
             "check --no-default-features --features prime,cli --all-targets",
+            "check --no-default-features --features prime,cli,parallel --all-targets",
             "check --no-default-features --features repl-core --all-targets",
         ]
     );
@@ -535,6 +686,7 @@ esac"#,
 fn compiler_consumers_share_one_snapshot_and_report_their_own_failures() {
     use std::{env, os::unix::fs::PermissionsExt};
     let p = Project::new();
+    p.distribution();
     p.put(
         "kio-rs/fake",
         r#"#!/bin/sh
@@ -585,6 +737,7 @@ esac
         "bin/cargo",
         r#"#!/bin/sh
 set -eu
+. ./fixture-cargo.sh
 case "$1" in
   build)
     test "$KIO_CI_SCHEDULE_HELD" = work,cargo,compiler
@@ -676,6 +829,8 @@ esac
     }
     p.put("kio-rs/fail-build", "");
     let failure = run("run", 1);
+    assert!(!failure.contains("compiler-artifact"), "{failure}");
+    assert!(!failure.contains("Building kio and kio-prime"), "{failure}");
     assert_eq!(
         failure.matches("could not build tools").count(),
         6,
@@ -732,9 +887,10 @@ esac
 
 #[cfg(unix)]
 #[test]
-fn corpus_builds_just_the_required_tools_and_shares_the_full_compiler() {
+fn corpus_builds_just_the_required_tools_and_shares_the_compiler_pair() {
     use std::{env, os::unix::fs::PermissionsExt};
     let p = Project::new();
+    p.distribution();
     let id = "goldens/00_success/library";
     let put = |file: &str, text: &str| p.put(&format!("test-data/{id}/{file}"), text);
     put("expected.exit", "0\n");
@@ -758,8 +914,9 @@ esac
         "bin/cargo",
         r#"#!/bin/sh
 set -eu
+. ./fixture-cargo.sh
 test "$1 $2" = 'build --target-dir'
-test "$4 $5" = '--all-features --bins'
+test "$4 $5 $6 $7" = '--locked --no-default-features --features surface,cli,prime'
 mkdir -p "$3/debug"
 for file in kio kio-prime; do
     cp fake "$3/debug/$file"
@@ -802,7 +959,7 @@ echo "$3" >> calls
     let log = fs::read_to_string(p.0.join("kio-rs/calls")).unwrap();
     let dirs = log.lines().collect::<Vec<_>>();
     assert_eq!(dirs.len(), 2, "{log}");
-    assert!(dirs[0].ends_with("kio-rs/target/kio-corpus-tools/kio-lsp-cli"));
+    assert!(dirs[0].ends_with("kio-rs/target/kio-corpus-tools/compilers"));
     assert!(!dirs[0].contains("scratchpad/ci"));
     assert!(dirs[1].contains("scratchpad/ci"));
     assert!(!std::path::Path::new(dirs[1]).exists());

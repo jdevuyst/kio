@@ -139,6 +139,24 @@ Run the version and license checks. Changed behavioral goldens require
 their own applicable full matrix. A release alone does not justify an
 exhaustive run. Keep the exact-source hosted checks below.
 
+Verify the actual unpacked candidate before immutable hosting. Run
+`kio-ci verify-release-binary PATH --expected-version=X.Y.Z` on the
+archive's own `kio` executable with the approved version. Follow the
+[comparison guide](../../../ci/README.md#verify-an-unpacked-release-binary).
+Reuse the tested compiler across consolidation or version updates when
+the command accepts it. Leave version acceptance to the verifier. A crate
+build, a second CI compiler or a development binary cannot stand in for
+the release artifact.
+
+The reusable preparation workflow performs this check on the release
+run's Linux x86-64 musl archive. It first tests the shared CI compiler
+on that source. Require the explicit successful comparison before hosting.
+Reconcile the archive name and SHA-256, run and attempt, platform, source
+and comparator revisions, versions, features, executable hashes, output
+and timing from `release-binary-check-ATTEMPT` with the release receipt.
+Missing, skipped or failed comparisons block publication. Retain the
+other platforms' asset and installation checks.
+
 Package and publish `kio-lang` through
 `ci/target/debug/kio-ci exec package-kio package|publish <Cargo flags>` from the repository root.
 This shared entry regenerates the ignored manual snapshot before Cargo's file

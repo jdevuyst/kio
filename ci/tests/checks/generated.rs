@@ -36,12 +36,14 @@ fn preview_resolves_the_generator_once_without_building() {
 fn raw_and_canonical_comment_failures_replay_the_original_batch() {
     use std::{env, fs, os::unix::fs::PermissionsExt};
     let p = Project::new();
+    p.distribution();
     p.put("test-data/goldens/00_success/demo/expected.exit", "0\n");
     p.git(&["add", "test-data"]);
     p.put(
         "bin/cargo",
         r#"#!/bin/sh
 set -eu
+if [ ! -f generator ]; then . ./fixture-cargo.sh; fi
 if [ "$1" = test ]; then
   test "$*" = 'test --all-features --test fmt_comment_conservation'
   test "$KIO_DEBUG_FMT_RAW_SEED" = 42

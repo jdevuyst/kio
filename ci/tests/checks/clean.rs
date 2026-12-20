@@ -461,6 +461,11 @@ fn only_an_idle_owned_store_can_retire_a_tool() {
         cmd.args(["toolchain", "uninstall", "cabal-install@3.0.0"]);
         cmd
     };
+    let (read_end, write_end) = std::io::pipe().unwrap();
+    drop(read_end);
+    let refused = uninstall().stdout(write_end).output().unwrap();
+    assert!(!refused.status.success() && old.is_file(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("Nothing removed"));
     let reader = fs::File::open(p.0.join("ci/Cargo.toml")).unwrap();
     reader.lock_shared().unwrap();
     let result = uninstall().output().unwrap();
@@ -526,6 +531,23 @@ fn only_an_idle_owned_store_can_retire_a_tool() {
     assert!(result.status.success() && !old.exists(), "{result:?}");
     assert!(p.0.join(".toolchains/private/notes").is_file());
     assert!(!p.0.join(".toolchains/setup.lock").exists());
+}
+
+#[test]
+fn toolchain_lists_allow_the_reader_to_stop_early() {
+    let p = tool_store();
+    for args in [&["rust"][..], &["--installed"], &["--format=ids"]] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = p
+            .command(env!("CARGO_BIN_EXE_kio-ci"))
+            .args(["toolchain", "list"])
+            .args(args)
+            .stdout(writer)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
 }
 
 #[cfg(unix)]

@@ -96,7 +96,7 @@ impl Batch {
         let injected = dir.join("injected.kio");
         let format = |path: &Path| -> Result<Output, String> {
             let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let mut cmd = Command::new(&tools.full);
+            let mut cmd = Command::new(&tools.kio);
             cmd.current_dir(root).args(["fmt", "-"]);
             work.compiler_output_from(cmd, Some(file))
         };
