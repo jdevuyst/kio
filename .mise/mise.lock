@@ -123,31 +123,31 @@ checksum = "sha256:d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1
 url = "https://dl.google.com/go/go1.27.5.windows-amd64.zip"
 
 [[tools."http:kio-firefox"]]
-version = "1586"
+version = "1589"
 backend = "http:kio-firefox"
 
 [tools."http:kio-firefox".options]
 strip_components = "1"
 
 [tools."http:kio-firefox"."platforms.linux-arm64"]
-checksum = "sha256:bede6012418a61f16b74d7228aa82c5c7a0bb8b1a33b17c218aa9179da47e215"
-url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1586/firefox-ubuntu-22.04-arm64.zip"
+checksum = "sha256:095b22a1cb6acb6cc225f0245376b60c6a172969e88717e37b6dd82c96f6d703"
+url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1589/firefox-ubuntu-22.04-arm64.zip"
 
 [tools."http:kio-firefox"."platforms.linux-x64"]
-checksum = "sha256:adcd0786604ce1794d7bf63e7b6b71949b4645a0831e41c9110ff9d994829d8c"
-url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1586/firefox-ubuntu-22.04.zip"
+checksum = "sha256:fd5910fd9118e0f13345ab0e8a068086d1e3855dac45b19d10d29d6d221e4959"
+url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1589/firefox-ubuntu-22.04.zip"
 
 [tools."http:kio-firefox"."platforms.macos-arm64"]
-checksum = "sha256:8fdd2cf6edf2ca57e8fdab139440ae58b35f94c589d5bbcfd6c5e640aef85d9c"
-url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1586/firefox-mac-arm64.zip"
+checksum = "sha256:1d48210153238e1bee32531866cb920199d3acadc88abe8e17f3a8bdea9392e1"
+url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1589/firefox-mac-arm64.zip"
 
 [tools."http:kio-firefox"."platforms.macos-x64"]
-checksum = "sha256:7049f9814861e21b10221b22f8b5140e219661938ff0624808d8936a70f85da8"
-url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1586/firefox-mac.zip"
+checksum = "sha256:07b3298c2a51fdc8a7cb3816345f19005166f577b389df193c2f806468ec036c"
+url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1589/firefox-mac.zip"
 
 [tools."http:kio-firefox"."platforms.windows-x64"]
-checksum = "sha256:fd1406b99d4e02ebcb199caf2263680fb9fb761fe1a5f8953b5217ee467b9ec3"
-url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1586/firefox-win64.zip"
+checksum = "sha256:2afcddb9c7b9a62f3c90a89c8ec6825295ea2c3fe0f62ccb53a8bde180fe2771"
+url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1589/firefox-win64.zip"
 
 [[tools."http:kio-lean"]]
 version = "4.36.0"

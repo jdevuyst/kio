@@ -24,6 +24,7 @@ case "$0" in */wasm-pack) if test -f fail-wasm; then echo 'rejected wasm' >&2; e
     tool(
         "mise",
         r#"test "$*" = 'where http:kio-firefox'
+if test -f fail-firefox; then echo 'no managed Firefox' >&2; exit 1; fi
 test "$MISE_DATA_DIR" = "$KIO_GENERAL_MISE_DATA_DIR""#,
     );
     tool(
@@ -82,6 +83,15 @@ if test "$*" = 'run smoke' && test -f fail; then echo 'rejected site' >&2; exit 
     assert_eq!(run(true, 0, ""), format!("{serialized}{end}"));
     p.put("website/fail", "");
     assert_eq!(run(true, 1, "rejected site"), serialized);
+    p.put("fail-firefox", "");
+    assert_eq!(
+        run(
+            false,
+            1,
+            "kio-ci toolchain install js --helpers=http:kio-firefox"
+        ),
+        ""
+    );
     p.put("fail-wasm", "");
     assert_eq!(run(false, 1, "rejected wasm"), "");
 }

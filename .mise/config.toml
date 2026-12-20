@@ -26,18 +26,18 @@ ripgrep = "14.1.1"
 "pipx:mypy" = "2.4.0"
 "npm:markdownlint-cli2" = "0.22.1"
 
-# Firefox 162.0, paired with playwright-core 1.66.0 in website/package.json.
+# Firefox 162.0.1, paired with playwright-core 1.66.1 in website/package.json.
 [tools."http:kio-firefox"]
-version = "1586"
+version = "1589"
 strip_components = 1
 bin_path = "."
 
 [tools."http:kio-firefox".platforms]
-linux-x64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/{{ version }}/firefox-ubuntu-22.04.zip", checksum = "sha256:adcd0786604ce1794d7bf63e7b6b71949b4645a0831e41c9110ff9d994829d8c", size = "121267377" }
-linux-arm64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/{{ version }}/firefox-ubuntu-22.04-arm64.zip", checksum = "sha256:bede6012418a61f16b74d7228aa82c5c7a0bb8b1a33b17c218aa9179da47e215", size = "115819036" }
-macos-x64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/{{ version }}/firefox-mac.zip", checksum = "sha256:7049f9814861e21b10221b22f8b5140e219661938ff0624808d8936a70f85da8", size = "123492815", bin_path = "Nightly.app/Contents/MacOS" }
-macos-arm64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/{{ version }}/firefox-mac-arm64.zip", checksum = "sha256:8fdd2cf6edf2ca57e8fdab139440ae58b35f94c589d5bbcfd6c5e640aef85d9c", size = "115005990", bin_path = "Nightly.app/Contents/MacOS" }
-windows-x64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/{{ version }}/firefox-win64.zip", checksum = "sha256:fd1406b99d4e02ebcb199caf2263680fb9fb761fe1a5f8953b5217ee467b9ec3", size = "134618404" }
+linux-x64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/{{ version }}/firefox-ubuntu-22.04.zip", checksum = "sha256:fd5910fd9118e0f13345ab0e8a068086d1e3855dac45b19d10d29d6d221e4959", size = "121325833" }
+linux-arm64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/{{ version }}/firefox-ubuntu-22.04-arm64.zip", checksum = "sha256:095b22a1cb6acb6cc225f0245376b60c6a172969e88717e37b6dd82c96f6d703", size = "115879348" }
+macos-x64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/{{ version }}/firefox-mac.zip", checksum = "sha256:07b3298c2a51fdc8a7cb3816345f19005166f577b389df193c2f806468ec036c", size = "123555696", bin_path = "Nightly.app/Contents/MacOS" }
+macos-arm64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/{{ version }}/firefox-mac-arm64.zip", checksum = "sha256:1d48210153238e1bee32531866cb920199d3acadc88abe8e17f3a8bdea9392e1", size = "115067341", bin_path = "Nightly.app/Contents/MacOS" }
+windows-x64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/{{ version }}/firefox-win64.zip", checksum = "sha256:2afcddb9c7b9a62f3c90a89c8ec6825295ea2c3fe0f62ccb53a8bde180fe2771", size = "134674376" }
 
 [tools."http:kio-lean"]
 version = "4.36.0"

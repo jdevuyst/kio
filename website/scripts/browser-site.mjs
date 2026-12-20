@@ -63,7 +63,7 @@ function managedBrowser() {
     }).trim()
     return { ...toolchain, executablePath: path.join(install, toolchain.executable) }
   } catch (error) {
-    throw new Error(`mise-managed browser is unavailable; run mise install --locked ${toolchain.tool} from the repository root`, { cause: error })
+    throw new Error(`Could not find the pinned Firefox (${toolchain.tool}). Follow INSTALL.md to install and activate the development tools.`, { cause: error })
   }
 }
 

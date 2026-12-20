@@ -35,7 +35,9 @@ pub(super) fn website(root: &Path, tools: &Snapshot) -> Verdict {
         firefox.env("MISE_DATA_DIR", dir);
     }
     check(&work, firefox).map_err(|e| {
-        format!("Install the pinned Firefox with mise install --locked http:kio-firefox.\n{e}")
+        format!(
+            "Could not find the pinned Firefox. From the checkout root, run\n  ./ci/target/debug/kio-ci toolchain install js --helpers=http:kio-firefox\nUse the same selection for `toolchain env` when activating the tools (see INSTALL.md).\n{e}"
+        )
     })?;
     let launcher = crate::checks::launcher::path()?;
     for args in [

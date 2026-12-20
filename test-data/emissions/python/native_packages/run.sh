@@ -26,7 +26,7 @@ PY
 python3 -m venv "$scratch/build-env"
 build_python="$scratch/build-env/bin/python"
 [ -x "$build_python" ] || build_python="$scratch/build-env/Scripts/python.exe"
-"$build_python" -m pip install setuptools==78.1.1 > "$scratch/build-dependency.log" 2>&1
+"$build_python" -m pip install setuptools==84.1.0 > "$scratch/build-dependency.log" 2>&1
 for order in normal reverse; do
   if [ "$order" = normal ]; then
     work="$scratch/workdir"

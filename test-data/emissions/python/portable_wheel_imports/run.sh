@@ -15,7 +15,7 @@ done
 python3 -m venv "$scratch/build"
 build_python="$scratch/build/bin/python"
 [ -x "$build_python" ] || build_python="$scratch/build/Scripts/python.exe"
-"$build_python" -m pip install --quiet setuptools==78.1.1
+"$build_python" -m pip install --quiet setuptools==84.1.0
 "$build_python" -m pip wheel --quiet --no-index --no-build-isolation --no-deps \
   --wheel-dir "$scratch/wheels" "$@"
 
