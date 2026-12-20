@@ -36,8 +36,8 @@ use crate::backends::value_plan::{ValueCapture, ValuePlan, ValueStageShape, Valu
 use crate::pass::resolve::Package;
 
 use super::naming::{
-    NominalKind, OBJECT_NULLARY_METHODS, conflicts_with_object, namespace_class_name,
-    shadows_support_package, shapes_class_name_fits,
+    CLASS_SCOPE, NamespaceClass, NominalKind, OBJECT_NULLARY_METHODS, conflicts_with_object,
+    namespace_claim, namespace_classes, requires_argument_class, shadows_support_package,
 };
 #[cfg(all(test, feature = "surface"))]
 use super::naming::{nominal_name, nominal_path};
@@ -104,17 +104,6 @@ fn join_java_support_origin(
             removed_at_version: left.min(right),
         },
     }
-}
-
-fn insert_java_support_origin<K: Ord>(
-    origins: &mut BTreeMap<K, BoundaryFacadeSupportOrigin>,
-    key: K,
-    incoming: BoundaryFacadeSupportOrigin,
-) {
-    origins
-        .entry(key)
-        .and_modify(|current| *current = join_java_support_origin(*current, incoming))
-        .or_insert(incoming);
 }
 
 fn push_java_deprecation(out: &mut String, origin: BoundaryFacadeSupportOrigin, indent: &str) {
@@ -264,7 +253,7 @@ pub(crate) fn lower_package_with_history(
     );
 
     let host_names = JavaHostNames::new(&handle, &prepared, &mut shapes, history)?;
-    let facade_names = JavaFacadeNames::new(&prepared, &shapes, history)?;
+    let facade_names = JavaFacadeNames::new(&handle, &prepared, &shapes, history)?;
 
     let handle_java = render_handle(
         namespace,
@@ -360,6 +349,7 @@ struct ExportNode {
 struct ExportFn {
     leaf: String,
     method: String,
+    argument_builder: Option<String>,
     /// Every value parameter's boundary Java type, across all value
     /// groups in declaration order — the interpreter's exported fn takes
     /// them flat (`runtime.java`'s `exportFn`).
@@ -385,42 +375,44 @@ struct JavaPreparedCallable {
 struct JavaParameters<'a> {
     product: String,
     stages: Vec<&'a CallableValueStageLayout>,
-    shell: Option<&'a FacadeShellId>,
-    wide: bool,
+    wide: Option<WideArguments<'a>>,
     source_names: Vec<String>,
 }
 
 impl<'a> JavaParameters<'a> {
-    fn new(
-        stages: Vec<&'a CallableValueStageLayout>,
-        shell: Option<&'a FacadeShellId>,
-        product: &str,
-    ) -> Self {
-        let mut parameters = Self {
+    fn ordinary(stages: &'a [CallableExecutionStage], product: &str) -> Self {
+        Self {
             product: product.to_owned(),
-            stages,
-            shell,
-            wide: false,
-            source_names: Vec::new(),
-        };
-        parameters.wide = parameters.arity() > JAVA_INSTANCE_REFERENCE_SLOT_LIMIT;
-        parameters
-    }
-
-    fn head(site: PreparedBoundaryCallableSite<'a>, product: &str) -> Self {
-        let mut parameters = Self::new(
-            site.presentation()
-                .head_stages()
+            stages: stages
                 .iter()
                 .filter_map(|stage| match stage {
                     CallableExecutionStage::Value(layout) => Some(layout),
                     CallableExecutionStage::Type { .. } => None,
                 })
                 .collect(),
-            site.plan().head_value_shell(),
-            product,
-        );
-        if !parameters.wide {
+            wide: None,
+            source_names: Vec::new(),
+        }
+    }
+
+    fn head(
+        site: PreparedBoundaryCallableSite<'a>,
+        shapes: &JavaShapes<'_>,
+        declared: &[String],
+    ) -> Self {
+        let stages = site.presentation().head_stages();
+        let mut parameters = Self::ordinary(stages, shapes.names.support("Product"));
+        if requires_argument_class(stages) {
+            let shell = site
+                .plan()
+                .head_value_shell()
+                .expect("a wide call has a prepared product");
+            parameters.wide = Some(WideArguments::new(
+                shapes.names.arguments(site.site()),
+                shell,
+                declared,
+            ));
+        } else {
             parameters.source_names =
                 site.presentation()
                     .native_parameter_names(true, "p", |name| {
@@ -437,7 +429,7 @@ impl<'a> JavaParameters<'a> {
     }
 
     fn arity(&self) -> usize {
-        if self.wide {
+        if self.wide.is_some() {
             return 1;
         }
         self.stages
@@ -456,8 +448,12 @@ impl<'a> JavaParameters<'a> {
     }
 
     fn types(&self, slots: &[String]) -> Result<Vec<String>, EmitError> {
-        if self.wide {
-            return Ok(vec![java_product_shell_type(self.whole_shell()?, slots)?]);
+        if let Some(wide) = &self.wide {
+            return Ok(vec![format!(
+                "Shapes.{}{}",
+                wide.name,
+                java_generic_use(&wide.type_arguments(slots))
+            )]);
         }
         let mut types = Vec::new();
         let mut offset = 0;
@@ -493,9 +489,9 @@ impl<'a> JavaParameters<'a> {
     }
 
     fn expand(&self, prefix: &str) -> Result<Vec<String>, EmitError> {
-        if self.wide {
-            return Ok(self
-                .whole_shell()?
+        if let Some(wide) = &self.wide {
+            return Ok(wide
+                .shell
                 .ordered_keys()
                 .iter()
                 .map(|key| format!("{prefix}0.{}()", java_semantic_member(key)))
@@ -525,12 +521,8 @@ impl<'a> JavaParameters<'a> {
     }
 
     fn pack(&self, types: &[String], slots: &[String]) -> Result<Vec<String>, EmitError> {
-        if self.wide {
-            return Ok(vec![render_java_product_shell_value(
-                self.whole_shell()?,
-                types,
-                slots,
-            )?]);
+        if let Some(wide) = &self.wide {
+            return Ok(vec![wide.pack(types, slots)]);
         }
         let mut args = Vec::new();
         let mut offset = 0;
@@ -555,32 +547,76 @@ impl<'a> JavaParameters<'a> {
         );
         Ok(args)
     }
+}
 
-    fn whole_shell(&self) -> Result<&'a FacadeShellId, EmitError> {
-        self.shell
-            .ok_or_else(|| EmitError::internal("wide Java callable has no prepared shell"))
+/// Partition the declared slot types before adapting a call. Two method
+/// variables may both become Object in the adapter but remain independent
+/// choices in the public signature.
+struct WideArguments<'a> {
+    name: String,
+    shell: &'a FacadeShellId,
+    slot_parameters: Vec<usize>,
+    representatives: Vec<usize>,
+}
+
+impl<'a> WideArguments<'a> {
+    fn new(name: &str, shell: &'a FacadeShellId, declared: &[String]) -> Self {
+        assert_eq!(shell.kind(), FacadeKind::Product);
+        assert_eq!(shell.ordered_keys().len(), declared.len());
+        let mut representatives = Vec::new();
+        let mut indices = BTreeMap::new();
+        let slot_parameters = declared
+            .iter()
+            .enumerate()
+            .map(|(i, ty)| {
+                *indices.entry(boxed_java_type(ty)).or_insert_with(|| {
+                    representatives.push(i);
+                    representatives.len() - 1
+                })
+            })
+            .collect();
+        Self {
+            name: name.to_owned(),
+            shell,
+            slot_parameters,
+            representatives,
+        }
+    }
+
+    fn type_arguments(&self, types: &[String]) -> Vec<String> {
+        assert_eq!(self.slot_parameters.len(), types.len());
+        self.representatives
+            .iter()
+            .map(|index| boxed_java_type(&types[*index]))
+            .collect()
+    }
+
+    fn pack(&self, types: &[String], slots: &[String]) -> String {
+        assert_eq!(self.slot_parameters.len(), slots.len());
+        let mut call = format!(
+            "Shapes.{}.<{}>builder()",
+            self.name,
+            self.type_arguments(types).join(", ")
+        );
+        for (key, value) in self.shell.ordered_keys().iter().zip(slots) {
+            write!(&mut call, ".{}({value})", java_semantic_member(key)).unwrap();
+        }
+        call.push_str(".build()");
+        call
     }
 }
 
 /// Project only the JVM erasure fact needed by inherited Object methods.
-/// Source parameter grouping and unit elision use the same JavaParameters path
-/// as the emitted signature.
 pub(super) fn java_object_erased_parameters(
     plan: &BoundaryCallablePlan,
     stages: &[CallableExecutionStage],
     is_live_nullary_host: impl Fn(&QualifiedTypeName) -> bool,
 ) -> Result<Vec<bool>, EmitError> {
-    let parameters = JavaParameters::new(
-        stages
-            .iter()
-            .filter_map(|stage| match stage {
-                CallableExecutionStage::Value(layout) => Some(layout),
-                CallableExecutionStage::Type { .. } => None,
-            })
-            .collect(),
-        plan.head_value_shell(),
-        "Product",
-    );
+    if requires_argument_class(stages) {
+        // The argument class itself never erases to Object.
+        return Ok(vec![false]);
+    }
+    let parameters = JavaParameters::ordinary(stages, "Product");
     let slots = plan
         .entry()
         .head_stages
@@ -615,7 +651,7 @@ fn live_erased_parameters(
     #[cfg(debug_assertions)]
     {
         let callable = render_prepared_callable(site, shapes)?;
-        let params = JavaParameters::head(site, shapes.names.support("Product"))
+        let params = JavaParameters::head(site, shapes, &callable.param_javas)
             .types(&callable.param_javas)?;
         debug_assert_eq!(
             erased,
@@ -690,60 +726,6 @@ fn render_prepared_callable(
         ret_java,
         ret_use,
     })
-}
-
-fn java_product_shell_type(
-    shell: &FacadeShellId,
-    parameter_types: &[String],
-) -> Result<String, EmitError> {
-    if shell.kind() != FacadeKind::Product || shell.ordered_keys().len() != parameter_types.len() {
-        return Err(EmitError::internal(
-            "prepared Java wide-call shell is not its exact product",
-        ));
-    }
-    Ok(format!(
-        "Shapes.{}{}",
-        java_facade_shell_name(shell),
-        java_generic_use(
-            &parameter_types
-                .iter()
-                .map(|ty| boxed_java_type(ty))
-                .collect::<Vec<_>>()
-        )
-    ))
-}
-
-fn render_java_product_shell_value(
-    shell: &FacadeShellId,
-    parameter_types: &[String],
-    values: &[String],
-) -> Result<String, EmitError> {
-    if shell.kind() != FacadeKind::Product
-        || shell.ordered_keys().len() != parameter_types.len()
-        || shell.ordered_keys().len() != values.len()
-    {
-        return Err(EmitError::internal(
-            "prepared Java product shell/value arity drift",
-        ));
-    }
-    let name = java_facade_shell_name(shell);
-    if values.len() <= JAVA_INSTANCE_REFERENCE_SLOT_LIMIT {
-        return Ok(format!("new Shapes.{name}<>({})", values.join(", ")));
-    }
-    let chain = shell
-        .ordered_keys()
-        .iter()
-        .zip(values)
-        .map(|(key, value)| format!(".{}({value})", java_semantic_member(key)))
-        .collect::<String>();
-    let parameters = parameter_types
-        .iter()
-        .map(|ty| boxed_java_type(ty))
-        .collect::<Vec<_>>();
-    Ok(format!(
-        "Shapes.{name}.<{}>builder(){chain}.build()",
-        parameters.join(", ")
-    ))
 }
 
 fn java_value_plan<'a>(
@@ -1295,7 +1277,8 @@ fn collect_export_tree(
         let module_key = site.site().module_segments().join("/");
         export_node(&mut root, &module_key).fns.push(ExportFn {
             leaf: name.clone(),
-            method: names.0[&export_method_id(&module_key, name)].clone(),
+            method: names.members[&export_method_id(&module_key, name)].clone(),
+            argument_builder: names.members.get(&builder_id(&module_key, name)).cloned(),
             param_javas: callable.param_javas,
             ret_java: callable.ret_java,
             site: site.site().clone(),
@@ -1351,7 +1334,6 @@ fn render_handle(
     ir_json: &str,
 ) -> Result<String, EmitError> {
     let tree = collect_export_tree(prepared, shapes, facade_names)?;
-    validate_facade_class_names(handle, &tree)?;
     let root_parameters = shapes.live_root_type_parameters().to_vec();
     let root_declaration = java_generic_declaration(&root_parameters);
     let root_inference = if root_parameters.is_empty() { "" } else { "<>" };
@@ -1375,7 +1357,9 @@ fn render_handle(
     for seg in tree.children.keys() {
         let selector = FacadeSelector::Module(seg.clone());
         let field = facade_names.field(&[], &selector);
-        let class = namespace_class_name(std::slice::from_ref(&selector), handle);
+        let class = facade_names
+            .class(std::slice::from_ref(&selector))
+            .reference(&root_parameters);
         out.push_str(&format!(
             "  public final {} {field};\n",
             java_applied_type(&class, &root_parameters)
@@ -1390,7 +1374,9 @@ fn render_handle(
     for seg in tree.children.keys() {
         let selector = FacadeSelector::Module(seg.clone());
         let field = facade_names.field(&[], &selector);
-        let class = namespace_class_name(std::slice::from_ref(&selector), handle);
+        let class = facade_names
+            .class(std::slice::from_ref(&selector))
+            .reference(&root_parameters);
         let runtime_key = selector.facade_name(true);
         out.push_str(&format!(
             "    this.{field} = new {class}{root_inference}((KioRuntime.KioObject) __exports.get(\"{}\"));\n",
@@ -1416,7 +1402,8 @@ fn render_handle(
         ));
     }
 
-    // Namespace classes, depth-first.
+    // A shortened class may have to live directly under the handle.
+    let mut detached = String::new();
     let mut path: Vec<FacadeSelector> = Vec::new();
     for (seg, child) in &tree.children {
         path.push(FacadeSelector::Module(seg.clone()));
@@ -1424,13 +1411,14 @@ fn render_handle(
             &mut out,
             child,
             &path,
-            handle,
+            &mut detached,
             prepared,
             shapes,
             facade_names,
         )?;
         path.pop();
     }
+    out.push_str(&detached);
 
     // Host adapter.
     out.push_str(&render_host_adapter(handle, prepared, shapes, host_names)?);
@@ -1443,48 +1431,11 @@ fn render_handle(
     Ok(out)
 }
 
-fn validate_facade_class_names(handle: &str, tree: &ExportNode) -> Result<(), EmitError> {
-    let mut names = BTreeMap::new();
-    let mut pending = vec![(tree, Vec::new())];
-    while let Some((node, path)) = pending.pop() {
-        for (source, child) in &node.children {
-            let mut child_path = path.clone();
-            child_path.push(FacadeSelector::Module(source.clone()));
-            claim_facade_class_name(&mut names, handle, &child_path)?;
-            pending.push((child, child_path));
-        }
-    }
-    Ok(())
-}
-
-fn claim_facade_class_name(
-    names: &mut BTreeMap<String, Vec<FacadeSelector>>,
-    handle: &str,
-    path: &[FacadeSelector],
-) -> Result<(), EmitError> {
-    let class = namespace_class_name(path, handle);
-    let filename = format!("{handle}${class}.class");
-    if !crate::backends::skin::native_ascii_component_fits(&filename) {
-        let owner = path
-            .iter()
-            .map(FacadeSelector::source)
-            .collect::<Vec<_>>()
-            .join("/");
-        return Err(EmitError::internal(format!(
-            "Java classfile `{filename}` for module `{owner}` exceeds the native filename component limit of {} bytes",
-            crate::backends::skin::NATIVE_ASCII_COMPONENT_MAX,
-        )));
-    }
-    let key = filename.to_ascii_lowercase();
-    let identity = path.to_vec();
-    if let Some(existing) = names.insert(key.clone(), identity.clone())
-        && existing != identity
-    {
-        return Err(EmitError::internal(format!(
-            "distinct Java facade identities collide at classfile `{key}`: {existing:?} and {identity:?}"
-        )));
-    }
-    Ok(())
+fn module_owner(path: &[FacadeSelector]) -> String {
+    path.iter()
+        .map(FacadeSelector::source)
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn java_field_claim(
@@ -1492,11 +1443,7 @@ fn java_field_claim(
     selector: &FacadeSelector,
 ) -> crate::backends::public_names::PublicNameClaim {
     use crate::backends::public_names::PublicNameClaim;
-    let owner = path
-        .iter()
-        .map(FacadeSelector::source)
-        .collect::<Vec<_>>()
-        .join("/");
+    let owner = module_owner(path);
     let preferred = host_name_core(selector.source());
     let forbidden_keys = member_exclusions(
         &preferred,
@@ -1526,6 +1473,8 @@ pub(super) fn java_export_projection(
     for segment in owner.split('/') {
         let selector = FacadeSelector::Module(segment.to_owned());
         let claim = java_field_claim(&path, &selector);
+        let class = namespace_claim(&module_owner(&path), segment);
+        claims.insert(class.id.clone(), class);
         claims.insert(claim.id.clone(), claim);
         path.push(selector);
     }
@@ -1555,7 +1504,8 @@ fn java_export_reserved() -> BTreeMap<String, BTreeSet<String>> {
 pub(super) const JAVA_EXPORT_POLICY: crate::backends::return_names::ReturnNamePolicy =
     crate::backends::return_names::ReturnNamePolicy {
         preferred: java_export_preferred,
-        family: java_member_family,
+        // Include classfile collisions when deciding which histories to replay.
+        family: |name| java_member_family(name).to_ascii_lowercase(),
         key: java_member_key,
         fallback: java_member_fallback,
         reserved: java_export_reserved,
@@ -1595,6 +1545,24 @@ pub(super) fn export_method_family(owner: &str, leaf: &str) -> (String, String) 
     )
 }
 
+fn builder_id(owner: &str, leaf: &str) -> String {
+    format!("java-export-builder:{owner}:{leaf}")
+}
+
+pub(super) fn builder_claim(
+    owner: &str,
+    leaf: &str,
+) -> crate::backends::public_names::PublicNameClaim {
+    crate::backends::public_names::PublicNameClaim {
+        id: builder_id(owner, leaf),
+        scope: export_method_scope(owner),
+        preferred: format!("{}Arguments", host_name_core(leaf)),
+        is_module: false,
+        is_source: false,
+        forbidden_keys: BTreeSet::new(),
+    }
+}
+
 pub(super) fn export_method_claim(
     owner: &str,
     leaf: &str,
@@ -1608,9 +1576,13 @@ pub(super) fn export_method_claim(
     )
 }
 
-struct JavaFacadeNames(BTreeMap<String, String>);
+struct JavaFacadeNames {
+    members: BTreeMap<String, String>,
+    classes: BTreeMap<String, NamespaceClass>,
+}
 impl JavaFacadeNames {
     fn new(
+        handle: &str,
         prepared: &PreparedBoundaryCallableSites,
         shapes: &JavaShapes<'_>,
         history: &[crate::backends::public_names::PublicNameDelta],
@@ -1623,12 +1595,24 @@ impl JavaFacadeNames {
                 let method =
                     export_method_claim(&owner, name, &live_erased_parameters(site, shapes)?);
                 claims.insert(method.id.clone(), method);
+                if requires_argument_class(site.presentation().head_stages()) {
+                    let builder = builder_claim(&owner, name);
+                    claims.insert(builder.id.clone(), builder);
+                }
                 claims.extend(
                     java_export_projection(&owner, SourceDeclaration::Function { leaf: name })
                         .claims,
                 );
             }
         }
+        let classes = namespace_classes(
+            handle,
+            claims
+                .extract_if(.., |_, claim| claim.scope.starts_with(CLASS_SCOPE))
+                .map(|(_, claim)| claim),
+            history,
+        )
+        .map_err(EmitError::internal)?;
         let history = history
             .iter()
             .map(|delta| crate::backends::public_names::PublicNameDelta {
@@ -1656,10 +1640,17 @@ impl JavaFacadeNames {
             java_member_fallback,
         )
         .map_err(EmitError::internal)?;
-        Ok(Self(names))
+        Ok(Self {
+            members: names,
+            classes,
+        })
+    }
+    fn class(&self, path: &[FacadeSelector]) -> &NamespaceClass {
+        let owner = module_owner(path);
+        &self.classes[&format!("{CLASS_SCOPE}{owner}")]
     }
     fn field(&self, path: &[FacadeSelector], selector: &FacadeSelector) -> &str {
-        &self.0[&java_field_claim(path, selector).id]
+        &self.members[&java_field_claim(path, selector).id]
     }
 }
 
@@ -1677,13 +1668,13 @@ fn render_ns_class(
     out: &mut String,
     node: &ExportNode,
     path: &[FacadeSelector],
-    handle: &str,
+    detached: &mut String,
     prepared: &PreparedBoundaryCallableSites,
     shapes: &JavaShapes<'_>,
     facade_names: &JavaFacadeNames,
 ) -> Result<(), EmitError> {
     let root_parameters = shapes.live_root_type_parameters();
-    let class = namespace_class_name(path, handle);
+    let class = facade_names.class(path).name();
     let root_declaration = java_generic_declaration(root_parameters);
     let root_inference = if root_parameters.is_empty() { "" } else { "<>" };
     // Claim child namespace class names before rendering the body.
@@ -1692,7 +1683,7 @@ fn render_ns_class(
         let mut child_path = path.to_vec();
         let selector = FacadeSelector::Module(seg.clone());
         child_path.push(selector.clone());
-        let child_class = namespace_class_name(&child_path, handle);
+        let child_class = facade_names.class(&child_path).reference(root_parameters);
         child_decls.push((seg.clone(), selector, child_class));
     }
 
@@ -1743,7 +1734,18 @@ fn render_ns_class(
         } else {
             format!("{method_generics} ")
         };
-        let parameters = JavaParameters::head(site, shapes.names.support("Product"));
+        let parameters = JavaParameters::head(site, shapes, &f.param_javas);
+        if let Some(wide) = &parameters.wide {
+            let builder = f
+                .argument_builder
+                .as_ref()
+                .expect("wide export has an argument builder");
+            let types = java_generic_use(&wide.type_arguments(&f.param_javas));
+            let name = &wide.name;
+            out.push_str(&format!(
+                "\n    public {method_prefix}Shapes.{name}.Builder{types} {builder}() {{\n      return Shapes.{name}.builder();\n    }}\n"
+            ));
+        }
         let params = parameters.declarations(&f.param_javas, "p")?;
         let flat_parameters = parameters.expand("p")?;
         let converted: Vec<String> = f
@@ -1791,21 +1793,32 @@ fn render_ns_class(
             ));
         }
     }
-    out.push_str("  }\n\n");
-
-    for (seg, _selector, _) in &child_decls {
+    for (seg, selector, _) in &child_decls {
         let mut child_path = path.to_vec();
-        child_path.push(FacadeSelector::Module(seg.clone()));
+        child_path.push(selector.clone());
+        let mut child = String::new();
         render_ns_class(
-            out,
+            &mut child,
             &node.children[seg],
             &child_path,
-            handle,
+            detached,
             prepared,
             shapes,
             facade_names,
         )?;
+        if facade_names.class(&child_path).detached {
+            detached.push_str(&child);
+        } else {
+            for line in child.lines() {
+                if !line.is_empty() {
+                    out.push_str("  ");
+                    out.push_str(line);
+                }
+                out.push('\n');
+            }
+        }
     }
+    out.push_str("  }\n\n");
     Ok(())
 }
 
@@ -2206,7 +2219,7 @@ fn render_host_interface(
             } else {
                 format!("{method_generics} ")
             };
-            let decls = JavaParameters::head(site, shapes.names.support("Product"))
+            let decls = JavaParameters::head(site, shapes, &callable.param_javas)
                 .declarations(&callable.param_javas, "p")?;
             let member = host_names.name("fn", path, name);
             push_doc(
@@ -2348,7 +2361,7 @@ fn render_host_adapter(
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let args = JavaParameters::head(site, shapes.names.support("Product"))
+            let args = JavaParameters::head(site, shapes, &callable.param_javas)
                 .pack(&parameter_types, &args)?;
             let call = format!("{receiver}.{member}({})", args.join(", "));
             let body = if ret == "void" {
@@ -2404,20 +2417,16 @@ fn render_shapes_java(
         "/**\n * Boundary carriers and source-named product views\n * (see `specs/backends/java.md` § FFI surface).\n */\n",
     );
     out.push_str("public final class Shapes {\n  private Shapes() {}\n");
-    let mut wide_shells = BTreeMap::new();
     for site in prepared.sites() {
-        let parameters = JavaParameters::head(site, shapes.names.support("Product"));
-        if parameters.wide {
-            insert_java_support_origin(
-                &mut wide_shells,
-                parameters.whole_shell()?.clone(),
+        if requires_argument_class(site.presentation().head_stages()) {
+            let callable = render_prepared_callable(site, shapes)?;
+            let parameters = JavaParameters::head(site, shapes, &callable.param_javas);
+            render_argument_class(
+                &mut out,
+                parameters.wide.as_ref().expect("wide method"),
                 java_site_support_origin(site),
             );
         }
-    }
-    validate_facade_shell_names(wide_shells.keys())?;
-    for (shell, origin) in wide_shells {
-        render_facade_shell_java(&mut out, &shell, origin);
     }
     render_canonical_value_support(&mut out, &shapes.names);
     render_prepared_forall_interfaces(&mut out, prepared, shapes, body_plans, rows)?;
@@ -2430,57 +2439,6 @@ fn render_shapes_java(
     nominals.render(&mut out, 1);
     out.push_str("}\n");
     Ok(out)
-}
-
-fn java_facade_shell_name(shell: &FacadeShellId) -> String {
-    if shell.ordered_keys().len() != 2
-        && shell
-            .ordered_keys()
-            .iter()
-            .enumerate()
-            .all(|(index, key)| {
-                matches!(key, SemanticKey::Positional { index: actual } if *actual == index as u64)
-            })
-    {
-        let kind = match shell.kind() {
-            FacadeKind::Product => "Product",
-            FacadeKind::Sum => "Sum",
-        };
-        return format!(
-            "KioFacade_{kind}_Positional_K{}",
-            shell.ordered_keys().len()
-        );
-    }
-    let readable = shell.encode_public();
-    let nested = (shell.kind() == FacadeKind::Product
-        && shell.ordered_keys().len() > JAVA_INSTANCE_REFERENCE_SLOT_LIMIT)
-        .then_some("Builder");
-    if shapes_class_name_fits(&readable, nested) {
-        readable
-    } else {
-        let kind = match shell.kind() {
-            FacadeKind::Product => "Product",
-            FacadeKind::Sum => "Sum",
-        };
-        format!("KioFacade_{kind}_H{}", fnv1a_64_hex(&readable))
-    }
-}
-
-fn validate_facade_shell_names<'a>(
-    shells: impl Iterator<Item = &'a FacadeShellId>,
-) -> Result<(), EmitError> {
-    let mut owners = BTreeMap::<String, &FacadeShellId>::new();
-    for shell in shells {
-        let name = java_facade_shell_name(shell);
-        if let Some(previous) = owners.insert(name.clone(), shell)
-            && previous != shell
-        {
-            return Err(EmitError::internal(format!(
-                "distinct prepared Java facade shells collide at bounded name `{name}`"
-            )));
-        }
-    }
-    Ok(())
 }
 
 fn prepared_newtype_payload_owner<'a>(
@@ -2859,14 +2817,15 @@ fn render_body_stage_factories(
     Ok(())
 }
 
-fn render_facade_shell_java(
+fn render_argument_class(
     out: &mut String,
-    shell: &FacadeShellId,
+    arguments: &WideArguments<'_>,
     origin: BoundaryFacadeSupportOrigin,
 ) {
-    let name = java_facade_shell_name(shell);
+    let name = &arguments.name;
+    let shell = arguments.shell;
     let arity = shell.ordered_keys().len();
-    let parameters = (0..arity)
+    let parameters = (0..arguments.representatives.len())
         .map(|index| format!("T{index}"))
         .collect::<Vec<_>>();
     let declaration = java_generic_declaration(&parameters);
@@ -2877,69 +2836,33 @@ fn render_facade_shell_java(
         .iter()
         .map(java_semantic_member)
         .collect::<Vec<_>>();
-    match shell.kind() {
-        FacadeKind::Product if arity <= JAVA_INSTANCE_REFERENCE_SLOT_LIMIT => {
-            let components = members
-                .iter()
-                .enumerate()
-                .map(|(index, member)| format!("{member_deprecated}T{index} {member}"))
-                .collect::<Vec<_>>();
-            out.push('\n');
-            push_java_deprecation(out, origin, "  ");
-            out.push_str(&format!(
-                "  public record {name}{declaration}({}) {{\n",
-                components.join(", ")
-            ));
-            if origin.removed_at_version().is_some() {
-                out.push_str(&format!(
-                    "    @java.lang.Deprecated public {name}({}) {{\n      {}\n    }}\n",
-                    members
-                        .iter()
-                        .enumerate()
-                        .map(|(index, member)| format!("T{index} {member}"))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    members
-                        .iter()
-                        .map(|member| format!("this.{member} = {member};"))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                ));
-            }
-            out.push_str("  }\n");
-        }
-        FacadeKind::Product => {
-            out.push('\n');
-            out.push_str(
-                "  /** A flat semantic product whose width exceeds the JVM constructor-slot limit. */\n",
-            );
-            push_java_deprecation(out, origin, "  ");
-            out.push_str(&format!(
+    out.push('\n');
+    push_java_deprecation(out, origin, "  ");
+    out.push_str(&format!(
                 "  public static final class {name}{declaration} {{\n    private final java.lang.Object[] values;\n\n    private {name}(java.lang.Object[] values) {{ this.values = values; }}\n"
             ));
-            for (index, member) in members.iter().enumerate() {
-                out.push_str(&format!(
-                    "\n    @java.lang.SuppressWarnings(\"unchecked\")\n    {member_deprecated}public T{index} {member}() {{ return (T{index}) values[{index}]; }}\n"
+    for (index, member) in members.iter().enumerate() {
+        let parameter = arguments.slot_parameters[index];
+        out.push_str(&format!(
+                    "\n    @java.lang.SuppressWarnings(\"unchecked\")\n    {member_deprecated}public T{parameter} {member}() {{ return (T{parameter}) values[{index}]; }}\n"
                 ));
-            }
-            out.push_str(&format!(
+    }
+    out.push_str(&format!(
                 "\n    {member_deprecated}public static {declaration} Builder{use_} builder() {{ return new Builder<>(); }}\n\n"
             ));
-            push_java_deprecation(out, origin, "    ");
-            out.push_str(&format!(
+    push_java_deprecation(out, origin, "    ");
+    out.push_str(&format!(
                 "    public static final class Builder{declaration} {{\n      private final java.lang.Object[] values = new java.lang.Object[{arity}];\n"
             ));
-            for (index, member) in members.iter().enumerate() {
-                out.push_str(&format!(
-                    "\n      {member_deprecated}public Builder{use_} {member}(T{index} value) {{\n        values[{index}] = value;\n        return this;\n      }}\n"
+    for (index, member) in members.iter().enumerate() {
+        let parameter = arguments.slot_parameters[index];
+        out.push_str(&format!(
+                    "\n      {member_deprecated}public Builder{use_} {member}(T{parameter} value) {{\n        values[{index}] = value;\n        return this;\n      }}\n"
                 ));
-            }
-            out.push_str(&format!(
+    }
+    out.push_str(&format!(
                 "\n      {member_deprecated}public {name}{use_} build() {{ return new {name}<>(values.clone()); }}\n    }}\n  }}\n"
             ));
-        }
-        FacadeKind::Sum => unreachable!("only named wide products require a flat Java shell"),
-    }
 }
 
 fn render_java_support_template(
@@ -3693,26 +3616,6 @@ mod tests {
             java_field_claim(&[], &FacadeSelector::Module("child".to_owned())).preferred,
             "child"
         );
-        let long_shell = FacadeShellId::new(
-            FacadeKind::Product,
-            vec![SemanticKey::Bare {
-                name: "A".repeat(80),
-            }],
-        );
-        let exact_identity = long_shell.encode_public();
-        let bounded = java_facade_shell_name(&long_shell);
-        assert_eq!(bounded, exact_identity);
-        let oversized_shell = FacadeShellId::new(
-            FacadeKind::Product,
-            vec![SemanticKey::Bare {
-                name: "A".repeat(250),
-            }],
-        );
-        let identity = oversized_shell.encode_public();
-        assert_eq!(
-            java_facade_shell_name(&oversized_shell),
-            format!("KioFacade_Product_H{}", fnv1a_64_hex(&identity))
-        );
     }
 
     #[test]
@@ -3805,7 +3708,10 @@ mod tests {
         );
     }
 
-    fn build_package(srcs: &[&str], package_file_src: &str) -> Package<Routed> {
+    fn check_sources(
+        srcs: &[&str],
+        package_file_src: &str,
+    ) -> crate::prime::typer::ValidatedPrimePackage {
         use crate::pass::full::FullPipeline;
         use crate::pass::typecheck_full::check_package;
         use crate::pipeline::Pipeline;
@@ -3838,7 +3744,11 @@ mod tests {
             Package::build(Path::new(""), lowered_modules, package_file_entry).expect("build");
         package.resolve_imports().expect("resolve_imports");
         package.check_in_body_resolution().expect("body resolution");
-        let prime = check_package(&package).expect("typecheck");
+        check_package(&package).expect("typecheck")
+    }
+
+    fn build_package(srcs: &[&str], package_file_src: &str) -> Package<Routed> {
+        let prime = check_sources(srcs, package_file_src);
         let enriched = structural_recovery::recover_package(&prime);
         crate::pass::route::route_package(&enriched)
     }
@@ -3874,7 +3784,7 @@ mod tests {
         );
         let package = build_package(&["mod java; pub fn java() -> . { () }"], "bridge { java; }");
         let emitted = lower_package(&package, "pkg", None).expect("module and method java");
-        assert!(emitted.handle_java.contains("Ns_M_java java_;"));
+        assert!(emitted.handle_java.contains("Java java_;"));
         assert!(emitted.handle_java.contains("__exports.get(\"java\")"));
         assert!(emitted.handle_java.contains("public void java()"));
         assert!(emitted.handle_java.contains("__fn_java.call("));
@@ -3894,16 +3804,6 @@ mod tests {
         assert!(error.message.contains("namespace"), "{}", error.message);
         assert!(error.message.contains("filename"), "{}", error.message);
         assert!(error.message.contains("limit"), "{}", error.message);
-    }
-
-    #[test]
-    fn facade_class_registry_rejects_folded_full_identity_collisions() {
-        let path = vec![FacadeSelector::Module("a_".repeat(80))];
-        let class = namespace_class_name(&path, "Pkg");
-        let key = format!("Pkg${class}.class").to_ascii_lowercase();
-        let mut names =
-            BTreeMap::from([(key, vec![FacadeSelector::Module("different".to_owned())])]);
-        assert!(claim_facade_class_name(&mut names, "Pkg", &path).is_err());
     }
 
     #[test]
@@ -4593,52 +4493,105 @@ fn hidden() -> . { () }"],
     }
 
     #[test]
-    fn product_cutover_uses_a_builder_past_the_jvm_constructor_limit() {
-        let shell = |arity| {
-            FacadeShellId::new(
-                FacadeKind::Product,
-                (0..arity)
-                    .map(|index| SemanticKey::Positional { index })
-                    .collect(),
-            )
-        };
+    fn wide_argument_slots_keep_independent_binders_after_erasure() {
+        let shell = FacadeShellId::new(
+            FacadeKind::Product,
+            (0..255)
+                .map(|index| SemanticKey::Positional { index })
+                .collect(),
+        );
+        let mut declaration = vec!["A".to_owned(); 255];
+        declaration[1] = "B".into();
+        let wide = WideArguments::new("ChooseArguments", &shell, &declaration);
+        let erased = vec!["Object".to_owned(); 255];
+        assert_eq!(wide.type_arguments(&erased), ["Object", "Object"]);
+        let mut source = String::new();
+        render_argument_class(&mut source, &wide, BoundaryFacadeSupportOrigin::Live);
+        for expected in [
+            "ChooseArguments<T0, T1>",
+            "public T1 _1()",
+            "public T0 _254()",
+            " _254(T0 value)",
+            "values.clone()",
+            "new java.lang.Object[255]",
+        ] {
+            assert!(source.contains(expected), "{expected}");
+        }
+    }
 
-        let at_limit = shell(JAVA_INSTANCE_REFERENCE_SLOT_LIMIT as u64);
-        let mut at_limit_java = String::new();
-        render_facade_shell_java(
-            &mut at_limit_java,
-            &at_limit,
-            BoundaryFacadeSupportOrigin::Live,
-        );
-        assert!(
-            at_limit_java.contains(&format!(
-                "public record {}<",
-                java_facade_shell_name(&at_limit)
-            )) && !at_limit_java.contains("Object[] values"),
-            "{at_limit_java}"
-        );
+    #[cfg(feature = "cli")]
+    #[test]
+    fn argument_builders_and_exported_methods_keep_their_sealed_names() {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(check_builder_history)
+            .expect("start Java history test")
+            .join()
+            .expect("finish Java history test");
+    }
 
-        let over_limit = shell((JAVA_INSTANCE_REFERENCE_SLOT_LIMIT + 1) as u64);
-        assert!(java_facade_shell_name(&over_limit).len() < 100);
-        let mut over_limit_java = String::new();
-        render_facade_shell_java(
-            &mut over_limit_java,
-            &over_limit,
-            BoundaryFacadeSupportOrigin::Live,
+    #[cfg(feature = "cli")]
+    fn check_builder_history() {
+        let slots = (0..254)
+            .map(|i| format!("p{i}: A"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let wide = format!("pub fn select[A][B]({slots}, last: B) -> B");
+        let plain = "pub fn select_arguments()";
+        let prime = check_sources(
+            &[
+                &format!(
+                    "mod api; {wide} {{ last }} {plain} {{ () }} pub fn near[A]({slots}) -> A {{ p0 }}"
+                ),
+                &format!("mod alt; {wide} {{ last }}"),
+            ],
+            "bridge { api; alt; }",
         );
-        assert!(
-            over_limit_java.contains(&format!(
-                "public static final class {}<",
-                java_facade_shell_name(&over_limit)
-            )) && over_limit_java.contains("private final java.lang.Object[] values;")
-                && over_limit_java.contains("new java.lang.Object[255]")
-                && over_limit_java.contains("public T254 _254()")
-                && over_limit_java.contains("Builder<T0, T1")
-                && over_limit_java.contains("public Builder<")
-                && over_limit_java.contains(" _254(T254 value)")
-                && over_limit_java.contains("values.clone()"),
-            "{over_limit_java}"
-        );
+        let enriched = structural_recovery::recover_package(&prime);
+        let package = crate::pass::route::route_package(&enriched);
+        let add = |method: &str| format!("nonbreaking {{ add {{ mod api {{ {method}; }} }} }}");
+        let replace = format!("breaking {{ remove {{ api.select; }} }}; {}", add(&wide));
+        for (first, second, builder, method) in [
+            (
+                add(&wide),
+                add(plain),
+                "selectArguments",
+                "selectArguments_",
+            ),
+            (
+                add(plain),
+                add(&wide),
+                "selectArguments_",
+                "selectArguments",
+            ),
+            (add(&wide), replace, "selectArguments", "selectArguments_"),
+        ] {
+            let signature = format!("sig pkg v(3); v(1) {{ {first} }} v(2) {{ {second} }}");
+            let file = parse_signature_file(&signature, Some("pkg")).expect("builder history");
+            let mut index = crate::backends::java::JavaHistoryIndex::new(prime.package(), &file);
+            let prefix =
+                crate::sig::validate_signature_prefix_observed(&file, &mut |generation, epoch| {
+                    index.observe(generation, epoch)
+                })
+                .expect("replay");
+            prefix.validate(&file).expect("valid history");
+            let history = index.finish().expect("Java names");
+            let java =
+                lower_package_with_history(&package, "pkg", Some(&(2, prefix.sealed())), &history)
+                    .expect("emit with sealed names");
+            let handle = java.handle_java;
+            let factory = format!("Shapes.SelectArguments.Builder<A, B> {builder}()");
+            assert!(handle.contains(&factory), "missing {factory}");
+            // The unsealed alt.select sorts first but cannot take api.select's class.
+            assert!(
+                handle.contains("Shapes.AltSelectArguments.Builder<A, B> selectArguments()"),
+                "unsealed method displaced a sealed argument class"
+            );
+            assert!(handle.contains(&format!("public void {method}()")));
+            assert!(handle.contains(" near(A p0, "));
+            assert!(!java.shapes_java.contains("NearArguments"));
+            assert!(java.shapes_java.contains(" _254(T1 value)"));
+        }
     }
 
     #[test]
@@ -4664,11 +4617,12 @@ fn hidden() -> . { () }"],
                 let package = build_package(&[&source], "bridge { api; }");
                 let emitted = lower_package(&package, "pkg", None).expect("emit wide Java facade");
 
-                let wide_method = "receive(Shapes.";
+                let wide_method = "receive(Shapes.ReceiveArguments<Str> p0)";
                 assert!(
                     emitted.host_java.contains(wide_method)
-                        && emitted.handle_java.contains("public void send(Shapes.")
-                        && emitted.handle_java.contains(".<Str")
+                        && emitted.handle_java.contains("public void send(Shapes.SendArguments<Str> p0)")
+                        && emitted.handle_java.contains("Shapes.SendArguments.Builder<Str> sendArguments()")
+                        && emitted.handle_java.contains("Shapes.ReceiveArguments.<Str>builder()")
                         && emitted.handle_java.contains("builder()")
                         && emitted.host_java.contains("Shapes.Fn1<Shapes.Product<")
                         && !emitted.host_java.contains("Shapes.Fn255<")
@@ -4986,7 +4940,7 @@ v(2) {{
                     .expect("retained wide Java host declaration");
 
                 assert!(
-                    declaration.contains("Shapes.KioFacade_")
+                    declaration.contains("Shapes.ArchivedArguments<")
                         && declaration.contains(" p0)")
                         && !declaration.contains(" p1")
                         && emitted
@@ -5013,7 +4967,7 @@ v(2) {{
                         )
                         && emitted
                             .shapes_java
-                            .contains("@java.lang.Deprecated public T254 _254()")
+                            .contains("@java.lang.Deprecated public T0 _254()")
                         && emitted
                             .shapes_java
                             .contains("@java.lang.Deprecated public Builder<")
@@ -5147,7 +5101,7 @@ v(2) {
                 matches!(site.site().owner(), BoundaryFacadeSiteOwner::HostFunction { name: leaf } if leaf == name)
             }).expect("host site");
             let callable = render_prepared_callable(site, &shapes).expect("render");
-            let public = JavaParameters::head(site, "Product");
+            let public = JavaParameters::head(site, &shapes, &callable.param_javas);
             assert_eq!(callable.param_uses.len(), semantic, "{name}");
             assert_eq!(
                 public.types(&callable.param_javas).expect("types").len(),

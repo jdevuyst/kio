@@ -1,11 +1,12 @@
 //! Collision-directed host-provider history from checked signature epochs.
-mod callback_epochs;
+mod callable_epochs;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::emit::{
-    JAVA_EXPORT_POLICY, JavaClaimOwner, export_method_claim, export_method_family, host_claim,
-    java_export_projection, java_host_claims, java_object_erased_parameters, java_owner_wide,
+    JAVA_EXPORT_POLICY, JavaClaimOwner, builder_claim, export_method_claim, export_method_family,
+    host_claim, java_export_projection, java_host_claims, java_object_erased_parameters,
+    java_owner_wide,
 };
 use super::naming::{CANONICAL_TYPES, JavaNominalNames, NominalKind, OBJECT_NULLARY_METHODS};
 use crate::ast::{Prime, SigItem, SignatureFile, Surface, TypeRecMember};
@@ -63,7 +64,8 @@ pub(crate) struct JavaHistoryIndex {
     shape_inventory: Option<BTreeSet<(QualifiedTypeName, NominalKind)>>,
     shape_generation: u32,
     root_parameter_generations: BTreeMap<crate::sig::QualifiedName, Option<u32>>,
-    callback_possible: bool,
+    callable_support: bool,
+    arguments: super::naming::ArgumentClasses,
     callback_holder: Option<String>,
     callback_leaves: BTreeMap<String, String>,
     error: Option<String>,
@@ -123,6 +125,7 @@ impl JavaHistoryIndex {
             }
         }
         let mut callback_possible = false;
+        let mut arguments_possible = false;
         let mut selected = BTreeSet::new();
         for version in &file.versions {
             for section in version.with.iter().chain(
@@ -134,12 +137,18 @@ impl JavaHistoryIndex {
             ) {
                 let owner = path(&section.path);
                 for item in &section.items {
-                    callback_possible = callback_possible || callback_epochs::possible(item);
+                    callback_possible |= callable_epochs::callbacks_possible(item);
+                    arguments_possible |= callable_epochs::arguments_possible(item);
                     match item {
                         SigItem::ExportFn(f) => {
                             // A keyword or inherited method can take a sibling's
                             // ordinary spelling. Replay the whole suffix family.
                             let family = export_method_family(&owner, &f.function.name);
+                            if callable_epochs::arguments_possible(item) {
+                                let helper = builder_claim(&owner, &f.function.name);
+                                selected.insert((helper.scope, helper.preferred));
+                                selected.insert(family.clone());
+                            }
                             if !crate::backends::namespace::java_member_identifier_ok(&family.1)
                                 || OBJECT_NULLARY_METHODS.contains(&family.1.as_str())
                                 || family.1 == "equals"
@@ -258,7 +267,9 @@ impl JavaHistoryIndex {
         let selected_shape_roots = shape_collision_roots(&shape_candidates);
         let shape_candidates = shape_candidates
             .into_keys()
-            .filter(|name| selected_shape_roots.contains(&name.module_segments()[0]))
+            .filter(|name| {
+                arguments_possible || selected_shape_roots.contains(&name.module_segments()[0])
+            })
             .collect();
         Self {
             root_parameter_generations,
@@ -266,7 +277,8 @@ impl JavaHistoryIndex {
             shape_previous: BTreeMap::new(),
             shape_inventory: None,
             shape_generation: 0,
-            callback_possible,
+            callable_support: callback_possible || arguments_possible,
+            arguments: super::naming::ArgumentClasses::default(),
             callback_holder: None,
             callback_leaves: BTreeMap::new(),
             handle,
@@ -296,7 +308,7 @@ impl JavaHistoryIndex {
             }
         }
         if self.error.is_none()
-            && (self.callback_possible || !self.shape_candidates.is_empty())
+            && (self.callable_support || !self.shape_candidates.is_empty())
             && let Err(error) = self.observe_shapes(generation, epoch)
         {
             self.error = Some(error);
@@ -310,10 +322,14 @@ impl JavaHistoryIndex {
     }
 
     fn observe_shapes(&mut self, generation: u32, epoch: SignatureEpoch<'_>) -> Result<(), String> {
-        let callbacks = if self.callback_possible {
-            callback_epochs::collect(epoch, &mut self.callback_leaves)?
+        let callable_epochs::CallableEpoch {
+            callbacks,
+            arguments,
+            reintroduced_arguments,
+        } = if self.callable_support {
+            callable_epochs::collect(epoch, &mut self.callback_leaves)?
         } else {
-            super::callbacks::Inventory::default()
+            Default::default()
         };
         let has_callbacks = !callbacks.is_empty();
         let mut inventory = BTreeSet::new();
@@ -367,7 +383,15 @@ impl JavaHistoryIndex {
                 }
             }
         }
+        // Removing and reintroducing a claim in one generation changes its
+        // priority even when the inventory of spellings stays identical.
         let mut renewed = false;
+        for key in reintroduced_arguments {
+            renewed |= self
+                .shape_previous
+                .remove(&("java-shapes:".into(), format!("support:{key}")))
+                .is_some();
+        }
         for name in epoch.reintroduced() {
             let Some(kind) = epoch.get(name).and_then(|entry| match &entry.kind {
                 ContractKind::Newtype { .. } => Some(NominalKind::Newtype),
@@ -391,13 +415,16 @@ impl JavaHistoryIndex {
         }
         if renewed
             || self.shape_inventory.as_ref() != Some(&inventory)
+            || self.arguments != arguments
             || self.callback_holder.is_some() != has_callbacks
         {
-            let assigned = JavaNominalNames::from_inventory_with_callbacks(
+            let assigned = JavaNominalNames::from_inventory_with_support(
                 inventory.clone(),
                 &self.shape_previous,
                 has_callbacks,
+                &arguments,
             );
+            self.arguments = arguments;
             self.callback_holder = has_callbacks.then(|| assigned.support("Callbacks").to_owned());
             self.shape_previous = assigned.allocations();
             self.shape_inventory = Some(inventory);
@@ -482,6 +509,13 @@ impl JavaHistoryIndex {
                     java_object_erased_parameters(plan.plan(), plan.head_stages(), live_host)
                         .map_err(|e| e.to_string())?;
                 if side == ContractSide::Export {
+                    if super::naming::requires_argument_class(plan.head_stages()) {
+                        let builder = builder_claim(&name.module_path, &name.leaf);
+                        if epoch.reintroduced().contains(name) {
+                            renewed.insert(builder.id.clone());
+                        }
+                        current.insert(builder.id.clone(), builder);
+                    }
                     let claim = export_method_claim(&name.module_path, &name.leaf, &erased);
                     if epoch.reintroduced().contains(name) {
                         renewed.insert(claim.id.clone());

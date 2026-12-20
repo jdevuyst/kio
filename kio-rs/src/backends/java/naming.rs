@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::backends::boundary_facade::{
-    BoundaryHostBindingOrigin, PreparedBoundaryCallableSites, QualifiedTypeName,
+    BoundaryFacadeSiteId, BoundaryFacadeSiteOwner, BoundaryHostBindingOrigin,
+    CallableExecutionStage, PreparedBoundaryCallableSites, QualifiedTypeName,
 };
-use crate::backends::public_names::{FacadeSelector, encode_source_identity, host_name_core};
 use crate::backends::public_names::{PublicNameClaim, PublicNameDelta, allocate_public_name_epoch};
+use crate::backends::public_names::{allocate_public_names, host_name_core};
 use crate::backends::skin::{
     NATIVE_ASCII_COMPONENT_MAX, fnv1a_64_hex, native_ascii_component_fits,
 };
@@ -60,6 +61,56 @@ impl NominalKind {
     }
 }
 
+/// Only methods crossing the JVM limit introduce a named argument type.
+/// The owner survives additions of other methods with the same layout.
+#[derive(Default, PartialEq)]
+pub(super) struct ArgumentClasses(BTreeMap<String, (String, String)>);
+
+pub(super) fn requires_argument_class(stages: &[CallableExecutionStage]) -> bool {
+    stages
+        .iter()
+        .map(|stage| match stage {
+            CallableExecutionStage::Value(layout) => layout.public_parameter_count(),
+            CallableExecutionStage::Type { .. } => 0,
+        })
+        .sum::<usize>()
+        > super::skin::JAVA_INSTANCE_REFERENCE_SLOT_LIMIT
+}
+
+fn argument_key(site: &BoundaryFacadeSiteId) -> String {
+    let (side, name) = match site.owner() {
+        BoundaryFacadeSiteOwner::ExportedFunction { name } => ("export", name),
+        BoundaryFacadeSiteOwner::HostFunction { name } => ("host", name),
+        _ => unreachable!("constructor and projector calls have at most one source parameter"),
+    };
+    format!(
+        "arguments:{side}:{}:{name}",
+        site.module_segments().join("/")
+    )
+}
+
+impl ArgumentClasses {
+    pub(super) fn observe(
+        &mut self,
+        site: &BoundaryFacadeSiteId,
+        stages: &[CallableExecutionStage],
+    ) -> Option<String> {
+        if !requires_argument_class(stages) {
+            return None;
+        }
+        let (BoundaryFacadeSiteOwner::HostFunction { name }
+        | BoundaryFacadeSiteOwner::ExportedFunction { name }) = site.owner()
+        else {
+            unreachable!("only named methods can exceed the parameter limit");
+        };
+        let preferred = format!("{}Arguments", class_spelling(name));
+        let module = class_spelling(site.module_segments().last().expect("nonempty source path"));
+        let key = argument_key(site);
+        self.0.insert(key.clone(), (preferred, module));
+        Some(key)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct JavaNominalNames {
     paths: BTreeMap<(QualifiedTypeName, NominalKind), Vec<String>>,
@@ -93,13 +144,18 @@ impl JavaNominalNames {
                 )
             })
             .collect();
-        Self::from_inventory_with_callbacks(
+        let mut arguments = ArgumentClasses::default();
+        for site in prepared.sites() {
+            arguments.observe(site.site(), site.presentation().head_stages());
+        }
+        Self::from_inventory_with_support(
             hosts
                 .chain(newtypes)
                 .chain(rows.map(|name| (name, NominalKind::Row)))
                 .collect(),
             &previous,
             callbacks,
+            &arguments,
         )
     }
 
@@ -108,17 +164,19 @@ impl JavaNominalNames {
         nominals: BTreeSet<(QualifiedTypeName, NominalKind)>,
         previous: &BTreeMap<(String, String), String>,
     ) -> Self {
-        Self::from_inventory_with_callbacks(nominals, previous, false)
+        Self::from_inventory_with_support(nominals, previous, false, &ArgumentClasses::default())
     }
 
-    pub(super) fn from_inventory_with_callbacks(
+    pub(super) fn from_inventory_with_support(
         nominals: BTreeSet<(QualifiedTypeName, NominalKind)>,
         previous: &BTreeMap<(String, String), String>,
         callbacks: bool,
+        arguments: &ArgumentClasses,
     ) -> Self {
         let mut omitted = BTreeSet::new();
         loop {
-            let (plan, claimed) = Self::place_inventory(&nominals, previous, &omitted, callbacks);
+            let (plan, claimed) =
+                Self::place_inventory(&nominals, previous, &omitted, callbacks, arguments);
             if claimed.is_empty() {
                 return plan;
             }
@@ -144,7 +202,30 @@ impl JavaNominalNames {
         previous: &BTreeMap<(String, String), String>,
         omitted: &BTreeSet<Vec<String>>,
         callbacks: bool,
+        arguments: &ArgumentClasses,
     ) -> (Self, Vec<Vec<String>>) {
+        let mut support_names = BTreeMap::new();
+        for name in CANONICAL_TYPES
+            .into_iter()
+            .chain(callbacks.then_some("Callbacks"))
+        {
+            support_names.insert(
+                name.to_string(),
+                (
+                    name.to_string(),
+                    NATIVE_ASCII_COMPONENT_MAX - "Shapes$.class".len(),
+                ),
+            );
+        }
+        for (key, (stem, _)) in &arguments.0 {
+            let budget = NATIVE_ASCII_COMPONENT_MAX - "Shapes$$Builder.class".len();
+            let name = if stem.len() <= budget {
+                stem.clone()
+            } else {
+                format!("Arguments{}", fnv1a_64_hex(key))
+            };
+            support_names.insert(key.clone(), (name, budget));
+        }
         let mut contested_holders = Vec::new();
         let mut children = BTreeMap::<Vec<String>, BTreeSet<String>>::new();
         let mut leaves = BTreeMap::<Vec<String>, Vec<(QualifiedTypeName, NominalKind)>>::new();
@@ -187,7 +268,7 @@ impl JavaNominalNames {
                     continue;
                 }
 
-                let preferred = module_spelling(&allocated_parent, &component);
+                let preferred = class_spelling(&component);
                 let id = format!("module:{component}");
                 let limit = NATIVE_ASCII_COMPONENT_MAX.saturating_sub(overhead);
                 if preferred.len() > limit {
@@ -199,17 +280,23 @@ impl JavaNominalNames {
                 module_ids.push((component, id));
             }
             for (name, kind) in leaves.remove(&owner).into_iter().flatten() {
-                let mut path = allocated_parent.clone();
-                path.push(avoid_enclosing_name(&path, host_name_core(name.name())));
-                let path = place_nominal(&name, kind, path);
-                if path.len() != allocated_parent.len() + 1 {
-                    paths.insert((name, kind), path);
-                    continue;
-                }
-                let preferred = path.last().unwrap().clone();
                 let storage = matches!(kind, NominalKind::Host { storage: true });
                 let helper = storage.then(|| storage_component(&allocated_parent, None));
                 let extra = helper.as_ref().map_or(0, |name| name.len() + 1);
+                let budget = NATIVE_ASCII_COMPONENT_MAX.saturating_sub(overhead + extra);
+                // Reserve enclosing names in the allocator. Escaping them here
+                // would take a literal sibling's preferred spelling.
+                let mut preferred = host_name_core(name.name());
+                if preferred.len() > budget || !java_type_identifier_ok(&preferred) {
+                    let mut path = allocated_parent.clone();
+                    path.push(preferred);
+                    let mut path = place_nominal(&name, kind, path);
+                    if path.len() != allocated_parent.len() + 1 {
+                        paths.insert((name, kind), path);
+                        continue;
+                    }
+                    preferred = path.pop().expect("nominal leaf");
+                }
                 let id = kind.claim_id("type", name.name());
                 let mut claim = shape_claim(&id, &owner, preferred, false);
                 if let Some(helper) = helper {
@@ -219,22 +306,16 @@ impl JavaNominalNames {
                     }
                 }
                 active.insert(id.clone(), claim);
-                budgets.insert(
-                    id.clone(),
-                    NATIVE_ASCII_COMPONENT_MAX.saturating_sub(overhead + extra),
-                );
+                budgets.insert(id.clone(), budget);
                 nominal_ids.push(((name, kind), id));
             }
             if owner.is_empty() {
-                for support in CANONICAL_TYPES
-                    .into_iter()
-                    .chain(callbacks.then_some("Callbacks"))
-                {
-                    let id = format!("support:{support}");
-                    let mut claim = shape_claim(&id, &owner, support.to_string(), false);
+                for (key, (preferred, budget)) in &support_names {
+                    let id = format!("support:{key}");
+                    let mut claim = shape_claim(&id, &owner, preferred.clone(), false);
                     claim.is_source = false;
                     active.insert(id.clone(), claim);
-                    budgets.insert(id, NATIVE_ASCII_COMPONENT_MAX - overhead);
+                    budgets.insert(id, *budget);
                 }
             }
             let reserved: BTreeSet<String> = allocated_parent
@@ -263,6 +344,21 @@ impl JavaNominalNames {
                 |claim, index| {
                     // A generated holder must leave its nested classfiles nameable.
                     // Number additional clashes without extending its lexical depth.
+                    if let Some((stem, module)) = claim
+                        .id
+                        .strip_prefix("support:")
+                        .and_then(|key| arguments.0.get(key))
+                    {
+                        let limit = budgets[&claim.id];
+                        if module.len() + stem.len() <= limit {
+                            let qualified = format!("{module}{stem}");
+                            return if index == 0 {
+                                Some(qualified)
+                            } else {
+                                class_name_fallback(&qualified, index - 1, limit)
+                            };
+                        }
+                    }
                     if claim.id == "support:Callbacks" && index > 0 {
                         Some(format!("Callbacks_{}", index + 1))
                     } else {
@@ -281,10 +377,7 @@ impl JavaNominalNames {
                 }
             }
             if owner.is_empty() {
-                for support in CANONICAL_TYPES
-                    .into_iter()
-                    .chain(callbacks.then_some("Callbacks"))
-                {
+                for support in support_names.keys() {
                     let allocated = names
                         .remove(&format!("support:{support}"))
                         .expect("short Java support name has room at root");
@@ -359,6 +452,10 @@ impl JavaNominalNames {
         &self.canonical[name]
     }
 
+    pub(super) fn arguments(&self, site: &BoundaryFacadeSiteId) -> &str {
+        self.support(&argument_key(site))
+    }
+
     pub(super) fn runtime_shadowed(&self) -> bool {
         self.paths
             .values()
@@ -384,12 +481,19 @@ fn shape_claim(id: &str, owner: &[String], preferred: String, is_module: bool) -
     }
 }
 
+// History selection compares the legal spelling each owner would
+// receive alone, including the first fallback for a reserved name.
+#[cfg(any(test, feature = "cli"))]
 pub(super) fn module_spelling(enclosing: &[String], component: &str) -> String {
+    avoid_enclosing_name(enclosing, class_spelling(component))
+}
+
+fn class_spelling(component: &str) -> String {
     let mut holder = host_name_core(component);
     if let Some(first) = holder.as_bytes().iter().position(u8::is_ascii_alphabetic) {
         holder[first..=first].make_ascii_uppercase();
     }
-    avoid_enclosing_name(enclosing, holder)
+    holder
 }
 
 #[cfg(any(test, feature = "cli"))]
@@ -501,6 +605,7 @@ fn root_nominal(name: &QualifiedTypeName, kind: NominalKind) -> Vec<String> {
     )]
 }
 
+#[cfg(any(test, feature = "cli"))]
 fn avoid_enclosing_name(path: &[String], mut name: String) -> String {
     while name.eq_ignore_ascii_case("Shapes") || contains_folded(path, &name) {
         name.push('_');
@@ -528,24 +633,158 @@ fn contains_folded(path: &[String], name: &str) -> bool {
         .any(|component| component.eq_ignore_ascii_case(name))
 }
 
-pub(super) fn namespace_class_name(path: &[FacadeSelector], handle: &str) -> String {
-    let identity = path
-        .iter()
-        .map(|module| format!("M_{}", encode_source_identity(module.source())))
-        .collect::<Vec<_>>()
-        .join("__");
-    let readable = format!("Ns_{identity}");
-    if native_ascii_component_fits(&format!("{handle}${readable}.class")) {
-        readable
-    } else {
-        format!("Ns_H{}", fnv1a_64_hex(&readable))
+pub(super) const CLASS_SCOPE: &str = "java-namespace:";
+
+pub(super) fn namespace_claim(owner: &str, module: &str) -> PublicNameClaim {
+    let scope = format!("{CLASS_SCOPE}{owner}");
+    PublicNameClaim {
+        id: if owner.is_empty() {
+            format!("{scope}{module}")
+        } else {
+            format!("{scope}/{module}")
+        },
+        scope,
+        preferred: class_spelling(module),
+        is_module: true,
+        is_source: true,
+        forbidden_keys: BTreeSet::new(),
     }
 }
 
-/// Check the complete classfile component emitted under `Shapes`.
-pub(super) fn shapes_class_name_fits(name: &str, nested: Option<&str>) -> bool {
-    let nested = nested.map_or(String::new(), |component| format!("${component}"));
-    native_ascii_component_fits(&format!("Shapes${name}{nested}.class"))
+#[derive(Debug)]
+pub(super) struct NamespaceClass {
+    path: Vec<String>,
+    pub(super) detached: bool,
+}
+
+impl NamespaceClass {
+    pub(super) fn name(&self) -> &str {
+        self.path.last().expect("namespace class path")
+    }
+
+    pub(super) fn reference(&self, parameters: &[String]) -> String {
+        if self.detached || parameters.iter().any(|p| p == self.name()) {
+            self.path.join(".")
+        } else {
+            self.name().to_owned()
+        }
+    }
+
+    fn place(handle: &str, parent: &[String], leaf: String, identity: &str) -> Self {
+        let mut path = parent.to_vec();
+        path.push(leaf);
+        let detached = !native_ascii_component_fits(&format!("{}.class", path.join("$")));
+        if detached {
+            // The JVM encodes all enclosing classes in the same filename.
+            path = vec![
+                handle.to_owned(),
+                format!("Module{}", fnv1a_64_hex(identity)),
+            ];
+        }
+        Self { path, detached }
+    }
+
+    fn register(&self, files: &mut BTreeSet<String>) -> Result<(), String> {
+        let file = format!("{}.class", self.path.join("$"));
+        if !native_ascii_component_fits(&file) {
+            return Err(format!(
+                "Java classfile {file} exceeds the filename component limit of {NATIVE_ASCII_COMPONENT_MAX} bytes"
+            ));
+        }
+        if !files.insert(file.to_ascii_lowercase()) {
+            return Err(format!(
+                "distinct Java facade identities collide at classfile {file}"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Replay sibling names in the Java type namespace. Each parent sorts
+/// before its children, so a class can reserve its actual enclosing names.
+pub(super) fn namespace_classes(
+    handle: &str,
+    claims: impl Iterator<Item = PublicNameClaim>,
+    history: &[PublicNameDelta],
+) -> Result<BTreeMap<String, NamespaceClass>, String> {
+    let mut groups = BTreeMap::<String, Vec<PublicNameClaim>>::new();
+    for claim in claims {
+        groups.entry(claim.scope.clone()).or_default().push(claim);
+    }
+    let mut changes = BTreeMap::<&str, BTreeMap<u32, PublicNameDelta>>::new();
+    for delta in history {
+        let empty = || PublicNameDelta {
+            generation: delta.generation,
+            added: Vec::new(),
+            removed: Vec::new(),
+        };
+        for claim in delta
+            .added
+            .iter()
+            .filter(|c| c.scope.starts_with(CLASS_SCOPE))
+        {
+            changes
+                .entry(&claim.scope)
+                .or_default()
+                .entry(delta.generation)
+                .or_insert_with(empty)
+                .added
+                .push(claim.clone());
+        }
+        for id in delta
+            .removed
+            .iter()
+            .filter(|id| id.starts_with(CLASS_SCOPE))
+        {
+            let scope = id.rsplit_once('/').map_or(CLASS_SCOPE, |(owner, _)| owner);
+            changes
+                .entry(scope)
+                .or_default()
+                .entry(delta.generation)
+                .or_insert_with(empty)
+                .removed
+                .push(id.clone());
+        }
+    }
+    let mut files = BTreeSet::new();
+    let mut classes = BTreeMap::<String, NamespaceClass>::new();
+    for (scope, siblings) in groups {
+        let parent = if scope == CLASS_SCOPE {
+            vec![handle.to_owned()]
+        } else {
+            classes[&scope].path.clone()
+        };
+        let reserved = parent
+            .iter()
+            .map(|name| name.to_ascii_lowercase())
+            .chain([
+                "_".to_owned(),
+                "shapes".to_owned(),
+                "kioruntime".to_owned(),
+                format!("{handle}Host").to_ascii_lowercase(),
+            ])
+            .collect();
+        let deltas = changes
+            .remove(scope.as_str())
+            .unwrap_or_default()
+            .into_values()
+            .collect::<Vec<_>>();
+        let mut names = allocate_public_names(
+            &siblings,
+            &deltas,
+            &BTreeMap::from([(scope, reserved)]),
+            |s| s.trim_end_matches('_').to_ascii_lowercase(),
+            str::to_ascii_lowercase,
+            |s, n| Some(format!("{s}{}", "_".repeat(n + 1))),
+        )?;
+        for claim in siblings {
+            let name = names.remove(&claim.id).expect("allocated namespace");
+            let class = NamespaceClass::place(handle, &parent, name, &claim.id);
+            class.register(&mut files)?;
+            classes.insert(claim.id, class);
+        }
+    }
+    Ok(classes)
 }
 
 #[cfg(test)]
@@ -619,12 +858,12 @@ mod tests {
             let key = format!("Shapes${}.class", path.join("$")).to_ascii_lowercase();
             assert!(physical_keys.insert(key.clone()), "{module}.{leaf}: {key}");
         }
-        for module in ["foo_bar", "foobar"] {
-            let path = [FacadeSelector::Module(module.to_owned())];
-            let key = format!("Package${}.class", namespace_class_name(&path, "Package"))
-                .to_ascii_lowercase();
-            assert!(physical_keys.insert(key));
-        }
+        let claims = ["foo_bar", "foobar"]
+            .into_iter()
+            .map(|m| namespace_claim("", m));
+        let classes = namespace_classes("Package", claims, &[]).unwrap();
+        assert_eq!(classes["java-namespace:foo_bar"].name(), "FooBar");
+        assert_eq!(classes["java-namespace:foobar"].name(), "Foobar_");
         assert_eq!(
             nominal_name(&name("api", "Kiomodule_types"), NominalKind::Newtype),
             "Api.KiomoduleTypes"
@@ -632,17 +871,145 @@ mod tests {
     }
 
     #[test]
+    fn argument_names_share_the_root_and_leave_room_for_the_builder() {
+        let module = (name("select_arguments", "Choice"), NominalKind::Newtype);
+        let make = |entries: &[(&str, String)]| {
+            ArgumentClasses(
+                entries
+                    .iter()
+                    .map(|(owner, stem)| {
+                        (
+                            format!("arguments:export:{owner}:select"),
+                            (stem.clone(), class_spelling(owner)),
+                        )
+                    })
+                    .collect(),
+            )
+        };
+        let short = "SelectArguments".to_owned();
+        let old = make(&[("z", short.clone())]);
+        let limit = NATIVE_ASCII_COMPONENT_MAX - "Shapes$$Builder.class".len();
+        let all = make(&[
+            ("z", short.clone()),
+            ("alpha", short.clone()),
+            ("beta", short),
+            ("fit", "X".repeat(limit)),
+            ("long", "Y".repeat(limit + 1)),
+        ]);
+        let allocate = |nominals, prior: &JavaNominalNames, arguments: &ArgumentClasses| {
+            JavaNominalNames::from_inventory_with_support(
+                nominals,
+                &prior.allocations(),
+                false,
+                arguments,
+            )
+        };
+        let initial = allocate(BTreeSet::new(), &JavaNominalNames::default(), &old);
+        let replayed = allocate(BTreeSet::from([module.clone()]), &initial, &all);
+        assert_eq!(
+            replayed.support("arguments:export:z:select"),
+            "SelectArguments"
+        );
+        assert_eq!(replayed.paths[&module][0], "SelectArguments_");
+        for owner in ["alpha", "beta"] {
+            assert_eq!(
+                replayed.support(&format!("arguments:export:{owner}:select")),
+                format!("{}SelectArguments", class_spelling(owner))
+            );
+        }
+        assert_eq!(
+            replayed.support("arguments:export:fit:select"),
+            "X".repeat(limit)
+        );
+        let bounded = replayed.support("arguments:export:long:select");
+        assert!(
+            bounded.starts_with("Arguments")
+                && native_ascii_component_fits(&format!("Shapes${bounded}$Builder.class"))
+        );
+        let early = allocate(
+            BTreeSet::from([module.clone()]),
+            &JavaNominalNames::default(),
+            &ArgumentClasses::default(),
+        );
+        let later = allocate(BTreeSet::from([module.clone()]), &early, &old);
+        assert_eq!(later.paths[&module][0], "SelectArguments");
+        assert_eq!(
+            later.support("arguments:export:z:select"),
+            "ZSelectArguments"
+        );
+    }
+
+    #[test]
+    fn reserve_literal_siblings_before_escaping_enclosing_names() {
+        let item = |module, leaf| (name(module, leaf), NominalKind::Newtype);
+        let a = item("shapes", "First");
+        let b = item("shapes_", "Second");
+        let c = item("api", "Shapes");
+        let d = item("api", "Shapes_");
+        let all = BTreeSet::from([a.clone(), b.clone(), c.clone(), d.clone()]);
+        let plan = JavaNominalNames::from_inventory(all.clone(), &BTreeMap::new());
+        let spelling = |plan: &JavaNominalNames, key| plan.paths[&key].join(".");
+        assert_eq!(spelling(&plan, b.clone()), "Shapes_.Second");
+        assert_eq!(spelling(&plan, a.clone()), "Shapes__.First");
+        assert_eq!(spelling(&plan, d.clone()), "Api.Shapes_");
+        assert_eq!(spelling(&plan, c.clone()), "Api.Shapes__");
+
+        let sealed = JavaNominalNames::from_inventory(
+            BTreeSet::from([a.clone(), c.clone()]),
+            &BTreeMap::new(),
+        );
+        let literals = JavaNominalNames::from_inventory(
+            BTreeSet::from([b.clone(), d.clone()]),
+            &BTreeMap::new(),
+        );
+        let preserved = JavaNominalNames::from_inventory(all.clone(), &literals.allocations());
+        assert_eq!(preserved.paths, plan.paths);
+        let replayed = JavaNominalNames::from_inventory(all, &sealed.allocations());
+        assert_eq!(spelling(&replayed, a), "Shapes_.First");
+        assert_eq!(spelling(&replayed, b), "Shapes__.Second");
+        assert_eq!(spelling(&replayed, c), "Api.Shapes_");
+        assert_eq!(spelling(&replayed, d), "Api.Shapes__");
+    }
+
+    #[test]
+    fn literal_namespace_siblings_precede_support_name_escapes() {
+        let claim = |name: &str| namespace_claim("", name);
+        let claims = ["shapes", "shapes_", "app", "app_"].map(claim);
+        let check = |history: &[PublicNameDelta], direct: &str, escaped: &str| {
+            for order in [claims.to_vec(), claims.iter().rev().cloned().collect()] {
+                let classes = namespace_classes("App", order.into_iter(), history).unwrap();
+                for (source, preferred) in [("shapes", "Shapes"), ("app", "App")] {
+                    let class =
+                        |suffix: &str| classes[&format!("java-namespace:{source}{suffix}")].name();
+                    assert_eq!(class("_"), format!("{preferred}{direct}"));
+                    assert_eq!(class(""), format!("{preferred}{escaped}"));
+                }
+            }
+        };
+        let seal = |sources: [&str; 2]| PublicNameDelta {
+            generation: 1,
+            added: sources.map(claim).to_vec(),
+            removed: Vec::new(),
+        };
+        check(&[], "_", "__");
+        check(&[seal(["shapes_", "app_"])], "_", "__");
+        check(&[seal(["shapes", "app"])], "__", "_");
+    }
+
+    #[test]
     fn complete_components_select_fallback_only_when_needed() {
-        let at_limit = [FacadeSelector::Module("a".repeat(236))];
-        let beyond = [FacadeSelector::Module("a".repeat(237))];
-        let at = namespace_class_name(&at_limit, "Package");
-        assert_eq!(format!("Package${at}.class").len(), 255);
-        assert!(at.starts_with("Ns_M_"));
-        let over = namespace_class_name(&beyond, "Package");
-        assert!(over.starts_with("Ns_H"));
-        assert!(native_ascii_component_fits(&format!(
-            "Package${over}.class"
-        )));
+        let root = ["Package".to_owned()];
+        let at = NamespaceClass::place("Package", &root, "A".repeat(241), "at");
+        assert_eq!(format!("Package${}.class", at.name()).len(), 255);
+        assert!(!at.detached);
+        let over = NamespaceClass::place("Package", &root, "A".repeat(242), "over");
+        assert!(over.detached);
+        assert!(over.reference(&[]).starts_with("Package.Module"));
+        let mut files = BTreeSet::new();
+        over.register(&mut files).unwrap();
+        let collision =
+            NamespaceClass::place("Package", &root, over.name().to_lowercase(), "other");
+        assert!(collision.register(&mut files).is_err());
     }
 
     #[test]

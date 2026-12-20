@@ -1,0 +1,5 @@
+mod shapes;
+
+pub type { First: . { pub mk; pub get } }
+
+pub fn echo(value: First) -> First { value }

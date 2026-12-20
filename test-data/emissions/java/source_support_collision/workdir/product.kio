@@ -7,3 +7,9 @@ pub type { Pair: Text & Text { pub mk; pub get } }
 pub fn echo(value: Pair) -> Pair { value }
 
 pub fn text() -> Text { "Shapes.Product" }
+
+pub type { Shapes: . { pub mk; pub get } }
+
+pub type { Shapes_: . { pub mk; pub get } }
+
+pub fn take(_first: Shapes, second: Shapes_) -> Shapes_ { second }

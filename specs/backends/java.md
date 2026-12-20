@@ -185,9 +185,9 @@ isolation](README.md#4-package-isolation)).
 
 The factory returns the package handle: `public final class <Handle>`
 with one `public final` field per top-level export namespace. Module fields follow their source components with Java word casing and identifier escaping. An export `main` from module `greeter/main` is reached as
-`pkg.greeter.main.main()`. Namespace fields are typed by generated
-namespace classes; their class names are internal structure, the fields are
-the contract.
+`pkg.greeter.main.main()`. The corresponding classes nest under
+the handle. For example, a host can write `Greeting.Greeter.Main entry =
+pkg.greeter.main;` for a package with handle `Greeting`.
 
 - **Exported fns** are typed methods on their namespace value: one
   parameter per declared value parameter (across all value groups, in
@@ -471,16 +471,6 @@ A concrete occurrence and its generic substitution use the same native index
 and value realization; an opaque host container does not need to expose,
 traverse or convert its payload.
 
-Only a named method whose source groups exceed the JVM reference-parameter
-limit uses a flat prepared argument shell. Its typed accessors and builder
-retain the prepared semantic keys; it is an argument-container convention,
-not a second representation of a first-class product. Such shell names use
-the shared facade codec; if the complete `Shapes$<name>.class` filename, or
-its nested `$Builder.class` filename when emitted, exceeds 255 ASCII bytes,
-the shell uses an identity digest with a collision check. Wider all-positional
-shells use the exact
-`KioFacade_Product_Positional_K<arity>` spelling.
-
 Callable parameters follow the shared [source-parameter grouping
 contract](README.md#function-type-ffi-canonicalization): each declared value parameter is
 one Java parameter, with leading declaration groups compacted into the method.
@@ -492,13 +482,33 @@ Unit parameter is omitted in this named-method view; a generic parameter later
 instantiated with Unit still takes a `Shapes.Unit` value. First-class function
 values always take their one domain value, including Unit.
 
-An exported or host instance method through 254 native reference parameters
-exposes those groups directly. A wider method takes the exact prepared
-whole-head product shell, built with its typed builder. The Java wrapper uses
-the paired execution layout to bridge semantic slots to the private
-interpreter arguments independently of the public grouping. This cutoff
-changes only the JVM realization: semantic keys, record fields, sum arms, and
-retained source grouping still come from the same prepared plan.
+An exported or host instance method with at most 254 native reference
+parameters exposes those groups directly. A wider method takes one
+method-specific argument object. For example, `select` takes a
+`Shapes.SelectArguments`. Two methods with equal layouts have distinct
+argument classes. The class has typed accessors and a nested `Builder`
+with one setter per prepared semantic key. Setters return the builder,
+and `build()` takes a snapshot. The wrapper uses the paired execution
+layout to pass those slots to the interpreter. Ordinary product values
+and first-class functions keep their usual representations.
+
+Each distinct boxed Java slot type in the declaration contributes a type
+argument at its first occurrence. Two independent type variables remain
+distinct even if the adapter erases both to `Object`. The class provides
+a static `builder()`. For an export, its receiver also supplies a builder
+method such as `selectArguments()`. This method uses the receiver's type
+arguments and declares the same method type parameters as the export.
+
+The class and builder method prefer the upper and lower camel case forms
+of the source name respectively, followed by `Arguments`. Both are generated
+claims in their own [native scopes](README.md#public-name-allocation).
+If the class name is taken, try prefixing the enclosing module's last
+component in upper camel case before applying the usual disambiguation.
+Count the complete `Shapes$<name>$Builder.class` filename against the
+255-byte limit. An overlong preferred name becomes `Arguments` followed
+by the 16-digit FNV-1a-64 digest of `arguments:<side>:<module>:<name>`,
+with `host` or `export` as the side and slash-separated module components.
+The shortened name participates in the same allocation.
 
 ## Higher-kinded types
 
@@ -579,7 +589,13 @@ types keep their names. For example, a removed callback can retain a nominal
 provides its view at `Shapes.Records.Former_`. The callback still uses the
 original nominal class. Withdrawal followed by reintroduction starts another
 allocation episode. An enclosing class name, including `Shapes`, is unavailable
-to its nested declarations. A parameterized host type owns a nested `Storage`
+to its nested declarations. Reserve enclosing names before assigning
+fallbacks. When modules `shapes` and `shapes_` first appear together,
+`shapes_` gets `Shapes.Shapes_` and `shapes` gets `Shapes.Shapes__`.
+If `shapes` already owned `Shapes.Shapes_`, it keeps that name.
+Apply the same rule to type leaves and export namespaces.
+
+A parameterized host type owns a nested `Storage`
 helper, spelled `KioStorage` if `Storage` repeats an enclosing type. When that
 alternative also repeats an enclosing type, trailing underscores distinguish it.
 
@@ -593,12 +609,19 @@ the declaration uses `Shapes.KioNominal_<role>_H<digest>`, where the role is
 of `<role>:<source-module-path>/<source-type-name>`. A collision between
 these full-identity digests is rejected.
 
-Export namespace classes use `Ns_` followed by raw exact source components
-with an `M_` prefix on each module component, separated by `__`. If the complete
-`<Handle>$<class>.class` filename exceeds 255 ASCII bytes, the class instead
-uses `Ns_H<digest>`, with the 16-digit FNV-1a-64 digest of the complete
-prefixed raw-exact identity. Distinct full identities with the same case-folded
-classfile name are rejected. A namespace that makes its own package component
+Each export module owns a public static nested class in its parent
+namespace. Use Java class casing for each component (`my_api` becomes
+`MyApi`). Allocate siblings together, preserving earlier signature claims.
+Append underscores to avoid enclosing and support names and case-insensitive
+classfile collisions. This allocation is separate from the case-sensitive
+field names.
+
+When nesting would exceed 255 ASCII bytes for a classfile name, place the
+class directly under the handle as `Module<digest>`. The digest is the
+16-digit FNV-1a-64 digest of `java-namespace:` followed by the source
+module path with slash separators. Children nest under that shortened
+class. A collision between complete classfile names after case folding
+is rejected. A namespace that makes its own package component
 or branded `.java` or `.class` filename exceed this limit is rejected. The
 limit also applies to the Maven JAR filename formed from the artifact ID.
 

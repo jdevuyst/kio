@@ -1,0 +1,3 @@
+mod app/app;
+
+pub fn third() { () }

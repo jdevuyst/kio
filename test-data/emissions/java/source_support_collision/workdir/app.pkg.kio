@@ -9,4 +9,6 @@ build {
 
 bridge {
   product;
+  shapes;
+  shapes_;
 }

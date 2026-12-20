@@ -1,4 +1,5 @@
-//! Public generic callback occurrences in one validated Java signature generation.
+//! Public callback and method argument types in one validated Java signature generation.
+use super::super::naming::ArgumentClasses;
 use crate::ast::{HostFn, HostFnParam, Newtype, SigItem, Surface, Type, TypeRecMember};
 use crate::backends::boundary_facade::{
     BoundaryFacadeSiteId, BoundaryFacadeSiteOwner as Owner, QualifiedTypeName,
@@ -10,10 +11,11 @@ use crate::backends::name_candidates::host_labels;
 use crate::backends::value_plan::{ValuePlan, ValueUse};
 use crate::pass::resolve::declaration_by_id;
 use crate::sig::{ContractKind, ContractSide, SignatureEpoch};
+use std::collections::BTreeMap;
 
 /// Only explicit type stages or existential openings can contribute a callback.
 /// This prefilter includes dependencies and never selects the published occurrence.
-pub(super) fn possible(item: &SigItem<Surface>) -> bool {
+pub(super) fn callbacks_possible(item: &SigItem<Surface>) -> bool {
     fn contains_stage(ty: &Type<Surface>) -> bool {
         match ty {
             Type::Forall { .. } => true,
@@ -50,10 +52,35 @@ pub(super) fn possible(item: &SigItem<Surface>) -> bool {
     }
 }
 
+/// Unit parameters can disappear in the checked presentation. The
+/// written parameter count is only an upper bound for the prefilter.
+pub(super) fn arguments_possible(item: &SigItem<Surface>) -> bool {
+    let function = match item {
+        SigItem::HostFn(f) => f,
+        SigItem::ExportFn(f) => &f.function,
+        _ => return false,
+    };
+    function
+        .params
+        .iter()
+        .filter(|p| matches!(p, HostFnParam::Value(_)))
+        .count()
+        > super::super::skin::JAVA_INSTANCE_REFERENCE_SLOT_LIMIT
+}
+
+#[derive(Default)]
+pub(super) struct CallableEpoch {
+    pub(super) callbacks: Inventory,
+    pub(super) arguments: ArgumentClasses,
+    pub(super) reintroduced_arguments: Vec<String>,
+}
+
 pub(super) fn collect(
     epoch: SignatureEpoch<'_>,
-    previous: &mut std::collections::BTreeMap<String, String>,
-) -> Result<Inventory, String> {
+    previous: &mut BTreeMap<String, String>,
+) -> Result<CallableEpoch, String> {
+    let mut arguments = ArgumentClasses::default();
+    let mut reintroduced_arguments = Vec::new();
     let mut kept = Inventory::default();
     let mut reintroduced = Inventory::default();
     if let Some(package) = epoch.package {
@@ -94,6 +121,11 @@ pub(super) fn collect(
                 let site = BoundaryFacadeSiteId::new(parts.clone(), owner)
                     .expect("checked public callable");
                 let checked = checked_epoch_callable_presentation(package, &site, &nominals)?;
+                if let Some(key) = arguments.observe(&site, checked.presentation.head_stages())
+                    && epoch.reintroduced().contains(name)
+                {
+                    reintroduced_arguments.push(key);
+                }
                 callbacks.site(
                     &site,
                     &checked.plan,
@@ -170,6 +202,7 @@ pub(super) fn collect(
         let catalog = epoch.retained_catalog().map_err(ToString::to_string)?;
         for site in &catalog.sites {
             let presentation = site.metadata.presentation();
+            arguments.observe(&site.site, presentation.head_stages());
             kept.site(
                 &site.site,
                 &site.plan,
@@ -204,5 +237,9 @@ pub(super) fn collect(
         }
         kept.extend(reintroduced);
     }
-    Ok(kept)
+    Ok(CallableEpoch {
+        callbacks: kept,
+        arguments,
+        reintroduced_arguments,
+    })
 }

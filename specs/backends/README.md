@@ -1045,9 +1045,17 @@ signature carrier, an alias or construction/matching helper, or unnecessary
 for that host representation. The identity itself does not choose among those
 realizations.
 
+A helper for invoking a particular method can have its own identity
+when the host needs a different calling convention. For example,
+[Java](java.md#structural-and-nominal-types) groups the arguments of
+very wide methods. That grouping does not change which first-class
+products can be passed between methods.
+
 The common anonymous binary positional shells are `Product` and `Sum` on hosts
-that materialize names. When a backend materializes a named non-anonymous
-shell, the shared reversible readable codec is:
+that materialize names. A backend can allocate a readable name for each
+distinct identity in its native namespace, as [Go](go.md#structural-and-nominal-types)
+does. When a backend uses the shared reversible spelling for a named
+non-anonymous shell, the codec is
 `KioFacade_<Kind>_K<arity>_...`. Each key frame records its role and exact
 content: `B` plus one escaped component for a bare name, `Q` plus all framed
 module components and the leaf for a qualified name, or `P<index>_` for a

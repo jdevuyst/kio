@@ -6,6 +6,9 @@ v(1) {
       mod java_ {
         pub fn old();
       };
+      mod myapi {
+        pub fn first();
+      };
     };
   };
 }
@@ -13,8 +16,14 @@ v(1) {
 v(2) {
   nonbreaking {
     add {
+      mod app/app {
+        pub fn third();
+      };
       mod java {
         pub fn live();
+      };
+      mod my_api {
+        pub fn second();
       };
     };
   };

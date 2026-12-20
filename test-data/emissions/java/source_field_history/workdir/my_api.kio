@@ -1,0 +1,3 @@
+mod my_api;
+
+pub fn second() { () }

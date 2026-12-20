@@ -15,7 +15,8 @@ public final class Driver {
   public static void main(String[] args) {
     var live = new Live();
     var old = new Old();
-    App.create(live).api.child.run();
+    App.Api.Child child = App.create(live).api.child;
+    child.run();
     App.create(old).api.child.run();
     if (live.calls != 1 || old.calls != 1) throw new AssertionError("live owner");
     System.out.println("sealed owner collision retains its names");

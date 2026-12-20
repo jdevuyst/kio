@@ -9,4 +9,7 @@ build {
 
 bridge {
   java;
+  myapi;
+  my_api;
+  app/app;
 }

@@ -1,0 +1,5 @@
+mod shapes_;
+
+pub type { Second: . { pub mk; pub get } }
+
+pub fn echo(value: Second) -> Second { value }

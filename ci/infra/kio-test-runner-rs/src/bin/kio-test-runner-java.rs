@@ -57,7 +57,7 @@ mod runner_cache_env;
 use artifact_identity::{ArtifactIdentity, ArtifactIdentityArgs, source_package_type_name};
 use canonical::{ArrayOp, CanonicalKind};
 use compiler_observer::CompilerObserver;
-use host_api::{AssocType, HostApi, TraitMethod, java_host_member};
+use host_api::{AssocType, HostApi, TraitMethod};
 use protocol::{
     ExportDriver, HostFnBinding, HostFnBodyKind, HostRoleRef, HostTypeBinding, HostTypeFixture,
     NUMERIC_LITERAL_SAMPLES, NumericLiteralExpected, ProtocolExecution, RoleFixture,
@@ -860,13 +860,6 @@ fn java_newtype_constructor_marker(
     }
 }
 
-fn java_positional_shell(kind: &str, arity: usize) -> String {
-    if arity == 2 {
-        return kind.to_owned();
-    }
-    format!("KioFacade_{kind}_Positional_K{arity}")
-}
-
 fn java_structural_type(kind: &str, types: &[&str]) -> String {
     assert!(
         types.len() >= 2,
@@ -980,8 +973,7 @@ fn java_host_api_for_protocol(protocol: RunnerProtocol) -> HostApi {
         contract,
         |binding| AssocType {
             name: binding.leaf.to_owned(),
-            boundary_name: (!binding.module.is_empty())
-                .then(|| java_host_member(binding.module, binding.leaf)),
+            boundary_name: None,
             role: match binding.fixture {
                 HostTypeFixture::Role(role) | HostTypeFixture::SelectedRole(role) => {
                     role.role().to_owned()
@@ -997,11 +989,7 @@ fn java_host_api_for_protocol(protocol: RunnerProtocol) -> HostApi {
 }
 
 fn java_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> TraitMethod {
-    let module = (!binding.module.is_empty()).then_some(binding.module);
-    let member = match module {
-        Some(module) => java_host_member(module, binding.leaf),
-        None => binding.leaf.to_owned(),
-    };
+    let member = java_module_selector(binding.leaf, false);
     let method = |args: Vec<String>, ret: &str| TraitMethod {
         name: member.clone(),
         type_params: Vec::new(),
@@ -1161,13 +1149,8 @@ fn java_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trait
 
 /// Build one canonical host fn's Java-typed [`TraitMethod`].
 fn java_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> TraitMethod {
-    let module = (!binding.module.is_empty()).then_some(binding.module);
-    let member = |l: &str| match module {
-        Some(m) => java_host_member(m, l),
-        None => l.to_owned(),
-    };
     let m = |args: Vec<String>, ret: String| TraitMethod {
-        name: member(binding.leaf),
+        name: java_module_selector(binding.leaf, false),
         type_params: Vec::new(),
         arg_types: args,
         ret_type: ret,
@@ -1222,7 +1205,7 @@ fn java_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]
             m(vec![native.clone(), native], role(bool_))
         }
         HostFnBodyKind::Loop => TraitMethod {
-            name: member(binding.leaf),
+            name: java_module_selector(binding.leaf, false),
             type_params: vec!["s".to_owned(), "r".to_owned()],
             arg_types: vec![
                 java_function_type(&["s"], &java_sum_type(&["s", "r"])),
@@ -1232,7 +1215,7 @@ fn java_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]
             where_clause: format!("__cbret={}", java_sum_type(&["s", "r"])),
         },
         HostFnBodyKind::LoopReentry => TraitMethod {
-            name: member(binding.leaf),
+            name: java_module_selector(binding.leaf, false),
             type_params: vec!["s".to_owned(), "r".to_owned()],
             arg_types: vec![
                 java_function_type(
@@ -1248,7 +1231,7 @@ fn java_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]
             operation,
             array,
             index,
-        } => java_array_method(binding.leaf, operation, array, index, host_types, &member),
+        } => java_array_method(binding.leaf, operation, array, index, host_types),
         HostFnBodyKind::MakeScalar { string, scalar } => {
             let string = role(string);
             m(
@@ -1318,10 +1301,9 @@ fn java_array_method(
     array: protocol::HostTypeIdentity,
     index: Option<HostRoleRef>,
     host_types: &[HostTypeBinding],
-    member: &dyn Fn(&str) -> String,
 ) -> TraitMethod {
     let m = |args: Vec<String>, ret: String| TraitMethod {
-        name: member(leaf),
+        name: java_module_selector(leaf, false),
         type_params: vec!["KioCallType_0".to_owned()],
         arg_types: args,
         ret_type: ret,
@@ -1464,10 +1446,8 @@ fn build_driver_source(
             .zip(contract.host_fns)
             .filter(|(_, binding)| binding.module == owner.as_str())
         {
-            let mut method = method.clone();
-            method.name = java_module_selector(binding.leaf, false);
             let kind = canonical_kind(binding.body);
-            out.push_str(&render_method(&method, &kind, binding, contract.host_types));
+            out.push_str(&render_method(method, &kind, binding, contract.host_types));
         }
         out.push_str("    };\n  }\n");
     }
@@ -2119,17 +2099,12 @@ fn render_export_driver(
             )
         }
         ExportDriver::WideCallable => {
-            let shell = java_positional_shell("Product", WIDE_CALLABLE_SLOT_COUNT);
-            let types = (0..WIDE_CALLABLE_SLOT_COUNT)
-                .map(|_| "Integer")
-                .collect::<Vec<_>>()
-                .join(", ");
             let setters = (0..WIDE_CALLABLE_SLOT_COUNT)
                 .map(|index| format!("._{index}({index})"))
                 .collect::<String>();
             let callback_args = java_staged_product_values(WIDE_CALLABLE_SLOT_COUNT);
             format!(
-                "    var wideArgs = Shapes.{shell}.<{types}>builder(){setters}.build();\n    var out = {main_ns}.select(wideArgs);\n    System.out.println(out.left());\n    System.out.println(out.right().left());\n    System.out.println(out.right().right());\n{callback_args}    var callbackOut = {main_ns}.makeSelect().apply(callbackArg0);\n    System.out.println(callbackOut.left());\n    System.out.println(callbackOut.right().left());\n    System.out.println(callbackOut.right().right());\n"
+                "    var wideArgs = {main_ns}.selectArguments(){setters}.build();\n    var out = {main_ns}.select(wideArgs);\n    System.out.println(out.left());\n    System.out.println(out.right().left());\n    System.out.println(out.right().right());\n{callback_args}    var callbackOut = {main_ns}.makeSelect().apply(callbackArg0);\n    System.out.println(callbackOut.left());\n    System.out.println(callbackOut.right().left());\n    System.out.println(callbackOut.right().right());\n"
             )
         }
         // `apply_via[K][R](f: K -> R, x: K) -> R` retains `K` and `R` as
@@ -3105,7 +3080,7 @@ mod tests {
         };
 
         let method = java_canonical_method(&binding, &[]);
-        assert_eq!(method.name, java_host_member(binding.module, binding.leaf));
+        assert_eq!(method.name, "notLoop");
     }
 
     #[test]

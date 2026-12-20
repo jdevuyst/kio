@@ -38,7 +38,7 @@ def method(page, selector):
     return match.group(1)
 for module, marker, other in (("main", "FIRST-SAME-DOC", "SECOND-SAME-DOC"),
                               ("other", "SECOND-SAME-DOC", "FIRST-SAME-DOC")):
-    selected = method("NativeDocs.Ns_M_testapi__M_" + module + ".html", "same()")
+    selected = method("NativeDocs.Testapi." + module.capitalize() + ".html", "same()")
     assert marker in selected and other not in selected, module
 opaque = (scratch / "docs/native_docs/Shapes.Testapi.Opaque.html").read_text()
 assert "OPAQUE-DOC" in opaque and "GENERIC-DOC" not in opaque

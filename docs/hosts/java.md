@@ -407,9 +407,18 @@ Named methods preserve the source's parameter groups instead:
 `first(x: A, y: B)` has two Java parameters, while
 `second(pair: A & B)` has one product parameter. A named Unit parameter
 is omitted and a named Unit return is `void`; a generic parameter selected
-as Unit still takes a value. A named method wider than 254 reference
-parameters uses one prepared argument container with typed accessors and a
-builder.
+as Unit still takes a value.
+
+For a method with more than 254 reference parameters, use its argument
+builder. For example, suppose the Kio module `testapi/main` exports a
+255-argument function called `select`. Use
+`pkg.testapi.main.selectArguments()` and store the builder in `args`.
+Call `args._0(value)`
+through `args._254(value)` with the corresponding values, then call
+`pkg.testapi.main.select(args.build())`. The builder already knows the
+types supplied when you created `pkg`. A host implementing a method that
+wide receives one argument object, such as `Shapes.SelectArguments<Integer>`
+for 255 integer slots. Read the first slot with `_0()`.
 
 Declaration-owned types follow their source modules under `Shapes`.
 For example, import `yourpackage.Shapes.Contacts.ContactId` to refer to
@@ -427,6 +436,11 @@ does not require a payload conversion. A host declaration's own
 `Shapes.Api.Box.Storage.fromNative` and `toNative` helpers store and
 retrieve host-owned storage at that exact index. There is no general
 `Apply1` payload operation.
+
+You can keep a reference to a module. For example, if `pkg` has type
+`Naming`, the field `pkg.myApi` for module `my_api` has type
+`Naming.MyApi`. For a nested module such as `my_api/search`, the field
+`pkg.myApi.search` has type `Naming.MyApi.Search`.
 
 Classes competing for the same spelling receive distinct names even on
 case-insensitive filesystems. A module named `product` can own `Shapes.Product`
