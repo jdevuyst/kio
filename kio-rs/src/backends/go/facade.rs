@@ -37,8 +37,7 @@ use crate::backends::boundary_facade::{
 use crate::backends::public_names::{PublicNameClaim, readable_role_adapter_identity};
 
 use super::naming::{
-    GoIdentifier, GoSemanticKeyRole, ScopeClaims, ShapeNames, ShapeRole, binary_shape,
-    encode_semantic_key,
+    GoIdentifier, ScopeClaims, ShapeNames, ShapeRole, binary_shape, encode_arm_key, product_fields,
 };
 
 mod index;
@@ -532,7 +531,7 @@ struct GoSumKey {
 
 impl GoSumKey {
     fn named(key: &SemanticKey, names: &ShapeNames) -> Result<Self, GoFacadeError> {
-        let encoded = go_identifier(encode_semantic_key(GoSemanticKeyRole::SumArm, key))?;
+        let encoded = go_identifier(encode_arm_key(key))?;
         let [case, constructor] = names.arm_names(encoded.as_str());
         Ok(Self {
             key: key.clone(),
@@ -655,12 +654,10 @@ impl GoFacadeShell {
         let mut sum_keys = Vec::new();
         match id.kind() {
             FacadeKind::Product => {
-                for key in id.ordered_keys() {
-                    fields.push(go_identifier(encode_semantic_key(
-                        GoSemanticKeyRole::ProductField,
-                        key,
-                    ))?);
-                }
+                fields = product_fields(id.ordered_keys())
+                    .into_iter()
+                    .map(go_identifier)
+                    .collect::<Result<_, _>>()?;
             }
             FacadeKind::Sum => {
                 for key in id.ordered_keys() {
@@ -1011,7 +1008,7 @@ fn host_parameter_names<'a>(
             (name, super::history::host_type_component(name.name()))
         })
         .collect::<Vec<_>>();
-    crate::backends::public_names::lexical_parameter_names(&bindings, blocked, generated, |name| {
+    crate::backends::public_names::lexical_names(&bindings, blocked, generated, |name| {
         name.module_segments()
             .iter()
             .map(|segment| super::history::host_type_component(segment))

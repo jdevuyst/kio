@@ -544,9 +544,8 @@ is realized as follows:
   type parameter and field per right-spine slot. The ordinary positional
   binary shell is `Product[T0, T1]`, with fields `F0` and `F1`; other key
   topologies use a shared name such as `LabelRankProduct`. Field names
-  follow the 3-step key fallback, rendered into Go's exact key codec when a
-  bare identifier is not enough. Payload types do not participate in the
-  shell name. A plain binary product can use `Product[int32, string]`
+  follow the [product field rules](#item-naming). Payload types do not
+  participate in the shell name. A plain binary product can use `Product[int32, string]`
   directly. Compound payloads that need a contextual name have stable
   aliases.
 - **Sum** `(A | B | C)` → a concrete, row-anchored
@@ -769,13 +768,19 @@ with title casing for exported leaves (`do_work` → `DoWork`).
   The maker takes the host explicitly. The selector uses the context
   captured by the stage and accepts its exact stage type.
 
-Product-field and sum-arm semantic keys follow the 3-step key fallback
-([`README.md`](README.md)). A positional product field renders as `F<i>`
-(Go-exported, so the field is host-visible).
-Named semantic field keys word-case their source components. An exact
-field fallback or internal arm key uses the `KioKey_` prefix with
-role-tagged, length-framed components. A bare spelling beginning with that prefix uses the exact fallback
-so it cannot collide with a framed key.
+Product fields and sum arms use the shared [three-step key fallback](README.md#3-step-key-fallback).
+Allocate fields independently within each product. A positional field
+keeps `F` followed by its zero-based position. A bare key prefers its
+exported Go name. A qualified key includes each module component, so
+`api.Label` prefers `ApiLabel`. Give positional fields first choice, then
+bare keys, then qualified keys, in field order within each group. Claim all
+available preferred names before appending underscores to resolve conflicts
+in the same order. Field order in the struct stays unchanged.
+
+For example, a named `F1` keeps that spelling unless a positional second
+field needs it. With that positional field and a literal `F1_` present,
+the named `F1` becomes `F1__`. A new use of the product elsewhere cannot
+change these names.
 
 ## Worked example
 

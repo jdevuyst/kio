@@ -123,7 +123,7 @@ fn allocate_root_parameters(
         .iter()
         .map(|binding| (&binding.name, host_name_core(binding.name.name())))
         .collect::<Vec<_>>();
-    let parameters = crate::backends::public_names::lexical_parameter_names(
+    let parameters = crate::backends::public_names::lexical_names(
         &entries,
         used,
         |_| false,

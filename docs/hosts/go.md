@@ -378,7 +378,10 @@ to the package leaves these two spellings unchanged.
 - A **product** is a flat generic `struct` application. The ordinary
   positional pair is `Product[T0, T1]` with exported fields `F0` and `F1`;
   the stable site alias fixes the concrete arguments, so you construct it
-  with an ordinary struct literal.
+  with an ordinary struct literal. Named fields use exported Go names.
+  For example, three occurrences of `Label` from module `api` give you
+  `Label`, `ApiLabel` and `F2`. If a separate field already claims
+  `ApiLabel`, the qualified label becomes `ApiLabel_`.
 - A **sum** is a concrete `KioSum[Row]` hidden behind its stable site alias.
   Construct a case with its named constructor, such as
   `NewLookupResultNotFound`. Inspect it with `.Case()`, a type switch on

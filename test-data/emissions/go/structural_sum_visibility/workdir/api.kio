@@ -43,3 +43,15 @@ pub type Captured[X][Y] = Pair[Y][[Q] X -> Q -> X] | Missing;
 pub type Phantom[X][Y] = Marked[.][Y][X] | Missing;
 
 pub fn box_unit() -> Box[.] { Box.mk(()) }
+
+pub type { F1[A]: A; F1_[A]: A; Api_label[A]: A }
+
+pub fn repeated(x: Label[.] & Label[.] & Label[.]) -> Label[.] & Label[.] & Label[.] { x }
+
+pub fn numbered(x: F1[.] & Rank[.]) -> F1[.] & Rank[.] { x }
+
+pub fn collision(x: F1[Box[.]] & . & F1_[.]) -> F1[Box[.]] & . & F1_[.] { x }
+
+pub fn qualified(x: Label[.] & Label[Box[.]] & Api_label[.]) ->
+  Label[.] & Label[Box[.]] & Api_label[.]
+   { x }

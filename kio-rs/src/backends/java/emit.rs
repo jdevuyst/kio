@@ -1104,7 +1104,7 @@ fn prepared_callable_binders(
             Some((id, name))
         })
         .collect();
-    let names = crate::backends::public_names::lexical_parameter_names(
+    let names = crate::backends::public_names::lexical_names(
         &entries,
         BTreeSet::new(),
         |name| shapes.method_parameter_name_unavailable(name),

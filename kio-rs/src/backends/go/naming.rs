@@ -12,23 +12,7 @@ use crate::backends::public_names::PublicNameClaim;
 
 const SEMANTIC_KEY_CODEC_PREFIX: &str = "KioKey_";
 
-/// The public role in which a semantic product or sum key is rendered.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) enum GoSemanticKeyRole {
-    ProductField,
-    SumArm,
-}
-
-impl GoSemanticKeyRole {
-    fn positional_prefix(self) -> u8 {
-        match self {
-            Self::ProductField => b'F',
-            Self::SumArm => b'K',
-        }
-    }
-}
-
-/// Failure to decode a canonical public name or construct a Go identifier.
+/// Failure to construct a Go identifier or decode a private arm identity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct GoNamingError {
     reason: &'static str,
@@ -72,19 +56,12 @@ impl fmt::Display for GoIdentifier {
     }
 }
 
-/// Encode a semantic key as its canonical exported Go identifier.
-///
-/// A bare key keeps its word-cased spelling only when that spelling is
-/// already unambiguous in this role. Qualified keys always carry explicit
-/// component frames. Positional keys use the role-reserved `F<n>` or `K<n>`
-/// class with canonical decimal indices.
-pub(crate) fn encode_semantic_key(role: GoSemanticKeyRole, key: &SemanticKey) -> String {
+/// Private sum helpers and allocation claims need the exact key even when
+/// two different arms prefer the same public name.
+pub(super) fn encode_arm_key(key: &SemanticKey) -> String {
     match key {
         SemanticKey::Bare { name }
-            if is_natural_bare_spelling(
-                role,
-                &crate::backends::public_names::host_name_core(name),
-            ) =>
+            if is_natural_bare_spelling(&crate::backends::public_names::host_name_core(name)) =>
         {
             crate::backends::public_names::host_name_core(name)
         }
@@ -107,23 +84,19 @@ pub(crate) fn encode_semantic_key(role: GoSemanticKeyRole, key: &SemanticKey) ->
             encoded
         }
         SemanticKey::Positional { index } => {
-            format!("{}{}", char::from(role.positional_prefix()), index)
+            format!("K{index}")
         }
     }
 }
 
-/// Decode only canonical semantic-key spellings for the given public role.
 #[cfg(test)]
-pub(crate) fn decode_semantic_key(
-    role: GoSemanticKeyRole,
-    spelling: &str,
-) -> Result<SemanticKey, GoNamingError> {
+fn decode_arm_key(spelling: &str) -> Result<SemanticKey, GoNamingError> {
     let decoded = if spelling.starts_with(SEMANTIC_KEY_CODEC_PREFIX) {
         decode_framed_semantic_key(spelling)?
-    } else if let Some(digits) = positional_digits(role, spelling) {
+    } else if let Some(digits) = positional_digits(spelling) {
         let index = parse_canonical_decimal(digits)?;
         SemanticKey::Positional { index }
-    } else if is_natural_bare_spelling(role, spelling) {
+    } else if is_natural_bare_spelling(spelling) {
         SemanticKey::Bare {
             name: source_component(spelling),
         }
@@ -133,7 +106,7 @@ pub(crate) fn decode_semantic_key(
         ));
     };
 
-    if encode_semantic_key(role, &decoded) != spelling {
+    if encode_arm_key(&decoded) != spelling {
         return Err(GoNamingError::new("noncanonical Go semantic-key spelling"));
     }
     Ok(decoded)
@@ -165,6 +138,39 @@ fn named_key(key: &SemanticKey) -> String {
     }
 }
 
+/// A product owns a closed set of fields. Positional slots keep their
+/// numbers, then bare names take priority over qualified names. Preserve
+/// source order for ties and return the names in layout order.
+pub(super) fn product_fields(keys: &[SemanticKey]) -> Vec<String> {
+    let mut entries: Vec<_> = keys
+        .iter()
+        .enumerate()
+        .map(|(slot, key)| {
+            let preferred = match key {
+                SemanticKey::Positional { index } => format!("F{index}"),
+                _ => named_key(key),
+            };
+            (slot, preferred)
+        })
+        .collect();
+    entries.sort_by_key(|(slot, _)| match keys[*slot] {
+        SemanticKey::Positional { .. } => 0,
+        SemanticKey::Bare { .. } => 1,
+        SemanticKey::Qualified { .. } => 2,
+    });
+    let allocated = crate::backends::public_names::lexical_names(
+        &entries,
+        BTreeSet::new(),
+        |_| false,
+        |_| Vec::new(),
+    );
+    let mut fields = vec![String::new(); keys.len()];
+    for ((slot, _), name) in entries.into_iter().zip(allocated) {
+        fields[slot] = name;
+    }
+    fields
+}
+
 fn shape_claim(id: String, preferred: String) -> PublicNameClaim {
     PublicNameClaim {
         id,
@@ -184,7 +190,7 @@ fn arm_ids(encoded: &str) -> [String; 2] {
 }
 
 fn arm_claims(key: &SemanticKey) -> [PublicNameClaim; 2] {
-    let [case, constructor] = arm_ids(&encode_semantic_key(GoSemanticKeyRole::SumArm, key));
+    let [case, constructor] = arm_ids(&encode_arm_key(key));
     let (case_name, constructor_name) = match key {
         SemanticKey::Positional { index } => {
             let ordinal = u128::from(*index) + 1;
@@ -429,19 +435,16 @@ impl<S, N, O> ScopeClaimCollision<S, N, O> {
     }
 }
 
-fn is_natural_bare_spelling(role: GoSemanticKeyRole, spelling: &str) -> bool {
+fn is_natural_bare_spelling(spelling: &str) -> bool {
     is_exported_ascii_go_identifier(spelling)
         && !spelling.starts_with(SEMANTIC_KEY_CODEC_PREFIX)
-        && positional_digits(role, spelling).is_none()
+        && positional_digits(spelling).is_none()
 }
 
-fn positional_digits(role: GoSemanticKeyRole, spelling: &str) -> Option<&str> {
+fn positional_digits(spelling: &str) -> Option<&str> {
     let bytes = spelling.as_bytes();
     let (prefix, digits) = bytes.split_first()?;
-    if *prefix != role.positional_prefix()
-        || digits.is_empty()
-        || !digits.iter().all(u8::is_ascii_digit)
-    {
+    if *prefix != b'K' || digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
         return None;
     }
     Some(&spelling[1..])
@@ -732,98 +735,90 @@ mod tests {
     }
 
     #[test]
+    fn readable_fields_use_only_their_own_product_scope() {
+        let pos = |index| SemanticKey::Positional { index };
+        assert_eq!(product_fields(&[bare("F1"), bare("Rank")]), ["F1", "Rank"]);
+        assert_eq!(
+            product_fields(&[bare("F1"), pos(1), bare("F1_")]),
+            ["F1__", "F1", "F1_"]
+        );
+        assert_eq!(
+            product_fields(&[bare("Label"), qualified(&["api"], "Label"), pos(2)]),
+            ["Label", "ApiLabel", "F2"]
+        );
+        assert_eq!(
+            product_fields(&[
+                qualified(&["a_b", "c"], "Thing"),
+                qualified(&["a", "b_c"], "Thing"),
+                bare("A_b_c_thing")
+            ]),
+            ["ABCThing_", "ABCThing__", "ABCThing"]
+        );
+        assert_eq!(
+            product_fields(&[bare("_Word_box__"), bare("Kio_key_")]),
+            ["WordBox__", "KioKey_"]
+        );
+    }
+
+    #[test]
     fn natural_bare_spelling_is_exact_and_round_trips() {
         let key = bare("Foo_bar");
-        let encoded = encode_semantic_key(GoSemanticKeyRole::ProductField, &key);
+        let encoded = encode_arm_key(&key);
 
         assert_eq!(encoded, "FooBar");
-        assert_eq!(
-            decode_semantic_key(GoSemanticKeyRole::ProductField, &encoded),
-            Ok(key)
-        );
+        assert_eq!(decode_arm_key(&encoded), Ok(key));
     }
 
     #[test]
     fn underscores_survive_natural_and_framed_spellings() {
         let natural = bare("Foo_bar__");
-        assert_eq!(
-            encode_semantic_key(GoSemanticKeyRole::SumArm, &natural),
-            "FooBar__"
-        );
+        assert_eq!(encode_arm_key(&natural), "FooBar__");
 
         let framed = bare("_Foo_bar");
-        let encoded = encode_semantic_key(GoSemanticKeyRole::SumArm, &framed);
+        let encoded = encode_arm_key(&framed);
         assert!(encoded.starts_with(SEMANTIC_KEY_CODEC_PREFIX));
         assert!(encoded.contains("_u"));
-        assert_eq!(
-            decode_semantic_key(GoSemanticKeyRole::SumArm, &encoded),
-            Ok(framed)
-        );
+        assert_eq!(decode_arm_key(&encoded), Ok(framed));
     }
 
     #[test]
     fn framed_prefix_is_reserved_to_avoid_a_natural_bare_collision() {
-        for role in [GoSemanticKeyRole::ProductField, GoSemanticKeyRole::SumArm] {
-            for (source, expected) in [
-                ("Kio_key_", "KioKey_B8_KioKey_u"),
-                ("Kio_key_b0_", "KioKeyB0_"),
-            ] {
-                let key = bare(source);
-                let encoded = encode_semantic_key(role, &key);
-                assert_eq!(encoded, expected);
-                assert_eq!(decode_semantic_key(role, &encoded), Ok(key));
-            }
+        for (source, expected) in [
+            ("Kio_key_", "KioKey_B8_KioKey_u"),
+            ("Kio_key_b0_", "KioKeyB0_"),
+        ] {
+            let key = bare(source);
+            let encoded = encode_arm_key(&key);
+            assert_eq!(encoded, expected);
+            assert_eq!(decode_arm_key(&encoded), Ok(key));
         }
     }
 
     #[test]
-    fn positional_looking_bare_keys_are_framed_for_their_role() {
-        for (role, prefix) in [
-            (GoSemanticKeyRole::ProductField, "F"),
-            (GoSemanticKeyRole::SumArm, "K"),
-        ] {
-            for suffix in ["0", "01"] {
-                let key = bare(&format!("{prefix}{suffix}"));
-                let encoded = encode_semantic_key(role, &key);
-                assert!(encoded.starts_with(SEMANTIC_KEY_CODEC_PREFIX));
-                assert_eq!(decode_semantic_key(role, &encoded), Ok(key));
-            }
-
-            let positional = SemanticKey::Positional { index: 0 };
-            assert_eq!(encode_semantic_key(role, &positional), format!("{prefix}0"));
-            assert_eq!(
-                decode_semantic_key(role, &format!("{prefix}0")),
-                Ok(positional)
-            );
-            assert!(decode_semantic_key(role, &format!("{prefix}01")).is_err());
+    fn arm_keys_distinguish_positional_looking_names() {
+        for source in ["K0", "K01"] {
+            let key = bare(source);
+            let encoded = encode_arm_key(&key);
+            assert!(encoded.starts_with(SEMANTIC_KEY_CODEC_PREFIX));
+            assert_eq!(decode_arm_key(&encoded), Ok(key));
         }
-
-        assert_eq!(
-            encode_semantic_key(GoSemanticKeyRole::SumArm, &bare("F0")),
-            "F0"
-        );
-        assert_eq!(
-            encode_semantic_key(GoSemanticKeyRole::ProductField, &bare("K0")),
-            "K0"
-        );
+        let positional = SemanticKey::Positional { index: 0 };
+        assert_eq!(encode_arm_key(&positional), "K0");
+        assert_eq!(decode_arm_key("K0"), Ok(positional));
+        assert!(decode_arm_key("K01").is_err());
+        assert_eq!(encode_arm_key(&bare("F0")), "F0");
     }
 
     #[test]
     fn qualified_frames_preserve_module_boundaries() {
         let left = qualified(&["a_b", "c"], "Thing");
         let right = qualified(&["a", "b_c"], "Thing");
-        let left_encoded = encode_semantic_key(GoSemanticKeyRole::ProductField, &left);
-        let right_encoded = encode_semantic_key(GoSemanticKeyRole::ProductField, &right);
+        let left_encoded = encode_arm_key(&left);
+        let right_encoded = encode_arm_key(&right);
 
         assert_ne!(left_encoded, right_encoded);
-        assert_eq!(
-            decode_semantic_key(GoSemanticKeyRole::ProductField, &left_encoded),
-            Ok(left)
-        );
-        assert_eq!(
-            decode_semantic_key(GoSemanticKeyRole::ProductField, &right_encoded),
-            Ok(right)
-        );
+        assert_eq!(decode_arm_key(&left_encoded), Ok(left));
+        assert_eq!(decode_arm_key(&right_encoded), Ok(right));
     }
 
     #[test]
@@ -835,7 +830,7 @@ mod tests {
             );
         }
 
-        assert!(decode_semantic_key(GoSemanticKeyRole::ProductField, "KioKey_B4__xff").is_err());
+        assert!(decode_arm_key("KioKey_B4__xff").is_err());
     }
 
     #[test]
@@ -857,22 +852,17 @@ mod tests {
 
         for spelling in malformed {
             assert!(
-                decode_semantic_key(GoSemanticKeyRole::ProductField, spelling).is_err(),
+                decode_arm_key(spelling).is_err(),
                 "accepted malformed spelling {spelling}"
             );
         }
-        assert!(decode_semantic_key(GoSemanticKeyRole::ProductField, "foo").is_err());
+        assert!(decode_arm_key("foo").is_err());
     }
 
     #[test]
-    fn decimal_overflow_is_rejected_in_every_decoder_role() {
+    fn decimal_overflow_is_rejected_in_arm_keys() {
         let overflow = "18446744073709551616";
-        for (role, prefix) in [
-            (GoSemanticKeyRole::ProductField, "F"),
-            (GoSemanticKeyRole::SumArm, "K"),
-        ] {
-            assert!(decode_semantic_key(role, &format!("{prefix}{overflow}")).is_err());
-        }
+        assert!(decode_arm_key(&format!("K{overflow}")).is_err());
         for spelling in [
             format!("KioKey_Q1_M{overflow}_N0_"),
             format!("KioKey_B{overflow}_"),
@@ -880,7 +870,7 @@ mod tests {
             format!("KioKey_Q{overflow}_N0_"),
         ] {
             assert!(
-                decode_semantic_key(GoSemanticKeyRole::ProductField, &spelling).is_err(),
+                decode_arm_key(&spelling).is_err(),
                 "accepted overflowing spelling {spelling}"
             );
         }

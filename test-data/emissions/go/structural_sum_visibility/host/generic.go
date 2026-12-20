@@ -31,3 +31,16 @@ func verifyNamedGenericArms(pkg *api.Package) {
 		panic("captured generic callback")
 	}
 }
+
+func verifyProductFields(pkg *api.Package) {
+	unit := api.Unit{}
+	box := pkg.Api.BoxUnit()
+	repeated := pkg.Api.Repeated(api.RepeatedX{Label: unit, ApiLabel: unit, F2: unit})
+	pkg.Api.Numbered(api.NumberedX{F1: repeated.ApiLabel, Rank: repeated.F2})
+
+	// The positional F1 and the literal F1_ get their preferred spellings.
+	collision := pkg.Api.Collision(api.CollisionX{F1__: box, F1: unit, F1_: unit})
+	// The bare ApiLabel takes priority over the qualified api.Label.
+	qualified := pkg.Api.Qualified(api.QualifiedX{Label: unit, ApiLabel_: collision.F1__, ApiLabel: unit})
+	var _ api.Box[api.UnitIndex] = qualified.ApiLabel_
+}

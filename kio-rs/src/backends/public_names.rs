@@ -14,9 +14,9 @@ pub(crate) fn role_adapter_suffix(direction: super::skin::FfiDir) -> &'static st
     }
 }
 
-/// Allocate lexical parameters in priority order. All available source leaves
-/// win their slots before a displaced parameter tries any contextual spelling.
-pub(crate) fn lexical_parameter_names<T>(
+/// Allocate one fixed set of names in priority order. Each preferred spelling
+/// gets a chance before a displaced name tries an owner prefix or suffix.
+pub(crate) fn lexical_names<T>(
     entries: &[(T, String)],
     mut blocked: BTreeSet<String>,
     unavailable: impl Fn(&str) -> bool,

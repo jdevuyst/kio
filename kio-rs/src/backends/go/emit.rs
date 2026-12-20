@@ -5434,7 +5434,7 @@ fn render_facade_export_method(
     let renamed = if written.is_empty() {
         BTreeMap::new()
     } else {
-        let names = crate::backends::public_names::lexical_parameter_names(
+        let names = crate::backends::public_names::lexical_names(
             &written,
             BTreeSet::new(),
             |name| {

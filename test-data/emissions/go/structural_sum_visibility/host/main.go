@@ -28,6 +28,7 @@ func choose[A, B any](pkg *api.Package, value B) B {
 func main() {
 	pkg := api.New(struct{}{})
 	verifyNamedGenericArms(pkg)
+	verifyProductFields(pkg)
 	// Only the original grouped parameter needs this product.
 	pkg.Api.Accept(api.RankLabelProduct[api.Unit, api.Unit]{})
 	var shared api.ChooseValue = api.NewChooseValueRank(api.Unit{})

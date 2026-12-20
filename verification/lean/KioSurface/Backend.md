@@ -1061,6 +1061,19 @@ reversible encoding for identity and the words only for preference.
 Changing a payload type changes a generic argument and leaves this
 owner alone. Different uses of one shape therefore share an assignment.
 
+Within a Go product the ordered keys already fix the entire field scope.
+Take each slot as its own owner, with every owner visible and overlapping.
+Order requests by positional, bare and qualified keys, retaining slot order
+within a group. In [`lexical_names`](../../../kio-rs/src/backends/public_names.rs)
+the first pass reserves only preferred spellings. The second tries trailing
+underscores for displaced fields. Thus `preferred_lookup` in
+[BackendAllocation.lean](BackendAllocation.lean) applies to the first
+claimant of each spelling. With `n` slots, at most `n - 1` other names
+can be occupied, so the first `n` distinct suffixes suffice. Mapping the
+results back by slot preserves the payload order. Adding declarations outside
+the product changes none of these inputs. The [Go client](../../../test-data/emissions/go/structural_sum_visibility/host/generic.go)
+uses distinct payload types to check which slot owns each contested name.
+
 The [history collector](../../../kio-rs/src/backends/go/history.rs)
 must recover these owners before allocation at each sealed boundary.
 A function name cannot predict its parameter or result names. Both

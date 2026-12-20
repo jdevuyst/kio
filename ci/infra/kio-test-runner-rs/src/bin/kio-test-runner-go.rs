@@ -2270,9 +2270,9 @@ fn render_export_driver(
                  \tboxed := {word_nodes}.WordBox__.Mk(pkg.WordApi.CountValueView().Prepare(55))\n\
                  \tfmt.Println(pkg.WordApi.CountValueView().Unprepare({word_nodes}.WordBox__.Get(boxed)))\n\
                  \tfmt.Println(pkg.WordApi.CountValueView().Unprepare({word_nodes}.KeepWord(pkg.WordApi.CountValueView().Prepare(66))))\n\
-                 \tpair := {word_api}.KeepPair({ns}.KeepPairValue[{count}]{{KioKey_B13__uWordBox_u_u: 77, KioKey_Q2_M7_wordApiM10_otherNodesN13__uWordBox_u_u: 88}})\n\
-                 \tfmt.Println(pair.KioKey_B13__uWordBox_u_u)\n\
-                 \tfmt.Println(pair.KioKey_Q2_M7_wordApiM10_otherNodesN13__uWordBox_u_u)\n"
+                 \tpair := {word_api}.KeepPair({ns}.KeepPairValue[{count}]{{WordBox__: 77, WordApiOtherNodesWordBox__: 88}})\n\
+                 \tfmt.Println(pair.WordBox__)\n\
+                 \tfmt.Println(pair.WordApiOtherNodesWordBox__)\n"
             )
         }
         ExportDriver::FacadeSelectorCollisions => {
@@ -3440,8 +3440,8 @@ mod tests {
             "pkg.WordApi.WordNodes.WordBox__.Get(boxed)",
             "pkg.WordApi.WordNodes.KeepWord(pkg.WordApi.CountValueView().Prepare(66))",
             "pkg.WordApi.KeepPair(demo.KeepPairValue",
-            "pair.KioKey_B13__uWordBox_u_u",
-            "pair.KioKey_Q2_M7_wordApiM10_otherNodesN13__uWordBox_u_u",
+            "pair.WordBox__",
+            "pair.WordApiOtherNodesWordBox__",
         ] {
             assert!(body.contains(literal), "{body}");
         }
