@@ -140,6 +140,20 @@ When a command provides detailed logs or structured output, check that the
 relevant skills direct agents to those options. Exercise the documented
 invocation and verify that it exposes failures and the final status.
 
+Compare user settings with [the implementation rules](../../topics/implementation.md#user-settings-and-storage).
+Trace each key and value format to maintainer approval. Exercise `config path`
+and `config show` with missing, invalid and configured files in isolation.
+Compare the effective values with commands that consume them, the bundled
+guide and the specification. Look for paths that bypass the shared resolver,
+confuse local data with caches or ignore platform-specific overrides.
+
+For each command with `--linger`, compare independent and shared results
+on identical saved inputs, including edits, dependency failures, warnings,
+selectors, stale package caches and concurrent clients. Check the proof
+index for equivalence of all observable results. Verify that prompt state
+survives an idle timeout and stays private. Use the [session traces](../../topics/local-performance.md)
+to distinguish reuse from coincidentally equal output.
+
 ### B1. No literal markup leaking into terminal output
 
 User-facing terminal output must be **richly formatted with ANSI styling

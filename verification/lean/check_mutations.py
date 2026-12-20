@@ -654,6 +654,30 @@ def check_backend(lean, build):
 """, **controls, theorem="theorem reentry", until="theorem preservation")
 
 
+def check_saved(lean, build):
+    controls = dict(module="KioSurface/Saved.lean", namespace="Kio.Saved")
+    check_mutation(lean, build, "reuse-by-text-length",
+                   "if key = text", "if key.length = text.length",
+                   'example : fetch id "b" [("a", "a")] = "a" := by decide +kernel',
+                   **controls, theorem="theorem same_tree", until="abbrev History")
+    check_mutation(lean, build, "skip-edited-dependency",
+                   "previous = some c.files", "previous.isSome = true",
+                   """
+def src : Files := [([1], "entry"), ([2], "old")]
+def now : Check Nat Nat :=
+  ⟨[([1], "entry"), ([2], "broken")], true, some 0, fun problem => problem.getD 0⟩
+def validate : Walk String Nat := fun _ files => if files = src then none else some 13
+def empty : History (fun s => s) := fun _ => ⟨[], .empty⟩
+example : Recorded id validate (some src) := .success empty (by decide +kernel)
+example : shared id validate empty (some src) now = 0 ∧
+    conclude now (validate id now.files) = 13 := by decide +kernel
+""", **controls, theorem="theorem same_check", until="structure Turn")
+    check_mutation(lean, build, "share-private-state",
+                   "if n = client then next", "if n ≠ client then next",
+                   "example : update (fun _ => 0) 0 1 2 = 1 := rfl",
+                   **controls, theorem="theorem private_prompt", until="def trace")
+
+
 def check_repl(lean, build):
     controls = dict(module="KioSurface/Repl.lean", namespace="Kio.Repl")
     check_mutation(lean, build, "keep-only-unloaded",
@@ -2468,6 +2492,7 @@ example : canPick (tick 1) [tick 2] = true ∧
                    theorem="theorem unknown_slot", until="private theorem positions_mono")
     check_result_head(exe, Path(workspace))
     check_editor(exe, Path(workspace))
+    check_saved(exe, Path(workspace))
     check_repl(exe, Path(workspace))
     check_nominal_key(exe, Path(workspace))
     check_formation(exe, Path(workspace))

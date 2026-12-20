@@ -213,7 +213,7 @@ use crate::pipeline::Pipeline;
 use crate::prime::pipeline::PrimePipeline;
 
 const HELP_TEMPLATE: &str =
-    "Usage: kio check [--deny-warnings] [--ignore-warning KEYWORD]... [<module>...]
+    "Usage: kio check [--linger[=DURATION]] [--deny-warnings] [--ignore-warning KEYWORD]... [<module>...]
 
 Typecheck the current package.
 
@@ -232,6 +232,8 @@ selectors and an empty source tree return 2. I/O and internal errors
 return 1.
 
 Options:
+  --linger[=DURATION]  Keep saved-file analysis in memory. Use 30s, 5m or 1h.
+                       See kio manual cat docs/guides/settings.md.
   --ignore-warning KEYWORD  Hide this warning kind and exclude it from --deny-warnings; repeatable.
   --deny-warnings    Exit with status 90 if a successful check emits warnings.
   -h, --help    Show this help and exit.
@@ -247,6 +249,10 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         crate::help::print(HELP_TEMPLATE, prime_only);
         return ExitCode::Success;
     }
+    let (linger, args) = match super::linger::Linger::extract(&args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
     let deny_warnings = args.iter().any(|a| a == "--deny-warnings");
     for a in &args {
         if a.starts_with('-') && a != "--deny-warnings" {
@@ -294,8 +300,18 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     // Dependencies are materialized at `kio dep fetch`/`update` and committed;
     // analysis walks their re-rooted modules as ordinary source. `check` does
     // not re-materialize.
+    let request = match linger.map(|option| option.start(&cwd)).transpose() {
+        Ok(request) => request,
+        Err(code) => return code,
+    };
     let typed = match super::progress::during("Checking package", || {
-        analyze_workspace_in_mode(&cwd, prime_only, skip_ok, policy.source_selection())
+        analyze_in_session(
+            &cwd,
+            prime_only,
+            skip_ok,
+            policy.source_selection(),
+            request.as_ref(),
+        )
     }) {
         Ok(typed) => typed,
         Err(failure) => return report_analysis_failure(&failure),
@@ -440,9 +456,106 @@ pub(crate) fn analyze_workspace_in_mode(
     skip_ok: bool,
     selection: SourceWarningSelection,
 ) -> Result<TypedPackageCollection, AnalysisFailure> {
-    let overlay = package_collection::SourceOverlay::empty();
-    let (parsed, elapsed) = walk_timed_workspace(root, &overlay)?;
+    analyze_in_session(root, prime_only, skip_ok, selection, None)
+}
+
+/// Reuse a completed source walk only when the on-disk package-check
+/// entry also validates. A parse recorded by the inspector does not by
+/// itself establish a successful check. Any miss takes the ordinary path,
+/// including its source-order error selection and cache-write warnings.
+fn checked_snapshot<P: Pipeline>(
+    root: &Path,
+    sources: &BTreeMap<PathBuf, String>,
+    previous: &str,
+    selection: SourceWarningSelection,
+) -> Option<TypedPackageCollection>
+where
+    P::LoweredPhase: serde::Serialize + serde::de::DeserializeOwned,
+{
+    let hash = crate::cache::package_check::source_hash(sources);
+    if hash.as_str() != previous {
+        return None;
+    }
+    let mut manifests = sources.iter().filter(|(path, _)| {
+        path.parent() == Some(root)
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(crate::file_kind::is_package_file)
+    });
+    let (file, text) = manifests.next()?;
+    if manifests.next().is_some() {
+        return None;
+    }
+    let manifest = package_collection::parse_package_manifest(file, text).ok()?;
+    let build = manifest.package_file.build.as_ref()?;
+    // Symlink destinations and filesystem aliases can change without
+    // editing any source file, so revalidate them on every request.
+    crate::output_layout::Layout::check(root, build).ok()?;
+    let cache_root = crate::cache::roots::configured_root(root, build)?;
+    let root_key = PackageKey {
+        canonical_dir: root.to_owned(),
+        package_name: manifest.package_name,
+    };
+    let state = PackageCheckCacheState {
+        source_hashes: BTreeMap::from([(root_key.clone(), hash)]),
+        cache_roots: crate::cache::roots::SemanticCacheRoots::single(root_key.clone(), cache_root),
+        cache_tag: PipelineTag::new(P::CACHE_TAG),
+    };
+    let entry =
+        state.load_entry::<P::LoweredPhase>(&state.cache(&root_key), &root_key, selection)?;
+    if std::env::var_os("KIO_DEBUG_LINGER").is_some() {
+        eprintln!("linger package hit");
+    }
+    Some(TypedPackageCollection {
+        root_key,
+        root_package: None,
+        warnings: entry.warnings,
+        operational_warnings: Default::default(),
+    })
+}
+
+fn read_saved_sources(root: &Path) -> Option<BTreeMap<PathBuf, String>> {
+    package_collection::package_source_paths(root)
+        .ok()?
+        .into_iter()
+        .map(|path| std::fs::read_to_string(&path).ok().map(|text| (path, text)))
+        .collect()
+}
+
+fn analyze_in_session(
+    root: &Path,
+    prime_only: bool,
+    skip_ok: bool,
+    selection: SourceWarningSelection,
+    request: Option<&super::linger::Request>,
+) -> Result<TypedPackageCollection, AnalysisFailure> {
+    let mut overlay = package_collection::SourceOverlay::empty();
     let caches_enabled = crate::cache::policy::caches_enabled();
+    if skip_ok
+        && caches_enabled
+        && let Some(previous) = request.and_then(|r| r.previous())
+        && let Ok(canonical) = root.canonicalize()
+        && let Some(sources) = read_saved_sources(&canonical)
+    {
+        let cached = match prime_only {
+            #[cfg(feature = "prime")]
+            true => checked_snapshot::<PrimePipeline>(&canonical, &sources, previous, selection),
+            #[cfg(feature = "surface")]
+            false => checked_snapshot::<FullPipeline>(&canonical, &sources, previous, selection),
+            #[cfg(not(all(feature = "surface", feature = "prime")))]
+            _ => None,
+        };
+        if let Some(typed) = cached {
+            return Ok(typed);
+        }
+        // Reuse this request's reads after an edit. Leave the overlay open
+        // so discovery and layout checks still see the actual filesystem.
+        for (path, source) in sources {
+            overlay.insert(path, source);
+        }
+    }
+    let (parsed, elapsed) = walk_timed_workspace(root, &overlay, request)?;
     match prime_only {
         #[cfg(feature = "prime")]
         true => analyze_parsed_workspace_with::<PrimePipeline>(
@@ -2066,6 +2179,42 @@ pub(crate) fn analyze_workspace_at_with_overlay_lsp_with_declarations(
     user_macro_memos: &LspUserMacroMemos,
     declarations: &mut Option<BTreeMap<PathBuf, String>>,
 ) -> Option<Result<LspAnalysis, AnalysisFailure>> {
+    analyze_inspector(
+        root,
+        overlay,
+        cancel_token,
+        user_macro_memos,
+        declarations,
+        None,
+    )
+}
+
+#[cfg(feature = "repl-core")]
+pub(crate) fn analyze_saved_session(
+    root: &Path,
+    overlay: &package_collection::SourceOverlay,
+    request: Option<&super::linger::Request>,
+) -> Result<LspAnalysis, AnalysisFailure> {
+    analyze_inspector(
+        root,
+        overlay,
+        &crate::lsp::cancel::CancellationToken::new(),
+        &LspUserMacroMemos::default(),
+        &mut None,
+        request,
+    )
+    .expect("a saved-file request has no cancellation source")
+}
+
+#[cfg(all(feature = "surface", feature = "lsp"))]
+fn analyze_inspector(
+    root: &Path,
+    overlay: &package_collection::SourceOverlay,
+    cancel_token: &crate::lsp::cancel::CancellationToken,
+    user_macro_memos: &LspUserMacroMemos,
+    declarations: &mut Option<BTreeMap<PathBuf, String>>,
+    request: Option<&super::linger::Request>,
+) -> Option<Result<LspAnalysis, AnalysisFailure>> {
     use crate::ast::Lowered;
     use crate::pass::typecheck_full::check_normalized_package_collect_errors_with_scope_cancellable;
 
@@ -2074,7 +2223,7 @@ pub(crate) fn analyze_workspace_at_with_overlay_lsp_with_declarations(
     }
 
     // Phase 1: walk + parse.
-    let parsed_ws = match package_collection::walk_with_overlay(root, overlay) {
+    let parsed_ws = match package_collection::walk_inputs(root, overlay, request) {
         Ok(w) => w,
         Err((walk_err, partial_sources)) => {
             let mut sources: HashMap<PathBuf, String> = HashMap::new();
@@ -7124,7 +7273,7 @@ where
     <crate::ast::Prime as crate::ast::Phase>::FnPurity:
         crate::ast::PhaseBridge<<P::LoweredPhase as crate::ast::Phase>::FnPurity>,
 {
-    let (parsed_ws, workspace_walk_elapsed) = walk_timed_workspace(root, overlay)?;
+    let (parsed_ws, workspace_walk_elapsed) = walk_timed_workspace(root, overlay, None)?;
     analyze_parsed_workspace_with::<P>(
         &parsed_ws,
         skip_ok,
@@ -7137,11 +7286,12 @@ where
 fn walk_timed_workspace(
     root: &Path,
     overlay: &package_collection::SourceOverlay,
+    request: Option<&super::linger::Request>,
 ) -> Result<(package_collection::ParsedPackageCollection, Duration), AnalysisFailure> {
     // Phase 1: collect and parse every local package source file.
     let log_frontend_timing = frontend_timing_log_enabled();
     let workspace_walk_start = log_frontend_timing.then(Instant::now);
-    let parsed_ws = match package_collection::walk_with_overlay(root, overlay) {
+    let parsed_ws = match package_collection::walk_inputs(root, overlay, request) {
         Ok(w) => w,
         Err((walk_err, partial_sources)) => {
             return Err(AnalysisFailure::from_walk_error(walk_err, partial_sources));

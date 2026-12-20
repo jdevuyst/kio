@@ -193,6 +193,8 @@ pub mod pass;
 mod path_comparison;
 #[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod path_display;
+#[cfg(feature = "cli")]
+mod user_paths;
 // The `Pipeline` trait the two binaries' front-ends impl. Pure — it
 // references only `package_collection` core types and the phase AST — so it
 // stays core; the fs-coupled compile drivers that *use* it live in
@@ -474,6 +476,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
                 cmd::init::run(&args[1..])
             }
         }
+        "config" if !prime_only => cmd::config::run(&args[1..]),
         "check" => cmd::check::run(&args[1..], prime_only),
         "build" => cmd::build::run(&args[1..], prime_only),
         "fmt" => cmd::fmt::run(&args[1..], prime_only),

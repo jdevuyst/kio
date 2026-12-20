@@ -16,6 +16,12 @@ impl SemanticCacheRoots {
         }
     }
 
+    pub(crate) fn single(key: PackageKey, root: PathBuf) -> Self {
+        Self {
+            roots: BTreeMap::from([(key, root)]),
+        }
+    }
+
     pub fn compute(parsed_ws: &ParsedPackageCollection) -> Self {
         let mut roots = BTreeMap::new();
         for (key, parsed_pkg) in &parsed_ws.packages {
@@ -38,10 +44,14 @@ fn explicit_cache_root(parsed_pkg: &ParsedPackage) -> Option<PathBuf> {
         .package_file
         .build
         .as_ref()?;
+    configured_root(&parsed_pkg.root_dir, build)
+}
+
+pub(crate) fn configured_root(root: &Path, build: &crate::ast::BuildBlock) -> Option<PathBuf> {
     match build.cache.as_ref()? {
-        BuildBlockCache::Path { path, .. } => Some(
-            crate::cache::package_check::resolve_cache_root(&parsed_pkg.root_dir, path),
-        ),
+        BuildBlockCache::Path { path, .. } => {
+            Some(crate::cache::package_check::resolve_cache_root(root, path))
+        }
         BuildBlockCache::Disabled { .. } => None,
     }
 }

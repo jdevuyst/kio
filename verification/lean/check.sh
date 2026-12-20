@@ -81,6 +81,7 @@ check_axioms KioSurface/editor-axioms.expected KioSurface/EditorExamples.lean "$
 check_axioms KioSurface/equiv-axioms.expected KioSurface/EquivExamples.lean "$build/equiv.tsv" "$build/faults.tsv"
 check_axioms KioSurface/residual-axioms.expected KioSurface/ResidualExamples.lean "$build/residual.tsv"
 check_axioms KioSurface/repl-axioms.expected KioSurface/ReplExamples.lean
+check_axioms KioSurface/saved-axioms.expected KioSurface/SavedExamples.lean
 check_axioms KioSurface/backend-axioms.expected KioSurface/BackendExamples.lean "$build/allocations.tsv" "$build/recorded.tsv"
 projections=--model-only
 if [ "$model_only" = false ]; then

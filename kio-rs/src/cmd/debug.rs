@@ -117,6 +117,8 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::Usage;
     };
     match sub.as_str() {
+        #[cfg(any(unix, windows))]
+        "serve-saved" if args.len() == 1 => super::linger::serve(),
         #[cfg(feature = "surface")]
         "builtin-docs" => run_builtin_docs(&args[1..]),
         "kio-prime-roundtrip-package" => run_kio_prime_roundtrip_package(&args[1..]),

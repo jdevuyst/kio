@@ -238,6 +238,11 @@ Follow claims to their owners, including library arguments in the
    with actual readers, including documentation checks. For each reader,
    compare the inputs to the skipped operation with the key. A valid digest
    alone cannot establish that the key is complete.
+   Reconcile all commands that accept `--linger` with the [saved-file
+   proof](../../../verification/lean/KioSurface/Saved.md). Change a
+   dependency without changing its size, invalidate an output alias and
+   interleave two prompts. Check both the reply and the next private
+   state. Require negative controls for trusting an old receipt.
    For [typed dependencies](../../../verification/verus/typed-dependencies/dependency-keys.md),
    distinguish the edges collected from the paths reached. Change a
    binding while keeping both the reachable paths and signature text

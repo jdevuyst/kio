@@ -31,6 +31,7 @@ use crate::span::Span;
 /// open token plus a `None` closer; downstream phases see the
 /// open token and the recovery boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(serde::Serialize, serde::Deserialize))]
 pub enum SkeletonNode {
     Leaf(Token),
     Group {
@@ -54,6 +55,7 @@ pub enum SkeletonNode {
 
 /// Which delimiter pair opened the group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(serde::Serialize, serde::Deserialize))]
 pub enum GroupKind {
     Paren,
     Brace,
@@ -65,6 +67,7 @@ pub enum GroupKind {
 /// any `import` statements, and one node per item, separated by
 /// statement boundaries.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(serde::Serialize, serde::Deserialize))]
 pub struct SkeletonFile {
     pub children: Vec<SkeletonNode>,
     /// Trivia after the last meaningful token, before end-of-file.

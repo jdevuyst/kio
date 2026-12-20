@@ -340,8 +340,7 @@ source {
 ```
 
 **A git dependency is fetched and pinned.** Resolving a `git` source clones the
-repository into a per-user cache (`$KIO_CACHE_HOME`, falling back to
-`$XDG_CACHE_HOME/kio` and then `$HOME/.cache/kio`), content-addressed by the URL,
+repository into the [per-user Git cache](cli.md#kio-cache-path), keyed by the URL,
 checks out the commit the `ref` resolves to, and locates the `*.pkg.kio` in the
 checked-out tree — which then re-roots exactly like a local `path` dependency.
 With `path ()` or without `path`, discovery requires a unique package manifest

@@ -31,6 +31,7 @@ Treat generated files as deliverables unless their removal is in scope.
 | Package checks, typed modules, equivalence, IR, emitted code, artifacts and documentation snippets in the configured package cache | [`kio cache gc pkg` or `kio cache clear pkg`](../../specs/cli.md#kio-cache-subcommand) | Shared roots, unrelated or unrecognized files |
 | Materialized dependency copies in the package | [`kio clean dep`](../../specs/cli.md#kio-clean-dep) | Declarations, locks, edits and tracked sources |
 | Git downloads and license catalog in the per-user dependency store | [`kio cache info dep` and selected `gc` or `clear` operations](../../specs/cli.md#kio-cache-info) | Other projects and the last offline copy |
+| Saved-file sessions for `check` and `repl` | The process expires after the [idle timeout](../../specs/cli.md#saved-file-sessions). It releases memory and removes its socket and lock. The next owner reclaims an interrupted session's endpoint. | Leave live sessions, settings and REPL history alone. Never clear the socket directory wholesale. |
 | Installed project integrations | [`kio setup --remove`](../../specs/cli.md#kio-setup) | Local edits and unrelated configuration. Keep the repository and license |
 
 ### Checkout and shared stores

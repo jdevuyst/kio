@@ -116,7 +116,11 @@ fn menu_keybindings() -> reedline::Keybindings {
     keybindings
 }
 
-const HELP_TEMPLATE: &str = "Usage: kio repl [<selector>...]
+const HELP_TEMPLATE: &str = "Usage: kio repl [--linger[=DURATION]] [<selector>...]
+
+Use --linger to share saved-file analysis with kio check. An explicit
+duration such as --linger=5m changes the idle timeout. The prompt keeps
+its own loaded modules. See kio manual cat docs/guides/settings.md.
 
 Open the Kio module inspector — an interactive prompt for loading
 modules from the current directory by their module path (FQN) and
@@ -171,14 +175,13 @@ pub fn run(args: &[String]) -> ExitCode {
         crate::help::print(HELP_TEMPLATE, false);
         return ExitCode::Success;
     }
-    // Reject unknown options (anything starting with `-`); every other
-    // positional is treated as a module selector.
+    let (linger, args) = match crate::cmd::linger::Linger::extract(args) {
+        Ok(parsed) => parsed,
+        Err(code) => return code,
+    };
     let mut selectors: Vec<String> = Vec::new();
     for a in args {
         if let Some(flag) = a.strip_prefix('-') {
-            // `--` and `-h`/`--help` are the only flag shapes accepted;
-            // `-h`/`--help` is handled above, so any flag here is an
-            // unknown option.
             eprintln!("error: `kio repl` does not accept the option `-{flag}`");
             return ExitCode::Usage;
         }
@@ -193,7 +196,7 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
 
-    run_loop(cwd, &selectors)
+    run_loop(cwd, &selectors, linger)
 }
 
 /// The REPL loop.
@@ -206,7 +209,11 @@ pub fn run(args: &[String]) -> ExitCode {
 /// `BufRead`, because reedline unconditionally puts the terminal in
 /// raw mode and errors on a pipe. The two paths share
 /// [`dispatch_line`], so they cannot drift.
-fn run_loop(package_root: PathBuf, selectors: &[String]) -> ExitCode {
+fn run_loop(
+    package_root: PathBuf,
+    selectors: &[String],
+    linger: Option<crate::cmd::linger::Linger>,
+) -> ExitCode {
     let palette = Palette::detect();
     let mut session = Session::new(package_root.clone());
 
@@ -228,7 +235,12 @@ fn run_loop(package_root: PathBuf, selectors: &[String]) -> ExitCode {
     // explicitly asked for a module that isn't there); a type-check
     // failure leaves the REPL interactive so the user can fix the
     // problem and `:load` manually.
-    let banner_loaded = match initial_load(&mut session, selectors) {
+    let first = match linger.map(|option| option.start(&package_root)).transpose() {
+        Ok(request) => request,
+        Err(code) => return code,
+    };
+    session.linger = linger.map(|option| option.rejoin());
+    let banner_loaded = match initial_load(&mut session, selectors, first) {
         Ok(loaded) => Some(loaded),
         Err(InitialLoadError::SelectorMismatch(msg)) => {
             eprintln!("error: {msg}");
@@ -257,7 +269,7 @@ fn run_loop(package_root: PathBuf, selectors: &[String]) -> ExitCode {
 
 /// The interactive (terminal-stdin) loop: a reedline line editor with
 /// the completer / highlighter / hinter / validator installed, history
-/// persisted to the XDG data dir, and the `Signal` match driving
+/// persisted to the local user data directory, and the `Signal` match driving
 /// Ctrl-C / Ctrl-D.
 fn run_loop_interactive(
     mut session: Session,
@@ -271,7 +283,7 @@ fn run_loop_interactive(
     // in-memory editor so the REPL still opens. The history file format
     // is reedline's, not rustyline's: an old rustyline history file at
     // the same path is overwritten, not read.
-    let mut line_editor = match history_file_path()
+    let mut line_editor = match crate::user_paths::history()
         .and_then(|path| FileBackedHistory::with_file(HISTORY_CAPACITY, path).ok())
     {
         Some(history) => Reedline::create().with_history(Box::new(history)),
@@ -567,39 +579,6 @@ fn handle_auto_reload(
     }
 }
 
-/// The on-disk history file path: `$XDG_DATA_HOME/kio/history`,
-/// falling back to `$HOME/.local/share/kio/history`. Returns `None`
-/// when neither environment variable is set (history then lives
-/// only in memory for the session).
-fn history_file_path() -> Option<PathBuf> {
-    history_path_from(
-        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from),
-        std::env::var_os("HOME").map(PathBuf::from),
-    )
-}
-
-/// Pure history-path resolution, factored out of [`history_file_path`]
-/// so it can be tested without mutating process environment.
-///
-/// `xdg_data_home` is `$XDG_DATA_HOME` (used only when absolute, per
-/// the XDG Base Directory spec — a relative value is ignored);
-/// `home` is `$HOME`. Returns `None` when neither yields a usable
-/// base directory.
-fn history_path_from(xdg_data_home: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
-    if let Some(xdg) = xdg_data_home
-        && xdg.is_absolute()
-    {
-        return Some(xdg.join("kio").join("history"));
-    }
-    let home = home?;
-    Some(
-        home.join(".local")
-            .join("share")
-            .join("kio")
-            .join("history"),
-    )
-}
-
 /// Print the one-time opening banner.
 ///
 /// The REPL opens on a blank slate: nothing is loaded at startup
@@ -660,13 +639,14 @@ fn print_banner(loaded: Option<&[String]>, available: &[String]) {
 fn initial_load(
     session: &mut Session,
     selectors: &[String],
+    first: Option<crate::cmd::linger::Request>,
 ) -> Result<Vec<String>, InitialLoadError> {
     // Refresh first — this analyses the directory's modules and
     // populates the available-module list (the banner reads it, and
     // selector resolution needs it). A type error leaves the REPL
     // interactive (the user can fix the source and `:load` after), but
     // skip the auto-load: it would just print the same error N times.
-    if let Err(failure) = session.refresh() {
+    if let Err(failure) = session.refresh_with(first.as_ref()) {
         return Err(InitialLoadError::PackageBroken(format!(
             "the directory's modules do not type-check — open the REPL with no loads:\n{}",
             crate::repl_core::commands::render_failure(
@@ -814,44 +794,6 @@ mod tests {
         assert!(!is_state_changing(&Command::Mods));
         assert!(!is_state_changing(&Command::Type("x".to_owned())));
         assert!(!is_state_changing(&Command::Help));
-    }
-
-    // OS-absolute path from slash-separated segments (a leading `/` is
-    // not absolute on Windows, so the XDG branch would be skipped).
-    fn abs(p: &str) -> PathBuf {
-        #[cfg(windows)]
-        {
-            PathBuf::from(format!("C:\\{}", p.replace('/', "\\")))
-        }
-        #[cfg(not(windows))]
-        {
-            PathBuf::from(format!("/{p}"))
-        }
-    }
-
-    #[test]
-    fn history_path_prefers_absolute_xdg_data_home() {
-        let xdg = abs("tmp/xdg-test-data");
-        let p = history_path_from(Some(xdg.clone()), Some(PathBuf::from("/home/user")))
-            .expect("path with XDG set");
-        assert!(p.ends_with("kio/history"));
-        assert!(p.starts_with(&xdg));
-    }
-
-    #[test]
-    fn history_path_falls_back_to_home() {
-        // A relative XDG value is ignored; HOME is used instead.
-        let p = history_path_from(
-            Some(PathBuf::from("relative/path")),
-            Some(PathBuf::from("/home/user")),
-        )
-        .expect("path with HOME set");
-        assert_eq!(p, PathBuf::from("/home/user/.local/share/kio/history"));
-    }
-
-    #[test]
-    fn history_path_none_without_any_env() {
-        assert!(history_path_from(None, None).is_none());
     }
 
     /// The two-line `<context>\nkio> ` shape the reedline `KioPrompt`

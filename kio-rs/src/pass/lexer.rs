@@ -33,6 +33,7 @@ use crate::error::{Error, Fix, FixEdit};
 use crate::span::Span;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(serde::Serialize, serde::Deserialize))]
 pub struct Token {
     pub kind: TokenKind,
     pub span: Span,
@@ -87,6 +88,7 @@ pub enum Trivia {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(serde::Serialize, serde::Deserialize))]
 pub enum TokenKind {
     /// Identifiers and contextual keywords. Includes the item-leading
     /// words (`fn`, `type`, `lit`, `macro`, `op`, `op_macro`, `op_var`,

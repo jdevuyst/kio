@@ -337,6 +337,9 @@ use the specific `kio cache clear` command shown alongside the source.
 
 Runs Kio's typechecker on the current source tree and reports type errors. Does not produce build output. Purely local — no network, no fetching.
 
+Use [`--linger`](#saved-file-sessions) to reuse analysis between checks
+and share it with the REPL. Each invocation still checks saved files.
+
 `kio check` walks the current directory's local source tree: regular `.kio`
 modules, root `*.kio` files, and the package file at the root when one is
 present. A `*.pkg.kio` package file is optional — `kio check` type-checks a
@@ -1074,6 +1077,10 @@ Update**. The extension neither installs nor switches versions automatically.
 
 ## `kio repl [<selector>...]`
 
+Use [`--linger`](#saved-file-sessions) to share saved-file analysis with
+other prompts and checks. Each prompt retains its own loaded modules,
+current module and query state, including after a failed reload.
+
 Opens an interactive prompt for inspecting the Kio modules in a directory — query types and purity, read doc-comments, print canonical source, browse, and navigate cross-references. Modules load by their module path (FQN); a `*.pkg.kio` package file is optional and never gates the REPL. Loading or refreshing a module checks the directory snapshot through parsing, operator folding and surface lowering, name resolution, and Lowered typechecking. Bare-expression queries additionally substitute the recorded completions and validate the resulting Prime artifact; normalization consumes Kio'-shaped terms and uses the host-independent reduction relation. The REPL never executes the package against a host. Every turn is either a *meta-command* (a line beginning with `:`) or a bare-input query classified as a name, expression, and/or loaded module path; bare compound expressions print their synthesized type and residual normal form — the `:t` and `:normalize` views together.
 
 The prompt is two-line: the **current module's path** renders above the `kio>` input symbol — or `(no module — :load <module-path> to begin)` when no module has been loaded yet — so the user always sees which scope a bare-name query resolves against.
@@ -1161,7 +1168,7 @@ loaded providers.
 
 - *Tab completion* offers `:command` spellings (including synonyms) at the start of a line, and the names the session knows — package module paths, loaded modules' item names, and item fully-qualified paths — in argument position. Command and declared-name discovery match *fuzzily*: candidates are ranked by match quality (an exact prefix outranks a case-insensitive prefix, which outranks a substring, which outranks a scattered subsequence), so `fac` finds `factorial`, `i32` finds every `*_i32` function, and `MAIN` finds `demo/main`. The candidate *set* is still the context-appropriate slice — a `:load` argument offers only module paths, never item names — fuzzy matching only ranks within that slice. Expression completion instead respects the language's type/value naming namespaces, lexical scope and parser-established context. Menus bound the displayed portion without discarding later matches. In the terminal, Tab cycles through candidates, Enter accepts a selection and Escape dismisses the menu.
 - *Auto-reload*: a change to any `.kio` file in the directory tree triggers a re-typecheck. The check runs when the next command is submitted, so that command sees the current file contents; on success a `reloaded …` line prints, on failure a diagnostic prints and the session keeps the previous successful analysis. Auto-reload is always on.
-- *History* persists across sessions at `$XDG_DATA_HOME/kio/history`, falling back to `$HOME/.local/share/kio/history`.
+- *History* persists across sessions at `kio/history` under the [local data directory](#user-settings).
 - Output is highlighted for the terminal — types, signatures, source — when standard output is an interactive terminal; it falls back to plain text on a pipe, a redirect, or a `dumb` terminal, and honors the `NO_COLOR` convention.
 
 **Exit codes.**
@@ -1169,6 +1176,64 @@ loaded providers.
 - `0` — a clean exit (`:quit` or end-of-input).
 - `1` (internal-error category) — the interactive terminal could not be opened, or the current directory could not be read.
 - `2` (usage category) — `kio repl` was invoked with an unknown flag, or a startup selector that matches no module.
+
+## Saved-file sessions
+
+`kio check` and `kio repl` accept `--linger` or `--linger=DURATION` once.
+The flag connects to a local process for this project directory and this
+installation of Kio, starting one if necessary. Paths to the same project
+directory resolve to the same project. Separate installations run
+independently. Replacing a compiler starts a new session on the next
+request, even when the version number stays the same. The old process
+can finish its work and expire normally.
+
+Each request for analysis reads the saved sources, including materialized
+dependencies. Reuse must preserve the independent command's results,
+diagnostic locations and order, exit status and visible prompt state.
+The process keeps reusable analysis in memory. It never receives
+unsaved editor text or commands typed at a prompt. A command without
+`--linger` leaves the process and its timer alone.
+
+The idle countdown starts when the last active request finishes. Waiting
+at a REPL prompt does not count as activity. The REPL can rejoin or start
+a session on its next refresh without losing the user's place. A bare
+`--linger` keeps a running session's timeout. When starting one, it uses
+[the configured timeout](#user-settings) or ten minutes by default.
+An explicit duration uses the same syntax as the setting and overrides
+the timeout for the new or running session. It does not edit the file.
+Invalid durations and repeated flags are usage errors (status 2).
+
+## User settings
+
+`kio config path` prints the absolute path of the per-user settings file
+followed by a newline, without opening it. `kio config show` prints the
+effective settings for a new session as TOML, including defaults. Neither
+command creates files or requires a package. The current timeout of a
+running session does not affect the result.
+
+Kio uses these per-user directories. On Linux an absolute
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `XDG_CACHE_HOME` replaces the
+corresponding base directory. Relative overrides are ignored.
+
+| Platform | Configuration | Persistent local data | Disposable cache |
+| --- | --- | --- | --- |
+| Linux | `~/.config` | `~/.local/share` | `~/.cache` |
+| macOS | `~/Library/Application Support` | `~/Library/Application Support` | `~/Library/Caches` |
+| Windows | Roaming AppData | Local AppData | Local AppData |
+
+The file is `kio/settings.toml` under the configuration directory.
+A missing file or setting selects its default. Invalid TOML, an unknown
+key, an invalid value or an unreadable file fails a command that reads
+the settings with status 2. Kio reports the path on standard error.
+Commands that do not use these settings do not read the file.
+
+`linger.idle_timeout` is a string. It defaults to `"10m"`. Use a positive
+whole number of seconds (`s`), minutes (`m`) or hours (`h`) with no spaces
+or sign. The duration in seconds must fit an unsigned 64-bit integer.
+`kio config show` uses the largest of these units that represents the
+duration exactly. This setting never activates a session by itself.
+
+See [Kio settings](../docs/guides/settings.md) for an example.
 
 ## `kio cache <subcommand>`
 
@@ -1218,9 +1283,9 @@ leaves Git downloads available for offline use.
 Each selected directory occupies one line of standard output, with no
 styling or explanatory text. `pkg` and `dep` work before the first
 build or download. Relative package cache paths resolve from the package
-root. `dep` uses the `git-deps` directory under `KIO_CACHE_HOME`, then
-`XDG_CACHE_HOME/kio`, then `HOME/.cache/kio`. Only absolute settings
-are used.
+root. `dep` uses `kio/git-deps` under the [platform cache directory](#user-settings).
+An absolute `KIO_CACHE_HOME` overrides the Kio directory itself, giving
+`$KIO_CACHE_HOME/git-deps`. A relative override is ignored.
 
 ### `kio cache gc`
 
@@ -1330,7 +1395,7 @@ fetch. See the [package path rules](package.md#filesystem-path-conflicts).
 
 Materializes the package's dependencies on their own, **without a build**. For each dependency:
 
-- A remote **`git`** dependency is fetched/cloned into the per-user cache (`$KIO_CACHE_HOME`, falling back to `$XDG_CACHE_HOME/kio` and then `$HOME/.cache/kio`), its commit is resolved and recorded in a committed `<local>.lock.kio` (on the first, unlocked resolve), the commit is checked out, and its modules are re-rooted under the `<local>/…` prefix. **An existing lockfile is honored** — a locked git dependency uses its locked commit, with **no re-resolution** — so `kio dep fetch` is reproducible (re-pinning a locked dependency is `kio dep update`'s job, not `fetch`'s).
+- A remote **`git`** dependency is fetched/cloned into the [per-user Git cache](#kio-cache-path), its commit is resolved and recorded in a committed `<local>.lock.kio` (on the first, unlocked resolve), the commit is checked out, and its modules are re-rooted under the `<local>/…` prefix. **An existing lockfile is honored** — a locked git dependency uses its locked commit, with **no re-resolution** — so `kio dep fetch` is reproducible (re-pinning a locked dependency is `kio dep update`'s job, not `fetch`'s).
 - A local **`path`** dependency is materialized as usual (re-rooted under `<local>/…`); it carries no lock.
 
 A Git source's optional `path` selects an exact `*.pkg.kio` manifest relative

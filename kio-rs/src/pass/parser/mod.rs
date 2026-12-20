@@ -80,7 +80,9 @@ pub(crate) fn source_existential_let(expr: &crate::ast::Expr) -> Option<SourceEx
 /// end-of-file comment. Used by the full-file parse entry points;
 /// the token-stream-only helpers that don't build a `Module` keep
 /// the plain [`lex`] + [`crate::pass::tree_skeleton::build`] path.
-fn lex_and_build(source: &str) -> Result<crate::pass::tree_skeleton::SkeletonFile, Error> {
+pub(crate) fn lex_and_build(
+    source: &str,
+) -> Result<crate::pass::tree_skeleton::SkeletonFile, Error> {
     let (tokens, trailing) = lex_with_trailing(source)?;
     Ok(crate::pass::tree_skeleton::build_with_trailing(
         tokens, trailing,
@@ -290,7 +292,14 @@ pub fn parse_module_file(source: &str) -> Result<ModuleFile, Error> {
 /// body — the per-item bodies are forced lazily on demand.
 pub fn parse_module_file_lazy(source: &str) -> Result<ModuleFile, Error> {
     let skeleton = lex_and_build(source)?;
-    let mut parser = Parser::new_lazy(&skeleton, source.len());
+    parse_lazy_skeleton(&skeleton, source.len())
+}
+
+pub(crate) fn parse_lazy_skeleton(
+    skeleton: &crate::pass::tree_skeleton::SkeletonFile,
+    source_len: usize,
+) -> Result<ModuleFile, Error> {
+    let mut parser = Parser::new_lazy(skeleton, source_len);
     let modules = parser.module_file_lazy()?;
     parser.expect_eof()?;
     Ok(modules)

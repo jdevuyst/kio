@@ -115,6 +115,13 @@ functions and contracts supplied by external bodies. Show how a wrong
 result would fail the check. A gap in a required proof remains open
 until covered.
 
+For every command offering `--linger`, prove that shared and independent
+execution have the same observable results on the same inputs. Cover
+edits to dependencies, errors, warnings, diagnostics, exit status and any
+private state carried between requests. Identify intentional differences,
+establish the premises of the [shared proof](../../verification/lean/KioSurface/Saved.md)
+at each caller and link the evidence from the proof index.
+
 For a new cache, state when reuse is equivalent to recomputation. Revisit the
 argument when its keys, dependencies, invalidation or publication rules
 change. Check each reuse path and its callers against the applicable cache

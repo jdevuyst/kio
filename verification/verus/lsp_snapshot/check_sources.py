@@ -8,7 +8,12 @@ root = Path(sys.argv[1])
 expected = {
     "kio-rs/src/package_collection.rs": {
         "package_source_paths": "30ebb2bf16f9e632d953c7175071df82b3fa2cf7d5eaef3b34f8992abe2c5b3c",
-        "module::parse_package_files": "326cf66715374ff3f4dd12d6fd015b26de7c11e9f8c48109c88ace322629332f",
+        # Follow the editor into the common file inventory. Its overlay
+        # is authoritative and it never joins a saved-file session.
+        "module::walk_with_overlay": "90146a36b70400a9082d38aa9defaf70da8fed2b1a7a904a3afdb60ea9af0777",
+        "module::walk_inputs": "85c6a502bd073998dda27863e4af0dab19356c9cc936a4997370aa15c793befc",
+        "module::parse_package_files": "7cc9921804d60d024dc776d147ff39c0290474f5e9f5adc081484888a009d2f5",
+        "module::parse_package_sources": "0c022f114293e22c9aba8b69d4580753dc0576e42f2d55fbca4f72332729ab21",
         # Both package analysis and rename validation must visit every
         # package directory. Documentation has a separate filtered walk.
         "collect_kio_files": "706c3b86021469e740092bab43a2880678f8bcfa2cc78d471e6e2e599761d1dd",

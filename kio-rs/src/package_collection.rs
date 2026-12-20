@@ -562,6 +562,15 @@ pub fn walk_with_overlay(
     cwd: &Path,
     overlay: &SourceOverlay,
 ) -> Result<ParsedPackageCollection, (WalkError, BTreeMap<PathBuf, String>)> {
+    walk_inputs(cwd, overlay, None)
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn walk_inputs(
+    cwd: &Path,
+    overlay: &SourceOverlay,
+    request: Option<&crate::cmd::linger::Request>,
+) -> Result<ParsedPackageCollection, (WalkError, BTreeMap<PathBuf, String>)> {
     let root = match overlay.complete_root_for(cwd) {
         Some(root) => root,
         None => canonicalize(cwd).map_err(|source| {
@@ -574,8 +583,13 @@ pub fn walk_with_overlay(
             )
         })?,
     };
-    match parse_package_files(&root, overlay) {
-        Ok(parsed) => Ok(parsed_collection(root, parsed)),
+    match parse_package_sources(&root, overlay, request) {
+        Ok(parsed) => {
+            if let Some(request) = request {
+                request.parsed(&parsed);
+            }
+            Ok(parsed_collection(root, parsed))
+        }
         Err(error) => Err((error, BTreeMap::new())),
     }
 }
@@ -641,6 +655,15 @@ pub(crate) fn package_source_paths(root: &Path) -> Result<Vec<PathBuf>, WalkErro
 
 #[cfg(feature = "cli")]
 fn parse_package_files(root: &Path, overlay: &SourceOverlay) -> Result<ParsedPackage, WalkError> {
+    parse_package_sources(root, overlay, None)
+}
+
+#[cfg(feature = "cli")]
+fn parse_package_sources(
+    root: &Path,
+    overlay: &SourceOverlay,
+    request: Option<&crate::cmd::linger::Request>,
+) -> Result<ParsedPackage, WalkError> {
     let files = if overlay.is_complete_for(root) {
         overlay.kio_files_under(root)
     } else {
@@ -649,11 +672,17 @@ fn parse_package_files(root: &Path, overlay: &SourceOverlay) -> Result<ParsedPac
         files
     };
 
-    parse_package_file_list(root, overlay, &files, None)
+    if let Some(request) = request {
+        parse_package_file_list_with_parser(root, overlay, &files, None, |_, source| {
+            request.parse(source)
+        })
+    } else {
+        parse_package_file_list(root, overlay, &files, None)
+    }
 }
 
 #[cfg(feature = "cli")]
-fn parse_package_manifest(
+pub(crate) fn parse_package_manifest(
     path: &Path,
     source: &str,
 ) -> Result<PackageFileEntry<Surface>, WalkError> {

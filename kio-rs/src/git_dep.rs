@@ -7,8 +7,7 @@
 //! owns the fetch-and-pin half:
 //!
 //! - **Cache home.** Clones live under `$KIO_CACHE_HOME/git-deps/`,
-//!   falling back to `$XDG_CACHE_HOME/kio/git-deps/` and then
-//!   `$HOME/.cache/kio/git-deps/`, mirroring the REPL's XDG resolution.
+//!   or under `kio/git-deps/` in the platform cache directory.
 //! - **Content addressing.** Each URL gets its own subtree keyed by a
 //!   readable name and URL digest (`<cache>/git-deps/<name>-<digest>/`): a bare mirror
 //!   clone at `repo.git`, plus one checked-out worktree per resolved
@@ -39,6 +38,7 @@ use crate::file_kind;
 use crate::pass::resolve::LocatedError;
 use crate::path_display::DisplayPath;
 use crate::span::Span;
+use crate::user_paths::cache as cache_home;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GitAcquisition {
@@ -78,7 +78,7 @@ pub(crate) fn prepare_git_dependency(
 ) -> Result<GitResolution, LocatedError> {
     let cache_root = cache_home().ok_or_else(|| {
         source_error(dep_file_path, source.url_span, format!(
-            "dependency `{local_name}`: cannot resolve a git-clone cache directory — set `$KIO_CACHE_HOME`, `$XDG_CACHE_HOME`, or `$HOME`"
+            "dependency `{local_name}`: cannot resolve a git-clone cache directory — set `KIO_CACHE_HOME` to an absolute path"
         ))
     })?;
     prepare_git_dependency_in(
@@ -302,7 +302,7 @@ pub fn update_git_lock(
     let cache_root = cache_home().ok_or_else(|| {
         dep_err(format!(
             "dependency `{local_name}`: cannot resolve a git-clone cache directory — set \
-             `$KIO_CACHE_HOME`, `$XDG_CACHE_HOME`, or `$HOME`"
+             `KIO_CACHE_HOME` to an absolute path"
         ))
     })?;
     let url_dir = cache_root.join("git-deps").join(store::key(url));
@@ -487,42 +487,6 @@ fn short(commit: &str) -> &str {
     } else {
         commit
     }
-}
-
-/// The per-user git-clone cache directory: `$KIO_CACHE_HOME`, falling
-/// back to `$XDG_CACHE_HOME/kio` and then `$HOME/.cache/kio`. `None`
-/// when none of the three environment variables yields an absolute base
-/// (the XDG spec ignores a relative `$XDG_CACHE_HOME`).
-fn cache_home() -> Option<PathBuf> {
-    cache_home_from(
-        std::env::var_os("KIO_CACHE_HOME").map(PathBuf::from),
-        std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from),
-        std::env::var_os("HOME").map(PathBuf::from),
-    )
-}
-
-/// Pure cache-home resolution, factored out of [`cache_home`] so it can
-/// be unit-tested without mutating the process environment. `$KIO_CACHE_HOME`
-/// wins when absolute; otherwise `$XDG_CACHE_HOME/kio` when `$XDG_CACHE_HOME`
-/// is absolute (per the XDG Base Directory spec a relative value is
-/// ignored); otherwise `$HOME/.cache/kio`.
-fn cache_home_from(
-    kio_cache_home: Option<PathBuf>,
-    xdg_cache_home: Option<PathBuf>,
-    home: Option<PathBuf>,
-) -> Option<PathBuf> {
-    if let Some(k) = kio_cache_home
-        && k.is_absolute()
-    {
-        return Some(k);
-    }
-    if let Some(xdg) = xdg_cache_home
-        && xdg.is_absolute()
-    {
-        return Some(xdg.join("kio"));
-    }
-    let home = home?;
-    Some(home.join(".cache").join("kio"))
 }
 
 /// A filesystem-safe, collision-resistant key for a clone URL. BLAKE3 of
@@ -1435,59 +1399,6 @@ mod tests {
                 "{selector}"
             );
         }
-    }
-
-    // Build an OS-absolute path from slash-separated segments, so these
-    // tests exercise `is_absolute()` correctly on Windows too (where a
-    // leading `/` is not absolute).
-    fn abs(p: &str) -> PathBuf {
-        #[cfg(windows)]
-        {
-            PathBuf::from(format!("C:\\{}", p.replace('/', "\\")))
-        }
-        #[cfg(not(windows))]
-        {
-            PathBuf::from(format!("/{p}"))
-        }
-    }
-
-    #[test]
-    fn cache_home_prefers_kio_cache_home_when_absolute() {
-        let got = cache_home_from(
-            Some(abs("abs/kio-cache")),
-            Some(abs("abs/xdg")),
-            Some(abs("home/u")),
-        );
-        assert_eq!(got, Some(abs("abs/kio-cache")));
-    }
-
-    #[test]
-    fn cache_home_ignores_relative_kio_cache_home() {
-        // A relative `$KIO_CACHE_HOME` is ignored; resolution falls
-        // through to `$XDG_CACHE_HOME/kio`.
-        let got = cache_home_from(
-            Some(PathBuf::from("relative/cache")),
-            Some(abs("abs/xdg")),
-            Some(abs("home/u")),
-        );
-        assert_eq!(got, Some(abs("abs/xdg").join("kio")));
-    }
-
-    #[test]
-    fn cache_home_falls_back_to_xdg_then_home() {
-        assert_eq!(
-            cache_home_from(None, Some(abs("abs/xdg")), None),
-            Some(abs("abs/xdg").join("kio"))
-        );
-        assert_eq!(
-            cache_home_from(None, None, Some(abs("home/u"))),
-            Some(abs("home/u").join(".cache").join("kio"))
-        );
-        assert_eq!(
-            cache_home_from(None, Some(PathBuf::from("relative")), None),
-            None
-        );
-        assert_eq!(cache_home_from(None, None, None), None);
     }
 
     #[test]

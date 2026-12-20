@@ -30,6 +30,19 @@ which carry data. Follow the [CLI contract](../../specs/cli.md) and the
 
 Exercise the changed paths using the [CLI output audit](../skills/audit-cli-output/SKILL.md#b-general-output-status-progress-result-repl-doclsp).
 
+## User settings and storage
+
+Get the maintainer’s explicit approval of each new user setting’s exact
+key and value format. Keep the parser, defaults, `kio config show`,
+[CLI specification](../../specs/cli.md#user-settings), command help and
+[settings guide](../../docs/guides/settings.md) in sync. Test missing,
+malformed and unknown settings. Reading settings must be side-effect free.
+
+Resolve Kio’s per-user paths in [user_paths.rs](../../kio-rs/src/user_paths.rs)
+with the `dirs` crate. Distinguish user configuration, persistent local data
+and disposable caches. Check overrides and native paths on each supported
+platform. Keep package outputs and CI tool stores independent of these paths.
+
 ## Filesystem path conflicts
 
 Treat every package output directory as an owned tree. Register each new kind

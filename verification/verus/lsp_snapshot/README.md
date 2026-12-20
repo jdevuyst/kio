@@ -67,6 +67,12 @@ the editor, even if its disk copy differs. If any check fails, the server
 withholds the answer and schedules analysis. The [rename handler](../../../kio-rs/src/lsp/mod.rs)
 also rechecks closed edit targets before returning them.
 
+The source guard follows `walk_with_overlay` through `walk_inputs` to
+`parse_package_sources`. A complete editor overlay supplies the file list.
+Otherwise the walk sorts the disk inventory before reading the files.
+The editor passes no saved-file session. The choice of parser for other
+callers comes after this inventory decision.
+
 `rename_sees_fresh_inputs` proves that these tests imply equality of the
 entire input map and therefore agreement for any deterministic query on
 that map. `prepare_model.py` removes the size and byte checks separately.

@@ -40,7 +40,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::ast::{ImportKind, Module, Surface};
-use crate::cmd::check::{AnalysisFailure, LspAnalysis, analyze_workspace_at_with_overlay_lsp};
+use crate::cmd::check::{AnalysisFailure, LspAnalysis, analyze_saved_session};
+use crate::cmd::linger::{Linger, Request};
 use crate::error::Error;
 use crate::package_collection::SourceOverlay;
 use crate::pass::resolve::LocatedError;
@@ -121,6 +122,7 @@ pub struct Session {
     /// Source overlay used for analysis. Empty for disk-backed terminal
     /// sessions; complete for browser/in-memory sessions.
     source_overlay: SourceOverlay,
+    pub(crate) linger: Option<Linger>,
     /// Loaded modules keyed by slash path.
     loaded: BTreeMap<String, LoadedModule>,
     /// Slash path of the current module, or `None` when no explicit
@@ -152,6 +154,7 @@ impl Session {
         Self {
             package_root,
             source_overlay: SourceOverlay::empty(),
+            linger: None,
             loaded: BTreeMap::new(),
             current: None,
             next_seq: 0,
@@ -166,6 +169,7 @@ impl Session {
         Self {
             package_root: package_root.clone(),
             source_overlay: SourceOverlay::complete(package_root, files),
+            linger: None,
             loaded: BTreeMap::new(),
             current: None,
             next_seq: 0,
@@ -263,18 +267,35 @@ impl Session {
         Ok(())
     }
 
+    #[cfg(feature = "repl")]
+    pub(crate) fn refresh_with(
+        &mut self,
+        request: Option<&Request>,
+    ) -> Result<(), AnalysisFailure> {
+        *self = self.refreshed_with(request)?;
+        Ok(())
+    }
+
     /// Recompute the implicit modules from the new imports. Replaying
     /// explicit loads in order preserves the current module and gives a
     /// shared dependency its most recent remaining owner.
     pub(super) fn refreshed(&self) -> Result<Self, AnalysisFailure> {
+        let request = self
+            .linger
+            .and_then(|option| option.start(&self.package_root).ok());
+        self.refreshed_with(request.as_ref())
+    }
+
+    fn refreshed_with(&self, request: Option<&Request>) -> Result<Self, AnalysisFailure> {
         let root = self
             .source_overlay
             .complete_root_for(&self.package_root)
             .or_else(|| std::fs::canonicalize(&self.package_root).ok())
             .unwrap_or_else(|| self.package_root.clone());
-        let analysis = analyze_workspace_at_with_overlay_lsp(&root, &self.source_overlay)?;
+        let analysis = analyze_saved_session(&root, &self.source_overlay, request)?;
         let mut candidate = Self::new(self.package_root.clone());
         candidate.source_overlay = self.source_overlay.clone();
+        candidate.linger = self.linger;
         candidate.next_expr_counter = self.next_expr_counter;
         for (path, source) in &analysis.sources {
             if let Some(fp) = fingerprint_for(path, source) {

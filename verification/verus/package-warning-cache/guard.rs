@@ -121,6 +121,18 @@ proof fn lookup_warnings(selection: u8, exact: Option<Seq<SourceRecord>>, full: 
     INSERT_ENTRY_LOOKUP
 }
 
+// Source identity here covers the complete read for this request, including
+// materialized dependencies. The caller supplies a current disk lookup.
+fn saved_hit(skip_ok: bool, caches_enabled: bool, current: u64, previous: u64,
+    manifest: Option<()>, layout: Option<()>, enabled: Option<()>,
+    candidate: Option<u64>) -> (out: Option<u64>)
+    ensures out == (if skip_ok && caches_enabled && current == previous
+        && manifest.is_some() && layout.is_some() && enabled.is_some()
+        { candidate } else { None }),
+{
+    INSERT_SAVED_HIT
+}
+
 // The visible mask is derived from the warning kinds admitted by this build.
 proof fn source_request(report: bool, operational_only: bool, visible_mask: u8) -> (mask: u8)
     ensures mask == (if report && !operational_only { ALL } else { visible_mask }),

@@ -136,6 +136,39 @@ def partial_receipt(source):
     return f"bits < ALL && {predicate} && valid_entry"
 
 
+def saved_check(source):
+    # The on-disk lookup below has its own proof. Keep the extra short-circuit
+    # decisions here, abstracting a file walk and cache entry by their results.
+    code = compact(re.sub(r"//[^\n]*", "", source))
+    body = section(code, "fn checked_snapshot<P: Pipeline>(", "fn read_saved_sources(")
+    body = body.split(once(body, "DeserializeOwned, { "), 1)[1]
+    before, inputs = body.split(once(body, "let mut manifests = "), 1)
+    before = before.replace(once(before, "let hash = crate::cache::package_check::source_hash(sources);"), "")
+    before = before.replace(once(before, "hash.as_str()"), "current")
+    manifest, checks = inputs.split(once(inputs, "let build = manifest.package_file.build.as_ref()?;"), 1)
+    once(manifest, "let (file, text) = manifests.next()?; if manifests.next().is_some() { return None; }")
+    once(manifest, "package_collection::parse_package_manifest(file, text).ok()?;")
+    guards, state = checks.split(once(checks, "let root_key = PackageKey"), 1)
+    guards = guards.replace(once(guards, "crate::output_layout::Layout::check(root, build).ok()"), "layout")
+    guards = guards.replace(once(guards, "let cache_root = crate::cache::roots::configured_root(root, build)"), "enabled")
+    once(state, "source_hashes: BTreeMap::from([(root_key.clone(), hash)])")
+    once(state, "cache_roots: crate::cache::roots::SemanticCacheRoots::single(root_key.clone(), cache_root)")
+    once(state, "cache_tag: PipelineTag::new(P::CACHE_TAG)")
+    lookup = section(state, "let entry = ", "if std::env::var_os")
+    call = "state.load_entry::<P::LoweredPhase>(&state.cache(&root_key), &root_key, selection)"
+    lookup = lookup.replace(once(lookup, call), "candidate")
+    once(state, "Some(TypedPackageCollection { root_key, root_package: None, warnings: entry.warnings, "
+         "operational_warnings: Default::default(), })")
+    start = section(code, "fn analyze_in_session(", "let cached = match prime_only")
+    policy = section(start, "let caches_enabled = crate::cache::policy::caches_enabled(); if ",
+                     "&& let Some(previous)")
+    once(start, "&& let Some(sources) = read_saved_sources(&canonical)")
+    for pipeline in ["Prime", "Full"]:
+        once(code, f"checked_snapshot::<{pipeline}Pipeline>(&canonical, &sources, previous, selection)")
+    return (f"if !({policy}) {{ return None; }} {before} manifest?; {guards} "
+            f"let entry = {lookup} Some(entry)")
+
+
 def warning_selection(source):
     stage = section(compact(source), "let package_check_lookup_start = Instant::now(); ",
                     " let pipeline_typecheck = pipeline_typecheck_start.elapsed();")
@@ -391,6 +424,7 @@ def main():
     template = source_request(template).replace("INSERT_MODULE_DECISION", module_fact_decision(workspace))
     template = template.replace("INSERT_PARTIAL_RECEIPT", partial_receipt(workspace))
     template = template.replace("INSERT_ENTRY_LOOKUP", entry_lookup(workspace))
+    template = template.replace("INSERT_SAVED_HIT", saved_check(workspace))
     graph = (RUST / "unused_code/reachability.rs").read_text()
     declaration, ordering = declaration_policy(graph)
     template = template.replace("INSERT_DECLARATION", declaration).replace("INSERT_ORDER", ordering)
@@ -400,6 +434,10 @@ def main():
         root = Path(temp)
         verify(verus, root, "package_warning_cache", model, True)
         for name, old, new in (
+            ("accept_edited_sources", "if current != previous", "if current == previous"),
+            ("ignore_output_alias", "layout?;", ""),
+            ("accept_disabled_root", "enabled?;", ""),
+            ("override_typed_consumer", "if !(skip_ok && caches_enabled)", "if !caches_enabled"),
             ("documentation_keeps_code_live", "if source_live || underscored { return None; }", "if source_live || underscored || note.is_some() { return None; }"),
             ("warn_about_ignored_declaration",
              "if !(match kind { Kind::Private => private_selected, Kind::Scoped => scoped_selected }) { return None; }",
@@ -443,6 +481,9 @@ def main():
                expected_goal="matches_snapshot(chain[0].header, Identity")
 
         for name, project, old, new in (
+            ("ignore_selected_warnings", saved_check,
+             "state.load_entry::<P::LoweredPhase>(&state.cache(&root_key), &root_key, selection)?",
+             "state.load_entry::<P::LoweredPhase>(&state.cache(&root_key), &root_key, SourceWarningSelection::ALL)?"),
             ("file_exists_as_receipt", partial_receipt,
              ".lookup::<P>(&self.cache_key(key, candidate))\n                        .ok()"
              "\n                        .flatten()\n                        .is_some()",

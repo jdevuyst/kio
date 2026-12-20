@@ -702,9 +702,9 @@ fn repl_piped_stdin_does_not_require_tty() {
 }
 
 #[test]
-fn repl_history_persists_with_reedline() {
+fn piped_repl_omits_history_and_reedline_can_persist_it() {
     // The interactive path persists history to
-    // `$XDG_DATA_HOME/kio/history` via reedline's `FileBackedHistory`,
+    // the platform data directory via reedline's `FileBackedHistory`,
     // which appends entries as they are submitted. The smoke harness
     // drives *piped* stdin (no TTY), where history is intentionally off
     // — reedline is never constructed, so no history file is written —
@@ -720,16 +720,23 @@ fn repl_history_persists_with_reedline() {
     //     loudly even without a terminal.
     use reedline::{FileBackedHistory, History, HistoryItem, SearchQuery};
 
-    let data_home = TempPackage::new("histxdg");
+    let home = TempPackage::new("history");
+    let data_home = if cfg!(target_os = "macos") {
+        home.path().join("Library/Application Support")
+    } else {
+        home.path().join("data")
+    };
     let pkg = minimal_package("histpkg");
 
-    // (1) A piped session leaves no history file under XDG_DATA_HOME.
+    // (1) On Unix we can redirect the platform data directory to the
+    // fixture. Windows gets its known folders from the user's profile.
     let mut child = Command::new(test_binary!("kio"))
         .arg("repl")
         .current_dir(pkg.path())
         .env("TERM", "dumb")
         .env("NO_COLOR", "1")
-        .env("XDG_DATA_HOME", data_home.path())
+        .env("HOME", home.path())
+        .env("XDG_DATA_HOME", &data_home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -742,7 +749,8 @@ fn repl_history_persists_with_reedline() {
     }
     let status = child.wait().expect("wait for kio repl");
     assert!(status.success(), "piped session should exit zero");
-    let history_path = data_home.path().join("kio").join("history");
+    let history_path = data_home.join("kio/history");
+    #[cfg(unix)]
     assert!(
         !history_path.exists(),
         "piped stdin keeps history off — no file should be written at {}",
@@ -2175,6 +2183,16 @@ fn repl_normalizes_around_opaque_host_results() {
 
 #[test]
 fn repl_reload_failure_keeps_queries_together_until_recovery() {
+    reload_failure_and_recovery(&[]);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn shared_reload_failure_keeps_queries_together_until_recovery() {
+    reload_failure_and_recovery(&["--linger=30s"]);
+}
+
+fn reload_failure_and_recovery(flags: &[&str]) {
     let pkg = TempPackage::new("reload-snapshots");
     let main = "mod demo/main; import rates as r; pure fn invoice() -> r.String { r.currency() }";
     let rates = r#"mod rates; pub host type String role(str);
@@ -2182,7 +2200,7 @@ pub pure fn currency() -> String { "USD" }
 pub pure fn probe() -> . { () }"#;
     pkg.write("demo/main.kio", main);
     pkg.write("rates.kio", rates);
-    let mut repl = AutoReloadRepl::start(pkg.path());
+    let mut repl = AutoReloadRepl::with_flags(pkg.path(), flags);
 
     // Break the importer first. No intermediate save can publish EUR.
     let path = pkg.path().join("demo/main.kio");
@@ -2331,6 +2349,25 @@ fn rewrite_with_distinct_mtime(path: &Path, content: &str) {
     assert_ne!(fs::metadata(path).unwrap().modified().unwrap(), previous);
 }
 
+#[cfg(any(unix, windows))]
+#[test]
+fn sharing_saved_sources_keeps_each_prompts_current_module_private() {
+    let pkg = minimal_package("prompt-isolation");
+    pkg.write("other.kio", "mod other; pub fn other() -> . { () }");
+    let start = || AutoReloadRepl::with_flags(pkg.path(), &["--linger=30s"]);
+    let mut first = start();
+    let mut second = start();
+    first.send(":load other");
+    first.wait_for("loaded other", false);
+    second.send(":mods");
+    second.wait_for("* demo/main", false);
+    first.send(":mods");
+    first.wait_for("* other", false);
+    let output = second.finish();
+    assert!(!output.contains("* other"), "{output}");
+    first.finish();
+}
+
 struct AutoReloadRepl {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -2340,11 +2377,16 @@ struct AutoReloadRepl {
 
 impl AutoReloadRepl {
     fn start(package: &Path) -> Self {
+        Self::with_flags(package, &[])
+    }
+
+    fn with_flags(package: &Path, flags: &[&str]) -> Self {
         let capture = TempPackage::new("auto-reload-output");
         // Regular files avoid pipe backpressure and make every output read
         // finite, including failure capture when the child never exits.
         let mut child = Command::new(test_binary!("kio"))
             .arg("repl")
+            .args(flags)
             .current_dir(package)
             .env("TERM", "dumb")
             .env("NO_COLOR", "1")

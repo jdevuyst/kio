@@ -133,6 +133,18 @@ records and human output across disabled, first-write and hit paths.
 
 ## Checked correspondence
 
+For a [saved-file session](../../lean/KioSurface/Saved.md), the verifier
+extracts the extra conditions from `analyze_in_session` and
+`checked_snapshot`. It checks the source comparison, the requirement
+for a current manifest, physical layout and cache root, and the decision
+to require a typed result. The warning vector comes from the ordinary
+lookup under the current selection. The model treats source fingerprints
+and complete returned vectors as opaque identities. It assumes the caller
+provides the current source inventory and the filesystem checks report
+their results faithfully. Negative controls accept an edited source or
+an invalid layout, bypass a disabled cache, skip a typed consumer and
+ignore the current warning selection.
+
 The Verus program reads decisions from the current `validate_header`,
 workspace warning selection and warning exit policy. The projection models
 parsed header fields as optional opaque identities. It models decoded warning

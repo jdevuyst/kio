@@ -57,7 +57,7 @@ pub(super) const COMMANDS: &[Subcommand] = &[
         group: Group::Development,
         summary: "Typecheck a package or selected modules",
         prime: true,
-        flags: &["--deny-warnings", "--ignore-warning"],
+        flags: &["--deny-warnings", "--ignore-warning", "--linger"],
         subs: &[],
     },
     Subcommand {
@@ -114,6 +114,14 @@ pub(super) const COMMANDS: &[Subcommand] = &[
         subs: &["check", "fmt", "build"],
     },
     Subcommand {
+        name: "config",
+        group: Group::Tools,
+        summary: "Locate or show your settings",
+        prime: false,
+        flags: &[],
+        subs: &["path", "show"],
+    },
+    Subcommand {
         name: "cache",
         group: Group::Package,
         summary: "Inspect package caches and shared Git downloads",
@@ -152,7 +160,7 @@ pub(super) const COMMANDS: &[Subcommand] = &[
         group: Group::Tools,
         summary: "Explore modules and expressions interactively",
         prime: false,
-        flags: &[],
+        flags: &["--linger"],
         subs: &[],
     },
     Subcommand {
