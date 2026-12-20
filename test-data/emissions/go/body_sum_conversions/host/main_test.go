@@ -16,7 +16,7 @@ func TestBodySums(t *testing.T) {
     p.Api.IgnoredSecond()
     if got := fmt.Sprint(h.events); got != "[load count-in]" { t.Fatalf("second: %s", got) }
     h.events = nil
-    p.Api.SaveSpine(k.SaveSpineArg0[int, int]{})
+    p.Api.SaveSpine(k.SaveSpineValue[int, int]{})
     if got := fmt.Sprint(h.events); got != "[number-in save]" { t.Fatalf("save spine: %s", got) }
     h.events = nil
     p.Api.IgnoredSpine()

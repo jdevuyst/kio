@@ -26,9 +26,9 @@ assert_go_deprecated() {
 }
 
 for declaration in \
-  'type ArchivedArg1' \
-  'func NewArchivedArg1Case1' \
-  'func NewArchivedArg1Case2' \
+  'type ArchivedValue' \
+  'func NewArchivedValueCase1' \
+  'func NewArchivedValueCase2' \
   'type ArchivedResult' \
   'func NewArchivedResultCase1' \
   'func NewArchivedResultCase2' \
@@ -39,12 +39,12 @@ do
   assert_go_deprecated out/go/ffi.go "$declaration"
 done
 for declaration in \
-  'type Sum_Row' \
+  'type SumRow' \
   'type Sum[' \
-  'type KioSum_K0_Case' \
-  'type KioSum_K1_Case' \
-  'func NewKioSum_K0' \
-  'func NewKioSum_K1'
+  'type SumCase1' \
+  'type SumCase2' \
+  'func NewSumCase1' \
+  'func NewSumCase2'
 do
   assert_go_deprecated out/go/shapes.go "$declaration"
 done

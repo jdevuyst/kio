@@ -110,8 +110,10 @@ types explicitly; two declarations do not collapse merely because both use the
 same Kio role or the same underlying Go representation.
 
 Generic exported methods accept ordinary Go values and infer their Go type
-arguments where possible. The generated `Index_...` and site-specific index
-aliases support explicitly selected typed views. A parameterized host
+arguments where possible. Use an index when you need to write the type of
+a prepared value. For example, if `Number` is represented by `int`, its
+prepared type is `Prepared[NumberIndex[int]]`. A callback named `notify`
+in `send_to` can have the type `SendToNotify` and index `SendToNotifyIndex`. A parameterized host
 declaration has its own generated carrier named after the source declaration.
 
 ## Loading the package
@@ -221,7 +223,7 @@ a generic host function returns its payload. See the
 
 A generic host-interface method has no Go method-local type parameters.
 Its unselected payload argument is `Value`; an application such as `Box[A]`
-uses `Box[KioErasedIndex_S]` in that method's signature.
+uses `Box[ErasedIndex]` in that method's signature.
 Follow the generated method signature and keep erased storage consistent
 with the Kio type promised by that operation. Generic exports and public
 members that use a variable as an exact nominal carrier argument retain
@@ -385,10 +387,18 @@ to the package leaves these two spellings unchanged.
   first arm this gives you a usable sum. For an opaque first arm, obtain
   the nominal from the package and pass it to the named case constructor.
 
+When several functions use the same fields or cases in the same order,
+you can use one generic type across them. For example, a product with
+fields `Label` and `Rank` uses `LabelRankProduct[A, B]`. A sum with those
+cases uses `KioSum[LabelRankRow[A, B]]`. To construct the second case,
+call `NewSumRank[LabelRankRow[A, B]](b)`. Its case type is
+`SumRankCase[LabelRankRow[A, B], B]`. Look in `shapes.go` for the exact
+names if another declaration has the same spelling.
+
 When defining a generic Go helper that chooses both sides of a positional
 sum itself, name its value `Sum[A, B]`. To construct the first arm use
-`NewKioSum_K0[Sum_Row[A, B]](a)`. Recover it from `value.Case()` with the
-case type `KioSum_K0_Case[Sum_Row[A, B], A]` and call `.Value()`.
+`NewSumCase1[SumRow[A, B]](a)`. Recover it from `value.Case()` with the
+case type `SumCase1[SumRow[A, B], A]` and call `.Value()`.
 For independently chosen payloads of a named or wider row, use its generated
 row type as `R` in `KioSum[R]`. The same type can be an argument to a
 host-owned generic container. A declared alias such as `Contact[T]` fixes

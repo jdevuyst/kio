@@ -8,6 +8,6 @@ import (
 )
 
 func conversionMustNotCompile() {
-	var value alpha.SumAArg0[int32, string]
-	_ = beta.SumAArg0[int32, string](value)
+	var value alpha.SumAValue[int32, string]
+	_ = beta.SumAValue[int32, string](value)
 }

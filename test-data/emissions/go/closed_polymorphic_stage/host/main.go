@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-type numberIndex = p.Index_api__Number[int]
+type numberIndex = p.NumberIndex[int]
 type host struct {
 	offset, selections, invocations, incoming, outgoing int
 }

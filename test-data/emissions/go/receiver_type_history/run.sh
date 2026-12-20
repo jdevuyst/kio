@@ -13,7 +13,7 @@ go doc Records.Deliver | grep -q 'Deliver('
 go doc Clash.Identity | grep -q 'Identity\['
 go doc TicketOperations.Mk | grep -q 'Mk('
 go doc ReceiptOperations.Get | grep -q 'Get('
-go doc Index_records__Ticket > /dev/null
+go doc TicketIndex > /dev/null
 for private in TicketOperations.Get ReceiptOperations.Mk KioIndexNominal_M1_C7_recordsN6_Ticket; do
     if go doc "$private" > /dev/null 2>&1; then
         echo "unexpected public Go declaration $private" >&2

@@ -7,6 +7,7 @@ v(1) {
         pub type Contact = Name & Email;
         pub type { Email: . { pub mk; pub get } };
         pub type { Name: . { pub mk; pub get } };
+        pub type Title_phone_product = . & .;
       };
     };
   };
@@ -17,6 +18,7 @@ v(2) {
     add {
       mod api {
         pub type Contact = Title & Phone;
+        pub type Name_email_product = . & .;
         pub type { Phone: . { pub mk; pub get } };
         pub type { Title: . { pub mk; pub get } };
       };

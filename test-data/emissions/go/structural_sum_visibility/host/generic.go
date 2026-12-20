@@ -3,7 +3,7 @@ package main
 import api "demo"
 
 func verifyNamedGenericArms(pkg *api.Package) {
-	type unit = api.KioIndexUnit
+	type unit = api.UnitIndex
 	box := pkg.Api.BoxUnit()
 	pair := api.Pair[unit, string]{Box: box, Label: "typed"}
 	reply := api.NewReplyPair[string, unit](pair)

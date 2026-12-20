@@ -350,6 +350,14 @@ fn hidden() -> . { () }",
         assert!(selected < returned, "{method}");
     }
 
+    fn declares_type(source: &str, name: &str) -> bool {
+        source.lines().any(|line| {
+            line.strip_prefix("type ")
+                .and_then(|declaration| declaration.split([' ', '[']).next())
+                == Some(name)
+        })
+    }
+
     fn assert_deprecated_declaration(source: &str, declaration: &str) {
         let declaration_at = source
             .find(declaration)
@@ -390,7 +398,7 @@ fn hidden() -> . { () }",
             format!("Split(left {atom}, right {atom}) {atom}"),
             format!("Packed(pair {pair}) {atom}"),
             format!("Mixed(left {atom}, pair {pair}) {atom}"),
-            format!("Callback(step CallbackArg0[{atom}]) {atom}"),
+            format!("Callback(step CallbackStep[{atom}]) {atom}"),
         ] {
             assert!(
                 emitted.host_go.contains(&signature),
@@ -418,7 +426,7 @@ fn hidden() -> . { () }",
         assert!(emitted.shapes_go.contains("type Product["));
         assert!(
             emitted.ffi_go.contains(&format!(
-                "type CallbackArg0[{atom} any] = func({pair}) {atom}"
+                "type CallbackStep[{atom} any] = func({pair}) {atom}"
             )),
             "{}",
             emitted.ffi_go
@@ -430,8 +438,8 @@ fn hidden() -> . { () }",
             "{}",
             emitted.ffi_go
         );
-        assert!(!emitted.ffi_go.contains("type MixedArg1"));
-        assert!(!emitted.ffi_go.contains("type CallbackArg0CallbackArg0"));
+        assert!(!declares_type(&emitted.ffi_go, "MixedPair"));
+        assert!(!emitted.ffi_go.contains("type CallbackStepCallbackArg0"));
     }
 
     #[test]
@@ -506,8 +514,8 @@ fn hidden() -> . { () }",
         // the alias's type parameters. The package-root binding itself is the
         // exact public type for these atomic slots; no erased slot alias may
         // replace it.
-        assert!(!emitted.ffi_go.contains("type RoundArg0"));
-        assert!(!emitted.ffi_go.contains("type ExportedResult"));
+        assert!(!declares_type(&emitted.ffi_go, "RoundValue"));
+        assert!(!declares_type(&emitted.ffi_go, "ExportedResult"));
         for public in [&emitted.host_go, &emitted.pkg_go, &emitted.ffi_go] {
             assert!(!public.contains("Round(value any) any"), "{public}");
         }
@@ -559,7 +567,7 @@ fn hidden() -> . { () }",
             "{}",
             emitted.host_go
         );
-        for alias in ["RoundArg0", "RoundResult"] {
+        for alias in ["RoundValue", "RoundResult"] {
             assert!(!emitted.ffi_go.contains(&format!("type {alias}[")));
         }
         for required in [
@@ -643,7 +651,7 @@ fn hidden() -> . { () }",
                 assert!(!declaration.contains("KioI0"), "{declaration}");
             }
         }
-        assert!(emitted.ffi_go.contains("type RoundArg0TypeArg0["));
+        assert!(emitted.ffi_go.contains("type RoundValueTypeArg0["));
         assert!(emitted.shapes_go.contains("type Vault[T0 any] struct"));
     }
 
@@ -673,8 +681,8 @@ fn hidden() -> . { () }",
             "func NewOutcomePair[Number any, Text any](value Pair[Number, Text]) Outcome[Number, Text]",
             "type Constant[Number any, KioT0 any] = Product[Number, Number]",
             "func NewWrapConstant[Number any](value Product[Number, Number]) Wrap[Number]",
-            "type AnonymousArg0[Number any, Text any]",
-            "func NewAnonymousArg0Case1[Number any, Text any](value Number) AnonymousArg0[Number, Text]",
+            "type AnonymousValue[Number any, Text any]",
+            "func NewAnonymousValueCase1[Number any, Text any](value Number) AnonymousValue[Number, Text]",
         ] {
             assert!(
                 emitted.ffi_go.contains(required),
@@ -780,14 +788,14 @@ fn hidden() -> . { () }",
         assert!(
             emitted
                 .ffi_go
-                .contains("View[Vault[KioI0], KioIndexApply_ASS[Index_api__Vault, KioI0]]")
+                .contains("View[Vault[KioI0], KioIndexApply_ASS[VaultIndex, KioI0]]")
         );
         assert!(
             emitted
                 .shapes_go
-                .contains("type Index_api__Number[Native any] struct {")
+                .contains("type NumberIndex[Native any] struct {")
         );
-        assert!(emitted.shapes_go.contains("type Index_api__Vault struct {"));
+        assert!(emitted.shapes_go.contains("type VaultIndex struct {"));
         let has_projector = |source: &str| {
             source.lines().any(|line| {
                 line.starts_with("func (ns AppliedOperations") && line.contains(") Get")
@@ -850,9 +858,9 @@ fn hidden() -> . { () }",
             "{}",
             emitted.host_go
         );
-        assert!(!emitted.ffi_go.contains("type OrderedArg1"));
-        assert!(!emitted.ffi_go.contains("type OrderedArg0"));
-        assert!(!emitted.ffi_go.contains("type OrderedResult"));
+        assert!(!declares_type(&emitted.ffi_go, "OrderedLater"));
+        assert!(!declares_type(&emitted.ffi_go, "OrderedValue"));
+        assert!(!declares_type(&emitted.ffi_go, "OrderedResult"));
     }
 
     #[test]
@@ -863,12 +871,12 @@ fn hidden() -> . { () }",
         let emitted = lower_package(&package, "pkg").expect("emit Go facade package");
         assert!(
             emitted.ffi_go.contains(&format!(
-                "type UseCallbackArg0[{TEXT_HOST} any] = TypeStage["
+                "type UseCallbackInput[{TEXT_HOST} any] = TypeStage["
             )),
             "{}",
             emitted.ffi_go
         );
-        assert!(!emitted.ffi_go.contains("type UseCallbackArg0Result"));
+        assert!(!emitted.ffi_go.contains("type UseCallbackInputResult"));
         assert!(
             emitted
                 .ffi_go
@@ -930,11 +938,11 @@ fn hidden() -> . { () }",
 
         let host = I32_HOST;
         for fragment in [
-            format!("type ConsumeArg0[{host} any] = Sum["),
-            format!("type ConsumeArg0Case1[{host} any] = "),
-            format!("type ConsumeArg0Case2[{host} any] = "),
-            format!("func NewConsumeArg0Case1[{host} any](value {host}) ConsumeArg0[{host}]"),
-            format!("type ConsumeArg1[{host} any] = func({host}) {host}"),
+            format!("type ConsumeSum[{host} any] = Sum["),
+            format!("type ConsumeSumCase1[{host} any] = "),
+            format!("type ConsumeSumCase2[{host} any] = "),
+            format!("func NewConsumeSumCase1[{host} any](value {host}) ConsumeSum[{host}]"),
+            format!("type ConsumeCallback[{host} any] = func({host}) {host}"),
         ] {
             assert!(
                 emitted.ffi_go.contains(&fragment),
@@ -942,9 +950,13 @@ fn hidden() -> . { () }",
                 emitted.ffi_go
             );
         }
-        assert!(!emitted.ffi_go.contains("type ConsumeArg0Case1Value"));
-        assert!(!emitted.ffi_go.contains("type ConsumeArg1CallbackArg0"));
-        assert!(!emitted.ffi_go.contains("type ConsumeArg1CallbackResult"));
+        assert!(!emitted.ffi_go.contains("type ConsumeSumCase1Value"));
+        assert!(!emitted.ffi_go.contains("type ConsumeCallbackCallbackArg0"));
+        assert!(
+            !emitted
+                .ffi_go
+                .contains("type ConsumeCallbackCallbackResult")
+        );
     }
 
     #[test]
@@ -956,11 +968,11 @@ fn hidden() -> . { () }",
 
         let host = I32_HOST;
         for fragment in [
-            format!("type NestedArg0[{host} any] = Product[{host}, Sum[{host}, {host}]]"),
-            format!("type NestedArg0F1[{host} any] = Sum["),
-            format!("type NestedArg0F1Case1[{host} any] = "),
-            format!("type NestedArg0F1Case2[{host} any] = "),
-            format!("func NewNestedArg0F1Case1[{host} any](value {host}) NestedArg0F1[{host}]"),
+            format!("type NestedValue[{host} any] = Product[{host}, Sum[{host}, {host}]]"),
+            format!("type NestedValueF1[{host} any] = Sum["),
+            format!("type NestedValueF1Case1[{host} any] = "),
+            format!("type NestedValueF1Case2[{host} any] = "),
+            format!("func NewNestedValueF1Case1[{host} any](value {host}) NestedValueF1[{host}]"),
             format!("type NestedResult[{host} any] = Sum["),
             format!("type NestedResultCase1Value[{host} any] = Sum["),
             format!("func NewNestedResultCase1ValueCase1[{host} any]("),
@@ -972,7 +984,7 @@ fn hidden() -> . { () }",
                 emitted.ffi_go
             );
         }
-        assert!(!emitted.ffi_go.contains("NestedArg1"));
+        assert!(!declares_type(&emitted.ffi_go, "NestedArg1"));
     }
 
     #[test]
@@ -1006,11 +1018,11 @@ v(2) {
 
         assert!(!emitted.host_go.contains("Old("), "{}", emitted.host_go);
         assert!(!emitted.pkg_go.contains("Old("), "{}", emitted.pkg_go);
-        assert!(!emitted.ffi_go.contains("type OldArg0F0"));
+        assert!(!emitted.ffi_go.contains("type OldValueF0"));
         for fragment in [
-            "type OldArg0 = Product[",
-            "type OldArg0F1 = Sum[",
-            "func NewOldArg0F1Case1(",
+            "type OldValue = Product[",
+            "type OldValueF1 = Sum[",
+            "func NewOldValueF1Case1(",
             "type OldResultCase1Value = Sum[",
             "type OldResultCase2Value = Product[",
             "func NewOldResultCase1ValueCase2(",
@@ -1026,17 +1038,17 @@ v(2) {
             "type Product[T0, T1 any] struct {",
             "F0 T0",
             "F1 T1",
-            "type Sum_Row[T0, T1 any] struct {",
+            "type SumRow[T0, T1 any] struct {",
             "type Sum[T0, T1 any] = KioSum[",
-            "type KioSum_K0_Case[R, P any] interface {",
+            "type SumCase1[R, P any] interface {",
             "Value() P",
-            "func NewKioSum_K0[",
-            "type KioIndex_Product[",
-            "type KioIndex_Sum[",
+            "func NewSumCase1[",
+            "type ProductIndex[",
+            "type SumIndex[",
         ] {
             assert_deprecated_declaration(&emitted.shapes_go, declaration);
         }
-        assert_deprecated_declaration(&emitted.ffi_go, "type IndexEnv_Api__old_arg0 = ");
+        assert_deprecated_declaration(&emitted.ffi_go, "type OldValueIndex = ");
     }
 
     #[test]
@@ -1109,7 +1121,7 @@ v(2) {
             "{}",
             emitted.shapes_go
         );
-        let index = "type KioIndex_Product[";
+        let index = "type ProductIndex[";
         let index_at = emitted
             .shapes_go
             .find(index)
@@ -1120,10 +1132,7 @@ v(2) {
                 .next_back()
                 .is_some_and(|line| line.starts_with("// Deprecated:"))
         );
-        assert_deprecated_declaration(
-            &emitted.shapes_go,
-            "type Index_api__Legacy[Native any] struct {",
-        );
+        assert_deprecated_declaration(&emitted.shapes_go, "type LegacyIndex[Native any] struct {");
         let retained_alias = format!("type OldResult = Product[{retained}, Unit]");
         assert_deprecated_declaration(&emitted.ffi_go, &retained_alias);
     }
@@ -1161,7 +1170,7 @@ v(2) {
         let carrier = "Token";
 
         assert_deprecated_declaration(&emitted.shapes_go, &format!("type {carrier} struct {{"));
-        assert_deprecated_declaration(&emitted.ffi_go, "type OldArg0 = Token");
+        assert_deprecated_declaration(&emitted.ffi_go, "type OldValue = Token");
         assert!(!emitted.host_go.contains("Old("), "{}", emitted.host_go);
         assert!(!emitted.pkg_go.contains("Token"), "{}", emitted.pkg_go);
     }
@@ -1375,8 +1384,7 @@ v(2) {
         );
         let host_arguments = call_arguments(host_call);
         assert!(
-            host_arguments
-                .starts_with("KioFacade_Product_K3_P0_P1_P2_[Prepared[KioI0], Value, Value]{"),
+            host_arguments.starts_with("Product3[Prepared[KioI0], Value, Value]{"),
             "{host_call}"
         );
         assert!(host_arguments.ends_with('}'), "{host_call}");
@@ -1401,8 +1409,8 @@ v(2) {
         for alias in [
             "type SingleGetArg1 = func() func(Value) Value",
             "type PackedGetArg0[KioI0 KioIndexKind_S] = ",
-            "type PackedGetArg1[KioI0 KioIndexKind_S] = func() func() func(KioFacade_Product_K3_P0_P1_P2_[Prepared[KioI0], Value, Value]) Value",
-            "type PackedGetArg1ResultResultCallbackArg0[KioI0 KioIndexKind_S] = KioFacade_Product_K3_P0_P1_P2_[Prepared[KioI0], Value, Value]",
+            "type PackedGetArg1[KioI0 KioIndexKind_S] = func() func() func(Product3[Prepared[KioI0], Value, Value]) Value",
+            "type PackedGetArg1ResultResultCallbackArg0[KioI0 KioIndexKind_S] = Product3[Prepared[KioI0], Value, Value]",
         ] {
             assert!(
                 emitted.ffi_go.contains(alias),
@@ -1659,7 +1667,12 @@ pub(crate) fn lower_package_with_history(
             .chain(aliases.allocated_package_names.iter().cloned())
             .collect(),
     );
-    if !facades.uses_root_parameter_names(&parameter_names)
+    if aliases
+        .ordinary_names
+        .keys()
+        .any(|id| super::naming::ShapeNames::owns(id))
+        || GoFacadeCatalog::index_claims(&prepared).next().is_some()
+        || !facades.uses_root_parameter_names(&parameter_names)
         || carrier_allocations
             .into_iter()
             .any(|(allocated, provisional)| allocated.as_str() != provisional)
@@ -2228,6 +2241,15 @@ pub(super) fn source_alias_case_claims(
         .collect()
 }
 
+pub(super) fn parameter_suffix(context: &str, label: &str) -> String {
+    let name = go_public_component(label);
+    if context.ends_with(&name) {
+        "Input".to_owned()
+    } else {
+        name
+    }
+}
+
 fn go_public_component(source: &str) -> String {
     capitalize_first(&crate::backends::public_names::host_name_core(
         source.trim_start_matches('_'),
@@ -2785,13 +2807,16 @@ fn render_site_aliases(
     };
     let roots = presentation_parameter_roots(source.0, source.1, &parameters);
     for (argument, (parameter, source_root)) in parameters.iter().zip(roots).enumerate() {
+        let label = source_root.and_then(|root| source.0.parameter_label(root));
+        let slot = label
+            .map(|label| parameter_suffix(&context, label))
+            .unwrap_or_else(|| format!("Arg{argument}"));
         let mut path = GoFfiAliasPath::new(
             format!("{prefix}_arg{argument}"),
-            format!("{context}Arg{argument}"),
+            format!("{context}{slot}"),
             source,
         );
         path.parameter_root = source_root;
-        let label = source_root.and_then(|root| source.0.parameter_label(root));
         if argument == 0 {
             path.stage_owner = payload_stage_owner(true);
         }
@@ -2864,7 +2889,7 @@ pub(super) fn checked_site_alias_claims(
     public_nominal: impl Fn(&QualifiedTypeName) -> bool,
 ) -> Result<BTreeMap<String, crate::backends::public_names::PublicNameClaim>, String> {
     let selected = !matches!(id.owner(), BoundaryFacadeSiteOwner::HostFunction { .. });
-    let (site, reachable_carriers, bindings) =
+    let (site, reachable, bindings) =
         super::facade::GoFacadeSite::prepare_checked_epoch(id, checked, selected)
             .map_err(|error| error.to_string())?;
     let parameters = GoFfiAliasRootParameters {
@@ -2887,7 +2912,11 @@ pub(super) fn checked_site_alias_claims(
         checked.presentation.represented(),
         Some(crate::backends::boundary_facade::RepresentedBoundarySite::Retained { .. })
     );
-    for carrier in reachable_carriers
+    for claim in reachable.shape_claims() {
+        ordinary.requests.insert(claim.id.clone(), claim);
+    }
+    for carrier in reachable
+        .carriers
         .iter()
         .filter(|carrier| public_nominal(carrier.name()))
     {
@@ -2983,11 +3012,35 @@ fn render_ffi_go(
         );
         ordinary.requests.insert(claim.id.clone(), claim);
     }
+    for (_, claim) in GoFacadeCatalog::index_claims(facades.prepared_sites()) {
+        ordinary.requests.insert(claim.id.clone(), claim);
+    }
+    for claim in facades.shape_claims() {
+        ordinary.requests.insert(claim.id.clone(), claim);
+    }
+    let index_names = facades
+        .index_names()
+        .values()
+        .cloned()
+        .chain(facades.shape_indices())
+        .collect::<BTreeSet<_>>();
     let reserved = facades
         .claims()
         .iter()
-        .filter(|(scope, _, owner)| {
+        .filter(|(scope, name, owner)| {
             matches!(scope, GoFacadeScope::Package)
+                && !matches!(owner, GoFacadeNameOwner::Shell { shell, .. }
+                    if !super::naming::binary_shape(shell))
+                && !matches!(
+                    owner,
+                    GoFacadeNameOwner::SumKey {
+                        role: super::facade::GoSumKeyNameRole::PublicCase
+                            | super::facade::GoSumKeyNameRole::Constructor,
+                        ..
+                    }
+                )
+                && !(matches!(owner, GoFacadeNameOwner::Index { .. })
+                    && index_names.contains(name.as_str()))
                 && !matches!(owner, GoFacadeNameOwner::Carrier {
                     name, role: GoCarrierNameRole::PublicType,
                 } if ordinary.named_nominal_carriers.contains(name))
@@ -2997,6 +3050,7 @@ fn render_ffi_go(
             !ordinary.requests.contains_key(name) && !ordinary.shared_alias_paths.contains(name)
         }))
         .chain(PUBLIC_RUNTIME_NAMES.map(|(name, _)| name.to_owned()))
+        .chain(["ErasedIndex".to_owned()])
         .chain([
             names.host_ty.clone(),
             names.handle.clone(),
@@ -3018,6 +3072,13 @@ fn render_ffi_go(
             crate::backends::boundary_facade::FacadeUse::Product { .. }
                 | crate::backends::boundary_facade::FacadeUse::Sum { .. }
         ) {
+            let (_, dependencies, _) = facades
+                .host_bindings()
+                .alias_site(alias)
+                .unwrap_or_else(go_facade_invariant);
+            for claim in dependencies.shape_claims() {
+                ordinary.requests.insert(claim.id.clone(), claim);
+            }
             let claim =
                 super::history::source_alias_claim(&name.module_segments().join("/"), name.name());
             let display = if alias.removed_at_version.is_none() {
@@ -4022,6 +4083,34 @@ impl GoFfiAliasWriter<'_> {
         }
     }
 
+    fn index_alias(
+        &mut self,
+        spelling: &GoFfiAliasPath<'_>,
+        index: &GoType,
+        root_parameters: &GoFfiAliasRootParameters,
+    ) {
+        let spelling = self.ordinary.name(
+            &format!("Index{}", spelling.exact),
+            &format!("{}Index", spelling.public),
+        );
+        if let Some(previous) = self.visited.insert(spelling.clone(), index.to_string()) {
+            assert_eq!(
+                previous,
+                index.to_string(),
+                "one boundary index alias has one semantic index"
+            );
+        } else {
+            if let Some(version) = self.removed_at_version {
+                self.out.push_str(&format!("\n// Deprecated: retained only for source compatibility with host declarations removed at signature v{version}.\n"));
+            }
+            self.out.push_str(&format!(
+                "type {spelling}{} = {index}\n",
+                root_parameters.declaration()
+            ));
+            self.package_names.push(spelling);
+        }
+    }
+
     fn parameter(
         &mut self,
         spelling: &GoFfiAliasPath<'_>,
@@ -4038,15 +4127,7 @@ impl GoFfiAliasWriter<'_> {
                 if spelling.view_boundary
                     && let Some(index) = index
                 {
-                    if let Some(version) = self.removed_at_version {
-                        self.out.push_str(&format!("\n// Deprecated: retained only for source compatibility with host declarations removed at signature v{version}.\n"));
-                    }
-                    self.out.push_str(&format!(
-                        "type Index{}{} = {index}\n",
-                        spelling.exact,
-                        root_parameters.declaration()
-                    ));
-                    self.package_names.push(format!("Index{}", spelling.exact));
+                    self.index_alias(spelling, &index, root_parameters);
                 }
                 let mut named_owner = None;
                 if let Some((name, owner)) = self
@@ -4126,23 +4207,7 @@ impl GoFfiAliasWriter<'_> {
                 .index_alias_type()
                 .unwrap_or_else(go_facade_invariant)
         {
-            let spelling = format!("Index{}", spelling.exact);
-            if let Some(previous) = self.visited.insert(spelling.clone(), index.to_string()) {
-                assert_eq!(
-                    previous,
-                    index.to_string(),
-                    "one boundary index alias has one semantic index"
-                );
-            } else {
-                if let Some(version) = self.removed_at_version {
-                    self.out.push_str(&format!("\n// Deprecated: retained only for source compatibility with host declarations removed at signature v{version}.\n"));
-                }
-                self.out.push_str(&format!(
-                    "type {spelling}{} = {index}\n",
-                    root_parameters.declaration()
-                ));
-                self.package_names.push(spelling);
-            }
+            self.index_alias(spelling, &index, root_parameters);
         }
         if spelling.view_boundary
             && spelling.helper.is_some()
@@ -4858,7 +4923,7 @@ const PUBLIC_RUNTIME_NAMES: [(&str, &str); 10] = [
     ("Value", "canonical erased boundary value"),
     ("View", "typed native value view"),
     ("UnitView", "Kio unit value view"),
-    ("KioIndexUnit", "exact Kio unit index"),
+    ("UnitIndex", "exact Kio unit index"),
     ("Prepared", "statically indexed canonical boundary value"),
     ("TypeStage", "statically indexed delayed type selection"),
     ("AtomIndex", "abstract native atom index"),

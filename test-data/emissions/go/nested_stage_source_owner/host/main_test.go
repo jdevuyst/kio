@@ -10,7 +10,7 @@ type host struct {
 	calls int
 }
 
-func (h *host) Relay(value k.RelayArg0) k.RelayResult {
+func (h *host) Relay(value k.RelayValue) k.RelayResult {
 	h.calls++
 	return value
 }
@@ -24,16 +24,16 @@ func TestStageBelongsToThePayloadField(t *testing.T) {
 		return func(value k.Value) k.Value { return value }
 	}
 
-	input := k.RoundArg0{F0: k.Unit{}, F1: k.NewParcelF1Stage(h, native)}
+	input := k.RoundValue{F0: k.Unit{}, F1: k.NewParcelF1Stage(h, native)}
 	output := pkg.Api.Round(input)
 	if h.calls != 1 || starts != 0 {
 		t.Fatal("routing the record ran its deferred stage")
 	}
 
-	parcel := k.SelectParcelF1[k.KioIndexUnit](output.F1)
-	mirror := k.SelectMirrorF1[k.KioIndexUnit](k.NewMirrorF1Stage(h, native))
-	left := k.SelectDoubleF1[k.KioIndexUnit](k.NewDoubleF1Stage(h, native))
-	right := k.SelectDoubleF2[k.KioIndexUnit](k.NewDoubleF2Stage(h, native))
+	parcel := k.SelectParcelF1[k.UnitIndex](output.F1)
+	mirror := k.SelectMirrorF1[k.UnitIndex](k.NewMirrorF1Stage(h, native))
+	left := k.SelectDoubleF1[k.UnitIndex](k.NewDoubleF1Stage(h, native))
+	right := k.SelectDoubleF2[k.UnitIndex](k.NewDoubleF2Stage(h, native))
 	unit := k.UnitView()
 	if unit.Unprepare(parcel(unit.Prepare(k.Unit{}))) != (k.Unit{}) ||
 		unit.Unprepare(mirror(unit.Prepare(k.Unit{}))) != (k.Unit{}) ||

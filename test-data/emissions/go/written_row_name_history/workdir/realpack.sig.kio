@@ -22,6 +22,7 @@ v(1) {
         pub fn find_tagged() -> Contact[Email];
         host fn ledger() -> Ledger;
         host fn lookup() -> Contact[.];
+        pub fn send_to(label: Contact[.], notify: Contact[.] -> Contact[.]) -> Contact[.];
         host fn tagged() -> Contact[Email];
       };
     };
@@ -65,7 +66,11 @@ v(4) {
     add {
       mod api {
         pub type Boxed_result = Title & Phone;
+        pub type Cell_index = Phone & Title;
         pub type Ledger_result = Phone & Title;
+        pub type Ledger_result_index = Phone & Title;
+        pub type Send_to_notify = Phone & Title;
+        pub type Send_to_notify_index = Phone & Title;
       };
     };
   };

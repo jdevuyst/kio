@@ -3,3 +3,5 @@ mod api;
 pub type { Title: .; Phone: . }
 
 pub type Contact = Title & Phone;
+
+pub type Name_email_product = . & .;

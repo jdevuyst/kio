@@ -9,7 +9,7 @@ type host string
 
 func (h host) Touch() { fmt.Print(h) }
 
-func (h host) Decorate(callback probe.DecorateArg0) probe.DecorateResult {
+func (h host) Decorate(callback probe.DecorateCallback) probe.DecorateResult {
 	fmt.Print(h)
 	return func(value probe.Value) probe.Value {
 		fmt.Print("(")

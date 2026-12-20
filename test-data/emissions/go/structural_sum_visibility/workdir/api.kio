@@ -8,9 +8,27 @@ pub fn lookup(value: Record | Missing) -> Record | Missing { value }
 
 pub fn choose(value: Label[.] | Rank[.]) -> Label[.] | Rank[.] { value }
 
+pub fn accept(_pair: Rank[.] & Label[.]) { () }
+
+pub fn again(value: Label[.] | Rank[.]) -> Label[.] | Rank[.] { value }
+
 pub fn keep[A](value: A) -> A { value }
 
-pub type Lookup_arg0_record_value = . & .;
+pub type Label_rank_row = . & .;
+
+pub type New_sum_rank = . & .;
+
+pub type Sum_rank_case = . & .;
+
+pub type Rank_label_product = . & .;
+
+pub type Label_rank_product = . & .;
+
+pub type Label_rank_product_index = . & .;
+
+pub type Label_rank_row_index = . & .;
+
+pub type Lookup_value_record_value = . & .;
 
 pub type { Box[A]: A { pub mk; get } }
 

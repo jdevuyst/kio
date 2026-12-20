@@ -18,6 +18,8 @@ host fn lookup() -> Contact[.];
 
 host fn tagged() -> Contact[Email];
 
+pub fn send_to(label: Contact[.], notify: Contact[.] -> Contact[.]) -> Contact[.] { notify(label) }
+
 pub fn find() -> Contact[.] { lookup() }
 
 pub fn find_tagged() -> Contact[Email] { tagged() }

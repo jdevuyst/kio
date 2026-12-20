@@ -24,7 +24,7 @@ func main() {
 	var competitor access.TicketOperations_[string] = pkg.TicketOperations
 	later.Ping()
 	competitor.Ping()
-	var exact access.Prepared[access.Index_records__Ticket] = pkg.Records.Ticket.View().Prepare(pkg.Records.Ticket.Mk("index"))
+	var exact access.Prepared[access.TicketIndex] = pkg.Records.Ticket.View().Prepare(pkg.Records.Ticket.Mk("index"))
 	if first.Identity(deliver(pkg.Records, pkg.Records.Ticket, pkg.Records.Receipt)) != "sealed" || pkg.Records.Receipt.Get(pkg.Records.Deliver(pkg.Records.Ticket.View().Unprepare(exact))) != "index" {
 		panic("receiver lost its package or index")
 	}

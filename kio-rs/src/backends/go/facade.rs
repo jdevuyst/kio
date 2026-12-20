@@ -34,10 +34,11 @@ use crate::backends::boundary_facade::{
     FacadeShellId, FacadeUse, FacadeUseId, PreparedBodyFacade, PreparedBoundaryCallableSite,
     PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
 };
-use crate::backends::public_names::readable_role_adapter_identity;
+use crate::backends::public_names::{PublicNameClaim, readable_role_adapter_identity};
 
 use super::naming::{
-    GoIdentifier, GoSemanticKeyRole, ScopeClaims, encode_semantic_key, facade_shell_go_identifier,
+    GoIdentifier, GoSemanticKeyRole, ScopeClaims, ShapeNames, ShapeRole, binary_shape,
+    encode_semantic_key,
 };
 
 mod index;
@@ -530,17 +531,18 @@ struct GoSumKey {
 }
 
 impl GoSumKey {
-    fn new(key: &SemanticKey) -> Result<Self, GoFacadeError> {
+    fn named(key: &SemanticKey, names: &ShapeNames) -> Result<Self, GoFacadeError> {
         let encoded = go_identifier(encode_semantic_key(GoSemanticKeyRole::SumArm, key))?;
+        let [case, constructor] = names.arm_names(encoded.as_str());
         Ok(Self {
             key: key.clone(),
             slot_witness: go_identifier(format!("kioSum_{encoded}_Slot"))?,
             slot_acceptor: go_identifier(format!("kioSum_{encoded}_SlotAccept"))?,
             row_constraint: go_identifier(format!("kioSum_{encoded}_Row"))?,
-            public_case: go_identifier(format!("KioSum_{encoded}_Case"))?,
+            public_case: go_identifier(case)?,
             private_case: go_identifier(format!("kioSum_{encoded}_CaseValue"))?,
             case_marker: go_identifier(format!("kioSum_{encoded}_CaseMarker"))?,
-            constructor: go_identifier(format!("NewKioSum_{encoded}"))?,
+            constructor: go_identifier(constructor)?,
         })
     }
 
@@ -628,13 +630,27 @@ pub(crate) struct GoFacadeShell {
     id: FacadeShellId,
     name: GoIdentifier,
     row_name: Option<GoIdentifier>,
+    index_name: String,
     fields: Vec<GoIdentifier>,
     sum_keys: Vec<GoSumKey>,
 }
 
 impl GoFacadeShell {
+    #[cfg(test)]
     fn new(id: &FacadeShellId) -> Result<Self, GoFacadeError> {
-        let name = facade_shell_go_identifier(id);
+        let names = super::naming::value_claims(id)
+            .map(|claim| (claim.id, claim.preferred))
+            .collect();
+        Self::named(id, &ShapeNames::allocated(&names))
+    }
+
+    fn named(id: &FacadeShellId, names: &ShapeNames) -> Result<Self, GoFacadeError> {
+        let binary = binary_shape(id);
+        let name = go_identifier(if binary {
+            id.encode_public()
+        } else {
+            names.name(id, ShapeRole::Value)
+        })?;
         let mut fields = Vec::new();
         let mut sum_keys = Vec::new();
         match id.kind() {
@@ -648,18 +664,20 @@ impl GoFacadeShell {
             }
             FacadeKind::Sum => {
                 for key in id.ordered_keys() {
-                    sum_keys.push(GoSumKey::new(key)?);
+                    sum_keys.push(GoSumKey::named(key, names)?);
                 }
             }
         }
         let row_name = match id.kind() {
             FacadeKind::Product => None,
-            FacadeKind::Sum => Some(go_identifier(format!("{name}_Row"))?),
+            FacadeKind::Sum if binary => Some(go_identifier("SumRow".into())?),
+            FacadeKind::Sum => Some(name.clone()),
         };
         Ok(Self {
             id: id.clone(),
             name,
             row_name,
+            index_name: names.name(id, ShapeRole::Index),
             fields,
             sum_keys,
         })
@@ -686,17 +704,7 @@ impl GoFacadeShell {
     /// Only the positional binary sum has a standalone Go value alias.
     /// Every other sum is directly expressible as KioSum applied to its row.
     fn standalone_value_name(&self) -> Option<&GoIdentifier> {
-        match (self.id.kind(), self.id.ordered_keys()) {
-            (FacadeKind::Product, _)
-            | (
-                FacadeKind::Sum,
-                [
-                    SemanticKey::Positional { index: 0 },
-                    SemanticKey::Positional { index: 1 },
-                ],
-            ) => Some(&self.name),
-            _ => None,
-        }
+        (self.id.kind() == FacadeKind::Product || binary_shape(&self.id)).then_some(&self.name)
     }
 
     fn application(&self, arguments: &[GoType]) -> Result<GoType, GoFacadeError> {
@@ -773,6 +781,8 @@ pub(super) struct GoHostBindingPlan {
     parametric_carriers: BTreeMap<QualifiedTypeName, GoHostTypeCarrier>,
     retained_types: BTreeMap<QualifiedTypeName, GoRetainedHostType>,
     nominal_names: BTreeMap<QualifiedTypeName, String>,
+    index_names: Arc<BTreeMap<QualifiedTypeName, String>>,
+    shape_names: ShapeNames,
 }
 
 #[derive(Clone, Debug)]
@@ -1149,6 +1159,7 @@ impl GoHostBindingPlan {
                 });
         let mut index = declarations.nominal(
             binding.name(),
+            &self.index_names,
             kind,
             native,
             GoDeclarationProvenance::from_host_binding(binding.origin()),
@@ -1423,9 +1434,9 @@ impl GoNominalPlan<'_> {
 }
 
 #[derive(Clone, Debug, Default)]
-struct GoReachability {
+pub(super) struct GoReachability {
     shells: BTreeSet<FacadeShellId>,
-    carriers: BTreeSet<GoNewtypeCarrier>,
+    pub(super) carriers: BTreeSet<GoNewtypeCarrier>,
     contextual_sums: BTreeMap<GoFacadeContext, GoPreparedSumRow>,
     indices: GoIndexDeclarations,
     carrier_parameters: BTreeSet<GoType>,
@@ -1437,6 +1448,10 @@ struct GoReachability {
 pub(crate) struct GoBodyRequirements(GoReachability);
 
 impl GoBodyRequirements {
+    pub(super) fn shape_claims(&self) -> impl Iterator<Item = PublicNameClaim> + '_ {
+        self.0.shape_claims()
+    }
+
     pub(crate) fn record(&mut self, site: &GoFacadeSite<'_>) -> Result<(), GoFacadeError> {
         let root = site.body_root()?.semantic.traversal;
         let mut reachable = GoReachability::default();
@@ -1459,7 +1474,20 @@ struct GoPreparedSumRow {
     indices: BTreeMap<GoType, GoIndexType>,
 }
 
+fn shape_claims<'a>(
+    shells: impl Iterator<Item = &'a FacadeShellId> + 'a,
+    indices: &'a GoIndexDeclarations,
+) -> impl Iterator<Item = PublicNameClaim> + 'a {
+    shells
+        .flat_map(super::naming::value_claims)
+        .chain(indices.shapes.iter().map(|id| ShapeRole::Index.claim(id)))
+}
+
 impl GoReachability {
+    pub(super) fn shape_claims(&self) -> impl Iterator<Item = PublicNameClaim> + '_ {
+        shape_claims(self.shells.iter(), &self.indices)
+    }
+
     fn merge(&mut self, other: Self) -> Result<(), GoFacadeError> {
         self.shells.extend(other.shells);
         self.carriers.extend(other.carriers);
@@ -1537,6 +1565,8 @@ pub(crate) struct GoFacadeSite<'a> {
     )>,
     root: GoFacadeRoot<'a>,
     nominal_dependencies: &'a BoundaryNominalDependencies,
+    index_names: Arc<BTreeMap<QualifiedTypeName, String>>,
+    shape_names: ShapeNames,
     nominals: BTreeMap<QualifiedTypeName, GoNominalPlan<'a>>,
     contextual_sum_rows: BTreeMap<GoFacadeContext, GoContextualSumRow>,
     local_sum_rows: BTreeMap<GoFacadeContext, GoPreparedSumRow>,
@@ -1629,6 +1659,8 @@ impl<'a> GoFacadeSite<'a> {
             epoch: None,
             root,
             nominal_dependencies: prepared.nominals(),
+            index_names: Arc::clone(&root_bindings.index_names),
+            shape_names: root_bindings.shape_names.clone(),
             nominals,
             contextual_sum_rows: BTreeMap::new(),
             local_sum_rows: BTreeMap::new(),
@@ -1686,6 +1718,8 @@ impl<'a> GoFacadeSite<'a> {
                 body_payloads: Some(payloads),
             },
             nominal_dependencies: nominals,
+            index_names: Arc::clone(&root_bindings.index_names),
+            shape_names: root_bindings.shape_names.clone(),
             nominals: prepare_nominals(nominals, root_bindings)?,
             contextual_sum_rows: BTreeMap::new(),
             local_sum_rows: BTreeMap::new(),
@@ -1776,7 +1810,7 @@ impl<'a> GoFacadeSite<'a> {
         id: &'a BoundaryFacadeSiteId,
         checked: &'a crate::backends::boundary_facade::CheckedEpochCallablePresentation,
         selected: bool,
-    ) -> Result<(Self, BTreeSet<GoNewtypeCarrier>, GoHostBindingPlan), GoFacadeError> {
+    ) -> Result<(Self, GoReachability, GoHostBindingPlan), GoFacadeError> {
         let mut bindings = GoHostBindingPlan::default();
         bindings.add_checked_declarations(&checked.nominals)?;
         let mut site = Self::prepare_value(
@@ -1791,8 +1825,8 @@ impl<'a> GoFacadeSite<'a> {
         let mut reachable = GoReachability::default();
         let entry = site.callable_entry_with_indices(selected)?;
         site.collect_entry_reachability(&entry, &mut reachable)?;
-        site.local_sum_rows = reachable.contextual_sums;
-        Ok((site, reachable.carriers, bindings))
+        site.local_sum_rows = std::mem::take(&mut reachable.contextual_sums);
+        Ok((site, reachable, bindings))
     }
 
     pub(crate) fn body_root(&self) -> Result<GoLiveFacadeUseRef<'_, 'a>, GoFacadeError> {
@@ -2459,7 +2493,7 @@ impl<'a> GoFacadeSite<'a> {
                         }
                     }
                 }
-                let shell = GoFacadeShell::new(shell)?;
+                let shell = GoFacadeShell::named(shell, &self.shape_names)?;
                 Ok(GoRenderResult::Complete(GoRenderedType {
                     ty: shell.application(&rendered)?,
                     erasure: None,
@@ -2477,7 +2511,7 @@ impl<'a> GoFacadeSite<'a> {
                         }
                     }
                 }
-                let shell = GoFacadeShell::new(shell)?;
+                let shell = GoFacadeShell::named(shell, &self.shape_names)?;
                 let concrete_row = shell.concrete_row_type(&rendered)?;
                 let mut indices = GoIndexDeclarations::default();
                 self.index_type(traversal, &mut indices)?;
@@ -2527,7 +2561,7 @@ impl<'a> GoFacadeSite<'a> {
                                 .product_shell()
                                 .expect("a grouped product parameter has its exact shell");
                             reachability.shells.insert(shell.clone());
-                            let shell = GoFacadeShell::new(shell)?;
+                            let shell = GoFacadeShell::named(shell, &self.shape_names)?;
                             let indices = slots[parameter.facade_slots()]
                                 .iter()
                                 .map(|slot| {
@@ -2841,15 +2875,6 @@ impl<'a> GoFacadeSite<'a> {
         let root = root.traversal;
         let mut reachability = GoReachability::default();
         self.index_type(&root, &mut reachability.indices)?;
-        for stage in self.prepared().presentation().head_stages() {
-            if let CallableExecutionStage::Value(layout) = stage {
-                for parameter in layout.source_params() {
-                    if let Some(shell) = parameter.product_shell() {
-                        reachability.shells.insert(shell.clone());
-                    }
-                }
-            }
-        }
         match self.render_context(&root, &mut reachability)? {
             GoRenderResult::Complete(_) => {}
             GoRenderResult::Cycle(name) => Err(GoFacadeError::new(format!(
@@ -2880,6 +2905,9 @@ impl<'a> GoFacadeSite<'a> {
             if let Some(stage) = stage.value_stage() {
                 for parameter in stage.public_parameters()? {
                     if let GoPublicParameter::Product(product) = parameter {
+                        // The flat slots below omit the product a caller supplies.
+                        // Record both declarations for live and sealed signatures.
+                        reachability.shells.insert(product.shell.id().clone());
                         product.index_type_with_declarations(&mut reachability.indices)?;
                     }
                 }
@@ -3743,12 +3771,13 @@ v(2) {
             .shells()
             .find(|shell| shell.id().kind() == FacadeKind::Sum)
             .expect("retained root sum shell")
-            .name()
+            .row_name()
+            .unwrap()
             .to_string();
         assert_eq!(catalog.carriers().count(), 1);
         let declarations = catalog.render_declarations().unwrap();
         assert!(declarations.contains(&format!("type {product_name}[")));
-        assert!(declarations.contains(&format!("type {sum_name}_Row[")));
+        assert!(declarations.contains(&format!("type {sum_name}[")));
         assert!(declarations.contains("type KioNewtype_M"));
     }
 
@@ -3950,16 +3979,16 @@ mod tests {
         let shell = GoFacadeShell::new(&positional_shell(FacadeKind::Sum, 2)).unwrap();
         let mut shell_declaration = String::new();
         shell.render_declaration(&mut shell_declaration).unwrap();
-        assert!(shell_declaration.contains("zeroCase(_ Sum_Row[T0, T1])"));
-        assert!(shell_declaration.contains("kioSum_K0_CaseValue[Sum_Row[T0, T1], T0]{}"));
+        assert!(shell_declaration.contains("zeroCase(_ SumRow[T0, T1])"));
+        assert!(shell_declaration.contains("kioSum_K0_CaseValue[SumRow[T0, T1], T0]{}"));
 
-        let key = GoSumKey::new(&SemanticKey::Positional { index: 0 }).unwrap();
+        let key = &shell.sum_keys[0];
         let mut key_declaration = String::new();
         key.render_declaration(&mut key_declaration);
         assert!(key_declaration.contains("kioSum_K0_CaseMarker(R)"));
         assert!(
             key_declaration
-                .contains("func NewKioSum_K0[R kioSum_K0_Row[R, P], P any](value P) KioSum[R]")
+                .contains("func NewSumCase1[R kioSum_K0_Row[R, P], P any](value P) KioSum[R]")
         );
     }
 
@@ -4032,7 +4061,7 @@ mod tests {
         let (shell, declaration) = render(513);
         let row = shell.row_name().unwrap();
 
-        assert_eq!(declaration.matches("func NewKioSum_").count(), 513);
+        assert_eq!(declaration.matches("func NewSumCase").count(), 513);
         assert!(declaration.matches(shell.name().as_str()).count() <= 8);
         assert!(declaration.matches(row.as_str()).count() <= 16);
         assert!(declaration.len() > reference.len());
@@ -4066,10 +4095,11 @@ mod tests {
                     .is_some()
             );
         }
-        assert!(sum.row_name().unwrap().as_str().contains('_'));
-        assert!(sum_keys.values().all(|helper| {
-            helper.public_case.as_str().contains('_') && helper.constructor.as_str().contains('_')
-        }));
+        assert_eq!(sum.row_name().unwrap().as_str(), "SumRow");
+        for (n, helper) in sum_keys.values().enumerate() {
+            assert_eq!(helper.public_case.as_str(), format!("SumCase{}", n + 1));
+            assert_eq!(helper.constructor.as_str(), format!("NewSumCase{}", n + 1));
+        }
     }
 
     #[test]
@@ -5039,6 +5069,46 @@ impl<'a> GoFacadeCatalog<'a> {
         )
     }
 
+    pub(super) fn index_claims(
+        prepared: &PreparedBoundaryCallableSites,
+    ) -> impl Iterator<
+        Item = (
+            &QualifiedTypeName,
+            crate::backends::public_names::PublicNameClaim,
+        ),
+    > {
+        prepared
+            .host_bindings()
+            .map(|binding| binding.name())
+            .chain(
+                prepared
+                    .public_newtypes()
+                    .chain(prepared.retained_public_newtypes())
+                    .map(|entry| entry.name()),
+            )
+            .map(|name| {
+                (
+                    name,
+                    super::history::index_claim(&name.module_segments().join("/"), name.name()),
+                )
+            })
+    }
+
+    pub(super) fn shape_claims(&self) -> impl Iterator<Item = PublicNameClaim> + '_ {
+        shape_claims(self.shells.keys(), &self.indices)
+    }
+
+    pub(super) fn shape_indices(&self) -> impl Iterator<Item = String> + '_ {
+        self.indices
+            .shapes
+            .iter()
+            .map(|id| self.host_bindings.shape_names.name(id, ShapeRole::Index))
+    }
+
+    pub(super) fn index_names(&self) -> &BTreeMap<QualifiedTypeName, String> {
+        &self.host_bindings.index_names
+    }
+
     pub(super) fn prepare_with_host_names(
         prepared: &'a PreparedBoundaryCallableSites,
         names: &BTreeMap<String, String>,
@@ -5051,6 +5121,16 @@ impl<'a> GoFacadeCatalog<'a> {
             host_methods,
             parameter_names,
         )?;
+        host_bindings.shape_names = ShapeNames::allocated(names);
+        host_bindings.index_names = Arc::new(
+            Self::index_claims(prepared)
+                .filter_map(|(name, claim)| {
+                    names
+                        .get(&claim.id)
+                        .map(|allocated| (name.clone(), allocated.clone()))
+                })
+                .collect(),
+        );
         host_bindings.nominal_names = prepared
             .public_newtypes()
             .chain(prepared.retained_public_newtypes())
@@ -5192,7 +5272,12 @@ impl<'a> GoFacadeCatalog<'a> {
         let shells = reachable
             .shells
             .iter()
-            .map(|id| Ok((id.clone(), GoFacadeShell::new(id)?)))
+            .map(|id| {
+                Ok((
+                    id.clone(),
+                    GoFacadeShell::named(id, &host_bindings.shape_names)?,
+                ))
+            })
             .collect::<Result<BTreeMap<_, _>, GoFacadeError>>()?;
         let mut sum_keys = BTreeMap::new();
         for shell in shells.values() {
@@ -5259,7 +5344,7 @@ impl<'a> GoFacadeCatalog<'a> {
                 &id,
                 GoDeclarationProvenance::Live,
             );
-            let shell = GoFacadeShell::new(&id)?;
+            let shell = GoFacadeShell::named(&id, &self.host_bindings.shape_names)?;
             for key in &shell.sum_keys {
                 record_declaration_provenance(
                     &mut self.sum_key_provenance,
@@ -6307,10 +6392,11 @@ fn public_parameters<'site, 'source>(
                 parameters.push(GoPublicParameter::Value(values[0].clone()));
             }
             CallableSourceParamAdapter::RightNest => {
-                let shell = GoFacadeShell::new(
+                let shell = GoFacadeShell::named(
                     source
                         .product_shell()
                         .expect("a grouped product parameter has its exact shell"),
+                    &values[0].site.shape_names,
                 )?;
                 let types = values
                     .iter()
@@ -6714,7 +6800,7 @@ impl<'a> GoFacadeSite<'a> {
                         reason: GoErasureReason::RecursiveBoth(name),
                     });
                 }
-                let shell = GoFacadeShell::new(shell)?;
+                let shell = GoFacadeShell::named(shell, &self.shape_names)?;
                 let fields = shell
                     .fields()
                     .iter()
@@ -6756,10 +6842,9 @@ impl<'a> GoFacadeSite<'a> {
                         "contextual sum use was not included in prepared reachability",
                     ));
                 };
-                let shell = GoFacadeShell::new(shell)?;
+                let shell = GoFacadeShell::named(shell, &self.shape_names)?;
                 let mut arms = Vec::with_capacity(args.len());
-                for (index, (key, use_id)) in shell.id().ordered_keys().iter().zip(args).enumerate()
-                {
+                for (index, (helper, use_id)) in shell.sum_keys.iter().zip(args).enumerate() {
                     let payload_traversal = self.child_traversal(traversal, *use_id)?;
                     let payload_type = self.complete_type(&payload_traversal)?.ty;
                     arms.push(GoSumArmUse {
@@ -6770,7 +6855,7 @@ impl<'a> GoFacadeSite<'a> {
                             traversal: payload_traversal,
                         },
                         payload_type,
-                        helper: GoSumKey::new(key)?,
+                        helper: helper.clone(),
                         value_accessor: go_identifier(SUM_VALUE_ACCESSOR.to_owned())?,
                     });
                 }

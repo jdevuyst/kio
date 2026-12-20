@@ -83,8 +83,7 @@ use canonical::{ArrayOp, CanonicalKind};
 use compiler_observer::CompilerObserver;
 use go_cache::{GoBuildTree, GoCache, go_identity};
 use host_api::{
-    AssocType, HostApi, TraitMethod, go_host_member, go_nested_module_selector,
-    go_type_handle_selector,
+    AssocType, HostApi, TraitMethod, go_nested_module_selector, go_type_handle_selector,
 };
 use opt_profile::OptProfile;
 use protocol::{
@@ -867,8 +866,7 @@ fn go_host_api_for_protocol(
         contract,
         |binding| AssocType {
             name: binding.leaf.to_owned(),
-            boundary_name: (!binding.module.is_empty())
-                .then(|| go_host_member(binding.module, binding.leaf)),
+            boundary_name: None,
             role: match binding.fixture {
                 HostTypeFixture::Role(role) | HostTypeFixture::SelectedRole(role) => {
                     role.role().to_owned()
@@ -967,7 +965,7 @@ fn go_packed(ns: &str, number: &str) -> String {
 
 fn go_erased_host_carrier(ns: &str, identity: HostTypeIdentity) -> String {
     let name = go_preferred_method(identity.leaf);
-    format!("{ns}.{name}[{ns}.KioErasedIndex_S]")
+    format!("{ns}.{name}[{ns}.ErasedIndex]")
 }
 
 fn go_method(
@@ -978,12 +976,12 @@ fn go_method(
     let stage = |slot| env_alias(qualifier, binding.leaf, slot, &selection.root_arguments());
     match binding.body {
         HostFnBodyKind::DirectSumForallEcho { .. } => {
-            go_method_with_types(binding, vec![stage("arg0")], stage("ret"))
+            go_method_with_types(binding, vec![stage("Value")], stage("Result"))
         }
         HostFnBodyKind::CallStep { i32, string, bool_ } => {
             let arguments =
                 selection.arguments_for(&[i32.identity, string.identity, bool_.identity]);
-            let callback = env_alias(qualifier, binding.leaf, "arg0", &arguments);
+            let callback = env_alias(qualifier, binding.leaf, "Input", &arguments);
             let number = selection.role_type(i32);
             go_method_with_types(binding, vec![callback, number.clone()], number)
         }
@@ -1019,15 +1017,14 @@ fn go_method(
             )
         }
         HostFnBodyKind::ApplyPoly { string } => {
-            go_method_with_types(binding, vec![stage("arg0")], selection.role_type(string))
+            go_method_with_types(binding, vec![stage("F")], selection.role_type(string))
         }
         HostFnBodyKind::SumToString { i32, string } => go_method_with_types(
             binding,
-            vec![env_alias(
-                qualifier,
-                binding.leaf,
-                "arg0",
-                &selection.arguments_for(&[i32.identity, string.identity]),
+            vec![format!(
+                "{qualifier}.Sum[{}, {}]",
+                selection.role_type(i32),
+                selection.role_type(string)
             )],
             selection.role_type(string),
         ),
@@ -1041,12 +1038,14 @@ fn go_method(
             vec![go_erased_host_carrier(qualifier, box_type)],
             format!("{qualifier}.Value"),
         ),
-        HostFnBodyKind::RoundFunctor
-        | HostFnBodyKind::RoundMonad
-        | HostFnBodyKind::RoundPicker
-        | HostFnBodyKind::RoundPolyThunk
-        | HostFnBodyKind::RoundPolyUnitSlot => {
-            go_method_with_types(binding, vec![stage("arg0")], stage("ret"))
+        HostFnBodyKind::RoundFunctor | HostFnBodyKind::RoundMonad => {
+            go_method_with_types(binding, vec![stage("D")], stage("Result"))
+        }
+        HostFnBodyKind::RoundPicker | HostFnBodyKind::RoundPolyThunk => {
+            go_method_with_types(binding, vec![stage("Input")], stage("Result"))
+        }
+        HostFnBodyKind::RoundPolyUnitSlot => {
+            go_method_with_types(binding, vec![stage("Step")], stage("Result"))
         }
         HostFnBodyKind::NestedCurriedRoundtrip { string } => {
             let text = selection.role_type(string);
@@ -1062,7 +1061,7 @@ fn go_method(
             )
         }
         HostFnBodyKind::ReturnedForallUnit | HostFnBodyKind::ForallStageEffects => {
-            go_method_with_types(binding, Vec::new(), stage("ret"))
+            go_method_with_types(binding, Vec::new(), stage("Result"))
         }
         HostFnBodyKind::SupplyPacked => {
             go_method_with_types(binding, Vec::new(), go_packed(qualifier, "int32"))
@@ -1131,7 +1130,7 @@ fn go_canonical_method(
             env_alias(
                 qualifier,
                 binding.leaf,
-                "ret",
+                "Result",
                 &selection.arguments_for(&[string.identity]),
             ),
         ),
@@ -1153,7 +1152,7 @@ fn go_canonical_method(
             env_alias(
                 qualifier,
                 binding.leaf,
-                "ret",
+                "Result",
                 &selection.arguments_for(&[index.identity]),
             ),
         ),
@@ -1172,7 +1171,12 @@ fn go_canonical_method(
         }
         HostFnBodyKind::Loop | HostFnBodyKind::LoopReentry => {
             let value = format!("{qualifier}.Value");
-            let step = env_alias(qualifier, binding.leaf, "arg0", "");
+            let state = if matches!(binding.body, HostFnBodyKind::LoopReentry) {
+                format!("{qualifier}.Product[func({value}) {value}, {value}]")
+            } else {
+                value.clone()
+            };
+            let step = format!("func({state}) {qualifier}.Sum[{value}, {value}]");
             go_method_with_types(binding, vec![step, value.clone()], value)
         }
         HostFnBodyKind::StringSlice { string, index } => go_method_with_types(
@@ -1210,7 +1214,7 @@ fn go_canonical_method(
             env_alias(
                 qualifier,
                 binding.leaf,
-                "ret",
+                "Result",
                 &selection.arguments_for(&[int.identity]),
             ),
         ),
@@ -1240,7 +1244,7 @@ fn go_canonical_method(
             env_alias(
                 qualifier,
                 binding.leaf,
-                "ret",
+                "Result",
                 &selection.arguments_for(&[value.identity]),
             ),
         ),
@@ -1308,7 +1312,10 @@ fn go_array_method(
         "make-empty" => (Vec::new(), array()),
         "make-filled" => (vec![index(), value()], array()),
         "len" => (vec![array()], index()),
-        "pop-back" => (vec![array()], env_alias(qualifier, binding.leaf, "ret", "")),
+        "pop-back" => (
+            vec![array()],
+            env_alias(qualifier, binding.leaf, "Result", ""),
+        ),
         "clone" => (vec![array()], array()),
         "get" => (vec![array(), index()], value()),
         "set" => (vec![array(), index(), value()], unit()),
@@ -1324,35 +1331,8 @@ fn go_array_method(
 }
 
 /// Spell the public alias of a protocol slot that owns a contextual type.
-fn env_alias(ns: &str, leaf: &str, slot: &str, arguments: &str) -> String {
-    format!("{ns}.{}{arguments}", go_context_alias(leaf, slot))
-}
-
-fn go_context_alias(leaf: &str, slot: &str) -> String {
-    let mut alias = go_preferred_method(leaf);
-    for leg in slot.split('_') {
-        match leg {
-            "ret" | "result" => alias.push_str("Result"),
-            "cbret" => alias.push_str("CallbackResult"),
-            "selected" => alias.push_str("Selected"),
-            "value" => alias.push_str("Value"),
-            _ => {
-                if let Some(index) = leg.strip_prefix("cbarg") {
-                    alias.push_str("CallbackArg");
-                    alias.push_str(index);
-                } else if let Some(index) = leg.strip_prefix("typearg") {
-                    alias.push_str("TypeArg");
-                    alias.push_str(index);
-                } else if let Some(index) = leg.strip_prefix("arg") {
-                    alias.push_str("Arg");
-                    alias.push_str(index);
-                } else {
-                    unreachable!("unknown Go protocol slot `{slot}`");
-                }
-            }
-        }
-    }
-    alias
+fn env_alias(ns: &str, leaf: &str, suffix: &str, arguments: &str) -> String {
+    format!("{ns}.{}{suffix}{arguments}", go_preferred_method(leaf))
 }
 
 // =========================================================================
@@ -1604,8 +1584,8 @@ fn render_export_driver(
             let arguments = selection.testapi_arguments(["I32", "String"]);
             let a = type_handle(&main, "A");
             format!(
-                "\t{main}.Say({ns}.SayArg0{arguments}{{A: 42, B: \"shown\\n\"}})\n\
-                 \trow := {main}.EchoPair({ns}.EchoPairArg0{arguments}{{A: 88, B: \"99\"}})\n\
+                "\t{main}.Say({ns}.SayP{arguments}{{A: 42, B: \"shown\\n\"}})\n\
+                 \trow := {main}.EchoPair({ns}.EchoPairP{arguments}{{A: 88, B: \"99\"}})\n\
                  \tfmt.Println(row.A)\n\
                  \tfmt.Println(row.B)\n\
                  \tfmt.Println({a}.Get({main}.EchoA({a}.Mk(111))))\n"
@@ -1664,9 +1644,9 @@ fn render_export_driver(
             let box_type = type_handle(&types, "Box");
             let functor = type_handle(&types, "Functor");
             format!(
-                r#"    type numberIndex = {ns}.Index_testapi__I32[int32]
-    type textIndex = {ns}.Index_testapi__String[string]
-    type boxIndex = {ns}.Index_testapi__types__Box
+                r#"    type numberIndex = {ns}.I32Index[int32]
+    type textIndex = {ns}.StringIndex[string]
+    type boxIndex = {ns}.BoxIndex
     type numberValue = {ns}.Prepared[numberIndex]
     type textValue = {ns}.Prepared[textIndex]
     type numberBox = {ns}.Product[numberValue, {ns}.Unit]
@@ -1735,17 +1715,17 @@ fn render_export_driver(
         }
         ExportDriver::DirectSumForallBoundary => {
             let api = module("api");
-            let input = format!("{ns}.RelayArg0{root_arguments}");
+            let input = format!("{ns}.RelayValue{root_arguments}");
             let left = sum_constructor(&input, 0);
             let right = sum_constructor(&input, 1);
-            let callback = format!("{ns}.ThroughCallbackArg1{root_arguments}");
+            let callback = format!("{ns}.ThroughCallbackInput{root_arguments}");
             let relay_left = format!("{ns}.RelayResultCase1{root_arguments}");
             let relay_right = format!("{ns}.RelayResultCase2{root_arguments}");
             format!(
                 r#"
     unit := {left}(func() int32 {{ fmt.Println("unit call"); return 17 }})
     poly := {right}({ns}.NewRelayValueCase2ValueStage{root_arguments}(StubHost{{}}, func() func({ns}.Value) {ns}.Value {{ return func(value {ns}.Value) {ns}.Value {{ fmt.Println("poly call"); return value }} }}))
-    callback := {callback}(func(value {ns}.ThroughCallbackArg1CallbackArg0{root_arguments}) {ns}.ThroughCallbackArg1CallbackResult{root_arguments} {{ fmt.Println("callback"); return value }})
+    callback := {callback}(func(value {ns}.ThroughCallbackInputCallbackArg0{root_arguments}) {ns}.ThroughCallbackInputCallbackResult{root_arguments} {{ fmt.Println("callback"); return value }})
     for _, viaCallback := range []bool{{false, true}} {{
         returnedUnit := unit
         if viaCallback {{ returnedUnit = {api}.ThroughCallback(unit, callback) }} else {{ returnedUnit = {api}.Relay(unit) }}
@@ -1770,7 +1750,7 @@ fn render_export_driver(
         ExportDriver::CallableSlotsRoundtrip => {
             let main = module("main");
             let arguments = selection.testapi_arguments(["I32"]);
-            let input_sum = format!("{ns}.ApplySumArg0{arguments}");
+            let input_sum = format!("{ns}.ApplySumValue{arguments}");
             let input_callable = sum_constructor(&input_sum, 0);
             let echo_callable = format!("{ns}.EchoSumResultCase1{arguments}");
             let echo_scalar = format!("{ns}.EchoSumResultCase2{arguments}");
@@ -1780,7 +1760,7 @@ fn render_export_driver(
                 "\tproductCalls := 0\n\
                  \tproductStep := func(value int32) int32 {{ productCalls++; return value + 5 }}\n\
                  \tif {main}.ApplyProduct({ns}.ApplyProductArg0{arguments}{{F0: productStep, F1: 11}}) != 16 {{ panic(\"product callback input\") }}\n\
-                 \techoedProduct := {main}.EchoProduct({ns}.EchoProductArg0{arguments}{{F0: productStep, F1: 17}})\n\
+                 \techoedProduct := {main}.EchoProduct({ns}.EchoProductValue{arguments}{{F0: productStep, F1: 17}})\n\
                  \tif echoedProduct.F1 != 17 || echoedProduct.F0(echoedProduct.F1) != 22 {{ panic(\"product callback roundtrip\") }}\n\
                  \tmadeProduct := {main}.MakeProduct(23)\n\
                  \tif madeProduct.F1 != 23 || madeProduct.F0(29) != 29 {{ panic(\"package product callback\") }}\n\
@@ -1869,7 +1849,7 @@ fn render_export_driver(
             let main = module("main");
             let wrapped = type_handle(&main, "Wrapped");
             let number = selection.host_type(HostTypeIdentity::new("testapi", "I32"));
-            let number_index = format!("{ns}.Index_testapi__I32[{number}]");
+            let number_index = format!("{ns}.I32Index[{number}]");
             let nominal = format!("{ns}.Wrapped[{number_index}]");
             let boxed = go_parametric_host_from_native_at(
                 ns,
@@ -1912,7 +1892,7 @@ fn render_export_driver(
         ExportDriver::OpaqueCompoundRoundtrip => {
             let main = module("main");
             let number = selection.host_type(HostTypeIdentity::new("testapi", "I32"));
-            let sum = format!("{ns}.ReadSumArg0TypeArg0[{number}]");
+            let sum = format!("{ns}.ReadSumValueTypeArg0[{number}]");
             let boxed = |index: &str| {
                 go_parametric_host_from_native_at(
                     ns,
@@ -1921,7 +1901,7 @@ fn render_export_driver(
                 )
             };
             let sum_box = boxed(&sum);
-            let callback_box = boxed(&format!("{ns}.CallArg0TypeArg0[{number}]"));
+            let callback_box = boxed(&format!("{ns}.CallValueTypeArg0[{number}]"));
             let pair = format!("{ns}.Product[{number}, {number}]");
             let nominal_box = boxed(&pair);
             let left = sum_constructor(&sum, 0);
@@ -1960,7 +1940,7 @@ fn render_export_driver(
             let number = selection.host_type(HostTypeIdentity::new("testapi", "I32"));
             let text = selection.host_type(HostTypeIdentity::new("testapi", "String"));
             let dispatch = format!(
-                "{ns}.DispatchLeftArg0{}",
+                "{ns}.DispatchLeftS{}",
                 selection.testapi_arguments(["I32", "String"])
             );
             let wide_arguments = selection.testapi_arguments([
@@ -2290,7 +2270,7 @@ fn render_export_driver(
                  \tboxed := {word_nodes}.WordBox__.Mk(pkg.WordApi.CountValueView().Prepare(55))\n\
                  \tfmt.Println(pkg.WordApi.CountValueView().Unprepare({word_nodes}.WordBox__.Get(boxed)))\n\
                  \tfmt.Println(pkg.WordApi.CountValueView().Unprepare({word_nodes}.KeepWord(pkg.WordApi.CountValueView().Prepare(66))))\n\
-                 \tpair := {word_api}.KeepPair({ns}.KeepPairArg0[{count}]{{KioKey_B13__uWordBox_u_u: 77, KioKey_Q2_M7_wordApiM10_otherNodesN13__uWordBox_u_u: 88}})\n\
+                 \tpair := {word_api}.KeepPair({ns}.KeepPairValue[{count}]{{KioKey_B13__uWordBox_u_u: 77, KioKey_Q2_M7_wordApiM10_otherNodesN13__uWordBox_u_u: 88}})\n\
                  \tfmt.Println(pair.KioKey_B13__uWordBox_u_u)\n\
                  \tfmt.Println(pair.KioKey_Q2_M7_wordApiM10_otherNodesN13__uWordBox_u_u)\n"
             )
@@ -2525,7 +2505,7 @@ fn render_go_body_for_binding(
                 selection.arguments_for(&[i32.identity, string.identity, bool_.identity]);
             let string = selection.role_from_native(string, "\"compound-callback\"");
             let bool_ = selection.role_from_native(bool_, "true");
-            let input = env_alias(ns, binding.leaf, "arg0_cbarg0", &arguments);
+            let input = env_alias(ns, binding.leaf, "InputCallbackArg0", &arguments);
             format!("return arg0({input}{{F0: arg1, F1: {string}, F2: {bool_}}})")
         }
         // `make_pair(build, seed)`: apply the callback (returns `(I32 &
@@ -2604,13 +2584,8 @@ fn render_go_body_for_binding(
         // `sum_to_string(v)`: inspect the `(I32 | String)` carrier's exact
         // case; arm 0 stringifies the `I32`, arm 1 is the `String`.
         HostFnBodyKind::SumToString { i32, string } => {
-            let alias = env_alias(
-                ns,
-                binding.leaf,
-                "arg0",
-                &selection.arguments_for(&[i32.identity, string.identity]),
-            );
-            let (case_0, case_1) = sum_cases(&alias);
+            let (case_0, case_1) =
+                binary_cases(ns, &selection.role_type(i32), &selection.role_type(string));
             format!(
                 "switch c := arg0.Case().(type) {{\n\tcase {case_0}:\n\t\treturn strconv.FormatInt(int64(c.Value()), 10)\n\tcase {case_1}:\n\t\treturn c.Value()\n\tdefault:\n\t\t_ = c\n\t\tpanic(\"sum_to_string: foreign variant\")\n\t}}"
             )
@@ -2622,13 +2597,9 @@ fn render_go_body_for_binding(
             }
             _ => unreachable!("array binding must classify as an array operation"),
         },
-        HostFnBodyKind::Loop => {
-            let cbret = env_alias(ns, binding.leaf, "arg0_cbret", "");
-            render_loop_body(&cbret)
-        }
+        HostFnBodyKind::Loop => render_loop_body(ns),
         HostFnBodyKind::LoopReentry => {
-            let alias = |slot| env_alias(ns, binding.leaf, slot, "");
-            let (case_0, case_1) = sum_cases(&alias("arg0_cbret"));
+            let (case_0, case_1) = loop_cases(ns);
             let pair = format!("{ns}.Product[func({ns}.Value) {ns}.Value, {ns}.Value]");
             let state = &m.arg_types[1];
             let result = &m.ret_type;
@@ -2859,23 +2830,25 @@ fn render_read_ascii_line(m: &TraitMethod, ns: &str) -> String {
     )
 }
 
-/// `loop`: drive the step callback until it returns the exit arm. The
-/// step's `s | r` return is the `arg0_cbret` sum; arm `_0` continues
-/// (the new state), `_1` exits (the result). `cbret` is the callback
-/// result's exact alias, derived from the binding identity.
-fn render_loop_body(cbret: &str) -> String {
-    let (case_0, case_1) = sum_cases(cbret);
-    format!(
-        "s := arg1\n\tfor {{\n\t\tswitch step := arg0(s).Case().(type) {{\n\t\tcase {case_0}:\n\t\t\ts = step.Value()\n\t\tcase {case_1}:\n\t\t\treturn step.Value()\n\t\tdefault:\n\t\t\t_ = step\n\t\t\tpanic(\"loop: foreign step result\")\n\t\t}}\n\t}}"
+/// Protocols specify the two arm types but allow different parameter names.
+/// Match the public binary row without assuming the name of a site alias.
+fn binary_cases(ns: &str, first: &str, second: &str) -> (String, String) {
+    let row = format!("{ns}.SumRow[{first}, {second}]");
+    (
+        format!("{ns}.SumCase1[{row}, {first}]"),
+        format!("{ns}.SumCase2[{row}, {second}]"),
     )
 }
 
-/// The first two exact case aliases for a sum-typed boundary alias.
-fn sum_cases(alias: &str) -> (String, String) {
-    let (base, arguments) = split_go_type_arguments(alias);
-    (
-        format!("{base}Case1{arguments}"),
-        format!("{base}Case2{arguments}"),
+fn loop_cases(ns: &str) -> (String, String) {
+    let value = format!("{ns}.Value");
+    binary_cases(ns, &value, &value)
+}
+
+fn render_loop_body(ns: &str) -> String {
+    let (case_0, case_1) = loop_cases(ns);
+    format!(
+        "s := arg1\n\tfor {{\n\t\tswitch step := arg0(s).Case().(type) {{\n\t\tcase {case_0}:\n\t\t\ts = step.Value()\n\t\tcase {case_1}:\n\t\t\treturn step.Value()\n\t\tdefault:\n\t\t\t_ = step\n\t\t\tpanic(\"loop: foreign step result\")\n\t\t}}\n\t}}"
     )
 }
 
@@ -2900,7 +2873,7 @@ fn split_go_type_arguments(alias: &str) -> (&str, &str) {
 }
 
 fn go_parametric_host_from_native(ns: &str, identity: HostTypeIdentity) -> String {
-    go_parametric_host_from_native_at(ns, identity, &format!("{ns}.KioErasedIndex_S"))
+    go_parametric_host_from_native_at(ns, identity, &format!("{ns}.ErasedIndex"))
 }
 
 fn go_parametric_host_from_native_at(ns: &str, identity: HostTypeIdentity, index: &str) -> String {
@@ -3073,10 +3046,7 @@ mod tests {
             })
             .expect("array protocol has get");
         let get = go_array_method(get, "demo", &selection);
-        assert_eq!(
-            get.arg_types,
-            ["demo.Array[demo.KioErasedIndex_S]", "int32"]
-        );
+        assert_eq!(get.arg_types, ["demo.Array[demo.ErasedIndex]", "int32"]);
         assert_eq!(get.ret_type, "demo.Value");
 
         let len = contract
@@ -3101,7 +3071,7 @@ mod tests {
     fn parameterized_host_storage_uses_the_source_carrier_name() {
         assert_eq!(
             go_parametric_host_from_native("pkg", HostTypeIdentity::new("api", "Box")),
-            "pkg.UnsafeBoxFromNative[pkg.KioErasedIndex_S]"
+            "pkg.UnsafeBoxFromNative[pkg.ErasedIndex]"
         );
     }
 
@@ -3163,7 +3133,10 @@ mod tests {
         assert_eq!(method.name, "NotLoop");
         assert_eq!(
             method.arg_types,
-            vec!["demo.NotLoopArg0".to_owned(), "demo.Value".to_owned(),]
+            vec![
+                "func(demo.Value) demo.Sum[demo.Value, demo.Value]".to_owned(),
+                "demo.Value".to_owned(),
+            ]
         );
         assert_eq!(method.ret_type, "demo.Value");
         assert!(method.type_params.is_empty());
@@ -3172,8 +3145,7 @@ mod tests {
         let body =
             render_go_body_for_binding(&binding, &CanonicalKind::Loop, &method, "demo", &selection);
         assert!(body.contains("arg0(s).Case().(type)"), "{body}");
-        let cbret = "demo.NotLoopArg0CallbackResult";
-        let (case_0, case_1) = sum_cases(cbret);
+        let (case_0, case_1) = loop_cases("demo");
         assert!(body.contains(&format!("case {case_0}:")), "{body}");
         assert!(body.contains(&format!("case {case_1}:")), "{body}");
         assert!(body.contains("step.Value()"), "{body}");
@@ -3262,13 +3234,13 @@ mod tests {
 
         assert_eq!(
             method.arg_types[0],
-            "demo.CallStepArg0[bool, int32, string]"
+            "demo.CallStepInput[bool, int32, string]"
         );
         assert_eq!(method.arg_types[1], "int32");
         assert_eq!(method.ret_type, "int32");
         assert_eq!(
             body,
-            "return arg0(demo.CallStepArg0CallbackArg0[bool, int32, string]{F0: arg1, F1: \"compound-callback\", F2: true})"
+            "return arg0(demo.CallStepInputCallbackArg0[bool, int32, string]{F0: arg1, F1: \"compound-callback\", F2: true})"
         );
     }
 
@@ -3365,23 +3337,19 @@ mod tests {
 
         assert_eq!(
             method.arg_types,
-            vec![env_alias("demo", binding.leaf, "arg0", &root_arguments)]
+            vec![format!("demo.RoundPickerInput{root_arguments}")]
         );
         assert_eq!(
             method.ret_type,
-            env_alias("demo", binding.leaf, "ret", &root_arguments)
+            format!("demo.RoundPickerResult{root_arguments}")
         );
         assert!(!method.arg_types[0].contains("_result"));
         assert!(!method.ret_type.contains("_result"));
     }
 
     #[test]
-    fn sum_api_is_derived_only_from_the_exact_alias() {
+    fn sum_constructors_use_exact_aliases_and_generic_cases_preserve_arm_order() {
         let alias = "demo.ReadAsciiLineResult";
-        assert_eq!(
-            sum_cases(alias),
-            (format!("{alias}Case1"), format!("{alias}Case2"))
-        );
         assert_eq!(
             sum_constructors(alias),
             (
@@ -3391,13 +3359,6 @@ mod tests {
         );
         let generic = "demo.ReadAsciiLineResult[string]";
         assert_eq!(
-            sum_cases(generic),
-            (
-                "demo.ReadAsciiLineResultCase1[string]".to_owned(),
-                "demo.ReadAsciiLineResultCase2[string]".to_owned(),
-            )
-        );
-        assert_eq!(
             sum_constructors(generic),
             (
                 "demo.NewReadAsciiLineResultCase1[string]".to_owned(),
@@ -3405,7 +3366,14 @@ mod tests {
             )
         );
 
-        let body = render_loop_body("demo.LoopArg0CallbackResult");
+        assert_eq!(
+            binary_cases("demo", "int32", "string"),
+            (
+                "demo.SumCase1[demo.SumRow[int32, string], int32]".to_owned(),
+                "demo.SumCase2[demo.SumRow[int32, string], string]".to_owned(),
+            )
+        );
+        let body = render_loop_body("demo");
         assert!(body.contains(".Case().(type)"), "{body}");
         assert!(body.contains(".Value()"), "{body}");
     }
@@ -3426,7 +3394,7 @@ mod tests {
         .expect("structural driver");
 
         assert!(
-            body.contains("demo.NewDispatchLeftArg0Case1[int32, string](7)"),
+            body.contains("demo.NewDispatchLeftSCase1[int32, string](7)"),
             "{body}"
         );
         assert!(
@@ -3471,7 +3439,7 @@ mod tests {
             "pkg.WordApi.WordNodes.WordBox__.Mk(pkg.WordApi.CountValueView().Prepare(55))",
             "pkg.WordApi.WordNodes.WordBox__.Get(boxed)",
             "pkg.WordApi.WordNodes.KeepWord(pkg.WordApi.CountValueView().Prepare(66))",
-            "pkg.WordApi.KeepPair(demo.KeepPairArg0",
+            "pkg.WordApi.KeepPair(demo.KeepPairValue",
             "pair.KioKey_B13__uWordBox_u_u",
             "pair.KioKey_Q2_M7_wordApiM10_otherNodesN13__uWordBox_u_u",
         ] {

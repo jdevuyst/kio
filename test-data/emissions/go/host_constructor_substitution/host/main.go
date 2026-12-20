@@ -10,7 +10,7 @@ type host struct{ events *[]string }
 
 func (host) I32ToKio(value int32) int32  { return value }
 func (host) I32FromKio(value int32) int32 { return value }
-func (h host) Echo(value artifact.EchoArg0) artifact.EchoResult {
+func (h host) Echo(value artifact.EchoValue) artifact.EchoResult {
 	*h.events = append(*h.events, "echo")
 	return value
 }
@@ -63,10 +63,10 @@ func main() {
 		panic(events)
 	}
 
-	values := []artifact.SumValueArg0[int32]{
-		artifact.NewSumValueArg0Case1[int32](11),
-		artifact.NewSumValueArg0Case2[int32](22),
-		artifact.NewSumValueArg0Case3[int32](33),
+	values := []artifact.SumValueInput[int32]{
+		artifact.NewSumValueInputCase1[int32](11),
+		artifact.NewSumValueInputCase2[int32](22),
+		artifact.NewSumValueInputCase3[int32](33),
 	}
 	for index, value := range values {
 		input := box[artifact.SumValueResult[int32]](pkg.Api.SumValueResultView().Prepare(pkg.Api.SumValue(value)).Erase())

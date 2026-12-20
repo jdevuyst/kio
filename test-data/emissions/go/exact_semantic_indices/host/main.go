@@ -5,9 +5,9 @@ import (
 	p "indices"
 )
 
-type numberIndex = p.Index_api__Number[int]
-type countIndex = p.Index_api__Count[int]
-type textIndex = p.Index_api__Text[string]
+type numberIndex = p.NumberIndex[int]
+type countIndex = p.CountIndex[int]
+type textIndex = p.TextIndex[string]
 
 type host struct{}
 
@@ -59,19 +59,19 @@ func main() {
 	_, nilTail := pkg.Api.List_.Get(cons.List).Case().(p.ListGetResultCase1[numberIndex])
 	check(nilTail, "generic recursive tail")
 	check(pkg.Api.ReadList(list).Case().(p.ReadListResultCase2[int]).Value().F0 == 31, "generic recursive value reaches concrete Kio projector")
-	kioList := pkg.Api.List(p.NewListArg0Case2[int](p.ListArg0Case2Value[int]{37, empty}))
+	kioList := pkg.Api.List(p.NewListValueCase2[int](p.ListValueCase2Value[int]{37, empty}))
 	check(pkg.Api.ReadList(kioList).Case().(p.ReadListResultCase2[int]).Value().F0 == 37, "Kio recursive constructor")
-	var tree p.Tree[numberIndex] = pkg.Api.Tree(p.NewTreeArg0Case1[int](p.Unit{}))
+	var tree p.Tree[numberIndex] = pkg.Api.Tree(p.NewTreeValueCase1[int](p.Unit{}))
 	_, emptyTree := pkg.Api.ReadTree(tree).Case().(p.ReadTreeResultCase1[int])
 	check(emptyTree, "distinct recursive declaration")
-	var branch p.Branch[numberIndex] = pkg.Api.Branch(p.NewBranchArg0Case1[int](39))
-	var grove p.Grove[numberIndex] = pkg.Api.Grove(p.NewGroveArg0Branch[int](branch))
+	var branch p.Branch[numberIndex] = pkg.Api.Branch(p.NewBranchValueCase1[int](39))
+	var grove p.Grove[numberIndex] = pkg.Api.Grove(p.NewGroveValueBranch[int](branch))
 	recoveredBranch := pkg.Api.ReadGrove(grove).Case().(p.ReadGroveResultBranch[int]).Value()
 	check(pkg.Api.ReadBranch(recoveredBranch).Case().(p.ReadBranchResultCase1[int]).Value() == 39, "mutually recursive declarations execute through both roots")
 
-	bottom := pkg.Api.NestQuad(p.NewNestQuadArg0Case1[int](p.Unit{}))
-	middle := pkg.Api.NestPair(p.NewNestPairArg0Case2[int](p.NestPairArg0Case2Value[int]{p.Product[int, int]{43, 47}, bottom}))
-	var nest p.Nest[numberIndex] = pkg.Api.Nest(p.NewNestArg0Case2[int](p.NestArg0Case2Value[int]{41, middle}))
+	bottom := pkg.Api.NestQuad(p.NewNestQuadValueCase1[int](p.Unit{}))
+	middle := pkg.Api.NestPair(p.NewNestPairValueCase2[int](p.NestPairValueCase2Value[int]{p.Product[int, int]{43, 47}, bottom}))
+	var nest p.Nest[numberIndex] = pkg.Api.Nest(p.NewNestValueCase2[int](p.NestValueCase2Value[int]{41, middle}))
 	first := pkg.Api.ReadNest(nest).Case().(p.ReadNestResultCase2[int]).Value()
 	check(first.F0 == 41, "nonregular recursive first head")
 	second := pkg.Api.ReadNestPair(first.Nest).Case().(p.ReadNestPairResultCase2[int]).Value()

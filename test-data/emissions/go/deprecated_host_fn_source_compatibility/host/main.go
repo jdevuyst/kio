@@ -19,7 +19,7 @@ func (oldHost) Log(value string) { panic("removed log method dispatched") }
 
 func (oldHost) Archived(
 	head string,
-	value app.ArchivedArg1[string],
+	value app.ArchivedValue[string],
 ) app.ArchivedResult[string] {
 	panic("removed archived method dispatched")
 }
@@ -35,7 +35,7 @@ func main() {
 	}
 
 	var head string = "head"
-	var input app.ArchivedArg1[string] = app.NewArchivedArg1Case1[string]("left")
+	var input app.ArchivedValue[string] = app.NewArchivedValueCase1[string]("left")
 	var nested app.ArchivedResultCase1Value[string] = app.NewArchivedResultCase1ValueCase2[string]("right")
 	var output app.ArchivedResult[string] = app.NewArchivedResultCase1[string](nested)
 	_, _, _ = head, input, output

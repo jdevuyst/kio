@@ -12,4 +12,12 @@ pub type Choose_result_case1_value = Title & Phone;
 
 pub type Ledger_result = Phone & Title;
 
+pub type Ledger_result_index = Phone & Title;
+
+pub type Send_to_notify = Phone & Title;
+
+pub type Send_to_notify_index = Phone & Title;
+
+pub type Cell_index = Phone & Title;
+
 pub type Boxed_result = Title & Phone;

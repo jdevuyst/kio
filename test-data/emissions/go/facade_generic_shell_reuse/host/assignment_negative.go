@@ -8,8 +8,8 @@ import (
 )
 
 func assignmentMustNotCompile() {
-	var left alpha.SumAArg0[int32, string]
-	var right beta.SumAArg0[int32, string]
+	var left alpha.SumAValue[int32, string]
+	var right beta.SumAValue[int32, string]
 	left = right
 	_ = left
 }

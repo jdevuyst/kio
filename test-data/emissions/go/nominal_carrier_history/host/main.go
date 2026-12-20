@@ -12,7 +12,7 @@ func main() {
 	var later owned.Ticket_ = pkg.After.Ticket.Mk()
 	_ = original
 	_ = later
-	var _ owned.Pass = *new(owned.OldArg0)
+	var _ owned.Pass = *new(owned.OldValue)
 	var _ owned.Pass_ = pkg.After.Pass.Mk()
 	fmt.Println("nominal names retained")
 }

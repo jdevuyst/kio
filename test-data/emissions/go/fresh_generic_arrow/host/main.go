@@ -11,8 +11,8 @@ func (*host) Selection() {panic("unexpected selection")}
 func (h *host) Argument() {h.events=append(h.events,"argument")}
 func (h *host) Save(v k.Value) {h.events=append(h.events,"save");h.shared.value=v}
 func (h *host) Load() k.Value {h.events=append(h.events,"load");return h.shared.value}
-func (h *host) Store(v k.Value) k.Box[k.KioErasedIndex_S] {h.events=append(h.events,"store");return k.UnsafeBoxFromNative[k.KioErasedIndex_S](&vault{value:v})}
-func (h *host) Extract(v k.Box[k.KioErasedIndex_S]) k.Value {h.events=append(h.events,"extract");return v.UnsafeNative().(*vault).value}
+func (h *host) Store(v k.Value) k.Box[k.ErasedIndex] {h.events=append(h.events,"store");return k.UnsafeBoxFromNative[k.ErasedIndex](&vault{value:v})}
+func (h *host) Extract(v k.Box[k.ErasedIndex]) k.Value {h.events=append(h.events,"extract");return v.UnsafeNative().(*vault).value}
 func main(){ shared:=&vault{};origin,receiver:=&host{shared:shared},&host{shared:shared};p,q:=k.New[int,int](origin),k.New[int,int](receiver)
  count:=0; native:=func(x int) int {count++;return x+1}; same:=q.Api.Identity(native);if count!=0||same(7)!=8||count!=1{panic("native identity")};receiver.events=nil
  p.Api.SaveIdentity[int]()

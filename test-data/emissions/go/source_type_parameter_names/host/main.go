@@ -26,12 +26,12 @@ func main() {
 	if row.F0 != "reordered" || row.F1 != 19 {
 		panic("interleaved binders changed product positions")
 	}
-	empty := owned.NewListMkArg0Case1[owned.KioIndexUnit](owned.Unit{})
+	empty := owned.NewListMkArg0Case1[owned.UnitIndex](owned.Unit{})
 	list := pkg.Api.Keep(pkg.Api.List.Mk(empty))
-	if _, ok := pkg.Api.Inspect(list).Case().(owned.InspectResultCase1[owned.KioIndexUnit]); !ok {
+	if _, ok := pkg.Api.Inspect(list).Case().(owned.InspectResultCase1[owned.UnitIndex]); !ok {
 		panic("indexed recursive result changed its type or case")
 	}
-	if _, ok := pkg.Api.Later(list)().Case().(owned.LaterResultCallbackResultCase1[owned.KioIndexUnit]); !ok {
+	if _, ok := pkg.Api.Later(list)().Case().(owned.LaterResultCallbackResultCase1[owned.UnitIndex]); !ok {
 		panic("recursive result lost its selected index in a returned closure")
 	}
 	if pkg.Api.Repeat(23, "shadowed") != "shadowed" {

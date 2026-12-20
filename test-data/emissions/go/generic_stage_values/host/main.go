@@ -11,8 +11,8 @@ func (h *host) Selection() {h.events=append(h.events,"select")}
 func (h *host) Argument() {h.events=append(h.events,"argument")}
 func (h *host) Save(v k.Value) {panic("unused save")}
 func (h *host) Load() k.Value {panic("unused load")}
-func (h *host) Store(v k.Value) k.Box[k.KioErasedIndex_S] {h.events=append(h.events,"store");return k.UnsafeBoxFromNative[k.KioErasedIndex_S](&vault{v})}
-func (h *host) Extract(v k.Box[k.KioErasedIndex_S]) k.Value {h.events=append(h.events,"extract");return v.UnsafeNative().(*vault).value}
+func (h *host) Store(v k.Value) k.Box[k.ErasedIndex] {h.events=append(h.events,"store");return k.UnsafeBoxFromNative[k.ErasedIndex](&vault{v})}
+func (h *host) Extract(v k.Box[k.ErasedIndex]) k.Value {h.events=append(h.events,"extract");return v.UnsafeNative().(*vault).value}
 func main() {
  run(false); run(true); ordered(); local(); nested(); inter(); partial()
 }

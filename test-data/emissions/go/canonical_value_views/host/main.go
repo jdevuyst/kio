@@ -25,10 +25,10 @@ func (h host) NumberFromKio(value int32) int {
 }
 func (h host) CountToKio(value int) int32   { h.event("CountIn"); return int32(value + h.count) }
 func (h host) CountFromKio(value int32) int { h.event("CountOut"); return int(value) - h.count }
-func (h host) Store(value artifact.Value) artifact.Box[artifact.KioErasedIndex_S] {
-	return artifact.UnsafeBoxFromNative[artifact.KioErasedIndex_S](&vault{value})
+func (h host) Store(value artifact.Value) artifact.Box[artifact.ErasedIndex] {
+	return artifact.UnsafeBoxFromNative[artifact.ErasedIndex](&vault{value})
 }
-func (h host) Extract(value artifact.Box[artifact.KioErasedIndex_S]) artifact.Value {
+func (h host) Extract(value artifact.Box[artifact.ErasedIndex]) artifact.Value {
 	h.event("extract")
 	return value.UnsafeNative().(*vault).value
 }
@@ -113,7 +113,7 @@ func main() {
 	secret = first.Api.Outer.Get(outer)
 	secret = first.Api.ThroughOuter(outer)
 	secret = first.Forward.Unwrap(outer)
-	secret = first.Api.Field(artifact.FieldArg0{SecretSlot: first.Api.Labelled(secret), F1: artifact.Unit{}})
+	secret = first.Api.Field(artifact.FieldValue{SecretSlot: first.Api.Labelled(secret), F1: artifact.Unit{}})
 	secret = first.Api.OpenPacked(first.Api.MakePacked(secret))
 	secretValue := first.Api.Relay(first.Api.Secret.View().Prepare(secret))
 	checkEvents(&events)
@@ -146,7 +146,7 @@ func main() {
 	if artifact.NativeAtom[func() int](first.Api.Relay(artifact.PrepareAtom(function)).Erase())() != 41 {
 		panic("host callable atom")
 	}
-	boxed := first.Api.RelayBox[artifact.Index_api__Box, func(int) int](first.Api.UseCallbackValueView().Prepare(box).Erase())
+	boxed := first.Api.RelayBox[artifact.BoxIndex, func(int) int](first.Api.UseCallbackValueView().Prepare(box).Erase())
 	if first.Api.UseCallbackValueView().Native(boxed).UnsafeNative() != box.UnsafeNative() {
 		panic("abstract constructor transport inspected storage")
 	}

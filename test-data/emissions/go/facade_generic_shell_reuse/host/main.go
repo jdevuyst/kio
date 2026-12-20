@@ -41,7 +41,7 @@ func main() {
 	var pairBNumber int64 = pairBOut.F1
 	fmt.Printf("alpha product bool/i64: %t %d\n", pairBFlag, pairBNumber)
 
-	var sumA alpha.Sum[int32, string] = alpha.NewSumAArg0Case1[int32, string](11)
+	var sumA alpha.Sum[int32, string] = alpha.NewSumAValueCase1[int32, string](11)
 	sumAOut := alphaPackage.Api.SumA(sumA)
 	switch arm := sumAOut.Case().(type) {
 	case alpha.SumAResultCase1[int32, string]:
@@ -51,7 +51,7 @@ func main() {
 		panic("alpha sum_a returned the wrong arm")
 	}
 
-	var sumB alpha.Sum[bool, int64] = alpha.NewSumBArg0Case2[bool, int64](12)
+	var sumB alpha.Sum[bool, int64] = alpha.NewSumBValueCase2[bool, int64](12)
 	sumBOut := alphaPackage.Api.SumB(sumB)
 	switch arm := sumBOut.Case().(type) {
 	case alpha.SumBResultCase2[bool, int64]:
@@ -71,7 +71,7 @@ func main() {
 		panic("alpha zero sum did not select its first arm")
 	}
 
-	betaSum := beta.NewSumAArg0Case2[int32, string]("beta")
+	betaSum := beta.NewSumAValueCase2[int32, string]("beta")
 	betaOut := betaPackage.Api.SumA(betaSum)
 	switch arm := betaOut.Case().(type) {
 	case beta.SumAResultCase2[int32, string]:

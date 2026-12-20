@@ -1,15 +1,14 @@
-//! Pure public-name codecs and namespace claims for the Go backend.
-//!
-//! Every choice in this module depends only on semantic identity and fixed Go
-//! syntax. In particular, neither source declaration order nor namespace
-//! occupancy participates in choosing a spelling. Later composition can
-//! therefore reject a collision without renaming an existing public symbol.
+//! Go identifiers, structural type names and namespace claims.
+//! Exact semantic keys identify shapes. Package-wide allocation chooses
+//! readable names for the shapes that cross a public boundary.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fmt::Write as _;
 
-use crate::backends::boundary_facade::{FacadeShellId, SemanticKey};
+use super::history::host_type_component;
+use crate::backends::boundary_facade::{FacadeKind, FacadeShellId, SemanticKey};
+use crate::backends::public_names::PublicNameClaim;
 
 const SEMANTIC_KEY_CODEC_PREFIX: &str = "KioKey_";
 
@@ -59,14 +58,6 @@ impl GoIdentifier {
             Ok(Self(spelling))
         } else {
             Err(GoNamingError::new("invalid ASCII Go identifier"))
-        }
-    }
-
-    fn new_exported(spelling: String) -> Result<Self, GoNamingError> {
-        if is_exported_ascii_go_identifier(&spelling) {
-            Ok(Self(spelling))
-        } else {
-            Err(GoNamingError::new("invalid exported ASCII Go identifier"))
         }
     }
 
@@ -148,16 +139,166 @@ pub(crate) fn decode_semantic_key(
     Ok(decoded)
 }
 
-/// Render the canonical facade-shell identity as an exported Go name.
-///
-/// Go has one facade-shell ABI: [`FacadeShellId::encode_public`]. The exact
-/// fallback codec is not an alternate public spelling for this backend.
-/// Namespace occupancy is deliberately absent from this API. A collision is a
-/// composition error, not a reason to change this identity-derived choice.
-pub(crate) fn facade_shell_go_identifier(shell: &FacadeShellId) -> GoIdentifier {
-    GoIdentifier::new_exported(shell.encode_public()).unwrap_or_else(|_| {
-        unreachable!("FacadeShellId::encode_public must produce an exported ASCII Go identifier")
-    })
+/// The two-field positional product and sum are fixed library types.
+pub(super) fn binary_shape(shell: &FacadeShellId) -> bool {
+    matches!(
+        shell.ordered_keys(),
+        [
+            SemanticKey::Positional { index: 0 },
+            SemanticKey::Positional { index: 1 }
+        ]
+    )
+}
+
+fn named_key(key: &SemanticKey) -> String {
+    match key {
+        SemanticKey::Bare { name } => host_type_component(name),
+        SemanticKey::Qualified {
+            module_segments,
+            name,
+        } => module_segments
+            .iter()
+            .chain([name])
+            .map(|part| host_type_component(part))
+            .collect(),
+        SemanticKey::Positional { index } => format!("Slot{}", u128::from(*index) + 1),
+    }
+}
+
+fn shape_claim(id: String, preferred: String) -> PublicNameClaim {
+    PublicNameClaim {
+        id,
+        preferred,
+        scope: "go-package".into(),
+        is_module: false,
+        is_source: false,
+        forbidden_keys: BTreeSet::new(),
+    }
+}
+
+fn arm_ids(encoded: &str) -> [String; 2] {
+    [
+        format!("go-shape:case:{encoded}"),
+        format!("go-shape:constructor:{encoded}"),
+    ]
+}
+
+fn arm_claims(key: &SemanticKey) -> [PublicNameClaim; 2] {
+    let [case, constructor] = arm_ids(&encode_semantic_key(GoSemanticKeyRole::SumArm, key));
+    let (case_name, constructor_name) = match key {
+        SemanticKey::Positional { index } => {
+            let ordinal = u128::from(*index) + 1;
+            (format!("SumCase{ordinal}"), format!("NewSumCase{ordinal}"))
+        }
+        _ => {
+            let stem = named_key(key);
+            (format!("Sum{stem}Case"), format!("NewSum{stem}"))
+        }
+    };
+    [
+        shape_claim(case, case_name),
+        shape_claim(constructor, constructor_name),
+    ]
+}
+
+/// One pair of arm operations serves all sum rows with the same key.
+pub(super) fn value_claims(shell: &FacadeShellId) -> impl Iterator<Item = PublicNameClaim> + '_ {
+    let arms = (shell.kind() == FacadeKind::Sum).then(|| shell.ordered_keys());
+    (!binary_shape(shell))
+        .then(|| ShapeRole::Value.claim(shell))
+        .into_iter()
+        .chain(arms.into_iter().flatten().flat_map(arm_claims))
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ShapeRole {
+    Value,
+    Index,
+}
+
+impl ShapeRole {
+    fn id(self, shell: &FacadeShellId) -> String {
+        let role = match self {
+            Self::Value => "value",
+            Self::Index => "index",
+        };
+        format!("go-shape:{role}:{}", shell.encode_public())
+    }
+
+    pub(super) fn claim(self, shell: &FacadeShellId) -> PublicNameClaim {
+        let keys = shell.ordered_keys();
+        let positional = keys
+            .iter()
+            .enumerate()
+            .all(|(n, key)| matches!(key, SemanticKey::Positional { index } if *index == n as u64));
+        let mut preferred = String::new();
+        if !positional {
+            for key in keys {
+                preferred.push_str(&named_key(key));
+            }
+        }
+        preferred.push_str(match shell.kind() {
+            FacadeKind::Product => "Product",
+            FacadeKind::Sum if positional => "Sum",
+            FacadeKind::Sum => "Row",
+        });
+        if positional && !binary_shape(shell) {
+            write!(preferred, "{}", keys.len()).unwrap();
+        }
+        match self {
+            Self::Value if positional && shell.kind() == FacadeKind::Sum => {
+                preferred.push_str("Row")
+            }
+            Self::Value => {}
+            Self::Index => preferred.push_str("Index"),
+        }
+        shape_claim(self.id(shell), preferred)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct ShapeNames(std::sync::Arc<BTreeMap<String, String>>);
+
+impl ShapeNames {
+    pub(super) fn owns(id: &str) -> bool {
+        id.starts_with("go-shape:")
+    }
+
+    pub(super) fn allocated(names: &BTreeMap<String, String>) -> Self {
+        Self(std::sync::Arc::new(
+            names
+                .iter()
+                .filter(|(key, _)| Self::owns(key))
+                .map(|(key, name)| (key.clone(), name.clone()))
+                .collect(),
+        ))
+    }
+
+    pub(super) fn arm_names(&self, encoded: &str) -> [String; 2] {
+        let [case, constructor] = arm_ids(encoded);
+        [
+            self.0
+                .get(&case)
+                .cloned()
+                .unwrap_or_else(|| format!("kioCase_{encoded}")),
+            self.0
+                .get(&constructor)
+                .cloned()
+                .unwrap_or_else(|| format!("kioNewSum_{encoded}")),
+        ]
+    }
+
+    /// The collection pass and shapes used only inside bodies need distinct
+    /// private identifiers. Only allocated names are visible outside the package.
+    pub(super) fn name(&self, shell: &FacadeShellId, role: ShapeRole) -> String {
+        self.0.get(&role.id(shell)).cloned().unwrap_or_else(|| {
+            let prefix = match role {
+                ShapeRole::Value => "kioShape",
+                ShapeRole::Index => "kioShapeIndex",
+            };
+            format!("{prefix}_{}", shell.encode_public())
+        })
+    }
 }
 
 /// Immutable claims grouped by namespace scope.
@@ -746,34 +887,24 @@ mod tests {
     }
 
     #[test]
-    fn facade_shell_selection_is_order_and_occupancy_independent() {
-        let first = FacadeShellId::new(
-            FacadeKind::Product,
-            vec![bare("Left"), SemanticKey::Positional { index: 1 }],
+    fn a_shape_keeps_its_exact_identity_when_preferred_names_coincide() {
+        let first = FacadeShellId::new(FacadeKind::Product, vec![bare("Top"), bare("LeftSide")]);
+        let second = FacadeShellId::new(FacadeKind::Product, vec![bare("TopLeft"), bare("Side")]);
+        let a = ShapeRole::Value.claim(&first);
+        let b = ShapeRole::Value.claim(&second);
+        assert_eq!(a.preferred, "TopLeftSideProduct");
+        assert_eq!(a.preferred, b.preferred);
+        assert_ne!(a.id, b.id);
+        let names = ShapeNames::allocated(&BTreeMap::from([
+            (a.id, a.preferred),
+            (b.id, format!("{}_", b.preferred)),
+        ]));
+        assert_eq!(names.name(&first, ShapeRole::Value), "TopLeftSideProduct");
+        assert_eq!(names.name(&second, ShapeRole::Value), "TopLeftSideProduct_");
+        assert_eq!(
+            ShapeRole::Index.claim(&first).preferred,
+            "TopLeftSideProductIndex"
         );
-        let second = FacadeShellId::new(
-            FacadeKind::Sum,
-            vec![bare("Right"), SemanticKey::Positional { index: 2 }],
-        );
-
-        let forward = [
-            facade_shell_go_identifier(&first),
-            facade_shell_go_identifier(&second),
-        ];
-        let reverse = [
-            facade_shell_go_identifier(&second),
-            facade_shell_go_identifier(&first),
-        ];
-        assert_eq!(forward[0], reverse[1]);
-        assert_eq!(forward[1], reverse[0]);
-        assert_eq!(forward[0].as_str(), first.encode_public());
-        assert_eq!(forward[1].as_str(), second.encode_public());
-
-        let occupied =
-            ScopeClaims::try_collect([("package", forward[0].clone(), "pre-existing owner")])
-                .unwrap();
-        assert_eq!(occupied.len(), 1);
-        assert_eq!(facade_shell_go_identifier(&first), forward[0]);
     }
 
     #[test]

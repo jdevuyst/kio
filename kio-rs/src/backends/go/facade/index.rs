@@ -24,6 +24,7 @@ impl PartialOrd for GoIndexType {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct GoIndexDeclarations {
+    pub(super) shapes: BTreeSet<FacadeShellId>,
     declarations: BTreeMap<GoIdentifier, String>,
     nominal_provenance: BTreeMap<GoIdentifier, GoDeclarationProvenance>,
     pub(super) parameters: BTreeMap<GoType, GoIndexType>,
@@ -42,6 +43,7 @@ impl GoIndexDeclarations {
     }
 
     pub(super) fn merge(&mut self, other: Self) -> Result<(), GoFacadeError> {
+        self.shapes.extend(other.shapes);
         for (name, provenance) in other.nominal_provenance {
             record_declaration_provenance(&mut self.nominal_provenance, &name, provenance);
         }
@@ -67,18 +69,24 @@ impl GoIndexDeclarations {
     pub(super) fn nominal(
         &mut self,
         name: &QualifiedTypeName,
+        names: &BTreeMap<QualifiedTypeName, String>,
         kind: Kind,
         native: Option<&GoType>,
         provenance: GoDeclarationProvenance,
     ) -> Result<GoIndexType, GoFacadeError> {
-        let readable = crate::backends::public_names::readable_public_identity(
-            name.module_segments()
-                .iter()
-                .map(String::as_str)
-                .chain([name.name()]),
-        );
+        // Before allocation the exact owner distinguishes same-leaf declarations.
+        // Body-only dependencies stay private to the generated package.
+        let spelling = names.get(name).cloned().unwrap_or_else(|| {
+            let identity = crate::backends::public_names::readable_public_identity(
+                name.module_segments()
+                    .iter()
+                    .map(String::as_str)
+                    .chain([name.name()]),
+            );
+            format!("kioIndex_{identity}")
+        });
         let marker = self.marker(
-            format!("Index_{readable}"),
+            spelling,
             &native.map(|_| vec![None]).unwrap_or_default(),
             &kind,
         )?;
@@ -103,7 +111,11 @@ impl GoIndexDeclarations {
     }
 
     pub(super) fn erased(&mut self, kind: &Kind) -> Result<GoType, GoFacadeError> {
-        let marker = self.marker(format!("KioErasedIndex_{}", kind_key(kind)), &[], kind)?;
+        let name = match kind {
+            Kind::Star => "ErasedIndex".to_owned(),
+            Kind::Arrow(..) => format!("KioErasedIndex_{}", kind_key(kind)),
+        };
+        let marker = self.marker(name, &[], kind)?;
         Ok(GoType::new(marker.to_string()))
     }
 
@@ -113,8 +125,9 @@ impl GoIndexDeclarations {
         indices: &[GoType],
         provenance: GoDeclarationProvenance,
     ) -> Result<GoType, GoFacadeError> {
+        self.shapes.insert(shell.id.clone());
         let marker = self.marker(
-            format!("KioIndex_{}", shell.name),
+            shell.index_name.clone(),
             &vec![Some(Kind::Star); indices.len()],
             &Kind::Star,
         )?;
@@ -256,6 +269,7 @@ impl GoFacadeSite<'_> {
                 };
                 return Ok(Some(declarations.nominal(
                     name,
+                    &self.index_names,
                     kind,
                     native,
                     self.provenance(),
@@ -280,16 +294,15 @@ impl GoFacadeSite<'_> {
             }
             FacadeUse::Unit { .. } => {
                 return Ok(Some(GoIndexType {
-                    ty: GoType::new("KioIndexUnit"),
+                    ty: GoType::new("UnitIndex"),
                     kind: Kind::Star,
                 }));
             }
 
             FacadeUse::Bottom { .. } => ("KioIndexBottom".to_owned(), Vec::new()),
-            FacadeUse::Product { shell, args, .. } | FacadeUse::Sum { shell, args, .. } => (
-                format!("KioIndex_{}", GoFacadeShell::new(shell)?.name),
-                args.clone(),
-            ),
+            FacadeUse::Product { shell, args, .. } | FacadeUse::Sum { shell, args, .. } => {
+                (self.shape_names.name(shell, ShapeRole::Index), args.clone())
+            }
             FacadeUse::Function { slots, result, .. } => {
                 let mut arguments = slots.clone();
                 arguments.push(*result);
@@ -339,7 +352,8 @@ impl GoFacadeSite<'_> {
         }
         let marker =
             declarations.marker(name, &vec![Some(Kind::Star); indices.len()], &Kind::Star)?;
-        if matches!(node, FacadeUse::Product { .. } | FacadeUse::Sum { .. }) {
+        if let FacadeUse::Product { shell, .. } | FacadeUse::Sum { shell, .. } = node {
+            declarations.shapes.insert(shell.clone());
             record_declaration_provenance(
                 &mut declarations.nominal_provenance,
                 &marker,

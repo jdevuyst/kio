@@ -8,6 +8,8 @@ v(1) {
         pub type { Missing: . { pub mk; pub get } };
         pub type { Rank[A]: A { pub mk; pub get } };
         pub type Record = Label[.] & Rank[.];
+        pub fn accept(_pair: Rank[.] & Label[.]);
+        pub fn again(value: Label[.] | Rank[.]) -> Label[.] | Rank[.];
         pub fn choose(value: Label[.] | Rank[.]) -> Label[.] | Rank[.];
         pub fn keep[A](value: A) -> A;
         pub fn lookup(value: Record | Missing) -> Record | Missing;
@@ -20,7 +22,14 @@ v(2) {
   nonbreaking {
     add {
       mod api {
-        pub type Lookup_arg0_record_value = . & .;
+        pub type Label_rank_product = . & .;
+        pub type Label_rank_product_index = . & .;
+        pub type Label_rank_row = . & .;
+        pub type Label_rank_row_index = . & .;
+        pub type Lookup_value_record_value = . & .;
+        pub type New_sum_rank = . & .;
+        pub type Rank_label_product = . & .;
+        pub type Sum_rank_case = . & .;
       };
     };
   };

@@ -3,3 +3,5 @@ mod old;
 pub type { Name: .; Email: . }
 
 pub type Contact = Name & Email;
+
+pub type Title_phone_product = . & .;

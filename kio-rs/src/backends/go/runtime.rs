@@ -239,13 +239,13 @@ func (view View[T, I]) Native(value Value) T {
 	return view.fromBody(view.host, value.kioIntoBody(view.host))
 }
 
-// KioIndexUnit is the exact semantic index of Unit.
-type KioIndexUnit struct { kioIndexIdentity_KioIndexUnit [0]struct{} }
-func (KioIndexUnit) kioIndexKind_S() {}
+// UnitIndex is the exact semantic index of Unit.
+type UnitIndex struct { kioIndexIdentity_UnitIndex [0]struct{} }
+func (UnitIndex) kioIndexKind_S() {}
 
 // UnitView prepares and recovers Kio Unit.
-func UnitView() View[Unit, KioIndexUnit] {
-	return View[Unit, KioIndexUnit]{
+func UnitView() View[Unit, UnitIndex] {
+	return View[Unit, UnitIndex]{
 		intoBody: func(_ any, value any) any { return value.(Unit) },
 		fromBody: func(host any, value any) Unit { return kioNative[Unit](kioDeferredBodyValue(host, value)) },
 	}

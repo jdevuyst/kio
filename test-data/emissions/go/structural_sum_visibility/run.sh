@@ -12,5 +12,10 @@ if go build -tags=redundant . >"$scratch/diagnostics" 2>&1; then
     echo "redundant sum aliases are publicly accessible" >&2
     exit 1
 fi
-grep -F 'undefined: api.KioFacade_Sum_K2_B5_LabelB4_Rank' "$scratch/diagnostics" >/dev/null
+grep -F 'undefined: api.LabelRankSum' "$scratch/diagnostics" >/dev/null
+grep -F 'undefined: api.KioFacade_Sum_K2_B5_LabelB4_Rank_Row' "$scratch/diagnostics" >/dev/null
+grep -F 'undefined: api.KioFacade_Product_K2_B5_LabelB4_Rank' "$scratch/diagnostics" >/dev/null
+grep -F 'undefined: api.KioIndexUnit' "$scratch/diagnostics" >/dev/null
+grep -F 'undefined: api.NewKioSum_Rank' "$scratch/diagnostics" >/dev/null
+grep -F 'undefined: api.KioSum_Rank_Case' "$scratch/diagnostics" >/dev/null
 grep -F 'undefined: api.LookupResultRecordValue' "$scratch/diagnostics" >/dev/null

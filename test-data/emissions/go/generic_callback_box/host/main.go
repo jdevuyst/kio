@@ -9,11 +9,11 @@ import (
 type vault struct{ value k.Value }
 type host struct{ events []string }
 
-func (h *host) Store(v k.Value) k.Box[k.KioErasedIndex_S] {
+func (h *host) Store(v k.Value) k.Box[k.ErasedIndex] {
 	h.events = append(h.events, "store")
-	return k.UnsafeBoxFromNative[k.KioErasedIndex_S](&vault{value: v})
+	return k.UnsafeBoxFromNative[k.ErasedIndex](&vault{value: v})
 }
-func (h *host) Extract(b k.Box[k.KioErasedIndex_S]) k.Value {
+func (h *host) Extract(b k.Box[k.ErasedIndex]) k.Value {
 	h.events = append(h.events, "extract")
 	return b.UnsafeNative().(*vault).value
 }

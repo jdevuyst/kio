@@ -239,6 +239,15 @@ pub(super) fn receiver_type_claims(
         .chain(nominal.map(|leaf| receiver_type_claim(module, Some(leaf))))
 }
 
+pub(super) fn index_claim(owner: &str, leaf: &str) -> PublicNameClaim {
+    PublicNameClaim {
+        id: format!("go-index:{owner}.{leaf}"),
+        preferred: format!("{}Index", host_type_component(leaf)),
+        is_source: false,
+        ..source_alias_claim(owner, leaf)
+    }
+}
+
 const NOMINAL_CARRIER_ID_PREFIX: &str = "go-nominal-carrier:";
 
 pub(super) fn nominal_carrier_claim(owner: &str, leaf: &str) -> PublicNameClaim {
@@ -433,8 +442,23 @@ impl super::emit::GoRowApplications
 }
 
 #[cfg(feature = "cli")]
+fn alias_shape_claims(
+    alias: &PreparedBoundaryAlias,
+    claims: &mut BTreeMap<String, PublicNameClaim>,
+) -> Result<(), super::facade::GoFacadeError> {
+    let mut bindings = super::facade::GoHostBindingPlan::default();
+    bindings.add_checked_declarations(&alias.nominals)?;
+    let (_, dependencies, _) = bindings.alias_site(alias)?;
+    for claim in dependencies.shape_claims() {
+        claims.insert(claim.id.clone(), claim);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "cli")]
 struct FfiAliasHistory {
     candidates: BTreeSet<crate::sig::QualifiedName>,
+    indices: BTreeSet<crate::sig::QualifiedName>,
     host_carriers: BTreeSet<crate::sig::QualifiedName>,
     nominal_carriers: BTreeSet<crate::sig::QualifiedName>,
     view_hosts: BTreeSet<crate::sig::QualifiedName>,
@@ -455,280 +479,42 @@ impl FfiAliasHistory {
     ) -> Self {
         use crate::sig::QualifiedName;
 
-        use crate::backends::boundary_facade::BoundaryFacadeSiteId;
-        #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
-        enum Candidate {
-            Receiver(String),
-            Alias(QualifiedName),
-            HostCarrier(QualifiedName),
-            NominalCarrier(QualifiedName),
-            ViewHost(QualifiedName),
-            ViewSource(QualifiedName),
-            Site(QualifiedName, BoundaryFacadeSiteId),
-        }
-        let mut stems = BTreeMap::<String, BTreeSet<Candidate>>::new();
-        let mut nominal_sites = BTreeMap::<QualifiedName, BTreeSet<BoundaryFacadeSiteId>>::new();
-        use crate::backends::boundary_facade::BoundaryFacadeSiteOwner;
-        use crate::backends::return_names::{member_scope, module_scope};
-        let carrier_stems = std::cell::RefCell::new(BTreeMap::<String, BTreeSet<Candidate>>::new());
-        let scoped = std::cell::RefCell::new(BTreeMap::<String, BTreeSet<Candidate>>::new());
-        let note = |scope: String, stem: &str, candidate: Candidate| {
-            scoped
-                .borrow_mut()
-                .entry(format!("{scope}:{stem}"))
-                .or_default()
-                .insert(candidate);
-        };
-        let namespace = std::cell::RefCell::new(BTreeMap::<
-            (String, String),
-            BTreeSet<(String, Candidate, bool)>,
-        >::new());
-        let receiver_owners =
-            std::cell::RefCell::new(BTreeMap::<String, BTreeSet<Candidate>>::new());
-        let note_receiver = |claim: PublicNameClaim, candidate: Candidate| {
-            carrier_stems
-                .borrow_mut()
-                .entry(claim.preferred)
-                .or_default()
-                .insert(Candidate::Receiver(claim.id.clone()));
-            receiver_owners
-                .borrow_mut()
-                .entry(claim.id)
-                .or_default()
-                .insert(candidate);
-        };
-        let note_owner = |owner: &str, candidate: Candidate, adds_view_owner: bool| {
-            for claim in receiver_type_claims(owner, None) {
-                note_receiver(claim, candidate.clone());
-            }
-            for claim in crate::backends::return_names::module_owner_claims(owner, RECEIVER_POLICY)
-                .into_values()
-            {
-                namespace
-                    .borrow_mut()
-                    .entry((claim.scope, family(&claim.preferred)))
-                    .or_default()
-                    .insert((claim.id, candidate.clone(), adds_view_owner));
-            }
-        };
-        let note_member = |owner: &str, leaf: &str, name: &QualifiedName| {
-            let spelling = preferred(ReturnNameRole::Function, leaf);
-            namespace
-                .borrow_mut()
-                .entry((module_scope(owner), family(&spelling)))
-                .or_default()
-                .insert((
-                    format!("source:{owner}.{leaf}"),
-                    Candidate::ViewSource(name.clone()),
-                    false,
-                ));
-        };
-        let note_source = |scope: String, source: &str, name: &QualifiedName| {
-            let spelling = preferred(ReturnNameRole::Function, source);
-            if spelling.trim_end_matches('_').ends_with("View") {
-                note(scope, &spelling, Candidate::ViewSource(name.clone()));
-            }
-        };
-
+        // A shape's preferred name comes from the resolved fields or
+        // cases, which may have no relation to the callable's name.
+        // Replay actual declarations, including aliases with no callers.
+        let mut candidates = BTreeSet::new();
+        let mut sites = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut view_hosts = BTreeSet::new();
+        let mut view_sources = BTreeSet::new();
+        let mut host_carriers = BTreeSet::new();
+        let mut nominal_carriers = BTreeSet::new();
         crate::backends::name_candidates::visit_with_declarations(
             package,
             file,
-            |owner, leaf, site, _labels| {
-                let name = QualifiedName::new(owner, leaf);
+            |module, leaf, site, _| {
+                let name = QualifiedName::new(module, leaf);
                 if let Some(site) = site {
-                    let stem = super::emit::ffi_context_stem(&site);
-                    match site.owner() {
-                        BoundaryFacadeSiteOwner::ExportedFunction { name: leaf } => {
-                            note_source(module_scope(owner), leaf, &name);
-                            note_member(owner, leaf, &name);
-                            note_owner(owner, Candidate::ViewSource(name.clone()), false);
-                        }
-                        BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
-                        | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
-                            let scope = member_scope(owner, newtype);
-                            note_source(scope.clone(), member, &name);
-                            for stem in [
-                                "View",
-                                "PayloadView",
-                                "ConstructorPayloadView",
-                                "ProjectorPayloadView",
-                            ] {
-                                note(
-                                    scope.clone(),
-                                    stem,
-                                    Candidate::Site(name.clone(), site.clone()),
-                                );
-                            }
-                        }
-                        BoundaryFacadeSiteOwner::HostFunction { .. } => {
-                            note_owner(owner, Candidate::Site(name.clone(), site.clone()), true);
-                        }
-                    }
-                    let candidate = Candidate::Site(name, site.clone());
-                    note(module_scope(owner), &stem, candidate.clone());
-                    if let BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, .. }
-                    | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, .. } = site.owner()
-                    {
-                        nominal_sites
-                            .entry(QualifiedName::new(owner, newtype))
-                            .or_default()
-                            .insert(site.clone());
-                        for role in ["Input", "Payload"] {
-                            stems
-                                .entry(format!(
-                                    "{}{role}",
-                                    preferred(ReturnNameRole::Nominal, newtype)
-                                ))
-                                .or_default()
-                                .insert(candidate.clone());
-                        }
-                    }
-                    for stage in [stem.as_str(), leaf] {
-                        let stage = preferred(ReturnNameRole::Function, stage);
-                        for operation in ["Select", "New"] {
-                            stems
-                                .entry(format!("{operation}{stage}"))
-                                .or_default()
-                                .insert(candidate.clone());
-                        }
-                    }
-                    for edge in ["Arg", "Result"] {
-                        stems
-                            .entry(format!("{stem}{edge}"))
-                            .or_default()
-                            .insert(candidate.clone());
-                        stems
-                            .entry(format!("New{stem}{edge}"))
-                            .or_default()
-                            .insert(candidate.clone());
-                    }
+                    sites.entry(name).or_default().insert(site);
                 } else {
-                    let stem = preferred(ReturnNameRole::Nominal, leaf);
-                    stems
-                        .entry(format!("New{stem}"))
-                        .or_default()
-                        .insert(Candidate::Alias(name.clone()));
-                    stems
-                        .entry(stem)
-                        .or_default()
-                        .insert(Candidate::Alias(name));
-                }
-            },
-            |owner, leaf, parameterized| {
-                let name = QualifiedName::new(owner, leaf);
-                note_owner(owner, Candidate::ViewHost(name.clone()), true);
-                let preferred = format!("{}View", preferred(ReturnNameRole::Nominal, leaf));
-                note(
-                    module_scope(owner),
-                    &preferred,
-                    Candidate::ViewHost(name.clone()),
-                );
-                if parameterized {
-                    for claim in host_carrier_claims(owner, leaf) {
-                        carrier_stems
-                            .borrow_mut()
-                            .entry(claim.preferred)
-                            .or_default()
-                            .insert(Candidate::HostCarrier(name.clone()));
-                    }
-                }
-            },
-            |owner, leaf| {
-                let name = QualifiedName::new(owner, leaf);
-                note_source(module_scope(owner), leaf, &name);
-                note_member(owner, leaf, &name);
-                note_owner(owner, Candidate::ViewSource(name.clone()), false);
-                note_receiver(
-                    receiver_type_claim(owner, Some(leaf)),
-                    Candidate::ViewSource(name.clone()),
-                );
-                let claim = nominal_carrier_claim(owner, leaf);
-                carrier_stems
-                    .borrow_mut()
-                    .entry(claim.preferred)
-                    .or_default()
-                    .insert(Candidate::NominalCarrier(name));
-            },
-        );
-        stems.extend(scoped.into_inner());
-        for (stem, owners) in carrier_stems.into_inner() {
-            stems.entry(stem).or_default().extend(owners);
-        }
-        // If two generated names can coincide, their fixed prefixes overlap.
-        // Full names and actual generated declarations are checked during replay.
-        let mut colliding = BTreeSet::new();
-        for candidates in namespace.into_inner().into_values() {
-            let distinct_claims = candidates
-                .first()
-                .zip(candidates.last())
-                .is_some_and(|(first, last)| first.0 != last.0);
-            if distinct_claims
-                && candidates
-                    .iter()
-                    .any(|(_, _, adds_view_owner)| *adds_view_owner)
-            {
-                colliding.extend(candidates.into_iter().map(|(_, candidate, _)| candidate));
-            }
-        }
-        for (prefix, owners) in &stems {
-            for (_, other) in stems
-                .range(prefix.clone()..)
-                .take_while(|(name, _)| name.starts_with(prefix))
-            {
-                if owners.len() + other.len() > 2 || owners != other {
-                    colliding.extend(owners.iter().cloned());
-                    colliding.extend(other.iter().cloned());
-                }
-            }
-        }
-        let mut candidates = BTreeSet::new();
-        let mut host_carriers = BTreeSet::new();
-        let mut nominal_carriers = BTreeSet::new();
-        let mut view_hosts = BTreeSet::new();
-        let mut view_sources = BTreeSet::new();
-        let mut sites = BTreeMap::<_, BTreeSet<_>>::new();
-        let receiver_owners = receiver_owners.into_inner();
-        let receiver_sources = colliding
-            .iter()
-            .filter_map(|candidate| match candidate {
-                Candidate::Receiver(id) => Some(&receiver_owners[id]),
-                _ => None,
-            })
-            .flatten()
-            .cloned()
-            .collect::<Vec<_>>();
-        colliding.extend(receiver_sources);
-        for candidate in colliding {
-            match candidate {
-                Candidate::Receiver(_) => {}
-                Candidate::ViewHost(name) => {
-                    view_hosts.insert(name);
-                }
-                Candidate::ViewSource(name) => {
-                    view_sources.insert(name);
-                }
-                Candidate::HostCarrier(name) => {
-                    host_carriers.insert(name);
-                }
-                Candidate::NominalCarrier(name) => {
-                    if let Some(members) = nominal_sites.get(&name) {
-                        sites
-                            .entry(name.clone())
-                            .or_default()
-                            .extend(members.iter().cloned());
-                    }
-                    nominal_carriers.insert(name);
-                }
-                Candidate::Alias(name) => {
                     candidates.insert(name);
                 }
-                Candidate::Site(name, site) => {
-                    sites.entry(name).or_default().insert(site);
+            },
+            |module, leaf, parameterized| {
+                let name = QualifiedName::new(module, leaf);
+                if parameterized {
+                    host_carriers.insert(name.clone());
                 }
-            }
-        }
+                view_hosts.insert(name);
+            },
+            |module, leaf| {
+                nominal_carriers.insert(QualifiedName::new(module, leaf));
+            },
+        );
+        view_sources.extend(sites.keys().chain(&nominal_carriers).cloned());
+        let indices = view_hosts.union(&nominal_carriers).cloned().collect();
         Self {
             candidates,
+            indices,
             host_carriers,
             nominal_carriers,
             view_hosts,
@@ -743,6 +529,7 @@ impl FfiAliasHistory {
         use crate::backends::boundary_facade::{FacadeUse, plan_checked_epoch_alias};
         use crate::sig::{ContractKind, ContractSide};
         if (self.candidates.is_empty()
+            && self.indices.is_empty()
             && self.host_carriers.is_empty()
             && self.nominal_carriers.is_empty()
             && self.view_hosts.is_empty()
@@ -798,6 +585,26 @@ impl FfiAliasHistory {
             claims.extend(projected.claims);
         }
 
+        for name in &self.indices {
+            let declaration = epoch.get(name).or_else(|| {
+                epoch
+                    .retired()
+                    .find(|old| old.entry.name == *name)
+                    .map(|old| &old.entry)
+            });
+            if declaration.is_some_and(|entry| {
+                matches!(
+                    entry.kind,
+                    ContractKind::HostType { .. } | ContractKind::Newtype { .. }
+                )
+            }) {
+                let claim = index_claim(&name.module_path, &name.leaf);
+                if epoch.reintroduced().contains(name) {
+                    renewed.insert(claim.id.clone());
+                }
+                claims.insert(claim.id.clone(), claim);
+            }
+        }
         for name in &self.host_carriers {
             let active = epoch.get(name);
             let entry = active.or_else(|| {
@@ -911,36 +718,41 @@ impl FfiAliasHistory {
             let Some((module, declaration)) = alias_declaration(name) else {
                 continue;
             };
-            let plan =
-                match plan_checked_epoch_alias(package, module, declaration, &semantic_nominals) {
+            let alias =
+                match prepare_checked_epoch_alias(package, module, declaration, &semantic_nominals)
+                {
                     Ok(plan) => plan,
                     Err(error) => {
                         self.error = Some(error.to_string());
                         return;
                     }
                 };
+            let plan = &alias.plan;
             let is_row = matches!(
                 plan.use_at(plan.root()),
                 FacadeUse::Product { .. } | FacadeUse::Sum { .. }
             );
             visible_aliases.borrow_mut().insert(name.clone(), is_row);
             if is_row {
+                if let Err(error) = alias_shape_claims(&alias, &mut claims) {
+                    self.error = Some(error.to_string());
+                    return;
+                }
                 let claim = source_alias_claim(&name.module_path, &name.leaf);
                 if epoch.reintroduced().contains(name) {
                     renewed.insert(claim.id.clone());
                 }
                 if matches!(plan.use_at(plan.root()), FacadeUse::Sum { .. }) {
-                    let values = crate::backends::value_plan::ValuePlan::from_facade(&plan);
                     let display =
                         crate::backends::boundary_facade::project_checked_epoch_declared_aliases(
                             package,
                             module,
                             declaration,
-                            &values,
+                            &alias.values,
                             visible,
                         );
                     for (_, (case, constructor)) in
-                        super::emit::source_alias_case_claims(&claim, &plan, &values, &display)
+                        super::emit::source_alias_case_claims(&claim, plan, &alias.values, &display)
                     {
                         if epoch.reintroduced().contains(name) {
                             renewed.extend([case.id.clone(), constructor.id.clone()]);
@@ -1021,6 +833,7 @@ impl FfiAliasHistory {
                                         .keys()
                                         .filter(|id| {
                                             !id.starts_with("module:")
+                                                && !super::naming::ShapeNames::owns(id)
                                                 && !id.starts_with(MODULE_TYPE_ID_PREFIX)
                                                 && !id.starts_with("go-operations-type:")
                                                 && (!id.starts_with(NOMINAL_CARRIER_ID_PREFIX)
@@ -1076,6 +889,10 @@ impl FfiAliasHistory {
                     alias.plan.use_at(alias.plan.root()),
                     FacadeUse::Product { .. } | FacadeUse::Sum { .. }
                 ) {
+                    if let Err(error) = alias_shape_claims(alias, &mut claims) {
+                        self.error = Some(error.to_string());
+                        return;
+                    }
                     let root = source_alias_claim(&name.module_segments().join("/"), name.name());
                     for (_, (case, constructor)) in super::emit::source_alias_case_claims(
                         &root,

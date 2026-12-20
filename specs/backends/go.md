@@ -410,12 +410,12 @@ the Go instantiations:
   declaration to a module body never changes the meaning of existing
   emitted code. Each site's authoritative semantic topology and
   live/retained provenance are fixed before rendering; Go emits only the shells
-  and carriers reachable from that site. A shell name depends only on its
-  structural kind and ordered semantic keys, a nominal-carrier name only on
-  its exact qualified declaration identity, and concrete payloads appear only
-  as generic arguments in stable site aliases. Neither unrelated declarations
-  nor package-namespace occupancy participate, so adding one cannot rename an
-  existing facade declaration or grant a retained site execution.
+  and carriers reachable from that site. A shell identity depends only on its
+  structural kind and ordered semantic keys. The qualified declaration
+  identifies each nominal carrier and its index. Public names share the Go
+  package scope. Replaying the checked signature reserves existing names
+  before allocating new ones. A later declaration cannot take a sealed
+  name or grant a retained site execution.
 - **Package isolation**, **exception propagation**, **well-foundedness
   inheritance**, **behavioral additivity** ([`README.md`](README.md)) —
   inherited unchanged. A Kio `__absurd__` / bottom-typed dead end emits a
@@ -478,11 +478,12 @@ availability does not guarantee runtime rejection of a mismatched payload.
 
 `Prepared[I]` has private storage and carries a value with its exact Kio
 type index. Distinct declaration indices remain distinct even when the host
-chooses the same Go representation for both. `Index_<module>__<name>` names a
-declaration index; a nullary host declaration includes its native selection,
-for example `Index_api__Number[int]`. `IndexEnv_<member>_<slot>` and
-`IndexExp_<member>_<slot>` name the exact indices at public sites except a
-bare selected index parameter, which Go cannot alias. Indices
+chooses the same Go representation for both. A declaration index takes
+the declaration's exported name followed by `Index`. A nullary host
+declaration includes its native selection, for example `NumberIndex[int]`.
+An exact index at a public site takes the site's contextual name followed
+by `Index`, as in `LedgerResultIndex`. The exact index of `Unit` is
+`UnitIndex`. Go cannot alias a bare selected index parameter. Indices
 describe products, sums, functions, nominal applications, and binder kinds;
 they are static Go types, not runtime type descriptors.
 
@@ -542,7 +543,7 @@ is realized as follows:
 - **Product** `(A & B & C)` → one flat generic `struct` shell with one
   type parameter and field per right-spine slot. The ordinary positional
   binary shell is `Product[T0, T1]`, with fields `F0` and `F1`; other key
-  topologies use the reversible `KioFacade_…` shell name. Field names
+  topologies use a shared name such as `LabelRankProduct`. Field names
   follow the 3-step key fallback, rendered into Go's exact key codec when a
   bare identifier is not enough. Payload types do not participate in the
   shell name. A plain binary product can use `Product[int32, string]`
@@ -562,8 +563,12 @@ is realized as follows:
   The positional binary family also has the reusable spelling
   `Sum[A, B]`. For another row, `KioSum[R]` directly names the fully
   generic value. A caller that independently chooses both payload types
-  can use `NewKioSum_K0[Sum_Row[A, B]](a)` and the case type
-  `KioSum_K0_Case[Sum_Row[A, B], A]`. The same arm operation works for
+  can use `NewSumCase1[SumRow[A, B]](a)` and the case type
+  `SumCase1[SumRow[A, B], A]`. Number positional cases from one.
+  For a named key such as `Rank`, the preferred constructor is `NewSumRank`
+  and the preferred case is `SumRankCase`. Include module components
+  in the stem of a qualified key. Allocate the constructor and case
+  independently in the package namespace. The same arm operation works for
   each row with that key and payload, including wider rows. The row
   argument preserves the distinction between different sums even when
   their selected payload types coincide. A public constructor's parameter
@@ -599,7 +604,7 @@ is realized as follows:
   nominal carrier, the method uses that index throughout its signature.
   A bare value of the indexed variable uses `Prepared[I]`. A generic
   host-interface method uses `Value` for an unselected bare variable and
-  `KioErasedIndex_S` in its unselected kind-`*` carrier arguments.
+  `ErasedIndex` in its unselected kind-`*` carrier arguments.
 
 An existential projector preserves exact known declaration indices, but its
 hidden existential positions and elimination result use the erased `Value`
@@ -648,7 +653,11 @@ when the applied alias denotes the same native type. A parameterized host
 declaration uses its own carrier name applied to the native arguments,
 such as `Box[Contact[Text]]`. An index-specialized application can have
 its own contextual name. Other compound shapes
-use their callable context, such as `LookupResult`. Checked signature history
+use their callable context. Append the written parameter name in Go
+casing, as in `SendToNotify` for `send_to(label, notify)`. When the callable
+name already ends in that label, append `Input` instead, as in
+`SumValueInput` for `sum_value(value)`. An unnamed parameter uses `Arg` and its zero-based position. A return value uses
+`Result`, as in `LookupResult`. Checked signature history
 reserves a contextual name only where that native view used it. A retained
 site can reuse a live alias when its checked frozen declaration has the same
 parameterized Kio type and nominal dependencies. The stable exact index
@@ -721,17 +730,20 @@ with title casing for exported leaves (`do_work` → `DoWork`).
   source leaf in the Go package. Collisions use the package's shared
   chronological allocator and underscore alternatives. Each named carrier
   keeps its declaration's private storage and nominal identity.
-- **Generic product and row declarations** — named from structural kind plus
-  the ordered 3-step semantic keys, never from payload types. The common
-  positional binary families are `Product` and `Sum`. The other generic
-  product structs and sum rows use the reversible
-  `KioFacade_<kind>_K<count>_…` identity. The row has a `_Row` suffix
-  and its sum value is `KioSum[Row]`. The encoding is
-  selected before package namespace validation and has no content hash,
-  registry-occupancy suffix, or length-triggered alternate name. This opaque
-  structural identity codec retains raw semantic keys; public word casing
-  does not rewrite its identity bytes. Concrete
-  payload types appear as generic arguments behind the stable boundary aliases.
+- **Generic product and row declarations** — one declaration per structural
+  kind and ordered sequence of semantic keys. The positional binary types
+  are `Product`, `Sum` and `SumRow`. Wider positional shapes include their
+  arity, as in `Product3` and `Sum3Row`. For other shapes, concatenate the
+  keys in exported Go word casing and append `Product` or `Row`. Include
+  each module component of a qualified key. A positional slot among named
+  keys contributes `Slot` followed by its one-based position.
+  For example, the keys `Label` and `Rank` give `LabelRankProduct[A, B]`
+  and `KioSum[LabelRankRow[A, B]]`. A structural index adds `Index` to the
+  preferred product or row name. Positional sums use the sum name as the
+  index stem. Allocate these names in the package namespace, with the
+  same source priority and sealed history as other generated types. The
+  exact keys distinguish shapes even when their preferred names coincide.
+  Payload types are generic arguments and never enter the name.
 - **`ffi.go` aliases** use source or callable context names
   (§ Stable boundary aliases).
 - **Value selectors** — A host type uses its source leaf and `View` in
@@ -741,10 +753,11 @@ with title casing for exported leaves (`do_work` → `DoWork`).
   argument uses `Callback`. Positional fallbacks identify distinct
   unnamed arguments. View methods share the native selector scope and
   sealed allocation of the surrounding module or type.
-- **Exact indices and stage selection** — `Index_<module>__<declaration>`
-  names its declaration’s exact nominal marker. A private field distinguishes every marker; nullary host declaration indices also carry the native type selection.
-  `IndexEnv_<member>_<slot>` / `IndexExp_<member>_<slot>` uses the stable
-  exact encoding for a boundary's distinct index witness.
+- **Exact indices and stage selection** — Declaration markers and
+  callable index aliases prefer the source or contextual name followed by
+  `Index`. They share the package allocator and signature history with
+  value aliases. A private field distinguishes each declaration marker.
+  A nullary host declaration index also carries its native type selection.
 - **Type-stage helpers** — Names prefer the stage's source nominal or
   callable context. A second named stage uses a result name such as
   `SelectFunctorResult`. Equivalent stages of the same owner share
@@ -759,10 +772,9 @@ with title casing for exported leaves (`do_work` → `DoWork`).
 Product-field and sum-arm semantic keys follow the 3-step key fallback
 ([`README.md`](README.md)). A positional product field renders as `F<i>`
 (Go-exported, so the field is host-visible).
-Named semantic field keys word-case their source components; positional
-roles such as `F1` and `K1` are not source words and retain their fixed spelling.
-Exact key fallbacks use the `KioKey_` prefix with role-tagged, length-framed
-components. A bare spelling beginning with that prefix uses the exact fallback
+Named semantic field keys word-case their source components. An exact
+field fallback or internal arm key uses the `KioKey_` prefix with
+role-tagged, length-framed components. A bare spelling beginning with that prefix uses the exact fallback
 so it cannot collide with a framed key.
 
 ## Worked example
