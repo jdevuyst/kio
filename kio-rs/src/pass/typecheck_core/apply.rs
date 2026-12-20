@@ -23539,8 +23539,10 @@ mod tests {
         );
         assert_eq!(
             std::mem::size_of::<PlannedUserMacroCallState<'_>>(),
-            // Ready retains the residual-binding vector until checked export.
-            408 + std::mem::size_of::<Span>()
+            // Ready keeps one residual type handle. Memo inputs are derived
+            // from the ABI instead of retaining a second vector of keys.
+            384 + std::mem::size_of::<Span>()
+                + std::mem::size_of::<Option<InternedType<Lowered>>>()
         );
         eprintln!(
             "completion layouts: frame={}, step={}, child={}, driver={}",
