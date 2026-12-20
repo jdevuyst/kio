@@ -86,9 +86,7 @@ mod swift_cache;
 use artifact_identity::{ArtifactIdentity, ArtifactIdentityArgs};
 use canonical::{ArrayOp, CanonicalKind};
 use compiler_observer::CompilerObserver;
-use host_api::{
-    AssocType, HostApi, TraitMethod, host_name_core, swift_host_member, swift_host_type_member,
-};
+use host_api::{AssocType, HostApi, TraitMethod, host_name_core, swift_host_type_member};
 fn facade_module_selector(source: &str, _root: bool) -> String {
     host_name_core(source)
 }
@@ -749,11 +747,7 @@ fn swift_selected_role_decl(binding: &HostTypeBinding, role: RoleFixture) -> Str
 }
 
 fn swift_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> TraitMethod {
-    let module = (!binding.module.is_empty()).then_some(binding.module);
-    let member = match module {
-        Some(module) => swift_host_member(module, binding.leaf),
-        None => binding.leaf.to_owned(),
-    };
+    let member = host_name_core(binding.leaf);
     let method = |args: Vec<String>, ret: String| TraitMethod {
         name: member.clone(),
         type_params: Vec::new(),
@@ -886,13 +880,8 @@ fn swift_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> Trai
 }
 
 fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding]) -> TraitMethod {
-    let module = (!binding.module.is_empty()).then_some(binding.module);
-    let member = |l: &str| match module {
-        Some(m) => swift_host_member(m, l),
-        None => l.to_owned(),
-    };
     let m = |args: Vec<String>, ret: String| TraitMethod {
-        name: member(binding.leaf),
+        name: host_name_core(binding.leaf),
         type_params: Vec::new(),
         arg_types: args,
         ret_type: ret,
@@ -939,14 +928,14 @@ fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding
             m(vec![native.clone(), native], role(bool_))
         }
         HostFnBodyKind::Loop => TraitMethod {
-            name: member(binding.leaf),
+            name: host_name_core(binding.leaf),
             type_params: vec!["s".to_owned(), "r".to_owned()],
             arg_types: vec!["(s) -> Sum<s, r>".to_owned(), "s".to_owned()],
             ret_type: "r".to_owned(),
             where_clause: String::new(),
         },
         HostFnBodyKind::LoopReentry => TraitMethod {
-            name: member(binding.leaf),
+            name: host_name_core(binding.leaf),
             type_params: vec!["s".to_owned(), "r".to_owned()],
             arg_types: vec![
                 "(Product<(s) -> r, s>) -> Sum<s, r>".to_owned(),
@@ -957,7 +946,7 @@ fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding
         },
         HostFnBodyKind::Array {
             operation, array, ..
-        } => swift_array_method(binding.leaf, operation, array, &member),
+        } => swift_array_method(binding.leaf, operation, array),
         HostFnBodyKind::MakeScalar { string, .. } => {
             m(vec![role(string), role(string)], "Any".to_owned())
         }
@@ -1005,14 +994,9 @@ fn swift_canonical_method(binding: &HostFnBinding, host_types: &[HostTypeBinding
 /// One `array_*` host fn's Swift-typed method. The public method uses the
 /// declaration-owned exact `Array(T)` carrier; the carrier's hidden native
 /// payload is the runner's reference-semantics `KioArray<T>`.
-fn swift_array_method(
-    leaf: &str,
-    operation: &str,
-    array: HostTypeIdentity,
-    member: &dyn Fn(&str) -> String,
-) -> TraitMethod {
+fn swift_array_method(leaf: &str, operation: &str, array: HostTypeIdentity) -> TraitMethod {
     let m = |args: &[&str], ret: &str| TraitMethod {
-        name: member(leaf),
+        name: host_name_core(leaf),
         type_params: vec!["t".to_owned()],
         arg_types: args.iter().map(|s| (*s).to_owned()).collect(),
         ret_type: ret.to_owned(),
@@ -3095,14 +3079,22 @@ mod tests {
         assert!(driver.contains("typealias `Token` = Swift::Int32"));
         assert!(driver.contains("StubHost.`TestapiProvider`.`Token`"));
         let make_token = api
-            .methods()
-            .find(|method| method.name == "testapi_opaque__makeToken")
+            .functions
+            .iter()
+            .find(|entry| {
+                entry.identity.module == "testapi/opaque" && entry.identity.leaf == "make_token"
+            })
+            .map(|entry| &entry.rendered)
             .expect("make_token fixture");
         assert_eq!(make_token.arg_types[0], "KioRunnerSelected_testapi__I32");
         assert_eq!(make_token.ret_type, "testapi__Token");
         let token_value = api
-            .methods()
-            .find(|method| method.name == "testapi_opaque__tokenValue")
+            .functions
+            .iter()
+            .find(|entry| {
+                entry.identity.module == "testapi/opaque" && entry.identity.leaf == "token_value"
+            })
+            .map(|entry| &entry.rendered)
             .expect("token_value fixture");
         assert_eq!(token_value.arg_types[0], "testapi__Token");
         assert_eq!(token_value.ret_type, "KioRunnerSelected_testapi__I32");
@@ -3183,7 +3175,7 @@ mod tests {
         assert_eq!(method.ret_type, "String");
         assert_eq!(
             render_method_sig(&method),
-            "testapi_arith__staged<A, B>(_ arg0: String, _ arg1: String, asKioType0 _: A.Type, asKioType1 _: B.Type) -> String"
+            "staged<A, B>(_ arg0: String, _ arg1: String, asKioType0 _: A.Type, asKioType1 _: B.Type) -> String"
         );
 
         let driver = build_driver("Demo", &swift_host_api_for_protocol(protocol), protocol);
@@ -3213,7 +3205,7 @@ mod tests {
         assert_eq!(method.ret_type, "()");
         assert_eq!(
             render_method_sig(&method),
-            "testapi_main__staged<KioType_0, KioType_1>(_ arg0: KioType_0, asKioType1 _: KioType_1.Type)"
+            "staged<KioType_0, KioType_1>(_ arg0: KioType_0, asKioType1 _: KioType_1.Type)"
         );
 
         let driver = build_driver("Demo", &swift_host_api_for_protocol(protocol), protocol);
@@ -3276,8 +3268,7 @@ mod tests {
         };
 
         let method = swift_canonical_method(&binding, &[]);
-        let member = swift_host_member(binding.module, binding.leaf);
-        assert_eq!(method.name, member);
+        assert_eq!(method.name, "notLoop");
         assert!(method.where_clause.is_empty());
         assert_eq!(method.arg_types[0], "(s) -> Sum<s, r>");
     }

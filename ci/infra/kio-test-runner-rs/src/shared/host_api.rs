@@ -313,44 +313,6 @@ pub fn rust_host_member(module: &str, leaf: &str) -> String {
     format!("{encoded}__{leaf}")
 }
 
-/// The Go boundary alias component for a declaring module and leaf. Paths
-/// without source underscores retain the readable export-capitalized form.
-/// Paths containing underscores use the emitter's reserved `KioItem_` form,
-/// encoding `_` as `_u` and `/` as `_s` before the `__` leaf separator.
-#[cfg(feature = "go")]
-#[allow(dead_code)]
-pub fn go_host_member(module: &str, leaf: &str) -> String {
-    go_qualified_boundary_member(module, None, leaf)
-}
-
-/// The Go boundary member name for an item owned by `module` and an optional
-/// public-newtype `qualifier`. The runner derives `ffi.go` aliases from the
-/// protocol's fixed source identities; it does not inspect emitted source.
-///
-/// A slash-only module path and underscore-free qualifier keep the readable
-/// form. If either owner component contains `_`, each owner component is
-/// encoded independently (`_` → `_u`, `/` → `_s`) under `KioItem_`, with
-/// `__` preserving the component boundaries. Mirrors
-/// `kio-rs`'s `qualified_boundary_member_name`.
-#[cfg(feature = "go")]
-pub fn go_qualified_boundary_member(module: &str, qualifier: Option<&str>, leaf: &str) -> String {
-    let leaf = host_name_core(leaf);
-    if !module.contains('_') && qualifier.is_none_or(|q| !q.contains('_')) {
-        let flat_module = module.replace('/', "_");
-        return match qualifier {
-            Some(q) => go_export_capitalize(&format!("{flat_module}__{q}_{leaf}")),
-            None => go_export_capitalize(&format!("{flat_module}__{leaf}")),
-        };
-    }
-
-    let mut encoded_owner = go_encode_host_identity(module);
-    if let Some(q) = qualifier {
-        encoded_owner.push_str("__");
-        encoded_owner.push_str(&go_encode_host_identity(q));
-    }
-    format!("KioItem_{encoded_owner}__{leaf}")
-}
-
 /// The ordinary preferred selector for a nested Go module.
 #[cfg(feature = "go")]
 #[allow(dead_code)]
@@ -376,11 +338,6 @@ fn go_exported_selector(source: &str) -> String {
     name
 }
 
-#[cfg(feature = "go")]
-fn go_encode_host_identity(source: &str) -> String {
-    encode_host_identity(source)
-}
-
 /// Capitalize the first ASCII character of `s`, leaving the rest
 /// unchanged — the Go export rule the emitter's `capitalize_first`
 /// applies to a mangled boundary name. Used for bare (non-namespaced)
@@ -397,7 +354,6 @@ pub fn go_export_capitalize(s: &str) -> String {
 
 #[cfg(any(
     feature = "rust",
-    feature = "go",
     feature = "java",
     feature = "swift",
     feature = "js",
@@ -470,34 +426,6 @@ pub fn host_module_key(module: &str) -> String {
     format!("KioModule_{}", encode_host_identity(module))
 }
 
-/// The Java host-boundary method name for a declaring module + leaf.
-/// Slash-only paths keep the readable `/` → `_` form; paths containing a
-/// source underscore use the exact `KioItem_...` class. Mirrors the Java
-/// emitter's `host_member_name`.
-#[cfg(feature = "java")]
-#[allow(dead_code)]
-pub fn java_host_member(module: &str, leaf: &str) -> String {
-    let leaf = host_name_core(leaf);
-    if !module.contains('_') {
-        return format!("{}__{leaf}", module.replace('/', "_"));
-    }
-    format!("KioItem_{}__{leaf}", encode_host_identity(module))
-}
-
-/// The Swift host-boundary method name for a declaring module + leaf.
-/// Slash-only paths keep the readable `/` → `_` form; paths containing a
-/// source underscore use the exact `KioItem_...` class. Mirrors the Swift
-/// emitter's host-member naming.
-#[cfg(feature = "swift")]
-#[allow(dead_code)]
-pub fn swift_host_member(module: &str, leaf: &str) -> String {
-    let leaf = host_name_core(leaf);
-    if !module.contains('_') {
-        return format!("{}__{leaf}", module.replace('/', "_"));
-    }
-    format!("KioItem_{}__{leaf}", encode_host_identity(module))
-}
-
 /// The Swift exact-host-type member for a declaring module + leaf. The
 /// injective encoding mirrors the Swift emitter independently: readable
 /// slash replacement for paths without underscores, and a reserved framed
@@ -545,63 +473,21 @@ mod tests {
 
     #[cfg(feature = "go")]
     #[test]
-    fn go_host_member_preserves_legal_identity() {
-        assert_eq!(go_host_member("app", "print"), "App__print");
-        assert_eq!(go_host_member("util/io", "print"), "Util_io__print");
-        assert_eq!(go_host_member("a_b_", "c"), "KioItem_aB_u__c");
-        assert_ne!(go_host_member("a_b_", "c"), go_host_member("a", "b_c_"));
-        assert_ne!(go_host_member("a_b/c", "x"), go_host_member("a/b_c", "x"));
-    }
-
-    #[cfg(feature = "go")]
-    #[test]
-    fn go_qualified_boundary_member_preserves_owner_boundaries() {
-        assert_eq!(
-            go_qualified_boundary_member("api", Some("A_b"), "c"),
-            "KioItem_api__AB__c"
-        );
-        assert_eq!(
-            go_qualified_boundary_member("api", Some("A"), "b_c"),
-            "Api__A_bC"
-        );
-        assert_ne!(
-            go_qualified_boundary_member("api", Some("A_b"), "c"),
-            go_qualified_boundary_member("api", Some("A"), "b_c")
-        );
-        assert_eq!(
-            go_qualified_boundary_member(
-                "testapi/types",
-                Some("Constructor_pair"),
-                "make_constructor_pair"
-            ),
-            "KioItem_testapi_stypes__ConstructorPair__makeConstructorPair"
-        );
+    fn go_selectors_use_the_declared_owner() {
         assert_eq!(go_nested_module_selector("foo_bar__"), "FooBar__");
         assert_eq!(go_type_handle_selector("Foo_bar"), "FooBar");
         assert_eq!(go_type_handle_selector("_Box"), "Box");
         assert_eq!(go_nested_module_selector("child"), "Child");
     }
 
-    #[cfg(feature = "java")]
     #[test]
-    fn java_host_member_preserves_legal_identity() {
-        assert_eq!(java_host_member("foo/bar", "read"), "foo_bar__read");
-        assert_eq!(java_host_member("foo_bar", "read"), "KioItem_fooBar__read");
-        assert_ne!(
-            java_host_member("foo/bar", "read"),
-            java_host_member("foo_bar", "read")
-        );
-    }
-
-    #[cfg(feature = "swift")]
-    #[test]
-    fn swift_host_member_preserves_legal_identity() {
-        assert_eq!(swift_host_member("foo/bar", "read"), "foo_bar__read");
-        assert_eq!(swift_host_member("foo_bar", "read"), "KioItem_fooBar__read");
-        assert_ne!(
-            swift_host_member("foo/bar", "read"),
-            swift_host_member("foo_bar", "read")
-        );
+    fn distinct_owners_need_no_encoded_member_name() {
+        for (left, right) in [("foo/bar", "foo_bar"), ("a_b/c", "a/b_c")] {
+            assert_ne!(
+                HostItemIdentity::new(left, "read"),
+                HostItemIdentity::new(right, "read")
+            );
+        }
     }
 
     #[cfg(feature = "swift")]

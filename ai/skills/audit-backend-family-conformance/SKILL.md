@@ -74,7 +74,10 @@ completion lists, generated documentation and types shown by the checker.
 Group entries by the rule that produces them. Reconcile those groups with
 the emitter, including paths for keywords, collisions, long names,
 compatibility entries and generated helpers absent from the first example.
-Check each group even if the guide never mentions it. Record the native
+Check each group even if the guide never mentions it. For every group
+that can escape into a sibling's spelling, check [which declaration
+receives each name](../audit-generated-binder-hygiene/SKILL.md).
+Two paths that call the same allocator can construct different requests. Record the native
 owner, the name a caller would choose, the actual spelling and a verdict.
 For each extra qualifier, prefix or suffix, demonstrate what ambiguity or
 native restriction requires it. Try moving the operation to its natural
@@ -82,6 +85,11 @@ owner before accepting a flattened name. Confirm the same short name
 can be used under two independent owners when the host permits it.
 Follow aliases through type expansion to tell a private implementation
 name from one a caller must read, write or find in completion.
+If the host can instantiate a shared generic type directly, do so with
+independent payload types. Exercise it through two unrelated functions
+and through an alias with no function. Check both orders of a collision
+with a source name. Verify that distinct shapes with the same preferred
+spelling remain distinct and an earlier sealed name stays with its owner.
 For each rule inspect an actual declaration and the shortest call,
 implementation or explicit annotation that would use it. Include generated
 aliases, providers and nested owners. Check the first proposed spelling
@@ -90,6 +98,26 @@ If a rule substitutes a generic prefix or a serialized identity, try
 the established native disambiguation rule and report the specific
 constraint, if any, that prevents it. Treat an avoidable encoding as a
 finding even when the spec and a passing client both require it.
+
+Inspect the complete caller emitted by a test driver. At each limit that
+changes the calling convention, compare the last ordinary call with the
+first adapted call. Construct its arguments from scratch and consume the
+result in a separate host module. Check how the caller identifies the
+operation, how many distinct types it chooses, how many times it must
+write them and which facts the receiver or method already supplies.
+Check inference with the host compiler. Include a repeated type and
+two independently chosen types with the same runtime representation.
+Include names typed only in builders, explicit annotations or generic
+calls. Compare two operations with the same layout. Explain whether
+callers would expect to reuse a value between them in this language
+and context. Either shared or operation-specific types can be appropriate.
+Check that promised conversions still work. Also try the same name in
+different modules and competing names in both orders of sealed history.
+In a flat scope, repeat a common operation across several modules. Flag
+a run of nearly identical suffixes when useful context would distinguish
+the owners. Add a second use of a once unique layout and remove a use
+of a shared one. Recompile the earlier client and check type identity,
+including any aliases, against the signature contract.
 
 Read a generated signature as a caller would see it in an editor. Follow each
 displayed parameter name back to the argument it describes, including when the

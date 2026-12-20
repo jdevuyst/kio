@@ -119,12 +119,20 @@ declarations and generated argument types. Distinct semantic identities must
 remain distinguishable where native lookup requires it; pervasive encoded
 public names are not a substitute for historical allocation.
 
+For a generated argument class, follow the name through the declaration,
+constructor or builder, call and callback adapter. Check any distinct
+convention at a host arity limit against the
+[caller review](../audit-backend-family-conformance/SKILL.md).
+
 Check for a manufactured collision too. Two names on different receivers
 or in different modules can coexist unless the host merges their scopes.
-Trace the preferred spelling back through keyword handling and casing.
-Challenge an escape with a literal sibling of that spelling in the same
-generation and in a later one. Verify both references reach their own
-declarations. A private key that leaks into a public spelling also needs
+Trace each preferred spelling from the source to its allocation request.
+Cover keyword, inherited, enclosing and support names in every applicable
+scope. Pair an escape with a literal sibling of that spelling. Predict
+the owner of each name when both appear together, then seal each one
+first in turn. Assert those exact spellings and verify both references
+reach their own declarations. Swapping the spellings consistently in
+declarations and uses must still fail the check. A private key that leaks into a public spelling also needs
 the [host usability review](../audit-backend-family-conformance/SKILL.md#3-human-usable-host-facade).
 
 Follow an allocated reference through any later qualification, import

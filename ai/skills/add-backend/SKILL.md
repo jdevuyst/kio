@@ -102,6 +102,8 @@ fail the change if violated:
 - **Design the uncommon spellings too.** For each [naming rule](../../topics/emit.md#source-names-and-interoperability)
   that changes a public name, show the declaration and a call or type
   annotation in the host, including a sibling competing for the escape.
+  Test the exact owner of each spelling for simultaneous additions
+  and both orders of introduction in sealed history.
   Explain why the native spelling or existing fallback suffices or where
   the host rules it out.
 
@@ -127,8 +129,11 @@ fail the change if violated:
   both directions. Use that audit's workflow/necessity record to explain the
   whole API and remaining ceremony. Run the planning check in
   [Package namespace](../../topics/emit.md#package-namespace) on those examples.
-  At acceptance, reconcile them with the actual public declarations and
-  independently authored host evidence.
+  Include argument construction, generic choices, callbacks and the first
+  call that crosses any native limit on arity or representation. Explain
+  the name of each generated type in terms of its purpose to the caller.
+  At acceptance, reconcile the examples with the actual public declarations
+  and independently authored host evidence.
   Test the proposed shared rules with the
   [Kio-to-Kio identity check](../../topics/emit.md#kio-to-kio-identity-check):
   target-specific calling, naming and representation machinery must not become
@@ -466,6 +471,9 @@ as a per-backend limitation.
 
 Before writing the emitter, work through the
 [backend proof obligations](../../topics/emit.md#backend-proof-obligations).
+For each obligation identify the corresponding implementation and
+evidence on this host, or explain why the operation is absent. Check
+any proof added for this host against the existing emitters too.
 Confirm that `kio debug baselines` lists the new backend. Extend the
 projection and dispatch readers and check their observations against
 the emitted files for each supported mode.

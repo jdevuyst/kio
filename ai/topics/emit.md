@@ -301,12 +301,65 @@ receiver methods where they give an operation a natural owner. For
 example, when a host can write `contacts.find(key)`, the method need
 not repeat the module name. Check what the host can nest for each role.
 A receiver may own methods even where the language requires a type
-alias at package level. In a shared namespace, start with a short name
-that explains the role and let the existing allocator resolve conflicts.
+alias at package level. In a flat namespace, try the same ordinary
+operations in several modules. If a family would routinely turn into
+`Read`, `Read_`, `Read__` and so on, look for a meaningful distinction
+such as `FileRead` and `SocketRead`. Use as much context as a reader
+needs. Leave occasional clashes to the existing allocator.
 
-Check how the first spelling reaches the allocator. For a keyword, an inherited member or a
-collision, try the host's ordinary escape or the backend's existing
-disambiguation rule. Do not prepend a generic tool or item label, expose
+Think about how a host programmer would construct, pass and reuse
+each value. Would someone naturally pass the same object to two
+methods? The answer depends on the language and the role of the
+object. A Java argument class might take its name from one method,
+such as `SelectArguments`. A Go helper working with several functions
+might benefit from a shared row named after its cases. Choose what
+reads naturally in that host, respecting any promised interchangeability.
+The same question applies to results, callbacks and their support types.
+
+Consider the next signature too. A type that appears specific to one
+method today might later be used by several, or vice versa. Base its
+identity on what it represents. Counting today's uses makes that
+decision unstable. Replay sealed names and compile the earlier client
+unchanged after adding or removing a use. When a shared type acquires
+a better name, a native alias can preserve a promised spelling if it
+preserves type identity and the operations clients use. Keeping the
+sealed name can be simpler.
+
+Ask callers for the choices only they can make. Take advantage of
+type inference and information already available on the receiver.
+For instance, choosing a payload type once should usually suffice
+even when many slots use it. Check that the host can infer the types
+in the actual call, including chains of method calls.
+
+When asking for a decision, start with the general rule, its scope
+and what the caller gains or loses. Show the alternatives in the
+host language and point out the difference that matters, including
+where any type choices come from. Identify other backends with the
+same problem and explain any differences in their solutions.
+
+Exercise the point where a native limit changes how the host makes
+the call. Write out the resulting declaration and the caller's code
+on both sides of the limit, including factories and any explicit
+type arguments. Review the expanded code even when a runner generates
+it. A short loop in a driver can hide hundreds of repeated choices.
+
+Check how the first spelling reaches the allocator. Where an escape
+can also be a literal sibling's preferred name, reserve the unavailable
+key and submit the preferred name. Let the allocator choose a fallback
+after it has considered every new preferred name. Compute the expected
+owner of each spelling independently for every scope that uses this
+rule, including fields, module holders and nested types. Repeat with
+each owner introduced first in sealed history.
+
+A generated type can take its name from fields or cases unrelated to
+the function that exposes it. Use resolved shapes when replaying name
+claims. Check a shape used by two functions, a shape exposed only by
+a type declaration and a later source name that competes with each.
+Check the generic spelling with independently chosen payload types,
+including types the package itself never uses.
+
+For a keyword, an inherited member or a collision, try the host's
+ordinary escape or the backend's existing disambiguation rule. Do not prepend a generic tool or item label, expose
 an encoded lookup key or join a declaration's entire path to avoid a
 collision. Keep private identities separate from the names people type.
 For independently derived paths, show that each segment remains distinct
@@ -603,6 +656,20 @@ and evidence. Trace the full path to the host, including source-only
 packaging, generated declarations, runtime support and optional checks.
 A reused proof needs a written argument that the current emitter establishes
 its premises. Record open claims and their consequences.
+
+Check coverage in both directions. For a new backend or mode, work
+through each obligation below. For a new or changed proof, find every
+production path that relies on the property, including other backends
+and modes. Group paths only when the same argument establishes the
+premises for all of them. Explain exclusions by the operation the host
+performs. A shared theorem can cover several emitters, but each must
+establish its assumptions.
+
+In an automated comparison, derive the expected hosts from the
+compiler and account for modes that change the operation. Compare
+the identities observed for each example, including multiplicity.
+Test that omitting a mode or repeating a different one in its place
+fails, even if the total number of observations is unchanged.
 
 - **Generation and names.** Give a written construction argument from an
   admitted package to legal files and scopes. Trace a declaration and each
@@ -1393,12 +1460,13 @@ History-only material is source-compatibility facade only:
 The **generic structural-shell identity** is backend-neutral
 ([`specs/backends/README.md` § Generic structural shell identity](../../specs/backends/README.md#generic-structural-shell-identity)):
 `FacadeShellId` contains only product/sum kind plus ordered semantic keys;
-payload types remain generic arguments at each use. Backends either render the
-shared reversible codec, apply a fixed target-path bounded spelling to that
-exact identity with collision rejection, or use an unnamed native structural
-form. Exact shell identity and its shared declaration spelling do not depend
-on payload types or registry occupancy. Source-owned and contextual public
-view names are separate: allocate those through the shared historical rules.
+payload types remain generic arguments at each use. Neither payloads nor
+namespace occupancy can change that identity. Use it to share a structural
+declaration or construct a native value directly. For names that callers see,
+apply the [public naming rules](#source-names-and-interoperability) and
+allocate competing claims through the shared historical rules. A reversible
+encoding can distinguish owners internally even when their public names use
+the same words.
 Distinct native views may represent the same semantic type where the approved
 facade contract provides the required conversions; that does not change the
 identity of a shared shell.
@@ -1411,10 +1479,12 @@ Readable-first budget selection lives in `skin::budgeted_mint_name`: at most
 64 UTF-8 bytes retain the existing spelling; longer names lazily render their
 complete owner's established digest spelling. Rust uses it for private body
 shapes and Python for private support-file locators. The helper does not choose
-identity bytes or merge collision policies. Java public structural shells and
-forall interfaces instead check the complete `Shapes$<name>.class` component;
-wide product shells also check `Shapes$<name>$Builder.class`. Only a component
-exceeding the native limit selects the identity digest, with collision rejection.
+identity bytes or merge collision policies. Java checks the complete
+classfile name, including `Shapes$<name>$Builder.class` for a wide method's
+argument class. Allocate that class by method identity and its builder
+method in the receiver's own scope. Check whether slot types repeat before
+erasing method type variables. Use a digest only when the component would
+exceed the native limit and check the shortened name for collisions.
 Apply target limits to the complete emitted filesystem or linker identity,
 including enclosing names and fixed companion suffixes; bounding individual
 components does not bound the whole.
@@ -1424,9 +1494,10 @@ polymorphic identity). The exact identity and readable spelling share one
 iterative scope/kind traversal; full identities still drive the existing
 over-budget digest and collision checks. Python and Swift keep their exact
 internal stage symbols behind their ordinary host-facing views.
-Go and Swift's public shells use the reversible codec directly, Haskell uses
-its documented primary identities, and JS, TypeScript, and Python public names
-do not use this private readable-first budget. Adding unrelated declarations cannot select a
+Go allocates public shape names by their keys and records the underlying
+identity separately. Swift uses structural support types, Haskell uses
+its documented primary identities, and JavaScript, TypeScript and Python
+public names do not use this private naming budget. Adding unrelated declarations cannot select a
 different public spelling. Keep boundary and collision guards in unit tests;
 [`exec_wide_product_mint_name`](../../test-data/goldens/00_success/exec_wide_product_mint_name/)
 exercises real native artifacts, and Java's
