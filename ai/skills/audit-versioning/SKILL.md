@@ -15,8 +15,10 @@ unless it has a documented separate version.
 
 Run `kio-ci test run repo-lint/version-check repo-lint/license-check`.
 Report the outcome for each and the exact mismatches for any failures.
-Compare the file and package identities, including every local package in
-`ci/Cargo.lock`. Compare the release tool's three pins separately from
+Compare the file and package identities. Check every local package in each
+Cargo lockfile, including path dependencies. In npm lockfiles check both
+the header and the root package under the empty key in `packages`.
+Compare the release tool's three pins separately from
 the Kio version. Check a missing pin and a change to each generated
 parser version component.
 

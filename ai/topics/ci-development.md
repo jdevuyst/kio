@@ -338,8 +338,9 @@ Run `kio-ci test run repo-lint/version-check repo-lint/license-check` to
 check the release version, independent tool pins and dual licensing.
 Keep the [shared manifest list](../../ci/src/checks/repo/manifests.rs)
 in step with the [versioning audit](../skills/audit-versioning/SKILL.md).
-Check the owning package fields, local entries in Cargo lockfiles,
-and presence of every tracked package outside the fixture exclusions.
+Check the owning package fields, every local entry in each Cargo lockfile,
+both the header and root package of each npm lockfile, and the presence
+of every tracked package outside the fixture exclusions.
 
 Run `kio-ci test run repo-lint/golden-reference-deps` to check tracked
 links to the macro library and byte copies of its five reference

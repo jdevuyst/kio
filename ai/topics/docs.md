@@ -401,8 +401,9 @@ of posts.
 **Blog source uses straight quotation marks and apostrophes.** Use ASCII `"`
 and `'` rather than curly quotation marks or apostrophes (U+2018–U+2019,
 U+201C–U+201D). This is a quotation-mark convention, not a ban on Unicode text
-or other punctuation. `blog-lint.sh` checks the post source; reviewers report
-violations and propose corrections without editing the protected post. If a
+or other punctuation. `kio-ci test run repo-lint/blog-lint` checks the post source.
+Reviewers report violations and propose corrections without editing the
+protected post. If a
 quoted source or code example intentionally needs those characters, surface
 that conflict for an author decision rather than silently rewriting it.
 

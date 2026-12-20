@@ -35,11 +35,12 @@ backend absent from both is the `add-backend` Step-5 gap.
 
 ## 2. Each fixture preserves its distinct claim
 
-- In `ffi_two_packages_coexist`, the two packages remain **identical up to
-  their package names and output strings**: same module paths, export leaves,
-  host-fn leaves, and structural shapes. Diff the two `workdir/pkg_*` trees
-  modulo the package name; a divergence that removes a collidable name weakens
-  the maximal-collision witness.
+- In `ffi_two_packages_coexist`, compare the two `workdir/pkg_*` trees. Keep
+  module paths, export names, host function names and structural shapes
+  identical. Check the package names and the deliberate Haskell namespace
+  override separately. As described in `case.txt`, the first package takes
+  the runner's preferred helper name. Verify that the driver still requests
+  that namespace and the runner chooses a fresh name for its own helper.
 - In `ffi_same_package_namespaces_coexist`, one manifest and one module tree
   define the source package. Two named targets per backend configure distinct
   effective native names in the scopes required by that backend and disjoint

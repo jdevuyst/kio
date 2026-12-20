@@ -134,8 +134,7 @@ Grep each backend page for these and flag.
 
 ## 4. Publication header
 
-Run `kio-ci test run repo-lint/backend-api-stability` or
-`kio-ci test run repo-lint/backend-api-stability` with full history.
+Run `kio-ci test run repo-lint/backend-api-stability` with full history.
 Check every stable origin across merges. Reject a missing,
 duplicate, misplaced, invalid, or mismatched Host API stability field. The only
 valid values are `evolving` and `stable`; every new backend starts `evolving`,

@@ -155,24 +155,27 @@ $inspector_record"
 expect_pass inspector ''
 
 active_diagnostic='a build or test process is active'
-expect_refusal ci-direct '101|all.sh|/checkout/ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-shell '101|sh|/bin/sh /checkout/ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-shell-flags '101|dash|/bin/dash -eu /checkout/ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-bash-noprofile '101|bash|bash --noprofile ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-bash-euo '101|bash|bash -euo pipefail ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-zsh-long '101|zsh|zsh --no-rcs ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-zsh-attached '101|zsh|zsh -xoshwordsplit ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-mksh '101|mksh|/opt/bin/mksh ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-ksh93 '101|ksh93|/bin/ksh93 ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-versioned-shell '101|bash-5.2|/opt/shells/bash-5.2 ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-fish '101|fish|fish ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-cwd '101|sh|sh all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-cwd-dot '101|sh|sh ./all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-busybox-sh '101|busybox|/bin/busybox sh /checkout/ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-busybox-ash '101|busybox|/bin/busybox ash /checkout/ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-toybox-sh '101|toybox|/bin/toybox sh /checkout/ci/all.sh --sample-impls' '' '' "$active_diagnostic"
-expect_refusal ci-shell-command-text '101|sh|sh -c printf /checkout/ci/all.sh' '' '' "$active_diagnostic"
-expect_refusal ci-shell-option-value '101|bash|bash -o ci/all.sh' '' '' "$active_diagnostic"
+expect_refusal ci-direct '101|bootstrap.sh|/checkout/ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-shell '101|sh|/bin/sh /checkout/ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-shell-flags '101|dash|/bin/dash -eu /checkout/ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-bash-noprofile '101|bash|bash --noprofile ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-bash-euo '101|bash|bash -euo pipefail ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-zsh-long '101|zsh|zsh --no-rcs ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-zsh-attached '101|zsh|zsh -xoshwordsplit ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-mksh '101|mksh|/opt/bin/mksh ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-ksh93 '101|ksh93|/bin/ksh93 ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-versioned-shell '101|bash-5.2|/opt/shells/bash-5.2 ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-fish '101|fish|fish ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-cwd '101|sh|sh bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-cwd-dot '101|sh|sh ./bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-busybox-sh '101|busybox|/bin/busybox sh /checkout/ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-busybox-ash '101|busybox|/bin/busybox ash /checkout/ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-toybox-sh '101|toybox|/bin/toybox sh /checkout/ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-shell-command-text '101|sh|sh -c printf /checkout/ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal ci-shell-option-value '101|bash|bash -o ci/bootstrap.sh' '' '' "$active_diagnostic"
+expect_refusal kio '101|kio|/checkout/kio-rs/target/debug/kio check' '' '' "$active_diagnostic"
+expect_refusal prime '101|kio-prime|/checkout/kio-rs/target/debug/kio-prime build' '' '' "$active_diagnostic"
+expect_refusal rustc '101|rustc|/opt/rust/bin/rustc --crate-name kio' '' '' "$active_diagnostic"
 expect_refusal cargo '101|cargo|/opt/rust/bin/cargo build' '' '' "$active_diagnostic"
 expect_refusal scheduler-truncated '101|kio-ci-schedule|/cache/kio-ci-scheduler/bin/key/kio-ci-scheduler run --resource work -- test' '' '' "$active_diagnostic"
 expect_refusal native-checks '101|kio-ci|/checkout/ci/target/debug/kio-ci test run' '' '' "$active_diagnostic"
@@ -182,36 +185,36 @@ expect_refusal scheduler-full '101|kio-ci-scheduler|decorated-scheduler run --re
 expect_refusal runner-truncated '101|kio-test-runner|decorated-runner --case=example' '' '' "$active_diagnostic"
 expect_refusal macos-runner-full-ucomm '101|kio-test-runner-rust|decorated-runner --case=example' '' '' "$active_diagnostic"
 expect_refusal macos-cargo-ucomm '101|cargo|decorated-worker --build' '' '' "$active_diagnostic"
-expect_refusal ci-stable-ucomm '101|bash|decorated-shell /checkout/ci/all.sh --sample-impls' '' '' "$active_diagnostic"
+expect_refusal ci-stable-ucomm '101|bash|decorated-shell /checkout/ci/bootstrap.sh' '' '' "$active_diagnostic"
 expect_refusal cargo-space '101|cargo|/opt/Rust Tools/bin/cargo build' '' '' "$active_diagnostic"
 expect_refusal runner-space '101|kio-test-runner|/checkout/Runner Tools/bin/decorated-runner --case=example' '' '' "$active_diagnostic"
-expect_refusal shell-space '101|bash|/opt/Shell Tools/bin/bash /checkout/Work Tree/ci/all.sh --sample-impls' '' '' "$active_diagnostic"
+expect_refusal shell-space '101|bash|/opt/Shell Tools/bin/bash /checkout/Work Tree/ci/bootstrap.sh' '' '' "$active_diagnostic"
 
 expect_pass combined "101|sh|sh -c $preflight_line $run_line"
-expect_pass vim '101|vim|vim /checkout/ci/all.sh'
-expect_pass rg-ci '101|rg|rg ci/all.sh /checkout'
+expect_pass vim '101|vim|vim /checkout/ci/bootstrap.sh'
+expect_pass rg-ci '101|rg|rg ci/bootstrap.sh /checkout'
 expect_pass rg-cargo '101|rg|rg cargo /checkout'
 expect_pass rg-sibling '101|rg|rg kio-test-runner- /sibling/worktree'
 expect_pass scheduler-prefix-collision '101|kio-ci-schedule|unrelated-process --flag'
 expect_pass cache-path '101|du|du -sh /cache/kio-test-runner-rust'
-expect_pass cache-ci '101|du|du -sh /cache/ci/all.sh'
-expect_pass python '101|python|python /checkout/ci/all.sh'
-expect_pass shell-nonnumeric-suffix '101|bashful|/opt/bin/bashful /checkout/ci/all.sh'
-expect_pass busybox-non-shell '101|busybox|busybox echo /checkout/ci/all.sh'
-expect_pass toybox-non-shell '101|toybox|toybox grep ci/all.sh'
-expect_pass ssh '101|ssh|ssh host ci/all.sh'
-expect_pass ssh-versioned '101|ssh-9.8|ssh-9.8 host ci/all.sh'
-expect_pass rsh '101|rsh|rsh host ci/all.sh'
-expect_pass rsh-versioned '101|rsh2|rsh2 host ci/all.sh'
-expect_pass autossh '101|autossh|autossh host ci/all.sh'
-expect_pass autossh-versioned '101|autossh-1.4|autossh-1.4 host ci/all.sh'
+expect_pass cache-ci '101|du|du -sh /cache/ci/bootstrap.sh'
+expect_pass python '101|python|python /checkout/ci/bootstrap.sh'
+expect_pass shell-nonnumeric-suffix '101|bashful|/opt/bin/bashful /checkout/ci/bootstrap.sh'
+expect_pass busybox-non-shell '101|busybox|busybox echo /checkout/ci/bootstrap.sh'
+expect_pass toybox-non-shell '101|toybox|toybox grep ci/bootstrap.sh'
+expect_pass ssh '101|ssh|ssh host ci/bootstrap.sh'
+expect_pass ssh-versioned '101|ssh-9.8|ssh-9.8 host ci/bootstrap.sh'
+expect_pass rsh '101|rsh|rsh host ci/bootstrap.sh'
+expect_pass rsh-versioned '101|rsh2|rsh2 host ci/bootstrap.sh'
+expect_pass autossh '101|autossh|autossh host ci/bootstrap.sh'
+expect_pass autossh-versioned '101|autossh-1.4|autossh-1.4 host ci/bootstrap.sh'
 
 inspection_diagnostic='process inspection failed'
-expect_refusal malformed-pid 'not-a-pid|bash|bash ci/all.sh' '' '' "$inspection_diagnostic"
+expect_refusal malformed-pid 'not-a-pid|bash|bash ci/bootstrap.sh' '' '' "$inspection_diagnostic"
 expect_refusal malformed-missing-args '101|bash|' '' '' "$inspection_diagnostic"
 expect_refusal ps-snapshot-error '' 2 '' "$inspection_diagnostic"
 expect_refusal empty-snapshot '__EMPTY_SNAPSHOT__' '' '' "$inspection_diagnostic"
-expect_refusal grep-error '101|bash|bash ci/all.sh' '' 2 "$inspection_diagnostic"
+expect_refusal grep-error '101|bash|bash ci/bootstrap.sh' '' 2 "$inspection_diagnostic"
 
 if CLEAR_CACHES_SELFTEST_PROCESS_TABLE=$inspector_record \
     PATH="$scratch/empty-bin" \

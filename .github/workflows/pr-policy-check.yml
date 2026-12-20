@@ -429,7 +429,7 @@ jobs:
                 }
                 // A run.test-only library has no runner, so its stdout is
                 // never diffed; require it empty so a mis-set golden can't
-                // slip through unchecked (mirrors contrib-tests.sh).
+                // slip through unchecked. See ci/src/corpus/contrib.rs.
                 if (has('run.test-only') && has('expected.stdout')) {
                   const stdoutText = await getFileText(`${caseDirPath}/expected.stdout`);
                   if (stdoutText !== null && stdoutText !== '') {

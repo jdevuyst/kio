@@ -55,9 +55,16 @@ fn seed_manifests(p: &Project) {
             &format!("[package]\n{metadata}license = \"MIT OR Apache-2.0\"\n"),
         );
         let mut lock = format!("[[package]]\n{metadata}");
-        if directory == "ci" {
-            lock.push_str("[[package]]\nname = \"kio-ci-scheduler\"\nversion = \"1.2.3\"\n");
-            lock.push_str("[[package]]\nname = \"kio-prime-check\"\nversion = \"1.2.3\"\n");
+        let dependencies: &[&str] = match directory {
+            "ci" => &["kio-ci-scheduler", "kio-prime-check"],
+            "ci/infra/kio-test-runner-rs" => &["kio-ci-scheduler"],
+            "kio-rs/dist" | "kio-repl-wasm" => &["kio-lang"],
+            _ => &[],
+        };
+        for dep in dependencies {
+            lock.push_str(&format!(
+                "[[package]]\nname = \"{dep}\"\nversion = \"1.2.3\"\n"
+            ));
         }
         p.put(&format!("{directory}/Cargo.lock"), &lock);
     }
@@ -75,7 +82,8 @@ fn seed_manifests(p: &Project) {
     ] {
         p.put(&format!("{dir}/package.json"), json);
         if dir != "tools/tree-sitter-kio" {
-            p.put(&format!("{dir}/package-lock.json"), json);
+            let lock = r#"{"version":"1.2.3","packages":{"":{"version":"1.2.3"}}}"#;
+            p.put(&format!("{dir}/package-lock.json"), lock);
         }
     }
     p.put(
@@ -115,6 +123,42 @@ fn seed_manifests(p: &Project) {
 }
 
 #[test]
+fn release_mirrors_include_transitive_local_packages() {
+    let p = Project::new();
+    seed_manifests(&p);
+    let paths = [
+        "kio-rs/dist/Cargo.lock",
+        "kio-repl-wasm/Cargo.lock",
+        "ci/infra/kio-test-runner-rs/Cargo.lock",
+    ];
+    for file in paths {
+        let original = fs::read_to_string(p.0.join(file)).unwrap();
+        let (root, local) = original.rsplit_once("[[package]]").unwrap();
+        p.put(
+            file,
+            &format!("{root}[[package]]{}", local.replace("1.2.3", "1.2.4")),
+        );
+    }
+    let errors = p.test(&["run", "repo-lint/version-check"], 1);
+    for file in paths {
+        assert!(errors.contains(file), "{file} missing from {errors}");
+    }
+}
+
+#[test]
+fn release_mirrors_check_npm_root_even_when_the_lock_header_agrees() {
+    let p = Project::new();
+    seed_manifests(&p);
+    let file = "website/package-lock.json";
+    p.put(
+        file,
+        r#"{"version":"1.2.3","packages":{"":{"version":"1.2.4"}}}"#,
+    );
+    let errors = p.test(&["run", "repo-lint/version-check"], 1);
+    assert!(errors.contains(file), "{errors}");
+}
+
+#[test]
 fn release_mirrors_reject_drift_and_fields_in_the_wrong_table() {
     const VERSIONS: &str = "repo-lint/version-check";
     const LICENSES: &str = "repo-lint/license-check";
@@ -151,6 +195,12 @@ fn release_mirrors_reject_drift_and_fields_in_the_wrong_table() {
             "license =",
             "[dependencies]\nlicense =",
             LICENSES,
+        ),
+        (
+            "ci/infra/kio-gen-rs/Cargo.lock",
+            "[[package]]",
+            "[[package]]\nname = \"unchecked\"\nversion = \"1.2.3\"\n[[package]]",
+            VERSIONS,
         ),
         ("ci/Cargo.lock", "kio-ci-scheduler", "other", VERSIONS),
         ("ci/Cargo.lock", "kio-prime-check", "other", VERSIONS),

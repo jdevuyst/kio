@@ -18,8 +18,7 @@ audit without the user's specific authorization for that post change.
 
 ## 1. Establish the corpus
 
-Run `kio-ci test run repo-lint/blog-lint` or
-`kio-ci test run repo-lint/blog-lint`. Continue the truth audit if the
+Run `kio-ci test run repo-lint/blog-lint`. Continue the truth audit if the
 mechanical check fails. Enumerate the existing `docs/blog/YYYY-MM-DD-*.md`
 source files from the working tree and sort them bytewise by filename, oldest
 first. Include untracked posts and exclude deleted posts and generated output

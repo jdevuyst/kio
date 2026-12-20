@@ -284,9 +284,9 @@ grep -qiE 'emission.*never.*shared runner artifact cache' ai/topics/cleanup.md |
 ### Cleanup coverage
 
 On Unix run `kio-ci test run repo-lint/free-disk-space-preflight-selftest`.
-Check that the simulated process list includes the current CI executable
-and that the shared cache examples preview only the selected backend
-and suite. Exercise these examples with stand-ins for destructive commands.
+Check that the simulated process table includes the current bootstrap
+script, launcher, compilers and test runners. Verify that shared cache
+examples preview only the selected backend and suite. Exercise these examples with stand-ins for destructive commands.
 
 Check the [toolchain removal tests](../audit-install/SKILL.md) against
 the cleanup instructions. An idle checkout may need a reinstall. Treat it

@@ -205,8 +205,8 @@ pub(in crate::checks) fn versions(root: &Path) -> Verdict {
     }
     for (file, names) in [
         ("kio-rs/Cargo.lock", &["kio-lang"][..]),
-        ("kio-rs/dist/Cargo.lock", &["kio"]),
-        ("kio-repl-wasm/Cargo.lock", &["kio-repl-wasm"]),
+        ("kio-rs/dist/Cargo.lock", &["kio", "kio-lang"]),
+        ("kio-repl-wasm/Cargo.lock", &["kio-repl-wasm", "kio-lang"]),
         (
             "ci/Cargo.lock",
             &["kio-ci", "kio-ci-scheduler", "kio-prime-check"],
@@ -222,11 +222,23 @@ pub(in crate::checks) fn versions(root: &Path) -> Verdict {
         ),
         (
             "ci/infra/kio-test-runner-rs/Cargo.lock",
-            &["kio-test-runner-rs"],
+            &["kio-test-runner-rs", "kio-ci-scheduler"],
         ),
     ] {
         match document(&root.join(file)) {
             Ok(doc) => {
+                for entry in doc["package"].as_array().into_iter().flatten() {
+                    if entry.get("source").is_none()
+                        && !entry["name"]
+                            .as_str()
+                            .is_some_and(|name| names.contains(&name))
+                    {
+                        inventory.errors.push(format!(
+                            "{file}: unregistered local package {}",
+                            entry["name"]
+                        ));
+                    }
+                }
                 for name in names {
                     inventory.check(
                         &format!("{file} ({name})"),
@@ -243,10 +255,22 @@ pub(in crate::checks) fn versions(root: &Path) -> Verdict {
         "website/package-lock.json",
         "tools/vscode-kio/package-lock.json",
         "tools/highlight-agreement-js/package-lock.json",
-        "tools/textmate-kio/kio.tmLanguage.json",
     ] {
-        inventory.check(file, version(file, ""), &expected, source);
+        match document(&root.join(file)) {
+            Ok(doc) => {
+                inventory.check(file, field(&doc, "", "version"), &expected, source);
+                inventory.check(
+                    &format!("{file} (root package)"),
+                    field(&doc["packages"][""], "", "version"),
+                    &expected,
+                    source,
+                );
+            }
+            Err(e) => inventory.errors.push(format!("{file}: {e}")),
+        }
     }
+    let grammar = "tools/textmate-kio/kio.tmLanguage.json";
+    inventory.check(grammar, version(grammar, ""), &expected, source);
     for (file, extract) in [
         ("README.md", readme_version as fn(&str) -> Verdict),
         ("kio-rs/src/lib.rs", docs_version),

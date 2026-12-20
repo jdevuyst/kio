@@ -433,11 +433,19 @@ exit 17
     let output = cmd.output().unwrap();
     assert_eq!(output.status.code(), Some(17), "{output:?}");
     assert_eq!(output.stdout, b"--help\0a b\0--\0\0");
+    // A release tool can request a cross-compilation target by invoking rustup.
+    // Keep that request in the same installation even without the proof tools.
+    program("ambient/rustup", "#!/bin/sh\nexit 93\n");
+    let ambient = store.join("ambient");
+    let inherited = env::var_os("PATH").unwrap();
+    let search =
+        env::join_paths(std::iter::once(ambient).chain(env::split_paths(&inherited))).unwrap();
     let export = |kind: &str| {
         let output = room
             .ci()
             .current_dir(&nested)
             .env("KIO_TOOLCHAINS_ROOT", &store)
+            .env("PATH", &search)
             .env("KIO_CI_PRIVATE_EXAMPLE", "never-copy-this")
             .args(["toolchain", "env", "rust", "--environment=rust1_100", kind])
             .output()
@@ -475,13 +483,21 @@ exit 17
     assert!(github.lines().any(
         |l| l.starts_with("PATH=") && l.contains(compiler.parent().unwrap().to_str().unwrap())
     ));
+    let selected = github
+        .lines()
+        .find_map(|l| l.strip_prefix("PATH="))
+        .unwrap();
+    let manager = env::split_paths(selected)
+        .map(|dir| dir.join("rustup"))
+        .find(|path| path.is_file());
+    assert_eq!(manager.as_deref(), Some(rustup_path.as_path()));
     let shell = export("--format=sh");
     let out = Command::new("sh")
         .current_dir(&nested)
         .env("RUSTC", "unused")
         .args([
             "-ec",
-            &format!("{shell}\ntest \"$KIO_TOOLCHAIN_ENVIRONMENT\" = rust1_100\nrustc --version"),
+            &format!("{shell}\ntest \"$KIO_TOOLCHAIN_ENVIRONMENT\" = rust1_100\ntest \"$(rustup --version)\" = 'rustup 1.2.3 mock'\nrustc --version"),
         ])
         .output()
         .unwrap();

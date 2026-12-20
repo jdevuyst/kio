@@ -100,6 +100,11 @@ Check inventory outputs against real mise entries; an inventory is not itself
 an installer. Discover new manifest kinds rather than assuming only GHCup and
 Rustup can delegate.
 
+Check the exported environment with a different Rustup first on the
+inherited PATH. A Rust selection must resolve the verified manager as
+well as its compiler and Cargo, including when the distribution builder
+runs without the proof tools.
+
 Dependency discovery and lock maintenance use the pinned native mise executable
 against tracked online checkout configuration, outside verified execution's
 offline snapshot. Check that maintenance instructions update the real config/lock

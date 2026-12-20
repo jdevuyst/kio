@@ -32,7 +32,7 @@ against a release rebuild's minutes, and that cost would land on every
 attach. A developer who wants a release server points `kio.server.path` at
 one.
 
-`ci/checks/orchestrators/devcontainer-lifecycle.sh` runs `post-attach.sh`
+On Linux, `kio-ci test run devcontainer-lifecycle` runs `post-attach.sh`
 against a real VS Code Server and asserts the extension lands; it points
 the hook at a `.vsix` it builds via `KIO_DEVCONTAINER_VSIX`, since it has
 no image to read `/opt/kio-extension/` from.

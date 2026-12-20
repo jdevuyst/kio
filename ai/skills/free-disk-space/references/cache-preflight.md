@@ -17,7 +17,7 @@ including truncated Linux names and shell invocations. If inspection fails,
 skip the wipe. Recheck ownership and use immediately before proceeding.
 
 ```sh
-ci_script='(([^[:space:]]*/)?[c]i/[a]ll[.]sh|([.]/)?[a]ll[.]sh)([[:space:]]|$)'
+ci_script='(([^[:space:]]*/)?[c]i/[b]ootstrap[.]sh|([.]/)?[b]ootstrap[.]sh)([[:space:]]|$)'
 ci_mention="(^|[[:space:]])$ci_script"
 box_shell_pattern="(^|[[:space:]])([^[:space:]]*/)?(busy|toy)[b]ox[[:space:]]+[^[:space:]]*[s]h([[:space:]]+[^[:space:]]+)*[[:space:]]+$ci_script"
 scheduler_pattern='(^|[[:space:]])([^[:space:]]*/)?[k]io-ci-scheduler([.]exe)?([[:space:]]|$)'
@@ -46,7 +46,8 @@ printf '%s\n' "$process_table" |
     [ -n "$process_name" ] && [ -n "$process_args" ] || exit 11
 
     case $process_name in
-      [c]argo|[k]io-ci|[k]io-ci[.]exe|[k]io-ci-scheduler|[k]io-ci-scheduler[.]exe|[k]io-test-runner|[k]io-test-runner-*) exit 10 ;;
+      [c]argo|[r]ustc|[k]io|[k]io-prime) exit 10 ;;
+      [k]io-ci|[k]io-ci[.]exe|[k]io-ci-scheduler|[k]io-ci-scheduler[.]exe|[k]io-test-runner|[k]io-test-runner-*) exit 10 ;;
       [k]io-ci-schedule) process_pattern=$scheduler_pattern ;;
       [s]sh|[s]sh[[:digit:]]*|[s]sh[.-][[:digit:]]*|\
       [r]sh|[r]sh[[:digit:]]*|[r]sh[.-][[:digit:]]*|\
@@ -86,7 +87,8 @@ Use the [checkout commands](../../../../ci/README.md#clean-a-checkout).
 Inspect `kio-ci clean`, then preview the authorized scope with
 `kio-ci clean build cases --dry-run`. Select just `build` or `cases` when
 only one is needed. Use `kio-ci cache clear cases --dry-run` for just
-the private case caches. Verify `KIO_BIN` points to the matching compiler.
+the private case caches. Let the launcher find a compatible compiler.
+Set `KIO_BIN` only to select a specific one.
 Review reported paths and retained items. Never substitute a recursive
 deletion of fixture `out/` directories. Keep the running launcher,
 distribution output, custom paths, scratchpad and shared stores.
