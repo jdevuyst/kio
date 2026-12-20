@@ -285,7 +285,7 @@ pub use exit_code::ExitCode;
 /// number — the repository version check extracts the
 /// tag version from this constant and asserts it agrees
 /// with the manifest versions across the tree.
-pub const KIO_DOCS_BASE_URL: &str = "https://github.com/jdevuyst/kio/blob/releases/v0.3.5";
+pub const KIO_DOCS_BASE_URL: &str = "https://github.com/jdevuyst/kio/blob/releases/v0.3.6";
 
 /// Render bundled documentation references with copyable offline and web routes.
 pub fn documentation_help(template: &str) -> String {

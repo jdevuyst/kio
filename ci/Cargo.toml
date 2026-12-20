@@ -1,7 +1,7 @@
 [package]
 name = "kio-ci"
 default-run = "kio-ci"
-version = "0.3.5"
+version = "0.3.6"
 edition = "2024"
 description = "CI tooling for the Kio repository"
 license = "MIT OR Apache-2.0"
