@@ -1,3 +1,4 @@
+import KioSurface.BackendCases
 import KioSurface.BackendBranches
 
 open Kio.Backend.Branches
@@ -56,7 +57,7 @@ def main (args : List String) : IO Unit := do
       pos := pos + 1
   for n in [2, 3, 5, 11, 17] do
     for rotate in [false, true] do
-      for host in ["js", "ts", "python", "java", "go", "rust", "rust-shared", "swift", "haskell"] do
+      for host in Kio.Backend.packageModes do
         let some row := lines[pos]? | throw (IO.userError s!"missing {host} package of arity {n}")
         unless BranchExamples.check n host row rotate && !BranchExamples.check n host row (!rotate) do
           throw (IO.userError s!"wrong {host} callback at arity {n} in {row}")

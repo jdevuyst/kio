@@ -91,6 +91,7 @@
 'Kio.Backend.reentry' depends on axioms: [propext]
 'Kio.Backend.preservation' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Backend.pass_correct' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Backend.preferred_lookup' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Backend.epoch_correct' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Backend.Families.pass' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Backend.Families.grouped' depends on axioms: [propext, Classical.choice, Quot.sound]

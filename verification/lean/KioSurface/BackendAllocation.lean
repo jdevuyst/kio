@@ -108,6 +108,35 @@ theorem pass_correct (o : Overlap) (site : Nat → Bool)
 
 def Request.keys (r : Request) := r.preferred :: r.fallbacks
 
+/-- An available preferred key belongs to its first direct claimant, even
+    when an earlier request could use that key as a fallback. -/
+theorem preferred_lookup (o : Overlap) (site : Nat → Bool)
+    (sound : ∀ a b, site a = true → site b = true → o a b = true)
+    (env : Entries) (before after : List Request) (r : Request)
+    (here : site r.owner = true) (free : available o env r r.preferred = true)
+    (first : ∀ a ∈ before, a.preferred ≠ r.preferred) :
+    resolve r.preferred (visible site (allocate o env (before ++ r :: after)).1) =
+      some r.owner := by
+  unfold allocate
+  apply (pass_correct o site sound Request.fallbacks _ _).lookup
+  induction before generalizing env with
+  | nil =>
+    simp only [List.nil_append, passNames, List.find?_cons, free]
+    apply (pass_correct o site sound (fun a => [a.preferred]) _ after).lookup
+    simp [visible, here, resolve]
+  | cons a tail ih =>
+    have rest : ∀ b ∈ tail, b.preferred ≠ r.preferred :=
+      fun b hb => first b (List.mem_cons_of_mem _ hb)
+    have distinct := first a (List.mem_cons_self ..)
+    cases ok : available o env a a.preferred with
+    | false =>
+      simp [passNames, ok]
+      exact ih env free rest
+    | true =>
+      simp [passNames, ok]
+      apply ih _ _ rest
+      simpa [available, busy, distinct] using free
+
 /-- A complete generation, including owners that could not be allocated.
     Earlier preferred names and fallbacks are among the initial entries. -/
 theorem epoch_correct (o : Overlap) (site : Nat → Bool)

@@ -114,6 +114,7 @@ open Kio.Backend
 #print axioms preservation
 
 #print axioms pass_correct
+#print axioms preferred_lookup
 #print axioms epoch_correct
 #print axioms Families.pass
 #print axioms Families.grouped

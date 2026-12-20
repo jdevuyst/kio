@@ -439,11 +439,11 @@ def public_entries(read, names, *, structural=False):
     source = read("java/probe/Probe.java")
     one(r"^package probe;$", source)
     one(r"^public final class Probe \{$", source)
-    one(r"^  public final Ns_M_api api;$", source)
-    one(r"^  public static final class Ns_M_api \{$", source)
+    one(r"^  public final Api api;$", source)
+    one(r"^  public static final class Api \{$", source)
     construction(source, "java namespace",
                  ["private Probe(KioRuntime.KioObject __exports) {",
-                  'this.api = new Ns_M_api((KioRuntime.KioObject) __exports.get("api"));', "}"])
+                  'this.api = new Api((KioRuntime.KioObject) __exports.get("api"));', "}"])
     methods(source, r"^    public .*?\b(\w+)\(", names, "java")
     module, = one(r"^module (\w+)$", read("go/go.mod"))
     require(module == "probe", "go module")
@@ -496,15 +496,47 @@ def build_hosts(package, kio, source):
 def proof_hosts(kio):
     # Several generation baselines may belong to the same host.
     rows = subprocess.check_output([kio, "debug", "baselines"], encoding="utf-8").splitlines()
-    hosts = {target for target, _, _ in (row.split("\t") for row in rows)}
-    require(hosts, "empty compiler backend inventory")
-    return tuple(sorted(hosts))
+    return parse_hosts(rows)
+
+
+def parse_hosts(rows):
+    baselines = set()
+    for row in rows:
+        host, baseline, runtime = row.split("\t")
+        require(host and baseline and runtime, f"incomplete compiler baseline: {row!r}")
+        key = (host, baseline)
+        require(key not in baselines, f"duplicate compiler baseline: {key}")
+        baselines.add(key)
+    require(baselines, "empty compiler backend inventory")
+    return tuple(sorted({host for host, _ in baselines}))
 
 
 def check_readers(kio, case, observed):
     expected = sorted((*proof_hosts(kio), "rust-shared"))
     actual = sorted(observed)
     require(actual == expected, f"{case}: expected readers for {expected}, got {actual}")
+
+
+def check_inventory_controls(kio):
+    row = "js\tes2020\tes2020"
+    require(parse_hosts([row, "js\tes2022\tes2022"]) == ("js",), "multiple baselines")
+    for rows in ([], [row, row], [row, "js\tes2020\t-"], ["\tes2020\t-"],
+                 ["js\t\t-"], ["js\tes2020\t"]):
+        try:
+            parse_hosts(rows)
+        except ValueError:
+            continue
+        raise ValueError(f"accepted invalid compiler inventory: {rows}")
+
+    hosts = proof_hosts(kio)
+    check_readers(kio, "complete inventory", (*hosts, "rust-shared"))
+    for readers in (hosts, (*hosts, "rust"), (*hosts, "rust-shared", "rust-shared"),
+                    (*hosts, "rust-shared", "unexpected")):
+        try:
+            check_readers(kio, "incomplete or extra observations", readers)
+        except ValueError:
+            continue
+        raise ValueError(f"accepted wrong reader inventory: {readers}")
 
 
 def rebuild_hosts(package, kio):

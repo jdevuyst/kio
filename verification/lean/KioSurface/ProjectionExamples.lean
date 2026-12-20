@@ -1,3 +1,4 @@
+import KioSurface.BackendCases
 import KioSurface.PackageCalls
 import KioSurface.BackendPackets
 import KioSurface.BackendMachine
@@ -209,7 +210,7 @@ def main (argv : List String) : IO Unit := do
               (i != j && check xs i xs xs[i]! j) then
             throw (IO.userError s!"unnoticed change to {name} at {j}")
         unless model do
-          for host in ["js", "ts", "python", "java", "go", "rust", "rust-shared", "swift", "haskell"] do
+          for host in Kio.Backend.packageModes do
             let some line := rows[pos]? | throw (IO.userError s!"missing {host} {name}")
             unless accept xs i host name line do throw (IO.userError s!"wrong {host} {name} in {line}")
             pos := pos + 1

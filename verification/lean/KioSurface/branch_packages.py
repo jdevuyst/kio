@@ -192,7 +192,7 @@ def go_sum(adapter, n, row_type, ty, value):
     variant = adapter.bind("kioCaseMarker", f"{source}.Case()")
     selected = adapter.fresh(r"switch (__kio_\w+) := " + variant + r"\.\(type\) \{")
     for i in range(n):
-        adapter.expect(f"case KioSum_K{i}_Case[{row}, KioT0]:")
+        adapter.expect(f"case SumCase{i + 1}[{row}, KioT0]:")
         payload = adapter.bind("KioT0", f"{selected}.Value()")
         packed = adapter.pack(payload)
         adapter.expect(f"{total} = kioSumInject({packed}, {i}, {n})")
@@ -216,8 +216,7 @@ def go_callback(adapter, value):
 
 
 def go(text, n):
-    family = f"KioFacade_Sum_K{n}_" + "".join(f"P{i}_" for i in range(n))
-    row = ("Sum" if n == 2 else family) + "_Row[{}]"
+    row = ("Sum" if n == 2 else f"Sum{n}") + "Row[{}]"
 
     def domain(args):
         return f"Sum[{args}]" if n == 2 else f"KioSum[{row.format(args)}]"

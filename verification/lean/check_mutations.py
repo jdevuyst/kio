@@ -589,6 +589,12 @@ def check_backend(lean, build):
                    """example : passNames (fun _ _ => true) (fun r => [r.preferred]) []
     [⟨0, 1, [], [1]⟩] = ([(1, 0)], []) := rfl
 """, **allocation, theorem="theorem pass_correct", until="def Request.keys")
+    check_mutation(lean, build, "let-fallback-take-direct-name",
+                   "let (preferred, retry) := passNames o (fun r => [r.preferred]) env rs",
+                   "let (preferred, retry) := passNames o (fun r => r.preferred :: r.fallbacks) env rs",
+                   """example : allocate (fun _ _ => true) []
+    [⟨1, 4, [5, 6], [4]⟩, ⟨2, 5, [6], []⟩] = ([(6, 2), (5, 1)], []) := rfl
+""", **allocation, theorem="theorem preferred_lookup", until="theorem epoch_correct")
     check_mutation(lean, build, "forget-displaced-owners",
                    "passNames o Request.fallbacks preferred retry",
                    "passNames o Request.fallbacks preferred (retry.take 0)",

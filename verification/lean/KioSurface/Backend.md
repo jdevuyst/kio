@@ -16,7 +16,9 @@ The [comparison scripts](host_packages.py) obtain the host targets
 from the compiler's baseline inventory. For each projection and dispatch
 case, the scripts require one observation per host and a second
 observation for Rust with `thread_safety send_sync`. These checks detect
-omissions and duplicates. The Lean drivers check what the readers observed.
+omissions and duplicates, including a repeat of one mode in place of
+another. The Lean drivers share an independent [expected order](BackendCases.lean)
+and check the observations for each example.
 
 ## Checking a package before execution
 
@@ -1038,6 +1040,38 @@ check. Java keywords use the allocation argument below. The preferred key
 is forbidden, so the allocator considers legal siblings before assigning
 a suffix. Word casing alone cannot establish distinctness after suffixing.
 
+For Java module classes and types, the allocator compares classfile
+components in each enclosing class under ASCII case folding. The
+[emitter](../../../kio-rs/src/backends/java/naming.rs) reserves enclosing
+names separately from the preferred spellings. Otherwise an escape could
+claim a literal sibling's spelling before allocation. The reservation
+theorem takes these inputs as given. The
+[Java client](../../../test-data/emissions/java/source_support_collision/host/Driver.java)
+distinguishes both owners for an export namespace, a module holder and
+a nested type. The history filter considers the first legal spelling
+of each owner in isolation, including a suffix forced by an enclosing
+name. Thus it also sees a competition with a literal sibling when the
+two claims belong to different generations.
+
+For Go, two different ordered key sequences may produce the same
+capitalized words. The allocator receives a separate owner for each
+combination of structural kind, ordered keys and role (value or index).
+The [name plan](../../../kio-rs/src/backends/go/naming.rs) uses the
+reversible encoding for identity and the words only for preference.
+Changing a payload type changes a generic argument and leaves this
+owner alone. Different uses of one shape therefore share an assignment.
+
+The [history collector](../../../kio-rs/src/backends/go/history.rs)
+must recover these owners before allocation at each sealed boundary.
+A function name cannot predict its parameter or result names. Both
+the live and historical collectors visit grouped parameters before
+flattening loses their product, and visit row declarations even when
+no function mentions them. The [argument and result client](../../../test-data/emissions/go/structural_sum_visibility/host/main.go)
+and [alias client](../../../test-data/emissions/go/source_owned_row_history/host/main.go)
+distinguish an earlier shape from a later source name and vice versa.
+These checks exercise the construction of requests. The allocation
+theorem assumes that construction is complete.
+
 An allocation identifies an owner and the key by which the host looks it
 up. The key includes the native scope. Compare spellings as the host does,
 including case or filename equivalence. For overloads, restrict the argument
@@ -1124,6 +1158,32 @@ back to its owner. The check covers 2,048 histories in one scope. It does
 not establish completeness of a target's family function, legality of every
 identifier, freedom from capture by a private local, or agreement of every
 rendered use with the table.
+
+### Java argument classes
+
+For a [wide method](../../../specs/backends/java.md), the owner is the
+function, including its side and module. An equal parameter layout does
+not make two methods interchangeable. The class and its factory are
+separate claims. The former competes with other members of `Shapes`
+and the latter with methods on the receiver. If a sealed generation
+removes and reintroduces a method, replay must allocate its class again
+even if the set of keys is unchanged. Otherwise a later declaration
+could take its spelling. The emitter test
+`argument_builders_and_exported_methods_keep_their_sealed_names`
+covers this case with an unsealed method that sorts first.
+
+In [`WideArguments`](../../../kio-rs/src/backends/java/emit.rs), number
+the distinct boxed declaration types in order of first occurrence.
+After each prefix, the representative of each number is its first
+slot. An existing type reuses its number and a new one appends its
+own position. Thus the setter and accessor for slot `i` use the same
+type parameter and array index. Substituting actual types at the
+representative slots preserves these equalities. Doing the numbering
+after substitution would instead merge independent variables that
+both erase to `Object`. The builder clones the array on each build,
+so later setters cannot change an earlier argument object. This
+argument assumes the caller supplies the required values through the
+typed API. It does not establish that every slot was initialized.
 
 ### Inherited Java methods
 
@@ -1251,6 +1311,14 @@ needs the entire supplied sequence.
   site where the owner applies, lookup of its assigned key returns that
   owner. The proof of lookup uses the same overlap premise as
   `project_reservation`.
+- `preferred_lookup` fixes the owner of an available preferred key.
+  If no earlier request prefers that key, its direct claimant wins
+  even if an earlier request could use it as a fallback. The first
+  pass only tries direct claims. The second preserves their lookups.
+  A sealed owner can make the key unavailable before either pass.
+  This reasoning applies wherever the two-pass allocator receives
+  separate preferred keys and exclusions. A renderer that substitutes
+  a fallback before allocation can violate the premise.
 - `epoch_correct` composes the two passes. An exhausted request has an
   exclusion or a competing owner for **every** preferred and fallback
   key. A blocker remains present when the table grows. This concerns

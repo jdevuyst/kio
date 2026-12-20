@@ -274,6 +274,13 @@ Follow claims to their owners, including library arguments in the
    check names and uses, evaluation order, optimization firing and behavior,
    declaration agreement and captured bindings on every applicable host.
    Trace each model premise through the current renderer and runtime.
+   Check new backends and modes against the existing obligations. Then
+   start from each changed proof and identify all applicable production
+   paths independently of the emitter map. Flag omissions, unjustified
+   exclusions and reused proofs with unverified premises. In automatic
+   comparisons, remove a required observation, replace it with a duplicate
+   from another mode and add an unexpected one in separate trials.
+   Each must fail for the affected example.
    For [name conversion](../../../verification/lean/KioSurface/BackendSpelling.lean),
    compare the accepted spelling, casing and path split with the actual
    Rust operations. Distinguish exact spelling from equality under native
@@ -513,6 +520,10 @@ Follow claims to their owners, including library arguments in the
    order, heap changes and independent captures on interleaved calls.
    For [export lookup](../../../verification/lean/KioSurface/Backend.md#joining-a-public-name-to-a-body)
    check both the preferred spelling and any fallback through native lookup.
+   Verify the requests supplied to the allocator. Changing a reserved
+   preferred name to its first escape before allocation can exchange
+   two public spellings while preserving distinct keys and correct calls.
+   Require a client that detects such a swap in each affected scope.
    A proof that private keys are unique cannot establish the spelling or
    usability of the public declaration. Exercise the same spelling family
    across a sealed change. Check equal signatures with different behavior.

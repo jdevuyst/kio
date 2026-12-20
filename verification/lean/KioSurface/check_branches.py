@@ -27,7 +27,7 @@ def extract(src):
                       "fn lower_enriched_match_arm("]:
         code += definition(js, signature)
     # The test binders p1, p2, ... cannot be native keywords.
-    code += "const RUST_STRICT_RESERVED: &[&str] = &[];\nconst RUST_KEYWORDS: &[&str] = &[];\n"
+    code += "const RUST_KEYWORDS: &[&str] = &[];\n"
     code += definition(read("rust/emit.rs"), "fn escape_rust_keyword(")
     code += definition(read("swift/emit.rs"), "fn swift_local_ident(")
     hs = read("haskell/native.rs")

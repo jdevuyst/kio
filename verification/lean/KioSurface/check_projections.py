@@ -8,7 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from host_packages import (GoAdapter, build_hosts, check_readers, java_ir, node_body, node_factory,
+from host_packages import (GoAdapter, build_hosts, check_inventory_controls, check_readers,
+                           java_ir, node_body, node_factory,
                            one, plan_function, public_entries, rebuild_hosts, require, rust_carrier,
                            swift_arrow)
 
@@ -355,8 +356,8 @@ def check_routes(read):
         ("js/probe.js", "export function create(", "function create(", "js factory"),
         ("js/package.json", "./probe.js", "./missing.js", "js entry"),
         ("ts/probe.d.ts", "    choose200: ", "    extra: () => void;\n    choose200: ", "ts methods"),
-        ("java/probe/Probe.java", "  public static final class Ns_M_api {",
-         "  public static final class Ns_M_api {\n    public void extra() {}", "java methods"),
+        ("java/probe/Probe.java", "  public static final class Api {",
+         "  public static final class Api {\n    public void extra() {}", "java methods"),
         ("go/pkg.go", "type Api struct {", "func (ns Api) Extra() {}\n\ntype Api struct {", "go methods"),
         ("swift/pkg.swift", "public final class Api {",
          "public final class Api {\n\tpublic func extra() {}", "swift methods"),
@@ -583,6 +584,7 @@ def historical(package, kio):
 
 def main():
     path, root, kio = map(Path, sys.argv[1:])
+    check_inventory_controls(kio)
     check_java_stages(root / "java-stages", kio)
     package = root / "projections"
     rows = historical(package, kio)
