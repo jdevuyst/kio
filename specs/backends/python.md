@@ -55,7 +55,7 @@ build {
 - `pyproject.toml`, `setup.py`, `MANIFEST.in`, and `kio-support.pth` — the local Python distribution build metadata.
 
 The runtime and stubs share the import namespace `<ns>`. The project uses setuptools
-78 or newer at build time, has local version `0.0.0`, and requires the selected
+84.1.0 or newer at build time, has local version `0.0.0`, and requires the selected
 Python baseline; it has no runtime dependency. Install the output directory
 with `python -m pip install ./out/python` and reinstall after rebuilding. A
 source distribution and wheel retain the same import and typing surface.

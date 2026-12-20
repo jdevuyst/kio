@@ -86,8 +86,8 @@ Install the generated local distribution, then import it normally:
 python -m pip install ./out/python
 ```
 
-Reinstall after rebuilding. The generated project uses setuptools 78 or newer
-at build time; pip's isolated build must be able to obtain that dependency.
+Reinstall after rebuilding. The generated project uses setuptools
+84.1.0 or newer at build time. Make sure pip can obtain it for the isolated build.
 Its local version is `0.0.0`, and the runtime uses only the standard library.
 Installed distributions keep separate copies of their shared static support,
 so uninstalling one does not remove another's typing files. The selected

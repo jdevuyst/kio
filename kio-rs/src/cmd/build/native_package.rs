@@ -557,7 +557,7 @@ pub(super) fn python_metadata(
     };
     let version = baseline_version(baseline);
     let manifest = format!(
-        "[build-system]\nrequires = [\"setuptools>=78\"]\nbuild-backend = \"setuptools.build_meta\"\n\n[project]\nname = \"{name}\"\nversion = \"0.0.0\"\nrequires-python = \">={version}\"\n\n[tool.setuptools]\npackage-dir = {{\"\" = \"src\"}}\npackages = [\"{namespace}\"]\n\n[tool.setuptools.package-data]\n\"{namespace}\" = [\"*.pyi\", \"py.typed\"]\n"
+        "[build-system]\nrequires = [\"setuptools>=84.1.0\"]\nbuild-backend = \"setuptools.build_meta\"\n\n[project]\nname = \"{name}\"\nversion = \"0.0.0\"\nrequires-python = \">={version}\"\n\n[tool.setuptools]\npackage-dir = {{\"\" = \"src\"}}\npackages = [\"{namespace}\"]\n\n[tool.setuptools.package-data]\n\"{namespace}\" = [\"*.pyi\", \"py.typed\"]\n"
     );
     let setup = format!(
         "from pathlib import Path\nfrom setuptools import setup\nfrom setuptools.command.build_py import build_py\n\nclass BuildPy(build_py):\n    def run(self):\n        super().run()\n        self.copy_tree(\"src/kio_static\", str(Path(self.build_lib) / \"{support}\" / \"kio_static\"))\n        self.copy_file(\"kio-support.pth\", str(Path(self.build_lib) / \"{pth_stem}.pth\"))\n\nsetup(cmdclass={{\"build_py\": BuildPy}})\n"

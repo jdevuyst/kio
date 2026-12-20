@@ -1734,6 +1734,13 @@ fn source_output_preserves_all_non_packaging_files_and_switches_in_place() {
             ] {
                 assert!(package.contains_key(Path::new(file)), "{file}");
             }
+            let pyproject =
+                std::str::from_utf8(&package[Path::new("python/pyproject.toml")]).unwrap();
+            assert!(
+                pyproject
+                    .lines()
+                    .any(|line| line == r#"requires = ["setuptools>=84.1.0"]"#)
+            );
             let mut expected = package.clone();
             let cabal = String::from_utf8(package[Path::new("haskell/app.cabal")].clone()).unwrap();
             for file in manifests {
