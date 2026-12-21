@@ -258,7 +258,7 @@ impl ModuleFileParserContext {
 }
 
 #[cfg(feature = "cli")]
-fn source_root_from_module_path(
+pub(crate) fn source_root_from_module_path(
     source_path: &Path,
     module_path: &crate::ast::ModulePath,
 ) -> Result<PathBuf, Error> {

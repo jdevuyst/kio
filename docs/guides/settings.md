@@ -46,7 +46,9 @@ changes it to an hour. The third keeps that hour and starts the countdown
 again when the check finishes. The last check runs independently and
 leaves the timer alone. Your settings file still says five minutes.
 
-You can also run `kio repl --linger` in the same directory. The REPL can
+To ask about a call after checking the project, try
+`kio query --linger hover orders.kio 12:8` with the file and position
+of the call. You can also run `kio repl --linger` in the same directory. The REPL can
 reuse work from your checks when loading saved modules. Leave the prompt
 open as long as you like. If the session expires, you keep your place
 and the REPL can start another session when it refreshes.

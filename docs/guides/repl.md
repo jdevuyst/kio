@@ -150,6 +150,32 @@ Most commands have a short and a long spelling. Both are first-class — use whi
 | `:ls` | `:list` | `:mods` | `:modules` |
 | `:refs` | `:references` | `:pkgs` | `:packages` |
 
+## Ask about a saved file
+
+When you know where a call is written, you can inspect it directly.
+Suppose the name of a function starts at line 12, column 8 of `orders.kio`.
+Run these commands from the project's root.
+
+```sh
+kio query hover orders.kio 12:8
+kio query definition orders.kio 12:8
+kio query references orders.kio 12:8
+```
+
+The first command shows the type at that call and any documentation on
+the function. The second prints the declaration's location and source
+line. The third lists uses of the same binding,
+including calls through an alias.
+
+For a list of names available at the cursor, use `completion`. To find out
+which parameter an argument belongs to, use `signature-help` with a position
+inside that argument. Line and column numbers start at 1.
+
+Use [`--linger`](settings.md#keep-analysis-available-between-commands) to
+reuse work from a recent check. Both commands read saved files. An editor
+running [`kio lsp`](../../specs/cli.md#kio-lsp) can also inspect unsaved
+changes you have made in that editor.
+
 ## Selecting a declaration
 
 `:signature` (`:sig`), `:source` (`:src`), `:doc`, `:which`, and `:refs`

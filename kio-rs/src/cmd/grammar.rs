@@ -161,6 +161,15 @@ pub(super) const COMMANDS: &[Subcommand] = &[
         flags: &[],
         subs: &[],
     },
+    #[cfg(feature = "lsp")]
+    Subcommand {
+        name: "query",
+        group: Group::Tools,
+        summary: "Ask about a position in a saved source file",
+        prime: false,
+        flags: &["--linger"],
+        subs: super::query::OPERATIONS,
+    },
     #[cfg(feature = "repl")]
     Subcommand {
         name: "repl",

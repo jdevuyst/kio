@@ -2268,17 +2268,18 @@ pub(crate) fn analyze_workspace_at_with_overlay_lsp_with_declarations(
     )
 }
 
-#[cfg(feature = "repl-core")]
+#[cfg(feature = "lsp")]
 pub(crate) fn analyze_saved_session(
     root: &Path,
     overlay: &package_collection::SourceOverlay,
     request: Option<&super::linger::Request>,
+    memos: &LspUserMacroMemos,
 ) -> Result<LspAnalysis, AnalysisFailure> {
     analyze_inspector(
         root,
         overlay,
         &crate::lsp::cancel::CancellationToken::new(),
-        &LspUserMacroMemos::default(),
+        memos,
         &mut None,
         request,
     )

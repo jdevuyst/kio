@@ -62,6 +62,31 @@ argument that those entries preserve validation and warning behavior.
 A failed read goes through the ordinary walk so the earliest error in
 source order still wins.
 
+## Inspecting a saved position
+
+A query can ask for the type at one position and display a declaration
+from another file. Keeping just the result type would be insufficient.
+A changed comment can move the declaration without affecting the type.
+
+`same_inspection` keeps the exact path and text of every read paired with
+its syntax tree. Each lookup has its own reachable history. Substituting
+the independent lexer gives the same ordered triples even when a worker
+evicts an entry between two reads. The answer function can therefore
+include the sources of the returned lines, positions, diagnostics and
+status. This covers a walk that stops on an error by taking just the
+reads through that error.
+
+The [saved document](../../../kio-rs/src/lsp/saved.rs) starts with an empty
+editor overlay. It gives the optional session to the same workspace walk
+as the [prompt](../../../kio-rs/src/repl_core/session.rs). The analysis
+collects fresh call information. A successful result supplies the open
+text, the path attesting to that text and the source map used by the
+[query](../../../kio-rs/src/cmd/query.rs). Cursor conversion, binding
+selection and presentation take place locally. A failed result cannot
+select an earlier analysis. There is no retained prompt state. The
+[process comparison](../../../kio-rs/tests/linger.rs) checks all five
+operations, an edited dependency, a failed check and recovery.
+
 ## Concurrent requests and the prompt
 
 Each lookup can see a different valid history. Even a competing insertion

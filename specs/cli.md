@@ -720,6 +720,34 @@ The write-path subcommands (`stage`, `commit`, `uncommit`) accept `--stdout` to 
 
 **Build-time staleness warning.** When a package has a `<pkg>.sig.kio`, checking the whole package or building it warns about an unrecorded break against its last sealed contract. The same rule applies to `kio-prime check` and `kio-prime build`. By default the command succeeds with the warning. With `check --deny-warnings`, a visible warning makes a successful check exit with code 90. Use `kio sig status` for the detailed compatibility verdict. See [Build-time staleness warning](versioning.md#build-time-staleness-warning).
 
+## `kio query`
+
+`kio query [--linger[=DURATION]] <operation> <file.kio> <line>:<column>`
+answers one question about a saved file and exits. It uses the
+[language server's operations](#kio-lsp) in the current process. It reads
+saved sources, including imported modules. It has no access to an editor's
+unsaved buffers. The [session option](#saved-file-sessions) permits
+reuse of saved analysis.
+
+Lines and columns start at 1. A column counts Unicode scalar values,
+including one for a tab. The position just after the last character of a
+line is valid. CRLF counts as one line break.
+
+| Operation | Result |
+| --- | --- |
+| `hover` | The type at the cursor and, when available, the declaration signature and Kiodoc text. |
+| `definition` | The resolved declaration's location and line of source. |
+| `references` | Uses of that binding, each with its location and source line. Excludes the declaration. |
+| `completion` | Candidate names with any available detail at this position. |
+| `signature-help` | The enclosing call's signature and the active parameter, numbered from 1 when available. |
+
+Locations use `path:line:column`, relative to the project root for files
+inside it. Navigation results appear in file and source order. A successful
+query prints its answer or a message identifying the empty result and
+exits with status 0. Invalid arguments, including a position outside the
+file, give status 2. A failed analysis reports the current error with its
+[exit status](exit-codes.md) and supplies no answer from an older check.
+
 ## `kio lsp`
 
 Runs the Kio language server. The server speaks the Language Server Protocol (LSP) as JSON-RPC over stdio (the LSP default that every client supports out of the box); editor integrations spawn it as a subprocess and route LSP messages through its stdin/stdout.
@@ -1226,7 +1254,7 @@ loaded providers.
 
 ## Saved-file sessions
 
-`kio check` and `kio repl` accept `--linger` or `--linger=DURATION` once.
+`kio check`, `kio query` and `kio repl` accept `--linger` or `--linger=DURATION` once.
 The flag connects to a local process for this project directory and this
 installation of Kio, starting one if necessary. Paths to the same project
 directory resolve to the same project. Separate installations run

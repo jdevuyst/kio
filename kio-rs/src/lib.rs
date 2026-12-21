@@ -477,6 +477,8 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             }
         }
         "config" if !prime_only => cmd::config::run(&args[1..]),
+        #[cfg(feature = "lsp")]
+        "query" if !prime_only => cmd::query::run(&args[1..]),
         "check" => cmd::check::run(&args[1..], prime_only),
         "build" => cmd::build::run(&args[1..], prime_only),
         "fmt" => cmd::fmt::run(&args[1..], prime_only),

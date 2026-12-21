@@ -1523,6 +1523,17 @@ example : (prepared record 1 (.leaf 7) ()).trace = [7, 7] := rfl"#,
                 until: "abbrev History",
             },
             Mutation {
+                name: "lose-inspected-source",
+                old: "(path, text, consult lex h text)",
+                new: r#"(path, "", consult lex h text)"#,
+                witness: r#"
+def emptyRead : History (fun s => s) := fun _ => ⟨[], .empty⟩
+example : inspect id [([7], "text", emptyRead)] = [([7], "", "text")] := by decide +kernel
+"#,
+                theorem: "theorem same_inspection",
+                until: "abbrev Walk",
+            },
+            Mutation {
                 name: "skip-edited-dependency",
                 old: "previous = some c.files ∧ c.layoutOK = true ∧ c.cached.isSome then\n    conclude c none",
                 new: "previous.isSome = true ∧ c.layoutOK = true ∧ c.cached.isSome then\n    conclude c none",

@@ -85,6 +85,14 @@ or export the tree for browsing and searching with local tools. Run
 
 ## Available language server features
 
+For a one-off question about saved files, run
+[`kio query`](specs/cli.md#kio-query). For example,
+`kio query definition orders.kio 12:8` prints the declaration for the name
+at line 12, column 8. Both numbers start at 1. Use `references` to find
+callers, `hover` for types and documentation, `completion` for candidates,
+and `signature-help` inside an argument. Add `--linger` to reuse analysis
+across commands.
+
 Consider using Kio’s built-in [language server](specs/cli.md#kio-lsp) to
 explore or refactor a package. Configure your LSP client to run `kio lsp`
 for `.kio` files. The server sees unsaved edits sent by that client. Save

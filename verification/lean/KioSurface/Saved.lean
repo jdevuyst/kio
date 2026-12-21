@@ -55,6 +55,24 @@ theorem same_parser (lex : String → Tree) (h : History lex)
     parser (consult lex h) = parser lex :=
   congrArg parser (funext fun text => same_tree lex text _ (h text).property)
 
+/- An inspector can receive a different reply on every lookup, including
+   repeated reads of identical text. Keep each tree paired with the path
+   and exact text used to compute positions, including on a failed check. -/
+abbrev Read (lex : String → Tree) := List UInt8 × String × History lex
+
+def inspect (lex : String → Tree) (reads : List (Read lex)) :=
+  reads.map fun (path, text, h) => (path, text, consult lex h text)
+
+theorem same_inspection (lex : String → Tree) (reads : List (Read lex))
+    (answer : List (List UInt8 × String × Tree) → Answer) :
+    answer (inspect lex reads) =
+      answer (reads.map fun (path, text, _) => (path, text, lex text)) := by
+  apply congrArg answer
+  apply List.map_congr_left
+  intro entry _
+  obtain ⟨path, text, h⟩ := entry
+  exact congrArg (fun t => (path, text, t)) (same_tree lex text _ (h text).property)
+
 /- A receipt can be replaced by any completed successful walk. It carries
    neither the warning policy nor a successful typecheck. -/
 abbrev Walk (Tree Error : Type) := (String → Tree) → Files → Option Error

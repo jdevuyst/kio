@@ -263,3 +263,138 @@ fn changing_only_an_output_symlink_rechecks_the_layout() {
     assert!(!trace(&conflict).contains("package hit"));
     let _ = invoke(&test_binary!("kio"), root, &["check", "--linger=1s"], "");
 }
+
+#[cfg(feature = "lsp")]
+#[test]
+fn saved_queries_follow_the_cursor_and_reuse_only_matching_inputs() {
+    let dir = package();
+    let root = dir.path();
+    let provider = root.join("rates.kio");
+    let save = |description: &str| {
+        fs::write(
+            &provider,
+            format!("mod rates;\n/// {description}\npub pure fn currency(x: .) -> . {{ x }}\n"),
+        )
+        .unwrap();
+    };
+    save("Today's rate.");
+    let call = "pub pure fn invoice() -> . { r.currency(()) }";
+    fs::write(
+        root.join("pkg.kio"),
+        format!("mod pkg;\nimport rates as r;\n{call}\n"),
+    )
+    .unwrap();
+    let at = |needle: &str| format!("3:{}", call.find(needle).unwrap() + 1);
+    let query = |kind: &str, needle: &str| {
+        let output = compare(root, &["query", kind, "pkg.kio", &at(needle)], "");
+        assert!(output.status.success(), "{output:?}");
+        assert!(trace(&output).contains("syntax hit"), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let check = compare(root, &["check"], "");
+    assert!(check.status.success(), "{check:?}");
+    let hover = query("hover", "currency");
+    assert!(
+        hover.contains("Today's rate.")
+            && hover.contains("currency")
+            && hover.contains(". -> .")
+            && !hover.contains("```"),
+        "{hover}"
+    );
+    let def = query("definition", "currency");
+    assert!(
+        def.contains("rates.kio:3:") && def.contains("fn currency"),
+        "{def}"
+    );
+    let refs = query("references", "currency");
+    assert!(refs.contains("pkg.kio:3:") && refs.contains(call), "{refs}");
+    let completions = query("completion", "currency");
+    assert!(completions.contains("currency"), "{completions}");
+    let signature = query("signature-help", "())");
+    assert!(
+        signature.contains("currency")
+            && signature.contains("x")
+            && signature.contains("parameter 1"),
+        "{signature}"
+    );
+    save("Updated rate.");
+    let new_hover = query("hover", "currency");
+    assert!(
+        new_hover.contains("Updated rate.") && !new_hover.contains("Today's rate."),
+        "{new_hover}"
+    );
+    fs::write(
+        &provider,
+        "mod rates; pub pure fn currency(x: .) -> . { missing }",
+    )
+    .unwrap();
+    let error = compare(root, &["query", "hover", "pkg.kio", &at("currency")], "");
+    assert!(
+        !error.status.success() && error.stdout.is_empty(),
+        "{error:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&error.stderr).contains("missing"),
+        "{error:?}"
+    );
+    save("Restored rate.");
+    assert!(query("hover", "currency").contains("Restored rate."));
+}
+
+#[cfg(feature = "lsp")]
+#[test]
+fn query_uses_character_columns_and_reports_exact_saved_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("book # 🎯 %");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("book.pkg.kio"), "pkg book; bridge { main }").unwrap();
+    // A real CRLF file in a directory requiring URI escaping.
+    let decl = "pub fn choose[A](a: A, b: A) -> A { b }";
+    let call = "pub fn run() -> . { choose((), ()) } // 🎯";
+    let write = |file: &str| fs::write(root.join("main.kio"), file).unwrap();
+    write(&format!("mod main;\r\n{decl}\r\n{call}\r\n"));
+    let at = |needle: &str| {
+        format!(
+            "3:{}",
+            call[..call.find(needle).unwrap()].chars().count() + 1
+        )
+    };
+    let query = |op: &str, cursor: &str| {
+        let out = compare(&root, &["query", op, "main.kio", cursor], "");
+        assert!(out.status.success(), "{out:?}");
+        let s = String::from_utf8(out.stdout).unwrap();
+        assert!(!s.contains(['\r', '\x1b']), "{s:?}");
+        s
+    };
+    let pos = at("choose");
+    let def = query("definition", &pos);
+    assert_eq!(def, format!("main.kio:2:8  {decl}\n"));
+    assert_eq!(
+        query("references", "2:8"),
+        format!("main.kio:{pos}  {call}\n")
+    );
+    let sig = query("signature-help", &at("())"));
+    assert!(sig.contains("parameter 2  b: A"), "{sig}");
+    assert!(query("hover", &format!("3:{}", call.chars().count() + 1)).contains("No hover result"));
+    assert!(query("hover", "4:1").contains("No hover result"));
+    for cursor in [
+        "0:2",
+        "1:0",
+        "2:-1",
+        "1:40",
+        "5:1",
+        "1:2:3",
+        "18446744073709551616:1",
+    ] {
+        let output = invoke(
+            &test_binary!("kio"),
+            &root,
+            &["query", "hover", "main.kio", cursor],
+            "",
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty());
+    }
+    write("mod main;\n/// Hello \x1b[2J\npub fn sample() -> . { () }\n");
+    assert!(query("hover", "3:8").contains("Hello"));
+}

@@ -27,6 +27,12 @@ non-diagnostic refactorings remain in scope.
 
 ## 1. Contract and consumer inventory
 
+Compare [terminal queries](../../../specs/cli.md#kio-query) with the
+corresponding language service requests. Use the same text with a
+supplementary Unicode character before the cursor. Check file identity,
+locations, parameter selection and diagnostics after editing an imported
+module. Repeat with `--linger` and check the [saved-file argument](../../../verification/lean/KioSurface/Saved.md).
+
 Build a compact request/consumer matrix from both the public CLI contract and
 `kio-rs/src/lsp/mod.rs` capabilities and dispatch. Include notifications and
 shutdown, not only text-document requests. For each row, record the contract,

@@ -365,7 +365,8 @@ impl Session {
             .complete_root_for(&self.package_root)
             .or_else(|| std::fs::canonicalize(&self.package_root).ok())
             .unwrap_or_else(|| self.package_root.clone());
-        let analysis = analyze_saved_session(&root, &self.source_overlay, request)?;
+        let analysis =
+            analyze_saved_session(&root, &self.source_overlay, request, &Default::default())?;
         let mut candidate = Self::new(self.package_root.clone());
         candidate.source_overlay = self.source_overlay.clone();
         candidate.linger = self.linger;

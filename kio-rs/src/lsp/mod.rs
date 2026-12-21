@@ -53,6 +53,7 @@ pub(crate) mod live_syntax;
 pub mod positions;
 pub mod references;
 pub mod rename;
+pub(crate) mod saved;
 pub mod semantic_tokens;
 pub mod signature_help;
 pub mod snapshot;
@@ -479,25 +480,7 @@ fn dispatch_request_inner(
             let uri = &params.text_document_position_params.text_document.uri;
             let position = &params.text_document_position_params.position;
             schedule_foreground_analysis_if_stale(state, scheduler, workspace_root, uri, true);
-            let declaration_hover = doc_hover_with_syntax_context(uri, position, state);
-            let overlay_parsed = with_overlay_parsed_module(state, uri, |_, _| ()).is_some();
-            let overlay_text = state.document(uri).map(|d| d.text());
-            let overlay = overlay_text.map(|source| LiveSyntaxSnapshot {
-                source,
-                parsed: overlay_parsed,
-            });
-            let result = declaration_hover.or_else(|| {
-                uri_to_canonical(uri).and_then(|canonical| {
-                    if let Some(analysis) = state.completion_analysis_for_file(&canonical, uri) {
-                        return handle_hover_with_current(uri, position, analysis, overlay, true);
-                    }
-                    let entry = state.best_analysis_entry_for_file(&canonical, uri)?;
-                    if !state.block_label_query_is_current(entry, uri, position) {
-                        return None;
-                    }
-                    handle_hover_with_current(uri, position, entry.analysis(), overlay, false)
-                })
-            });
+            let result = hover_at(uri, position, state);
             let json = serde_json::to_value(result).unwrap_or(serde_json::Value::Null);
             lsp_server::Response {
                 id,
@@ -660,30 +643,7 @@ fn dispatch_request_inner(
             };
             let uri = &params.text_document_position_params.text_document.uri;
             schedule_foreground_analysis_if_stale(state, scheduler, workspace_root, uri, false);
-            let syntax = request_syntax_module(state, uri);
-            let analysis = uri_to_canonical(uri)
-                .and_then(|canonical| state.completion_analysis_for_file(&canonical, uri));
-            let block_signature = completion::handle_block_signature_request(
-                uri,
-                &params.text_document_position_params.position,
-                workspace_root,
-                state,
-            );
-            let result = block_signature.or_else(|| match syntax {
-                RequestSyntaxModule::Contextual { module, source }
-                | RequestSyntaxModule::AuthenticatedLazy { module, source } => {
-                    handle_signature_help(
-                        &params.text_document_position_params,
-                        &source,
-                        &module,
-                        analysis,
-                        state.signature_label_offsets,
-                    )
-                }
-                RequestSyntaxModule::NonModule { .. }
-                | RequestSyntaxModule::ContextInvalid
-                | RequestSyntaxModule::Unavailable => None,
-            });
+            let result = signature_at(&params.text_document_position_params, workspace_root, state);
             let json = serde_json::to_value(result).unwrap_or(serde_json::Value::Null);
             lsp_server::Response {
                 id,
@@ -1270,6 +1230,58 @@ fn parsed_module_with_syntax_context(
             .map(|file| file.module),
         FileUriPath::InvalidFile => None,
     }
+}
+
+fn hover_at(
+    uri: &Uri,
+    position: &lsp_types::Position,
+    state: &mut ServerState,
+) -> Option<lsp_types::Hover> {
+    let declaration_hover = doc_hover_with_syntax_context(uri, position, state);
+    let overlay_parsed = with_overlay_parsed_module(state, uri, |_, _| ()).is_some();
+    let overlay_text = state.document(uri).map(|d| d.text());
+    let overlay = overlay_text.map(|source| LiveSyntaxSnapshot {
+        source,
+        parsed: overlay_parsed,
+    });
+    declaration_hover.or_else(|| {
+        uri_to_canonical(uri).and_then(|canonical| {
+            if let Some(analysis) = state.completion_analysis_for_file(&canonical, uri) {
+                return handle_hover_with_current(uri, position, analysis, overlay, true);
+            }
+            let entry = state.best_analysis_entry_for_file(&canonical, uri)?;
+            if !state.block_label_query_is_current(entry, uri, position) {
+                return None;
+            }
+            handle_hover_with_current(uri, position, entry.analysis(), overlay, false)
+        })
+    })
+}
+
+fn signature_at(
+    params: &lsp_types::TextDocumentPositionParams,
+    workspace_root: Option<&Path>,
+    state: &mut ServerState,
+) -> Option<lsp_types::SignatureHelp> {
+    let uri = &params.text_document.uri;
+    let syntax = request_syntax_module(state, uri);
+    let analysis = uri_to_canonical(uri)
+        .and_then(|canonical| state.completion_analysis_for_file(&canonical, uri));
+    let block_signature =
+        completion::handle_block_signature_request(uri, &params.position, workspace_root, state);
+    block_signature.or_else(|| match syntax {
+        RequestSyntaxModule::Contextual { module, source }
+        | RequestSyntaxModule::AuthenticatedLazy { module, source } => handle_signature_help(
+            params,
+            &source,
+            &module,
+            analysis,
+            state.signature_label_offsets,
+        ),
+        RequestSyntaxModule::NonModule { .. }
+        | RequestSyntaxModule::ContextInvalid
+        | RequestSyntaxModule::Unavailable => None,
+    })
 }
 
 fn doc_hover_with_syntax_context(
