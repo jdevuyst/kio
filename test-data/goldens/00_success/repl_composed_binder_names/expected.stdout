@@ -1,4 +1,4 @@
-kio repl — the module inspector
+kio repl — interactive Kio
 loaded: main
 type `:help` for commands, `:quit` to leave
 pub fn make[Left](value: Left) -> [Left] Left -> Left

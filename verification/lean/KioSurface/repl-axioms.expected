@@ -1,5 +1,13 @@
+'Kio.Repl.unchanged' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Repl.closure' does not depend on any axioms
 'Kio.Repl.least' does not depend on any axioms
+'Kio.Repl.prerequisite' does not depend on any axioms
+'Kio.Repl.cycle' does not depend on any axioms
+'Kio.Repl.removal_closed' does not depend on any axioms
+'Kio.Repl.removal_maximal' depends on axioms: [propext, Quot.sound]
+'Kio.Repl.unaffected' does not depend on any axioms
+'Kio.Repl.recovery' does not depend on any axioms
+'Kio.Repl.visit_isolated' does not depend on any axioms
 'Kio.Repl.add' depends on axioms: [propext, Quot.sound]
 'Kio.Repl.unload' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Repl.safe_unload' depends on axioms: [propext, Classical.choice, Quot.sound]

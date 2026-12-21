@@ -193,7 +193,7 @@ fn check_and_repl_share_syntax_in_both_directions_but_not_prompt_state() {
         "mod pkg;\npub fn other() -> . { () }\n",
     )
     .unwrap();
-    let blank = compare(root, &["repl"], ":load pkg\n:type other\n:quit\n");
+    let blank = compare(root, &["repl"], ":enter pkg\n:type other\n:quit\n");
     assert!(trace(&blank).contains("syntax miss"));
     assert!(String::from_utf8_lossy(&blank.stdout).contains("other :"));
     let replay = compare(root, &["check", "pkg"], "");

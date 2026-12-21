@@ -3,7 +3,7 @@
   pass equiv `reflected_unit_matches_constructor` in rne/main
 
 result: 3/3 equiv blocks passed
-kio repl — the module inspector
+kio repl — interactive Kio
 loaded: rne/main
 type `:help` for commands, `:quit` to leave
 __left__(())

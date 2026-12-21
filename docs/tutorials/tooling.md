@@ -372,5 +372,5 @@ questions as you get ready to share your changes.
 
 - [The Kio language](language.md) — a guided tour of the language itself: types, functions, sums, polymorphism, and structural glue.
 - [`specs/cli.md`](../../specs/cli.md) — the exact command-line contract.
-- [Exploring a package with `kio repl`](../guides/repl.md) — load a package interactively and query its types, docs, and source.
+- [Trying ideas in the REPL](../guides/repl.md) — try definitions, inspect modules and look up source.
 - [Host guides](../hosts/) — run a built package from JavaScript, TypeScript, Python, Java, Rust, Go, Swift, or Haskell.

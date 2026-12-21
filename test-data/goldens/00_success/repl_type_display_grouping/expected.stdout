@@ -1,4 +1,4 @@
-kio repl — the module inspector
+kio repl — interactive Kio
 loaded: display
 type `:help` for commands, `:quit` to leave
 ((), (), ()) : . & . & .

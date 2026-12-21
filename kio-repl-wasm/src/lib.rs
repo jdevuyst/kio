@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use kio_lang::cmd::check::AnalysisFailure;
+use kio_lang::repl_core::Prompt;
 use kio_lang::repl_core::commands::{Command, parse_command};
 use kio_lang::repl_core::completion::{self, AstScopeProvider, NameSet};
 use kio_lang::repl_core::highlight::Palette;
@@ -54,6 +55,7 @@ struct CandidateInfo {
 pub struct Repl {
     poc_id: String,
     session: Session,
+    prompt: Prompt,
     init_banner: String,
     completion_names: OnceCell<NameSet>,
 }
@@ -143,7 +145,7 @@ impl Repl {
 impl Repl {
     fn names(&self) -> &NameSet {
         self.completion_names
-            .get_or_init(|| NameSet::from_session(&self.session))
+            .get_or_init(|| NameSet::from_session(self.prompt.scope(&self.session)))
     }
 
     fn complete_core(&self, input: &str, pos: usize) -> completion::Completion {
@@ -152,7 +154,7 @@ impl Repl {
     }
 
     fn run_command(&mut self, command: Command) -> kio_lang::repl_core::commands::Outcome {
-        let outcome = command.run(&mut self.session, browser_palette());
+        let outcome = command.run(&mut self.session, &mut self.prompt, browser_palette());
         self.completion_names.take();
         outcome
     }
@@ -177,6 +179,7 @@ impl Repl {
         Ok(Self {
             poc_id: id.to_owned(),
             session,
+            prompt: Prompt::default(),
             init_banner: format!("Kio REPL\nExample: {id}\n{output}"),
             completion_names: OnceCell::new(),
         })
@@ -235,7 +238,7 @@ fn append_startup_command(
     session: &mut Session,
     command: Command,
 ) -> Result<(), String> {
-    let outcome = command.run(session, browser_palette());
+    let outcome = command.run(session, &mut Prompt::default(), browser_palette());
     if !outcome.keep_running {
         return Err("startup command stopped the REPL".to_owned());
     }
@@ -251,7 +254,8 @@ fn load_startup_module(id: &str, session: &mut Session) -> Result<String, String
     let Some(module) = startup_module(id, &modules) else {
         return Ok("no modules available".to_owned());
     };
-    let outcome = Command::Load(module.clone()).run(session, browser_palette());
+    let outcome =
+        Command::Enter(module.clone()).run(session, &mut Prompt::default(), browser_palette());
     if session.module(&module).is_none() {
         return Err(outcome.output);
     }
@@ -346,6 +350,7 @@ fn literal_types_repl() -> Repl {
     .collect();
     Repl {
         poc_id: "literal-inference".to_owned(),
+        prompt: Prompt::default(),
         session: Session::new_in_memory(root, files),
         init_banner: String::new(),
         completion_names: OnceCell::new(),
@@ -362,6 +367,7 @@ fn inspection_repl() -> Repl {
     )]);
     Repl {
         poc_id: "inspection".to_owned(),
+        prompt: Prompt::default(),
         session: Session::new_in_memory(root, files),
         init_banner: String::new(),
         completion_names: OnceCell::new(),
@@ -387,6 +393,7 @@ fn trailing_blocks_repl() -> Repl {
     ]);
     Repl {
         poc_id: "trailing-blocks".to_owned(),
+        prompt: Prompt::default(),
         session: Session::new_in_memory(root, files),
         init_banner: String::new(),
         completion_names: OnceCell::new(),
@@ -411,6 +418,7 @@ fn type_only_values_repl() -> Repl {
     ]);
     Repl {
         poc_id: "type-only-values".to_owned(),
+        prompt: Prompt::default(),
         session: Session::new_in_memory(root, files),
         init_banner: String::new(),
         completion_names: OnceCell::new(),
@@ -445,6 +453,7 @@ fn reference_ownership_repl() -> Repl {
     .collect();
     Repl {
         poc_id: "reference-ownership".to_owned(),
+        prompt: Prompt::default(),
         session: Session::new_in_memory(root, files),
         init_banner: String::new(),
         completion_names: OnceCell::new(),
@@ -488,6 +497,7 @@ fn declaration_selectors_repl() -> Repl {
     .collect();
     Repl {
         poc_id: "selectors".to_owned(),
+        prompt: Prompt::default(),
         session: Session::new_in_memory(root, files),
         init_banner: String::new(),
         completion_names: OnceCell::new(),
@@ -499,10 +509,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn browser_highlight_uses_loaded_module_and_retracts_after_unload() {
+    fn browser_highlight_uses_loaded_module_and_retracts_after_leave() {
         let root = PathBuf::from("/kio-wasm-tests/macro-highlighting");
         let mut repl = Repl {
             poc_id: "macro-highlighting".to_owned(),
+            prompt: Prompt::default(),
             session: Session::new_in_memory(root.clone(), std::collections::BTreeMap::from([
                 (root.join("app.pkg.kio"), "pkg app; bridge { app; }".to_owned()),
                 (root.join("app.kio"), "mod app; import provider {macro identity as selected}".to_owned()),
@@ -511,7 +522,7 @@ mod tests {
             init_banner: String::new(),
             completion_names: OnceCell::new(),
         };
-        repl.run_command(Command::Load("app".to_owned()));
+        repl.run_command(Command::Enter("app".to_owned()));
         let style = Palette::truecolor()
             .style_for_kind(kio_lang::tokens::TokenKind::EntityNameMacro)
             .unwrap();
@@ -520,7 +531,7 @@ mod tests {
             repl.highlight(line, 0)
                 .contains(&format!("{style}selected"))
         );
-        repl.run_command(Command::Unload("app".to_owned()));
+        repl.run_command(Command::Leave);
         assert!(
             !repl
                 .highlight(line, 0)
@@ -531,7 +542,7 @@ mod tests {
     #[test]
     fn numbered_binding_browser_completion_and_normalization() {
         let mut repl = trailing_blocks_repl();
-        repl.run_command(Command::Load("app".to_owned()));
+        repl.run_command(Command::Enter("app".to_owned()));
         let expression = ".() { let .x. = ((), ()); x2 }()";
         let output = strip_ansi(
             &repl
@@ -554,8 +565,8 @@ mod tests {
     #[test]
     fn reference_ownership_uses_the_in_memory_snapshot() {
         let mut repl = reference_ownership_repl();
-        let loaded = repl.run_command(Command::Load("demo/main".to_owned()));
-        assert!(strip_ansi(&loaded.output).contains("loaded demo/main"));
+        let loaded = repl.run_command(Command::Enter("demo/main".to_owned()));
+        assert!(strip_ansi(&loaded.output).contains("entered demo/main"));
         let refs = strip_ansi(&repl.run_command(Command::Refs("truth".to_owned())).output);
         assert!(
             refs.contains("demo/a:") && refs.contains("in fn literal_use"),
@@ -575,9 +586,9 @@ mod tests {
     #[test]
     fn declaration_selectors_preserve_browser_rendering_and_insertion() {
         let mut repl = declaration_selectors_repl();
-        let loaded = repl.run_command(Command::Load("demo/main".to_owned()));
+        let loaded = repl.run_command(Command::Enter("demo/main".to_owned()));
         assert!(
-            strip_ansi(&loaded.output).contains("loaded demo/main"),
+            strip_ansi(&loaded.output).contains("entered demo/main"),
             "{}",
             loaded.output
         );
@@ -656,9 +667,9 @@ mod tests {
     fn browser_literal_inference_keeps_categories_and_ordinary_default_names() {
         let mut repl = literal_types_repl();
         assert!(
-            repl.run_command(Command::Load("app".to_owned()))
+            repl.run_command(Command::Enter("app".to_owned()))
                 .output
-                .contains("loaded app")
+                .contains("entered app")
         );
         let completion = repl.complete_core("def", 3);
         let ordinary = completion
@@ -738,7 +749,7 @@ mod tests {
     #[test]
     fn block_ufcs_normalizes_through_the_browser_session() {
         let mut repl = trailing_blocks_repl();
-        repl.run_command(Command::Load("app".to_owned()));
+        repl.run_command(Command::Enter("app".to_owned()));
         for source in [
             "box_bind.>sequence { box_pure(()) }",
             "box_bind.>>sequence { box_pure(()) }",
@@ -758,8 +769,8 @@ mod tests {
     fn trailing_blocks_preserve_browser_command_and_completion_scope() {
         let mut repl = trailing_blocks_repl();
         assert!(
-            strip_ansi(&repl.run_command(Command::Load("app".to_owned())).output)
-                .contains("loaded app")
+            strip_ansi(&repl.run_command(Command::Enter("app".to_owned())).output)
+                .contains("entered app")
         );
         for source in ["packet { () }", "enter { let value = (); value }"] {
             let output = strip_ansi(
@@ -802,7 +813,7 @@ mod tests {
     #[test]
     fn recursive_annotations_have_no_owner_in_browser_prompts() {
         let mut repl = trailing_blocks_repl();
-        repl.run_command(Command::Load("app".to_owned()));
+        repl.run_command(Command::Enter("app".to_owned()));
         for source in ["recur(", "recur(cont, ", ".() { recur(", "enter { recur("] {
             let result = repl.complete_core(source, source.len());
             assert!(result.candidates.is_empty(), "{source}: {result:?}");
@@ -812,8 +823,8 @@ mod tests {
     #[test]
     fn type_only_values_preserve_browser_stages_and_binder_edits() {
         let mut repl = type_only_values_repl();
-        let loaded = repl.run_command(Command::Load("app".to_owned()));
-        assert!(strip_ansi(&loaded.output).contains("loaded app"));
+        let loaded = repl.run_command(Command::Enter("app".to_owned()));
+        assert!(strip_ansi(&loaded.output).contains("entered app"));
         for (input, expected) in [
             (":type mark", "mark : [A] ."),
             (":type .[B] { () }", ".[B] { () } : [B] ."),
@@ -880,6 +891,7 @@ mod tests {
         ]);
         let mut repl = Repl {
             poc_id: "completion".to_owned(),
+            prompt: Prompt::default(),
             session: Session::new_in_memory(root, files),
             init_banner: String::new(),
             completion_names: OnceCell::new(),
@@ -889,9 +901,9 @@ mod tests {
             ("app/second", false),
             ("app/first", true),
         ] {
-            let loaded = repl.run_command(Command::Load(module.to_owned()));
+            let loaded = repl.run_command(Command::Enter(module.to_owned()));
             assert!(
-                strip_ansi(&loaded.output).contains(&format!("loaded {module}")),
+                strip_ansi(&loaded.output).contains(&format!("entered {module}")),
                 "{}",
                 loaded.output
             );
@@ -929,14 +941,15 @@ mod tests {
         ]);
         let mut repl = Repl {
             poc_id: "completion".to_owned(),
+            prompt: Prompt::default(),
             session: Session::new_in_memory(root, files),
             init_banner: String::new(),
             completion_names: OnceCell::new(),
         };
         for (selected, absent) in [("first", "second"), ("second", "first")] {
-            let loaded = repl.run_command(Command::Load(format!("app/{selected}")));
+            let loaded = repl.run_command(Command::Enter(format!("app/{selected}")));
             assert!(
-                strip_ansi(&loaded.output).contains(&format!("loaded app/{selected}")),
+                strip_ansi(&loaded.output).contains(&format!("entered app/{selected}")),
                 "{}",
                 loaded.output
             );
@@ -949,7 +962,7 @@ mod tests {
                 assert!(std::ptr::eq(repl.names(), snapshot));
             }
         }
-        repl.run_command(Command::Load("app/missing".to_owned()));
+        repl.run_command(Command::Enter("app/missing".to_owned()));
         assert!(repl.completion_names.get().is_none());
         assert!(
             repl.complete_core("second", 6)

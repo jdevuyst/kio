@@ -111,7 +111,7 @@ fn repl_literal_inference_keeps_categories_and_ordinary_default_names() {
         "same(42.0, floating())",
         "choose(.t)",
     ];
-    let mut transcript = vec![":load app".to_owned()];
+    let mut transcript = vec![":enter app".to_owned()];
     transcript.extend(queries.map(|query| format!(":type {query}")));
     transcript.extend([
         ":normalize same(42, default())".to_owned(),
@@ -123,7 +123,7 @@ fn repl_literal_inference_keeps_categories_and_ordinary_default_names() {
         package.path(),
         &transcript.iter().map(String::as_str).collect::<Vec<_>>(),
     );
-    assert!(output.contains("loaded app"), "{output}");
+    assert!(output.contains("entered app"), "{output}");
     assert!(!output.contains("does not type-check"), "{output}");
     for query in queries {
         assert!(
@@ -151,7 +151,7 @@ fn repl_literal_inference_keeps_categories_and_ordinary_default_names() {
     ] {
         let output = run_repl(
             package.path(),
-            &[":load app", &format!(":type {query}"), ":quit"],
+            &[":enter app", &format!(":type {query}"), ":quit"],
         );
         assert!(
             output.contains("the expression does not type-check"),
@@ -162,7 +162,7 @@ fn repl_literal_inference_keeps_categories_and_ordinary_default_names() {
     for literal in ["1e12", "42e0", "42E+3", "-4_2E-0"] {
         let output = run_repl(
             package.path(),
-            &[":load app", &format!(":type {literal}"), ":quit"],
+            &[":enter app", &format!(":type {literal}"), ":quit"],
         );
         assert!(
             output.contains("exponent notation is not supported for integer literals"),
@@ -179,7 +179,7 @@ fn repl_numbered_bindings_normalize_through_ordinary_patterns() {
     let out = run_repl(
         pkg.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             ":normalize .() { let .x. = ((), ()); x2 }()",
             ":normalize .() { let .x. = ((), ()); let .x. = x2; x1 }()",
             ":quit",
@@ -321,7 +321,7 @@ fn repl_declaration_selectors_and_operator_listing() {
     let output = run_repl(
         package.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             ":ls demo/ops",
             ":sig arithmetic.(op _ + _)",
             ":sig arithmetic.(op_var [* *])",
@@ -363,7 +363,7 @@ fn repl_block_ufcs_types_and_normalizes_all_four_directions() {
         "prefixed(()) { () } fallback { () }.<<()",
         "prefixed(()) { () } fallback { () }.<()",
     ];
-    let mut transcript = vec![":load app".to_owned()];
+    let mut transcript = vec![":enter app".to_owned()];
     for call in calls {
         transcript.push(format!(":type {call}"));
         transcript.push(format!(":normalize {call}"));
@@ -396,7 +396,7 @@ fn repl_types_and_normalizes_all_three_trailing_block_exposures() {
     let output = run_repl(
         package.path(),
         &[
-            ":load app",
+            ":enter app",
             ":type packet { () }",
             ":normalize packet { () }",
             ":type enter { let value = (); value }",
@@ -529,12 +529,12 @@ fn repl_opens_on_bare_module_tree() {
     let dir = loose_module_tree("baretree");
     let out = run_repl(dir.path(), &[":quit"]);
     assert!(
-        out.contains("module inspector"),
+        out.contains("kio repl — interactive Kio"),
         "the REPL should open on a bare module tree, got:\n{out}"
     );
     // The banner advertises the available module (count + how to load).
     assert!(
-        out.contains("available") && out.contains(":load"),
+        out.contains("available") && out.contains(":enter"),
         "the banner should advertise the available module, got:\n{out}"
     );
     assert!(out.contains("bye"), "should exit cleanly, got:\n{out}");
@@ -542,15 +542,15 @@ fn repl_opens_on_bare_module_tree() {
 
 #[test]
 fn repl_bare_module_tree_loads_and_queries() {
-    // On a package-less tree, `:load <fqn>` brings the module in and
+    // On a package-less tree, `:enter <fqn>` brings the module in and
     // `:t` / `:source` answer — proof the module-centric load path does
     // not depend on a package file.
     let dir = loose_module_tree("baretreeload");
     let out = run_repl(
         dir.path(),
-        &[":load demo/main", ":t run", ":source run", ":quit"],
+        &[":enter demo/main", ":t run", ":source run", ":quit"],
     );
-    assert!(out.contains("loaded demo/main"), "got:\n{out}");
+    assert!(out.contains("entered demo/main"), "got:\n{out}");
     assert!(out.contains("run :"), "`:t` should answer, got:\n{out}");
     assert!(
         out.contains("fn run"),
@@ -565,7 +565,7 @@ fn repl_empty_directory_opens_and_quits() {
     let dir = TempPackage::new("emptydir");
     let out = run_repl(dir.path(), &[":quit"]);
     assert!(
-        out.contains("module inspector"),
+        out.contains("kio repl — interactive Kio"),
         "the REPL should open on an empty directory, got:\n{out}"
     );
     assert!(
@@ -584,8 +584,8 @@ fn repl_nested_fqn_module_loads_by_slash_path() {
         "app/sub/deep.kio",
         "mod app/sub/deep;\n\npub fn here() -> . { () }\n",
     );
-    let out = run_repl(dir.path(), &[":load app/sub/deep", ":t here", ":quit"]);
-    assert!(out.contains("loaded app/sub/deep"), "got:\n{out}");
+    let out = run_repl(dir.path(), &[":enter app/sub/deep", ":t here", ":quit"]);
+    assert!(out.contains("entered app/sub/deep"), "got:\n{out}");
     assert!(out.contains("here :"), "`:t` should answer, got:\n{out}");
 }
 
@@ -598,7 +598,9 @@ fn repl_help_lists_commands() {
         .expect("run kio repl --help");
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("module inspector"));
+    for description in ["scratch", ":enter op/main", ":leave", "Saved changes"] {
+        assert!(stdout.contains(description), "{stdout}");
+    }
 }
 
 #[test]
@@ -606,10 +608,16 @@ fn repl_load_and_query() {
     let pkg = minimal_package("loadquery");
     let out = run_repl(
         pkg.path(),
-        &[":load demo/main", ":mods", ":t run", ":source run", ":quit"],
+        &[
+            ":enter demo/main",
+            ":mods",
+            ":t run",
+            ":source run",
+            ":quit",
+        ],
     );
-    // `:load` reports the loaded module.
-    assert!(out.contains("loaded demo/main"), "got:\n{out}");
+    // `:enter` reports the loaded module.
+    assert!(out.contains("entered demo/main"), "got:\n{out}");
     // `:mods` marks the current module.
     assert!(out.contains("* demo/main"), "got:\n{out}");
     // `:t` shows the function's type.
@@ -621,9 +629,9 @@ fn repl_load_and_query() {
 #[test]
 fn repl_prompt_not_printed_over_piped_stdin() {
     // On the *interactive* terminal path the prompt is two-line: after
-    // `:load demo/main` the context line above the `kio> ` input symbol
+    // `:enter demo/main` the context line above the `kio> ` input symbol
     // names the current module (`demo/main\nkio> `); with nothing
-    // loaded it shows the `(no module — :load …)` hint. That shape is
+    // loaded it shows the `(no module — :enter …)` hint. That shape is
     // covered by the `prompt.rs` unit tests and
     // `current_module_of_names_the_loaded_module`, which drive the
     // reedline `KioPrompt` directly.
@@ -635,11 +643,11 @@ fn repl_prompt_not_printed_over_piped_stdin() {
     // stdout even over a pipe; the reedline non-TTY branch deliberately
     // does not; see `repl::run_loop_piped`. This test pins the
     // no-prompt-over-pipe contract so a future "always print a prompt"
-    // regression fails loudly, while the `:load` itself still succeeds.
+    // regression fails loudly, while the `:enter` itself still succeeds.
     let pkg = minimal_package("promptmodule");
-    let out = run_repl(pkg.path(), &[":load demo/main", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":quit"]);
     assert!(
-        out.contains("loaded demo/main"),
+        out.contains("entered demo/main"),
         "the load should still succeed, got:\n{out}"
     );
     // Neither the input symbol nor the module-context line reaches
@@ -673,7 +681,7 @@ fn repl_piped_stdin_does_not_require_tty() {
         .expect("spawn kio repl");
     {
         let mut stdin = child.stdin.take().expect("stdin");
-        writeln!(stdin, ":load demo/main").expect("write :load");
+        writeln!(stdin, ":enter demo/main").expect("write :enter");
         writeln!(stdin, ":t run").expect("write :t");
         // Drop stdin without `:quit` — EOF on the pipe must break the
         // loop the same as Ctrl-D would on the interactive path.
@@ -687,7 +695,7 @@ fn repl_piped_stdin_does_not_require_tty() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("loaded demo/main"),
+        stdout.contains("entered demo/main"),
         "the transcript should have run, got:\n{stdout}"
     );
     assert!(
@@ -765,7 +773,7 @@ fn piped_repl_omits_history_and_reedline_can_persist_it() {
         let mut history = FileBackedHistory::with_file(1000, history_path.clone())
             .expect("open file-backed history");
         history
-            .save(HistoryItem::from_command_line(":load demo/main"))
+            .save(HistoryItem::from_command_line(":enter demo/main"))
             .expect("save first entry");
         history
             .save(HistoryItem::from_command_line(":t run"))
@@ -786,28 +794,25 @@ fn piped_repl_omits_history_and_reedline_can_persist_it() {
         .expect("read history entries");
     let lines: Vec<&str> = entries.iter().map(|e| e.command_line.as_str()).collect();
     assert!(
-        lines.contains(&":load demo/main") && lines.contains(&":t run"),
+        lines.contains(&":enter demo/main") && lines.contains(&":t run"),
         "the prior session's entries should persist, got: {lines:?}"
     );
 }
 
 #[test]
 fn repl_startup_is_blank_slate_with_no_selectors() {
-    // With no selectors, opening `kio repl` loads NOTHING — it is a
-    // blank slate. The banner advertises what's available and how to
-    // bring a mod in; `:mods` reports nothing loaded until the user
-    // `:load`s.
+    // A fresh prompt starts in scratch, even when the package has modules.
     let pkg = TempPackage::new("startupblank");
     pkg.write_demo_package();
     pkg.write("demo/a.kio", "mod demo/a;\npub fn fa() -> . { () }\n");
     pkg.write("demo/b.kio", "mod demo/b;\npub fn fb() -> . { () }\n");
     let out = run_repl(pkg.path(), &[":mods", ":quit"]);
-    // The banner advertises the available count and how to `:load`,
-    // and does NOT claim anything is loaded.
+    let banner = out.split_once("no modules loaded").unwrap().0;
     assert!(
-        out.contains("available") && out.contains(":load"),
-        "banner should advertise available modules + how to load, got:\n{out}"
+        banner.contains("available") && banner.contains(":enter"),
+        "{out}"
     );
+    assert!(!out.contains(":load"), "{out}");
     assert!(
         !out.contains("loaded:"),
         "blank-slate startup loads nothing — no `loaded:` line, got:\n{out}"
@@ -907,7 +912,7 @@ fn repl_startup_selector_dotted_module_path_does_not_match_slash_module() {
 #[test]
 fn repl_doc_renders_doc_comment() {
     let pkg = minimal_package("doc");
-    let out = run_repl(pkg.path(), &[":load demo/main", ":doc run", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":doc run", ":quit"]);
     assert!(
         out.contains("The package entry point."),
         "doc-comment should render, got:\n{out}"
@@ -929,7 +934,7 @@ fn repl_recursive_group_doc_preserves_context_and_selected_prose() {
         ":signature Node",
         ":source Node",
     ] {
-        let out = run_repl(pkg.path(), &[":load demo/main", command, ":quit"]);
+        let out = run_repl(pkg.path(), &[":enter demo/main", command, ":quit"]);
         assert!(out.contains("rec {"), "{command}: {out}");
         assert!(out.contains("type Chain = Node;"), "{command}: {out}");
         assert!(out.contains("type { Node: . | Chain"), "{command}: {out}");
@@ -951,7 +956,7 @@ fn repl_recursive_nominal_docs_show_their_source_owner() {
         ("List", "rec type", "List prose."),
     ] {
         let command = format!(":doc {name}");
-        let out = run_repl(pkg.path(), &[":load demo/main", &command, ":quit"]);
+        let out = run_repl(pkg.path(), &[":enter demo/main", &command, ":quit"]);
         assert!(out.contains(context), "{out}");
         assert_eq!(out.matches(prose).count(), 1, "{out}");
     }
@@ -972,7 +977,7 @@ fn repl_intrinsic_in_scope_resolves_via_which_doc_and_bare_input() {
     let out = run_repl(
         pkg.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             ":which __left__",
             ":doc __left__",
             // Bare input → router dispatches to `:doc`.
@@ -1022,7 +1027,7 @@ fn repl_comptime_in_scope_resolves_via_which_doc_and_bare_input() {
     let out = run_repl(
         pkg.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             ":which __reflect_type__",
             ":doc __reflect_type__",
             "__Type__",
@@ -1063,7 +1068,7 @@ fn repl_doc_on_a_module_renders_summary() {
          pub fn run() -> . { () }\n\
          fn helper() -> . { () }\n",
     );
-    let out = run_repl(pkg.path(), &[":load demo/main", ":doc demo/main", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":doc demo/main", ":quit"]);
     assert!(
         out.contains("The main module of the demo package."),
         "module doc-comment should render, got:\n{out}"
@@ -1083,7 +1088,7 @@ fn repl_bare_module_name_routes_through_doc() {
         "/// Greeting module.\nmod demo/main;\n\
          pub fn run() -> . { () }\n",
     );
-    let out = run_repl(pkg.path(), &[":load demo/main", "demo/main", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", "demo/main", ":quit"]);
     assert!(out.contains("Greeting module."), "got:\n{out}");
     assert!(out.contains("mod demo/main"), "got:\n{out}");
 }
@@ -1101,12 +1106,12 @@ fn repl_implicit_loading_pulls_in_import_deps() {
         "mod demo/main;\n\nimport demo/util {fn helper}\n\n\
          pub fn run() -> . { helper() }\n",
     );
-    // Blank-slate startup loads nothing; `:load demo/main` brings the
+    // Blank-slate startup loads nothing; `:enter demo/main` brings the
     // explicit module in and pulls `demo/util` along as an implicit
     // import dep.
-    let out = run_repl(pkg.path(), &[":load demo/main", ":mods", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":mods", ":quit"]);
     // The explicit module plus its implicit import dep.
-    assert!(out.contains("loaded demo/main"), "got:\n{out}");
+    assert!(out.contains("entered demo/main"), "got:\n{out}");
     assert!(
         out.contains("demo/util (via demo/main)"),
         "implicit dep should be marked, got:\n{out}"
@@ -1114,7 +1119,7 @@ fn repl_implicit_loading_pulls_in_import_deps() {
 }
 
 #[test]
-fn repl_unload_cascades_implicit_dep() {
+fn repl_leave_restores_scratch_without_visit_imports() {
     let pkg = TempPackage::new("unload");
     pkg.write_demo_package();
     pkg.write(
@@ -1129,25 +1134,28 @@ fn repl_unload_cascades_implicit_dep() {
     let out = run_repl(
         pkg.path(),
         &[
-            // Blank-slate startup loads nothing; loading `demo/main`
-            // pulls `demo/util` in as an implicit dep below.
-            ":load demo/main",
-            // Unloading an implicit module is rejected.
-            ":unload demo/util",
-            // Unloading the explicit module cascades the dep away.
-            ":unload demo/main",
-            ":mods",
+            "pure fn sample() -> . { () }",
+            ":enter demo/main",
+            ":scope",
+            "fn nope() -> . { () }",
+            ":leave",
+            ":ls",
+            ":normalize sample()",
             ":quit",
         ],
     );
+    assert!(out.contains("helper"), "{out}");
+    assert!(out.contains("read-only") && out.contains(":leave"), "{out}");
+    let (_, scratch) = out
+        .split_once("back in scratch")
+        .unwrap_or_else(|| panic!("{out}"));
     assert!(
-        out.contains("implicit dependency"),
-        "unloading an implicit dep should be rejected, got:\n{out}"
+        scratch.contains("sample") && scratch.lines().any(|line| line == "()"),
+        "{out}"
     );
-    assert!(out.contains("unloaded demo/main"), "got:\n{out}");
     assert!(
-        out.contains("no modules loaded"),
-        "the orphaned implicit dep should cascade away, got:\n{out}"
+        !scratch.contains("helper") && !scratch.contains("nope"),
+        "{out}"
     );
 }
 
@@ -1212,7 +1220,7 @@ fn repl_which_and_refs() {
     );
     let out = run_repl(
         pkg.path(),
-        &[":load demo/main", ":which helper", ":refs helper", ":quit"],
+        &[":enter demo/main", ":which helper", ":refs helper", ":quit"],
     );
     // `:which` reports the FQN.
     assert!(out.contains("demo/main.helper"), "got:\n{out}");
@@ -1277,7 +1285,7 @@ fn repl_scope_lists_each_section() {
          fn add(x: ., y: .) -> . { x }\n\
          op _ + __ { impl add; };\n",
     );
-    let out = run_repl(pkg.path(), &[":load demo/main", ":scope", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":scope", ":quit"]);
     assert!(out.contains("scope of demo/main"), "got:\n{out}");
     assert!(out.contains("declared:"), "got:\n{out}");
     assert!(out.contains("pub fn run"), "got:\n{out}");
@@ -1294,7 +1302,10 @@ fn repl_scope_lists_each_section() {
 fn repl_unresolved_name_diagnoses_with_scope_hint() {
     // The "did not resolve" diagnostic now points at `:scope`.
     let pkg = minimal_package("unresolved");
-    let out = run_repl(pkg.path(), &[":load demo/main", ":t no_such_name", ":quit"]);
+    let out = run_repl(
+        pkg.path(),
+        &[":enter demo/main", ":t no_such_name", ":quit"],
+    );
     assert!(
         out.contains("current scope") && out.contains(":scope"),
         "the unresolved diagnostic should point at `:scope`, got:\n{out}"
@@ -1314,7 +1325,7 @@ fn repl_refs_labels_with_enclosing_function() {
          pub fn callee() -> . { () }\n\
          pub fn caller() -> . { callee() }\n",
     );
-    let out = run_repl(pkg.path(), &[":load demo/main", ":refs callee", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":refs callee", ":quit"]);
     assert!(
         out.contains("in fn caller"),
         "call site should be labelled with enclosing fn, got:\n{out}"
@@ -1340,7 +1351,7 @@ fn repl_refs_labels_import_clause_as_module() {
         "mod demo/main;\n\nimport demo/util {fn callee}\n\n\
          pub fn run() -> . { callee() }\n",
     );
-    let out = run_repl(pkg.path(), &[":load demo/main", ":refs callee", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":refs callee", ":quit"]);
     // The `import demo/util {fn callee}` line sits in demo/main outside
     // any item; the hit's label is the module fallback.
     assert!(
@@ -1364,7 +1375,7 @@ fn repl_which_finds_private_item() {
     let out = run_repl(
         pkg.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             ":which priv_helper",
             ":which run",
             ":quit",
@@ -1394,7 +1405,7 @@ fn repl_ls_does_not_leak_internal_nominal_braces() {
          pub fn run() -> . { () }\n\
          type { Red: .; Green: .; };\n",
     );
-    let out = run_repl(pkg.path(), &[":load demo/main", ":ls demo/main", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":ls demo/main", ":quit"]);
     assert!(
         !out.contains("{ … }"),
         "literal `{{ … }}` should not appear in :ls output, got:\n{out}"
@@ -1411,11 +1422,11 @@ fn repl_ls_does_not_leak_internal_nominal_braces() {
 #[test]
 fn repl_ls_no_arg_lists_current_module() {
     // `:ls` with no argument lists the current module's items — after
-    // `:load demo/main` the current module is `demo/main`, so the
+    // `:enter demo/main` the current module is `demo/main`, so the
     // no-arg `:ls` should show its declared `fn run`.
     let pkg = minimal_package("lsnoarg");
-    let out = run_repl(pkg.path(), &[":load demo/main", ":ls", ":quit"]);
-    assert!(out.contains("loaded demo/main"), "got:\n{out}");
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":ls", ":quit"]);
+    assert!(out.contains("entered demo/main"), "got:\n{out}");
     assert!(
         out.contains("demo/main:"),
         "`:ls` should header the current module, got:\n{out}"
@@ -1427,27 +1438,23 @@ fn repl_ls_no_arg_lists_current_module() {
 }
 
 #[test]
-fn repl_ls_no_arg_without_current_module_diagnoses() {
-    // `:ls` with no argument and no current module set prints the
-    // "no current module" diagnostic. Blank-slate startup loads
-    // nothing, so the session opens with no current module.
+fn repl_ls_with_no_argument_shows_empty_scratch() {
     let pkg = minimal_package("lsnocurrent");
-    let out = run_repl(pkg.path(), &[":ls", ":quit"]);
-    assert!(
-        out.contains("no current module"),
-        "`:ls` with no current module should diagnose, got:\n{out}"
-    );
+    let out = run_repl(pkg.path(), &[":ls", ":scope", ":quit"]);
+    assert!(out.contains("mod `__scratch__` declares no items"), "{out}");
+    assert!(out.contains("scope of __scratch__"), "{out}");
+    assert!(!out.contains("_scratch0"), "{out}");
 }
 
 #[test]
 fn repl_synonyms_accepted() {
     let pkg = minimal_package("synonyms");
-    // Drive the short synonyms: `:l` / `:t` / `:ls` / `:mods` / `:q`.
+    // Drive the short synonyms: `:ls` / `:mods` / `:q`.
     let out = run_repl(
         pkg.path(),
-        &[":l demo/main", ":ls demo/main", ":mods", ":q"],
+        &[":enter demo/main", ":ls demo/main", ":mods", ":q"],
     );
-    assert!(out.contains("loaded demo/main"), "got:\n{out}");
+    assert!(out.contains("entered demo/main"), "got:\n{out}");
     assert!(
         out.contains("fn run"),
         "`:ls` should list items, got:\n{out}"
@@ -1460,7 +1467,7 @@ fn repl_rejects_garbage_expression_input() {
     // matches no kind — not a name, not an expression, not a module
     // path — keeps the invalid-input guidance above its syntax explanation.
     let pkg = minimal_package("garbageexpr");
-    let out = run_repl(pkg.path(), &[":load demo/main", "hello world", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", "hello world", ":quit"]);
     assert!(
         out.contains("not a name or a Kio expression"),
         "garbage input should land in the invalid-input line, got:\n{out}"
@@ -1472,7 +1479,7 @@ fn repl_bare_name_routes_to_doc() {
     // A bare name (no `:`) now routes to `:doc`: it renders the
     // doc-comment plus the signature, not just the signature.
     let pkg = minimal_package("barenamedoc");
-    let out = run_repl(pkg.path(), &[":load demo/main", "run", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", "run", ":quit"]);
     assert!(
         out.contains("The package entry point."),
         "a bare name should render the doc-comment (`:doc`), got:\n{out}"
@@ -1490,7 +1497,7 @@ fn repl_bare_compound_prints_type_and_normal_form() {
     // touching expressions commonly stay stuck as residual trees, so
     // the type line is the reliable summary either way.
     let pkg = minimal_package("barecompoundnormalize");
-    let out = run_repl(pkg.path(), &[":load demo/main", "()", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", "()", ":quit"]);
     assert!(out.contains("() :"), "type line expected, got:\n{out}");
     assert!(
         out.lines().any(|l| l.trim() == "()"),
@@ -1519,7 +1526,7 @@ fn repl_bare_name_footer_lists_applicable_commands() {
     // `applicable_commands_footer_shows_full_spellings` pins the
     // spelling rule; this pins that the footer reaches the transcript.
     let pkg = minimal_package("barenamefooter");
-    let out = run_repl(pkg.path(), &[":load demo/main", "run", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", "run", ":quit"]);
     assert!(out.contains("also:"), "footer should appear, got:\n{out}");
     assert!(
         out.contains(":signature"),
@@ -1543,7 +1550,7 @@ fn repl_type_on_fully_qualified_path_reports_type() {
     let pkg = minimal_package("fqntype");
     let out = run_repl(
         pkg.path(),
-        &[":load demo/main", ":t demo/main.run", ":quit"],
+        &[":enter demo/main", ":t demo/main.run", ":quit"],
     );
     assert!(
         out.contains("run : ") || out.contains("run :"),
@@ -1560,7 +1567,7 @@ fn repl_type_on_module_path_points_at_ls() {
     // `:t op/main` — a module path, not a value — points at `:ls`,
     // never the generic "did not resolve".
     let pkg = minimal_package("typemodule");
-    let out = run_repl(pkg.path(), &[":load demo/main", ":t demo/main", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":t demo/main", ":quit"]);
     assert!(
         out.contains("is a module, not a value") && out.contains(":ls demo/main"),
         "`:t` on a module should point at `:ls`, got:\n{out}"
@@ -1570,7 +1577,7 @@ fn repl_type_on_module_path_points_at_ls() {
 #[test]
 fn repl_type_on_garbage_reports_cause_without_wrapper_framing() {
     let pkg = minimal_package("typegarbage");
-    let out = run_repl(pkg.path(), &[":load demo/main", ":t 1 +", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":t 1 +", ":quit"]);
     assert!(
         !out.contains("expected `;`"),
         "no synthetic wrapper `;` should leak, got:\n{out}"
@@ -1587,7 +1594,7 @@ fn repl_parse_cause_marks_the_actual_prompt_in_all_expression_views() {
         let input = format!("{prefix}index(x., 0)");
         let out = run_repl(
             pkg.path(),
-            &[":load demo/main", &input, ":normalize ()", ":quit"],
+            &[":enter demo/main", &input, ":normalize ()", ":quit"],
         );
         assert!(out.contains("not a name or a Kio expression"), "{out}");
         assert!(
@@ -1627,7 +1634,7 @@ fn repl_signature_command_prints_declaration_header() {
     let pkg = minimal_package("sigcmd");
     let out = run_repl(
         pkg.path(),
-        &[":load demo/main", ":signature run", ":sig run", ":quit"],
+        &[":enter demo/main", ":signature run", ":sig run", ":quit"],
     );
     assert!(
         out.contains("fn run"),
@@ -1649,7 +1656,7 @@ fn repl_source_includes_preceding_doc_comment() {
          /// Second line of the doc.\n\
          pub fn run() -> . { () }\n",
     );
-    let out = run_repl(pkg.path(), &[":load demo/main", ":source run", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":source run", ":quit"]);
     assert!(
         out.contains("/// First line of the doc."),
         "doc-comment line should appear in `:source`, got:\n{out}"
@@ -1677,7 +1684,7 @@ fn repl_source_includes_mixed_line_and_doc_comments() {
          /// public-facing doc\n\
          pub fn run() -> . { () }\n",
     );
-    let out = run_repl(pkg.path(), &[":load demo/main", ":source run", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":source run", ":quit"]);
     assert!(
         out.contains("// implementation note (not Kiodoc)"),
         "`//` line comment should appear in `:source`, got:\n{out}"
@@ -1701,7 +1708,7 @@ fn repl_source_skips_comment_separated_by_blank_line() {
          \n\
          pub fn run() -> . { () }\n",
     );
-    let out = run_repl(pkg.path(), &[":load demo/main", ":source run", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":source run", ":quit"]);
     assert!(
         !out.contains("detached commentary"),
         "a blank-line-separated comment should not appear, got:\n{out}"
@@ -1716,7 +1723,7 @@ fn repl_source_skips_comment_separated_by_blank_line() {
 fn repl_source_short_synonym_accepted() {
     // `:src` is a first-class synonym for `:source`.
     let pkg = minimal_package("srcsyn");
-    let out = run_repl(pkg.path(), &[":load demo/main", ":src run", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":src run", ":quit"]);
     assert!(
         out.contains("fn run"),
         "`:src` should print the canonical source, got:\n{out}"
@@ -1734,7 +1741,7 @@ fn repl_type_on_type_level_name_is_kind_aware_error() {
         "mod demo/main;\n\ntype Same[A] = A;\n\n\
          pub fn run() -> . { () }\n",
     );
-    let out = run_repl(pkg.path(), &[":load demo/main", ":t Same", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":t Same", ":quit"]);
     assert!(
         out.contains("type alias") && out.contains("value binding"),
         "`:t` on a type-level name should be a kind-aware error, got:\n{out}"
@@ -1746,7 +1753,7 @@ fn repl_compound_expression_normalizes() {
     // A bare compound expression (no `:`) prints its residual normal
     // form. The unit literal reduces to itself: `()`.
     let pkg = minimal_package("compoundexpr");
-    let out = run_repl(pkg.path(), &[":load demo/main", "()", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", "()", ":quit"]);
     assert!(out.contains("()"), "got:\n{out}");
 }
 
@@ -1758,7 +1765,7 @@ fn repl_type_only_named_and_anonymous_types() {
     let out = run_repl(
         pkg.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             ":type mark",
             ":type mark[.]",
             ":type .[B] { () }",
@@ -1790,7 +1797,7 @@ fn repl_type_only_normalization_preserves_written_applications() {
     let out = run_repl(
         pkg.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             ":normalize mark[.]",
             ":normalize nested[.]",
             ":normalize nested[.][.]",
@@ -1824,7 +1831,7 @@ fn repl_type_only_explicit_unit_residual_query() {
     let out = run_repl(
         pkg.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             ":type delayed",
             ":type delayed[.]",
             ":normalize delayed[.]",
@@ -1864,7 +1871,7 @@ fn repl_normalize_and_t_expression_commands() {
     let out = run_repl(
         pkg.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             ":t greeting()",
             ":normalize greeting()",
             ":quit",
@@ -1899,7 +1906,7 @@ fn repl_pure_uses_declaration_contracts_and_pure_context_typechecking() {
     let out = run_repl(
         pkg.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             ":signature identity",
             ":signature emit",
             ":signature Text",
@@ -1951,7 +1958,7 @@ fn repl_query_wrapper_does_not_capture_unresolved_spelling() {
 
     let out = run_repl(
         pkg.path(),
-        &[":load demo/main", ":pure (_expr0)", ":t (_expr1)", ":quit"],
+        &[":enter demo/main", ":pure (_expr0)", ":t (_expr1)", ":quit"],
     );
 
     assert!(
@@ -1971,7 +1978,7 @@ fn repl_query_wrapper_avoids_existing_name_for_type_query() {
         "mod demo/main;\n\npure fn _expr0(x: .) -> . { x }\n",
     );
 
-    let out = run_repl(pkg.path(), &[":load demo/main", ":t ()", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", ":t ()", ":quit"]);
 
     assert!(
         out.contains("() : .") && !out.contains("duplicate top-level declaration"),
@@ -2006,7 +2013,7 @@ fn repl_query_wrapper_stays_distinct_from_macro_capture() {
     let out = run_repl(
         pkg.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             ":pure captured_call()",
             ":normalize captured_call()",
             ":quit",
@@ -2041,7 +2048,7 @@ fn repl_multiline_normalize_match_block() {
     let out = run_repl(
         pkg.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             // The expression opens a brace-delimited lambda body on line one
             // and closes it on line two; the call applies the lambda
             // to `()`. Gathered as one `:normalize`, it reduces to the
@@ -2078,7 +2085,7 @@ fn repl_product_literal_normalizes() {
         "mod demo/main;\n\n\
          pub fn run() -> . { () }\n",
     );
-    let out = run_repl(pkg.path(), &[":load demo/main", "((), ())", ":quit"]);
+    let out = run_repl(pkg.path(), &[":enter demo/main", "((), ())", ":quit"]);
     // The residual NF is the product literal.
     assert!(
         out.contains("__pair__((), ())"),
@@ -2108,7 +2115,7 @@ fn repl_normalize_reduces_compound_expression() {
     let out = run_repl(
         pkg.path(),
         &[
-            ":load demo/main",
+            ":enter demo/main",
             // Calling an imported sibling-module fn reduces through
             // its body.
             ":normalize shout()",
@@ -2132,17 +2139,218 @@ fn repl_normalize_reduces_compound_expression() {
 }
 
 #[test]
-fn repl_expression_query_without_current_module_explains() {
-    // With no module loaded, an expression query with a short name
-    // has nothing to resolve against; the REPL says so. Blank-slate
-    // startup loads nothing, so the session opens with no current
-    // module.
-    let pkg = minimal_package("noexprmod");
-    let out = run_repl(pkg.path(), &["1", ":quit"]);
-    assert!(
-        out.contains("no current module"),
-        "an expression query with no module should explain, got:\n{out}"
+fn scratch_revision_order_and_removal_are_the_same_with_shared_analysis() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("billing.kio"),
+        "mod billing; pub host type Money role(str);",
+    )
+    .unwrap();
+    std::fs::write(root.path().join("_scratch0.kio"), "mod _scratch0;").unwrap();
+    for args in [&[][..], &["--linger=2s"][..]] {
+        let out = run_repl_with_args(
+            root.path(),
+            args,
+            &[
+                ":ls billing",
+                "import billing {type Money}",
+                r#"pure fn currency() -> Money { "USD" }"#,
+                "pure fn invoice() -> Money { currency() }",
+                ":normalize invoice()",
+                r#"pure fn euro() -> Money { "EUR" }"#,
+                "pure fn currency() -> Money { euro() }",
+                ":normalize invoice()",
+                "pure fn euro() -> Money { invoice() }",
+                ":normalize invoice()",
+                ":undef euro",
+                ":normalize invoice()",
+                ":scope",
+                ":which invoice",
+                ":refs currency",
+                ":undef -r euro",
+                ":ls",
+                ":q",
+            ],
+        );
+        let values: Vec<_> = out.lines().filter(|line| line.starts_with('"')).collect();
+        assert_eq!(
+            values,
+            [r#""USD""#, r#""EUR""#, r#""EUR""#, r#""EUR""#],
+            "{out}"
+        );
+        for needle in [
+            "dependency cycle",
+            ":undef -r euro",
+            "from billing: Money (REPL)",
+            "__scratch__.invoice",
+            "__scratch__:",
+            "removed currency, invoice, euro",
+            "declares no items",
+        ] {
+            assert!(out.contains(needle), "missing {needle} in {out}");
+        }
+        assert!(!out.contains("_scratch1"), "{out}");
+    }
+}
+
+#[test]
+fn prompt_let_binds_a_value_instead_of_a_function() {
+    let pkg = tempfile::tempdir().unwrap();
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "let x = ();",
+            ":normalize x",
+            "pure fn sample() -> . { x }",
+            ":normalize sample()",
+            ":source x",
+            ":source sample",
+            ":signature x",
+            ":scope -v",
+            ":t x",
+            ":undef x",
+            ":q",
+        ],
     );
+    assert_eq!(out.lines().filter(|line| *line == "()").count(), 2, "{out}");
+    assert!(
+        out.contains("let x = ();")
+            && out.contains("x : .")
+            && out.contains(":undef -r x")
+            && out.contains("{ x }")
+            && out.matches("let x: .").count() == 2
+            && !out.contains("fn x("),
+        "{out}"
+    );
+}
+
+#[test]
+fn prompt_let_types_and_selectors_use_the_visible_scratch_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_repl(
+        dir.path(),
+        &[
+            "host type Price role(str);",
+            r#"pure fn quote() -> Price { "four" }"#,
+            "let price = quote();",
+            ":t quote()",
+            ":t price",
+            ":which quote",
+            ":source __scratch__.quote",
+            ":signature __scratch__.price",
+            ":t __scratch__.price",
+            ":ls _scratch0",
+            ":refs __scratch__.quote",
+            ":q",
+        ],
+    );
+    for expected in [
+        "quote() : Price",
+        "price : Price",
+        "__scratch__.price : Price",
+        "no regular module `_scratch0`",
+        "__scratch__.quote",
+        r#"{ "four" }"#,
+        "let price: Price",
+        "in let price",
+    ] {
+        assert!(out.contains(expected), "{out}");
+    }
+    assert_eq!(out.matches("_scratch0").count(), 1, "{out}");
+}
+
+#[test]
+fn prompt_references_point_into_the_input_even_after_ordering_and_implicit_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("billing.kio"),
+        "mod billing; pub pure fn foo() -> . { () }",
+    )
+    .unwrap();
+    let out = run_repl(
+        dir.path(),
+        &[
+            "import billing as b;",
+            "let x = b.foo();",
+            "let y = x;",
+            "pure fn pair() -> . { let unused = x; y }",
+            ":refs x",
+            ":refs y",
+            ":refs b.foo",
+            "let z = b.foo();",
+            "let x = z;",
+            ":refs z",
+            ":q",
+        ],
+    );
+    let positions = out
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("__scratch__:"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        positions,
+        [
+            "2:5  in let x",
+            "3:9  in let y",
+            "4:36  in fn pair",
+            "3:5  in let y",
+            "4:39  in fn pair",
+            "2:11  in let x",
+            "2:9  in let x",
+            "5:5  in let z",
+        ],
+        "{out}"
+    );
+}
+
+#[test]
+fn prompt_let_rechecks_callers_and_respects_shadowing() {
+    let pkg = tempfile::tempdir().unwrap();
+    std::fs::write(
+        pkg.path().join("billing.kio"),
+        r#"mod billing;
+        pub host type Money role(str);
+        pub pure fn euro() -> Money { "EUR" }
+        pub pure fn dollar() -> Money { "USD" }
+    "#,
+    )
+    .unwrap();
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "import billing as b;",
+            "let coin = b.euro();",
+            "pure fn price() -> b.Money { coin }",
+            "pure fn local(coin: .) -> . { coin }",
+            ":normalize price()",
+            "let coin = b.dollar();",
+            ":normalize price()",
+            ":normalize local(())",
+            ":q",
+        ],
+    );
+    let (before, after) = out.split_once("USD").unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        before.contains("EUR") && after.lines().any(|line| line == "()"),
+        "{out}"
+    );
+    assert!(!out.contains("error"), "{out}");
+}
+
+#[test]
+fn repl_empty_scratch_handles_expressions_without_a_module_or_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_repl(
+        dir.path(),
+        &[
+            ":normalize ()",
+            "pure fn example() -> . { () }",
+            ":normalize example()",
+            ":quit",
+        ],
+    );
+    assert_eq!(out.lines().filter(|line| *line == "()").count(), 2, "{out}");
+    assert!(!out.contains("_scratch0"), "{out}");
 }
 
 #[test]
@@ -2156,7 +2364,7 @@ fn repl_normalizes_around_opaque_host_results() {
     let output = run_repl(
         pkg.path(),
         &[
-            ":load example",
+            ":enter example",
             ":t consume(id[.](()))",
             ":pure consume(id[.](()))",
             ":normalize consume(id[.](()))",
@@ -2213,7 +2421,7 @@ pub pure fn probe() -> . { () }"#;
             "fn probe() -> String { currency() }",
         ),
     );
-    repl.send(":load demo/main");
+    repl.send(":enter demo/main");
     repl.wait_for("load aborted", false);
     let inspect = |repl: &mut AutoReloadRepl| {
         for query in [
@@ -2258,6 +2466,236 @@ pub pure fn probe() -> . { () }"#;
 }
 
 #[test]
+fn prompt_let_reload_keeps_unrelated_uses_and_restores_callers() {
+    for flags in [&[][..], &["--linger=2s"][..]] {
+        let pkg = TempPackage::new("scratch-repair");
+        pkg.write("demo/main.kio", "mod demo/main;");
+        let original = "mod tax; pub pure fn check() -> . { () }";
+        pkg.write("tax.kio", original);
+        let mut repl = AutoReloadRepl::with_flags(pkg.path(), flags);
+        for command in [
+            ":leave",
+            "import tax as t;",
+            "pure fn receipt() -> . { t.check() }",
+            "let copy = receipt();",
+            "pure fn independent() -> . { () }",
+            ":t copy",
+        ] {
+            repl.send(command);
+        }
+        repl.wait_for("copy : .", false);
+        pkg.write("tax.kio", "mod tax; pub pure fn rate() -> . { () }");
+        for command in [
+            ":t independent()",
+            ":scope",
+            ":source receipt",
+            ":t t.rate()",
+            "pure fn extra() -> . { independent() }",
+            ":t extra()",
+        ] {
+            repl.send(command);
+        }
+        repl.wait_for("extra() : .", false);
+        let partial = repl.output();
+        for needle in [
+            "unavailable in scratch: receipt, copy",
+            "t.check()",
+            "independent() : .",
+            "t.rate() : .",
+            ":undef receipt",
+        ] {
+            assert!(partial.contains(needle), "{partial}");
+        }
+        pkg.write("tax.kio", original);
+        repl.send(":normalize copy");
+        let output = repl.finish();
+        assert!(output.lines().any(|l| l == "()"), "{output}");
+        assert!(!output.contains("_scratch0"), "{output}");
+    }
+}
+
+#[test]
+fn inspection_imports_are_separate_from_saved_and_scratch_modules() {
+    let pkg = TempPackage::new("visit");
+    let original = r#"mod billing;
+        pub host type Money role(str);
+        pub pure fn amount() -> Money { "USD" }
+        pure fn private(x: Money) -> Money { x }
+    "#;
+    pkg.write("billing.kio", original);
+    pkg.write("other.kio", "mod other; pub pure fn sample() -> . { () }");
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "import billing as b;",
+            "let sample = b.amount();",
+            "pure fn get() -> b.Money { sample }",
+            ":enter billing",
+            "import __scratch__ as s;",
+            ":scope",
+            ":ls s",
+            ":normalize private(s.sample)",
+            ":normalize private(s.get())",
+            "import other as o;",
+            ":normalize o.sample()",
+            ":source private",
+            ":leave",
+            ":scope",
+            ":normalize get()",
+            ":quit",
+        ],
+    );
+    let (visit, after) = out
+        .split_once("back in scratch")
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        visit.contains("s -> __scratch__ (REPL)")
+            && visit.contains("let sample")
+            && visit.contains("pure fn private")
+            && visit.lines().any(|l| l == "()"),
+        "{out}"
+    );
+    assert_eq!(
+        visit.lines().filter(|line| *line == r#""USD""#).count(),
+        2,
+        "{out}"
+    );
+    assert!(
+        after.contains("USD") && !after.contains("other") && !after.contains("s ->"),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(pkg.path().join("billing.kio")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn inspection_import_collision_does_not_hold_back_a_reload() {
+    let pkg = TempPackage::new("visit-alias");
+    pkg.write("demo/main.kio", "mod demo/main;");
+    pkg.write("tax.kio", "mod tax; pub pure fn amount() -> . { () }");
+    let mut repl = AutoReloadRepl::start(pkg.path());
+    for line in [
+        ":leave",
+        "let sample = ();",
+        ":enter demo/main",
+        "import __scratch__ as s;",
+        ":t s.sample",
+    ] {
+        repl.send(line);
+    }
+    repl.wait_for("s.sample : .", false);
+    pkg.write("demo/main.kio", "mod demo/main; import tax as s;");
+    for line in [
+        ":scope",
+        "import __scratch__ as s;",
+        ":normalize s_.sample",
+        ":normalize s.amount()",
+    ] {
+        repl.send(line);
+    }
+    let out = repl.finish();
+    for expected in [
+        "renamed REPL import",
+        "s_ -> __scratch__ (REPL)",
+        "s -> tax (file)",
+        "already in scope",
+    ] {
+        assert!(out.contains(expected), "{out}");
+    }
+    assert_eq!(out.lines().filter(|line| *line == "()").count(), 2, "{out}");
+}
+
+#[test]
+fn reload_alias_reserves_unaffected_prompt_imports() {
+    let pkg = TempPackage::new("reserve-alias");
+    pkg.write("demo/main.kio", "mod demo/main;");
+    pkg.write("tax.kio", "mod tax; pub pure fn amount() -> . { () }");
+    pkg.write("rates.kio", "mod rates; pub pure fn today() -> . { () }");
+    let mut repl = AutoReloadRepl::start(pkg.path());
+    for line in [
+        ":leave",
+        "let sample = ();",
+        ":enter demo/main",
+        "import __scratch__ as s;",
+        "import rates as s_;",
+        ":t s_.today()",
+    ] {
+        repl.send(line);
+    }
+    repl.wait_for("s_.today() : .", false);
+    pkg.write("demo/main.kio", "mod demo/main; import tax as s;");
+    for line in [
+        ":scope",
+        ":normalize s__.sample",
+        ":normalize s_.today()",
+        ":normalize s.amount()",
+    ] {
+        repl.send(line);
+    }
+    let out = repl.finish();
+    for expected in [
+        "s__ -> __scratch__ (REPL)",
+        "s_ -> rates (REPL)",
+        "s -> tax (file)",
+    ] {
+        assert!(out.contains(expected), "{out}");
+    }
+    assert_eq!(out.matches("renamed REPL import").count(), 1, "{out}");
+    assert_eq!(out.lines().filter(|line| *line == "()").count(), 3, "{out}");
+}
+
+#[test]
+fn next_command_observes_package_membership_and_bytes() {
+    reload_inventory(&[]);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn shared_next_command_observes_package_membership_and_bytes() {
+    reload_inventory(&["--linger=30s"]);
+}
+
+fn reload_inventory(flags: &[&str]) {
+    let pkg = TempPackage::new("reload-inventory");
+    let source = r#"mod demo/main; host type String role(str);
+pure fn currency() -> String { "USD" }"#;
+    pkg.write("demo/main.kio", source);
+    let mut repl = AutoReloadRepl::with_flags(pkg.path(), flags);
+    repl.send(":norm currency()");
+    repl.wait_for("\"USD\"", false);
+
+    // Submit exactly one command after each save. A later notification
+    // cannot make up for giving a stale answer to that command.
+    let path = pkg.path().join("demo/main.kio");
+    let stamp = fs::metadata(&path).unwrap().modified().unwrap();
+    pkg.write("demo/main.kio", &source.replace("USD", "EUR"));
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), stamp);
+    repl.send(":norm currency()");
+    repl.wait_for("\"EUR\"", false);
+
+    pkg.write("demo/tax.kio", "mod demo/tax; fn invalid(");
+    repl.send(":norm currency()");
+    repl.wait_for("reload failed", false);
+    pkg.write("demo/tax.kio", "mod demo/tax; pub fn tax() -> . { () }");
+    repl.send(":mods");
+    repl.wait_for("reloaded demo/tax", false);
+    fs::remove_file(pkg.path().join("demo/tax.kio")).unwrap();
+    repl.send(":norm currency()");
+    let output = repl.finish();
+    assert_eq!(output.matches("reloaded demo/tax").count(), 2, "{output}");
+    assert_eq!(output.matches("\"USD\"").count(), 1, "{output}");
+    assert_eq!(output.matches("\"EUR\"").count(), 3, "{output}");
+}
+
+#[test]
 fn repl_auto_reload_picks_up_a_file_edit() {
     let pkg = minimal_package("autoreload");
     let mut repl = AutoReloadRepl::start(pkg.path());
@@ -2290,9 +2728,7 @@ fn repl_auto_reload_skips_content_unchanged_overwrite() {
     let main_contents = fs::read_to_string(&main_path).expect("read main.kio");
     let mut repl = AutoReloadRepl::start(pkg.path());
     rewrite_with_distinct_mtime(&main_path, &main_contents);
-    // Any watcher event causes a scan of all known sources. A genuine
-    // second-file change proves that scan ran after the identical overwrite;
-    // an absence-only observation window cannot establish this.
+    // A change in the second file proves the prompt examined the new snapshot.
     rewrite_with_distinct_mtime(
         &pkg.path().join("demo/barrier.kio"),
         "mod demo/barrier;\npub fn added() -> . { () }\n",
@@ -2315,10 +2751,7 @@ fn repl_auto_reload_skips_content_unchanged_overwrite() {
 
 #[test]
 fn repl_auto_reload_fires_on_content_change() {
-    // A content-changing edit triggers the fingerprint cache's hash
-    // mismatch and re-typechecks the package. The `reloaded …` line
-    // names the changed module (`demo/main`), not the
-    // explicitly-loaded set.
+    // The notice names the changed module even with other modules loaded.
     let pkg = minimal_package("contentchange");
     let mut repl = AutoReloadRepl::start(pkg.path());
 
@@ -2339,7 +2772,7 @@ fn repl_auto_reload_fires_on_content_change() {
 fn rewrite_with_distinct_mtime(path: &Path, content: &str) {
     let previous = fs::metadata(path).unwrap().modified().unwrap();
     fs::write(path, content).expect("rewrite source");
-    // Exercise the content-hash branch even on coarse-mtime filesystems.
+    // Also exercise changes and identical rewrites with a different timestamp.
     fs::File::options()
         .write(true)
         .open(path)
@@ -2357,8 +2790,8 @@ fn sharing_saved_sources_keeps_each_prompts_current_module_private() {
     let start = || AutoReloadRepl::with_flags(pkg.path(), &["--linger=30s"]);
     let mut first = start();
     let mut second = start();
-    first.send(":load other");
-    first.wait_for("loaded other", false);
+    first.send(":enter other");
+    first.wait_for("entered other", false);
     second.send(":mods");
     second.wait_for("* demo/main", false);
     first.send(":mods");
@@ -2402,8 +2835,8 @@ impl AutoReloadRepl {
             capture,
             module_queries: 0,
         };
-        repl.send(":load demo/main");
-        repl.wait_for("loaded demo/main", false);
+        repl.send(":enter demo/main");
+        repl.wait_for("entered demo/main", false);
         repl
     }
 

@@ -266,12 +266,12 @@ pub mod lsp;
 
 // Shared REPL inspector core. This excludes terminal dependencies so
 // browser wrappers can reuse command parsing and session state without
-// reedline / notify.
+// reedline.
 #[cfg(feature = "repl-core")]
 #[doc = "Evolving compiler interface. See [API stability](crate#api-stability)."]
 pub mod repl_core;
 
-// Module inspector (`kio repl`). An interactive prompt over `repl_core`.
+// Interactive prompt over `repl_core`.
 // The `repl` cargo feature implies `repl-core`, so the terminal UI and
 // wasm wrapper share command/session behavior.
 #[cfg(feature = "repl")]

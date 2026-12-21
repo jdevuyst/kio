@@ -1,17 +1,12 @@
-//! Meta-command parsing and dispatch for the `kio repl` inspector.
-//!
-//! A REPL turn is one of two things: a *meta-command* — a line
-//! beginning with `:` — or a bare-input query. [`parse_command`]
-//! turns a line into a [`Command`]; [`Command::run`] executes it
-//! against a [`Session`](super::session::Session) and returns the text
-//! to print.
+//! The terminal and browser share `parse_command` and `Command::run`.
+//! A leading colon takes priority over expressions. Other lines can
+//! introduce an import, a declaration or a binding before the query
+//! parser considers a name or expression.
 //!
 //! ## Bare input
 //!
-//! A non-`:` line is a bare-input query, [`Command::Expr`]. It is
-//! classified into the kinds it matches ([`bare_input_kinds`]) — an
-//! input can match more than one (a bare identifier is both a name and
-//! an expression):
+//! A prompt binding by itself displays its type and normal form.
+//! Other queries can match more than one category.
 //!
 //! - A bare *name* — a single identifier, a dotted path, a
 //!   fully-qualified `mod/path.item`, an operator symbol — routes to
@@ -30,7 +25,7 @@
 //!
 //! ## Synonyms
 //!
-//! Eleven commands have a short and a long spelling, both first-class
+//! Several commands have a short and a long spelling, both first-class
 //! (and `:help` carries two short forms — `:h` and `:?`). The
 //! [`canonical_name`] table maps every spelling to the canonical one.
 //! Tab completion offers them all.
@@ -59,13 +54,11 @@ use super::session::Session;
 #[cfg(test)]
 use super::session::StagedModule;
 
-/// One parsed REPL input. `Help` / `Quit` / `Reset` are the universal
-/// session controls; the rest are the inspector surface. `Expr` is a
-/// bare (non-`:`) input query.
+/// A prompt command or an input awaiting classification in its scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// `:load <module-path>`
-    Load(String),
+    /// `:enter <module-path>`
+    Enter(String),
     /// `:t <name-or-expression>` — a name's type, or an arbitrary
     /// expression's synthesized type.
     Type(String),
@@ -93,8 +86,10 @@ pub enum Command {
     /// `*.pkg.kio` package files in the directory tree; with a package
     /// name (a `.pkg.kio` stem), view that package's contract.
     Packages(Option<String>),
-    /// `:unload <module-path>`
-    Unload(String),
+    /// `:leave`
+    Leave,
+    /// `:undef [-r] <name>` removes a scratch declaration.
+    Undef { name: String, recursive: bool },
     /// `:which <name>`
     Which(String),
     /// `:refs <name>`
@@ -146,7 +141,7 @@ pub struct ParseError(pub String);
 /// Every canonical command name, in the order `:help` lists them.
 /// The session controls come last.
 pub const CANONICAL_COMMANDS: &[&str] = &[
-    "load",
+    "enter",
     "signature",
     "source",
     "t",
@@ -157,7 +152,8 @@ pub const CANONICAL_COMMANDS: &[&str] = &[
     "mods",
     "packages",
     "scope",
-    "unload",
+    "leave",
+    "undef",
     "which",
     "refs",
     "help",
@@ -192,9 +188,9 @@ const HELP_SECTIONS: &[(&str, &[HelpRow])] = &[
         "Inspection",
         &[
             HelpRow {
-                canonical: "load",
+                canonical: "enter",
                 arg: "<module-path>",
-                summary: "load a module (and its import-closure)",
+                summary: "inspect a module in read-only mode",
             },
             HelpRow {
                 canonical: "signature",
@@ -247,9 +243,14 @@ const HELP_SECTIONS: &[(&str, &[HelpRow])] = &[
                 summary: "list everything in the current scope (`-v` for signatures)",
             },
             HelpRow {
-                canonical: "unload",
-                arg: "<module-path>",
-                summary: "remove a loaded module",
+                canonical: "undef",
+                arg: "[-r] <name>",
+                summary: "remove a scratch definition (-r also removes its callers)",
+            },
+            HelpRow {
+                canonical: "leave",
+                arg: "",
+                summary: "return to the scratch module",
             },
             HelpRow {
                 canonical: "which",
@@ -316,8 +317,6 @@ pub fn all_command_spellings() -> Vec<String> {
 /// names. `canonical_name` consults this to fold a short spelling
 /// onto its long form.
 const SYNONYMS: &[(&str, &str)] = &[
-    ("l", "load"),
-    ("u", "unload"),
     ("q", "quit"),
     ("h", "help"),
     ("?", "help"),
@@ -333,7 +332,7 @@ const SYNONYMS: &[(&str, &str)] = &[
 
 /// What a command's argument position completes to. The tab
 /// completer consults this (via [`completion_shape`]) to filter the
-/// candidate pool by what each command actually takes, so `:load`
+/// candidate pool by what each command actually takes, so `:enter`
 /// offers module paths only and `:mods` offers nothing.
 ///
 /// This is independent of the line reader — `repl/03`'s reedline
@@ -344,7 +343,7 @@ pub enum CompletionShape {
     /// No argument completes — a no-arg command (`:mods` / `:help` /
     /// `:reset` / `:quit` / `:scope`).
     None,
-    /// A module path — `:load` / `:unload` / `:ls`.
+    /// A module path — `:enter` / `:ls`.
     ModulePath,
     /// The name-discovery shape for dual value queries `:t` and `:pure`.
     NameOrFqn,
@@ -363,9 +362,9 @@ pub enum CompletionShape {
 pub fn completion_shape(canonical_command: &str) -> CompletionShape {
     match canonical_command {
         // Module-path arguments.
-        "load" | "unload" | "ls" => CompletionShape::ModulePath,
+        "enter" | "ls" => CompletionShape::ModulePath,
         // Named-item views that resolve an operator binding too.
-        "signature" | "source" | "refs" => CompletionShape::NameFqnOrOp,
+        "undef" | "signature" | "source" | "refs" => CompletionShape::NameFqnOrOp,
         "doc" => CompletionShape::NameFqnOpOrBuiltin,
         // Name / FQN arguments without operators.
         "t" | "pure" => CompletionShape::NameOrFqn,
@@ -394,7 +393,7 @@ pub enum CommandMode {
     /// `:pure`.
     NameOrExpression,
     /// The argument denotes a declared entity by name or fully-qualified
-    /// path — `:load` / `:unload` / `:ls` / `:signature` / `:doc` /
+    /// path — `:enter` / `:ls` / `:signature` / `:doc` /
     /// `:source` / `:which` / `:refs`.
     Fqn,
 }
@@ -428,7 +427,7 @@ pub(crate) fn command_mode(canonical_command: &str) -> Option<CommandMode> {
         // Value slot — an expression to inspect.
         "normalize" => Some(CommandMode::Expression),
         // Declared-entity slots — a name or fully-qualified path.
-        "load" | "unload" | "ls" | "signature" | "doc" | "source" | "which" | "refs" => {
+        "enter" | "ls" | "undef" | "signature" | "doc" | "source" | "which" | "refs" => {
             Some(CommandMode::Fqn)
         }
         // No-argument commands have no mode to commit.
@@ -498,7 +497,7 @@ fn hint_for(diagnostic: String, canonical_command: &str, arg: &str) -> String {
         canonical_command,
         "signature" | "source" | "doc" | "which" | "refs"
     ) {
-        match crate::pass::parser::parse_declaration_query(arg) {
+        match declaration_query(arg) {
             Ok(_) => return diagnostic,
             Err(error)
                 if arg.contains(".(") || arg.contains(".op ") || arg.contains(".op_var ") =>
@@ -525,7 +524,7 @@ fn hint_for(diagnostic: String, canonical_command: &str, arg: &str) -> String {
 pub(crate) fn canonical_name(spelling: &str) -> &str {
     // `t` / `ls` / `mods` / `refs` are the canonical short forms;
     // their long synonyms (`type` / `list` / `modules` /
-    // `references`) fold *onto* them, and `l` / `u` / `q` / `h`
+    // `references`) fold *onto* them, and `q` / `h`
     // fold onto their long canonical forms.
     for (short, long) in SYNONYMS {
         if spelling == *short {
@@ -537,7 +536,7 @@ pub(crate) fn canonical_name(spelling: &str) -> &str {
 
 /// Per-command usage hint for the "missing argument" diagnostic.
 /// Lets `:doc` / `:t` / `:pure` / `:source` / `:signature` / `:normalize` /
-/// `:load` / `:unload` / `:which` / `:refs` each tell the user what shape
+/// `:enter` / `:leave` / `:which` / `:refs` each tell the user what shape
 /// they expected, rather than a generic "see `:help`" pointer.
 fn usage_for(canonical: &str) -> String {
     match canonical {
@@ -557,10 +556,10 @@ fn usage_for(canonical: &str) -> String {
         "normalize" => {
             "Usage: :normalize <expression> — print an expression's residual normal form".to_owned()
         }
-        "load" => "Usage: :load <module-path> — load a regular module (and its \
+        "enter" => "Usage: :enter <module-path> — load a regular module (and its \
                   import-closure)"
             .to_owned(),
-        "unload" => "Usage: :unload <module-path> — remove a loaded module".to_owned(),
+        "undef" => "Usage: :undef [-r] <name> — remove a scratch definition".to_owned(),
         "which" => "Usage: :which <name> — report which loaded module declares a name".to_owned(),
         "refs" => "Usage: :refs <name> — list every reference to a name across loaded \
                   modules"
@@ -605,7 +604,7 @@ fn split_verbose_flag(arg: &str) -> (bool, String) {
 pub fn parse_command(line: &str) -> Result<Command, ParseError> {
     let line = line.trim();
     let Some(rest) = line.strip_prefix(':') else {
-        // A non-`:` line is a bare-input query.
+        // Interpret the input in the active scope when the command runs.
         return Ok(Command::Expr(line.to_owned()));
     };
     let rest = rest.trim_start();
@@ -645,7 +644,7 @@ pub fn parse_command(line: &str) -> Result<Command, ParseError> {
     }
 
     match name {
-        "load" => Ok(Command::Load(need_arg("load", arg)?.to_owned())),
+        "enter" => Ok(Command::Enter(need_arg("enter", arg)?.to_owned())),
         "t" => Ok(Command::Type(need_arg("t", arg)?.to_owned())),
         "pure" => Ok(Command::Pure(need_arg("pure", arg)?.to_owned())),
         "signature" => Ok(Command::Signature(need_arg("signature", arg)?.to_owned())),
@@ -663,7 +662,22 @@ pub fn parse_command(line: &str) -> Result<Command, ParseError> {
                 verbose,
             })
         }
-        "unload" => Ok(Command::Unload(need_arg("unload", arg)?.to_owned())),
+        "undef" => {
+            let words = arg.split_whitespace().collect::<Vec<_>>();
+            let (name, recursive) = match words.as_slice() {
+                [name] if *name != "-r" => (*name, false),
+                ["-r", name] if *name != "-r" => (*name, true),
+                _ => return Err(ParseError(usage_for("undef"))),
+            };
+            Ok(Command::Undef {
+                name: name.to_owned(),
+                recursive,
+            })
+        }
+        "leave" => {
+            no_arg("leave", arg)?;
+            Ok(Command::Leave)
+        }
         "which" => Ok(Command::Which(need_arg("which", arg)?.to_owned())),
         "refs" => Ok(Command::Refs(need_arg("refs", arg)?.to_owned())),
         "mods" => {
@@ -703,30 +717,93 @@ impl Command {
     /// Run this command against `session`, formatting output with
     /// `palette`. The returned [`Outcome`] carries the text to print
     /// and whether the loop continues.
-    pub fn run(&self, session: &mut Session, palette: Palette) -> Outcome {
+    pub fn run(
+        &self,
+        saved: &mut Session,
+        prompt: &mut super::Prompt,
+        palette: Palette,
+    ) -> Outcome {
+        if matches!(
+            self,
+            Command::Type(_)
+                | Command::Pure(_)
+                | Command::Normalize(_)
+                | Command::Scope { .. }
+                | Command::Ls { module: None, .. }
+        ) && let Err(e) = prompt.prepare(saved)
+        {
+            return Outcome::say(format!("error: {e}"));
+        }
+        if saved.current().is_none() {
+            if let Command::Source(name) = self
+                && let Some(source) = prompt.unavailable_source(name)
+            {
+                return Outcome::say(highlight(source, palette));
+            }
+            if let Command::Scope { verbose } = self {
+                let mut output = cmd_scope(prompt.scope(saved), *verbose, palette);
+                let advice = prompt.repair_advice();
+                if !advice.is_empty() {
+                    output.push('\n');
+                    output.push_str(&advice);
+                }
+                return Outcome::say(output);
+            }
+        }
+        let session = prompt.scope_mut(saved);
         match self {
-            Command::Load(path) => Outcome::say(cmd_load(session, path, palette)),
+            Command::Enter(path) => {
+                let previous = saved.current().map(str::to_owned);
+                let mut message = cmd_enter(saved, path, palette);
+                if previous.as_deref() != saved.current() {
+                    prompt.leave_visit();
+                }
+                // A save can land between the terminal's reload check and
+                // the analysis performed by :enter. Never retain experiments
+                // checked against a different program.
+                if prompt.needs_recheck(saved) {
+                    for notice in prompt.recheck(saved) {
+                        let _ = write!(message, "\n{notice}");
+                    }
+                }
+                Outcome::say(message)
+            }
+            Command::Undef { name, recursive } => Outcome::say(
+                prompt
+                    .undefine(saved, name, *recursive)
+                    .unwrap_or_else(|e| format!("error: {e}")),
+            ),
             Command::Type(arg) => Outcome::say(cmd_type(session, arg, palette)),
             Command::Pure(arg) => Outcome::say(cmd_pure(session, arg)),
             Command::Signature(name) => Outcome::say(cmd_signature(session, name, palette)),
             Command::Normalize(expr) => Outcome::say(cmd_normalize(session, expr, palette)),
-            Command::Expr(input) => Outcome::say(cmd_expr(session, input, palette)),
+            Command::Expr(input) => match prompt.define(saved, input) {
+                Ok(true) => Outcome::say(String::new()),
+                Ok(false) => match prompt.prepare(saved) {
+                    Ok(()) => Outcome::say(cmd_expr(prompt.scope_mut(saved), input, palette)),
+                    Err(e) => Outcome::say(format!("error: {e}")),
+                },
+                Err(e) => Outcome::say(format!("error: {e}")),
+            },
             Command::Doc(name) => Outcome::say(cmd_doc(session, name, palette)),
             Command::Source(name) => Outcome::say(cmd_source(session, name, palette)),
             Command::Ls { module, verbose } => {
                 Outcome::say(cmd_ls(session, module.as_deref(), *verbose, palette))
             }
-            Command::Mods => Outcome::say(cmd_mods(session)),
-            Command::Packages(name) => {
-                Outcome::say(cmd_packages(session, name.as_deref(), palette))
+            Command::Mods => Outcome::say(cmd_mods(saved)),
+            Command::Packages(name) => Outcome::say(cmd_packages(saved, name.as_deref(), palette)),
+            Command::Leave => {
+                prompt.leave_visit();
+                saved.leave();
+                Outcome::say("back in scratch".into())
             }
-            Command::Unload(path) => Outcome::say(cmd_unload(session, path)),
             Command::Which(name) => Outcome::say(cmd_which(session, name)),
             Command::Refs(name) => Outcome::say(cmd_refs(session, name)),
             Command::Scope { verbose } => Outcome::say(cmd_scope(session, *verbose, palette)),
             Command::Help => Outcome::say(help_text()),
             Command::Reset => {
-                session.reset();
+                *prompt = super::Prompt::default();
+                saved.leave();
                 Outcome::say("session reset — no modules loaded".to_owned())
             }
             Command::Quit => Outcome::quit(),
@@ -734,9 +811,9 @@ impl Command {
     }
 }
 
-// ── :load ───────────────────────────────────────────────────────────────────
+// ── :enter ───────────────────────────────────────────────────────────────────
 
-/// `:load <module-path>` — load a module and its `import`-closure.
+/// `:enter <module-path>` — load a module and its `import`-closure.
 ///
 /// The whole load commits or fails atomically: the package is
 /// type-checked as a unit (any type error aborts the load), the
@@ -751,12 +828,12 @@ impl Command {
 /// be noise. Returns the empty string on success, or the planner's
 /// failure message on failure (the caller decides how to surface it).
 #[cfg(feature = "repl")]
-pub fn cmd_load_for_startup(session: &mut Session, module_path: &str, palette: Palette) -> String {
+pub fn cmd_enter_for_startup(session: &mut Session, module_path: &str, palette: Palette) -> String {
     // Delegate to the user-facing entry; discard the success status
     // (the banner already enumerates loaded modules), keep the
     // failure status (a load can fail with the package half-broken,
     // and a silent failure would leave the user wondering).
-    let out = cmd_load(session, module_path, palette);
+    let out = cmd_enter(session, module_path, palette);
     if session.module(module_path).is_some() {
         String::new()
     } else {
@@ -764,7 +841,7 @@ pub fn cmd_load_for_startup(session: &mut Session, module_path: &str, palette: P
     }
 }
 
-fn cmd_load(session: &mut Session, arg: &str, palette: Palette) -> String {
+fn cmd_enter(session: &mut Session, arg: &str, palette: Palette) -> String {
     let key = module_arg_to_key(arg);
     let surface = surface_module_path(&key);
 
@@ -796,7 +873,7 @@ fn cmd_load(session: &mut Session, arg: &str, palette: Palette) -> String {
             let _ = write!(msg, "\n  regular modules: {}", surface_known.join(", "));
         }
         // A compound-expression argument suggests the value views.
-        return hint_for(msg, "load", arg);
+        return hint_for(msg, "enter", arg);
     }
 
     // Stage the explicit module plus its transitive local
@@ -811,7 +888,7 @@ fn cmd_load(session: &mut Session, arg: &str, palette: Palette) -> String {
     *session = candidate;
 
     // Report what was loaded.
-    let mut out = format!("loaded {}", highlight(&surface, palette));
+    let mut out = format!("entered {}", highlight(&surface, palette));
     let implicit: Vec<String> = staged
         .iter()
         .map(|s| s.path.as_str())
@@ -842,6 +919,9 @@ fn cmd_load(session: &mut Session, arg: &str, palette: Palette) -> String {
 /// `alias.item`) or with the current module's `/` operator uses the expression
 /// branch.
 fn cmd_type(session: &mut Session, arg: &str, palette: Palette) -> String {
+    if session.is_value(arg) {
+        return cmd_type_expression(session, arg, palette);
+    }
     let classification = match classify_input_for_repl(arg) {
         Ok(kind) => kind,
         Err(error) => return invalid_input_with_cause(arg, &error.render()),
@@ -914,7 +994,14 @@ fn cmd_type_name(session: &Session, name: &str, palette: Palette) -> String {
     }
     match &found.item {
         Item::FnDef(f) => {
-            let ty = fn_def_type(f);
+            let ty = if session
+                .binding(&found.module_path, &found.short_name)
+                .is_some()
+            {
+                f.ret.clone()
+            } else {
+                fn_def_type(f)
+            };
             format!(
                 "{} : {}",
                 highlight(&found.display_name, palette),
@@ -1006,6 +1093,9 @@ fn literal_alias_type_error(name: &str) -> String {
 /// an ordinary function distinguishes an impure expression from invalid input.
 /// Neither branch evaluates the queried value.
 fn cmd_pure(session: &mut Session, arg: &str) -> String {
+    if session.is_value(arg) {
+        return cmd_pure_expression(session, arg);
+    }
     let classification = match classify_input_for_repl(arg) {
         Ok(kind) => kind,
         Err(error) => return invalid_input_with_cause(arg, &error.render()),
@@ -1145,7 +1235,7 @@ struct BareInputKinds {
     /// expression — and a bare identifier, which is both).
     expression: bool,
     /// A loaded module's path (a `/`-joined path or a single identifier
-    /// naming a loaded module). The `:ls` / `:unload` views key on this.
+    /// naming a loaded module). The `:ls` / `:leave` views key on this.
     module_path: bool,
 }
 
@@ -1197,7 +1287,7 @@ fn applicable_commands(kinds: BareInputKinds) -> Vec<&'static str> {
         );
     }
     if kinds.module_path {
-        wanted.extend(["ls", "unload", "doc", "which"]);
+        wanted.extend(["ls", "doc", "which"]);
     }
     CANONICAL_COMMANDS
         .iter()
@@ -1232,6 +1322,16 @@ fn applicable_commands(kinds: BareInputKinds) -> Vec<&'static str> {
 /// a name, an expression, nor a module path — the default action is
 /// dropped and the invalid-input guidance includes the retained parser cause.
 fn cmd_expr(session: &mut Session, input: &str, palette: Palette) -> String {
+    if session.is_value(input) {
+        return match query_expr_for_repl(session, input) {
+            Ok(result) => format!(
+                "{}\n{}",
+                render_expr_type(session, input, &result, palette),
+                render_normal_form(&result, palette)
+            ),
+            Err(e) => render_expr_error(&e),
+        };
+    }
     let expression = expr_parse_result(session, input);
     let kinds = bare_input_kinds(session, input, expression.is_ok());
     if kinds.is_invalid() {
@@ -1379,6 +1479,9 @@ fn signature_of(session: &Session, name: &str, palette: Palette) -> String {
     let Some(found) = resolve_declaration(session, name) else {
         return hint_for(unresolved(session, name), "signature", name);
     };
+    if let Some(value) = session.binding(&found.module_path, &found.short_name) {
+        return highlight(&value.signature, palette);
+    }
     let header = found.doc_entry().map_or_else(
         || crate::pretty::pretty_item_signature(&found.selected_item()),
         |entry| entry.signature(),
@@ -1407,7 +1510,7 @@ fn render_expr_type(
     result: &ExprQueryResult,
     palette: Palette,
 ) -> String {
-    let ty = crate::pass::typecheck_core::display_type(&result.ty);
+    let ty = session.displayed_type(&result.ty);
     let module = session
         .current()
         .and_then(|current| session.module(current))
@@ -1421,14 +1524,14 @@ fn render_expr_type(
 }
 
 /// Render a command-facing expression-query failure as a user-facing diagnostic.
-fn render_expr_error(err: &ReplExprQueryError) -> String {
+pub(super) fn render_expr_error(err: &ReplExprQueryError) -> String {
     match err {
         ReplExprQueryError::Syntax(error) => error.render(),
         ReplExprQueryError::Totality(message) => {
             format!("compile-time evaluation failed its Totality check: {message}")
         }
         ReplExprQueryError::Query(ExprQueryError::NoCurrentModule) => {
-            "no current module — `:load <module-path>` loads one, \
+            "no current module — `:enter <module-path>` loads one, \
              so expression queries with short names have something to resolve against"
                 .to_owned()
         }
@@ -1481,6 +1584,9 @@ fn cmd_doc(session: &Session, name: &str, palette: Palette) -> String {
 
     let mut out = String::new();
 
+    if let Some(value) = session.binding(&found.module_path, &found.short_name) {
+        return highlight(&value.signature, palette);
+    }
     // The doc-comment, rewritten and printed first.
     let selected_item = found.selected_item();
     let entry = found.doc_entry();
@@ -1767,10 +1873,25 @@ fn cmd_source(session: &Session, name: &str, palette: Palette) -> String {
     // operator token to its `op` declaration the same way `:signature`
     // does — `resolve_name` keys on declared item names and misses an
     // operator binding, which has no declared *name*.
-    let Some(found) = resolve_declaration(session, name) else {
+    let Some(mut found) = resolve_declaration(session, name) else {
         // A compound-expression argument suggests the value views.
         return hint_for(unresolved(session, name), "source", name);
     };
+    if let Some(value) = session.binding(&found.module_path, &found.short_name) {
+        return highlight(&value.statement, palette);
+    }
+    let span = found.selected_item().span();
+    let offset = span.start;
+    if session.is_scratch(&found.module_path)
+        && let Some(original) = &session.original_scratch
+        && let Some(index) = found
+            .module
+            .items
+            .iter()
+            .position(|item| item.span() == found.item.span())
+    {
+        found.item = original.items[index].clone();
+    }
     let selected_item = found.selected_item();
     let body = found.doc_entry().map_or_else(
         || crate::pretty::pretty_item_source(&selected_item),
@@ -1782,34 +1903,33 @@ fn cmd_source(session: &Session, name: &str, palette: Palette) -> String {
     // `analysis.sources`; a cache miss falls back to body-only.
     let prefix = session
         .source_of(&found.file_path)
-        .map(|src| preceding_comment_block(src, selected_item.span().start as usize))
+        .map(|src| preceding_comment_block(src, offset as usize))
         .unwrap_or_default();
     let combined = if prefix.is_empty() {
         body
     } else {
         format!("{prefix}\n{body}")
     };
-    if let Some(source) = session.source_of(&found.file_path) {
-        let span = selected_item.span();
-        if let (Some(before), Some(after)) = (
+    if let Some(source) = session.source_of(&found.file_path)
+        && let (Some(before), Some(after)) = (
             source.get(..span.start as usize),
             source.get(span.end as usize..),
-        ) {
-            let assembled = format!("{before}{combined}{after}");
-            if let Ok(tokens) = crate::tokens::dump(&assembled) {
-                let start = before.len() as u32;
-                let end = start + combined.len() as u32;
-                let tokens = tokens
-                    .into_iter()
-                    .filter(|token| token.span.start >= start && token.span.end <= end)
-                    .map(|mut token| {
-                        token.span.start -= start;
-                        token.span.end -= start;
-                        token
-                    })
-                    .collect::<Vec<_>>();
-                return super::highlight::highlight_classified(&combined, palette, &tokens);
-            }
+        )
+    {
+        let assembled = format!("{before}{combined}{after}");
+        if let Ok(tokens) = crate::tokens::dump(&assembled) {
+            let start = before.len() as u32;
+            let end = start + combined.len() as u32;
+            let tokens = tokens
+                .into_iter()
+                .filter(|token| token.span.start >= start && token.span.end <= end)
+                .map(|mut token| {
+                    token.span.start -= start;
+                    token.span.end -= start;
+                    token
+                })
+                .collect::<Vec<_>>();
+            return super::highlight::highlight_classified(&combined, palette, &tokens);
         }
     }
     highlight(&combined, palette)
@@ -1872,55 +1992,68 @@ fn preceding_comment_block(source: &str, item_start: usize) -> String {
 
 // ── :ls ─────────────────────────────────────────────────────────────────────
 
-/// `:ls [-v] [<module-path>]` — list a loaded module's top-level items.
-///
-/// With an explicit `module-path` argument, lists that module — the
-/// argument is a loaded module's path or, when a current
-/// module is set, a module alias the current module binds via
-/// `import X/foo as f;`. With no argument, lists the current module
-/// (the one `:mods` marks with `*`); with no current module set,
-/// prints the "no current module" diagnostic.
-///
-/// `verbose` (`-v`) requests full signatures for declaration kinds that
-/// have them; the terse default appends a dim trailer advertising `-v`
-/// when it elided a signature.
+/// List the current scope, an imported alias or a saved module. Reading a
+/// module from the snapshot does not add its names to the caller's scope.
 fn cmd_ls(session: &Session, arg: Option<&str>, verbose: bool, palette: Palette) -> String {
-    let arg = match arg {
-        Some(a) => a,
+    let module_path = match arg {
         None => match session.current() {
-            Some(c) => c,
+            Some(current) => current.to_owned(),
             None => {
-                return "no current module — `:load <module-path>` loads one".to_owned();
+                return "no current module — use :enter <module-path> to inspect one".to_owned();
             }
         },
+        Some(name) => {
+            let key = resolve_module_arg(session, name).unwrap_or_else(|| module_arg_to_key(name));
+            if session.is_scratch(&key) && name == key {
+                return format!("no regular module `{name}`");
+            }
+            key
+        }
     };
-    let Some(module_path) = resolve_module_arg(session, arg) else {
-        return hint_for(
-            format!(
-                "`{arg}` is not a loaded module — `:mods` lists loaded modules, \
-                 `:load {arg}` loads one"
-            ),
-            "ls",
-            arg,
-        );
+    let arg = arg.unwrap_or(&module_path);
+    let surface = session.module_label(&module_path);
+    let parsed;
+    let module = match session.module(&module_path) {
+        Some(entry) => &entry.module,
+        None => match session.parse_saved_module(&module_path) {
+            Ok(entry) => {
+                parsed = entry.module;
+                &parsed
+            }
+            Err(message) => return hint_for(message, "ls", arg),
+        },
     };
-    let surface = surface_module_path(&module_path);
-    let Some(entry) = session.module(&module_path) else {
-        return format!("mod `{surface}` is not loaded — `:load {surface}` first");
-    };
-    if entry.module.items.is_empty() {
+    if module.items.is_empty() {
         return format!("mod `{surface}` declares no items");
     }
-    let mut out = format!("{}:", highlight(&surface, palette));
-    for item in &entry.module.items {
-        for line in ls_item_lines(item, verbose) {
+    let mut out = format!("{}:", highlight(surface, palette));
+    for item in &module.items {
+        for line in listed_lines(session, &module_path, item, verbose) {
             let _ = write!(out, "\n  {}", highlight(&line, palette));
         }
     }
-    if !verbose && terse_elides_a_signature(&entry.module.items) {
+    if !verbose && terse_elides_a_signature(&module.items) {
         let _ = write!(out, "\n{}", verbose_footer(palette));
     }
     out
+}
+
+fn listed_lines(
+    session: &Session,
+    module: &str,
+    item: &Item<Surface>,
+    verbose: bool,
+) -> Vec<String> {
+    if let Item::FnDef(f) = item
+        && let Some(value) = session.binding(module, &f.name)
+    {
+        return vec![if verbose {
+            value.signature.clone()
+        } else {
+            format!("let {}", f.name)
+        }];
+    }
+    ls_item_lines(item, verbose)
 }
 
 /// `:ls` / `:scope` lines for an item.
@@ -2092,7 +2225,7 @@ fn verbose_footer(palette: Palette) -> String {
 /// is marked `*`; an implicit module shows its explicit referent.
 fn cmd_mods(session: &Session) -> String {
     if session.is_empty() {
-        return "no modules loaded — `:load <module-path>` loads one".to_owned();
+        return "no modules loaded — use `:enter <module-path>` to inspect one".to_owned();
     }
     let current = session.current();
     let mut out = String::new();
@@ -2330,7 +2463,7 @@ fn section_header(label: &str, palette: Palette) -> String {
 /// terse default appends the same `-v` trailer when it elided a signature.
 fn cmd_scope(session: &Session, verbose: bool, palette: Palette) -> String {
     let Some(current) = session.current() else {
-        return "no current module — `:load <module-path>` loads one".to_owned();
+        return "no current module — `:enter <module-path>` loads one".to_owned();
     };
     let Some(entry) = session.module(current) else {
         return format!("mod `{}` is not loaded", surface_module_path(current));
@@ -2338,14 +2471,14 @@ fn cmd_scope(session: &Session, verbose: bool, palette: Palette) -> String {
     let module = &entry.module;
     let mut out = format!(
         "scope of {}:",
-        highlight(&surface_module_path(current), palette)
+        highlight(session.module_label(current), palette)
     );
 
     // (1) Declared items — `fn` / `type` / `lit` / `op` /
     // `equiv` declarations the module body contains.
     let mut declared_lines: Vec<String> = Vec::new();
     for item in &module.items {
-        declared_lines.extend(ls_item_lines(item, verbose));
+        declared_lines.extend(listed_lines(session, current, item, verbose));
     }
     if !declared_lines.is_empty() {
         let _ = write!(out, "\n  declared:");
@@ -2354,32 +2487,28 @@ fn cmd_scope(session: &Session, verbose: bool, palette: Palette) -> String {
         }
     }
 
-    // (2) Imported names, grouped by source module. A selective `import`
-    // contributes one entry per imported name (operator-pattern
-    // imports surface under "operator bindings" below); a qualified
-    // `import` contributes the alias (covered under "mod aliases").
-    let mut selective_by_source: std::collections::BTreeMap<String, Vec<String>> =
-        std::collections::BTreeMap::new();
-    for u in &module.imports {
-        if let ImportKind::Selective { items, from } = &u.kind {
-            let from_str = module_path_key(from);
-            for it in items {
-                if let Some(name) = it.as_local_name() {
-                    selective_by_source
-                        .entry(from_str.clone())
-                        .or_default()
-                        .push(name.to_owned());
-                }
+    // Keep imports separate by origin, including when a file and a
+    // temporary selection bring in names from the same provider.
+    let mut selections = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for (index, import) in module.imports.iter().enumerate() {
+        if let ImportKind::Selective { items, from } = &import.kind {
+            let key = (module_path_key(from), session.import_origin(current, index));
+            for item in items {
+                let displayed = item
+                    .as_local_name()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| crate::pretty::import_item_display(item));
+                selections.entry(key.clone()).or_default().push(displayed);
             }
         }
     }
-    if !selective_by_source.is_empty() {
-        let _ = write!(out, "\n  imported:");
-        for (from, names) in &selective_by_source {
+    if !selections.is_empty() {
+        out.push_str("\n  imported:");
+        for ((from, origin), names) in selections {
             let _ = write!(
                 out,
-                "\n    from {}: {}",
-                highlight(&surface_module_path(from), palette),
+                "\n    from {}: {} {origin}",
+                highlight(session.module_label(&from), palette),
                 names.join(", ")
             );
         }
@@ -2403,105 +2532,38 @@ fn cmd_scope(session: &Session, verbose: bool, palette: Palette) -> String {
 
     // (4) Module aliases — `import m as alias;`.
     let mut alias_lines: Vec<String> = Vec::new();
-    for u in &module.imports {
+    for (i, u) in module.imports.iter().enumerate() {
         if let ImportKind::Qualified { path, alias, .. } = &u.kind {
+            let origin = session.import_origin(current, i);
             alias_lines.push(format!(
-                "{alias} -> {}",
-                surface_module_path(&module_path_key(path))
+                "{alias} -> {} {origin}",
+                session.module_label(&module_path_key(path))
             ));
         }
     }
     if !alias_lines.is_empty() {
-        let _ = write!(out, "\n  module aliases:");
+        out.push_str("\n  module aliases:");
         for line in &alias_lines {
             let _ = write!(out, "\n    {}", highlight(line, palette));
         }
     }
 
-    // (5) Intrinsics.
-    let intrinsics_in_scope =
-        module_imports_builtin(module, crate::builtin_docs::BuiltinModule::Intrinsics);
-    let _ = write!(
-        out,
-        "\n  intrinsics: {}",
-        if intrinsics_in_scope {
-            "in scope"
+    for (name, kind) in [
+        ("intrinsics", ImportKind::Intrinsics),
+        ("comptime", ImportKind::Comptime),
+    ] {
+        let _ = write!(out, "\n  {name}: ");
+        if let Some(index) = module.imports.iter().position(|u| u.kind == kind) {
+            let _ = write!(out, "in scope {}", session.import_origin(current, index));
         } else {
-            "not in scope"
+            out.push_str("not in scope");
         }
-    );
-    let comptime_in_scope =
-        module_imports_builtin(module, crate::builtin_docs::BuiltinModule::Comptime);
-    let _ = write!(
-        out,
-        "\n  comptime: {}",
-        if comptime_in_scope {
-            "in scope"
-        } else {
-            "not in scope"
-        }
-    );
+    }
 
-    // The same self-advertising `-v` trailer `:ls` prints, when the
-    // terse declared-items section elided a signature.
     if !verbose && terse_elides_a_signature(&module.items) {
         let _ = write!(out, "\n{}", verbose_footer(palette));
     }
 
-    out
-}
-
-// ── :unload ─────────────────────────────────────────────────────────────────
-
-/// `:unload <module-path>` — remove a loaded explicit module.
-///
-/// Rejected when `module-path` is an implicit module (the user
-/// removes its explicit referent instead) or when another loaded
-/// explicit module still references it. On success, orphaned
-/// implicit deps cascade-remove and the current pointer falls back
-/// if it pointed at the removed module.
-fn cmd_unload(session: &mut Session, arg: &str) -> String {
-    let Some(module_path) = resolve_module_arg(session, arg) else {
-        // A compound-expression argument suggests the value views.
-        return hint_for(
-            format!("`{arg}` is not a loaded module — `:mods` lists loaded modules"),
-            "unload",
-            arg,
-        );
-    };
-    let surface = surface_module_path(&module_path);
-    let Some(entry) = session.module(&module_path) else {
-        return format!("mod `{surface}` is not loaded");
-    };
-    if !entry.is_explicit() {
-        let via = match &entry.kind {
-            super::session::LoadKind::Implicit { via } => surface_module_path(via),
-            super::session::LoadKind::Explicit => unreachable!("checked is_explicit above"),
-        };
-        return format!(
-            "`{surface}` is an implicit dependency (pulled in by `{via}`) — \
-             unload `{via}` instead"
-        );
-    }
-    let referrers = session.explicit_referrers(&module_path);
-    if !referrers.is_empty() {
-        let surface_referrers: Vec<String> =
-            referrers.iter().map(|r| surface_module_path(r)).collect();
-        return format!(
-            "cannot unload `{surface}` — still referenced by loaded module(s): {}",
-            surface_referrers.join(", ")
-        );
-    }
-    session.unload(&module_path);
-    let mut out = format!("unloaded {surface}");
-    match session.current() {
-        Some(c) => {
-            let _ = write!(out, "\n  current module is now {}", surface_module_path(c));
-        }
-        None => {
-            let _ = write!(out, "\n  no current module");
-        }
-    }
     out
 }
 
@@ -2512,7 +2574,7 @@ fn cmd_unload(session: &mut Session, arg: &str) -> String {
 /// declared items, whether `pub`-exported or private.
 fn cmd_which(session: &Session, name: &str) -> String {
     let mut hits: Vec<String> = Vec::new();
-    if let Ok((provider, selector)) = crate::pass::parser::parse_declaration_query(name) {
+    if let Ok((provider, selector)) = declaration_query(name) {
         if provider.is_some() {
             if let Some(found) = resolve_declaration(session, name) {
                 hits.push(found.display_name);
@@ -2563,7 +2625,7 @@ fn cmd_which(session: &Session, name: &str) -> String {
 fn cmd_refs(session: &Session, name: &str) -> String {
     use crate::tokens::{TokenKind, dump_with_module};
 
-    let Ok((_, selector)) = crate::pass::parser::parse_declaration_query(name) else {
+    let Ok((_, selector)) = declaration_query(name) else {
         return hint_for(
             format!("no references to `{name}` in loaded modules"),
             "refs",
@@ -2641,14 +2703,7 @@ fn cmd_refs(session: &Session, name: &str) -> String {
             } else if &source[start..end] != short {
                 continue;
             }
-            let (line, col) = line_col(source, tok.span.start);
-            let surface = surface_module_path(&m.path);
-            hits.push(RefHit {
-                context: enclosing_item_label(&m.module, &surface, tok.span.start),
-                module: surface,
-                line,
-                col,
-            });
+            hits.extend(RefHit::at(session, m, source, tok.span.start));
         }
     }
     render_refs(hits, short, name)
@@ -2717,13 +2772,7 @@ fn cmd_source_refs(
         offsets.sort_unstable();
         offsets.dedup();
         for offset in offsets {
-            let (line, col) = line_col(source, offset);
-            hits.push(RefHit {
-                module: module.path.clone(),
-                line,
-                col,
-                context: enclosing_item_label(&module.module, &module.path, offset),
-            });
+            hits.extend(RefHit::at(session, module, source, offset));
         }
     }
     render_refs(hits, &short, query)
@@ -2784,13 +2833,7 @@ fn cmd_operator_refs(
             offsets.sort_unstable();
             offsets.dedup();
             for offset in offsets {
-                let (line, col) = line_col(source, offset);
-                hits.push(RefHit {
-                    module: m.path.clone(),
-                    line,
-                    col,
-                    context: enclosing_item_label(&m.module, &m.path, offset),
-                });
+                hits.extend(RefHit::at(session, m, source, offset));
             }
         }
     }
@@ -2827,6 +2870,42 @@ struct RefHit {
     line: usize,
     col: usize,
     context: String,
+}
+
+impl RefHit {
+    fn at(
+        session: &Session,
+        entry: &super::session::LoadedModule,
+        source: &str,
+        offset: u32,
+    ) -> Option<Self> {
+        let label = session.module_label(&entry.path);
+        let (line, col) = if session.is_scratch(&entry.path) {
+            let inputs = session.inputs.as_ref()?;
+            line_col(&inputs.text, inputs.original(offset)?)
+        } else {
+            line_col(source, offset)
+        };
+        Some(Self {
+            module: label.to_owned(),
+            line,
+            col,
+            context: entry
+                .module
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::FnDef(f)
+                        if session.binding(&entry.path, &f.name).is_some()
+                            && (item.span().start..item.span().end).contains(&offset) =>
+                    {
+                        Some(format!("in let {}", f.name))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| enclosing_item_label(&entry.module, label, offset)),
+        })
+    }
 }
 
 /// Label for `:refs`: name the top-level item whose declaration span
@@ -3081,7 +3160,7 @@ fn declaration_in(session: &Session, module: &str, selector: &ImportItem) -> Opt
     let name = selector_name(selector);
     Some(Resolved {
         module_path: module.to_owned(),
-        display_name: qualified_selector(module, &name),
+        display_name: qualified_selector(session.module_label(module), &name),
         short_name: name,
         module: entry.module.clone(),
         item: item.clone(),
@@ -3089,8 +3168,24 @@ fn declaration_in(session: &Session, module: &str, selector: &ImportItem) -> Opt
     })
 }
 
+/// Parse the REPL's module label only in the provider position of a
+/// declaration selector. It never becomes a source-language module.
+fn declaration_query(
+    query: &str,
+) -> Result<(Option<crate::ast::ModulePath>, ImportItem), crate::error::Error> {
+    use crate::pass::parser::parse_declaration_query;
+    let Some(rest) = query.strip_prefix("__scratch__.") else {
+        return parse_declaration_query(query);
+    };
+    let (mut path, selector) = parse_declaration_query(&format!("scratch.{rest}"))?;
+    if let Some(path) = &mut path {
+        path.segments[0].name = "__scratch__".into();
+    }
+    Ok((path, selector))
+}
+
 fn resolve_declaration(session: &Session, query: &str) -> Option<Resolved> {
-    let (provider, selector) = crate::pass::parser::parse_declaration_query(query).ok()?;
+    let (provider, selector) = declaration_query(query).ok()?;
     if let Some(provider) = provider {
         let path = resolve_module_arg(session, &module_path_key(&provider))?;
         return declaration_in(session, &path, &selector);
@@ -3146,7 +3241,7 @@ fn resolve_name(session: &Session, name: &str) -> Option<Resolved> {
             .iter()
             .find(|it| surface_item_declares(it, short.as_str()))?;
         return Some(Resolved {
-            display_name: format!("{}.{short}", surface_module_path(&module_path)),
+            display_name: format!("{}.{short}", session.module_label(&module_path)),
             module_path: module_path.clone(),
             short_name: short.clone(),
             module: entry.module.clone(),
@@ -3357,24 +3452,27 @@ fn resolved_operator(
 /// bare name or a dotted member path whose prefix is not a loaded module.
 fn split_fqn(session: &Session, name: &str) -> Option<(String, String)> {
     let idx = name.rfind('.')?;
-    let module_path = module_arg_to_key(&name[..idx]);
+    // Only exact module paths are declaration selectors here. A local
+    // alias in :t or :pure must still go through expression checking.
+    let module_path = loaded_path(session, &name[..idx])?;
     let short = &name[idx + 1..];
-    if short.is_empty() {
-        return None;
-    }
-    if session.module(&module_path).is_some() {
-        Some((module_path, short.to_owned()))
-    } else {
-        None
-    }
+    (!short.is_empty()).then(|| (module_path, short.to_owned()))
 }
 
-/// Resolve a `:ls` / `:unload` module argument to a loaded module's
-/// slash key. The argument is the module path the user types, or a
-/// module alias the current module binds via `import X/Y as alias;`.
-fn resolve_module_arg(session: &Session, arg: &str) -> Option<String> {
+fn loaded_path(session: &Session, arg: &str) -> Option<String> {
+    if arg == "__scratch__" {
+        return session.scratch_key().map(str::to_owned);
+    }
     let key = module_arg_to_key(arg);
-    if session.module(&key).is_some() {
+    if session.is_scratch(&key) {
+        return None;
+    }
+    session.module(&key).map(|_| key)
+}
+
+/// Declaration commands also accept a module alias in the current scope.
+fn resolve_module_arg(session: &Session, arg: &str) -> Option<String> {
+    if let Some(key) = loaded_path(session, arg) {
         return Some(key);
     }
     // A module alias bound by the current module.
@@ -3444,7 +3542,7 @@ fn rec_group_module_members(
     g.members.iter()
 }
 
-fn module_path_key(path: &crate::ast::ModulePath) -> String {
+pub(super) fn module_path_key(path: &crate::ast::ModulePath) -> String {
     path.segments
         .iter()
         .map(|s| s.name.as_str())
@@ -3481,7 +3579,7 @@ fn line_col(source: &str, offset: u32) -> (usize, usize) {
 fn unresolved(session: &Session, name: &str) -> String {
     if session.current().is_none() {
         format!(
-            "`{name}` did not resolve — no current module is set, so only fully-qualified names (`X/a/b.name`) resolve. `:load <module-path>` loads a module."
+            "`{name}` did not resolve — no current module is set, so only fully-qualified names (`X/a/b.name`) resolve. `:enter <module-path>` loads a module."
         )
     } else {
         format!(
@@ -3549,7 +3647,7 @@ fn help_text() -> String {
     /// the same column.
     const ARG_COL: usize = 21;
 
-    let mut out = String::from("kio repl — the module inspector\n");
+    let mut out = String::from("kio repl — interactive Kio\n");
     for (section, rows) in HELP_SECTIONS {
         out.push('\n');
         out.push_str(section);
@@ -3574,7 +3672,16 @@ fn help_text() -> String {
     }
     out.push_str(
         "\n\
-Bare input (no `:`) is classified by what it is. A bare name (foo,
+Start in scratch. Try let sample = (); and then :normalize sample.
+Enter an import, function or type as you would in a module. Revise a
+definition by entering it again. Use :undef name to remove it.
+
+:enter billing lets you try expressions with billing’s private names.
+Keep definitions in scratch. During a visit, import __scratch__ as s;
+makes s.sample available. :leave drops temporary imports and returns
+to scratch. Saved changes reload automatically if they pass checking.
+
+A bare name (foo,
 X/a/b.item, an operator) routes to `:doc` — its doc-comment and
 signature. Anything that parses as a Kio expression (42, foo(),
 1 + 2) prints its type and its residual normal form (the `:type` and
@@ -3670,19 +3777,28 @@ mod tests {
     }
 
     #[test]
-    fn parse_load_with_path() {
+    fn parse_enter_with_path() {
         assert_eq!(
-            parse_command(":load pkg/a"),
-            Ok(Command::Load("pkg/a".to_owned()))
+            parse_command(":enter pkg/a"),
+            Ok(Command::Enter("pkg/a".to_owned()))
         );
     }
 
     #[test]
-    fn parse_load_short_synonym() {
-        assert_eq!(
-            parse_command(":l pkg/a"),
-            Ok(Command::Load("pkg/a".to_owned()))
-        );
+    fn entering_and_leaving_are_explicit() {
+        for input in [
+            ":l pkg/a",
+            ":load pkg/a",
+            ":u pkg/a",
+            ":unload pkg/a",
+            ":leave pkg/a",
+        ] {
+            assert!(parse_command(input).is_err(), "{input}");
+        }
+        assert_eq!(parse_command(":leave"), Ok(Command::Leave));
+        for input in [":undef", ":undef -r", ":undef a b"] {
+            assert!(parse_command(input).is_err(), "{input}");
+        }
     }
 
     #[test]
@@ -3696,11 +3812,18 @@ mod tests {
         files.insert(root.join("main.kio"), "mod main;\n".to_owned());
         let mut session = Session::new_in_memory(root, files);
 
-        let list = Command::Packages(None).run(&mut session, Palette::plain());
+        let list = Command::Packages(None).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(list.output.contains("demo"), "got:\n{}", list.output);
 
-        let contract =
-            Command::Packages(Some("demo".to_owned())).run(&mut session, Palette::plain());
+        let contract = Command::Packages(Some("demo".to_owned())).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
             contract.output.contains("pkg demo"),
             "got:\n{}",
@@ -3741,9 +3864,13 @@ mod tests {
             ("demo/other.kio", include_str!("../../../test-data/goldens/00_success/repl_declaration_selectors/workdir/demo/other.kio")),
         ].into_iter().map(|(path, source)| (root.join(path), source.to_owned())).collect();
         let mut session = Session::new_in_memory(root, files);
-        let result = Command::Load("demo/main".to_owned()).run(&mut session, Palette::plain());
+        let result = Command::Enter("demo/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            result.output.starts_with("loaded demo/main"),
+            result.output.starts_with("entered demo/main"),
             "{}",
             result.output
         );
@@ -3807,8 +3934,16 @@ mod tests {
                 .into_iter()
                 .collect(),
         );
-        let loaded = Command::Load("app".to_owned()).run(&mut session, Palette::plain());
-        assert!(loaded.output.starts_with("loaded app"), "{}", loaded.output);
+        let loaded = Command::Enter("app".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
+        assert!(
+            loaded.output.starts_with("entered app"),
+            "{}",
+            loaded.output
+        );
         for name in ["fn", "type", "lit", "macro", "op", "op_macro", "op_var"] {
             for query in [name.to_owned(), format!("app.{name}")] {
                 assert!(
@@ -3942,7 +4077,11 @@ mod tests {
             let mut session = declaration_selector_session();
             let output = parse_command(&inserted)
                 .unwrap()
-                .run(&mut session, Palette::plain())
+                .run(
+                    &mut session,
+                    &mut crate::repl_core::Prompt::default(),
+                    Palette::plain(),
+                )
                 .output;
             assert!(
                 !output.contains("did not resolve") && !output.contains("no references"),
@@ -3972,7 +4111,11 @@ mod tests {
             let mut session = declaration_selector_session();
             let output = parse_command(&inserted)
                 .unwrap()
-                .run(&mut session, Palette::plain())
+                .run(
+                    &mut session,
+                    &mut crate::repl_core::Prompt::default(),
+                    Palette::plain(),
+                )
                 .output;
             assert!(
                 !output.contains("did not resolve") && !output.contains("no references"),
@@ -4075,18 +4218,30 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn imported_operator_module_loads_and_supports_bare_query() {
         let mut session = imported_operator_session();
-        let loaded = Command::Load("app/main".to_owned()).run(&mut session, Palette::plain());
+        let loaded = Command::Enter("app/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.contains("loaded app/main"),
+            loaded.output.contains("entered app/main"),
             "{}",
             loaded.output
         );
 
-        let query = Command::Expr("? () : ()".to_owned()).run(&mut session, Palette::plain());
+        let query = Command::Expr("? () : ()".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(query.output.contains("? () : () : ."), "{}", query.output);
         assert!(!query.output.contains("not a name or a Kio expression"));
 
-        let doc = Command::Doc("run".to_owned()).run(&mut session, Palette::plain());
+        let doc = Command::Doc("run".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(doc.output.contains("? () : ()"), "{}", doc.output);
         assert!(!doc.output.contains("@source"), "{}", doc.output);
     }
@@ -4094,15 +4249,22 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn normalize_renders_structural_fault_as_totality() {
         let mut session = structural_totality_session();
-        let loaded = Command::Load("app/main".to_owned()).run(&mut session, Palette::plain());
+        let loaded = Command::Enter("app/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.contains("loaded app/main"),
+            loaded.output.contains("entered app/main"),
             "{}",
             loaded.output
         );
 
-        let result =
-            Command::Normalize("reentrant(())[.]".to_owned()).run(&mut session, Palette::plain());
+        let result = Command::Normalize("reentrant(())[.]".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
             result
                 .output
@@ -4121,15 +4283,22 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn normalize_tries_a_slash_operator_expression_before_the_fqn_hint() {
         let mut session = slash_operator_session();
-        let loaded = Command::Load("app/main".to_owned()).run(&mut session, Palette::plain());
+        let loaded = Command::Enter("app/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.contains("loaded app/main"),
+            loaded.output.contains("entered app/main"),
             "{}",
             loaded.output
         );
 
-        let result =
-            Command::Normalize("left/value.item".to_owned()).run(&mut session, Palette::plain());
+        let result = Command::Normalize("left/value.item".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert_eq!(result.output, "<closure app/value.item()>");
         assert!(
             !result.output.contains("looks like a qualified name"),
@@ -4146,15 +4315,23 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn normalize_fqn_suggests_entity_views_without_denying_name_shape() {
         let mut session = imported_operator_session();
-        let loaded = Command::Load("app/main".to_owned()).run(&mut session, Palette::plain());
+        let loaded = Command::Enter("app/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.contains("loaded app/main"),
+            loaded.output.contains("entered app/main"),
             "{}",
             loaded.output
         );
 
         let actual = Command::Normalize("app/syntax.choose".to_owned())
-            .run(&mut session, Palette::plain())
+            .run(
+                &mut session,
+                &mut crate::repl_core::Prompt::default(),
+                Palette::plain(),
+            )
             .output;
         assert!(actual.contains("looks like a qualified name"), "{actual}");
         assert!(actual.contains(":signature app/syntax.choose"), "{actual}");
@@ -4164,9 +4341,13 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn type_prefers_a_resolvable_fqn_over_the_same_slash_operator_shape() {
         let mut session = slash_operator_session();
-        let loaded = Command::Load("app/main".to_owned()).run(&mut session, Palette::plain());
+        let loaded = Command::Enter("app/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.contains("loaded app/main"),
+            loaded.output.contains("entered app/main"),
             "{}",
             loaded.output
         );
@@ -4177,7 +4358,11 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
             "test FQN did not resolve: {expected}"
         );
         let actual = Command::Type("left/value.item".to_owned())
-            .run(&mut session, Palette::plain())
+            .run(
+                &mut session,
+                &mut crate::repl_core::Prompt::default(),
+                Palette::plain(),
+            )
             .output;
         assert_eq!(actual, expected);
     }
@@ -4185,15 +4370,23 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn type_falls_back_from_an_unresolved_fqn_shape_to_a_slash_expression() {
         let mut session = slash_operator_session();
-        let loaded = Command::Load("app/main".to_owned()).run(&mut session, Palette::plain());
+        let loaded = Command::Enter("app/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.contains("loaded app/main"),
+            loaded.output.contains("entered app/main"),
             "{}",
             loaded.output
         );
 
         let actual = Command::Type("other/value.item".to_owned())
-            .run(&mut session, Palette::plain())
+            .run(
+                &mut session,
+                &mut crate::repl_core::Prompt::default(),
+                Palette::plain(),
+            )
             .output;
         assert!(
             actual.starts_with("other/value.item : "),
@@ -4205,15 +4398,23 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn type_falls_back_from_an_unresolved_slash_only_shape_to_an_expression() {
         let mut session = slash_operator_session();
-        let loaded = Command::Load("app/main".to_owned()).run(&mut session, Palette::plain());
+        let loaded = Command::Enter("app/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.contains("loaded app/main"),
+            loaded.output.contains("entered app/main"),
             "{}",
             loaded.output
         );
 
         let actual = Command::Type("left/other".to_owned())
-            .run(&mut session, Palette::plain())
+            .run(
+                &mut session,
+                &mut crate::repl_core::Prompt::default(),
+                Palette::plain(),
+            )
             .output;
         assert_eq!(actual, "left/other : . -> .");
     }
@@ -4221,15 +4422,23 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn type_prefers_a_loaded_module_over_the_same_slash_expression_shape() {
         let mut session = slash_operator_session();
-        let loaded = Command::Load("app/main".to_owned()).run(&mut session, Palette::plain());
+        let loaded = Command::Enter("app/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.contains("loaded app/main"),
+            loaded.output.contains("entered app/main"),
             "{}",
             loaded.output
         );
 
         let actual = Command::Type("left/value".to_owned())
-            .run(&mut session, Palette::plain())
+            .run(
+                &mut session,
+                &mut crate::repl_core::Prompt::default(),
+                Palette::plain(),
+            )
             .output;
         assert_eq!(
             actual,
@@ -4240,15 +4449,23 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn type_treats_alias_qualified_value_path_as_an_expression() {
         let mut session = slash_operator_session();
-        let loaded = Command::Load("app/main".to_owned()).run(&mut session, Palette::plain());
+        let loaded = Command::Enter("app/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.contains("loaded app/main"),
+            loaded.output.contains("entered app/main"),
             "{}",
             loaded.output
         );
 
         let actual = Command::Type("value.item".to_owned())
-            .run(&mut session, Palette::plain())
+            .run(
+                &mut session,
+                &mut crate::repl_core::Prompt::default(),
+                Palette::plain(),
+            )
             .output;
         assert_eq!(actual, "value.item : . -> .");
     }
@@ -4291,12 +4508,6 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
 
     #[test]
     fn every_synonym_parses_in_both_directions() {
-        // :l / :load
-        assert!(matches!(parse_command(":l x"), Ok(Command::Load(_))));
-        assert!(matches!(parse_command(":load x"), Ok(Command::Load(_))));
-        // :u / :unload
-        assert!(matches!(parse_command(":u x"), Ok(Command::Unload(_))));
-        assert!(matches!(parse_command(":unload x"), Ok(Command::Unload(_))));
         // :q / :quit
         assert_eq!(parse_command(":q"), Ok(Command::Quit));
         assert_eq!(parse_command(":quit"), Ok(Command::Quit));
@@ -4358,7 +4569,7 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
 
     #[test]
     fn parse_rejects_missing_argument() {
-        assert!(parse_command(":load").is_err());
+        assert!(parse_command(":enter").is_err());
         assert!(parse_command(":t").is_err());
         assert!(parse_command(":pure").is_err());
         assert!(parse_command(":refs").is_err());
@@ -4435,8 +4646,8 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn parse_tolerates_leading_and_trailing_whitespace() {
         assert_eq!(
-            parse_command("   :load pkg/a   "),
-            Ok(Command::Load("pkg/a".to_owned()))
+            parse_command("   :enter pkg/a   "),
+            Ok(Command::Enter("pkg/a".to_owned()))
         );
     }
 
@@ -4449,7 +4660,7 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
 
     #[test]
     fn canonical_name_folds_synonyms() {
-        assert_eq!(canonical_name("l"), "load");
+        assert_eq!(canonical_name("leave"), "leave");
         assert_eq!(canonical_name("type"), "t");
         assert_eq!(canonical_name("sig"), "signature");
         assert_eq!(canonical_name("src"), "source");
@@ -4457,7 +4668,7 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
         assert_eq!(canonical_name("references"), "refs");
         assert_eq!(canonical_name("norm"), "normalize");
         // Already canonical maps to itself.
-        assert_eq!(canonical_name("load"), "load");
+        assert_eq!(canonical_name("enter"), "enter");
         assert_eq!(canonical_name("t"), "t");
         assert_eq!(canonical_name("signature"), "signature");
         assert_eq!(canonical_name("source"), "source");
@@ -4466,8 +4677,8 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn all_command_spellings_includes_both_forms() {
         let v = all_command_spellings();
-        assert!(v.contains(&":load".to_owned()));
-        assert!(v.contains(&":l".to_owned()));
+        assert!(v.contains(&":enter".to_owned()));
+        assert!(v.contains(&":leave".to_owned()));
         assert!(v.contains(&":references".to_owned()));
         assert!(v.contains(&":refs".to_owned()));
         // The new query-trio short forms tab-complete.
@@ -4489,8 +4700,8 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn completion_shape_classifies_canonical_commands() {
         // Module-path arguments.
-        assert_eq!(completion_shape("load"), CompletionShape::ModulePath);
-        assert_eq!(completion_shape("unload"), CompletionShape::ModulePath);
+        assert_eq!(completion_shape("enter"), CompletionShape::ModulePath);
+        assert_eq!(completion_shape("leave"), CompletionShape::None);
         assert_eq!(completion_shape("ls"), CompletionShape::ModulePath);
         // Named-item views that also resolve operator tokens.
         assert_eq!(completion_shape("signature"), CompletionShape::NameFqnOrOp);
@@ -4525,16 +4736,8 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
     #[test]
     fn completion_shape_after_canonical_name_folds_synonyms() {
         // Synonyms must fold through `canonical_name` before the shape
-        // lookup: `:l` → `load` → ModulePath, `:sig` → `signature` →
+        // lookup: `:list` → `ls` → ModulePath, `:sig` → `signature` →
         // NameFqnOrOp, `:references` → `refs` → NameOrFqn.
-        assert_eq!(
-            completion_shape(canonical_name("l")),
-            CompletionShape::ModulePath
-        );
-        assert_eq!(
-            completion_shape(canonical_name("u")),
-            CompletionShape::ModulePath
-        );
         assert_eq!(
             completion_shape(canonical_name("list")),
             CompletionShape::ModulePath
@@ -4762,13 +4965,21 @@ type Alias = .;
                 for command in ["signature", "source"] {
                     let output = parse_command(&format!(":{command} {selector}"))
                         .unwrap()
-                        .run(&mut session, Palette::plain())
+                        .run(
+                            &mut session,
+                            &mut crate::repl_core::Prompt::default(),
+                            Palette::plain(),
+                        )
                         .output;
                     assert_eq!(output, "pub type Field = Original;");
                 }
                 let output = parse_command(&format!(":doc {selector}"))
                     .unwrap()
-                    .run(&mut session, Palette::plain())
+                    .run(
+                        &mut session,
+                        &mut crate::repl_core::Prompt::default(),
+                        Palette::plain(),
+                    )
                     .output;
                 assert!(output.contains("The field alias."), "{output}");
                 assert!(output.contains("pub type Field = Original;"), "{output}");
@@ -4989,6 +5200,40 @@ pub fn second() -> . { () }
         let src = "mod pkg/a;\npub fn run() -> . { () }\n";
         let item_start = src.find("pub fn").expect("locate item");
         assert_eq!(preceding_comment_block(src, item_start), "");
+    }
+
+    #[test]
+    fn browsing_an_unimported_module_preserves_the_current_scope() {
+        let root = std::path::PathBuf::from("/demo");
+        let mut saved = Session::new_in_memory(
+            root.clone(),
+            std::collections::BTreeMap::from([
+                (
+                    root.join("billing.kio"),
+                    "mod billing; fn secret() -> . { () }".into(),
+                ),
+                (root.join("order.kio"), "mod order;".into()),
+            ]),
+        );
+        saved.refresh().unwrap();
+        let listing = cmd_ls(&saved, Some("billing"), false, Palette::Plain);
+        assert!(listing.contains("secret"), "{listing}");
+        assert!(saved.current().is_none());
+        assert!(saved.is_empty());
+        let staged = saved.plan_load("order").unwrap();
+        saved.commit_load("order", &staged);
+        assert_eq!(
+            cmd_ls(&saved, Some("billing"), false, Palette::Plain),
+            listing
+        );
+        assert_eq!(saved.current(), Some("order"));
+        assert!(saved.module("billing").is_none());
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut saved = saved.refreshed().unwrap();
+        saved.unload("order");
+        prompt.define(&saved, "import billing as b;").unwrap();
+        let scope = prompt.scope(&saved);
+        assert_eq!(cmd_ls(scope, Some("b"), false, Palette::Plain), listing);
     }
 
     #[test]
@@ -5685,9 +5930,13 @@ fn second(value: .) -> . { recur first(value) }
         .into_iter()
         .collect();
         let mut session = Session::new_in_memory(root, files);
-        let loaded = Command::Load("main".to_owned()).run(&mut session, Palette::plain());
+        let loaded = Command::Enter("main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.starts_with("loaded main"),
+            loaded.output.starts_with("entered main"),
             "{}",
             loaded.output
         );
@@ -5751,8 +6000,8 @@ fn second(value: .) -> . { recur first(value) }
         let mut session = Session::new(root.path().canonicalize().unwrap());
         std::fs::write(root.path().join("rates.kio"), RATES).unwrap();
         std::fs::write(root.path().join("billing.kio"), BILLING).unwrap();
-        let loaded = cmd_load(&mut session, "billing", Palette::plain());
-        assert!(loaded.starts_with("loaded billing"), "{loaded}");
+        let loaded = cmd_enter(&mut session, "billing", Palette::plain());
+        assert!(loaded.starts_with("entered billing"), "{loaded}");
         (root, session)
     }
 
@@ -5770,7 +6019,15 @@ pub pure fn probe() -> . { () }"#;
             Command::Pure("r.probe()".into()),
             Command::Refs("rates.currency".into()),
         ]
-        .map(|command| command.run(session, Palette::plain()).output)
+        .map(|command| {
+            command
+                .run(
+                    session,
+                    &mut crate::repl_core::Prompt::default(),
+                    Palette::plain(),
+                )
+                .output
+        })
     }
 
     fn failed_billing_reload(explicit: bool) {
@@ -5795,7 +6052,7 @@ pub pure fn probe() -> . { () }"#;
         )
         .unwrap();
         if explicit {
-            let result = cmd_load(&mut session, "billing", Palette::plain());
+            let result = cmd_enter(&mut session, "billing", Palette::plain());
             assert!(
                 result.contains("load aborted") && result.contains("missing"),
                 "{result}"
@@ -5815,6 +6072,60 @@ pub pure fn probe() -> . { () }"#;
         assert_eq!(after[3].trim(), "impure");
         assert!(!before[4].contains("in fn probe"));
         assert!(after[4].starts_with(&before[4]) && after[4].ends_with("in fn probe"));
+    }
+
+    #[test]
+    fn reload_enter_cannot_leave_scratch_using_a_previous_provider() {
+        let (root, mut session) = reload_fixture();
+        session.leave();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |line: &str| {
+            parse_command(line)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        assert_eq!(run("import rates as r;"), "");
+        assert_eq!(run("let price = r.currency();"), "");
+        assert!(run(":normalize price").contains("USD"));
+        // The file can change after the terminal checks for edits but
+        // before :enter finishes reading the package.
+        std::fs::write(root.path().join("rates.kio"), RATES.replace("USD", "EUR")).unwrap();
+        assert!(run(":enter billing").starts_with("entered"));
+        let visited = run(":normalize invoice()");
+        run(":leave");
+        let scratch = run(":normalize price");
+        assert_eq!(visited, scratch);
+    }
+
+    #[test]
+    fn reload_missing_import_cannot_rebind_a_suspended_caller() {
+        let (root, mut session) = reload_fixture();
+        session.leave();
+        let mut prompt = crate::repl_core::Prompt::default();
+        prompt.define(&session, "import rates as r;").unwrap();
+        prompt
+            .define(&session, "let price = r.currency();")
+            .unwrap();
+        std::fs::remove_file(root.path().join("billing.kio")).unwrap();
+        std::fs::remove_file(root.path().join("rates.kio")).unwrap();
+        std::fs::write(
+            root.path().join("other.kio"),
+            RATES.replace("rates;", "other;").replace("USD", "EUR"),
+        )
+        .unwrap();
+        session.refresh().unwrap();
+        assert!(!prompt.recheck(&session).is_empty());
+        assert!(prompt.define(&session, "import other as r;").is_err());
+        assert!(prompt.define(&session, "import other as another;").is_ok());
+        assert!(prompt.repair_advice().contains("price"));
+        std::fs::write(root.path().join("rates.kio"), RATES).unwrap();
+        session.refresh().unwrap();
+        assert!(prompt.recheck(&session).is_empty());
+        assert!(
+            cmd_normalize(prompt.scope_mut(&mut session), "price", Palette::plain())
+                .contains("USD")
+        );
     }
 
     #[test]
@@ -5841,7 +6152,7 @@ pub pure fn probe() -> . { () }"#;
         let (root, mut session) = reload_fixture();
         let before = inspect_billing(&mut session);
         std::fs::write(root.path().join("rates.kio"), RATES.replace("USD", "EUR")).unwrap();
-        let result = cmd_load(&mut session, "absent", Palette::plain());
+        let result = cmd_enter(&mut session, "absent", Palette::plain());
         assert!(result.contains("no regular module"), "{result}");
         assert_eq!(inspect_billing(&mut session), before);
     }
@@ -5893,9 +6204,13 @@ pub pure fn probe() -> . { () }"#;
             std::fs::write(root.path().join(path), source).unwrap();
         }
         let mut session = Session::new(root.path().to_owned());
-        let loaded = Command::Load("demo/main".to_owned()).run(&mut session, Palette::plain());
+        let loaded = Command::Enter("demo/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.starts_with("loaded demo/main"),
+            loaded.output.starts_with("entered demo/main"),
             "{}",
             loaded.output
         );
@@ -5935,9 +6250,13 @@ pub pure fn probe() -> . { () }"#;
             (root.join("main.kio"), "mod main; import provider {fn foo as first; fn foo as foo} import other {fn foo as unrelated} fn run() { first(); foo() } fn other_use() { unrelated() }".to_owned()),
         ].into_iter().collect();
         let mut session = Session::new_in_memory(root, files);
-        let loaded = Command::Load("main".to_owned()).run(&mut session, Palette::plain());
+        let loaded = Command::Enter("main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.starts_with("loaded main"),
+            loaded.output.starts_with("entered main"),
             "{}",
             loaded.output
         );
@@ -6094,8 +6413,12 @@ fn second(value: .) -> . { recur first(value) }
         .map(|(path, source)| (root.join(path), source.to_owned()))
         .collect();
         let mut session = Session::new_in_memory(root, files);
-        let loaded = Command::Load("app".to_owned()).run(&mut session, Palette::plain());
-        assert!(loaded.output.contains("loaded app"), "{}", loaded.output);
+        let loaded = Command::Enter("app".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
+        assert!(loaded.output.contains("entered app"), "{}", loaded.output);
         session
     }
 
@@ -6128,7 +6451,11 @@ fn second(value: .) -> . { recur first(value) }
             assert_eq!(line, format!(":{view} list.item"));
             let actual = parse_command(&line)
                 .unwrap()
-                .run(&mut session, Palette::plain())
+                .run(
+                    &mut session,
+                    &mut crate::repl_core::Prompt::default(),
+                    Palette::plain(),
+                )
                 .output;
             assert_eq!(actual, expected, "{line}");
         }
@@ -6151,7 +6478,11 @@ fn second(value: .) -> . { recur first(value) }
         ] {
             let actual = parse_command(input)
                 .unwrap()
-                .run(&mut session, Palette::plain())
+                .run(
+                    &mut session,
+                    &mut crate::repl_core::Prompt::default(),
+                    Palette::plain(),
+                )
                 .output;
             assert_eq!(actual, expected, "{input}");
         }
@@ -6187,7 +6518,7 @@ fn second(value: .) -> . { recur first(value) }
         assert_eq!(display_spellings("t"), ["type", "t"]);
         assert_eq!(display_spellings("ls"), ["list", "ls"]);
         assert_eq!(display_spellings("refs"), ["references", "refs"]);
-        assert_eq!(display_spellings("load"), ["load", "l"]);
+        assert_eq!(display_spellings("enter"), ["enter"]);
         assert_eq!(display_spellings("normalize"), ["normalize", "norm"]);
         // Help's two short forms follow the full name in declaration order.
         assert_eq!(display_spellings("help"), ["help", "h", "?"]);
@@ -6231,12 +6562,12 @@ fn second(value: .) -> . { recur first(value) }
     fn command_summary_known_and_unknown() {
         // A canonical command yields its one-line summary.
         assert_eq!(
-            command_summary("load"),
-            Some("load a module (and its import-closure)")
+            command_summary("enter"),
+            Some("inspect a module in read-only mode")
         );
         assert_eq!(command_summary("quit"), Some("leave the REPL"));
         // A synonym is not a canonical name — the caller folds it first.
-        assert_eq!(command_summary("l"), None);
+        assert_eq!(command_summary("q"), None);
         // An unknown command has no summary.
         assert_eq!(command_summary("frobnicate"), None);
     }
@@ -6293,7 +6624,13 @@ fn second(value: .) -> . { recur first(value) }
         for input in ["index(x., 0)", "index(\r\n\t\"é\", x.)"] {
             for prefix in ["", ":t ", ":pure ", ":normalize "] {
                 let command = parse_command(&format!("{prefix}{input}")).expect("command parses");
-                let output = command.run(&mut session, Palette::Plain).output;
+                let output = command
+                    .run(
+                        &mut session,
+                        &mut crate::repl_core::Prompt::default(),
+                        Palette::Plain,
+                    )
+                    .output;
                 let location = if input.contains('\n') { "2:9" } else { "1:9" };
                 assert!(
                     output.contains("not a name or a Kio expression"),
@@ -6320,14 +6657,22 @@ fn second(value: .) -> . { recur first(value) }
         for prefix in ["", ":t ", ":pure ", ":normalize "] {
             let lexical = parse_command(&format!("{prefix}\"\\q\""))
                 .expect("command parses")
-                .run(&mut session, Palette::Plain)
+                .run(
+                    &mut session,
+                    &mut crate::repl_core::Prompt::default(),
+                    Palette::Plain,
+                )
                 .output;
             assert!(lexical.contains("<repl>:1:"), "{lexical}");
             assert!(lexical.contains("escape"), "{lexical}");
             assert!(lexical.contains('^'), "{lexical}");
             let unclosed = parse_command(&format!("{prefix}call("))
                 .expect("command parses")
-                .run(&mut session, Palette::Plain)
+                .run(
+                    &mut session,
+                    &mut crate::repl_core::Prompt::default(),
+                    Palette::Plain,
+                )
                 .output;
             assert!(
                 unclosed.contains("<repl>:1:5: error[parse-error]: unterminated `(`"),
@@ -6335,7 +6680,11 @@ fn second(value: .) -> . { recur first(value) }
             );
             let incomplete = parse_command(&format!("{prefix}call."))
                 .expect("command parses")
-                .run(&mut session, Palette::Plain)
+                .run(
+                    &mut session,
+                    &mut crate::repl_core::Prompt::default(),
+                    Palette::Plain,
+                )
                 .output;
             assert!(
                 incomplete.contains("<repl>:1:6: error[parse-error]: the input is incomplete"),
@@ -6361,7 +6710,11 @@ fn second(value: .) -> . { recur first(value) }
         for prefix in ["", ":t ", ":pure ", ":normalize "] {
             let output = parse_command(&format!("{prefix}() + ()"))
                 .expect("command parses")
-                .run(&mut session, Palette::Plain)
+                .run(
+                    &mut session,
+                    &mut crate::repl_core::Prompt::default(),
+                    Palette::Plain,
+                )
                 .output;
             assert!(
                 output.contains(
@@ -6381,7 +6734,11 @@ fn second(value: .) -> . { recur first(value) }
         for prefix in ["", ":t ", ":pure ", ":normalize "] {
             let output = parse_command(&format!("{prefix}() + ()"))
                 .expect("command parses")
-                .run(&mut session, Palette::Plain)
+                .run(
+                    &mut session,
+                    &mut crate::repl_core::Prompt::default(),
+                    Palette::Plain,
+                )
                 .output;
             assert!(
                 !output.contains("error") && !output.contains("not a name"),
@@ -6594,8 +6951,8 @@ op _ ? _ : __ { impl cond; };
         assert_eq!(command_mode("pure"), Some(CommandMode::NameOrExpression));
         assert_eq!(command_mode("normalize"), Some(CommandMode::Expression));
         for fqn in [
-            "load",
-            "unload",
+            "enter",
+            "undef",
             "ls",
             "signature",
             "doc",
@@ -6715,7 +7072,11 @@ op _ ? _ : __ { impl cond; };
         // failure without pretending it was a mode mismatch.
         let mut s = session_with(&[("pkg/a", "mod pkg/a;\npub fn run() -> . { () }\n")]);
         let out = Command::Type("pkg/b.Thing".to_owned())
-            .run(&mut s, Palette::plain())
+            .run(
+                &mut s,
+                &mut crate::repl_core::Prompt::default(),
+                Palette::plain(),
+            )
             .output;
         assert!(out.contains("did not resolve"), "own-mode failure: {out}");
         assert!(

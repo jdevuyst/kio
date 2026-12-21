@@ -1,4 +1,4 @@
-kio repl — the module inspector
+kio repl — interactive Kio
 loaded: demo/main
 type `:help` for commands, `:quit` to leave
 pub op _ + _ { impl choose }

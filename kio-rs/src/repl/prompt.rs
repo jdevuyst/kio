@@ -9,13 +9,7 @@
 //! kio> _
 //! ```
 //!
-//! — or, when no module is current, a dim guidance line above the
-//! symbol:
-//!
-//! ```text
-//! (no module — :load <module-path> to begin)
-//! kio> _
-//! ```
+//! In scratch, only the input symbol is displayed.
 //!
 //! reedline owns the [`Prompt`] (it reads it on every redraw), so the
 //! prompt cannot hold a `&Session`; instead it reads a shared
@@ -27,7 +21,7 @@
 //! classifier output and the live input highlighter use
 //! ([`crate::repl_core::highlight`]): the module name renders in the
 //! `entity.name.module` colour, so it matches its appearance
-//! everywhere else in the REPL, and the no-module hint renders dim.
+//! everywhere else in the REPL.
 //! Every escape the context line opens is closed with
 //! [`highlight::RESET`] before the trailing newline, so the input line
 //! picks up the input highlighter's colours cleanly, with no residual
@@ -116,42 +110,19 @@ impl KioPrompt {
             None => shown.into_owned(),
         }
     }
-
-    /// The styled context line shown when no module is current: a dim
-    /// hint pointing at `:load`, closed by [`highlight::RESET`]. Under
-    /// [`Palette::Plain`] the hint is returned bare (no escapes).
-    fn styled_no_module_hint(&self) -> String {
-        const HINT: &str = "(no module — :load <module-path> to begin)";
-        match self.palette {
-            Palette::Plain => HINT.to_owned(),
-            _ => format!(
-                "{dim}{HINT}{reset}",
-                dim = highlight::DIM,
-                reset = highlight::RESET
-            ),
-        }
-    }
 }
 
 impl Prompt for KioPrompt {
-    /// The left prompt: a two-line shape — the current module's slash
-    /// path (or the dim no-module hint) on its own line, then the bare
-    /// `kio> ` input symbol. A poisoned lock falls back to the
-    /// no-module hint rather than panicking; the prompt is
-    /// presentational, never load-bearing.
     fn render_prompt_left(&self) -> Cow<'_, str> {
-        let context = match self.current_module.lock() {
-            Ok(guard) => match guard.as_deref() {
-                Some(path) => self.styled_module_name(path),
-                None => self.styled_no_module_hint(),
-            },
-            Err(_) => self.styled_no_module_hint(),
+        let Ok(guard) = self.current_module.lock() else {
+            return Cow::Borrowed(INPUT_SYMBOL);
         };
-        Cow::Owned(format!("{context}\n{INPUT_SYMBOL}"))
+        match guard.as_deref() {
+            Some(path) => Cow::Owned(format!("{}\n{INPUT_SYMBOL}", self.styled_module_name(path))),
+            None => Cow::Borrowed(INPUT_SYMBOL),
+        }
     }
 
-    /// No right prompt — the two-line shape carries everything on the
-    /// left.
     fn render_prompt_right(&self) -> Cow<'_, str> {
         Cow::Borrowed("")
     }
@@ -213,17 +184,10 @@ mod tests {
     }
 
     #[test]
-    fn prompt_renders_no_module_hint_when_unset() {
-        // No current module → the dim guidance line above the symbol.
-        let out = rendered(None, Palette::plain());
-        assert!(
-            out.contains("(no module —"),
-            "the no-module hint should render, got: {out:?}"
-        );
-        assert!(
-            out.ends_with("\nkio> "),
-            "the input symbol should sit on the second line, got: {out:?}"
-        );
+    fn prompt_shows_only_the_input_symbol_in_scratch() {
+        for palette in [Palette::plain(), Palette::truecolor()] {
+            assert_eq!(rendered(None, palette), "kio> ");
+        }
     }
 
     #[test]
@@ -246,16 +210,6 @@ mod tests {
         );
         // The path text is still present, unbroken.
         assert!(out.contains("exec_factorial/main"), "got: {out:?}");
-    }
-
-    #[test]
-    fn prompt_dims_the_no_module_hint_under_colour() {
-        // The no-module hint is de-emphasised guidance — rendered dim
-        // and reset under a colour palette.
-        let out = rendered(None, Palette::truecolor());
-        assert!(out.contains(highlight::DIM), "hint should be dim: {out:?}");
-        assert!(out.contains(highlight::RESET), "hint should reset: {out:?}");
-        assert!(out.ends_with(&format!("{}\n{INPUT_SYMBOL}", highlight::RESET)));
     }
 
     #[test]

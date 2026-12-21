@@ -314,6 +314,19 @@ actual protocol response. Include separate actions sharing a request.
   in writing. Account for binding, types, evaluation order and effects.
   For a diagnostic repair check its specific promised change instead.
 
+## REPL commands and expressions
+
+At the start of a submission, REPL syntax takes priority. A leading
+`:` after whitespace starts a command, even when the current module
+defines a prefix operator with that spelling. Keep this decision
+independent of the names and operators in scope. Report unknown commands
+as such. Never retry a failed command as code.
+
+Inside an expression argument, use ordinary Kio syntax. For example,
+`:help` requests help. With an appropriate prefix operator and operand,
+`:norm :help` asks Kio to normalize an expression. Keep parsing, completion,
+highlighting and help consistent across the terminal and browser.
+
 ## REPL proof obligations
 
 For each new command, alias, session change or other inspector feature,

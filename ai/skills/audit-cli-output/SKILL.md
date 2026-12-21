@@ -198,6 +198,12 @@ The REPL inspector (`:scope`, `:doc`, `:ls`, type/normalize output),
 first-class output surfaces — hold them to B1/B2 and the
 surface-vocabulary rule.
 
+For [REPL command changes](../../topics/language-surface-tooling.md#repl-commands-and-expressions),
+try a command name that is also a valid operand of a `:` prefix operator.
+Check that the command keeps its meaning before and after the operator
+comes into scope. Exercise the same text as an expression with `:norm`
+and `:normalize`. An unknown command should give a command diagnostic.
+
 ### B4. Terminal behavior and redirected streams
 
 For changes to terminal dependencies or platform APIs in Kio’s command

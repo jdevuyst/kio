@@ -1,34 +1,45 @@
-# Exploring modules with `kio repl`
+# Trying ideas with `kio repl`
 
-`kio repl` opens an interactive prompt for *inspecting* the Kio modules in a directory. You load modules by their module path, ask for the type or purity of a value, read its documentation, print its canonical source, and follow cross-references between modules. It is the fastest way to answer "what is this, and where is it used?" without leaving the terminal.
+Run `kio repl` in any directory, even an empty one. You can define a function,
+try it on sample inputs and change it without creating a file. In a project,
+you can also use the modules under the current directory. You don't need a
+package file.
 
-This guide covers the inspector surface: the meta-commands, the synonym pairs, tab completion, auto-reload, and the slash module-path model. It works on any directory containing `.kio` modules; a `*.pkg.kio` package file is optional.
+## Start in scratch
 
-## What `kio repl` is — and is not
+The prompt starts in **scratch**, a module that belongs to this session.
+Try entering these lines one at a time.
 
-`kio repl` is run from a directory containing `.kio` modules:
-
-```text
-$ cd my-package
-$ kio repl
-kio repl — the module inspector
-3 modules available — `:load <module>` to bring one in (`:mods` lists what's loaded)
-type `:help` for commands, `:quit` to leave
-kio>
+```kio-repl
+kio> let sample = ();
+kio> pure fn current() -> . { sample }
+kio> :normalize current()
+()
+kio> pure fn next() -> . { () }
+kio> pure fn current() -> . { next() }
+kio> :source current
+pure fn current() { next() }
 ```
 
-No package file is required: a directory of loose `.kio` modules works, and an empty directory opens on a blank slate (the banner reads `(no modules in this directory)`). The REPL never loads anything at startup unless you pass a `<selector>` — you bring modules in explicitly with `:load`.
+A `let` at the prompt lasts until you remove it or end the session.
+A `let` inside a block stays in that block. You can also enter imports,
+types and functions using the same syntax as a source file.
 
-The prompt is two-line: above the `kio>` input symbol, the REPL renders the current module's path — or `(no module — :load <module-path> to begin)` before anything is loaded — so a bare-name query always shows which scope it resolves against. The transcripts in this guide elide that context line to stay compact.
+To change a definition, enter it again. Here the second `current` uses a
+helper defined later. Kio puts the declarations in dependency order and
+checks their callers again. Try replacing `next` with a call to `current`.
+Kio explains the cycle and keeps the working definitions.
 
-It is a module inspector, not a host runtime. Loading or refreshing a module checks the directory snapshot through parsing, operator folding and surface lowering, name resolution, and Lowered typechecking. Expression queries substitute recorded completions and validate the resulting Prime artifact. The shared query path may also simplify compound expressions; `:normalize` displays the resulting residual form through the compiler's host-independent reduction relation. The REPL therefore shows the same types and signatures as the compiler without executing the package against a host. `kio repl` is a typed lens onto a directory's modules, not a place to run programs.
+Try `:undef next`. Kio tells you that `current` still uses it. You can
+revise `current` first, or use `:undef -r next` to remove `next` and its
+callers together. Either way, `sample` survives. No command edits your files.
 
-Two consequences follow:
+The REPL simplifies expressions as far as it can without executing host
+code. For example, if a calculation needs a host function, you'll see the
+call that remains. Use `:t` to see the type or `:pure` to check whether a
+function or expression meets Kio's purity rules.
 
-- The prompt accepts **meta-commands and queries, but no definitions**. You cannot type a `fn` or an `import` clause; what you can type is a `:`-prefixed meta-command or a name or Kio expression to inspect. An expression is type-checked and may be simplified by the shared query path; `:normalize` displays that simplified form. It is never run against a host.
-- Every answer is **compiler-accurate**. `:t` shows a function's synthesized type; `:pure` applies the compiler's pure-function rule; `:signature` shows its declaration header; `:doc` renders the same documentation `kio doc build` would; `:source` prints exactly what `kio fmt` would; an expression typed on its own prints its type and the residual form the compiler uses for `equiv` checks.
-
-## A first session
+## Inspect a module
 
 Suppose the package — call it `my_package` — has a module `my_package/examples`. Its body declares two documented placeholder functions (the snippet below is that module body):
 
@@ -56,11 +67,11 @@ pub fn example_fn1(x: Int, y: Int) -> Int { mul(x, y) }
 pub fn example_fn2(x: Int, y: Int) -> Int { mul(x, y) }
 ```
 
-Load the module and ask about `example_fn1`:
+Enter the module and ask about `example_fn1`.
 
 ```text
-kio> :load my_package/examples
-loaded my_package/examples
+kio> :enter my_package/examples
+entered my_package/examples
 kio> :t example_fn1
 example_fn1 : (Int & Int) -> Int
 kio> :signature example_fn1
@@ -86,22 +97,23 @@ A `<name>` argument is resolved through the **current scope**: the items the cur
 
 | Command | What it does |
 |---------|--------------|
-| `:load <module-path>` | Load a module (and its `import`-clause dependencies) |
+| `:enter <module-path>` | Inspect a saved module, including its private names and operators |
 | `:signature <name>` | Print a name's declaration header |
 | `:source <name>` | Print a name's canonical source (header and body) |
 | `:t <name-or-expr>` | Print the synthesized type of a name or an expression |
 | `:pure <name-or-expr>` | Report whether a function or expression satisfies the compiler's purity rule |
 | `:normalize <expr>` | Show what the expression reduces to — the form the compiler uses when checking `equiv` proofs |
 | `:doc <name>` | Render a name's doc-comment and signature |
-| `:ls [-v] <module-path>` | List a loaded module's items (`-v` for full signatures) |
+| `:ls [-v] [<module-path>]` | Browse a module or alias without entering it. Use `-v` for full signatures |
 | `:mods` | List loaded modules — `*` marks the current one |
 | `:packages [<package>]` | List the `*.pkg.kio` packages, or view one's contract |
 | `:scope [-v]` | List everything in the current scope (`-v` for full signatures) |
-| `:unload <module-path>` | Remove a loaded module |
+| `:leave` | Return to scratch and drop temporary imports |
+| `:undef [-r] <name>` | Remove a scratch definition. Include its callers with `-r` |
 | `:which <name>` | Which loaded module declares a name |
 | `:refs <name>` | Every reference to a name across loaded modules |
 | `:help` | List the commands |
-| `:reset` | Drop every loaded module |
+| `:reset` | Clear scratch and leave the current module |
 | `:quit` | Leave the REPL (Ctrl-D also works) |
 
 `:signature`, `:source`, and `:t` are the **named-item query trio** — three fixed views of one named item: its declaration header, its full source, and the type of the value it binds. Kiodoc spells the same three as the `@signature` / `@source` / `@type` directives. They share the rendering of a selected declaration; Kiodoc's [directive arguments](../../specs/kiodoc.md#code-embedding-directives) retain their own lookup syntax.
@@ -132,8 +144,7 @@ Most commands have a short and a long spelling. Both are first-class — use whi
 
 | Short | Long | Short | Long |
 |-------|------|-------|------|
-| `:l` | `:load` | `:sig` | `:signature` |
-| `:u` | `:unload` | `:src` | `:source` |
+| `:sig` | `:signature` | `:src` | `:source` |
 | `:q` | `:quit` | `:t` | `:type` |
 | `:h` / `:?` | `:help` | `:norm` | `:normalize` |
 | `:ls` | `:list` | `:mods` | `:modules` |
@@ -246,28 +257,33 @@ mul(3[Int], 4[Int])
 
 An expression that does not parse, or does not type-check, reports the error and leaves the session unchanged. Invalid syntax keeps the “not a name or a Kio expression” guidance and adds the parser's explanation, with a marker pointing into the expression you submitted. The `<repl>` line and column refer to that expression, without the command prefix. Expression queries resolve names through the current scope, so load a module first; with nothing loaded, queries with short names have nothing to resolve against.
 
-`:t` and `:pure` accept both categories described above. `:normalize` accepts only an expression; `:load`, `:unload`, `:ls`, `:signature`, `:source`, `:doc`, `:which`, and `:refs` accept a name or fully-qualified item path. A slash-qualified item path is not a Kio expression: source code must import the item selectively or import its module under an alias and use `alias.item`. The REPL can still answer `:pure my_package/examples.example_fn1` without an import because that input uses `:pure`'s separate FQN/name branch. When a single-category command fails and the argument looks like the *other* category — a slash-qualified FQN handed to `:normalize`, or an expression like `1 + 2` handed to `:signature` — the error adds a one-line nudge toward the command that fits. The nudge is only a suggestion: a command that succeeds is never second-guessed, and the REPL never quietly switches commands on you.
+`:t` and `:pure` accept both categories described above. `:normalize` accepts only an expression; `:enter`, `:undef`, `:ls`, `:signature`, `:source`, `:doc`, `:which`, and `:refs` accept a name or fully-qualified item path. A slash-qualified item path is not a Kio expression: source code must import the item selectively or import its module under an alias and use `alias.item`. The REPL can still answer `:pure my_package/examples.example_fn1` without an import because that input uses `:pure`'s separate FQN/name branch. When a single-category command fails and the argument looks like the *other* category — a slash-qualified FQN handed to `:normalize`, or an expression like `1 + 2` handed to `:signature` — the error adds a one-line nudge toward the command that fits. The nudge is only a suggestion: a command that succeeds is never second-guessed, and the REPL never quietly switches commands on you.
 
-## The module-path model
+## Browse, import or enter
 
-Kio modules are named by a module path — `my_package/examples`, `my_package/util/text` — and `:load` takes that path, resolving it the same way an `import` clause does. Loading a module makes it the **current** module: a name typed on its own in subsequent commands resolves through its view.
+Use `:ls my_package/examples` to see the declarations without changing
+scope. To use a public function from scratch, enter
+`import my_package/examples as ex;`. You can now type `:ls ex` or
+`:t ex.example_fn1`.
 
-`:load` also pulls in dependencies. When a module's `import` clauses name other modules of the same package, those are loaded too — *implicitly*. `:mods` distinguishes the two:
+Use `:enter my_package/examples` to work in that module's scope. You can
+also start there with `kio repl my_package/examples`. A module path appears
+above `kio>` while you are visiting. In scratch you see just `kio>`.
 
-```text
-kio> :load my_package/app
-loaded my_package/app
-  pulled in: my_package/examples
-kio> :mods
-* my_package/app
-  my_package/examples (via my_package/app)
-```
+You can try expressions with the file's private functions and operators.
+The module is read-only. To define or replace a function, use `:leave`
+to return to scratch.
 
-The `*` marks the current module. `my_package/examples (via my_package/app)` is an implicit module — it was not named in a `:load`; it came along because `my_package/app` depends on it.
+Your scratch work stays intact during a visit. To use it, enter
+`import __scratch__ as s;` and refer to a scratch definition such as
+`s.sample`. This works even if scratch already imports the module you
+entered. Imports made during a visit last only for that visit. Use `:scope`
+to see which imports came from the file and which you added at the prompt.
+If a saved edit takes over an alias, Kio reports the new spelling of
+your temporary alias.
 
-The whole load is atomic. If the package does not typecheck, or a dependency cannot be found, `:load` reports the error and changes nothing — the session keeps whatever was loaded before.
-
-`:unload` respects the same structure. Unloading an implicit module is rejected — you unload its explicit referent instead, and any implicit dependency left with nothing depending on it is removed automatically. Loading the same path again switches the current module back to it; this is the natural gesture for moving focus between modules.
+A line starting with `:` is a REPL command. If your module defines a prefix
+operator starting with `:`, pass the expression to `:normalize` or `:t`.
 
 ## Tab completion
 
@@ -289,9 +305,9 @@ or Escape to dismiss the menu. A match beyond the first displayed portion is
 still reachable.
 
 ```text
-kio> :lo<Tab>
-kio> :load
-kio> :load my_package/<Tab>
+kio> :ent<Tab>
+kio> :enter
+kio> :enter my_package/<Tab>
 my_package/app   my_package/examples   my_package/util
 kio> :sig math/arith.(op _ +<Tab>
 kio> :sig math/arith.(op _ + _)
@@ -313,7 +329,15 @@ my_package/examples:
   pub fn example_fn3
 ```
 
-The `reloaded` line tells you the session picked up the change. If your edit introduced a type error, a diagnostic prints instead and the session keeps the last version that checked — a broken edit never silently discards a working session. Auto-reload is always on.
+The REPL checks saved changes before the next command, including changes to
+imported files. If the program fails to check, you get the diagnostic and
+can keep working with the last version that passed. Save a fix and try again.
+
+A valid save takes effect even if it breaks an experiment. For instance, if
+you rename a function that a scratch definition calls, `:scope` shows which
+definitions are unavailable. Use `:source` to read what you entered. Fix the
+name by entering the definition again, restore the function in your file or
+use `:undef` to remove the experiment. Unrelated work stays available.
 
 ## Highlighting
 

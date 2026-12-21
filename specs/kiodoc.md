@@ -900,8 +900,8 @@ The transcript omits the current-module line above each `kio>` prompt:
 
 ````markdown
 ```kio-repl
-kio> :load repl_example
-loaded repl_example
+kio> :enter repl_example
+entered repl_example
 kio> :type identity
 identity : [A] A -> A
 kio> :normalize identity(())

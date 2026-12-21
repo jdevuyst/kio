@@ -289,10 +289,13 @@ fn parser_context_value_arguments_work_with_or_without_current_types() {
             (file.clone(), source.clone()),
         ]);
         let mut session = crate::repl_core::session::Session::new_in_memory(root.clone(), files);
-        let loaded = crate::repl_core::commands::Command::Load("app/main".to_owned())
-            .run(&mut session, crate::repl_core::highlight::Palette::plain());
+        let loaded = crate::repl_core::commands::Command::Enter("app/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            crate::repl_core::highlight::Palette::plain(),
+        );
         assert!(
-            loaded.output.contains("loaded app/main"),
+            loaded.output.contains("entered app/main"),
             "{}",
             loaded.output
         );

@@ -409,7 +409,9 @@ pub(super) fn query_expr_for_repl(
     session: &mut Session,
     expr_src: &str,
 ) -> Result<ExprQueryResult, ReplExprQueryError> {
-    let expr_src = expr_src.trim();
+    let expanded = session.binding_expression(expr_src);
+    let expr_src = expanded.trim();
+    let session = session.expression_scope();
 
     let current = session
         .current()
@@ -518,7 +520,9 @@ pub(super) fn query_expr_purity_for_repl(
     session: &mut Session,
     expr_src: &str,
 ) -> Result<PurityVerdict, ReplExprQueryError> {
-    let expr_src = expr_src.trim();
+    let expanded = session.binding_expression(expr_src);
+    let expr_src = expanded.trim();
+    let session = session.expression_scope();
 
     let current = session
         .current()
@@ -952,7 +956,7 @@ fn fresh_wrapper_name(original: &str, expr_src: &str, start: u64) -> String {
 /// including runs inside malformed framing. False positives only make the
 /// private wrapper choose the next number; omitting a real identifier could
 /// cause capture.
-fn collect_identifiers(source: &str, occupied: &mut HashSet<String>) {
+pub(super) fn collect_identifiers(source: &str, occupied: &mut HashSet<String>) {
     match lex(source) {
         Ok(tokens) => {
             occupied.extend(tokens.into_iter().filter_map(|token| match token.kind {

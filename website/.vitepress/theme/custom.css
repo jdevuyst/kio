@@ -1118,6 +1118,10 @@ body {
   color: var(--kio-code-text);
 }
 
+.kiodoc-page pre > code.language-kio-repl {
+  padding: 12px;
+}
+
 .kiodoc-page table {
   display: block;
   overflow-x: auto;

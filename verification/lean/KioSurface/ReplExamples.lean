@@ -13,8 +13,20 @@ example : Inspect (.app (.lam .unit (.var 0)) (.app (.var 0) .unit)) (.app (.var
   apply Inspect.localStep (Step.beta ⟨_, .apply .external .unit⟩)
   exact .finish ⟨_, .apply .external .unit⟩
 
+example : needsReload [0] [0, 1] (fun _ => "USD") (fun _ => some "USD") := rfl
+example : needsReload [0] [0] (fun _ => "USD") (fun _ => some "EUR") := rfl
+example : needsReload [0] [0] (fun _ => "") (fun _ => none) := rfl
+
+#print axioms Kio.Repl.unchanged
 #print axioms Kio.Repl.closure
 #print axioms Kio.Repl.least
+#print axioms Kio.Repl.prerequisite
+#print axioms Kio.Repl.cycle
+#print axioms Kio.Repl.removal_closed
+#print axioms Kio.Repl.removal_maximal
+#print axioms Kio.Repl.unaffected
+#print axioms Kio.Repl.recovery
+#print axioms Kio.Repl.visit_isolated
 #print axioms Kio.Repl.add
 #print axioms Kio.Repl.unload
 #print axioms Kio.Repl.safe_unload

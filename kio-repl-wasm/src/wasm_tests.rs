@@ -6,7 +6,7 @@ export function exerciseLiteralInference(repl) {
   const check = (ok, message) => { if (!ok) throw new Error(message); };
   const turn = input => repl.eval(input).output.replace(/\x1b\[[0-9;]*m/g, '').trim();
   try {
-    check(turn(':load app').includes('loaded app'), 'load literal types');
+    check(turn(':enter app').includes('entered app'), 'load literal types');
     const ordinary = repl.complete('def', 3).candidates.find(item => item.label === 'default');
     check(ordinary !== undefined && ordinary.kind === 'fn', 'ordinary default completion');
     const queries = ['42[Int]', '42.0e0[Float]', '42.0E+3[Float]', '42.0[Float]', '42.0e-3[Float]', '.t[Bool]', 'default()',
@@ -51,7 +51,7 @@ export function exerciseReferenceOwnership(repl) {
   const check = (ok, label) => { if (!ok) throw new Error(label); };
   const turn = input => repl.eval(input).output.replace(/\x1b\[[0-9;]*m/g, '').trim();
   try {
-    check(turn(':load demo/main').includes('loaded demo/main'), 'load');
+    check(turn(':enter demo/main').includes('entered demo/main'), 'load');
     for (const [query, present, absent] of [
       ['truth', ['demo/a:', 'in fn literal_use'], ['demo/b:', 'shadow']],
       ['first.proof', ['demo/a:'], ['demo/b:']],
@@ -98,7 +98,7 @@ export function exerciseTrailingBlocks(repl) {
     return clean(result.output);
   };
   try {
-    check(turn(':load app').includes('loaded app'), 'fixture load');
+    check(turn(':enter app').includes('entered app'), 'fixture load');
     const macroColor = '\x1b[38;2;86;182;194m';
     check(repl.highlight(':normalize packet { () }', 0).includes(macroColor + 'packet'), 'retained macro highlight');
     check(!repl.highlight(':normalize .(packet: . -> .) { packet(()) }', 0).includes(macroColor + 'packet'), 'ordinary parameter shadows macro highlight');
@@ -158,7 +158,7 @@ export function exerciseSelectors(repl) {
   const check = (ok, label) => { if (!ok) throw new Error(label); };
   const clean = value => value.replace(/\x1b\[[0-9;]*m/g, '').trim();
   try {
-    check(clean(repl.eval(':load demo/main').output).includes('loaded demo/main'), 'load');
+    check(clean(repl.eval(':enter demo/main').output).includes('entered demo/main'), 'load');
     const listing = repl.eval(':ls demo/ops').output;
     for (const keyword of ['op', 'op_var']) {
       check(listing.includes(`\x1b[38;2;229;192;123mpub\x1b[0m \x1b[38;2;229;192;123m${keyword}\x1b[0m`), `${keyword} listing colors`);
@@ -227,7 +227,7 @@ export function exerciseTypeOnlyValues(repl) {
     return result.output.replace(/\x1b\[[0-9;]*m/g, '').trim();
   };
   try {
-    check(turn(':load app').includes('loaded app'), 'fixture load');
+    check(turn(':enter app').includes('entered app'), 'fixture load');
     for (const [input, expected] of [
       [':type mark', 'mark : [A] .'],
       [':type .[B] { () }', '.[B] { () } : [B] .'],
@@ -280,7 +280,7 @@ pub fn type_only_values_cross_public_javascript_boundaries() {
 #[wasm_bindgen(inline_js = r#"
 export function exerciseInspection(repl) {
   try {
-    repl.eval(':load app');
+    repl.eval(':enter app');
     for (const [input, kind] of [[':sig identity', 'pure fn'], [':sig emit', 'host fn'], [':sig Text', 'host type'], [':sig inspect', 'macro']]) {
       const item = repl.complete(input, input.length).candidates.find(item => item.label === input.slice(5));
       if (!item || item.kind !== kind || !item.detail.includes(kind)) throw new Error(`${input}: ${JSON.stringify(item)}`);

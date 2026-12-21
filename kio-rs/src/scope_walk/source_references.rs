@@ -186,6 +186,31 @@ impl<'a> SourceBindingIndex<'a> {
             .map(|entry| entry.origin.clone())
     }
 
+    /// Resolve a scratch use before its declaration order is known. The
+    /// ordinary lexical walk still wins, including local shadowing and
+    /// imported names. Only a free, unqualified name can form a new edge
+    /// to a later declaration. File lookup never uses this fallback.
+    #[cfg(feature = "repl-core")]
+    pub(crate) fn scratch_dependency(&self, reference: &SourceReference) -> Option<(usize, usize)> {
+        if reference.declaration || reference.path.contains('.') {
+            return None;
+        }
+        let caller = self.active_item(reference.span.start)?;
+        let helper = match self.origin(reference) {
+            Some(CandidateOrigin::Declaration(span)) => self.active_item(span.start)?,
+            Some(_) => return None,
+            None => {
+                let slot = match reference.kind {
+                    SourceNameKind::Value | SourceNameKind::Macro => 0,
+                    SourceNameKind::Type => 1,
+                    SourceNameKind::Equiv => return None,
+                };
+                self.declarations[slot].get(&reference.path)?.first()?.item
+            }
+        };
+        Some((caller, helper))
+    }
+
     pub(crate) fn origin(&self, reference: &SourceReference) -> Option<CandidateOrigin> {
         if reference.declaration {
             return Some(CandidateOrigin::Declaration(reference.span));

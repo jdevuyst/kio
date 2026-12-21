@@ -251,6 +251,24 @@ and documentation generation. The language server brings diagnostics,
 completion, navigation, and refactoring into the editor. Validated examples in
 [Kiodoc](docs/guides/kiodoc.md) connect explanations to checked Kio code.
 
+### Interactive exploration
+
+A programmer refining a discount rule should be able to keep a sample order in
+the [REPL](docs/guides/repl.md), edit the rule in a source file, and try the
+same call after each save.
+
+Each session has a scratch module. Users can revise a definition there and see
+the effect on other scratch definitions that use it, even those entered
+earlier. Entering a source module lets users try expressions in its scope,
+including its private names and operators. The module is read-only at the
+prompt. Leaving it returns users to their scratch work.
+
+The saved program’s validity and meaning are independent of the session. The
+REPL automatically reloads valid changes, even when they break a scratch
+definition or conflict with an import made at the prompt. It preserves the
+user’s work and explains how to repair it. If the saved program itself fails
+to check, the REPL reports the error and keeps the last version that checked.
+
 ## Inspection without a host implementation
 
 Users should be able to inspect and reason about Kio logic without first

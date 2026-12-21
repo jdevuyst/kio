@@ -4,7 +4,7 @@ work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 cp workdir/main.kio "$work/main.kio"
 (
     cd "$work"
-    printf '%s\n' ':load main' ':quit' | "$KIO_BIN" repl >stdout 2>stderr
+    printf '%s\n' ':enter main' ':quit' | "$KIO_BIN" repl >stdout 2>stderr
 )
 cmp workdir/main.kio "$work/main.kio"
 for stream in stdout stderr; do

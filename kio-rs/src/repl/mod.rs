@@ -1,19 +1,7 @@
-//! `kio repl` — the typecheck-only module inspector.
+//! Terminal prompt for scratch definitions and read-only module visits.
 //!
-//! `kio repl` opens an interactive prompt for inspecting the Kio
-//! modules in a directory: load them by module path, query types, read
-//! doc-comments, print canonical source, browse, and navigate
-//! cross-references. It is a thin presentation layer over the Rust
-//! frontend, the LSP analysis services, and the Kiodoc renderer — it
-//! runs each module through parse / desugar / label lowering / typecheck /
-//! macro expansion, but never executes it against a host.
-//!
-//! Each turn is either a `:`-prefixed meta-command or a bare Kio
-//! expression. A bare *name* routes to `:doc` (its doc-comment +
-//! signature); a bare *compound expression* routes to `:normalize`
-//! (its residual normal form). Either way a dim footer advertises the
-//! other commands applicable to the input. The REPL never runs code —
-//! an expression query returns the compiler's normalized residual form.
+//! Both interactive and piped commands recheck changed sources before
+//! dispatch. Expressions use the compiler's host-independent evaluator.
 //!
 //! ## Shared Core
 //!
@@ -35,8 +23,6 @@
 //!   driving tab completion and live input highlighting.
 //! - [`prompt`] — the reedline [`Prompt`](reedline::Prompt) rendering
 //!   the module-aware `kio[<module>]> ` prompt.
-//! - [`watch`] — the debounced package-directory watcher behind
-//!   auto-reload.
 //!
 //! ## Loop
 //!
@@ -49,10 +35,7 @@
 //!    driving the REPL) reads lines with `BufRead` directly, since
 //!    reedline unconditionally tries to put the terminal in raw mode
 //!    and errors on a pipe.
-//! 3. Read a line. Once a line is in hand — but before the command
-//!    runs — drain the auto-reload watcher: a `.kio` file that
-//!    changed while the user was at the prompt is re-typechecked
-//!    first, so the command sees current contents.
+//! 3. Check for changes to the saved program before answering the command.
 //! 4. Parse the line into a [`commands::Command`] and run it. Both
 //!    branches share the [`dispatch_line`] helper so they cannot
 //!    drift.
@@ -60,7 +43,6 @@
 
 pub mod completion;
 pub mod prompt;
-pub mod watch;
 
 use std::io::{BufRead, IsTerminal};
 use std::path::PathBuf;
@@ -73,12 +55,12 @@ use reedline::{
 
 use crate::ExitCode;
 
+use crate::repl_core::Prompt;
 use crate::repl_core::commands::{Command, parse_command};
 use crate::repl_core::highlight::Palette;
 use crate::repl_core::session::Session;
 use completion::{NameSet, ReplCompleter, ReplHighlighter, ReplHinter, ReplValidator};
 use prompt::{CurrentModule, KioPrompt};
-use watch::Watcher;
 
 /// The capacity (max entries) of the file-backed REPL history, the
 /// reedline analogue of rustyline's default history length.
@@ -120,19 +102,18 @@ const HELP_TEMPLATE: &str = "Usage: kio repl [--linger[=DURATION]] [<selector>..
 
 Use --linger to share saved-file analysis with kio check. An explicit
 duration such as --linger=5m changes the idle timeout. The prompt keeps
-its own loaded modules. See {base}/docs/guides/settings.md.
+its own scratch definitions. See {base}/docs/guides/settings.md.
 
-Open the Kio module inspector — an interactive prompt for loading
-modules from the current directory by their module path (FQN) and
-querying types, docs, and cross-references.
+Try expressions, define functions and inspect modules in the current
+directory. No package file or host implementation is required.
 
-`kio repl` runs on the module tree rooted at the current directory; a
-`*.pkg.kio` package file is optional. It opens on a blank slate — no
-modules are loaded at startup. Use `:load <module>` to bring a module
-in by its module path (a module name like `op/main`); pass one or more
-`<selector>` arguments to load specific modules at startup instead.
-Type `:help` at the prompt for the command list. The inspector
-type-checks each loaded module but does not execute it against a host.
+Start in scratch or give a module path such as op/main to inspect that
+module. You can also use a filename or file stem. With several selectors,
+the last selected module supplies the current scope.
+
+Use `:ls op/main` to browse a module, `:enter op/main` to try expressions
+in its scope, and `:leave` to return to scratch. Type `:help` for more
+commands. Saved changes are checked before the next command.
 
 Options:
   -h, --help    Show this help and exit.
@@ -202,7 +183,7 @@ pub fn run(args: &[String]) -> ExitCode {
 /// The REPL loop.
 ///
 /// Shared startup (palette, session, name set, current-module cell,
-/// watcher, initial load, banner) runs once; then the loop branches on
+/// initial load, banner) runs once; then the loop branches on
 /// whether stdin is a terminal. An **interactive** stdin gets the full
 /// reedline line editor; a **piped** stdin (a transcript over a pipe —
 /// smoke tests, CI harnesses, agents driving the prompt) reads with
@@ -225,16 +206,12 @@ fn run_loop(
     // state-changing command.
     let current_module: CurrentModule = Arc::new(Mutex::new(None));
 
-    // The auto-reload watcher. Best effort — `None` just means the
-    // session runs without auto-reload.
-    let watcher = Watcher::start(&package_root);
-
     // Bring up the package analysis so we can resolve selectors (and
     // know what to print on the banner) before the prompt opens. A
     // selector-mismatch fails fast at the usage code (the user
     // explicitly asked for a module that isn't there); a type-check
     // failure leaves the REPL interactive so the user can fix the
-    // problem and `:load` manually.
+    // problem and `:enter` manually.
     let first = match linger.map(|option| option.start(&package_root)).transpose() {
         Ok(request) => request,
         Err(code) => return code,
@@ -257,13 +234,13 @@ fn run_loop(
     let available = session.package_module_paths();
     print_banner(banner_loaded.as_deref(), &available);
     if banner_loaded.is_some() {
-        refresh_session_state(&session, &name_set, &current_module);
+        refresh_session_state(&session, &Prompt::default(), &name_set, &current_module);
     }
 
     if std::io::stdin().is_terminal() {
-        run_loop_interactive(session, palette, name_set, current_module, watcher.as_ref())
+        run_loop_interactive(session, palette, name_set, current_module)
     } else {
-        run_loop_piped(session, palette, name_set, current_module, watcher.as_ref())
+        run_loop_piped(session, palette, name_set, current_module)
     }
 }
 
@@ -276,8 +253,8 @@ fn run_loop_interactive(
     palette: Palette,
     name_set: Arc<Mutex<NameSet>>,
     current_module: CurrentModule,
-    watcher: Option<&Watcher>,
 ) -> ExitCode {
+    let mut prompt = Prompt::default();
     // File-backed history persists across sessions. A construction
     // failure (no writable history dir) is non-fatal — fall back to an
     // in-memory editor so the REPL still opens. The history file format
@@ -317,10 +294,10 @@ fn run_loop_interactive(
             Ok(Signal::Success(line)) => {
                 let keep_running = dispatch_line(
                     &mut session,
+                    &mut prompt,
                     palette,
                     &name_set,
                     &current_module,
-                    watcher,
                     &line,
                 );
                 if !keep_running {
@@ -381,8 +358,8 @@ fn run_loop_piped(
     palette: Palette,
     name_set: Arc<Mutex<NameSet>>,
     current_module: CurrentModule,
-    watcher: Option<&Watcher>,
 ) -> ExitCode {
+    let mut prompt = Prompt::default();
     let stdin = std::io::stdin();
     let mut handle = stdin.lock();
     // The gathered input: physical lines joined with `\n`, accumulated
@@ -399,10 +376,10 @@ fn run_loop_piped(
                 if !gathered.trim().is_empty() {
                     dispatch_line(
                         &mut session,
+                        &mut prompt,
                         palette,
                         &name_set,
                         &current_module,
-                        watcher,
                         &gathered,
                     );
                 }
@@ -436,10 +413,10 @@ fn run_loop_piped(
                 let input = std::mem::take(&mut gathered);
                 let keep_running = dispatch_line(
                     &mut session,
+                    &mut prompt,
                     palette,
                     &name_set,
                     &current_module,
-                    watcher,
                     &input,
                 );
                 if !keep_running {
@@ -459,7 +436,7 @@ fn run_loop_piped(
 
 /// Process one input line — the shared body of both loops.
 ///
-/// Trims the line, drains the auto-reload watcher, parses and runs the
+/// Trims the line, checks for saved changes, parses and runs the
 /// command, prints its output, and refreshes the session state after a
 /// state-changing command. Returns whether the loop should keep
 /// running (`false` after `:quit`). An empty line is a no-op that keeps
@@ -470,10 +447,10 @@ fn run_loop_piped(
 /// here for identical handling.
 fn dispatch_line(
     session: &mut Session,
+    prompt: &mut Prompt,
     palette: Palette,
     name_set: &Arc<Mutex<NameSet>>,
     current_module: &CurrentModule,
-    watcher: Option<&Watcher>,
     line: &str,
 ) -> bool {
     let trimmed = line.trim();
@@ -481,31 +458,16 @@ fn dispatch_line(
         return true;
     }
 
-    // Drain the watcher *after* the line is read but *before* the
-    // command runs: a `.kio` file that changed while the user was at
-    // the prompt is re-typechecked first, so the command sees current
-    // contents. The `reloaded …` line prints ahead of the command's
-    // own output.
-    //
-    // A bare watcher event isn't enough on its own —
-    // `notify_debouncer_mini` fires on every metadata bump, including
-    // touches and atomic re-writes of identical bytes. Cross-check
-    // against the fingerprint cache so a phantom event doesn't drive a
-    // redundant re-typecheck or a misleading `reloaded` line.
-    if let Some(w) = watcher
-        && w.drain()
-    {
-        let changed = session.detect_source_changes();
-        if !changed.is_empty() {
-            handle_auto_reload(session, palette, &changed);
-            refresh_session_state(session, name_set, current_module);
-        }
+    let changed = session.detect_source_changes();
+    if !changed.is_empty() {
+        handle_auto_reload(session, prompt, &changed);
+        refresh_session_state(session, prompt, name_set, current_module);
     }
 
     match parse_command(trimmed) {
         Ok(cmd) => {
             let state_changing = is_state_changing(&cmd);
-            let outcome = cmd.run(session, palette);
+            let outcome = cmd.run(session, prompt, palette);
             if !outcome.output.is_empty() {
                 println!("{}", outcome.output);
             }
@@ -513,7 +475,7 @@ fn dispatch_line(
                 return false;
             }
             if state_changing {
-                refresh_session_state(session, name_set, current_module);
+                refresh_session_state(session, prompt, name_set, current_module);
             }
         }
         Err(e) => {
@@ -524,10 +486,17 @@ fn dispatch_line(
 }
 
 /// Whether a command changes session state in a way that affects the
-/// completion name set or the current module (`:load` / `:unload` /
+/// completion name set or the current module (`:enter` / `:leave` /
 /// `:reset`).
 fn is_state_changing(cmd: &Command) -> bool {
-    matches!(cmd, Command::Load(_) | Command::Unload(_) | Command::Reset)
+    matches!(
+        cmd,
+        Command::Enter(_)
+            | Command::Leave
+            | Command::Reset
+            | Command::Expr(_)
+            | Command::Undef { .. }
+    )
 }
 
 /// Refresh the shared session state the line editor reads: the
@@ -538,6 +507,7 @@ fn is_state_changing(cmd: &Command) -> bool {
 /// [`NameSet::from_session`] the browser wrapper also uses.
 fn refresh_session_state(
     session: &Session,
+    prompt: &Prompt,
     name_set: &Arc<Mutex<NameSet>>,
     current_module: &CurrentModule,
 ) {
@@ -546,34 +516,37 @@ fn refresh_session_state(
         .lock()
         .expect("current-module mutex not poisoned") = current_module_of(session);
 
-    *name_set.lock().expect("name-set mutex not poisoned") = NameSet::from_session(session);
+    *name_set.lock().expect("name-set mutex not poisoned") =
+        NameSet::from_session(prompt.scope(session));
 }
 
-/// Re-typecheck after a watched file changed, printing the
-/// `reloaded …` line on success or a diagnostic on failure.
-///
-/// `changed` is the set of slash module paths the change detector
-/// identified as having had their source change since the last
-/// refresh — the `reloaded …` line names *those* modules, not the
-/// explicitly-loaded set, so the user sees what actually moved.
-/// (When a changed module isn't currently loaded, the line still
-/// prints; the package was re-typechecked and that's worth saying.)
-///
-/// On failure the session keeps its prior analysis — the
-/// auto-reload contract is that a broken edit never silently
-/// discards a working session.
+/// Publish the new program only after checking all its sources together.
 fn handle_auto_reload(
     session: &mut Session,
-    _palette: Palette,
+    prompt: &mut Prompt,
     changed: &std::collections::BTreeSet<String>,
 ) {
+    let visiting = current_module_of(session);
     match session.refresh() {
         Ok(()) => {
             let joined: Vec<String> = changed.iter().cloned().collect();
             println!("reloaded {}", joined.join(", "));
+            if let Some(module) = visiting
+                && session.module(&module).is_none()
+            {
+                session.leave();
+                println!("module `{module}` is gone. Back in scratch");
+            }
+            for notice in prompt.recheck(session) {
+                eprintln!("{notice}");
+            }
         }
         Err(failure) => {
-            eprintln!("reload failed — keeping the previous version:");
+            if session.analysis().is_some() {
+                eprintln!("reload failed — keeping the previous version:");
+            } else {
+                eprintln!("reload failed:");
+            }
             crate::cmd::check::report_analysis_failure(&failure);
         }
     }
@@ -588,9 +561,9 @@ fn handle_auto_reload(
 /// the initial analysis failed (the error was already printed).
 /// `available` is every module the directory's analysis discovered
 /// (loaded or not); the banner reports its count and how to bring one
-/// in, so the user knows what is there to `:load`.
+/// in, so the user knows what is there to `:enter`.
 fn print_banner(loaded: Option<&[String]>, available: &[String]) {
-    println!("kio repl — the module inspector");
+    println!("kio repl — interactive Kio");
     let color = crate::diagnostic::ColorMode::for_stdout();
     match loaded {
         // A startup selector loaded a subset — name them.
@@ -606,9 +579,9 @@ fn print_banner(loaded: Option<&[String]>, available: &[String]) {
                 let count = available.len();
                 let noun = if count == 1 { "module" } else { "modules" };
                 println!(
-                    "{count} {noun} available — {} to bring one in ({} lists what's loaded)",
-                    crate::diagnostic::style_inline_code("`:load <module>`", color),
-                    crate::diagnostic::style_inline_code("`:mods`", color)
+                    "{count} {noun} available — {} to inspect a module ({} lists its declarations)",
+                    crate::diagnostic::style_inline_code("`:enter <module>`", color),
+                    crate::diagnostic::style_inline_code("`:ls <module>`", color)
                 );
             }
         }
@@ -624,7 +597,7 @@ fn print_banner(loaded: Option<&[String]>, available: &[String]) {
 /// modules and load them into `session`.
 ///
 /// **Blank-slate startup.** With no selectors, nothing is loaded —
-/// the REPL opens empty and the user brings modules in with `:load`.
+/// the REPL opens empty and the user brings modules in with `:enter`.
 /// With one or more selectors, each must match a module: matching is
 /// by the module's slash path (`op/main`), by the filename of the
 /// module's `.kio` file (with or without the `.kio` extension), or by
@@ -644,7 +617,7 @@ fn initial_load(
     // Refresh first — this analyses the directory's modules and
     // populates the available-module list (the banner reads it, and
     // selector resolution needs it). A type error leaves the REPL
-    // interactive (the user can fix the source and `:load` after), but
+    // interactive (the user can fix the source and `:enter` after), but
     // skip the auto-load: it would just print the same error N times.
     if let Err(failure) = session.refresh_with(first.as_ref()) {
         return Err(InitialLoadError::PackageBroken(format!(
@@ -657,7 +630,7 @@ fn initial_load(
     }
 
     // Blank slate: with no selectors, load nothing. The user brings
-    // modules in with `:load`.
+    // modules in with `:enter`.
     if selectors.is_empty() {
         return Ok(Vec::new());
     }
@@ -692,16 +665,16 @@ fn initial_load(
         chosen
     };
 
-    // Load each target. Each `:load` re-runs `refresh()`; we already
+    // Load each target. Each `:enter` re-runs `refresh()`; we already
     // did that once, so the subsequent ones are mostly cache hits.
     let palette = Palette::plain();
     let mut loaded: Vec<String> = Vec::new();
     for module_path in &targets {
-        // `cmd_load` returns a status string we don't display at
+        // `cmd_enter` returns a status string we don't display at
         // startup — the banner enumerates the result, so a per-module
         // "loaded X" line would be noise. We still need its planning
         // to run, so call it for the side effect.
-        let _ = crate::repl_core::commands::cmd_load_for_startup(session, module_path, palette);
+        let _ = crate::repl_core::commands::cmd_enter_for_startup(session, module_path, palette);
         if session.module(module_path).is_some() {
             loaded.push(module_path.clone());
         }
@@ -787,8 +760,8 @@ mod tests {
 
     #[test]
     fn is_state_changing_classifies_commands() {
-        assert!(is_state_changing(&Command::Load("x".to_owned())));
-        assert!(is_state_changing(&Command::Unload("x".to_owned())));
+        assert!(is_state_changing(&Command::Enter("x".to_owned())));
+        assert!(is_state_changing(&Command::Leave));
         assert!(is_state_changing(&Command::Reset));
         // Query commands do not change the name set.
         assert!(!is_state_changing(&Command::Mods));
@@ -812,14 +785,9 @@ mod tests {
 
     #[test]
     fn current_module_of_is_none_for_fresh_session() {
-        // A fresh session has no current module → the cell is `None`,
-        // and the prompt's context line is the no-module hint above the
-        // bare `kio> ` symbol.
         let session = Session::new(PathBuf::from("/tmp/pkg"));
         assert_eq!(current_module_of(&session), None);
-        let prompt = rendered_prompt(None);
-        assert!(prompt.contains("(no module —"), "got: {prompt}");
-        assert!(prompt.ends_with("\nkio> "), "got: {prompt}");
+        assert_eq!(rendered_prompt(None), "kio> ");
     }
 
     #[test]

@@ -241,10 +241,13 @@ fn parser_context_repl_argument_uses_the_written_delimiter() {
         ),
     ]);
     let mut session = Session::new_in_memory(root, files);
-    let loaded = crate::repl_core::commands::Command::Load("app/main".to_owned())
-        .run(&mut session, crate::repl_core::highlight::Palette::plain());
+    let loaded = crate::repl_core::commands::Command::Enter("app/main".to_owned()).run(
+        &mut session,
+        &mut crate::repl_core::Prompt::default(),
+        crate::repl_core::highlight::Palette::plain(),
+    );
     assert!(
-        loaded.output.contains("loaded app/main"),
+        loaded.output.contains("entered app/main"),
         "{}",
         loaded.output
     );
@@ -332,10 +335,13 @@ fn parser_context_repl_argument_uses_the_written_delimiter() {
             .iter()
             .any(|item| item.label == "Item")
     );
-    let loaded = crate::repl_core::commands::Command::Load("app/poly".to_owned())
-        .run(&mut session, crate::repl_core::highlight::Palette::plain());
+    let loaded = crate::repl_core::commands::Command::Enter("app/poly".to_owned()).run(
+        &mut session,
+        &mut crate::repl_core::Prompt::default(),
+        crate::repl_core::highlight::Palette::plain(),
+    );
     assert!(
-        loaded.output.contains("loaded app/poly"),
+        loaded.output.contains("entered app/poly"),
         "{}",
         loaded.output
     );

@@ -326,9 +326,12 @@ pure fn main() -> . {
         files.insert(root.join("main.kio"), module.to_owned());
         let mut session = crate::repl_core::session::Session::new_in_memory(root, files);
 
-        let loaded = crate::repl_core::commands::Command::Load("main".to_owned())
-            .run(&mut session, crate::repl_core::highlight::Palette::plain());
-        assert!(loaded.output.contains("loaded main"), "{}", loaded.output);
+        let loaded = crate::repl_core::commands::Command::Enter("main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            crate::repl_core::highlight::Palette::plain(),
+        );
+        assert!(loaded.output.contains("entered main"), "{}", loaded.output);
 
         let queried = crate::repl_core::expr_query::query_expr(&mut session, "main()")
             .unwrap_or_else(|_| panic!("in-memory REPL should evaluate main()"));

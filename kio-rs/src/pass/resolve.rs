@@ -772,9 +772,15 @@ pub(crate) fn type_rec_component_order(analysis: &TypeRecAnalysis) -> Vec<usize>
         }
     }
 
-    let mut state = vec![0; analysis.components.len()];
-    let mut order = Vec::with_capacity(analysis.components.len());
-    for start in 0..analysis.components.len() {
+    dependency_order(&dependencies).expect("the graph of strongly connected components is acyclic")
+}
+
+/// Visit prerequisites before their users, trying siblings in source order.
+/// On a back edge return the cycle in edge order, repeating its first node.
+pub(crate) fn dependency_order(dependencies: &[Vec<usize>]) -> Result<Vec<usize>, Vec<usize>> {
+    let mut state = vec![0; dependencies.len()];
+    let mut order = Vec::with_capacity(dependencies.len());
+    for start in 0..dependencies.len() {
         if state[start] != 0 {
             continue;
         }
@@ -789,13 +795,22 @@ pub(crate) fn type_rec_component_order(analysis: &TypeRecAnalysis) -> Vec<usize>
             }
             let dependency = dependencies[*component][*next];
             *next += 1;
+            if state[dependency] == 1 {
+                let mut cycle: Vec<_> = stack
+                    .iter()
+                    .map(|&(index, _)| index)
+                    .skip_while(|&index| index != dependency)
+                    .collect();
+                cycle.push(dependency);
+                return Err(cycle);
+            }
             if state[dependency] == 0 {
                 state[dependency] = 1;
                 stack.push((dependency, 0));
             }
         }
     }
-    order
+    Ok(order)
 }
 
 fn type_rec_member_item<P: Phase>(member: TypeRecMember<P>) -> Item<P> {

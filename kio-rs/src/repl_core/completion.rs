@@ -21,7 +21,7 @@
 //!    [`canonical_name`](crate::repl_core::commands::canonical_name) and
 //!    looks the
 //!    [`CompletionShape`](crate::repl_core::commands::CompletionShape) up:
-//!    module paths for `:load`, item names / FQNs (plus operators /
+//!    module paths for `:enter`, item names / FQNs (plus operators /
 //!    builtins for the wider shapes) for the name commands.
 //! 2. **In-scope identifier candidates**, at an expression position — a
 //!    bare (non-`:`) prompt line or an expression argument to a query. These come
@@ -83,7 +83,7 @@ pub struct Candidate {
 pub enum CandidateKind {
     /// A `:command` spelling.
     Command,
-    /// A module path (`:load` / `:unload` / `:ls`).
+    /// A module path (`:enter` / `:leave` / `:ls`).
     Module,
     /// A declared item, by its declaration kind.
     Item(ItemKind),
@@ -599,6 +599,7 @@ fn scope_kind_of_item(kind: ItemKind) -> Option<ScopeKind> {
         | ItemKind::Op
         | ItemKind::Equiv => Some(ScopeKind::Function),
         ItemKind::Newtype | ItemKind::HostType | ItemKind::TypeAlias => Some(ScopeKind::Type),
+        ItemKind::Binding => Some(ScopeKind::Variable),
         ItemKind::Literal => Some(ScopeKind::Constant),
     }
 }
@@ -609,6 +610,7 @@ fn scope_kind_of_item(kind: ItemKind) -> Option<ScopeKind> {
 /// in its description column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemKind {
+    Binding,
     Fn,
     PureFn,
     HostFn,
@@ -625,6 +627,7 @@ impl ItemKind {
     /// A short, stable machine tag for the item kind.
     fn tag(self) -> &'static str {
         match self {
+            ItemKind::Binding => "let",
             ItemKind::Fn => "fn",
             ItemKind::PureFn => "pure fn",
             ItemKind::HostFn => "host fn",
@@ -649,6 +652,7 @@ impl ItemKind {
 /// the match stays exhaustive over [`ItemKind`].
 fn kind_label(kind: ItemKind, vis_pub: bool) -> &'static str {
     match kind {
+        ItemKind::Binding => "let",
         ItemKind::Fn if vis_pub => "pub fn",
         ItemKind::Fn => "fn",
         ItemKind::PureFn if vis_pub => "pub pure fn",
@@ -769,6 +773,7 @@ impl NameSet {
         let modules: Vec<ModuleEntry> = session
             .package_module_paths()
             .into_iter()
+            .filter(|path| !session.is_scratch(path))
             .map(|path| {
                 let is_loaded = loaded_paths.contains(path.as_str());
                 let (item_count, import_count) = match session.module(&path) {
@@ -791,17 +796,41 @@ impl NameSet {
         let mut imports_comptime = false;
         for m in session.modules_in_load_order() {
             for entry in crate::doc_entry::documented_items_module(&m.module) {
-                let Some(signature) = inspection_signature(&entry) else {
+                let Some(signature) = session
+                    .binding(&m.path, entry.name())
+                    .map(|v| v.signature.clone())
+                    .or_else(|| inspection_signature(&entry))
+                else {
                     continue;
                 };
-                let key = (m.path.clone(), entry.name().to_owned());
+                let key = (
+                    session.module_label(&m.path).to_owned(),
+                    entry.name().to_owned(),
+                );
                 signatures
                     .entry(key)
                     .and_modify(|value| *value = None)
                     .or_insert(Some(signature));
             }
             for item in &m.module.items {
-                collect_item(&m.path, item, &mut items, &mut operators);
+                if let crate::ast::Item::FnDef(f) = item
+                    && session.binding(&m.path, &f.name).is_some()
+                {
+                    items.push(ItemEntry {
+                        short_name: f.name.clone(),
+                        fqn: format!("{}.{}", session.module_label(&m.path), f.name),
+                        kind: ItemKind::Binding,
+                        source_module: session.module_label(&m.path).to_owned(),
+                        vis_pub: false,
+                    });
+                } else {
+                    collect_item(
+                        session.module_label(&m.path),
+                        item,
+                        &mut items,
+                        &mut operators,
+                    );
+                }
             }
             imports_intrinsics |= m
                 .module
@@ -881,6 +910,13 @@ impl NameSet {
                             candidate.kind = crate::scope_walk::CandidateKind::Constant;
                         }
                     }
+                    if matches!(
+                        candidate.origin,
+                        crate::scope_walk::CandidateOrigin::Declaration(_)
+                    ) && session.binding(current, &candidate.label).is_some()
+                    {
+                        candidate.kind = crate::scope_walk::CandidateKind::Variable;
+                    }
                     let detail = match &candidate.origin {
                         crate::scope_walk::CandidateOrigin::Import {
                             provider, source, ..
@@ -888,7 +924,10 @@ impl NameSet {
                             .get(&(provider.clone(), source.clone()))
                             .and_then(Clone::clone),
                         crate::scope_walk::CandidateOrigin::Declaration(_) => signatures
-                            .get(&(current.to_owned(), candidate.label.clone()))
+                            .get(&(
+                                session.module_label(current).to_owned(),
+                                candidate.label.clone(),
+                            ))
                             .and_then(Clone::clone),
                         _ => None,
                     };
@@ -935,14 +974,17 @@ impl NameSet {
         let mut selector_scope = std::collections::BTreeSet::new();
         if let Some(current) = session.current().and_then(|path| session.module(path)) {
             for op in &operators {
-                if op.source_module == current.path {
+                if op.source_module == session.module_label(&current.path) {
                     selector_scope.insert((op.source_module.clone(), op.grammar.clone()));
                 }
             }
             for import in &current.module.imports {
                 match &import.kind {
                     crate::ast::ImportKind::Qualified { path, alias, .. } => {
-                        aliases.insert(alias.clone(), path.segments.join("/"));
+                        aliases.insert(
+                            alias.clone(),
+                            session.module_label(&path.segments.join("/")).to_owned(),
+                        );
                     }
                     crate::ast::ImportKind::Selective { from, items } => {
                         for item in items {
@@ -1786,7 +1828,7 @@ mod tests {
 
     #[test]
     fn first_token_strips_colon_and_leading_whitespace() {
-        assert_eq!(first_token(":load pkg/a"), "load");
+        assert_eq!(first_token(":enter pkg/a"), "enter");
         assert_eq!(first_token("   :t foo"), "t");
         assert_eq!(first_token(":mods"), "mods");
         assert_eq!(first_token("foo bar"), "foo");
@@ -1801,7 +1843,7 @@ mod tests {
         assert_eq!(expression_input_start(":pure .[A"), Some(6));
         assert_eq!(expression_input_start(":normalize .[A"), Some(11));
         assert_eq!(expression_input_start(":norm .[A"), Some(6));
-        assert_eq!(expression_input_start(":load .[A"), None);
+        assert_eq!(expression_input_start(":enter .[A"), None);
         assert_eq!(expression_input_start(":source .[A"), None);
         assert_eq!(expression_input_start(":t"), None);
     }
@@ -1845,9 +1887,9 @@ mod tests {
 
     #[test]
     fn complete_command_at_line_start() {
-        let completion = run(&NameSet::default(), ":lo", 3);
+        let completion = run(&NameSet::default(), ":en", 3);
         assert_eq!(completion.replace, 0..3);
-        assert!(completion.candidates.iter().any(|c| c.label == ":load"));
+        assert!(completion.candidates.iter().any(|c| c.label == ":enter"));
     }
 
     #[test]
@@ -1855,13 +1897,13 @@ mod tests {
         let set = sample_set();
         let _ = run(&set, "", 3);
         let _ = run(&set, "ab", 5);
-        let _ = run(&set, ":load p", 20);
+        let _ = run(&set, ":enter p", 20);
     }
 
     #[test]
     fn complete_synonyms_are_offered() {
         let vals = values(&NameSet::default(), ":");
-        assert!(vals.iter().any(|v| v == ":l"));
+        assert!(vals.iter().any(|v| v == ":leave"));
         assert!(vals.iter().any(|v| v == ":references"));
     }
 
@@ -1869,10 +1911,10 @@ mod tests {
     fn complete_load_argument_offers_only_modules() {
         let set = sample_set();
         assert_eq!(
-            run(&set, ":load ", ":load ".len()).replace.start,
-            ":load ".len()
+            run(&set, ":enter ", ":enter ".len()).replace.start,
+            ":enter ".len()
         );
-        let vals = values(&set, ":load ");
+        let vals = values(&set, ":enter ");
         assert!(vals.iter().any(|v| v == "pkg/a"), "got: {vals:?}");
         assert!(vals.iter().any(|v| v == "pkg/b"), "got: {vals:?}");
         assert!(!vals.iter().any(|v| v == "foo"), "got: {vals:?}");
@@ -1881,7 +1923,7 @@ mod tests {
 
     #[test]
     fn complete_load_argument_prefix_filters() {
-        let vals = values(&sample_set(), ":load pkg/a");
+        let vals = values(&sample_set(), ":enter pkg/a");
         assert_eq!(vals, vec!["pkg/a".to_owned()], "got: {vals:?}");
     }
 
@@ -1994,11 +2036,11 @@ mod tests {
             ..NameSet::default()
         };
         assert_eq!(
-            description_for(&set, ":load ", "pkg/loaded"),
+            description_for(&set, ":enter ", "pkg/loaded"),
             Some("module (3 items, 5 imports)".to_owned())
         );
         assert_eq!(
-            description_for(&set, ":load ", "pkg/cold"),
+            description_for(&set, ":enter ", "pkg/cold"),
             Some("module (available to load)".to_owned())
         );
     }
@@ -2069,12 +2111,12 @@ mod tests {
     fn command_candidate_carries_summary() {
         let set = NameSet::default();
         assert_eq!(
-            description_for(&set, ":", ":load"),
-            Some("load a module (and its import-closure)".to_owned())
+            description_for(&set, ":", ":enter"),
+            Some("inspect a module in read-only mode".to_owned())
         );
         assert_eq!(
-            description_for(&set, ":", ":l"),
-            Some("load a module (and its import-closure)".to_owned())
+            description_for(&set, ":", ":leave"),
+            Some("return to the scratch module".to_owned())
         );
     }
 
@@ -2089,7 +2131,7 @@ mod tests {
         assert!(values(&set, ":ls -").contains(&"-v".to_owned()));
         assert!(values(&set, ":list -").contains(&"-v".to_owned()));
         assert!(values(&set, ":scope -").contains(&"-v".to_owned()));
-        assert!(!values(&set, ":load -").contains(&"-v".to_owned()));
+        assert!(!values(&set, ":enter -").contains(&"-v".to_owned()));
         assert!(values(&set, ":ls -v pkg").contains(&"pkg/a".to_owned()));
     }
 
@@ -2165,7 +2207,7 @@ mod tests {
         // An empty prompt still offers the `:command` table (the bare
         // expression path only fires once the user has typed something).
         let vals = values(&sample_set(), "");
-        assert!(vals.iter().any(|v| v == ":load"), "got: {vals:?}");
+        assert!(vals.iter().any(|v| v == ":enter"), "got: {vals:?}");
         assert!(vals.iter().any(|v| v == ":normalize"), "got: {vals:?}");
         assert!(vals.iter().any(|v| v == ":pure"), "got: {vals:?}");
     }
@@ -2481,7 +2523,7 @@ op _ + __ { impl add }
             }],
             ..NameSet::default()
         };
-        assert!(values(&set, ":load MAIN").iter().any(|v| v == "demo/main"));
+        assert!(values(&set, ":enter MAIN").iter().any(|v| v == "demo/main"));
     }
 
     #[test]
@@ -2698,10 +2740,13 @@ op _ + __ { impl add }
         ]);
         let mut session = Session::new_in_memory(root, files);
         for path in ["demo/other", "demo/main"] {
-            let loaded = crate::repl_core::commands::Command::Load(path.to_owned())
-                .run(&mut session, crate::repl_core::highlight::Palette::plain());
+            let loaded = crate::repl_core::commands::Command::Enter(path.to_owned()).run(
+                &mut session,
+                &mut crate::repl_core::Prompt::default(),
+                crate::repl_core::highlight::Palette::plain(),
+            );
             assert!(
-                loaded.output.contains(&format!("loaded {path}")),
+                loaded.output.contains(&format!("entered {path}")),
                 "{}",
                 loaded.output
             );
@@ -2821,10 +2866,13 @@ op _ + __ { impl add }
                 .to_owned(),
         );
         let mut session = Session::new_in_memory(root, files);
-        let loaded = crate::repl_core::commands::Command::Load("app/main".to_owned())
-            .run(&mut session, crate::repl_core::highlight::Palette::plain());
+        let loaded = crate::repl_core::commands::Command::Enter("app/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            crate::repl_core::highlight::Palette::plain(),
+        );
         assert!(
-            loaded.output.contains("loaded app/main"),
+            loaded.output.contains("entered app/main"),
             "{}",
             loaded.output
         );

@@ -8,7 +8,7 @@ old invoice text would let the second query silently use the new provider.
 
 The [CLI contract](../../../specs/cli.md#kio-repl-selector) concerns the last
 successful check. The [shared commands](../../../kio-rs/src/repl_core/commands.rs)
-run in the terminal and browser. The file watcher belongs to the terminal.
+run in the terminal and browser. Only the terminal reads the disk before each command.
 [Lean](Repl.lean) specifies the operations below. The
 [Verus check](../../verus/repl/check.rs) extracts decisions from Rust.
 The connections through parsing, collection traversal, elaboration and
@@ -25,10 +25,10 @@ root. Its input for the *next* refresh can change independently.
    It rebuilds each loaded root against this analysis, in order. The
    last explicit root becomes current again. If any step fails the
    original remains usable.
-2. The [watcher](../../../kio-rs/src/repl/mod.rs) calls `refresh`,
-   which assigns only a successful result. Explicit `:load` must also
+2. The [terminal](../../../kio-rs/src/repl/mod.rs) calls `refresh` on a change,
+   which assigns only a successful result. Explicit `:enter` must also
    find the requested module and stage its local closure. The assignment
-   in `cmd_load` follows all three checks. Lean's `failure` covers any
+   in `cmd_enter` follows all three checks. Lean's `failure` covers any
    observation of the old view when analysis or subsequent planning fails.
 3. [Expression queries](../../../kio-rs/src/repl_core/expr_query.rs)
    replace just the checked current file. `query_sources` iterates the
@@ -39,7 +39,7 @@ root. Its input for the *next* refresh can change independently.
    Declaration views use the retained module and source directly.
 
 The [Verus harness](../../verus/repl/session.rs.in) checks the assignment
-on refresh, the branch order and publication in `cmd_load`, the per-path
+on refresh, the branch order and publication in `cmd_enter`, the per-path
 text selection, the domain of the resulting map and the retention decision
 on unload. Path, text and state tokens stand for equality. Diagnostics
 become unsuccessful returns. Compiler analysis, lookup and staging supply
@@ -47,10 +47,21 @@ the results of the corresponding operations. Successful staging supplies
 the complete new state. The check assumes that those operations implement
 their contracts, that equal paths name the same source, and that iterating
 and collecting a map preserves its keys. The inventory proof requires the
-current file to be in that map, as checked by `source_of`. This argument
-does not require the watcher to see every edit. It concerns the outcome
-of a refresh once requested. Package discovery via `:packages` inspects
-the available tree independently of the loaded declarations.
+current file to be in that map, as checked by `source_of`.
+Package discovery via `:packages` inspects the available tree independently
+of the loaded declarations.
+
+Lean's `unchanged` characterizes when a terminal command can reuse a
+checked tree. Both inventories must contain the same paths and every read
+must return the checked text. An unreadable file differs even from an empty
+one. Timestamps play no part in this decision.
+
+`detect_source_changes` starts with the checked paths. The compiler's
+`package_source_paths` visits each current path once. Removing it from
+the set detects additions, comparing its contents detects edits, and the
+paths left over are deletions. A missing check, a different root or an
+inventory error requests a fresh analysis. The model assumes the tree is
+stable during the scan. It does not make concurrent writes atomic.
 
 ## Module membership
 
@@ -70,14 +81,79 @@ has already contributed its outgoing edges. Finitely many modules and
 edges bound the walk. A successful refresh repeats the walk on the
 new graph, so switching an import also replaces its implicit dependency.
 
-`cmd_unload` checks that the target is explicit and that no other
-explicit root reaches it. Removing it cannot break any remaining path.
-Walking the other roots in load order assigns each reachable implicit
-module its last remaining owner. Verus checks the Rust retention and
-owner update given this map. A shared module survives even when its
-most recent owner leaves. These properties concern the command path.
-Low-level callers of `commit_load` and `unload` must supply a valid
-closure and satisfy the unload preconditions themselves.
+The low-level `unload` operation assumes the target is explicit and no
+remaining root reaches it. Verus checks retention and ownership given a
+map from shared dependencies to their remaining owners. The prompt's
+`:leave` ends inspection altogether. It drops every inspected root and
+temporary import without changing scratch definitions.
+
+## Scratch dependencies
+
+Suppose `invoice` uses `currency`, which calls `billing_currency`. Removing
+`currency` also invalidates `invoice`. It leaves `billing_currency` available.
+The choice of which way to follow an edge matters.
+
+In the [scratch graph](../../../kio-rs/src/repl_core/scratch.rs), a node
+represents one editable declaration, including all members of an explicit
+recursive group. Edges point to prerequisites. A binding inside a function
+can shadow a declaration. The [lexical walk](../../../kio-rs/src/scope_walk/source_references.rs)
+selects that local before the planner looks for later declarations.
+
+For an order that places every prerequisite before its user, Lean's
+`prerequisite` extends the comparison to paths of any length. A closed
+path containing an edge rules out every such order (`cycle`). In Rust
+the ordering walk finishes a node only after visiting its prerequisites.
+Encountering an active node gives the suffix of the current path back
+to that node. The tests compare the walk with an independent
+transitive closure on all graphs through four nodes.
+
+Removing a declaration and every node that reaches it keeps the largest
+set that excludes the removed declaration and still contains every
+prerequisite of each remaining node (`removal_closed`, `removal_maximal`).
+The reverse walk finds the nodes to remove by starting at the selected
+node and following incoming edges. Each discovered node enters the set once.
+
+The `unaffected` theorem compares two checks by induction on dependency
+order. If each unchanged declaration produces equal facts given equal
+prerequisite facts, a change cannot affect a declaration with no path
+to the edit. This assumes the same binding graph for the comparison.
+It does not establish which edges the compiler discovers or justify
+reusing answers after an import or binding changes.
+
+### Repair after a valid save
+
+Consider a saved edit that removes a function. A scratch definition
+`receipt` calls that function. A binding `copy` refers to `receipt`.
+Kio accepts the saved program and keeps both inputs for repair. Neither
+can answer a query using the old version of the function.
+
+Lean's `recovery` proves that, with sufficient depth, an item is usable
+exactly when every node reachable from it passes its own check. The rank
+decreases along each edge. It supplies the depth bound, including for
+shared prerequisites. The [Rust recovery pass](../../../kio-rs/src/repl_core/scratch/recovery.rs)
+visits each declaration in that order after the combined check fails.
+A skipped prerequisite rules out its callers. Otherwise the pass checks
+the candidate alongside its previously accepted declarations. Local
+verdicts are inputs to the theorem. Relating them to Rust assumes correct
+dependency discovery and that adding an unrelated accepted declaration
+cannot change an earlier verdict.
+
+### Importing scratch during a visit
+
+If scratch imports `billing`, adding an import of scratch to `billing`
+would form a cycle. The [query builder](../../../kio-rs/src/repl_core/scratch/visit/projection.rs)
+places the expression in a fresh child of `billing`. It imports both
+modules. The new edges all start at the child. Lean's `visit_isolated`
+proves that no pair of existing modules gains or loses a dependency path.
+The file inventory and successful analysis must exclude references to
+the new module before the visit.
+
+Only the query copy exposes private declarations to the child. The
+prompt keeps the original definitions for inspection. The graph proof
+does not establish parser fidelity, visibility or binding identity.
+The [terminal tests](../../../kio-rs/tests/repl_smoke.rs) exercise a call
+to a private function with a scratch value of a type declared in the
+inspected module, and a saved edit that takes a temporary alias.
 
 ## Queries and inspection
 

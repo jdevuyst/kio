@@ -625,9 +625,9 @@ mod tests {
     #[test]
     fn route_command_at_line_start_maps_span() {
         let completer = completer_with(NameSet::default());
-        let suggestions = completer.route(":lo", 3);
+        let suggestions = completer.route(":en", 3);
         assert_eq!(suggestions[0].span.start, 0);
-        assert!(suggestions.iter().any(|s| s.value == ":load"));
+        assert!(suggestions.iter().any(|s| s.value == ":enter"));
     }
 
     #[test]
@@ -805,10 +805,13 @@ mod tests {
                 .to_owned(),
         );
         let mut session = crate::repl_core::session::Session::new_in_memory(root, files);
-        let loaded = crate::repl_core::commands::Command::Load("app/main".to_owned())
-            .run(&mut session, Palette::plain());
+        let loaded = crate::repl_core::commands::Command::Enter("app/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
         assert!(
-            loaded.output.contains("loaded app/main"),
+            loaded.output.contains("entered app/main"),
             "{}",
             loaded.output
         );
@@ -837,7 +840,7 @@ mod tests {
     #[test]
     fn validator_completes_single_line_command() {
         assert!(validates_complete(":t foo"));
-        assert!(validates_complete(":load pkg/a"));
+        assert!(validates_complete(":enter pkg/a"));
         assert!(validates_complete(":source run"));
     }
 
@@ -925,7 +928,7 @@ mod tests {
             styled.buffer
         );
 
-        let fqn_command = highlighter.highlight(":load .[A", 0);
+        let fqn_command = highlighter.highlight(":enter .[A", 0);
         let fqn_bracket = fqn_command
             .buffer
             .iter()
@@ -1077,7 +1080,7 @@ mod tests {
             ..NameSet::default()
         };
         let hinter = hinter_with(set);
-        assert!(hint_for(&hinter, ":load fac").is_empty());
+        assert!(hint_for(&hinter, ":enter fac").is_empty());
     }
 
     #[test]
@@ -1100,7 +1103,7 @@ mod tests {
     #[test]
     fn hinter_predicts_command_spelling_at_line_start() {
         let hinter = hinter_with(NameSet::default());
-        assert_eq!(hint_for(&hinter, ":lo"), "ad");
+        assert_eq!(hint_for(&hinter, ":en"), "ter");
     }
 
     #[test]
@@ -1151,8 +1154,8 @@ mod tests {
             ..NameSet::default()
         };
         let hinter = hinter_with(set);
-        assert_eq!(hint_for(&hinter, ":load demo/"), "main");
-        assert_eq!(hint_for(&hinter, ":load demo."), "");
+        assert_eq!(hint_for(&hinter, ":enter demo/"), "main");
+        assert_eq!(hint_for(&hinter, ":enter demo."), "");
     }
 
     #[test]
@@ -1219,7 +1222,7 @@ mod tests {
         // but the hinter's strict-prefix pool does not — the asymmetry is
         // intentional.
         assert!(command_candidates(":srce").is_empty());
-        assert!(command_candidates(":lo").contains(&":load".to_owned()));
+        assert!(command_candidates(":en").contains(&":enter".to_owned()));
     }
 
     #[test]
@@ -1250,7 +1253,7 @@ mod tests {
         assert!(!input_is_complete(":t ["));
         assert!(!input_is_complete(":t .[! { [!1 }"));
         assert!(!input_is_complete(":t .[ { [1 }"));
-        assert!(!input_is_complete(":load .[A"));
+        assert!(!input_is_complete(":enter .[A"));
         assert!(!input_is_complete(":source .[A"));
         assert!(!input_is_complete(":type .[A"));
         assert!(!input_is_complete(":norm .[A"));

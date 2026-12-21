@@ -23,7 +23,7 @@ include = [
 # substitute, typecheck_full); the `prime` feature gates the kio-prime-only
 # `prime` module; the `lsp` feature gates the LSP server (`kio lsp`
 # subcommand and the `lsp` module); the `repl` feature gates the
-# module inspector (`kio repl` subcommand and the `repl` module). The
+# interactive prompt (`kio repl` subcommand and the `repl` module). The
 # `required-features` blocks below also exclude each binary from a
 # feature-restricted build that lacks its typer. CI checks the reduced
 # feature sets separately with cargo check. Its executable tests share
@@ -56,12 +56,12 @@ lsp = ["surface", "cli", "dep:lsp-server", "dep:lsp-types", "dep:crossbeam-chann
 # `repl-core` is the terminal-free inspector core shared by `kio repl`
 # and the browser wasm wrapper. It builds on the full pipeline and the
 # existing analysis services also used by the LSP, so it implies `lsp`
-# but leaves reedline and notify to the front end. The browser build
+# but leaves reedline to the front end. The browser build
 # also excludes native terminal progress and its dependencies.
 repl-core = ["surface", "cli", "lsp"]
 # `repl` is the terminal front end over `repl-core`: reedline, live
 # input highlighting, prompt rendering, history, and auto-reload.
-repl = ["repl-core", "dep:reedline", "dep:nu-ansi-term", "dep:notify-debouncer-mini"]
+repl = ["repl-core", "dep:reedline", "dep:nu-ansi-term"]
 
 [lib]
 name = "kio_lang"
@@ -147,12 +147,6 @@ reedline = { version = "0.53", optional = true }
 # resolves, so the `Style` types line up. Gated on the `repl` feature
 # alongside `reedline`.
 nu-ansi-term = { version = "0.50", optional = true }
-# Cross-platform file-change watching for the REPL's auto-reload —
-# `notify-debouncer-mini` wraps the `notify` crate (inotify / FSEvents /
-# ReadDirectoryChangesW) and debounces events, which papers over
-# editors' write-temp-then-rename atomic-write pattern. Gated on the
-# `repl` feature alongside `reedline`.
-notify-debouncer-mini = { version = "0.6", optional = true }
 
 [target.'cfg(any(unix, windows))'.dependencies]
 terminal_size = { version = "0.4", optional = true }

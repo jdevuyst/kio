@@ -4,6 +4,24 @@ import KioSurface.Editor
 namespace Kio.Repl
 open Kio.Prime Kio.Editor
 
+/- A path key has the same identity in both inventories. A failed
+   read is distinct from a successful read of an empty file. -/
+def needsReload (checked disk : List Nat) (text : Nat → String)
+    (read : Nat → Option String) :=
+  disk.any (fun p => !(checked.contains p) || read p != some (text p)) ||
+    checked.any (fun p => !(disk.contains p))
+
+theorem unchanged {checked disk : List Nat} {text : Nat → String}
+    {read : Nat → Option String} :
+    needsReload checked disk text read = false ↔
+      (∀ p, p ∈ disk ↔ p ∈ checked) ∧ (∀ p ∈ disk, read p = some (text p)) := by
+  simp [needsReload]
+  constructor
+  · rintro ⟨forward, backward⟩
+    exact ⟨fun p => ⟨fun h => (forward p h).1, backward p⟩, fun p h => (forward p h).2⟩
+  · rintro ⟨keys, values⟩
+    exact ⟨fun p h => ⟨(keys p).mp h, values p h⟩, fun p => (keys p).mpr⟩
+
 /- The visible modules are the least set containing the explicit roots
    and closed under local imports in the checked tree. -/
 abbrev Graph := Nat → Nat → Prop
@@ -24,6 +42,122 @@ theorem least {keep : Nat → Prop} (initial : ∀ r ∈ roots, keep r)
   induction path with
   | here => exact initial r present
   | dependency _ e ih => exact closed _ _ ih e
+
+/- In a scratch plan, each node is one editable declaration. An explicit
+   recursive group is a single node. Edges go from users to prerequisites. -/
+def Ordered (g : Graph) (rank : Nat → Nat) :=
+  ∀ a b, g a b → rank b < rank a
+
+theorem prerequisite (valid : Ordered g rank) (path : Needs g a b) :
+    rank b ≤ rank a := by
+  induction path with
+  | here => exact Nat.le_refl _
+  | dependency _ edge ih => exact Nat.le_trans (Nat.le_of_lt (valid _ _ edge)) ih
+
+theorem cycle (edge : g a b) (back : Needs g b a) : ¬ Ordered g rank := by
+  intro valid
+  exact Nat.not_lt_of_ge (prerequisite valid back) (valid _ _ edge)
+
+/-- A recursive removal keeps the largest dependency-closed subset that
+    excludes the selected declaration. -/
+def survives (g : Graph) (removed item : Nat) := ¬ Needs g item removed
+
+theorem removal_closed (keep : survives g removed a) (edge : g a b) :
+    survives g removed b := by
+  intro path
+  apply keep
+  clear keep
+  induction path with
+  | here => exact .dependency .here edge
+  | dependency _ next ih => exact .dependency ih next
+
+theorem removal_maximal {keep : Nat → Prop} (gone : ¬ keep removed)
+    (closed : ∀ a b, keep a → g a b → keep b) (retained : keep item) :
+    survives g removed item := by
+  intro path
+  apply gone
+  exact least (roots := [item]) (by simp [retained]) closed ⟨item, by simp, path⟩
+
+/-- An edit leaves the facts for unrelated declarations unchanged if
+    checking depends only on local text and selected prerequisites. -/
+theorem unaffected {Fact : Type} {rank : Nat → Nat} (valid : Ordered g rank)
+    (before after : Nat → Fact)
+    (locality : ∀ i, i ≠ edited → (∀ j, g i j → before j = after j) → before i = after i)
+    (keep : survives g edited i) : before i = after i := by
+  suffices all : ∀ n j, rank j < n → survives g edited j → before j = after j from
+    all (rank i + 1) i (Nat.lt_succ_self _) keep
+  intro n
+  induction n with
+  | zero => intro j small; exact False.elim (Nat.not_lt_zero _ small)
+  | succ n ih =>
+    intro j small safe
+    apply locality j
+    · rintro rfl
+      exact safe .here
+    · intro k edge
+      apply ih k _ (removal_closed safe edge)
+      exact Nat.lt_of_lt_of_le (valid j k edge) (Nat.le_of_lt_succ small)
+
+/- The checker supplies the verdict for one declaration when its
+   prerequisites are available. The rank bound decreases on each edge.
+   No previous answer participates in recovery. -/
+def usable (g : Graph) (passes : Nat → Prop) : Nat → Nat → Prop
+  | 0, _ => False
+  | n + 1, i => passes i ∧ ∀ j, g i j → usable g passes n j
+
+theorem recovery {passes : Nat → Prop} (valid : Ordered g rank)
+    (enough : rank i < n) :
+    usable g passes n i ↔ ∀ j, Needs g i j → passes j := by
+  induction n generalizing i with
+  | zero => exact False.elim (Nat.not_lt_zero _ enough)
+  | succ n ih =>
+    have lower : ∀ j, g i j → rank j < n := fun j edge =>
+      Nat.lt_of_lt_of_le (valid i j edge) (Nat.le_of_lt_succ enough)
+    rw [usable]
+    constructor
+    · rintro ⟨ok, all⟩ j path
+      have reachable : j = i ∨ ∃ k, g i k ∧ Needs g k j := by
+        induction path with
+        | here => exact .inl rfl
+        | dependency _ edge prev =>
+          rcases prev with rfl | ⟨k, first, rest⟩
+          · exact .inr ⟨_, edge, .here⟩
+          · exact .inr ⟨k, first, .dependency rest edge⟩
+      rcases reachable with rfl | ⟨k, first, rest⟩
+      · exact ok
+      · exact (ih (lower k first)).mp (all k first) j rest
+    · intro all
+      refine ⟨all i .here, ?_⟩
+      intro j edge
+      apply (ih (lower j edge)).mpr
+      intro k path
+      apply all
+      induction path with
+      | here => exact .dependency .here edge
+      | dependency _ next prev => exact .dependency prev next
+
+/- A visit adds one fresh consumer of existing modules. Its imports can
+   include scratch even when scratch already depends on the visited file. -/
+def visitGraph (g : Graph) (query : Nat) (imports : Nat → Prop) : Graph :=
+  fun a b => g a b ∨ (a = query ∧ imports b)
+
+theorem visit_isolated (fresh : ∀ a, ¬ g a query) (original : start ≠ query)
+    (imports : Nat → Prop) :
+    Needs (visitGraph g query imports) start finish ↔ Needs g start finish := by
+  constructor
+  · intro path
+    have result : Needs g start finish ∧ finish ≠ query := by
+      induction path with
+      | here => exact ⟨.here, original⟩
+      | dependency _ edge prev =>
+        rcases edge with old | ⟨eq, _⟩
+        · exact ⟨.dependency prev.1 old, fun eq => fresh _ (eq ▸ old)⟩
+        · exact False.elim (prev.2 eq)
+    exact result.1
+  · intro path
+    induction path with
+    | here => exact .here
+    | dependency _ edge prev => exact .dependency prev (.inl edge)
 
 theorem add (g : Graph) (roots : List Nat) (new item : Nat) :
     visible g (new :: roots) item ↔ Needs g new item ∨ visible g roots item := by

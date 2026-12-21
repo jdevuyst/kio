@@ -619,8 +619,13 @@ verification required for changes and release gates.
    and distinguish diagnostic fixes from behavior-preserving refactorings.
    For the [REPL](../../topics/language-surface-tooling.md#repl-proof-obligations),
    enumerate commands and session changes from dispatch, including bare
-   expressions, the watcher and browser operations. Follow actual source
+   expressions, automatic reload and browser operations. Test a first command
+   after a same-timestamp edit, a file addition and a deletion. Follow source
    reads and both purity attempts through failed loads and recovery.
+   Break a scratch prerequisite on a valid save, keep an independent
+   definition working and restore its callers. Visit a module that scratch
+   imports, then import scratch and exercise its type identity. Check
+   conflicting aliases both at the prompt and after a save.
    Check the wrapper search across counter wraparound, an occupied
    spelling in the module and an unresolved one in the query. Reject a
    retry on the first overlay or loss of the second diagnostic.

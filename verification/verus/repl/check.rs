@@ -117,7 +117,7 @@ fn session(subject: &Subject, expr: &str) -> Result<String> {
     // update the session before returning an error.
     let mut load = part(
         &commands,
-        r"fn cmd_load\(.*?let surface = surface_module_path\(&key\);(.*?)// Report what was loaded",
+        r"fn cmd_enter\(.*?let surface = surface_module_path\(&key\);(.*?)// Report what was loaded",
     )?
     .to_owned();
     for (old, new) in [
@@ -137,7 +137,7 @@ fn session(subject: &Subject, expr: &str) -> Result<String> {
             "Err(_) => return false,",
         ),
         (
-            r#"let known = candidate\.package_module_paths\(\);.*?return hint_for\(msg, "load", arg\);"#,
+            r#"let known = candidate\.package_module_paths\(\);.*?return hint_for\(msg, "enter", arg\);"#,
             "return false;",
         ),
         (r"Err\(msg\) => return msg,", "Err(_) => return false,"),

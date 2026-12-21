@@ -12,10 +12,10 @@
 //!
 //! - **Loaded modules** — the subset of the directory's modules the
 //!   user has brought into view. Each entry is [`Explicit`] (named
-//!   in a `:load`) or [`Implicit`] (pulled in because some explicit
+//!   in a `:enter`) or [`Implicit`] (pulled in because some explicit
 //!   module's `import` clause depends on it). An implicit entry records
 //!   the explicit module that pulled it in.
-//! - **Current module** — the most recently `:load`ed explicit
+//! - **Current module** — the most recently `:enter`ed explicit
 //!   module. Meta-commands resolve bare names through its view;
 //!   `:mods` marks it. `None` right after `kio repl` opens or after
 //!   `:reset`.
@@ -25,19 +25,17 @@
 //!
 //! ## Why whole-tree analysis
 //!
-//! `:load X/a/b` could in principle type just `X/a/b` and its
+//! `:enter X/a/b` could in principle type just `X/a/b` and its
 //! `import`-closure. But the directory's module tree is already a coherent unit the
 //! LSP analyzer types in one pass, and Kio's open-world property
 //! means a module's meaning never depends on which *other* modules
 //! are loaded. Typing the whole package and filtering the loaded
 //! set in the session is simpler and cannot disagree with `kio
 //! check`. The `[Explicit]` / `[Implicit]` bookkeeping is then
-//! purely a presentation concern (`:mods`, `:unload` cascades).
+//! purely a presentation concern (`:mods`, `:leave` cascades).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use crate::ast::{ImportKind, Module, Surface};
 use crate::cmd::check::{AnalysisFailure, LspAnalysis, analyze_saved_session};
@@ -50,12 +48,12 @@ use crate::span::Span;
 /// How a module came to be loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadKind {
-    /// The user named this module in a `:load`.
+    /// The user named this module in a `:enter`.
     Explicit,
     /// Pulled in because an explicit module's `import` closure depends
     /// on it. Carries the slash path of the explicit module that
     /// (transitively) pulled it in — `:mods` shows this as
-    /// `X/dep (via X/a/b)`, and `:unload` of the referent
+    /// `X/dep (via X/a/b)`, and `:leave` of the referent
     /// cascade-removes this entry when nothing else needs it.
     Implicit { via: String },
 }
@@ -75,7 +73,7 @@ pub struct LoadedModule {
     /// implicit `import`-closure dependency.
     pub kind: LoadKind,
     /// Monotonic load sequence number. The most-recently-loaded
-    /// **explicit** module is the current module; on `:unload` of
+    /// **explicit** module is the current module; on `:leave` of
     /// the current module the highest-`seq` remaining explicit
     /// module takes over.
     pub seq: u64,
@@ -86,24 +84,6 @@ impl LoadedModule {
     pub fn is_explicit(&self) -> bool {
         self.kind == LoadKind::Explicit
     }
-}
-
-/// Cheap "did this file's content change?" key for the auto-reload
-/// path. mtime is checked first (a `stat` per file, no I/O of the
-/// contents); when mtime moves but content is the same — coarse
-/// filesystem clocks, atomic-rename saves that re-stamp mtime,
-/// formatter passes that overwrite a file with identical bytes — the
-/// hash compare second-guesses it and a phantom reload is skipped.
-///
-/// `content_hash` uses [`std::collections::hash_map::DefaultHasher`];
-/// cryptographic strength is unnecessary because the worst-case
-/// failure mode is a missed reload of a file whose hash happens to
-/// collide with its previous version, which is astronomically
-/// unlikely for ordinary `.kio` source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileFingerprint {
-    mtime: SystemTime,
-    content_hash: u64,
 }
 
 /// The walked root and all file contents belong to the same successful check.
@@ -128,8 +108,16 @@ pub struct Session {
     /// Slash path of the current module, or `None` when no explicit
     /// module is loaded.
     current: Option<String>,
+    /// Private module key for the active scratch snapshot, if any.
+    scratch: Option<String>,
+    pub(super) bindings: BTreeMap<String, super::scratch::Value>,
+    pub(super) original_scratch: Option<Module<Surface>>,
+    pub(super) inputs: Option<std::sync::Arc<super::scratch::Inputs>>,
     /// Next load sequence number.
     next_seq: u64,
+    /// A temporary import affects queries, never a saved or scratch source.
+    inspection: Option<Box<Session>>,
+    file_imports: Option<usize>,
     /// Most recent successful whole-tree analysis.
     checked: Option<CheckedTree>,
     /// Monotonic counter for naming the synthetic functions the
@@ -137,14 +125,6 @@ pub struct Session {
     /// (not per-turn) so a synthetic name is unique across the whole
     /// session — handy when debugging an overlay's typecheck.
     next_expr_counter: u64,
-    /// Per-`.kio`-file fingerprint as of the last successful
-    /// [`Self::refresh`]. The auto-reload path consults this from
-    /// [`Self::detect_source_changes`] so a watcher event that
-    /// doesn't correspond to a real content change (a touch, an
-    /// atomic re-write of identical bytes) is filtered out rather
-    /// than driving a redundant re-typecheck. Keyed by the same path
-    /// shape `analysis.sources` carries.
-    fingerprints: BTreeMap<PathBuf, FileFingerprint>,
 }
 
 impl Session {
@@ -157,10 +137,15 @@ impl Session {
             linger: None,
             loaded: BTreeMap::new(),
             current: None,
+            scratch: None,
+            bindings: BTreeMap::new(),
+            original_scratch: None,
+            inputs: None,
             next_seq: 0,
+            inspection: None,
+            file_imports: None,
             checked: None,
             next_expr_counter: 0,
-            fingerprints: BTreeMap::new(),
         }
     }
 
@@ -172,10 +157,15 @@ impl Session {
             linger: None,
             loaded: BTreeMap::new(),
             current: None,
+            scratch: None,
+            bindings: BTreeMap::new(),
+            original_scratch: None,
+            inputs: None,
             next_seq: 0,
+            inspection: None,
+            file_imports: None,
             checked: None,
             next_expr_counter: 0,
-            fingerprints: BTreeMap::new(),
         }
     }
 
@@ -201,9 +191,85 @@ impl Session {
         self.current.as_deref()
     }
 
+    pub(super) fn set_scratch(&mut self, name: String) {
+        self.scratch = Some(name);
+    }
+
+    pub(super) fn scratch_key(&self) -> Option<&str> {
+        self.scratch.as_deref()
+    }
+
+    pub(super) fn is_scratch(&self, key: &str) -> bool {
+        self.scratch.as_deref() == Some(key)
+    }
+
+    pub(super) fn binding(&self, module: &str, name: &str) -> Option<&super::scratch::Value> {
+        self.is_scratch(module)
+            .then(|| self.bindings.get(name))
+            .flatten()
+    }
+
+    pub(super) fn attach_inspection(
+        &mut self,
+        key: &str,
+        imports: impl Iterator<Item = crate::ast::Import>,
+        query: Session,
+    ) {
+        let module = &mut self
+            .loaded
+            .get_mut(key)
+            .expect("inspected module must be loaded")
+            .module;
+        self.file_imports = Some(module.imports.len());
+        module.imports.extend(imports);
+        self.inspection = Some(Box::new(query));
+    }
+
+    pub(super) fn expression_scope(&mut self) -> &mut Self {
+        if let Some(ref mut inspection) = self.inspection {
+            inspection.as_mut()
+        } else {
+            self
+        }
+    }
+
+    pub(super) fn temporary(&self, i: usize) -> bool {
+        self.file_imports.is_some_and(|count| i >= count)
+    }
+
+    pub(super) fn import_origin(&self, module: &str, index: usize) -> &'static str {
+        if self.is_scratch(module) || self.temporary(index) {
+            "(REPL)"
+        } else {
+            "(file)"
+        }
+    }
+
+    pub(super) fn module_label<'a>(&self, key: &'a str) -> &'a str {
+        if self.scratch.as_deref() == Some(key) {
+            "__scratch__"
+        } else {
+            key
+        }
+    }
+
     /// The cached analysis, if a successful typecheck has run.
     pub fn analysis(&self) -> Option<&LspAnalysis> {
         self.checked.as_ref().map(|tree| &tree.analysis)
+    }
+
+    pub(super) fn saved_sources(&self) -> Result<(PathBuf, BTreeMap<PathBuf, String>), String> {
+        let tree = self
+            .checked
+            .as_ref()
+            .ok_or("the saved program has not passed its first check")?;
+        let files = tree
+            .analysis
+            .sources
+            .iter()
+            .map(|(path, source)| (path.clone(), source.clone()))
+            .collect();
+        Ok((tree.root.clone(), files))
     }
 
     /// Replace one checked file without asking the disk for either the
@@ -252,13 +318,20 @@ impl Session {
 
     /// Drop every loaded module and clear the current pointer
     /// (`:reset`). The cached analysis is dropped too — a later
-    /// `:load` rebuilds it. The on-disk history file is untouched
+    /// `:enter` rebuilds it. The on-disk history file is untouched
     /// (that is the line reader's concern).
     pub fn reset(&mut self) {
         self.loaded.clear();
         self.current = None;
         self.checked = None;
-        self.fingerprints.clear();
+    }
+
+    /// Leaving an inspection ends the entire visit. The source snapshot
+    /// remains available to check prompt definitions and new queries.
+    pub(crate) fn leave(&mut self) {
+        self.loaded.clear();
+        self.current = None;
+        self.next_seq = 0;
     }
 
     /// Publish the new analysis and its complete view together.
@@ -296,18 +369,20 @@ impl Session {
         let mut candidate = Self::new(self.package_root.clone());
         candidate.source_overlay = self.source_overlay.clone();
         candidate.linger = self.linger;
+        candidate.scratch = self.scratch.clone();
+        candidate.bindings = self.bindings.clone();
+        candidate.original_scratch = self.original_scratch.clone();
+        candidate.inputs = self.inputs.clone();
         candidate.next_expr_counter = self.next_expr_counter;
-        for (path, source) in &analysis.sources {
-            if let Some(fp) = fingerprint_for(path, source) {
-                candidate.fingerprints.insert(path.clone(), fp);
-            }
-        }
         candidate.checked = Some(CheckedTree { root, analysis });
         for entry in self
             .modules_in_load_order()
             .into_iter()
             .filter(|m| m.is_explicit())
         {
+            if candidate.module_file(&entry.path).is_none() {
+                continue;
+            }
             let closure = candidate.plan_load(&entry.path).map_err(|message| {
                 AnalysisFailure::from_error(
                     LocatedError {
@@ -324,6 +399,24 @@ impl Session {
             candidate.commit_load(&entry.path, &closure);
         }
         Ok(candidate)
+    }
+
+    /// Read just one module from the checked snapshot. Browsing a file
+    /// does not require entering its scope or walking its dependencies.
+    pub(super) fn parse_saved_module(&self, path: &str) -> Result<StagedModule, String> {
+        let file_path = self
+            .module_file(path)
+            .ok_or_else(|| format!("no regular module `{path}`"))?;
+        let source = self
+            .source_of(&file_path)
+            .ok_or_else(|| format!("cannot read source for module `{path}`"))?;
+        let module = crate::pass::parser::parse(source)
+            .map_err(|e| format!("module `{path}` failed to parse: {}", e.diag().1))?;
+        Ok(StagedModule {
+            path: path.to_owned(),
+            file_path,
+            module,
+        })
     }
 
     /// Walk the local `import`-closure of `module_path`, parsing each module from
@@ -343,38 +436,15 @@ impl Session {
             if !seen.insert(path.clone()) {
                 continue;
             }
-            let file_path = self
-                .module_file(&path)
-                .expect("the frontier contains only package modules");
-            let source = match self.source_of(&file_path) {
-                Some(s) => s,
-                None => {
-                    return Err(format!(
-                        "load aborted — cannot read source for module `{path}`"
-                    ));
-                }
-            };
-            let module: Module<Surface> = match crate::pass::parser::parse(source) {
-                Ok(m) => m,
-                Err(e) => {
-                    let (_, msg) = e.diag();
-                    return Err(format!(
-                        "load aborted — module `{path}` failed to parse: {msg}"
-                    ));
-                }
-            };
+            let entry = self.parse_saved_module(&path)?;
             // Queue this module's `import`-closure deps that are local
             // package modules.
-            for dep in import_clause_targets(&module) {
+            for dep in import_clause_targets(&entry.module) {
                 if package_modules.contains(&dep) && !seen.contains(&dep) {
                     frontier.push(dep);
                 }
             }
-            staged.push(StagedModule {
-                path,
-                file_path,
-                module,
-            });
+            staged.push(entry);
         }
 
         // Order the explicit module first for a tidy "pulled in" report;
@@ -383,92 +453,37 @@ impl Session {
         Ok(staged)
     }
 
-    /// Walk the package's known `.kio` files and report which (if
-    /// any) have changed since the last successful [`Self::refresh`].
-    /// Returns the set of slash module paths whose source changed.
-    ///
-    /// **Two-layer detection.** Each file is checked first by
-    /// [`std::fs::metadata`] mtime — equality with the cached
-    /// fingerprint short-circuits to "unchanged" without touching the
-    /// contents. When mtime moves (or the file is missing from the
-    /// cache, or `stat` fails) the file's bytes are read and hashed
-    /// against the cached content hash; equality there refreshes the
-    /// cached mtime in place so the next tick is cheap, and the file
-    /// is treated as unchanged. The two layers between them filter
-    /// out (a) bare touches, (b) editor saves that bump mtime without
-    /// changing bytes (formatter passes, atomic-rename of identical
-    /// content), and (c) coarse-mtime races where two saves within
-    /// one filesystem-clock tick can otherwise be missed.
-    ///
-    /// **Coverage.** The file set is the analysis's `sources` map —
-    /// every `.kio` file the last successful walk found in the
-    /// package, not just the currently-loaded subset. A new file that
-    /// appears after the last refresh shows up here (it has no cache
-    /// entry, so it's treated as changed); a tracked file that
-    /// disappears from disk is also reported (forces the refresh,
-    /// which then surfaces the missing-file error through the normal
-    /// diagnostic path). An empty analysis (no successful refresh
-    /// yet) returns an empty set.
-    pub fn detect_source_changes(&mut self) -> BTreeSet<String> {
-        let Some(CheckedTree { analysis, .. }) = &self.checked else {
-            return BTreeSet::new();
+    /// Compare the next command's inputs with the last successful check.
+    /// A directory notification can arrive after the command, and a save
+    /// can preserve the old timestamp. Use the compiler's inventory and
+    /// the exact text it checked, including manifests and other inputs.
+    #[cfg(feature = "repl")]
+    pub(crate) fn detect_source_changes(&self) -> BTreeSet<String> {
+        let Some(CheckedTree { root, analysis }) = &self.checked else {
+            // An initially broken tree can become valid while the prompt is open.
+            return BTreeSet::from(["package".into()]);
         };
-
-        let mut changed_files: BTreeSet<PathBuf> = BTreeSet::new();
-        let mut refreshed_mtimes: Vec<(PathBuf, SystemTime)> = Vec::new();
-
-        // Phase 1: enumerate the known package `.kio` files. The
-        // analysis source map is the authoritative file set — every
-        // file the last successful walk found, keyed by the same path
-        // shape the fingerprint cache uses.
-        for path in analysis.sources.keys() {
-            let cached = self.fingerprints.get(path).copied();
-            let on_disk_mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-
-            match (cached, on_disk_mtime) {
-                // Cache hit and mtime matches — skip without I/O.
-                (Some(fp), Some(mt)) if mt == fp.mtime => {}
-                // Cache hit but mtime moved — fall back to content
-                // hash. If content is unchanged, refresh the cached
-                // mtime so the next tick is cheap again.
-                (Some(fp), Some(mt)) => {
-                    let new_hash = std::fs::read(path).ok().map(|bytes| hash_bytes(&bytes));
-                    if new_hash == Some(fp.content_hash) {
-                        refreshed_mtimes.push((path.clone(), mt));
-                    } else {
-                        changed_files.insert(path.clone());
-                    }
-                }
-                // Cache hit but file unreadable — treat as changed so
-                // the refresh surfaces the missing-file error.
-                (Some(_), None) => {
-                    changed_files.insert(path.clone());
-                }
-                // No cache entry — a file the previous refresh
-                // didn't know about. Treat as changed.
-                (None, _) => {
-                    changed_files.insert(path.clone());
-                }
+        if self.source_overlay.is_complete_for(root) {
+            return BTreeSet::new();
+        }
+        if std::fs::canonicalize(&self.package_root).as_ref().ok() != Some(root) {
+            return BTreeSet::from(["package".into()]);
+        }
+        let Ok(paths) = crate::package_collection::package_source_paths(root) else {
+            // A failed read belongs to normal analysis and its diagnostics.
+            return BTreeSet::from(["package".into()]);
+        };
+        let mut missing: BTreeSet<_> = analysis.sources.keys().collect();
+        let mut changed = BTreeSet::new();
+        for path in paths {
+            if !missing.remove(&path)
+                || self.source_overlay.read(&path).ok().as_ref() != analysis.sources.get(&path)
+            {
+                changed.insert(source_label(root, &path));
             }
         }
-
-        // Apply the in-place mtime refreshes recorded above.
-        for (path, mt) in refreshed_mtimes {
-            if let Some(fp) = self.fingerprints.get_mut(&path) {
-                fp.mtime = mt;
-            }
-        }
-
-        // Phase 2: map changed file paths to slash module paths.
-        // `file_to_module` is keyed by canonical paths; the analysis
-        // `sources` map may carry either shape. Tolerate the split.
-        let mut changed_modules = BTreeSet::new();
-        for path in &changed_files {
-            if let Some(module_path) = module_path_for_file(analysis, path) {
-                changed_modules.insert(module_path);
-            }
-        }
-        changed_modules
+        changed.extend(missing.into_iter().map(|path| source_label(root, path)));
+        changed
     }
 
     /// Resolve a slash module path to its `.kio` file within the
@@ -511,7 +526,7 @@ impl Session {
     /// full set of slash paths to load (the explicit module plus its
     /// `import`-closure deps). Each staged module comes from the checked tree. Already-loaded modules are updated in place:
     ///
-    /// - An already-loaded module re-read by an explicit `:load` of
+    /// - An already-loaded module re-read by an explicit `:enter` of
     ///   itself becomes (or stays) explicit and gets a fresh `seq`.
     /// - A module that was explicit and is now only an implicit dep
     ///   keeps its explicit status (a user-loaded module is never
@@ -607,7 +622,7 @@ impl Session {
 
     /// Whether any **explicit** module other than `target` has
     /// `target` in its `import`-closure (transitively). Used to reject
-    /// `:unload <target>` when removing it would orphan a module
+    /// `:leave <target>` when removing it would orphan a module
     /// another explicit load still depends on.
     pub fn explicit_referrers(&self, target: &str) -> Vec<String> {
         let mut referrers = Vec::new();
@@ -643,7 +658,7 @@ impl Session {
 }
 
 /// A module staged for loading: its slash path, file path, and
-/// freshly-parsed AST. Produced by the `:load` planner; consumed by
+/// freshly-parsed AST. Produced by the `:enter` planner; consumed by
 /// [`Session::commit_load`].
 #[derive(Debug, Clone)]
 pub struct StagedModule {
@@ -656,7 +671,7 @@ pub struct StagedModule {
 ///
 /// Selective (`import x/y {fn a}`) and qualified (`import x/y as m;`)
 /// clauses both name a `from` / target mod path; intrinsics
-/// (`import __intrinsics__;`) name no module. The `:load` planner
+/// (`import __intrinsics__;`) name no module. The `:enter` planner
 /// resolves each path against the package's actual module set and
 /// only auto-loads modules in the current package.
 pub fn import_clause_targets(module: &Module<Surface>) -> Vec<String> {
@@ -695,41 +710,18 @@ fn analysis_source<'a>(analysis: &'a LspAnalysis, file_path: &Path) -> Option<&'
     None
 }
 
-/// Hash a byte slice with [`std::collections::hash_map::DefaultHasher`].
-/// Used by the fingerprint cache to second-guess mtime equality —
-/// no cryptographic strength needed (see [`FileFingerprint`]).
-fn hash_bytes(bytes: &[u8]) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// Build a [`FileFingerprint`] for `path` given its current source
-/// text. `stat`s the file for its mtime; `None` when that `stat`
-/// fails (the path then drops out of the cache and is treated as
-/// changed on the next tick).
-fn fingerprint_for(path: &Path, source: &str) -> Option<FileFingerprint> {
-    let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
-    Some(FileFingerprint {
-        mtime,
-        content_hash: hash_bytes(source.as_bytes()),
-    })
-}
-
-/// Resolve a file path to its slash module path via the analysis's
-/// `file_to_module` map. `file_to_module` is keyed by canonical paths
-/// while the source-map / fingerprint side may carry either shape, so
-/// try both the path as-given and its canonicalized form.
-fn module_path_for_file(analysis: &LspAnalysis, file_path: &Path) -> Option<String> {
-    if let Some(p) = analysis.file_to_module.get(file_path) {
-        return Some(p.clone());
+/// A new or removed input need not have a declaration in the checked tree.
+#[cfg(feature = "repl")]
+fn source_label(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    let name = relative
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    if crate::file_kind::is_module_file(&name) {
+        name.trim_end_matches(".kio").to_owned()
+    } else {
+        name
     }
-    if let Ok(canonical) = std::fs::canonicalize(file_path)
-        && let Some(p) = analysis.file_to_module.get(&canonical)
-    {
-        return Some(p.clone());
-    }
-    None
 }
 
 #[cfg(test)]
@@ -957,38 +949,5 @@ mod tests {
         assert!(targets.contains(&"pkg/b".to_owned()));
         // Intrinsics import names no module.
         assert_eq!(targets.len(), 2);
-    }
-
-    #[test]
-    fn hash_bytes_is_stable_and_discriminates() {
-        // Equal bytes hash the same way; different bytes (almost
-        // certainly) don't. `DefaultHasher` is per-process but
-        // identical within one session, which is all the fingerprint
-        // cache needs.
-        let a = hash_bytes(b"mod demo/main;\npub fn run() -> . { () }\n");
-        let b = hash_bytes(b"mod demo/main;\npub fn run() -> . { () }\n");
-        let c = hash_bytes(b"mod demo/main;\npub fn run() -> . { (()) }\n");
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-    }
-
-    #[test]
-    fn fingerprint_for_uses_current_mtime() {
-        // Writing a file and asking for its fingerprint should yield
-        // an mtime within sniffing distance of "now."
-        let dir = std::env::temp_dir().join(format!("kio-fp-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("a.kio");
-        let content = "mod a;\n";
-        std::fs::write(&path, content).expect("write");
-        let fp = fingerprint_for(&path, content).expect("fingerprint exists");
-        assert_eq!(fp.content_hash, hash_bytes(content.as_bytes()));
-        // mtime is within the last 10 seconds — generous to cover slow
-        // CI hosts.
-        let age = std::time::SystemTime::now()
-            .duration_since(fp.mtime)
-            .unwrap_or_default();
-        assert!(age.as_secs() < 10, "mtime should be recent, got {age:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
