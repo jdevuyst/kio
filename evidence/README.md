@@ -13,6 +13,8 @@ workload.
 - [Generation baselines](generation-baselines.md) — compiler selection, harness ownership, and bounded native compatibility validation.
 - [Operator grouping](operator-grouping.md) — slot usefulness, structural grouping, and provider-independence arguments.
 - [Explicit Kio′ type application](prime-type-application.md) — checked residual types, the explicit typing fragment and correspondence with the compilers.
+- [Reflection and projected calls](reflection-and-projected-calls.md) — regression checks for specialization, export, structural measurement and returned blocks.
+- [Verifying Rust with Lean](rust-verification.md) — what Aeneas and Anneal could establish about the compiler and where translation stopped.
 
 These records support engineering decisions, not new behavioral authority.
 The [specifications](../specs/) define the language and host contracts;
