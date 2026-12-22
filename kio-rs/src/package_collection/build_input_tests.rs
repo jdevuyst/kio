@@ -130,26 +130,33 @@ fn file_parses_overlap_and_merge_in_input_order() {
         .build()
         .unwrap()
         .install(|| {
-            parse_package_file_list_with_parser(root, &overlay, &files, None, |path, source| {
-                if path == files[0] {
-                    let (done, timeout) = ready
-                        .wait_timeout_while(
-                            completed.lock().unwrap(),
-                            Duration::from_secs(2),
-                            |done| done.is_empty(),
-                        )
-                        .unwrap();
-                    assert!(
-                        !timeout.timed_out(),
-                        "another file must parse while the first waits"
-                    );
-                    assert_eq!(*done, [files[1].clone()]);
-                }
-                let parsed = crate::pass::parser::parse_module_file_lazy(source);
-                completed.lock().unwrap().push(path.to_path_buf());
-                ready.notify_all();
-                parsed
-            })
+            parse_package_file_list_with_parser(
+                root,
+                &overlay,
+                &files,
+                None,
+                &mut BTreeMap::new(),
+                |path, source| {
+                    if path == files[0] {
+                        let (done, timeout) = ready
+                            .wait_timeout_while(
+                                completed.lock().unwrap(),
+                                Duration::from_secs(2),
+                                |done| done.is_empty(),
+                            )
+                            .unwrap();
+                        assert!(
+                            !timeout.timed_out(),
+                            "another file must parse while the first waits"
+                        );
+                        assert_eq!(*done, [files[1].clone()]);
+                    }
+                    let parsed = crate::pass::parser::parse_module_file_lazy(source);
+                    completed.lock().unwrap().push(path.to_path_buf());
+                    ready.notify_all();
+                    parsed
+                },
+            )
         })
         .unwrap();
     assert_eq!(

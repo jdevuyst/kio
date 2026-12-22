@@ -1531,7 +1531,19 @@ def emptyRead : History (fun s => s) := fun _ => ⟨[], .empty⟩
 example : inspect id [([7], "text", emptyRead)] = [([7], "", "text")] := by decide +kernel
 "#,
                 theorem: "theorem same_inspection",
-                until: "abbrev Walk",
+                until: "/- An update",
+            },
+            Mutation {
+                name: "ignore-view-refresh",
+                old: "if reuse then update.map (inspect lex)",
+                new: "if reuse then none",
+                witness: r#"
+def seen (_ : Unit) (_ : Unit) (page : Option (Frame String)) := ((), page.isSome)
+example : frames id true seen () [((), some [])] = ([false], ()) := rfl
+example : frames id false seen () [((), some [])] = ([true], ()) := rfl
+"#,
+                theorem: "theorem same_view",
+                until: "/- A receipt",
             },
             Mutation {
                 name: "skip-edited-dependency",

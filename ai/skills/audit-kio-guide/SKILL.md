@@ -84,8 +84,10 @@ API without the required behavioral authority.
 Check the [saved-file query contract](../../../specs/cli.md#kio-query)
 against [the command](../../../kio-rs/src/cmd/query.rs). Try the example
 at a known position. Verify that `kio manual cat KIO-FOR-AGENTS.md`
-recommends both one-off queries and the server and explains which sees
-unsaved edits. Compare the operations listed there with `kio query --help`.
+distinguishes focused queries, [unpaged source](../../../specs/cli.md#kio-view)
+and a running server. Check which sees unsaved edits. Capture
+`kio view -P` on a short invalid file and check that the numbered source,
+diagnostic position and message are readable without terminal controls. Compare the operations listed there with `kio query --help`.
 
 Compare [the language server contract](../../../specs/cli.md#kio-lsp) with
 [capabilities and dispatch](../../../kio-rs/src/lsp/mod.rs) and follow the

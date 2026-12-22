@@ -748,6 +748,43 @@ exits with status 0. Invalid arguments, including a position outside the
 file, give status 2. A failed analysis reports the current error with its
 [exit status](exit-codes.md) and supplies no answer from an older check.
 
+## `kio view`
+
+`kio view [-P] [--linger[=DURATION]] <file.kio> [<line>:<column>]`
+opens a read-only view of one saved file. Positions use the same
+[one-based coordinates as queries](#kio-query). The cursor starts at
+the given position or at the beginning of the file.
+
+In an interactive terminal the viewer shows line numbers, highlights
+source and marks diagnostics. Move the cursor to see messages on that
+line and the type or documentation at the cursor when available.
+
+| Keys | Action |
+| --- | --- |
+| Arrows or `h`, `j`, `k`, `l` | Move the cursor. |
+| Space, `b` | Page down or up. |
+| `g`, `G` | Go to the first or last line. |
+| `/`, then Enter | Find literal text in the file. Escape cancels the search. |
+| `n`, `N` | Find the next or previous match, wrapping around. |
+| `]`, `[` | Go to the next or previous diagnostic in this file. |
+| Tab | Hide or show information about the name or expression. |
+| `q` | Close the viewer. |
+
+While open, the viewer checks for saved changes, including changes to
+imports. It refreshes the text, highlighting, diagnostics and answers
+together, keeping the reader's place where possible. If the new program
+fails to check, the viewer shows the current text and errors and
+withholds answers from the earlier program. If the file disappears,
+the viewer exits with an error.
+
+`-P` prints the entire file once with line numbers and inline diagnostics.
+Kio still checks that the given position exists. The viewer uses this mode
+automatically outside an interactive terminal. Redirected output is plain
+text. The command exits with status 0 for a successful check, the
+[analysis error status](exit-codes.md) for a failed check or 2 for bad
+arguments. In the interactive viewer the last displayed check determines
+the result.
+
 ## `kio lsp`
 
 Runs the Kio language server. The server speaks the Language Server Protocol (LSP) as JSON-RPC over stdio (the LSP default that every client supports out of the box); editor integrations spawn it as a subprocess and route LSP messages through its stdin/stdout.
@@ -1178,6 +1215,7 @@ An input may span multiple lines. An unclosed parenthesis, brace, square bracket
 - `:undef <name>` removes the scratch declaration containing the name. If other declarations depend on it, list them and leave scratch unchanged. `:undef -r <name>` also removes its transitive dependants. Neither form removes prerequisites solely because the removed declaration used them.
 - `:signature <name>` — print a named item's declaration header: the declaration line with no body, the same artifact Kiodoc's `` [`@signature term`] `` directive embeds. Resolves any named declaration — `fn`, `op`, `type`, `lit`.
 - `:source <name>` — print the canonical (`kio fmt`) form of a named item — the declaration with its body — prefixed by the contiguous run of `//` and `///` comment lines immediately above the declaration on disk. The run stops at the first blank line above the comment block (or at the previous declaration's end).
+- `:view <name>` opens the [terminal viewer](#kio-view) at the declaration in its original source. It uses the prompt's checked version, including scratch input. After a failed reload the viewer still shows the last version that checked. It stays on that version until closed. Press `q` to return to the same prompt. Outside an interactive terminal it prints the numbered source once.
 - `:t <name-or-expression>` — print the synthesized type. A name on its own reports a function's type. A name denoting a nominal type or type alias is a kind-aware error: a type-level name binds no value (use `:signature` for its declaration header). A `lit` alias has no standalone type; `:t name` tells the user to ask about an annotated expression such as `name[Type]`. A *module path* (`a/b`) is not a value either; the error points at `:ls a/b`, which lists the module's items. A resolvable name, item FQN, or loaded module path uses this name branch. Otherwise, a path-shaped spelling falls through to the expression branch when the current module grammar parses it, including an alias-qualified path such as `value.item` and an imported `/` expression with a bare or dotted right operand; if parsing also fails, `:t` reports the name-resolution failure. Any other expression — a literal, an application, an operator expression — is type-checked and its synthesized type is printed. A compound argument that is neither a name nor a parseable expression gives the same kind-classified invalid-input guidance and syntax explanation a bare line gives.
 - `:pure <name-or-expression>` — print `pure` or `impure` using the compiler's function-purity contract, without evaluating the value. On the name/FQN branch, an ordinary `pure fn` is pure; an unmarked `fn` or any `host fn` is impure. A declaration that is not an executable value binding receives a kind-aware diagnostic. On the expression branch, `pure` means that the same expression is admitted in an ordinary `pure fn` body; if it is admitted only in an unrestricted function body, the result is `impure`, while an expression rejected in both contexts reports its syntax, type, package, or no-current-module diagnostic. The pure context applies through nested lambda bodies, so merely constructing a lambda whose body refers to an impure value is reported as impure. Resolution and category commitment are identical to `:t`: exact declaration names and FQNs use declaration metadata, while calls and module-alias-qualified value paths use ordinary Kio expression resolution.
 - `:normalize <expression>` — print the expression's **residual normal form**: the value left after applying every reduction the host-independent partial evaluator admits — β-reduction, `let`-unfolding, `fn`-call inlining, intrinsic reduction over expanded macro code, the same reduction relation `equiv`-discharge uses ([`formal/equiv.md`](formal/equiv.md)). An executed structural-recursion Totality fault is reported in the Totality category rather than printed as a residual normal form. Closed pure expressions collapse to ground values (`()`, `42`, `"hi"`, a closure); host items remain as opaque atoms; applications that can't be reduced print as `callee(arg, …)`. An opaque callee's unreduced type applications retain bracketed stages, as in `callee[T](arg)[U]`, in their original order. A residual closure prints as an informational marker such as `<closure provider.wrap(x)(y)>`; an anonymous closure also names its source span and, when present, its enclosing item. The marker is not Kio syntax and deliberately omits the body and captured values, so matching closure markers do not establish equivalence. When an inlined dependency leaves a newtype constructor or projector in a non-closure residual that the current module's scope cannot identify unambiguously, the result begins with the minimum ordinary qualified `import <module> as <alias>;` clauses needed to distinguish those exact declarations, followed by a blank line and the residual expression. These clauses provide identity context for the displayed result; they do not mutate the REPL scope or assert that the output is a standalone program that would type-check if pasted elsewhere. In particular, the residual may still refer to private declarations or depend on surrounding type context. No clause is added when the current scope already supplies an unshadowed spelling. Accepts a single name too, forcing reduction where a name typed on its own would otherwise take the kind-aware shortcut below.
@@ -1207,7 +1245,7 @@ The disambiguation rule is "shortest parse wins for the name kind": `foo` typed 
 
 **Synonyms.** Several commands have a short and a long spelling, both first-class: `:q` / `:quit`, `:h` / `:help` (and `:?`, a second short form for help), `:sig` / `:signature`, `:src` / `:source`, `:t` / `:type`, `:norm` / `:normalize`, `:ls` / `:list`, `:mods` / `:modules`, `:pkgs` / `:packages`, `:refs` / `:references`.
 
-**Declaration selectors.** `:doc`, `:signature`, `:source`, `:which`, and `:refs`
+**Declaration selectors.** `:doc`, `:signature`, `:source`, `:view`, `:which`, and `:refs`
 accept exactly one declaration selector: an ordinary identifier or a complete
 tagged `op` / `op_macro` / `op_var` grammar. Nominal entries and compact owner aliases use ordinary names, such as `Color` or `pkg/main.Red`. An unqualified selector uses the
 current module's declarations and selective imports. Qualification is a loaded
@@ -1254,7 +1292,7 @@ loaded providers.
 
 ## Saved-file sessions
 
-`kio check`, `kio query` and `kio repl` accept `--linger` or `--linger=DURATION` once.
+`kio check`, `kio query`, `kio view` and `kio repl` accept `--linger` or `--linger=DURATION` once.
 The flag connects to a local process for this project directory and this
 installation of Kio, starting one if necessary. Paths to the same project
 directory resolve to the same project. Separate installations run
@@ -1264,7 +1302,7 @@ can finish its work and expire normally.
 
 Each request for analysis reads the saved sources, including materialized
 dependencies. Reuse must preserve the independent command's results,
-diagnostic locations and order, exit status and visible prompt state.
+diagnostic locations and order, exit status, prompt state and viewer contents and navigation.
 The process keeps reusable analysis in memory. It never receives
 unsaved editor text or commands typed at a prompt. A command without
 `--linger` leaves the process and its timer alone.

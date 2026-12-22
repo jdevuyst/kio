@@ -88,8 +88,54 @@ impl Cursor {
     }
 }
 
+// Saved sources are checked in path order. A failed walk can establish
+// only a prefix of the inventory, independently of the displayed file.
+#[cfg(feature = "repl")]
+#[derive(Eq, PartialEq)]
+pub(crate) enum WalkExtent {
+    Complete,
+    Through {
+        last: PathBuf,
+        read_error: Option<String>,
+    },
+    Unavailable {
+        path: PathBuf,
+        reason: String,
+    },
+}
+
+#[cfg(feature = "repl")]
+impl WalkExtent {
+    pub(crate) fn on_error(error: &package_collection::WalkError) -> Self {
+        use package_collection::WalkError;
+        match error {
+            WalkError::Parse { path, .. } => Self::Through {
+                last: path.clone(),
+                read_error: None,
+            },
+            WalkError::ReadFile { path, source } => Self::Through {
+                last: path.clone(),
+                read_error: Some(source.to_string()),
+            },
+            WalkError::Io { path, source } | WalkError::CanonicalizeRoot { path, source } => {
+                Self::Unavailable {
+                    path: path.clone(),
+                    reason: source.to_string(),
+                }
+            }
+            WalkError::MultiplePackageFiles { .. } => Self::Complete,
+        }
+    }
+}
+
 pub(crate) struct Document {
+    #[cfg(feature = "repl")]
+    pub walk: WalkExtent,
     pub root: PathBuf,
+    #[cfg(feature = "repl")]
+    pub path: PathBuf,
+    #[cfg(feature = "repl")]
+    has_manifest: bool,
     pub uri: Uri,
     pub failure: Option<AnalysisFailure>,
     state: ServerState,
@@ -116,7 +162,10 @@ impl Document {
                 report_path(file)
             )));
         }
-        let root = package_collection::find_package_root(&path)
+        let package = package_collection::find_package_root(&path);
+        #[cfg(feature = "repl")]
+        let has_manifest = package.is_some();
+        let root = package
             .or_else(|| {
                 let source = std::fs::read_to_string(&path).ok()?;
                 let parsed = crate::pass::parser::parse_module_file_lazy(&source).ok()?;
@@ -130,12 +179,18 @@ impl Document {
             ))
         })?;
         let request = linger.map(|l| l.start(&root)).transpose()?;
-        let result = analyze_saved_session(
-            &root,
-            &SourceOverlay::empty(),
-            request.as_ref(),
-            &crate::cmd::check::LspUserMacroMemos::for_editor(),
-        );
+        let inputs =
+            package_collection::walk_inputs(&root, &SourceOverlay::empty(), request.as_ref());
+        #[cfg(feature = "repl")]
+        let walk = match &inputs {
+            Ok(_) => WalkExtent::Complete,
+            Err((error, _)) => WalkExtent::on_error(error),
+        };
+        let result = inputs
+            .map_err(|(error, sources)| AnalysisFailure::from_walk_error(error, sources))
+            .and_then(|parsed| {
+                analyze_saved_session(parsed, &crate::cmd::check::LspUserMacroMemos::for_editor())
+            });
         let text = match &result {
             Ok(analysis) => analysis.sources.get(&path).cloned().ok_or_else(|| {
                 usage(format!(
@@ -156,18 +211,32 @@ impl Document {
             Ok(analysis) => {
                 let id = SnapshotIdGen::new().next();
                 let snap = Snapshot::new(id, [(uri.clone(), 1)].into())
-                    .with_source_paths([(uri.clone(), path)].into());
+                    .with_source_paths([(uri.clone(), path.clone())].into());
                 state.store_analysis(&root, snap, analysis);
                 None
             }
             Err(error) => Some(error),
         };
         Ok(Self {
+            #[cfg(feature = "repl")]
+            walk,
             state,
+            #[cfg(feature = "repl")]
+            path,
+            #[cfg(feature = "repl")]
+            has_manifest,
             root,
             uri,
             failure,
         })
+    }
+
+    // A new manifest above a standalone file can change its module name
+    // without changing any source under the previously inferred root.
+    #[cfg(feature = "repl")]
+    pub(crate) fn same_package(&self) -> bool {
+        package_collection::find_package_root(&self.path).as_ref()
+            == self.has_manifest.then_some(&self.root)
     }
 
     pub(crate) fn text(&self) -> &str {

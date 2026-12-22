@@ -172,6 +172,15 @@ pub(super) const COMMANDS: &[Subcommand] = &[
     },
     #[cfg(feature = "repl")]
     Subcommand {
+        name: "view",
+        group: Group::Tools,
+        summary: "Read source with types and diagnostics",
+        prime: false,
+        flags: &["-P", "--linger"],
+        subs: &[],
+    },
+    #[cfg(feature = "repl")]
+    Subcommand {
         name: "repl",
         group: Group::Tools,
         summary: "Explore modules and expressions interactively",

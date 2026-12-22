@@ -73,6 +73,37 @@ theorem same_inspection (lex : String → Tree) (reads : List (Read lex))
   obtain ⟨path, text, h⟩ := entry
   exact congrArg (fun t => (path, text, t)) (same_tree lex text _ (h text).property)
 
+/- An update can be a key, a resize or a new analysis. A failed analysis
+   is still a new observation. Only the absence of a read keeps the page.
+   Each read has its own history, even within a single refresh. -/
+abbrev Frame (Tree : Type) := List (List UInt8 × String × Tree)
+
+def frames (lex : String → Tree) (reuse : Bool)
+    (step : State → Input → Option (Frame Tree) → State × Answer)
+    (state : State) : List (Input × Option (List (Read lex))) → List Answer × State
+  | [] => ([], state)
+  | (input, update) :: rest =>
+    let page := if reuse then update.map (inspect lex)
+      else update.map (fun reads => reads.map fun (path, text, _) => (path, text, lex text))
+    let (next, output) := step state input page
+    let (outputs, final) := frames lex reuse step next rest
+    (output :: outputs, final)
+
+theorem same_view (lex : String → Tree)
+    (step : State → Input → Option (Frame Tree) → State × Answer)
+    (state : State) (events : List (Input × Option (List (Read lex)))) :
+    frames lex true step state events = frames lex false step state events := by
+  induction events generalizing state with
+  | nil => rfl
+  | cons event rest ih =>
+    obtain ⟨input, update⟩ := event
+    have equal : update.map (inspect lex) =
+        update.map (fun reads => reads.map fun (path, text, _) => (path, text, lex text)) := by
+      cases update with
+      | none => rfl
+      | some reads => exact same_inspection lex reads some
+    simp only [frames, ↓reduceIte, Bool.false_eq_true, equal, ih]
+
 /- A receipt can be replaced by any completed successful walk. It carries
    neither the warning policy nor a successful typecheck. -/
 abbrev Walk (Tree Error : Type) := (String → Tree) → Files → Option Error

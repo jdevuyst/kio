@@ -258,6 +258,32 @@ impl Session {
         self.checked.as_ref().map(|tree| &tree.analysis)
     }
 
+    #[cfg(feature = "repl")]
+    pub(crate) fn checked_scratch_offset(&self, offset: usize) -> Option<u32> {
+        self.inputs.as_ref()?.generated(offset)
+    }
+
+    /// Show the prompt binding at its declaration and uses. A local of the
+    /// same name has a different binder and keeps its ordinary hover.
+    #[cfg(feature = "repl")]
+    pub(crate) fn scratch_binding_at(&self, offset: u32) -> Option<&str> {
+        use crate::pass::typecheck_full::ResolvedBinder;
+        let module = self.scratch_key()?;
+        let index = &self.analysis()?.position_index;
+        let (_, binder) = crate::lsp::util::smallest_containing_span(
+            offset,
+            index
+                .binders_iter()
+                .filter(|((owner, _), _)| owner == module)
+                .map(|((_, span), binder)| (*span, binder)),
+        )?;
+        let ResolvedBinder::Fn { module_path, name } = binder else {
+            return None;
+        };
+        self.binding(module_path, name)
+            .map(|value| value.signature.as_str())
+    }
+
     pub(super) fn saved_sources(&self) -> Result<(PathBuf, BTreeMap<PathBuf, String>), String> {
         let tree = self
             .checked
@@ -365,8 +391,10 @@ impl Session {
             .complete_root_for(&self.package_root)
             .or_else(|| std::fs::canonicalize(&self.package_root).ok())
             .unwrap_or_else(|| self.package_root.clone());
-        let analysis =
-            analyze_saved_session(&root, &self.source_overlay, request, &Default::default())?;
+        let parsed =
+            crate::package_collection::walk_inputs(&root, &self.source_overlay, request)
+                .map_err(|(error, sources)| AnalysisFailure::from_walk_error(error, sources))?;
+        let analysis = analyze_saved_session(parsed, &Default::default())?;
         let mut candidate = Self::new(self.package_root.clone());
         candidate.source_overlay = self.source_overlay.clone();
         candidate.linger = self.linger;

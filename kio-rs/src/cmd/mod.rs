@@ -25,6 +25,8 @@ pub mod package_fanout;
 pub(crate) mod progress;
 #[cfg(feature = "lsp")]
 pub(crate) mod query;
+#[cfg(feature = "repl")]
+pub(crate) mod view;
 
 pub mod sig;
 

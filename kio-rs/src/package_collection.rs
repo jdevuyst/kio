@@ -583,14 +583,15 @@ pub(crate) fn walk_inputs(
             )
         })?,
     };
-    match parse_package_sources(&root, overlay, request) {
+    let mut sources = BTreeMap::new();
+    match parse_package_sources(&root, overlay, request, &mut sources) {
         Ok(parsed) => {
             if let Some(request) = request {
                 request.parsed(&parsed);
             }
             Ok(parsed_collection(root, parsed))
         }
-        Err(error) => Err((error, BTreeMap::new())),
+        Err(error) => Err((error, sources)),
     }
 }
 
@@ -655,7 +656,7 @@ pub(crate) fn package_source_paths(root: &Path) -> Result<Vec<PathBuf>, WalkErro
 
 #[cfg(feature = "cli")]
 fn parse_package_files(root: &Path, overlay: &SourceOverlay) -> Result<ParsedPackage, WalkError> {
-    parse_package_sources(root, overlay, None)
+    parse_package_sources(root, overlay, None, &mut BTreeMap::new())
 }
 
 #[cfg(feature = "cli")]
@@ -663,6 +664,7 @@ fn parse_package_sources(
     root: &Path,
     overlay: &SourceOverlay,
     request: Option<&crate::cmd::linger::Request>,
+    sources: &mut BTreeMap<PathBuf, String>,
 ) -> Result<ParsedPackage, WalkError> {
     let files = if overlay.is_complete_for(root) {
         overlay.kio_files_under(root)
@@ -672,13 +674,12 @@ fn parse_package_sources(
         files
     };
 
-    if let Some(request) = request {
-        parse_package_file_list_with_parser(root, overlay, &files, None, |_, source| {
-            request.parse(source)
-        })
-    } else {
-        parse_package_file_list(root, overlay, &files, None)
-    }
+    parse_package_file_list_with_parser(root, overlay, &files, None, sources, |_, source| {
+        match request {
+            Some(request) => request.parse(source),
+            None => crate::pass::parser::parse_module_file_lazy(source),
+        }
+    })
 }
 
 #[cfg(feature = "cli")]
@@ -719,9 +720,14 @@ fn parse_package_file_list(
     files: &[PathBuf],
     manifest: Option<(&PackageFileEntry<Surface>, &str)>,
 ) -> Result<ParsedPackage, WalkError> {
-    parse_package_file_list_with_parser(root, overlay, files, manifest, |_, source| {
-        crate::pass::parser::parse_module_file_lazy(source)
-    })
+    parse_package_file_list_with_parser(
+        root,
+        overlay,
+        files,
+        manifest,
+        &mut BTreeMap::new(),
+        |_, source| crate::pass::parser::parse_module_file_lazy(source),
+    )
 }
 
 #[cfg(feature = "cli")]
@@ -730,6 +736,7 @@ fn parse_package_file_list_with_parser(
     overlay: &SourceOverlay,
     files: &[PathBuf],
     manifest: Option<(&PackageFileEntry<Surface>, &str)>,
+    sources: &mut BTreeMap<PathBuf, String>,
     parse_module: impl Fn(&Path, &str) -> Result<crate::pass::parser::ModuleFile, Error> + Sync,
 ) -> Result<ParsedPackage, WalkError> {
     let source_files: Vec<_> = files
@@ -762,8 +769,9 @@ fn parse_package_file_list_with_parser(
     let mut modules = Vec::new();
     let mut lazy_modules = BTreeMap::new();
     let mut dep_files = Vec::new();
-    let mut sources = BTreeMap::new();
 
+    // Only retain the prefix actually visited. A later error must not
+    // discard a checked manifest or make a skipped file look checked.
     for (path, source, parsed_module) in parsed_files {
         let source = source?;
         let filename = path
@@ -847,7 +855,7 @@ fn parse_package_file_list_with_parser(
         lazy_modules,
         package_file,
         dep_files,
-        sources,
+        sources: std::mem::take(sources),
     })
 }
 

@@ -39,15 +39,19 @@ fn check_sources(subject: &Subject) -> Result {
                 ),
                 (
                     "module::walk_inputs",
-                    "85c6a502bd073998dda27863e4af0dab19356c9cc936a4997370aa15c793befc",
+                    "f652e8844aefdc20d60d235f424db7c58464e6af73f08caeb4298f1796d38bd4",
                 ),
                 (
                     "module::parse_package_files",
-                    "7cc9921804d60d024dc776d147ff39c0290474f5e9f5adc081484888a009d2f5",
+                    "fb1fad050ec0f845f6b78ea1693807a25a536ef3358f70630984bc691512ad85",
                 ),
                 (
                     "module::parse_package_sources",
-                    "0c022f114293e22c9aba8b69d4580753dc0576e42f2d55fbca4f72332729ab21",
+                    "3b94a48a0b0dd6f457aac6dc9f01b23626c1b5726aa2ec864d5239fc2f0d3062",
+                ),
+                (
+                    "module::parse_package_file_list_with_parser",
+                    "91a597f8b6e7a6326125d201d47309be4bc8009343c181b827f395dc5416952f",
                 ),
                 (
                     "collect_kio_files",

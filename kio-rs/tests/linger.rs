@@ -398,3 +398,137 @@ fn query_uses_character_columns_and_reports_exact_saved_lines() {
     write("mod main;\n/// Hello \x1b[2J\npub fn sample() -> . { () }\n");
     assert!(query("hover", "3:8").contains("Hello"));
 }
+
+#[cfg(feature = "repl")]
+#[test]
+fn view_prints_a_single_numbered_copy_with_the_current_diagnostics() {
+    let dir = package();
+    let root = dir.path();
+    let path = root.join("pkg.kio");
+    let good = "mod pkg;\n/// A saved function.\npub fn run() -> . { () }\n";
+    fs::write(&path, good).unwrap();
+    let check = compare(root, &["check"], "");
+    assert!(check.status.success(), "{check:?}");
+    let view = |args: &[&str]| compare(root, args, "");
+    let auto = view(&["view", "pkg.kio"]);
+    let plain = view(&["view", "-P", "pkg.kio", "3:8"]);
+    assert!(
+        plain.status.success() && trace(&plain).contains("syntax hit"),
+        "{plain:?}"
+    );
+    assert_eq!(auto.stdout, plain.stdout);
+    assert_eq!(
+        String::from_utf8(plain.stdout).unwrap(),
+        "1 │ mod pkg;\n2 │ /// A saved function.\n3 │ pub fn run() -> . { () }\n"
+    );
+    fs::write(&path, "mod pkg;\npub fn run() -> . {\n\tmissing\n}\n").unwrap();
+    let broken = view(&["view", "pkg.kio"]);
+    assert!(!broken.status.success());
+    let listing = String::from_utf8(broken.stdout).unwrap();
+    assert!(
+        listing.contains("3 │     missing")
+            && listing.contains("│     ^")
+            && listing.contains("error[")
+            && !listing.contains("saved function")
+            && !listing.contains('\x1b'),
+        "{listing:?}"
+    );
+    fs::write(
+        &path,
+        "mod pkg;\nfn unused_fn() -> . { () }\npub fn run() -> . { () }\n",
+    )
+    .unwrap();
+    let warned = view(&["view", "pkg.kio"]);
+    assert!(
+        warned.status.success() && String::from_utf8_lossy(&warned.stdout).contains("warning["),
+        "{warned:?}"
+    );
+    fs::write(
+        &path,
+        "mod pkg; import rates as r; pub fn run() -> . { r.amount() }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("rates.kio"),
+        "mod rates; pub fn amount() -> . { bad }",
+    )
+    .unwrap();
+    let other = view(&["view", "pkg.kio"]);
+    assert!(
+        !other.status.success() && String::from_utf8_lossy(&other.stdout).contains("rates.kio:1:"),
+        "{other:?}"
+    );
+    for args in [
+        &["view", "-P", "-P", "pkg.kio"][..],
+        &["view", "-P", "pkg.kio", "2:1"],
+        &["view", "-P", "missing.kio"],
+        &["view", "--linger", "--linger=1m", "pkg.kio"],
+    ] {
+        let err = invoke(&test_binary!("kio"), root, args, "");
+        assert_eq!(err.status.code(), Some(2), "{err:?}");
+        assert!(err.stdout.is_empty());
+    }
+}
+
+#[cfg(feature = "repl")]
+#[test]
+fn private_names_and_operators_keep_the_original_context() {
+    let dir = package();
+    let root = dir.path();
+    fs::write(
+        root.join("pkg.kio"),
+        "mod pkg;\nimport math as m;\npub pure fn run() -> . { m.pair((), ()) }\n",
+    )
+    .unwrap();
+    fs::write(root.join("math.kio"),"mod math;\n\n// 📐 Mathematical helper\npure fn   secret(x: .) -> . { x }\npub pure fn pair(n: ., y: .) -> . { secret(n) }\nop _ + _ { impl pair }\n").unwrap();
+    let result = compare(
+        root,
+        &["repl"],
+        ":enter pkg\n:ls m\n:source math.secret\n:view math.secret\n:view m.secret\n:enter math\n:view op _ + _\n:source op _ + _\n:quit\n",
+    );
+    assert!(result.status.success(), "{result:?}");
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        text.contains("  fn secret\n")
+            && text.contains("// 📐 Mathematical helper\npure fn secret(x: .) { x }"),
+        "{text}"
+    );
+    for line in [
+        "3 │ // 📐 Mathematical helper",
+        "4 │ pure fn   secret(x: .) -> . { x }",
+        "^ warning[unused-binding]",
+        "6 │ op _ + _ { impl pair }",
+    ] {
+        assert_eq!(text.matches(line).count(), 3, "{text}");
+    }
+    assert!(text.contains("\nop _ + _ { impl pair }\n"), "{text}");
+}
+
+#[cfg(feature = "repl")]
+#[test]
+fn prompt_view_uses_the_sources_that_were_checked() {
+    let dir = package();
+    let root = dir.path();
+    let line = "pure fn   local(x: .) -> . { x }";
+    fs::write(root.join("pkg.kio"),format!("mod pkg;\n\n// An unsimplified declaration.\n{line}\npub fn run() -> . {{ local(()) }}\n")).unwrap();
+    let result = compare(
+        root,
+        &["repl"],
+        "let sample = ();\n:view sample\n:enter pkg\n:source local\n:view local\n:leave\n:normalize sample\n:quit\n",
+    );
+    assert!(result.status.success(), "{result:?}");
+    let output = String::from_utf8(result.stdout).unwrap();
+    for expected in [
+        "1 │ let sample = ();",
+        "3 │ // An unsimplified declaration.",
+        &format!("4 │ {line}"),
+        "pure fn local(x: .)",
+        "\n()\n",
+    ] {
+        assert!(
+            output.contains(expected),
+            "{expected:?} missing in {output:?}"
+        );
+    }
+    assert!(!output.contains('\x1b'));
+}

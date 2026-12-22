@@ -343,6 +343,15 @@ For expression wrappers, preserve the
 [search and retry obligations](../../verification/lean/KioSurface/Repl.md#queries-and-inspection)
 through changes to name generation, counter width or analysis order.
 
+For [the viewer](../../specs/cli.md#kio-view), derive displayed text,
+highlighting, diagnostics and hover answers from one revision. Refresh
+them together after a save, including a save to an imported module.
+Keep a visit from the REPL tied to its checked snapshot. Map prompt
+definitions back to the original input before displaying positions.
+Check the interactive display and plain output separately. Use the
+terminal's palette for source and details. Preserve the previous frame
+during navigation and repaint only what changed.
+
 ## Completion currency
 
 Inspection and completion present resolved declaration kinds and function

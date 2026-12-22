@@ -23,6 +23,25 @@ impl Inputs {
         }
     }
 
+    #[cfg(feature = "repl")]
+    pub(in crate::repl_core) fn first_written(&self, span: crate::span::Span) -> Option<usize> {
+        // A prompt let is checked in a synthesized function. Its header
+        // starts before the first character copied from the prompt.
+        let start = span.start as usize;
+        self.fragments.iter().find_map(|(range, input)| {
+            let offset = start.max(range.start);
+            (offset < range.end && offset < span.end as usize).then(|| input + offset - range.start)
+        })
+    }
+
+    #[cfg(feature = "repl")]
+    pub(in crate::repl_core) fn generated(&self, input: usize) -> Option<u32> {
+        self.fragments.iter().find_map(|(range, base)| {
+            let delta = input.checked_sub(*base)?;
+            (delta < range.len()).then(|| (range.start + delta) as u32)
+        })
+    }
+
     pub(in crate::repl_core) fn original(&self, offset: u32) -> Option<u32> {
         let offset = offset as usize;
         let i = self

@@ -468,6 +468,11 @@ fn dispatch_line(
         Ok(cmd) => {
             let state_changing = is_state_changing(&cmd);
             let outcome = cmd.run(session, prompt, palette);
+            if let Some(target) = outcome.view
+                && let Err(err) = crate::cmd::view::from_prompt(prompt.scope(session), target)
+            {
+                eprintln!("error: cannot display source: {err}");
+            }
             if !outcome.output.is_empty() {
                 println!("{}", outcome.output);
             }

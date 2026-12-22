@@ -100,6 +100,7 @@ A `<name>` argument is resolved through the **current scope**: the items the cur
 | `:enter <module-path>` | Inspect a saved module, including its private names and operators |
 | `:signature <name>` | Print a name's declaration header |
 | `:source <name>` | Print a name's canonical source (header and body) |
+| `:view <name>` | Open the original source at the declaration in the terminal |
 | `:t <name-or-expr>` | Print the synthesized type of a name or an expression |
 | `:pure <name-or-expr>` | Report whether a function or expression satisfies the compiler's purity rule |
 | `:normalize <expr>` | Show what the expression reduces to — the form the compiler uses when checking `equiv` proofs |
@@ -171,14 +172,32 @@ For a list of names available at the cursor, use `completion`. To find out
 which parameter an argument belongs to, use `signature-help` with a position
 inside that argument. Line and column numbers start at 1.
 
+To read the surrounding code, open the [viewer](../../specs/cli.md#kio-view).
+
+```sh
+kio view orders.kio 12:8
+```
+
+Move with the arrow keys. Press Tab to hide or show the type and
+documentation, `]` to jump to the next diagnostic and `q` to quit.
+The viewer follows saved changes, even when the change is in an imported
+file. To print the file once with line numbers and error messages, use
+`kio view -P orders.kio`.
+
+At the terminal REPL, try `:view example_fn1` to see the declaration in
+context. Like `:source`, it uses the version the prompt checked. It shows
+the original spacing and surrounding lines, including your own input
+for scratch declarations. If a save failed to check, you can still read
+the previous version. Press `q` to return to the prompt.
+
 Use [`--linger`](settings.md#keep-analysis-available-between-commands) to
-reuse work from a recent check. Both commands read saved files. An editor
+reuse work from a recent check. Both `kio query` and `kio view` read saved files. An editor
 running [`kio lsp`](../../specs/cli.md#kio-lsp) can also inspect unsaved
 changes you have made in that editor.
 
 ## Selecting a declaration
 
-`:signature` (`:sig`), `:source` (`:src`), `:doc`, `:which`, and `:refs`
+`:signature` (`:sig`), `:source` (`:src`), `:view`, `:doc`, `:which`, and `:refs`
 accept a declaration name or a complete operator selector. For an operator,
 include the `op`, `op_macro`, or `op_var` keyword and every slot, including
 any delay marker. A symbol such as `+` alone cannot identify the declaration.
@@ -283,7 +302,7 @@ mul(3[Int], 4[Int])
 
 An expression that does not parse, or does not type-check, reports the error and leaves the session unchanged. Invalid syntax keeps the “not a name or a Kio expression” guidance and adds the parser's explanation, with a marker pointing into the expression you submitted. The `<repl>` line and column refer to that expression, without the command prefix. Expression queries resolve names through the current scope, so load a module first; with nothing loaded, queries with short names have nothing to resolve against.
 
-`:t` and `:pure` accept both categories described above. `:normalize` accepts only an expression; `:enter`, `:undef`, `:ls`, `:signature`, `:source`, `:doc`, `:which`, and `:refs` accept a name or fully-qualified item path. A slash-qualified item path is not a Kio expression: source code must import the item selectively or import its module under an alias and use `alias.item`. The REPL can still answer `:pure my_package/examples.example_fn1` without an import because that input uses `:pure`'s separate FQN/name branch. When a single-category command fails and the argument looks like the *other* category — a slash-qualified FQN handed to `:normalize`, or an expression like `1 + 2` handed to `:signature` — the error adds a one-line nudge toward the command that fits. The nudge is only a suggestion: a command that succeeds is never second-guessed, and the REPL never quietly switches commands on you.
+`:t` and `:pure` accept both categories described above. `:normalize` accepts only an expression; `:enter`, `:undef`, `:ls`, `:signature`, `:source`, `:view`, `:doc`, `:which`, and `:refs` accept a name or fully-qualified item path. A slash-qualified item path is not a Kio expression: source code must import the item selectively or import its module under an alias and use `alias.item`. The REPL can still answer `:pure my_package/examples.example_fn1` without an import because that input uses `:pure`'s separate FQN/name branch. When a single-category command fails and the argument looks like the *other* category — a slash-qualified FQN handed to `:normalize`, or an expression like `1 + 2` handed to `:signature` — the error adds a one-line nudge toward the command that fits. The nudge is only a suggestion: a command that succeeds is never second-guessed, and the REPL never quietly switches commands on you.
 
 ## Browse, import or enter
 

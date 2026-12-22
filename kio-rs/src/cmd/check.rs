@@ -2258,66 +2258,13 @@ pub(crate) fn analyze_workspace_at_with_overlay_lsp_with_declarations(
     user_macro_memos: &LspUserMacroMemos,
     declarations: &mut Option<BTreeMap<PathBuf, String>>,
 ) -> Option<Result<LspAnalysis, AnalysisFailure>> {
-    analyze_inspector(
-        root,
-        overlay,
-        cancel_token,
-        user_macro_memos,
-        declarations,
-        None,
-    )
-}
-
-#[cfg(feature = "lsp")]
-pub(crate) fn analyze_saved_session(
-    root: &Path,
-    overlay: &package_collection::SourceOverlay,
-    request: Option<&super::linger::Request>,
-    memos: &LspUserMacroMemos,
-) -> Result<LspAnalysis, AnalysisFailure> {
-    analyze_inspector(
-        root,
-        overlay,
-        &crate::lsp::cancel::CancellationToken::new(),
-        memos,
-        &mut None,
-        request,
-    )
-    .expect("a saved-file request has no cancellation source")
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-fn analyze_inspector(
-    root: &Path,
-    overlay: &package_collection::SourceOverlay,
-    cancel_token: &crate::lsp::cancel::CancellationToken,
-    user_macro_memos: &LspUserMacroMemos,
-    declarations: &mut Option<BTreeMap<PathBuf, String>>,
-    request: Option<&super::linger::Request>,
-) -> Option<Result<LspAnalysis, AnalysisFailure>> {
-    use crate::ast::Lowered;
-    use crate::pass::typecheck_full::check_normalized_package_collect_errors_with_scope_cancellable;
-
     if cancel_token.is_cancelled() {
         return None;
     }
-
-    // Phase 1: walk + parse.
-    let parsed_ws = match package_collection::walk_inputs(root, overlay, request) {
-        Ok(w) => w,
-        Err((walk_err, partial_sources)) => {
-            let mut sources: HashMap<PathBuf, String> = HashMap::new();
-            for (k, v) in partial_sources {
-                sources.insert(k, v);
-            }
-            if let package_collection::WalkError::Parse {
-                path, source_text, ..
-            } = &walk_err
-            {
-                sources.insert(path.clone(), source_text.clone());
-            }
-            let diag = walk_err.into_located();
-            return Some(Err(AnalysisFailure::from_error(diag, sources)));
+    let parsed_ws = match package_collection::walk_with_overlay(root, overlay) {
+        Ok(parsed) => parsed,
+        Err((error, sources)) => {
+            return Some(Err(AnalysisFailure::from_walk_error(error, sources)));
         }
     };
     if cancel_token.is_cancelled() {
@@ -2342,6 +2289,31 @@ fn analyze_inspector(
             })
             .collect(),
     );
+    analyze_inspector(parsed_ws, cancel_token, user_macro_memos)
+}
+
+#[cfg(feature = "lsp")]
+pub(crate) fn analyze_saved_session(
+    parsed_ws: package_collection::ParsedPackageCollection,
+    memos: &LspUserMacroMemos,
+) -> Result<LspAnalysis, AnalysisFailure> {
+    analyze_inspector(
+        parsed_ws,
+        &crate::lsp::cancel::CancellationToken::new(),
+        memos,
+    )
+    .expect("a saved-file request has no cancellation source")
+}
+
+#[cfg(all(feature = "surface", feature = "lsp"))]
+fn analyze_inspector(
+    parsed_ws: package_collection::ParsedPackageCollection,
+    cancel_token: &crate::lsp::cancel::CancellationToken,
+    user_macro_memos: &LspUserMacroMemos,
+) -> Option<Result<LspAnalysis, AnalysisFailure>> {
+    use crate::ast::Lowered;
+    use crate::pass::typecheck_full::check_normalized_package_collect_errors_with_scope_cancellable;
+
     let package_fingerprints = lsp_user_macro_package_fingerprints(&parsed_ws);
 
     let mut sources: HashMap<PathBuf, String> = HashMap::new();

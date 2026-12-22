@@ -93,6 +93,11 @@ callers, `hover` for types and documentation, `completion` for candidates,
 and `signature-help` inside an argument. Add `--linger` to reuse analysis
 across commands.
 
+For a short saved file, [`kio view -P orders.kio`](specs/cli.md#kio-view)
+prints numbered source with inline diagnostics and exits. Use `-P` to
+avoid waiting for terminal input. For a large file, prefer a focused
+query to printing the entire file.
+
 Consider using Kio’s built-in [language server](specs/cli.md#kio-lsp) to
 explore or refactor a package. Configure your LSP client to run `kio lsp`
 for `.kio` files. The server sees unsaved edits sent by that client. Save

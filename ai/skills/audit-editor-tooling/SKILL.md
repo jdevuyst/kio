@@ -33,6 +33,17 @@ supplementary Unicode character before the cursor. Check file identity,
 locations, parameter selection and diagnostics after editing an imported
 module. Repeat with `--linger` and check the [saved-file argument](../../../verification/lean/KioSurface/Saved.md).
 
+Compare [the viewer](../../../specs/cli.md#kio-view) in interactive and
+unpaged modes. Try a changed import, a line inserted before the cursor,
+a failed check, file replacement and recovery. Compare the same saved
+inputs with and without `--linger`. In the terminal REPL, compare `:view`
+with `:source` on scratch and saved declarations after a failed reload.
+Check the whole display on light and dark backgrounds and with color off.
+Exercise search, typing and cursor movement in a terminal. Inspect the
+output for repeated clearing, stale rows, lost text and broken highlighting
+when details wrap. Check that quitting or cancelling restores the prompt
+and terminal.
+
 Build a compact request/consumer matrix from both the public CLI contract and
 `kio-rs/src/lsp/mod.rs` capabilities and dispatch. Include notifications and
 shutdown, not only text-document requests. For each row, record the contract,

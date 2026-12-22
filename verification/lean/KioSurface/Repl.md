@@ -209,7 +209,9 @@ wording, parsing or the compiler judgments themselves.
 - A declaration selector uses the loaded module, its imports and the
   compiler's binding metadata. `:which` reports the owner. `:signature`,
   `:source` and `:doc` project the corresponding declaration and retained
-  text. `:t` uses the function type for a named function. `:pure` reads
+  text. The terminal's [viewer](Saved.md#following-a-file) selects the same
+  declaration in the original checked text, mapping scratch positions
+  through the recorded input fragments. `:t` uses the function type for a named function. `:pure` reads
   the declaration's purity. For expressions the pure wrapper is tried
   first. Success only in an ordinary wrapper gives `impure`. Failure
   of both gives an error. `purity` checks all verdicts given these

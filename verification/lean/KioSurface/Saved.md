@@ -87,6 +87,36 @@ select an earlier analysis. There is no retained prompt state. The
 [process comparison](../../../kio-rs/tests/linger.rs) checks all five
 operations, an edited dependency, a failed check and recovery.
 
+## Following a file
+
+The text under the cursor can stay the same while an imported function
+changes type. Compare two runs with the same observed saves, keys,
+terminal sizes and output settings. A file change that reaches only
+one of the runs is a different input.
+
+`same_view` applies `same_inspection` at every refresh. A refresh supplies
+the reads of the new analysis, even if that analysis stops at an error.
+A key or resize can instead use the existing page. Induction over these
+events gives equal rendered outputs and equal final state for any common
+display step. A single refresh followed by printing is the unpaged case.
+
+In the [viewer](../../../kio-rs/src/cmd/view/mod.rs), opening a document
+uses the same saved source walk as a query. The local inventory detects
+changes independently of session use. On refresh the command replaces
+the document and page together. A failed check supplies its own text,
+locations and exit status. It supplies no earlier hover result. The
+[display step](../../../kio-rs/src/cmd/view/screen.rs) keeps the cursor,
+scroll position, search and detail visibility local. The same inputs
+therefore select the same source line, diagnostic and hover answer.
+The terminal library and the detection of filesystem changes are outside
+the Lean model.
+
+The [REPL](Repl.md#queries-and-inspection) supplies a fixed version.
+A visit reads the selected declaration and its locations from the prompt's
+checked program. Scratch positions refer to the original input. An
+unavailable definition has only its retained text. Closing the viewer
+returns to the same session. Refresh resumes at the next prompt command.
+
 ## Concurrent requests and the prompt
 
 Each lookup can see a different valid history. Even a competing insertion

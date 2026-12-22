@@ -73,6 +73,9 @@ pub enum Command {
     Doc(String),
     /// `:source <name>`
     Source(String),
+    /// Ask the terminal to open the checked source at a declaration.
+    #[cfg(feature = "repl")]
+    View(String),
     /// `:ls [-v] [<module-path>]` — with an argument, the named module;
     /// with none, the current module. `verbose` (`-v`) requests full
     /// signatures for declaration kinds that have them.
@@ -116,6 +119,8 @@ pub struct Outcome {
     pub output: String,
     /// `false` only for `:quit` — the REPL loop exits.
     pub keep_running: bool,
+    #[cfg(feature = "repl")]
+    pub(crate) view: Option<ViewTarget>,
 }
 
 impl Outcome {
@@ -123,6 +128,8 @@ impl Outcome {
         Self {
             output,
             keep_running: true,
+            #[cfg(feature = "repl")]
+            view: None,
         }
     }
 
@@ -130,6 +137,8 @@ impl Outcome {
         Self {
             output: String::new(),
             keep_running: false,
+            #[cfg(feature = "repl")]
+            view: None,
         }
     }
 }
@@ -144,6 +153,8 @@ pub const CANONICAL_COMMANDS: &[&str] = &[
     "enter",
     "signature",
     "source",
+    #[cfg(feature = "repl")]
+    "view",
     "t",
     "pure",
     "normalize",
@@ -201,6 +212,12 @@ const HELP_SECTIONS: &[(&str, &[HelpRow])] = &[
                 canonical: "source",
                 arg: "<name>",
                 summary: "print a name's canonical source",
+            },
+            #[cfg(feature = "repl")]
+            HelpRow {
+                canonical: "view",
+                arg: "<name>",
+                summary: "open the checked source at a declaration",
             },
             HelpRow {
                 canonical: "t",
@@ -364,6 +381,8 @@ pub fn completion_shape(canonical_command: &str) -> CompletionShape {
         // Module-path arguments.
         "enter" | "ls" => CompletionShape::ModulePath,
         // Named-item views that resolve an operator binding too.
+        #[cfg(feature = "repl")]
+        "view" => CompletionShape::NameFqnOrOp,
         "undef" | "signature" | "source" | "refs" => CompletionShape::NameFqnOrOp,
         "doc" => CompletionShape::NameFqnOpOrBuiltin,
         // Name / FQN arguments without operators.
@@ -426,6 +445,8 @@ pub(crate) fn command_mode(canonical_command: &str) -> Option<CommandMode> {
         "t" | "pure" => Some(CommandMode::NameOrExpression),
         // Value slot — an expression to inspect.
         "normalize" => Some(CommandMode::Expression),
+        #[cfg(feature = "repl")]
+        "view" => Some(CommandMode::Fqn),
         // Declared-entity slots — a name or fully-qualified path.
         "enter" | "ls" | "undef" | "signature" | "doc" | "source" | "which" | "refs" => {
             Some(CommandMode::Fqn)
@@ -495,7 +516,7 @@ fn mode_mismatch_hint(mode: CommandMode, arg: &str) -> Option<String> {
 fn hint_for(diagnostic: String, canonical_command: &str, arg: &str) -> String {
     if matches!(
         canonical_command,
-        "signature" | "source" | "doc" | "which" | "refs"
+        "signature" | "source" | "view" | "doc" | "which" | "refs"
     ) {
         match declaration_query(arg) {
             Ok(_) => return diagnostic,
@@ -549,6 +570,8 @@ fn usage_for(canonical: &str) -> String {
         "pure" => "Usage: :pure <name-or-expression> — report whether an expression or \
                    function is pure"
             .to_owned(),
+        #[cfg(feature = "repl")]
+        "view" => "Usage: :view <name> — open the checked source at a declaration".to_owned(),
         "source" => "Usage: :source <name> — print a name's canonical source, \
                   prefixed by any preceding `//`/`///` comment block"
             .to_owned(),
@@ -650,6 +673,8 @@ pub fn parse_command(line: &str) -> Result<Command, ParseError> {
         "signature" => Ok(Command::Signature(need_arg("signature", arg)?.to_owned())),
         "normalize" => Ok(Command::Normalize(need_arg("normalize", arg)?.to_owned())),
         "doc" => Ok(Command::Doc(need_arg("doc", arg)?.to_owned())),
+        #[cfg(feature = "repl")]
+        "view" => Ok(Command::View(need_arg("view", arg)?.to_owned())),
         "source" => Ok(Command::Source(need_arg("source", arg)?.to_owned())),
         "ls" => {
             let (verbose, module_arg) = split_verbose_flag(arg);
@@ -735,6 +760,19 @@ impl Command {
             return Outcome::say(format!("error: {e}"));
         }
         if saved.current().is_none() {
+            #[cfg(feature = "repl")]
+            if let Command::View(name) = self
+                && let Some(source) = prompt.unavailable_source(name)
+            {
+                return ViewTarget {
+                    name: "__scratch__".into(),
+                    path: None,
+                    text: source.to_owned(),
+                    offset: 0,
+                    scratch: true,
+                }
+                .open();
+            }
             if let Command::Source(name) = self
                 && let Some(source) = prompt.unavailable_source(name)
             {
@@ -787,6 +825,8 @@ impl Command {
             },
             Command::Doc(name) => Outcome::say(cmd_doc(session, name, palette)),
             Command::Source(name) => Outcome::say(cmd_source(session, name, palette)),
+            #[cfg(feature = "repl")]
+            Command::View(name) => cmd_view(session, name),
             Command::Ls { module, verbose } => {
                 Outcome::say(cmd_ls(session, module.as_deref(), *verbose, palette))
             }
@@ -1850,6 +1890,63 @@ fn parse_code_link(s: &str) -> Option<(String, usize)> {
 }
 
 // ── :source ─────────────────────────────────────────────────────────────────
+
+/// A request to inspect original text. Keep terminal I/O outside the
+/// shared prompt. A suspended definition has text but no checked path.
+#[cfg(feature = "repl")]
+#[derive(Debug)]
+pub(crate) struct ViewTarget {
+    pub name: String,
+    pub path: Option<std::path::PathBuf>,
+    pub text: String,
+    pub offset: usize,
+    pub scratch: bool,
+}
+
+#[cfg(feature = "repl")]
+impl ViewTarget {
+    fn open(self) -> Outcome {
+        Outcome {
+            view: Some(self),
+            ..Outcome::say(String::new())
+        }
+    }
+}
+
+#[cfg(feature = "repl")]
+fn cmd_view(session: &Session, name: &str) -> Outcome {
+    let Some(found) = resolve_declaration(session, name) else {
+        return Outcome::say(hint_for(unresolved(session, name), "view", name));
+    };
+    let span = found
+        .name_span(session)
+        .unwrap_or_else(|| found.selected_item().span());
+    let scratch = session.is_scratch(&found.module_path);
+    let location = if scratch {
+        session
+            .inputs
+            .as_ref()
+            .and_then(|i| i.first_written(span).map(|offset| (i.text.clone(), offset)))
+    } else {
+        session
+            .analysis()
+            .and_then(|a| a.sources.get(&found.file_path))
+            .map(|s| (s.clone(), span.start as usize))
+    };
+    let Some((text, offset)) = location else {
+        return Outcome::say(format!(
+            "No source location for {name} in the checked program."
+        ));
+    };
+    ViewTarget {
+        name: session.module_label(&found.module_path).to_owned(),
+        path: Some(found.file_path),
+        text,
+        offset,
+        scratch,
+    }
+    .open()
+}
 
 /// `:source <name>` — print the canonical (`kio fmt`) form of an
 /// item, prefixed by any comment block immediately above the

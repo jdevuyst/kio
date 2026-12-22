@@ -168,6 +168,10 @@ pub(crate) fn printable(text: &str) -> String {
         .collect()
 }
 
+fn leading_kio(markdown: &str) -> Option<(&str, &str)> {
+    markdown.strip_prefix("```kio\n")?.split_once("\n```")
+}
+
 fn hover_text(hover: lsp_types::Hover) -> String {
     fn content(s: MarkedString) -> String {
         match s {
@@ -185,11 +189,7 @@ fn hover_text(hover: lsp_types::Hover) -> String {
         HoverContents::Markup(m) => {
             // The editor wraps its leading Kio snippet for a Markdown
             // client. Preserve fences in the documentation that follows.
-            if let Some((snippet, prose)) = m
-                .value
-                .strip_prefix("```kio\n")
-                .and_then(|s| s.split_once("\n```"))
-            {
+            if let Some((snippet, prose)) = leading_kio(&m.value) {
                 format!("{snippet}{prose}")
             } else {
                 m.value
@@ -198,10 +198,14 @@ fn hover_text(hover: lsp_types::Hover) -> String {
     }
 }
 
-fn definitions(doc: &Document, pos: &Position) -> Option<Vec<Location>> {
-    let analysis = doc.analysis()?;
+fn definitions(
+    analysis: &super::check::LspAnalysis,
+    uri: &lsp_types::Uri,
+    root: &Path,
+    pos: &Position,
+) -> Option<Vec<Location>> {
     Some(
-        match lsp::definition::handle_definition(&doc.uri, pos, analysis, None, &doc.root)? {
+        match lsp::definition::handle_definition(uri, pos, analysis, None, root)? {
             GotoDefinitionResponse::Scalar(l) => vec![l],
             GotoDefinitionResponse::Array(items) => items,
             GotoDefinitionResponse::Link(links) => links
@@ -218,12 +222,34 @@ fn definitions(doc: &Document, pos: &Position) -> Option<Vec<Location>> {
 // A call has two useful views. Keep its inferred type even when the
 // declaration has a more general signature.
 pub(crate) fn describe(doc: &mut Document, pos: &Position) -> Option<String> {
-    let expression = doc.hover(pos).map(hover_text);
+    let hover = doc.hover(pos);
+    describe_checked(doc.analysis()?, &doc.uri, &doc.root, pos, hover)
+}
+
+pub(crate) fn describe_checked(
+    analysis: &super::check::LspAnalysis,
+    uri: &lsp_types::Uri,
+    root: &Path,
+    pos: &Position,
+    hover: Option<lsp_types::Hover>,
+) -> Option<String> {
+    // A macro hover already combines the public signature, the result at
+    // this use and any documentation. Looking up the definition again can
+    // duplicate the whole entry and expose the implementation signature.
+    if let Some(lsp_types::Hover {
+        contents: HoverContents::Markup(markup),
+        ..
+    }) = &hover
+        && leading_kio(&markup.value).is_some_and(|(_, body)| body.starts_with("\n\nResult: `"))
+    {
+        return hover.map(hover_text);
+    }
+    let expression = hover.map(hover_text);
     let declaration = (|| {
-        let hits = definitions(doc, pos)?;
+        let hits = definitions(analysis, uri, root, pos)?;
         let [hit] = hits.as_slice() else { return None };
-        let path = source_path(doc, &hit.uri)?;
-        let source = doc.analysis()?.sources.get(&path)?;
+        let path = source_path(analysis, &hit.uri)?;
+        let source = analysis.sources.get(&path)?;
         let index = LineIndex::new(source);
         let offset = index.position_to_offset(LspPosition {
             line: hit.range.start.line,
@@ -237,9 +263,12 @@ pub(crate) fn describe(doc: &mut Document, pos: &Position) -> Option<String> {
     }
 }
 
-fn source_path(doc: &Document, uri: &lsp_types::Uri) -> Option<std::path::PathBuf> {
+fn source_path(
+    analysis: &super::check::LspAnalysis,
+    uri: &lsp_types::Uri,
+) -> Option<std::path::PathBuf> {
     let path = lsp::util::uri_to_path(uri)?;
-    if doc.analysis()?.sources.contains_key(&path) {
+    if analysis.sources.contains_key(&path) {
         Some(path)
     } else {
         lsp::util::uri_to_canonical(uri)
@@ -249,14 +278,14 @@ fn source_path(doc: &Document, uri: &lsp_types::Uri) -> Option<std::path::PathBu
 fn locations(doc: &Document, pos: Position, declaration: bool) -> Option<String> {
     let analysis = doc.analysis()?;
     let hits = if declaration {
-        definitions(doc, &pos)?
+        definitions(analysis, &doc.uri, &doc.root, &pos)?
     } else {
         lsp::references::handle_references(&doc.uri, &pos, false, analysis, None, &doc.root)?
     };
     let mut answers = Vec::new();
     let mut indices = std::collections::HashMap::new();
     for hit in hits {
-        let path = source_path(doc, &hit.uri)?;
+        let path = source_path(analysis, &hit.uri)?;
         let source = analysis.sources.get(&path)?;
         let index = indices
             .entry(path.clone())
