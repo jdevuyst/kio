@@ -390,8 +390,8 @@ fn ordinary_layout_and_serialization_checkpoint() {
 
 #[test]
 fn canceling_a_completed_typecheck_level_leaves_no_package_result() {
-    use std::cell::Cell;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{DeclarationPhase, PackageTypecheckScope, TypeInterner, TypecheckExecution};
 
@@ -414,19 +414,16 @@ fn canceling_a_completed_typecheck_level_leaves_no_package_result() {
         Arc::new(TypeInterner::default()),
     );
     let mut partial = Lowered::new_elaborations(&scope);
-    let boundaries = Cell::new(0);
+    let boundaries = AtomicUsize::new(0);
     let canceled = super::check_package_modules_cancellable(
         ordinary,
         &mut partial,
         scope.clone(),
         TypecheckExecution::AllowParallel,
-        || {
-            boundaries.set(boundaries.get() + 1);
-            boundaries.get() >= 2
-        },
+        || boundaries.fetch_add(1, Ordering::Relaxed) >= 1,
     );
     assert!(canceled.is_none());
-    assert_eq!(boundaries.get(), 2);
+    assert_eq!(boundaries.load(Ordering::Relaxed), 2);
 
     let mut fresh = Lowered::new_elaborations(&scope);
     let errors = super::check_package_modules_with_typecheck_scope_collect_errors_with_execution(

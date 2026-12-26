@@ -1,4 +1,7 @@
 #[cfg(feature = "cli")]
+pub(crate) mod check;
+
+#[cfg(feature = "cli")]
 pub(crate) fn frontend_enabled() -> bool {
     enabled("frontend", "KIO_DEBUG_FRONTEND_TIMING")
 }

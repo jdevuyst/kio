@@ -251,18 +251,30 @@ fn check_publication(whole: &str) -> Result {
         whole,
         r#"crate::cache::package_check::PackageCheckEntry { package_file, warnings, }"#,
     )?;
-    let validated = section(
+    // The scheduler and validation matches must meet at the same binding.
+    split(whole, "let checked = checked?;")?;
+    // Timing includes failed checks. Follow the result through each
+    // measurement to the propagation point before it can be published.
+    split(
         whole,
-        "let (typechecked, prime_validation) = match checked.package { ",
-        " }; if log_frontend_timing { log_frontend_timing_line(",
-    )?;
-    split(
-        validated,
-        r#"Some(package) => { let start = Instant::now(); let validated = crate::prime::typer::check_normalized_package_with_timing( package, log_frontend_timing.then_some(&mut prime_stages), ) .map_err(one_stage_error)?; ( PackageTypecheckOutcome::Checked(Box::new(validated)), start.elapsed(), ) }"#,
-    )?;
-    split(
-        validated,
-        r#"None => (PackageTypecheckOutcome::RefreshedWarnings, Duration::ZERO),"#,
+        &compact(
+            r#"let checked = checked?;
+        let mut prime_stages = Default::default();
+        let (typechecked, prime_validation) = match checked.package {
+            Some(package) => {
+                let start = Instant::now();
+                let validated = crate::prime::typer::check_normalized_package_with_timing(
+                    package, log_frontend_timing.then_some(&mut prime_stages),
+                );
+                let elapsed = start.elapsed();
+                if let Some(recorder) = timings { recorder.phase("Kio′ validation", elapsed); }
+                ( PackageTypecheckOutcome::Checked(Box::new(
+                    validated.map_err(one_stage_error)?,
+                )), elapsed, )
+            }
+            None => (PackageTypecheckOutcome::RefreshedWarnings, Duration::ZERO),
+        };"#,
+        ),
     )?;
     let store = section(
         whole,
@@ -312,7 +324,13 @@ fn warning_selection(_subject: &Subject, source: &str) -> Result<String> {
     let stage = section(
         &whole,
         "let package_check_lookup_start = Instant::now(); ",
-        " let pipeline_typecheck = pipeline_typecheck_start.elapsed();",
+        &compact(
+            r#"let pipeline_typecheck = pipeline_typecheck_start.elapsed();
+            if let Some(recorder) = timings {
+                recorder.phase("Module checks and cache writes", pipeline_typecheck);
+            }
+            let checked = checked?;"#,
+        ),
     )?;
     let hit = section(
         stage,
@@ -360,8 +378,14 @@ fn warning_selection(_subject: &Subject, source: &str) -> Result<String> {
     .replace("SourceWarningSelection::NONE", "0u8");
     let summary = section(
         stage,
-        "let (lowering_context, summary) = build_package_summary::<P>(",
-        ") .map_err(one_stage_error)?;",
+        "let prepared = build_package_summary::<P>(",
+        &compact(
+            r#"); let summary_elapsed = summary_start.elapsed();
+            if let Some(recorder) = timings {
+                recorder .phase("Lowering, resolution and cache lookup", summary_elapsed);
+            }
+            let (lowering_context, summary) = prepared.map_err(one_stage_error)?;"#,
+        ),
     )?;
     let read_facts = last_arg(summary)?.replace("SourceWarningSelection::NONE", "0u8");
     let (_, scheduler) = split(
@@ -369,10 +393,13 @@ fn warning_selection(_subject: &Subject, source: &str) -> Result<String> {
         "let checked = typecheck_package_with_summary_scheduler::<P>(",
     )?;
     let scheduler = scheduler
-        .strip_suffix(")?;")
+        .strip_suffix(");")
         .ok_or("review scheduler call")?
         .trim_end()
         .trim_end_matches(',');
+    if summary.contains(';') || scheduler.contains(';') {
+        return Err("expected only arguments before the timing measurement".into());
+    }
     let (earlier, reuse_arg) = scheduler.rsplit_once(',').ok_or("missing reuse argument")?;
     let collect = last_arg(earlier)?;
     let reuse_arg = reuse_arg.trim();
@@ -452,7 +479,11 @@ fn module_fact_decision(source: &str) -> Result<String> {
     )?;
     split(
         &whole,
-        r#"let typed = match (&module_summary.typed_hit, &typecheck_scope) { (Some(cached), _) => std::borrow::Cow::Borrowed(cached), (None, None) => return Ok((module_path.clone(), None, Duration::ZERO)), (None, Some(scope)) => {"#,
+        r#"let typed = match (&module_summary.typed_hit, &typecheck_scope) { (Some(cached), _) => std::borrow::Cow::Borrowed(cached), (None, None) => return Ok(None), (None, Some(scope)) => {"#,
+    )?;
+    split(
+        &whole,
+        r#"let result = checked.map(|typed| { let Some(typed) = typed else { return (path.clone(), None, Duration::ZERO); };"#,
     )?;
     split(
         &whole,
@@ -505,6 +536,18 @@ pub(super) fn project(subject: &Subject, template: &str) -> Result<String> {
             "file_exists_as_receipt",
             ".lookup::<P>(&self.cache_key(key, candidate))\n                        .ok()\n                        .flatten()\n                        .is_some()",
             ".entry_path(&self.cache_key(key, candidate)).is_some_and(|p| p.is_file())",
+        ),
+        (
+            warning_selection as Projection,
+            "replace_checked_result",
+            "let checked = checked?;",
+            "let checked = checked?; let checked = Ok::<_, Vec<LocatedError>>(ScheduledTypecheckResult { package: None, ..checked }); let checked = checked?;",
+        ),
+        (
+            warning_selection as Projection,
+            "replace_scheduler_result",
+            "let pipeline_typecheck = pipeline_typecheck_start.elapsed();",
+            "let checked = checked.map(|mut c| { c.package = None; c }); let _ = (key, requested, reuse_validation); let pipeline_typecheck = pipeline_typecheck_start.elapsed();",
         ),
         (
             warning_selection as Projection,

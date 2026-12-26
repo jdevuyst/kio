@@ -374,6 +374,32 @@ Compilation and usage errors keep their own exit codes. A module selector
 validates membership. Unused-code warnings still cover the whole selected package.
 The signature advisory applies only to a whole-package check.
 
+### Check timings
+
+Use one of these options to report the work done by this invocation on
+stderr. Specifying an unknown view or more than one timing option is a
+usage error (status `2`).
+
+- `--timings` summarizes elapsed time, reuse, waits, the slowest modules
+  and the most expensive macros. It points to the detailed views.
+- `--timings=modules` lists each module and whether Kio checked it,
+  reused a result or stopped before reaching it. For checked modules it
+  reports elapsed time and, when known, why the module needed checking,
+  which import finished last and how long the module waited to start.
+- `--timings=macros` groups user macro calls by macro and source location.
+  It counts calls and actual evaluations separately, ranks macros by
+  total evaluation time and identifies the slowest individual evaluation.
+  A shared result can satisfy several calls. Shared preparation and waits
+  for shared results are reported separately. During a long evaluation,
+  interactive progress shows its location and elapsed time.
+
+Module times include macro work. Parallel work overlaps, so adding the
+reported durations can give a larger number than the elapsed time.
+With `--linger`, the report includes the current request's connection,
+startup and wait time. It excludes earlier requests and idle time.
+Collecting timings preserves reuse and never triggers another evaluation.
+It leaves the usual diagnostics, exit status and session lifetime unchanged.
+
 ## `kio build`
 
 Transpiles one or more packages to one or more compilation targets declared in the `build { ... }` block of `<name>.pkg.kio`.
@@ -1203,13 +1229,19 @@ An explicit duration uses the same syntax as the setting and overrides
 the timeout for the new or running session. It does not edit the file.
 Invalid durations and repeated flags are usage errors (status 2).
 
-## User settings
+## `kio config`
 
 `kio config path` prints the absolute path of the per-user settings file
 followed by a newline, without opening it. `kio config show` prints the
 effective settings for a new session as TOML, including defaults. Neither
 command creates files or requires a package. The current timeout of a
 running session does not affect the result.
+
+Both commands exit with status 0 on success, 1 if Kio cannot locate the
+settings directory and 2 for invalid arguments. `kio config show` also
+returns 2 if the file exists but is unreadable or invalid.
+
+### User settings
 
 Kio uses these per-user directories. On Linux an absolute
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `XDG_CACHE_HOME` replaces the
@@ -1504,7 +1536,7 @@ Prints a shell completion script for `kio` to stdout. The user installs the outp
 
 `kio completions` accepts exactly one `<shell>` argument and no flags (only `-h` / `--help`). A missing shell argument, an unrecognized shell, or extra arguments are a usage error.
 
-**Completion behavior.** The generated scripts are **static**: they complete the fixed CLI grammar — the subcommand names, the `doc` / `cache` / `clean` / `dep` / `sig` sub-subcommand names (including `clean dep` and `sig uncommit`), the `completions` `<shell>` names (`bash` / `zsh` / `fish`), and each subcommand's flags. Source path, source selector, and module selector slots fall back to the shell's default filename completion. Build package and target name slots do not suggest filenames. The scripts do **not** introspect the package on disk to offer module, package, or target names; completion is purely lexical. Build package options consume one name, and `--` ends build-option suggestions. After upgrading `kio` — which may add a subcommand — the user re-runs `kio completions <shell>` to regenerate the script.
+**Completion behavior.** The generated scripts are **static**: they complete the fixed CLI grammar — command and subcommand names (including `config path`, `clean dep` and `sig uncommit`), the `completions` `<shell>` names (`bash` / `zsh` / `fish`), and each subcommand's flags. Source path, source selector, and module selector slots fall back to the shell's default filename completion. Build package and target name slots do not suggest filenames. The scripts do **not** introspect the package on disk to offer module, package, or target names; completion is purely lexical. Build package options consume one name, and `--` ends build-option suggestions. After upgrading `kio` — which may add a subcommand — the user re-runs `kio completions <shell>` to regenerate the script.
 
 The completed subcommand set reflects the running binary's surface: a `kio` built without the `lsp` / `repl` features (see [`package.md`](package.md)) emits a script that omits those subcommands, the same way they are absent from `kio --help`.
 

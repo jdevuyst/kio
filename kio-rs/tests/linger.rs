@@ -14,6 +14,8 @@ fn invoke(binary: &Path, root: &Path, arguments: &[&str], input: &str) -> Output
         .current_dir(root)
         .args(arguments)
         .env("KIO_DEBUG_LINGER", "1")
+        .env_remove("KIO_DEBUG_TYPED_CACHE_ROOT")
+        .env_remove("KIO_DEBUG_WRITE_TYPED_CACHE")
         .env("TERM", "dumb")
         .env("NO_COLOR", "1")
         .env_remove("KIO_DEBUG_CORPUS_WARNING_REPORT")
@@ -76,6 +78,60 @@ fn package() -> tempfile::TempDir {
     )
     .unwrap();
     root
+}
+
+#[test]
+fn timing_views_report_only_the_current_check() {
+    let dir = package();
+    let root = dir.path();
+    let timed = |view: &str| {
+        let result = invoke(
+            &test_binary!("kio"),
+            root,
+            &["check", "--linger=30s", view],
+            "",
+        );
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stderr).unwrap()
+    };
+    let first = timed("--timings");
+    assert!(first.contains("1 checked, 0 reused"), "{first}");
+    let second = timed("--timings=modules");
+    assert!(
+        second.contains("session + package cache  pkg.kio"),
+        "{second}"
+    );
+    assert!(second.contains("0 checked, 1 reused"), "{second}");
+    assert!(second.contains("--no-cache and omit --linger"), "{second}");
+    fs::write(
+        root.join("pkg.kio"),
+        "mod pkg;\npub fn changed() -> . { () }\n",
+    )
+    .unwrap();
+    let edited = timed("--timings=modules");
+    assert!(edited.contains("1 checked, 0 reused"), "{edited}");
+    assert!(!edited.contains("session + package cache"));
+    let plain = invoke(&test_binary!("kio"), root, &["check", "--linger"], "");
+    assert!(trace(&plain).contains("package hit"), "{plain:?}");
+    assert!(!String::from_utf8_lossy(&plain.stderr).contains("Check timings"));
+
+    fs::write(root.join("pkg.kio"), "mod pkg;\npub fn broken( {").unwrap();
+    let reference = invoke(&test_binary!("kio"), root, &["check"], "");
+    assert!(!reference.status.success());
+    for view in ["--timings", "--timings=modules", "--timings=macros"] {
+        let failed = invoke(&test_binary!("kio"), root, &["check", view, "--linger"], "");
+        assert_eq!(failed.status.code(), reference.status.code());
+        assert_eq!(failed.stdout, reference.stdout);
+        let stderr = String::from_utf8(failed.stderr).unwrap();
+        let (errors, _) = stderr
+            .split_once("\nCheck timings")
+            .expect("failed checks also report time");
+        let messages = errors
+            .split_inclusive('\n')
+            .filter(|s| !s.starts_with("linger "))
+            .collect::<String>();
+        assert_eq!(messages.as_bytes(), reference.stderr);
+    }
 }
 
 #[test]

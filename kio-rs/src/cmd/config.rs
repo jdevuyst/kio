@@ -9,13 +9,46 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-const HELP: &str = "Usage: kio config <path|show>
+fn print_help(operation: Option<&str>) {
+    let body = match operation {
+        Some("path") => {
+            "Usage: kio config path
 
+Print the absolute path of your settings file without reading it.
+The file need not exist."
+        }
+        Some("show") => {
+            "Usage: kio config show
+
+Print the settings for a new session as TOML, including defaults.
+This does not change a running session."
+        }
+        _ => {
+            "Usage: kio config <path|show>
+
+Subcommands:
   path    Print the location of the user settings file, even if absent.
-  show    Print the settings for a new session, including defaults.
+  show    Print the settings for a new session, including defaults."
+        }
+    };
+    let errors = match operation {
+        Some("path") => "2 for invalid arguments.",
+        _ => {
+            "2 for invalid arguments or an invalid or unreadable\nsettings file when using `show`."
+        }
+    };
+    let help = format!(
+        "{body}
 
-Neither command creates or changes the file. Read the settings guide with
-  kio manual cat docs/guides/settings.md";
+No files are created or changed. See {{base}}/docs/guides/settings.md.
+
+Exit codes (per {{base}}/specs/exit-codes.md): 0 on success, 1 if the
+settings directory cannot be located, {errors}
+
+See {{base}}/specs/cli.md#kio-config for full command behavior."
+    );
+    crate::help::print(&help, false);
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
 #[serde(try_from = "String")]
@@ -128,7 +161,7 @@ fn read(path: &Path) -> Result<Settings, String> {
 
 pub(crate) fn run(args: &[String]) -> ExitCode {
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
-        crate::help::print(HELP, false);
+        print_help(args.first().map(String::as_str));
         return ExitCode::Success;
     }
     let cmd = match args {

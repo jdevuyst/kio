@@ -74,6 +74,15 @@ impl Linger {
 pub(crate) struct Request(#[cfg(any(unix, windows))] local::Connection);
 
 impl Request {
+    pub(crate) fn observe(&mut self, recorder: &crate::timing::check::Recorder) {
+        #[cfg(any(unix, windows))]
+        {
+            self.0.timings = Some(recorder.clone());
+        }
+        #[cfg(not(any(unix, windows)))]
+        let _ = recorder;
+    }
+
     pub(crate) fn previous(&self) -> Option<&str> {
         #[cfg(any(unix, windows))]
         return self.0.previous();

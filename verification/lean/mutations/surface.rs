@@ -857,6 +857,28 @@ example : peak p 0 (.wait (.run 0 (.member 0 []))) = 0 := rfl
         ],
     },
     Module {
+        file: "KioSurface/Schedule.lean",
+        namespace: "Kio.Surface.Schedule",
+        cases: &[
+            Mutation {
+                name: "discard-failing-level",
+                old: "min limit (failedLevel + 1)",
+                new: "min limit failedLevel",
+                witness: "example : stop 3 1 = 1 := rfl\n",
+                theorem: "theorem keep",
+                until: "variable {M : Type}",
+            },
+            Mutation {
+                name: "admit-level-after-failure",
+                old: "min limit (failedLevel + 1)",
+                new: "min limit (failedLevel + 2)",
+                witness: "example : stop 3 1 = 3 := rfl\n",
+                theorem: "theorem keep",
+                until: "variable {M : Type}",
+            },
+        ],
+    },
+    Module {
         file: "KioSurface/MacroReuse.lean",
         namespace: "Kio.Surface.Reuse",
         cases: &[
@@ -1478,8 +1500,8 @@ example : (prepared record 1 (.leaf 7) ()).trace = [7, 7] := rfl"#,
             },
             Mutation {
                 name: "skip-edited-dependency",
-                old: "previous = some c.files",
-                new: "previous.isSome = true",
+                old: "previous = some c.files ∧ c.layoutOK = true ∧ c.cached.isSome then\n    conclude c none",
+                new: "previous.isSome = true ∧ c.layoutOK = true ∧ c.cached.isSome then\n    conclude c none",
                 witness: r#"
 def src : Files := [([1], "entry"), ([2], "old")]
 def now : Check Nat Nat :=
@@ -1492,6 +1514,18 @@ example : shared id validate empty (some src) now = 0 ∧
 "#,
                 theorem: "theorem same_check",
                 until: "structure Turn",
+            },
+            Mutation {
+                name: "claim-session-hit-after-walk",
+                old: "(conclude c (walk (consult lex h) c.files), .visited events)",
+                new: "(conclude c (walk (consult lex h) c.files), if events.isEmpty then .visited [] else .reused)",
+                witness: r#"
+def empty : History (fun s => s) := fun _ => ⟨[], .empty⟩
+def now : Check Nat Nat := ⟨[], true, none, fun _ => 4⟩
+example : (measured id (fun _ _ => none) empty none now [0]).2 = .reused := by decide +kernel
+"#,
+                theorem: "theorem measured_check",
+                until: "end Kio.Saved",
             },
             Mutation {
                 name: "share-private-state",

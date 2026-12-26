@@ -136,4 +136,33 @@ theorem same_interleaving (lex : String → Tree)
     simp only [trace, ↓reduceIte, Bool.false_eq_true, same]
     rw [ih]
 
+/- A report may observe the current exchange, including a hit. The
+   connection remembers a snapshot, never the events of a prior check.
+   A direct hit emits no parsing or evaluation work. -/
+inductive Observation (Event : Type) where
+  | reused
+  | visited (events : List Event)
+  deriving DecidableEq
+
+variable {Event : Type}
+
+def measured (lex : String → Tree) (walk : Walk Tree Error)
+    (h : History lex) (previous : Option Files) (c : Check Error Answer)
+    (events : List Event) : Answer × Observation Event :=
+  if previous = some c.files ∧ c.layoutOK = true ∧ c.cached.isSome then
+    (conclude c none, .reused)
+  else
+    (conclude c (walk (consult lex h) c.files), .visited events)
+
+theorem measured_check (lex : String → Tree) (walk : Walk Tree Error)
+    (h : History lex) (previous : Option Files) (receipt : Recorded lex walk previous)
+    (c : Check Error Answer) (events : List Event) :
+    (measured lex walk h previous c events).1 = conclude c (walk lex c.files) ∧
+    ((measured lex walk h previous c events).2 = .reused ↔
+      previous = some c.files ∧ c.layoutOK = true ∧ c.cached.isSome = true) := by
+  have same := same_check lex walk h previous receipt c
+  unfold shared at same
+  unfold measured
+  split <;> rename_i hit <;> simp [hit] at same ⊢ <;> exact same
+
 end Kio.Saved

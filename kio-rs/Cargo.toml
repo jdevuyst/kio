@@ -38,23 +38,17 @@ include = [
 # thread pool there, rayon's iterators require the mapped closures to be
 # `Send + Sync` (which the AST payloads are not under that target), and
 # turning the feature off drops rayon from the wasm dependency graph.
-# The `cli` feature gates the driver / IO layer — the `cmd` and
-# `cache` modules, the package
-# collection workspace-walk machinery, and the `crate::run` dispatch entry. These
-# carry the fs / process / time a host embedding the pure eval core does
-# not want and a `wasm32-unknown-unknown` build does not link. A
-# `--no-default-features --features surface` build compiles only the
-# proven-pure parse → typecheck → elaborate → eval pipeline, excluding
-# every ungated fs/process driver module. `cli` is independent of
-# `surface`; the two binaries and the `repl` / `lsp` / kiodoc surfaces pull
-# it in explicitly. (`package_collection` itself stays ungated — it holds core
-# package graph types the typer / pipeline / emitters need; only its
-# fs-coupled walk cluster is gated, inside the module.)
+# The `cli` feature enables command dispatch, caching and filesystem
+# discovery. Package graph types stay available without it. Embedders
+# can use `--no-default-features --features surface` for the language
+# pipeline alone. Both binaries need `cli` and the browser REPL also
+# compiles it for the shared analysis services.
+
 [features]
 default = ["surface", "prime", "lsp", "repl", "parallel", "cli"]
 surface = []
 prime = []
-cli = ["dep:rustix", "dep:uds_windows", "dep:dirs", "dep:toml", "dep:unicase", "dep:file-id", "dep:flate2", "dep:tar", "dep:unicode-normalization"]
+cli = ["dep:rustix", "dep:uds_windows", "dep:dirs", "dep:toml", "dep:unicase", "dep:file-id", "dep:flate2", "dep:tar", "dep:unicode-normalization", "dep:terminal_size", "dep:unicode-width"]
 parallel = ["dep:rayon"]
 # The LSP server reuses the full surface pipeline plus `cmd::check`'s analysis
 # entry points and `cmd::fmt`'s formatter, so `lsp` implies `surface` and `cli`.
@@ -62,7 +56,8 @@ lsp = ["surface", "cli", "dep:lsp-server", "dep:lsp-types", "dep:crossbeam-chann
 # `repl-core` is the terminal-free inspector core shared by `kio repl`
 # and the browser wasm wrapper. It builds on the full pipeline and the
 # existing analysis services also used by the LSP, so it implies `lsp`
-# but does not pull reedline / notify / terminal dependencies.
+# but leaves reedline and notify to the front end. The browser build
+# also excludes native terminal progress and its dependencies.
 repl-core = ["surface", "cli", "lsp"]
 # `repl` is the terminal front end over `repl-core`: reedline, live
 # input highlighting, prompt rendering, history, and auto-reload.
@@ -160,6 +155,8 @@ nu-ansi-term = { version = "0.50", optional = true }
 notify-debouncer-mini = { version = "0.6", optional = true }
 
 [target.'cfg(any(unix, windows))'.dependencies]
+terminal_size = { version = "0.4", optional = true }
+unicode-width = { version = "0.2", optional = true }
 file-id = { version = "0.2.3", optional = true }
 
 [target.'cfg(unix)'.dependencies]

@@ -16,6 +16,25 @@ are outside this comparison. Starting a session also needs a supported
 local transport and a valid timeout. Failure to start is reported before
 analysis. A plain command needs neither.
 
+## Observing one request
+
+The optional timing report changes what the caller sees. Compare the
+ordinary output and status after separating the report and transient
+progress. `measured_check` proves that the model returns the ordinary
+answer for every sequence of timing events. It also characterizes when
+a session can report a direct hit. That branch never consults the walk.
+The observation on the other branch describes the current invocation,
+including any package or module cache hits during the walk.
+
+The [command](../../../kio-rs/src/cmd/check.rs) creates a new recorder
+for each timed check. It reads the hit bit on the existing syntax reply
+and counts calls before grouping equal expansions. Only the worker that
+runs the evaluator records its elapsed time. Rendering consumes those
+observations after checking. No clock reading, report or progress event
+enters a session key, expiry decision or cached result. The model assumes
+faithful reporting and says nothing about clock accuracy or scheduling
+delays.
+
 ## Two different hits
 
 1. The [local process](../../../kio-rs/src/cmd/linger/local.rs) indexes

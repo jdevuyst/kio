@@ -5,15 +5,12 @@
 //! convention (see the quick-start guide linked from `--help`).
 //!
 //! The scripts are **static**: they complete the fixed CLI grammar —
-//! the subcommand names, the `doc` / `cache` / `clean` / `dep` / `sig`
-//! sub-subcommand names plus the `completions` shell names, and the
-//! flags each subcommand accepts. A
-//! path or source/module selector slot falls back to the shell's
-//! default filename completion. Build package and target name slots
-//! do not suggest filenames; the scripts do not introspect the
-//! package on disk to offer module names. After upgrading `kio`, the
-//! user re-runs `kio completions <shell>` to pick up any new
-//! subcommand.
+//! command and subcommand names, the `completions` shell names and the
+//! flags each command accepts. A path or source/module selector slot
+//! falls back to the shell's default filename completion. Build package
+//! and target name slots suppress filenames. The scripts do not read
+//! the package on disk. After upgrading `kio`, the user re-runs
+//! `kio completions <shell>` to pick up new commands.
 //!
 //! The completed surface is assembled at runtime from [`grammar`] so
 //! it tracks the cfg-gated subcommands: a build without the `lsp`
@@ -31,14 +28,11 @@ Print a shell completion script for `kio` to stdout.
   zsh           Z Shell.
   fish          Friendly Interactive Shell.
 
-The script completes the fixed CLI grammar — subcommand names, the
-`doc` / `cache` / `clean` / `dep` / `sig` sub-subcommand names, the shell names
-this command itself takes, and each subcommand's flags. Positional
-argument slots (a source path, a source selector, a
-module selector) fall back to the shell's default filename
-completion. Build package and target name slots do not suggest
-filenames; the script does not read the package on disk. Re-run
-after upgrading `kio` to pick up new subcommands.
+The script completes commands, subcommands, shell names and flags.
+Source paths and module selectors use the shell's filename completion.
+Build package and target name slots suppress filenames. The script
+does not read the package on disk. Run this command again after
+upgrading `kio` to pick up new commands.
 
 Install per your shell's convention — see the guide linked below for
 copy-paste snippets.
@@ -141,6 +135,14 @@ fn operation_flags(command: &str, operation: &str) -> &'static [&'static str] {
         ("dep", "update") => &["--allow-breaking", "--ignore-warning"],
         _ => unreachable!("missing flags for {command} {operation}"),
     }
+}
+
+fn timing_views(flags: &[&str]) -> String {
+    flags
+        .iter()
+        .filter_map(|flag| flag.strip_prefix("--timings="))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn cache_names() -> String {
@@ -280,6 +282,18 @@ fn render_bash() -> String {
         words.push("-h".to_owned());
         words.push("--help".to_owned());
         out.push_str(&format!("        {})\n", s.name));
+        if s.flags.contains(&"--timings") {
+            // Bash normally treats '=' as a word break. A space after the
+            // bare flag starts a module selector, never a timing view.
+            out.push_str(&format!(
+                r#"            if [[ $prev = "=" && ${{words[cword-2]}} = --timings ]]; then
+                COMPREPLY=( $(compgen -W '{}' -- "$cur" || true) )
+                return 0
+            fi
+"#,
+                timing_views(s.flags)
+            ));
+        }
         if matches!(s.name, "build" | "sig") {
             out.push_str("            local operand=''\n");
             out.push_str("            for ((i=i+1; i < cword; i++)); do\n");
@@ -597,6 +611,17 @@ end
             // is a positional sentinel, not a flag — skip it here so
             // fish doesn't render a spurious option.
             if let Some(long) = f.strip_prefix("--") {
+                if *f == "--timings" {
+                    out.push_str(&format!(
+                        "complete -c kio -n '__kio_command_is {}' -l timings -f -a '{}'\n",
+                        s.name,
+                        timing_views(s.flags)
+                    ));
+                    continue;
+                }
+                if f.starts_with("--timings=") {
+                    continue;
+                }
                 if *f == "--ignore-warning" {
                     out.push_str(&format!("complete -c kio -n '__kio_command_is {}' -l ignore-warning -r -f -a '{}'\n", s.name, warning_keywords()));
                     continue;
@@ -655,6 +680,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn check_offers_the_summary_and_both_timing_views() {
+        for script in [super::render_bash(), super::render_zsh()] {
+            for option in ["--timings", "--timings=modules", "--timings=macros"] {
+                assert!(
+                    script.split_whitespace().any(|word| word == option),
+                    "{option}"
+                );
+            }
+        }
+        let fish = super::render_fish();
+        assert!(fish.contains("'__kio_command_is check' -l timings -f -a 'modules macros'"));
+        assert!(!fish.contains("-l 'timings="));
     }
 
     #[test]

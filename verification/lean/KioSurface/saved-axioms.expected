@@ -5,3 +5,4 @@
 'Kio.Saved.same_check' depends on axioms: [propext, Quot.sound]
 'Kio.Saved.private_prompt' depends on axioms: [propext]
 'Kio.Saved.same_interleaving' depends on axioms: [propext, Quot.sound]
+'Kio.Saved.measured_check' depends on axioms: [propext, Quot.sound]

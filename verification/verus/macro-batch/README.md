@@ -51,6 +51,15 @@ and early return for an outer fault. The argument relies on the standard
 collections and the indexed iterator retaining these contracts. It assumes
 successful allocation.
 
+As soon as two distinct computations are ready, the parallel checker can
+distribute them among workers. Building a shared evaluator still uses the
+sequential path so its owner can make progress while other workers wait
+for it. Both paths use the same computation and preserve the order of the
+input indices. The driver rejects three alterations to this correspondence.
+It checks that the execution policy cannot be bypassed, the parallel results
+cannot be reversed and the sequential iterator cannot skip the first item.
+The proof assumes the scheduler makes progress.
+
 The proof establishes which computation is selected. The [guard and replay argument](../../lean/KioSurface/MacroReuse.md)
 covers the inputs to that computation and the worklist that consumes a
 successful recipe. The in-memory memo's lock protocol and on-disk cache invalidation

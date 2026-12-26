@@ -108,7 +108,6 @@ type ModuleEnv<'m, P = Lowered> = crate::pass::typecheck_core::ModuleEnv<'m, P>;
 type LoweredPackage = crate::pass::resolve::Package<Lowered>;
 type Type = crate::ast::Type<Lowered>;
 type ReflectableType = crate::normalization::ReflectedType;
-const USER_MACRO_PAR_BATCH_MIN: usize = 8;
 use crate::error::Error;
 use crate::pass::resolve::{LocatedError, NominalProvider, NominalSelection, Package};
 use crate::span::Span;
@@ -3457,7 +3456,7 @@ pub(crate) fn check_normalized_package_collect_errors(
 pub(crate) fn check_normalized_package_collect_errors_with_scope_cancellable(
     normalized: crate::pass::alpha_normalize::AlphaNormalizedPackage<Lowered>,
     typecheck_scope: std::sync::Arc<crate::pass::typecheck_core::PackageTypecheckScope<Lowered>>,
-    is_cancelled: impl Fn() -> bool,
+    is_cancelled: impl Fn() -> bool + Sync,
 ) -> Option<Result<CheckedLoweredPackage, Vec<LocatedError>>> {
     check_normalized_package_cancellable(
         normalized,
@@ -3494,10 +3493,9 @@ fn check_normalized_package_cancellable(
     normalized: crate::pass::alpha_normalize::AlphaNormalizedPackage<Lowered>,
     typecheck_scope: std::sync::Arc<crate::pass::typecheck_core::PackageTypecheckScope<Lowered>>,
     execution: crate::pass::typecheck_core::TypecheckExecution,
-    is_cancelled: impl Fn() -> bool,
+    is_cancelled: impl Fn() -> bool + Sync,
 ) -> Option<Result<CheckedLoweredPackage, Vec<LocatedError>>> {
-    // Completed levels may already have contributed elaborations when a later
-    // level is canceled. Keep them private until the package check completes.
+    // A canceled check must not publish any of its elaborations.
     let mut elaborations = Lowered::new_elaborations(&typecheck_scope);
     let result = crate::pass::typecheck_core::check_package_modules_cancellable(
         normalized.package(),
@@ -3770,6 +3768,15 @@ pub(crate) fn evaluate_ready_user_macro_action<'m>(
         "only an unresolved type-producing macro action evaluates on the frontier"
     );
     let mut obligation = ready.into_obligation(None, None);
+    #[cfg(feature = "cli")]
+    if let Some(observer) = tcx.env.memo.macro_observer() {
+        observer.call(
+            &tcx.env.module_path,
+            obligation.macro_module_path.as_deref(),
+            &obligation.name,
+            obligation.span,
+        );
+    }
     let key = user_macro_template_memo_key(&obligation, tcx.env);
     let computed = compute_user_macro_deferred_template(
         &obligation,
@@ -3976,6 +3983,10 @@ fn evaluate_user_macro_packet<'m>(
     packet: crate::normalization::Value,
     tcx: &TypeCtx<'m, '_>,
 ) -> Result<crate::normalization::Value, Error> {
+    #[cfg(feature = "cli")]
+    if let Some(observer) = tcx.env.memo.macro_observer() {
+        observer.call(&tcx.env.module_path, macro_module_path, name, span);
+    }
     let macro_module = macro_module_for_path(tcx.env, macro_module_path);
     let macro_module_path = macro_module
         .map(module_path_string)
@@ -3990,7 +4001,11 @@ fn evaluate_user_macro_packet<'m>(
                 name.to_owned(),
                 capture_imports.to_vec(),
             ),
-            || user_macro_eval_artifact(tcx.env, capture_imports, name, span, macro_module),
+            || {
+                #[cfg(feature = "cli")]
+                let _preparation = tcx.env.memo.macro_observer().map(|o| o.preparing());
+                user_macro_eval_artifact(tcx.env, capture_imports, name, span, macro_module)
+            },
             |cached| {
                 let fresh = user_macro_eval_artifact(
                     tcx.env,
@@ -4034,7 +4049,15 @@ fn evaluate_user_macro_packet<'m>(
     tcx.env
         .memo
         .record_user_macro_template_execution(&macro_module_path, name);
-    let returned = crate::normalization::apply(prepared.value.clone(), vec![packet], &ctx);
+    let returned = {
+        #[cfg(feature = "cli")]
+        let _evaluation = tcx
+            .env
+            .memo
+            .macro_observer()
+            .map(|o| o.evaluating(&tcx.env.module_path, Some(&macro_module_path), name, span));
+        crate::normalization::apply(prepared.value.clone(), vec![packet], &ctx)
+    };
     if let Some(eval_start) = eval_start {
         tcx.env
             .memo
@@ -5498,6 +5521,22 @@ impl Elaborations {
         }
         let record_timing = crate::timing::user_macro_frontend_enabled();
         let elaborations: &Elaborations = self;
+        // Count source requests before deduplication. An earlier frontier
+        // has already reported any precomputed template.
+        #[cfg(feature = "cli")]
+        if let Some(observer) = memo.macro_observer() {
+            for ob in obligations
+                .iter()
+                .filter(|ob| ob.precomputed_template.is_none())
+            {
+                observer.call(
+                    &env.module_path,
+                    ob.macro_module_path.as_deref(),
+                    &ob.name,
+                    ob.span,
+                );
+            }
+        }
         let key_start = record_timing.then(Instant::now);
         let mut unique_by_key = HashMap::new();
         let mut unique = Vec::new();
@@ -5532,33 +5571,22 @@ impl Elaborations {
         }
         memo.record_user_macro_template_batch(obligations.len(), unique.len());
         let compute_start = record_timing.then(Instant::now);
-        let mut computed: Vec<Option<Result<UserMacroTemplateResult, Error>>> =
-            if unique.len() < USER_MACRO_PAR_BATCH_MIN || !execution.parallelizes(unique.len()) {
-                unique
-                    .iter()
-                    .map(|(ob_index, key)| {
-                        Some(compute_user_macro_deferred_template(
-                            &obligations[*ob_index],
-                            key.clone(),
-                            env,
-                            elaborations,
-                            memo,
-                        ))
-                    })
-                    .collect()
-            } else {
-                crate::maybe_par_iter!(&unique)
-                    .map(|(ob_index, key)| {
-                        Some(compute_user_macro_deferred_template(
-                            &obligations[*ob_index],
-                            key.clone(),
-                            env,
-                            elaborations,
-                            memo,
-                        ))
-                    })
-                    .collect()
-            };
+        // A single expansion can dominate the check. Both iterators retain
+        // the indices used below, regardless of the order workers finish.
+        let compute = |(ob_index, key): &(usize, Option<UserMacroMemoKey>)| {
+            Some(compute_user_macro_deferred_template(
+                &obligations[*ob_index],
+                key.clone(),
+                env,
+                elaborations,
+                memo,
+            ))
+        };
+        let mut computed: Vec<_> = if execution.parallelizes(unique.len()) {
+            crate::maybe_par_iter!(&unique).map(compute).collect()
+        } else {
+            unique.iter().map(compute).collect()
+        };
         if let Some(compute_start) = compute_start {
             memo.record_user_macro_template_batch_compute(compute_start.elapsed());
         }
@@ -8111,6 +8139,8 @@ fn compute_user_macro_deferred_template<'m>(
         let record_timing = crate::timing::user_macro_frontend_enabled();
         let computed = compute_user_macro_template(
             UserMacroTemplateRequest {
+                #[cfg(feature = "cli")]
+                observer: memo.macro_observer(),
                 macro_name: &ob.name,
                 macro_module,
                 abi_inputs: ob.abi_inputs.clone(),
@@ -8128,6 +8158,8 @@ fn compute_user_macro_deferred_template<'m>(
     let verify = |cached: &UserMacroTemplateResult| {
         let fresh = compute_user_macro_template(
             UserMacroTemplateRequest {
+                #[cfg(feature = "cli")]
+                observer: None,
                 macro_name: &ob.name,
                 macro_module,
                 abi_inputs: ob.abi_inputs.clone(),
@@ -8271,6 +8303,8 @@ fn macro_module_for_path<'m>(
 }
 
 struct UserMacroTemplateRequest<'a, 'm> {
+    #[cfg(feature = "cli")]
+    observer: Option<&'a crate::timing::check::Macros>,
     macro_name: &'a str,
     macro_module: Option<&'m Module>,
     abi_inputs: Vec<UserMacroTemplateInput>,
@@ -8406,6 +8440,8 @@ fn prepare_user_macro_value<'m>(
         request.purpose,
     );
     memo.user_macro_prepared_or_try_compute(key, || {
+        #[cfg(feature = "cli")]
+        let _preparation = memo.macro_observer().map(|o| o.preparing());
         let caches = memo.user_macro_prepared_caches_for_module(&module_path);
         let eval_metrics = record_timing.then(crate::normalization::EvalMetrics::collect);
         let mut ctx = user_macro_eval_ctx_from_artifact(artifact_pair)
@@ -8456,7 +8492,11 @@ fn user_macro_template_artifact<'m>(
                 macro_name.to_owned(),
                 capture_imports.to_vec(),
             ),
-            || user_macro_eval_artifact(env, capture_imports, macro_name, span, macro_module),
+            || {
+                #[cfg(feature = "cli")]
+                let _preparation = env.memo.macro_observer().map(|o| o.preparing());
+                user_macro_eval_artifact(env, capture_imports, macro_name, span, macro_module)
+            },
             |cached| {
                 let fresh = user_macro_eval_artifact(
                     env,
@@ -8520,11 +8560,19 @@ fn compute_user_macro_template<'m>(
     let macro_value = prepared.value.clone();
     #[cfg(test)]
     memo.record_user_macro_template_execution(&macro_module_path, request.macro_name);
-    let result = crate::normalization::apply(
-        macro_value,
-        vec![user_macro_eval_packet(&request.abi_inputs)],
-        &ctx,
-    );
+    let packet = user_macro_eval_packet(&request.abi_inputs);
+    let result = {
+        #[cfg(feature = "cli")]
+        let _evaluation = request.observer.map(|o| {
+            o.evaluating(
+                &env.module_path,
+                request.macro_module.map(module_path_string).as_deref(),
+                request.macro_name,
+                request.span,
+            )
+        });
+        crate::normalization::apply(macro_value, vec![packet], &ctx)
+    };
     if let Some(eval_start) = eval_start {
         memo.record_user_macro_template_eval(eval_start.elapsed());
         if let Some(metrics) = eval_metrics {
@@ -18303,6 +18351,8 @@ fn generic_last() -> . {
                             macro_module_for_path(&env, ob.macro_module_path.as_deref());
                         let fresh = compute_user_macro_template(
                             UserMacroTemplateRequest {
+                                #[cfg(feature = "cli")]
+                                observer: None,
                                 macro_name: &ob.name,
                                 macro_module,
                                 abi_inputs: ob.abi_inputs.clone(),

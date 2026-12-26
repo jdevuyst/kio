@@ -122,8 +122,10 @@ Classify each hit. Sequential code is fine when it is order-dependent, tiny fixe
 
 Specific fan-outs that must remain parallel when `parallel` is enabled:
 
-- workspace package levels in `cmd/check.rs`;
-- lazy body forcing and module typecheck inside a package level;
+- independent packages and lazy body forcing in `cmd/check.rs`;
+- ready modules in `pass/resolve/schedule.rs`. Hold one provider while a
+  consumer with different providers starts. Verify that a later failure
+  cannot change which earlier errors or cache writes are committed.
 - `kio build` per-target dispatch in `cmd/build.rs`;
 - backend package lowering/emission entry points documented in `backends/mod.rs`;
 - parser / formatter / Kiodoc bulk work where each file or snippet is independent.

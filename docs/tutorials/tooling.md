@@ -235,6 +235,12 @@ and [declarations guide](../guides/declarations.md#recursive-nominal-types)
 explain recursive declarations. Exact diagnostic and code-action behavior
 is in the [language-server reference](../../specs/cli.md#kio-lsp).
 
+If a check takes longer than you expect, run `kio check --timings`.
+Try it twice. On the second run, Kio may reuse the whole package.
+Use `--timings=modules` to see what Kio rechecked after an edit.
+If a macro accounts for much of the time, `--timings=macros` shows
+the cost at each call site. Several calls can share one evaluation.
+
 ## Chapter 5 — Test with `kio test`
 
 Kio's built-in testing primitive is the `equiv` declaration: a claim that two or more expressions reduce to the same value. `kio test` runs the same front end as `kio check`, then evaluates every `equiv` in the package and reports which ones hold.

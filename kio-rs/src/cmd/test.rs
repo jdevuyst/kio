@@ -243,6 +243,7 @@ fn run_inner(
                     walk_elapsed,
                     caches_enabled,
                     policy.source_selection(),
+                    None,
                 )
             })
             .map_err(|failure| report_analysis_failure(&failure))?;

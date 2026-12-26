@@ -120,7 +120,7 @@ const HELP_TEMPLATE: &str = "Usage: kio repl [--linger[=DURATION]] [<selector>..
 
 Use --linger to share saved-file analysis with kio check. An explicit
 duration such as --linger=5m changes the idle timeout. The prompt keeps
-its own loaded modules. See kio manual cat docs/guides/settings.md.
+its own loaded modules. See {base}/docs/guides/settings.md.
 
 Open the Kio module inspector — an interactive prompt for loading
 modules from the current directory by their module path (FQN) and

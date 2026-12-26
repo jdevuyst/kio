@@ -334,6 +334,40 @@ fn natural_unit_user_macro_module() -> &'static str {
 }
 
 #[test]
+fn cache_writes_stop_at_the_first_failing_import_level() {
+    // c only needs a, so a worker can finish it before b fails.
+    let pkg = TempPkg::new();
+    pkg.write(
+        "app.pkg.kio",
+        &package_file("app", "bridge {\n  a;\n  b;\n  c;\n}\n"),
+    );
+    pkg.write("a.kio", "mod a;\npub fn keep() -> . { () }\n");
+    pkg.write(
+        "b.kio",
+        "mod b;\npub fn keep() -> . { () }\npub fn bad() -> . { keep }\n",
+    );
+    pkg.write(
+        "c.kio",
+        "mod c;\nimport a as provider;\npub fn last() -> . { provider.keep() }\n",
+    );
+    let check = || check_with_typed_cache_trace(pkg.path());
+    let (status, cold) = check();
+    assert_eq!(status, 14, "{cold}");
+    assert!(cold.contains("typed-cache: write app a "), "{cold}");
+    assert!(!cold.contains("typed-cache: write app c "), "{cold}");
+
+    let (status, warm) = check();
+    assert_eq!(status, 14, "{warm}");
+    assert!(warm.contains("typed-cache: hit app a "), "{warm}");
+    assert!(warm.contains("typed-cache: miss app c "), "{warm}");
+
+    pkg.write("b.kio", "mod b;\npub fn keep() -> . { () }\n");
+    let (status, fixed) = check();
+    assert_eq!(status, 0, "{fixed}");
+    assert!(fixed.contains("typed-cache: write app c "), "{fixed}");
+}
+
+#[test]
 fn unchanged_package_skips_on_second_check() {
     // First `kio check` writes the cache; a second check over
     // byte-identical source skips Phase 4 typechecking entirely.
@@ -857,6 +891,166 @@ fn typed_cache_misses_when_transitive_same_package_surface_moves() {
         code3, 14,
         "changing C.Shared must force A to re-typecheck, not accept A's stale typed cache: {log3}"
     );
+}
+
+#[test]
+fn timed_checks_preserve_diagnostics_and_measure_nested_calls_at_source_columns() {
+    let pkg = TempPkg::new();
+    pkg.write(
+        "pkg.pkg.kio",
+        &package_file("pkg", "bridge { pkg; pkg/**; elaborators; }\n"),
+    );
+    pkg.write("pkg.kio", pkg_root_string_env_module());
+    pkg.write("elaborators.kio", identity_user_macro_module());
+    let run = |flags: &[&str]| {
+        Command::new(test_binary!("kio"))
+            .current_dir(pkg.path())
+            .env_remove("KIO_DEBUG_CORPUS_WARNING_REPORT")
+            .args(["check", "--no-cache", "--deny-warnings"])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    for (expr, status) in [
+        (
+            "let z = \"café\"[String]; id_user(id_user(z)[String])[String]",
+            90,
+        ),
+        ("id_user(s)[.]", 14),
+    ] {
+        let line = format!("pub fn run(s: String) -> String {{ {expr} }}");
+        pkg.write("pkg/main.kio",&format!(
+            "mod pkg/main;\nimport pkg {{ type String }}\nimport elaborators {{ macro id_user }}\n{line}\n"));
+        let reference = run(&[]);
+        assert_eq!(reference.status.code(), Some(status), "{reference:?}");
+        for view in ["--timings", "--timings=modules", "--timings=macros"] {
+            let timed = run(&[view]);
+            assert_eq!(timed.status, reference.status);
+            assert_eq!(timed.stdout, reference.stdout);
+            let log = String::from_utf8(timed.stderr).unwrap();
+            let (diagnostics, details) = log.split_once("\nCheck timings").unwrap();
+            assert_eq!(diagnostics.as_bytes(), reference.stderr);
+            if status == 90 && view == "--timings=macros" {
+                assert!(
+                    details.contains("id_user  (2 calls, 1 evaluation)"),
+                    "{details}"
+                );
+                for (i, _) in line.match_indices("id_user") {
+                    let column = line[..i].chars().count() + 1;
+                    assert!(
+                        details.contains(&format!("pkg/main.kio:4:{column} ")),
+                        "{details}"
+                    );
+                }
+            }
+        }
+    }
+    for flags in [
+        &["--timings=invalid"][..],
+        &["--timings", "--timings=modules"],
+    ] {
+        let bad = run(flags);
+        assert_eq!(bad.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&bad.stderr).contains("--timings"));
+    }
+}
+
+#[test]
+fn timings_track_reused_imports_and_failed_phases() {
+    let pkg = TempPkg::new();
+    pkg.write("pkg.pkg.kio", &package_file("pkg", "bridge { a; b; }\n"));
+    pkg.write("a.kio", "mod a;\npub fn identity(x: .) -> . { x }\n");
+    let run = |body: &str, success| {
+        pkg.write("b.kio", body);
+        let out = Command::new(test_binary!("kio"))
+            .current_dir(pkg.path())
+            .env_remove("KIO_DEBUG_TYPED_CACHE_ROOT")
+            .env_remove("KIO_DEBUG_WRITE_TYPED_CACHE")
+            .env_remove("KIO_DEBUG_CORPUS_WARNING_REPORT")
+            .args(["check", "--timings=modules"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.success(), success, "{text}");
+        text
+    };
+    let body = "mod b;\nimport a { fn identity; }\npub fn call() { identity(()) }\n";
+    let cold = run(body, true);
+    assert!(cold.contains("until a finished"), "{cold}");
+    let edited = run(&format!("{body}pub fn more() {{ () }}\n"), true);
+    assert!(
+        edited.contains("typed cache  a.kio") && edited.contains("until a finished"),
+        "{edited}"
+    );
+    let missing = run("mod b;\nimport missing { fn identity; }\n", false);
+    assert!(
+        missing.contains("error[import-error]")
+            && missing.contains("Lowering, resolution and cache lookup"),
+        "{missing}"
+    );
+    let invalid = run("mod b;\nfn bad() { ((), ()) }\n", false);
+    assert!(
+        invalid.contains("error[type-error]") && invalid.contains("Module checks and cache writes"),
+        "{invalid}"
+    );
+}
+
+#[test]
+fn timings_count_calls_before_batch_reuse_and_never_replay_them_on_a_hit() {
+    let pkg = TempPkg::new();
+    pkg.write(
+        "pkg.pkg.kio",
+        &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n"),
+    );
+    pkg.write("pkg.kio", pkg_root_string_env_module());
+    pkg.write("elaborators.kio", identity_user_macro_module());
+    pkg.write(
+        "pkg/main.kio",
+        "mod pkg/main;\n\
+         import pkg { type String }\n\
+         import elaborators { macro id_user }\n\
+         pub fn run(s: String) -> String {\n\
+           let first = id_user(s)[String];\n\
+           id_user(first)[String]\n\
+         }\n",
+    );
+    let run = |flag| {
+        let output = Command::new(test_binary!("kio"))
+            .current_dir(pkg.path())
+            .env_remove("KIO_DEBUG_TYPED_CACHE_ROOT")
+            .env_remove("KIO_DEBUG_WRITE_TYPED_CACHE")
+            .env_remove("KIO_DEBUG_CORPUS_WARNING_REPORT")
+            .args(["check", flag])
+            .output()
+            .unwrap();
+        let log = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{log}");
+        assert!(!log.contains('\x1b') && !log.contains('\r'));
+        log
+    };
+    let cold = run("--timings=macros");
+    assert!(cold.contains("id_user  (2 calls, 1 evaluation)"), "{cold}");
+    assert!(
+        cold.contains("pkg/main.kio:5:") && cold.contains("pkg/main.kio:6:"),
+        "{cold}"
+    );
+    assert!(cold.contains("Slowest evaluation"), "{cold}");
+    let warm = run("--timings");
+    assert!(warm.contains("0 checked, 3 reused"), "{warm}");
+    assert!(warm.contains("--no-cache"), "{warm}");
+    assert!(!cold.contains("--no-cache"), "{cold}");
+    assert!(!warm.contains("id_user"), "{warm}");
+    assert!(
+        warm.contains("--timings=macros") && warm.contains("--timings=modules"),
+        "{warm}"
+    );
+    let inventory = run("--timings=modules");
+    for module in ["pkg.kio", "pkg/main.kio", "elaborators.kio"] {
+        assert!(
+            inventory.contains(&format!("package cache  {module}")),
+            "{inventory}"
+        );
+    }
 }
 
 #[test]

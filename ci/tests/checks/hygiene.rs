@@ -223,7 +223,7 @@ if [ "$1" = "$FAIL" ]; then echo 'forced failure' >&2; exit 4; fi
     run("hygiene/kio-repl-wasm", "");
     assert_eq!(
         calls("kio-repl-wasm"),
-        "cargo fmt --check\ncargo clippy --all-targets -- -D warnings\ncargo test\ncargo build --target wasm32-unknown-unknown\nwasm-pack test --node . --lib\n"
+        "cargo fmt --check\ncargo clippy --locked --all-targets -- -D warnings\ncargo test --locked\ncargo build --locked --target wasm32-unknown-unknown\nwasm-pack test --node . --lib\n"
     );
     assert!(run("hygiene/kio-ci", "clippy").contains("forced failure"));
     assert!(!calls("ci").contains("cargo test"));

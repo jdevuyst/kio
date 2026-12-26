@@ -91,9 +91,9 @@ pub(super) fn ordinary(root: &Path, dir: &str, options: &[&str]) -> Verdict {
 pub(super) fn repl(root: &Path) -> Verdict {
     let workspace = Workspace::open(root, "kio-repl-wasm")?;
     workspace.format()?;
-    workspace.lint(&[])?;
-    workspace.tests(&[])?;
-    workspace.cargo(&["build", "--target", "wasm32-unknown-unknown"])?;
+    workspace.lint(&["--locked"])?;
+    workspace.tests(&["--locked"])?;
+    workspace.cargo(&["build", "--locked", "--target", "wasm32-unknown-unknown"])?;
     workspace.check(workspace.tool("wasm-pack", &["test", "--node", ".", "--lib"]))?;
     Ok("formatting, Clippy, native tests, wasm32 build and Node tests".into())
 }

@@ -258,6 +258,7 @@ fn analyze(
         Duration::ZERO,
         false,
         crate::unused_code::SourceWarningSelection::WITH_FIXES,
+        None,
     )
     .map_err(|failure| analysis_error(root, failure))
 }

@@ -17,11 +17,10 @@ fn loop_body(source: &str) -> Result<&str> {
     // Check both computation paths, the validation slot for every input,
     // and the point at which an error becomes visible during replay.
     let compact = function.split_whitespace().collect::<Vec<_>>().join(" ");
-    let compute = ".map(|(ob_index, key)| { Some(compute_user_macro_deferred_template( &obligations[*ob_index], key.clone(), env, elaborations, memo, )) }) .collect()";
     for snippet in [
         "let mut unique_by_key = HashMap::new(); let mut unique = Vec::new(); let mut obligation_unique_indices = Vec::with_capacity(obligations.len());",
-        &format!("unique .iter() {compute}"),
-        &format!("crate::maybe_par_iter!(&unique) {compute}"),
+        "let compute = |(ob_index, key): &(usize, Option<UserMacroMemoKey>)| { Some(compute_user_macro_deferred_template( &obligations[*ob_index], key.clone(), env, elaborations, memo, )) };",
+        "let mut computed: Vec<_> = if execution.parallelizes(unique.len()) { crate::maybe_par_iter!(&unique).map(compute).collect() } else { unique.iter().map(compute).collect() };",
         r#"let validations: Vec<_> = obligations .iter() .zip(&obligation_unique_indices) .map(|(ob, unique_index)| match unique_index { Some(index) => match computed[*index] .as_ref() .expect("unique macro template result missing") { Ok(Ok(template)) => Some(validate_user_macro_template_result( template, ob, env, elaborations, )), _ => None, }, None => None, }) .collect();"#,
         "for ((ob, unique_index), validation) in obligations .into_iter() .zip(obligation_unique_indices) .zip(validations) { let template = match (ob.precomputed_template.as_ref(), unique_index)",
         "(None, Some(unique_index)) => match computed[unique_index] .as_ref()",
@@ -72,6 +71,21 @@ fn project(body: &str, template: &str) -> Result<String> {
 pub(super) fn check(subject: &Subject) -> Result {
     let source = subject.source("pass/typecheck_full.rs")?;
     let body = loop_body(&source)?;
+    for (operation, altered) in [
+        ("execution.parallelizes(unique.len())", "true"),
+        (
+            "crate::maybe_par_iter!(&unique).map(compute)",
+            "crate::maybe_par_iter!(&unique).rev().map(compute)",
+        ),
+        (
+            "unique.iter().map(compute)",
+            "unique.iter().skip(1).map(compute)",
+        ),
+    ] {
+        if loop_body(&once(&source, operation, altered)?).is_ok() {
+            return Err(format!("accepted an altered macro dispatch: {altered}").into());
+        }
+    }
     let template = subject.template("plan.rs")?;
     let flags = &["--triggers-mode", "silent"];
     subject.verify(

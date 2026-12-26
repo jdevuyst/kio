@@ -1194,7 +1194,7 @@ pub(crate) fn check_package_modules_cancellable<'m, P>(
     elaborations: &mut P::Elaborations,
     typecheck_scope: std::sync::Arc<PackageTypecheckScope<P>>,
     execution: TypecheckExecution,
-    is_cancelled: impl Fn() -> bool,
+    is_cancelled: impl Fn() -> bool + Sync,
 ) -> Option<Result<(), Vec<LocatedError>>>
 where
     P: TyperPhase
@@ -1211,44 +1211,27 @@ where
     typecheck_scope.assert_package(package);
     let package_file = package.package_file().map(|e| &e.package_file);
     let package_name = package.package_file().map(|e| e.package_name.as_str());
-    for level in package.value_import_topo_levels() {
+    let modules = package.module_schedule(|path, entry| (path, entry));
+    let completed = modules.check(
+        execution == TypecheckExecution::AllowParallel,
+        &is_cancelled,
+        |&(path, entry)| {
+            check_one_module_in_package_with_typecheck_scope(
+                path,
+                entry,
+                package_file,
+                package_name,
+                Some(package),
+                typecheck_scope.clone(),
+                execution,
+            )
+        },
+        |checked| checked.result.is_err(),
+    )?;
+    for results in completed {
         if is_cancelled() {
             return None;
         }
-        let mut results = if execution.parallelizes(level.len()) {
-            crate::maybe_par_iter!(level)
-                .map(|(module_path, entry)| {
-                    check_one_module_in_package_with_typecheck_scope(
-                        module_path,
-                        entry,
-                        package_file,
-                        package_name,
-                        Some(package),
-                        typecheck_scope.clone(),
-                        execution,
-                    )
-                })
-                .collect::<Vec<_>>()
-        } else {
-            level
-                .into_iter()
-                .map(|(module_path, entry)| {
-                    check_one_module_in_package_with_typecheck_scope(
-                        module_path,
-                        entry,
-                        package_file,
-                        package_name,
-                        Some(package),
-                        typecheck_scope.clone(),
-                        execution,
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        if is_cancelled() {
-            return None;
-        }
-        results.sort_by(|a, b| a.module_path.cmp(&b.module_path));
         let errors = module_errors(&results);
         if !errors.is_empty() {
             return Some(Err(errors));

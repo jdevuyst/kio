@@ -200,6 +200,12 @@ surface-vocabulary rule.
 
 ### B4. Terminal behavior and redirected streams
 
+For changes to terminal dependencies or platform APIs in Kio’s command
+layer, run `kio-ci test run hygiene/kio-repl-wasm`. The browser REPL
+compiles that layer without access to a terminal.
+
+Compare `check` with each public timing view on cold, edited, failed and reused inputs. Inspect call counts, actual evaluations, overlapping work, module waits and shared preparation. Include a checked caller with a reused import, a failed phase and an interrupted session request. Verify that an overview with no evaluations still points to both detailed views. Check that reporting leaves diagnostics, status, reuse and session lifetime intact. Exercise a long call in a narrow terminal and verify that its location and elapsed time remain visible. Keep internal debugging traces out of public reports.
+
 Check `build --check` and `doc build --check` on matching, missing, changed
 and extra files. Check format and target selection, stable path order and
 status 41. Verify the outputs remain untouched, including a missing output
@@ -340,6 +346,12 @@ The check is on **identifiers**, not prose (the spec describes behavior,
 `--help` describes mechanics — wording diverges intentionally). The
 `--no-cache` global appears in top-level `kio --help` "Options:"; it is
 one-sided (per-subcommand blocks may but need not repeat it).
+
+Compare each command's flags and child commands with the generated Bash,
+Zsh and Fish completions. Try a bare flag and each accepted value for an
+option with an optional argument. Check that a following positional
+argument remains available. Run the help golden after adding or changing
+a command, including a nested command or a link to the manual.
 
 ### C4. Top-level `kio --help` / `kio-prime --help`
 

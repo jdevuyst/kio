@@ -75,6 +75,7 @@ const DIGEST_LEN: usize = blake3::OUT_LEN * 2;
 pub(super) struct Connection {
     stream: Mutex<Option<UnixStream>>,
     previous: [u8; DIGEST_LEN],
+    pub(super) timings: Option<crate::timing::check::Recorder>,
 }
 
 fn handshake(mut stream: UnixStream, requested: Option<IdleTimeout>) -> io::Result<Connection> {
@@ -94,6 +95,7 @@ fn handshake(mut stream: UnixStream, requested: Option<IdleTimeout>) -> io::Resu
     Ok(Connection {
         stream: Mutex::new(Some(stream)),
         previous,
+        timings: None,
     })
 }
 
@@ -160,41 +162,51 @@ impl Connection {
         if digest.len() != DIGEST_LEN {
             return;
         }
-        if let Ok(mut stream) = self.stream.lock()
-            && let Some(client) = stream.as_mut()
-        {
-            let mut ack = [0];
-            if client
-                .write_all(&RECORD_PARSE.to_le_bytes())
-                .and_then(|_| client.write_all(digest.as_bytes()))
-                .and_then(|_| client.read_exact(&mut ack))
-                .is_err()
-            {
-                *stream = None;
+        let _ = self.request(|client| {
+            client.write_all(&RECORD_PARSE.to_le_bytes())?;
+            client.write_all(digest.as_bytes())?;
+            client.read_exact(&mut [0])
+        });
+    }
+
+    // Include time queued on the connection, even when a failed exchange
+    // sends us back to local parsing. Never reuse a stream after losing framing.
+    fn request<T>(&self, send: impl FnOnce(&mut UnixStream) -> io::Result<T>) -> Option<T> {
+        let start = self.timings.as_ref().map(|_| Instant::now());
+        let result = self.stream.lock().ok().and_then(|mut connection| {
+            let result = send(connection.as_mut()?);
+            if result.is_err() {
+                *connection = None;
             }
+            result.ok()
+        });
+        if let (Some(observer), Some(start)) = (&self.timings, start) {
+            let elapsed = start.elapsed();
+            observer.access(|d| *d.exchanges.get_or_insert(Duration::ZERO) += elapsed);
         }
+        result
     }
 
     pub(super) fn syntax(&self, source: &str) -> Option<SkeletonFile> {
         if source.len() > MAX_INPUT {
             return None;
         }
-        let data = {
-            let mut connection = self.stream.lock().ok()?;
-            match exchange(connection.as_mut()?, source) {
-                Ok(data) => data,
-                Err(_) => {
-                    // Never read a second reply on a stream whose framing was lost.
-                    *connection = None;
-                    return None;
+        let (data, hit) = self.request(|client| exchange(client, source))?;
+        let decoded = postcard::from_bytes(&data).ok()?;
+        if let Some(observer) = &self.timings {
+            observer.access(|d| {
+                if hit {
+                    d.syntax_reused += 1;
+                } else {
+                    d.syntax_parsed += 1;
                 }
-            }
-        };
-        postcard::from_bytes(&data).ok()
+            });
+        }
+        Some(decoded)
     }
 }
 
-fn exchange(stream: &mut UnixStream, source: &str) -> io::Result<Vec<u8>> {
+fn exchange(stream: &mut UnixStream, source: &str) -> io::Result<(Vec<u8>, bool)> {
     stream.write_all(&(source.len() as u32).to_le_bytes())?;
     stream.write_all(source.as_bytes())?;
     let mut header = [0; 5];
@@ -213,7 +225,7 @@ fn exchange(stream: &mut UnixStream, source: &str) -> io::Result<Vec<u8>> {
         };
         eprintln!("linger syntax {event}");
     }
-    Ok(data)
+    Ok((data, header[4] == 1))
 }
 
 #[derive(Default)]
@@ -458,6 +470,38 @@ pub(super) fn serve() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broken_replies_record_waits_without_claiming_reuse() {
+        let dir = tempfile::tempdir_in(private_dir().unwrap()).unwrap();
+        let path = dir.path().join("test.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        for record in [true, false] {
+            let client = UnixStream::connect(&path).unwrap();
+            let (peer, _) = listener.accept().unwrap();
+            drop(peer);
+            let observer = crate::timing::check::Recorder::default();
+            let connection = Connection {
+                stream: Mutex::new(Some(client)),
+                previous: [0; DIGEST_LEN],
+                timings: Some(observer.clone()),
+            };
+            if record {
+                connection.parsed(&"a".repeat(DIGEST_LEN));
+            } else {
+                assert!(connection.syntax("()").is_none());
+            }
+            assert!(connection.stream.lock().unwrap().is_none());
+            observer.access(|data| {
+                assert!(data.exchanges.take().is_some());
+                assert_eq!((data.syntax_reused, data.syntax_parsed), (0, 0));
+            });
+            // A second parser can already be waiting when the first loses
+            // the stream. Its request must account for the wait as well.
+            assert!(connection.syntax("()").is_none());
+            assert!(observer.access(|data| data.exchanges.is_some()));
+        }
+    }
 
     #[test]
     fn socket_cleanup_leaves_regular_files_alone() {

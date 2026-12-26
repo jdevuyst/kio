@@ -1,6 +1,6 @@
 //! Parallelism shim for the compiler's fan-out sites.
 //!
-//! Every fan-out in the compiler is a stateless map over an independent
+//! Most fan-outs in the compiler are stateless maps over an independent
 //! collection (parse one file, optimize one module, emit one module,
 //! …). The `maybe_par_iter!` family is the single seam that decides
 //! whether that map runs across a rayon thread pool or sequentially:
@@ -12,7 +12,11 @@
 //!   `.iter()` / `.iter_mut()` / `.into_iter()` and the same
 //!   `.map(…).collect()` runs sequentially.
 //!
-//! Because the fan-outs are stateless maps, the two paths are
+//! For module checks, the import graph also allows a consumer to start
+//! while unrelated checks finish. The dependency scheduler in
+//! [`crate::pass::resolve`] retains the same ordered prefix on failure.
+//!
+//! For each stateless map the two paths are
 //! observationally identical — the sequential path is a pure
 //! performance trade-off, not a behavior change.
 //!

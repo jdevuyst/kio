@@ -14,3 +14,7 @@
 'Kio.Surface.Reuse.call' depends on axioms: [propext]
 'Kio.Surface.Reuse.reuse' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Surface.Reuse.caller_replay' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Surface.Schedule.keep' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Kio.Surface.Schedule.release' does not depend on any axioms
+'Kio.Surface.Schedule.complete' depends on axioms: [propext, Quot.sound]
+'Kio.Surface.Schedule.same_prefix' depends on axioms: [propext, Quot.sound]

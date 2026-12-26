@@ -57,7 +57,14 @@ pub(super) const COMMANDS: &[Subcommand] = &[
         group: Group::Development,
         summary: "Typecheck a package or selected modules",
         prime: true,
-        flags: &["--deny-warnings", "--ignore-warning", "--linger"],
+        flags: &[
+            "--deny-warnings",
+            "--ignore-warning",
+            "--linger",
+            "--timings",
+            "--timings=modules",
+            "--timings=macros",
+        ],
         subs: &[],
     },
     Subcommand {

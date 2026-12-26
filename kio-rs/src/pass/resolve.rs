@@ -274,6 +274,9 @@ impl TypeRecAnalysis {
 #[cfg(all(test, feature = "prime"))]
 mod type_rec_classification_tests;
 
+mod schedule;
+pub(crate) use schedule::ModuleSchedule;
+
 #[cfg(test)]
 thread_local! {
     static TYPE_REC_CLASSIFICATION_WORK: std::cell::Cell<(usize, usize)> = const {
@@ -5060,6 +5063,19 @@ impl<P: ResolvePhase> Package<P> {
     /// if a caller violates that contract, the fallback below still
     /// returns the remaining modules in key order rather than looping.
     pub fn value_import_topo_levels(&self) -> Vec<Vec<(&str, &ModuleEntry<P>)>> {
+        self.module_schedule(|path, entry| (path, entry)).levels
+    }
+
+    pub(crate) fn module_schedule<'a, T>(
+        &'a self,
+        mut item: impl FnMut(&'a str, &'a ModuleEntry<P>) -> T,
+    ) -> ModuleSchedule<T> {
+        ModuleSchedule::new(self.value_import_dependencies(), |path| {
+            item(path, &self.modules[path])
+        })
+    }
+
+    pub(crate) fn value_import_dependencies(&self) -> BTreeMap<&str, BTreeSet<&str>> {
         let mut deps: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for (path, entry) in &self.modules {
             let mut out = BTreeSet::new();
@@ -5078,37 +5094,7 @@ impl<P: ResolvePhase> Package<P> {
             deps.insert(path.as_str(), out);
         }
 
-        let mut done: BTreeSet<&str> = BTreeSet::new();
-        let mut remaining: BTreeSet<&str> = self.modules.keys().map(String::as_str).collect();
-        let mut levels = Vec::new();
-        while !remaining.is_empty() {
-            let ready: Vec<&str> = remaining
-                .iter()
-                .copied()
-                .filter(|path| deps.get(path).is_none_or(|ds| ds.is_subset(&done)))
-                .collect();
-            let level_paths = if ready.is_empty() {
-                debug_assert!(
-                    false,
-                    "value_import_topo_levels called before value-import cycle detection"
-                );
-                remaining.iter().copied().collect()
-            } else {
-                ready
-            };
-            let mut level = Vec::with_capacity(level_paths.len());
-            for path in level_paths {
-                remaining.remove(path);
-                done.insert(path);
-                let entry = self
-                    .modules
-                    .get(path)
-                    .expect("topo path came from Package::modules");
-                level.push((path, entry));
-            }
-            levels.push(level);
-        }
-        levels
+        deps
     }
 }
 

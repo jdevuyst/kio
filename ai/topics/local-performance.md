@@ -170,9 +170,18 @@ request can legitimately expose a missed transition and should trigger an
 immediate correction, but polling by the user is never the ordinary mechanism
 for discovering completion.
 
+## Measuring a check
+
+Use the public [timing reports](../../specs/cli.md#check-timings) to
+explain a slow `kio check`. Start with `--timings`. Inspect
+`--timings=modules` for delayed imports and `--timings=macros` for
+repeated or expensive calls. A repeat can reuse previous work. Each report
+describes only that invocation. Check whether a phase failed and which
+providers completed before attributing a delay to the scheduler.
+
 ## Debug probes
 
-Kio-owned debug, profiling, and timing-only switches use `kio debug ...`, `KIO_DEBUG_...` environment variables, or `--debug-...` command-line arguments. Keep their option documentation in this internal guidance layer or implementation-local comments, not in public `specs/` or `docs/`.
+Internal debugging, profiling and timing probes use `kio debug ...`, `KIO_DEBUG_...` environment variables, or `--debug-...` command-line arguments. Keep their option documentation in this internal guidance layer or implementation-local comments, not in public `specs/` or `docs/`.
 
 `kio debug build-output-plan <target-name>` is the read-only configuration
 inventory used by the strict TS/Python artifact checks. It reuses build package

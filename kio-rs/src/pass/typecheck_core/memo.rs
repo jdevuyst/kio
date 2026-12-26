@@ -248,6 +248,27 @@ where
         fresh
     }
 
+    #[cfg(all(feature = "cli", feature = "surface"))]
+    pub(crate) fn observe_macros(
+        &self,
+        artifacts: &UserMacroArtifactMemo,
+        observer: crate::timing::check::Macros,
+    ) {
+        let profile = std::sync::Arc::new(observer);
+        for cell in [
+            &self.user_macro.observer,
+            &self.user_macro_prepared.observer,
+            &artifacts.entries.observer,
+        ] {
+            assert!(cell.set(profile.clone()).is_ok(), "fresh check scope");
+        }
+    }
+
+    #[cfg(all(feature = "cli", feature = "surface"))]
+    pub(crate) fn macro_observer(&self) -> Option<&crate::timing::check::Macros> {
+        self.user_macro.observer.get().map(AsRef::as_ref)
+    }
+
     #[cfg(feature = "surface")]
     pub fn user_macro_template_or_compute<E, F, V>(
         &self,
@@ -709,6 +730,8 @@ pub struct UserMacroTimingSnapshot {
 struct SingleflightMemo<K, V> {
     state: Mutex<SingleflightMemoState<K, V>>,
     ready: Condvar,
+    #[cfg(feature = "cli")]
+    observer: std::sync::OnceLock<std::sync::Arc<crate::timing::check::Macros>>,
     #[cfg(test)]
     waiting: AtomicUsize,
 }
@@ -735,6 +758,8 @@ impl<K, V> Default for SingleflightMemo<K, V> {
         Self {
             state: Mutex::new(SingleflightMemoState::default()),
             ready: Condvar::new(),
+            #[cfg(feature = "cli")]
+            observer: Default::default(),
             #[cfg(test)]
             waiting: AtomicUsize::new(0),
         }
@@ -862,7 +887,14 @@ where
             }
             #[cfg(test)]
             self.waiting.fetch_add(1, Ordering::SeqCst);
+            #[cfg(feature = "cli")]
+            let start = self.observer.get().map(|o| (o, std::time::Instant::now()));
             drop(self.ready.wait(state).expect(lock_message));
+            #[cfg(feature = "cli")]
+            if let Some((observer, start)) = start {
+                let elapsed = start.elapsed();
+                observer.recorder.access(|data| data.waits += elapsed);
+            }
             #[cfg(test)]
             self.waiting.fetch_sub(1, Ordering::SeqCst);
         }

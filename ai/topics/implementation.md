@@ -13,6 +13,9 @@ Before changing a command, identify which streams carry human reports and
 which carry data. Follow the [CLI contract](../../specs/cli.md) and the
 [diagnostic rendering rules](../../specs/diagnostics.md#color-and-tty).
 
+- The browser REPL enables `cli` through `repl-core`. Keep terminal-only
+  APIs and dependencies behind matching platform conditions. Check the
+  wrapper's lockfile when changing the compiler's dependencies.
 - Base styling on the destination stream. Reuse the shared terminal policy.
   Keep essential information visible without color. Treat names, paths and
   external text as data when displaying them. Escape terminal controls in
@@ -647,7 +650,9 @@ inventories the binding sites and checks these proofs.
 
 Compiler changes must preserve the performance architecture for both batch commands and LSP workflows. Independent package/module/target/file work fans out through the `maybe_par_iter!` family under the default `parallel` feature; source bodies and LSP syntax data stay lazy until the workflow needs them; `kio check` and `kio build` reuse the Kio-semantic cache layers instead of adding uncached hot paths; LSP analysis stays debounced, backgrounded, cancellable, and able to serve stored full/focused analysis for read-only requests; substantial new hot paths include cache or timing probes so regressions can be diagnosed.
 
-Performance probes are debug-only surfaces (AGENTS.md § Universal rules — Debug-only surfaces are internal); their option-level documentation belongs in agent/internal guidance such as [`local-performance.md`](local-performance.md), not public `specs/` or `docs/`.
+Keep [public check timings](../../specs/cli.md#check-timings) separate from
+[internal performance probes](local-performance.md#debug-probes). Observing
+a check must preserve its work, results and cache decisions, even on failure.
 
 The optional nested-call UFCS action reads one current full/focused editor
 snapshot. Its request-local planner walks the source and Lowered module once,

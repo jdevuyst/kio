@@ -60,6 +60,7 @@ check_surface() {
     fmt) cs_codes='1 2' ;;
     'doc build') cs_codes='0 2 40 41 70' ;;
     check) cs_codes='1 2 20 90' ;;
+    config | 'config '*) cs_codes='0 1 2' ;;
     build | sig | 'sig '*) cs_codes='1 2 20 40' ;;
     test)
       cs_codes='1 2 16 20 50'
@@ -144,7 +145,7 @@ subs=$(printf '%s\n' "$top" | awk '/^Subcommands:/{f=1;next} /^Options:/{f=0} f 
 # A help-parse regression would silently empty the loop, so require the
 # always-present core subcommands (lsp / repl are feature-gated and only
 # checked when the binary ships them).
-for want in init setup manual explain check build fmt test sig doc cache dep completions; do
+for want in init setup manual explain check build fmt test sig doc config cache clean dep completions; do
   printf '%s\n' "$subs" | grep -qxF "$want" \
     || fail "Subcommands: block missing core subcommand '$want' (help-parse regression?)"
 done
@@ -155,20 +156,21 @@ for sub in $subs; do
 done
 
 # --- Container children `kio <container> <child> --help` (§C2 + anchors) --
-# `doc` / `cache` / `dep` / `sig` are containers (asserted present in the
-# core list above); a help-parse regression that emptied a container's
-# child list would silently skip all its child coverage, so require each
-# to yield children.
-for container in doc cache dep sig manual; do
+# An empty child list would silently skip a container's entire help surface.
+for container in doc config cache clean dep sig manual; do
   kids=$(container_children "$container") \
     || fail "kio $container --help: non-zero exit"
   [ -n "$kids" ] || fail "kio $container --help: no child subcommands parsed (help-parse regression?)"
-  if [ "$container" = manual ]; then
-    for operation in ls tree cat skill export; do
-      printf '%s\n' "$kids" | grep -qxF "$operation" \
-        || fail "manual help omits operation $operation"
-    done
-  fi
+  case "$container" in
+    manual) required='ls tree cat skill export' ;;
+    config) required='path show' ;;
+    clean) required='build doc dep' ;;
+    *) required='' ;;
+  esac
+  for operation in $required; do
+    printf '%s\n' "$kids" | grep -qxF "$operation" \
+      || fail "$container help omits operation $operation"
+  done
   for kid in $kids; do
     check_surface "$container $kid"
   done
