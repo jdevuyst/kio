@@ -49,9 +49,34 @@ fn inventory(w: &Workspace<'_>) -> Result<String> {
             entry[1].to_owned(),
         ));
     }
+    let callback = w.source("normalization/execution/callback.rs")?;
+    let kinds = range(
+        &callback,
+        "pub(super) enum Kind",
+        "pub(super) fn handler_expr(",
+    )?;
+    let route = section(
+        reflect,
+        "if let Some(kind) = callback::kind(builtin) {",
+        "\n        }",
+    )?;
+    split(route, "return match kind {")?;
+    for (kind, method) in [
+        ("Binder", "binder_callback"),
+        ("Branch", "reflected_branch"),
+    ] {
+        split(
+            route,
+            &format!("callback::Kind::{kind} => self.{method}(source, result),"),
+        )?;
+        guards.push((
+            method.to_owned(),
+            format!("matches!(callback::kind(builtin), Some(callback::Kind::{kind}))"),
+        ));
+    }
     let mut names_found = guards.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>();
     names_found.sort();
-    let mut calls = Regex::new(dispatch)?
+    let mut calls = Regex::new(r"(?:return |=> )self\.(\w+)\(")?
         .captures_iter(reflect)
         .map(|r| r.map(|c| c[1].to_owned()))
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -102,7 +127,7 @@ fn inventory(w: &Workspace<'_>) -> Result<String> {
         .map(|(name, test)| format!("fn {name}(builtin: ComptimeBuiltin) -> bool {{ {test} }}\n"))
         .collect::<String>();
     Ok(format!(
-        "#[derive(Clone, Copy, Debug, Eq, PartialEq)]\n{declaration}\n}}\nimpl ComptimeBuiltin {{\n{types}{folds}const ALL: &[Self] = &[{}];\n}}\n{predicates}",
+        "#[derive(Clone, Copy, Debug, Eq, PartialEq)]\n{declaration}\n}}\nimpl ComptimeBuiltin {{\n{types}{folds}const ALL: &[Self] = &[{}];\n}}\nmod callback {{ use super::*;\n{kinds}}}\n{predicates}",
         names.join(", ")
     ))
 }

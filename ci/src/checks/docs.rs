@@ -110,7 +110,7 @@ pub(super) fn readme(root: &Path, tools: &Snapshot) -> Verdict {
         fs::create_dir_all(file.parent().expect("staged source"))
             .and_then(|_| fs::write(&file, &example.text))
             .map_err(|e| format!("{}: {e}", file.display()))?;
-        for args in [&["check"][..], &["fmt", "--check", &relative]] {
+        for args in [&["check", &relative][..], &["fmt", "--check", &relative]] {
             check(&work, tools, &stage.0, args)
                 .map_err(|e| format!("README.md:{}: {e}", example.line))?;
         }

@@ -5,13 +5,13 @@ set -eu
 
 scratch=$PWD
 cd "$scratch/workdir"
-"${KIO_CASE_TOOL:?}" docs inject testapi/main.kio '/// EXPORT-DOC main.' \
+"${KIO_CASE_TOOL:?}" docs inject src/testapi/main.kio '/// EXPORT-DOC main.' \
   '" big.Int.\rCR-DOC remains commentary.\u0000 NUL-DOC \ufeff BOM-DOC"'
 # Backticks in these Markdown spans are literal test data.
 # shellcheck disable=SC2016
-"${KIO_CASE_TOOL:?}" docs replace testapi/main.kio '`literal`' '"`literal\u0000\ufeff`"'
+"${KIO_CASE_TOOL:?}" docs replace src/testapi/main.kio '`literal`' '"`literal\u0000\ufeff`"'
 # shellcheck disable=SC2016
-"${KIO_CASE_TOOL:?}" docs inject testapi/main.kio '[`literal_code`]' '"\u0000\ufeff"'
+"${KIO_CASE_TOOL:?}" docs inject src/testapi/main.kio '[`literal_code`]' '"\u0000\ufeff"'
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 
 (

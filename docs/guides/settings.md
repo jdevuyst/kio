@@ -32,7 +32,7 @@ and, when available, the line to fix. You can remove the setting to
 restore the default.
 
 The timeout only applies when you ask Kio to linger. Try these commands
-in a Kio project, starting with no running session.
+at the package root, starting with no running session.
 
 ```sh
 kio check --linger
@@ -47,9 +47,9 @@ again when the check finishes. The last check runs independently and
 leaves the timer alone. Your settings file still says five minutes.
 
 To ask about a call after checking the project, try
-`kio query --linger hover orders.kio 12:8` with the file and position
+`kio query --linger hover src/orders.kio 12:8` with the file and position
 of the call. To follow the file as you edit, use
-`kio view --linger orders.kio 12:8`. You can also run `kio repl --linger` in the same directory. The REPL can
+`kio view --linger src/orders.kio 12:8`. You can also run `kio repl --linger` in the same directory. The REPL can
 reuse work from your checks when loading saved modules. Leave the prompt
 open as long as you like. If the session expires, you keep your place
 and the REPL can start another session when it refreshes.

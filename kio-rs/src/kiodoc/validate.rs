@@ -56,6 +56,18 @@ pub struct AssembledFile {
     pub body: String,
 }
 
+impl AssembledFile {
+    /// Kiodoc identifies a module by its logical path. Real and in-memory
+    /// checks use the same package directory for each assembled file.
+    pub(crate) fn package_path(&self, root: &Path) -> std::path::PathBuf {
+        if crate::file_kind::is_module_file(&self.path) {
+            root.join(crate::file_kind::SRC).join(&self.path)
+        } else {
+            root.join(&self.path)
+        }
+    }
+}
+
 impl ValidationError {
     /// Print the diagnostic and the assembled source.
     pub fn eprint(&self, path: &Path, source: &str) {
@@ -116,7 +128,7 @@ pub fn validate_snippet(
         }
     };
 
-    let support_files = select_package_support_files(&assembled, support_files);
+    let support_files = select_package_support_files(&assembled, support_files, snippet.span)?;
     let assembled = assembled_with_support_bridges(assembled, &support_files);
     let result = check_snippet_package(
         cache,
@@ -189,7 +201,7 @@ pub fn validate_aggregate(
     let (body, mut origin) = aggregate_member_bodies(members);
     let program = substitute_into_harness(harness, &body, &mut origin);
     let assembled = assemble_implicit(&program, origin);
-    let support_files = select_package_support_files(&assembled, support_files);
+    let support_files = select_package_support_files(&assembled, support_files, harness.span)?;
     let assembled = assembled_with_support_bridges(assembled, &support_files);
 
     let result = check_snippet_package(
@@ -323,16 +335,21 @@ fn aggregate_member_bodies(members: &[Snippet]) -> (String, Origin) {
 fn select_package_support_files(
     assembled: &AssembledProgram,
     support_files: &[AssembledFile],
-) -> Vec<AssembledFile> {
-    if support_files.is_empty() {
-        return Vec::new();
+    span: Span,
+) -> Result<Vec<AssembledFile>, ValidationError> {
+    // Keep both physical owners until we know which modules the snippet
+    // imports. An unrelated namespace or a document's own file can shadow them.
+    let mut support_by_module = BTreeMap::new();
+    for file in support_files {
+        if let Some(module) = module_file_identity(&file.path) {
+            support_by_module
+                .entry(module)
+                .and_modify(|(_, other)| *other = Some(file))
+                .or_insert((file, None));
+        }
     }
-    let support_by_module: BTreeMap<&str, &AssembledFile> = support_files
-        .iter()
-        .filter_map(|file| module_file_identity(&file.path).map(|module| (module, file)))
-        .collect();
     if support_by_module.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let assembled_roots: BTreeSet<&str> = assembled
         .files
@@ -349,19 +366,36 @@ fn select_package_support_files(
         if assembled_roots.contains(module.split('/').next().expect("mod path")) {
             continue;
         }
-        let Some(file) = support_by_module.get(module.as_str()) else {
+        let Some((file, other)) = support_by_module.get(module.as_str()) else {
             continue;
         };
+        if let Some(other) = other {
+            return Err(ValidationError {
+                span,
+                message: format!(
+                    "module `{module}` has two support files: {} and {}",
+                    DisplayPath(file.origin.path().unwrap_or_else(|| Path::new(&file.path))),
+                    DisplayPath(
+                        other
+                            .origin
+                            .path()
+                            .unwrap_or_else(|| Path::new(&other.path))
+                    ),
+                ),
+                assembled: None,
+                diagnostic: None,
+            });
+        }
         selected.insert(module);
         enqueue_module_imports(&mut queue, &mut enqueued, &file.body);
     }
-    support_files
+    Ok(support_files
         .iter()
         .filter(|file| {
             module_file_identity(&file.path).is_some_and(|module| selected.contains(module))
         })
         .cloned()
-        .collect()
+        .collect())
 }
 
 fn assembled_with_support_bridges(
@@ -398,7 +432,7 @@ fn assembled_with_support_bridges(
 /// True when the package body's `bridge { … }` block already lists a
 /// glob whose leading literal segment is `root` (a `root;` or
 /// `root/**;` entry).
-pub(super) fn package_file_has_bridge_glob(package_file: &str, root: &str) -> bool {
+fn package_file_has_bridge_glob(package_file: &str, root: &str) -> bool {
     package_file.lines().map(str::trim_start).any(|line| {
         let line = line.trim_end_matches(';').trim_end();
         line == root
@@ -410,11 +444,7 @@ pub(super) fn package_file_has_bridge_glob(package_file: &str, root: &str) -> bo
 
 /// Insert a glob entry `<glob>;` into the package body's `bridge { … }`
 /// block, synthesizing the block when absent.
-pub(super) fn package_file_with_inserted_glob(
-    package_file: &str,
-    glob: &str,
-    origin: &mut Origin,
-) -> String {
+fn package_file_with_inserted_glob(package_file: &str, glob: &str, origin: &mut Origin) -> String {
     let glob_line = format!("  {glob};");
     if let Some((close_at, separator_at)) = bridge_block_insertion_offsets(package_file) {
         let mut before = package_file[..close_at].trim_end().to_owned();
@@ -608,7 +638,10 @@ fn assemble_implicit(program: &str, mut origin: Origin) -> AssembledProgram {
     };
     origin.edit(0..package_body.len(), module_file.len() - module_len);
     let package_file = synthesize_package_file(package_name, &package_body, &mut package_origin);
-    let module_path = module_file_path_for_source(&module_file, package_name);
+    // Even a malformed header belongs to a module. Preserve the source
+    // so the compiler can diagnose it instead of switching file kinds.
+    let module_path = declared_module_file_path(&module_file)
+        .unwrap_or_else(|| format!("{package_name}/main.kio"));
     let root_path = format!("{package_name}.kio");
     let mut files = vec![AssembledFile {
         path: format!("{package_name}.pkg.kio"),
@@ -630,28 +663,11 @@ fn assemble_implicit(program: &str, mut origin: Origin) -> AssembledProgram {
     AssembledProgram { files }
 }
 
-fn module_file_path_for_source(module_file: &str, package_name: &str) -> String {
-    for line in module_file.lines() {
-        let line = line.trim_start();
-        let Some(rest) = line.strip_prefix("mod ") else {
-            continue;
-        };
-        let Some(end) = rest.find(';') else {
-            continue;
-        };
-        return module_file_path_for_module_path(rest[..end].trim());
-    }
-    format!("{package_name}/main.kio")
-}
-
-fn module_file_path_for_module_path(module_path: &str) -> String {
-    let mut segments: Vec<&str> = module_path.split('/').filter(|s| !s.is_empty()).collect();
-    let stem = segments.pop().unwrap_or("main");
-    if segments.is_empty() {
-        format!("{stem}.kio")
-    } else {
-        format!("{}/{}.kio", segments.join("/"), stem)
-    }
+pub(super) fn declared_module_file_path(module_file: &str) -> Option<String> {
+    super::document::infer_document_file_header(module_file, Span::new(0, 0))
+        .ok()
+        .filter(|header| header.kind == KioFileKind::Module)
+        .map(|header| header.path)
 }
 
 fn synthesize_missing_package_files(
@@ -844,7 +860,7 @@ pub(super) fn body_declares_module(source: &str) -> bool {
         .lines()
         .map(str::trim_start)
         .find(|line| !line.is_empty() && !line.starts_with("//"))
-        .is_some_and(|line| line.starts_with("mod "))
+        .is_some_and(|line| starts_keyword(line, "mod"))
 }
 
 fn synthesize_package_file(package_name: &str, package_body: &str, origin: &mut Origin) -> String {
@@ -927,8 +943,22 @@ fn package_section_len(source: &str) -> usize {
 /// scratch-dir isolation prevents collisions across snippets.
 const SCRATCH_PKG_NAME: &str = "kiodoc";
 
-/// Only the assembled paths and bytes affect the verdict. Diagnostics use
-/// the current document even when a cached rejection has to be reproduced.
+/// `Layout::collect` resolves target and documentation paths on disk. A
+/// relative path can depend on the scratch directory's parent, even with
+/// identical assembled files. A malformed manifest fails before this check.
+fn requires_layout_check(file: &AssembledFile) -> bool {
+    crate::file_kind::is_package_file(&file.path)
+        && crate::package_collection::parse_package_manifest(Path::new(&file.path), &file.body)
+            .is_ok_and(|manifest| {
+                manifest
+                    .package_file
+                    .build
+                    .is_some_and(|build| build.docs.is_some() || !build.targets.is_empty())
+            })
+}
+
+/// Diagnostics use the current document even when a cached rejection
+/// has to be reproduced.
 pub(super) fn check_snippet_package<'a>(
     cache: &DocCache,
     source: &Path,
@@ -938,6 +968,13 @@ pub(super) fn check_snippet_package<'a>(
     expected: i32,
     files: impl Iterator<Item = &'a AssembledFile> + Clone,
 ) -> std::io::Result<(i32, Option<String>)> {
+    // Either a success or an expected rejection can depend on that layout.
+    let disabled = DocCache::disabled();
+    let cache = if cache.is_enabled() && files.clone().any(requires_layout_check) {
+        &disabled
+    } else {
+        cache
+    };
     let key = cache.validation_key(
         "check-package",
         files
@@ -1005,7 +1042,7 @@ pub(super) fn check_snippet_package<'a>(
 }
 
 fn write_assembled_file(scratch: &Path, file: &AssembledFile) -> std::io::Result<()> {
-    let path = scratch.join(&file.path);
+    let path = file.package_path(scratch);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -1386,7 +1423,8 @@ pub fn id[A](x: A) -> A { x }
                 body: "mod spine;\n".to_owned(),
             },
         ];
-        let selected = select_package_support_files(&assembled, &support_files);
+        let selected =
+            select_package_support_files(&assembled, &support_files, Span::new(0, 0)).unwrap();
         let paths: Vec<_> = selected.into_iter().map(|file| file.path).collect();
         assert_eq!(paths, vec!["match.kio".to_owned(), "spine.kio".to_owned()]);
     }
@@ -1424,7 +1462,8 @@ pub fn id[A](x: A) -> A { x }
                 body: "mod stale;\n".to_owned(),
             },
         ];
-        let selected = select_package_support_files(&assembled, &support_files);
+        let selected =
+            select_package_support_files(&assembled, &support_files, Span::new(0, 0)).unwrap();
         let paths: Vec<_> = selected.into_iter().map(|file| file.path).collect();
         assert_eq!(paths, vec!["helper.kio".to_owned()]);
     }
@@ -1453,7 +1492,8 @@ pub fn id[A](x: A) -> A { x }
             body: body.to_owned(),
         })
         .collect::<Vec<_>>();
-        let selected = select_package_support_files(&assembled, &support_files);
+        let selected =
+            select_package_support_files(&assembled, &support_files, Span::new(0, 0)).unwrap();
         let paths: Vec<_> = selected.iter().map(|file| file.path.as_str()).collect();
         assert_eq!(
             paths,

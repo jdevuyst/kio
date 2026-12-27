@@ -26,7 +26,7 @@ fn actions(
 
 fn open(dir: &TempDir, source: &str) -> (LspProcess, String) {
     dir.write_pkg_root_package();
-    let file = dir.write("pkg/main.kio", source);
+    let file = dir.write("src/pkg/main.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     let capabilities = lsp.initialize_with_capabilities(&path_to_file_uri(dir.path()), json!({}));
@@ -101,7 +101,7 @@ fn ufcs_refactor_applies_without_diagnostics_and_obeys_kind_filters() {
 fn ufcs_refactor_imported_host_calls_require_current_provider_and_open_version() {
     let dir = TempDir::new("ufcs-refactor-provider");
     let provider = "mod pkg/provider; host type Text role(str); host fn string_concat(a: Text, b: Text) -> Text;";
-    let provider_file = dir.write("pkg/provider.kio", provider);
+    let provider_file = dir.write("src/pkg/provider.kio", provider);
     let provider_uri = path_to_file_uri(&provider_file);
     let body = "p.string_concat(\"a\", string_concat(\"b\", p.string_concat(\"c\", \"d\")))";
     let source = format!(
@@ -153,7 +153,7 @@ fn ufcs_refactor_imported_host_calls_require_current_provider_and_open_version()
 fn ufcs_refactor_rechecks_a_closed_provider_after_an_external_save() {
     let dir = TempDir::new("ufcs-refactor-closed-provider");
     let provider = "mod pkg/provider; pub fn f(a: ., b: .) -> . { let _ = a; b }";
-    dir.write("pkg/provider.kio", provider);
+    dir.write("src/pkg/provider.kio", provider);
     let body = "f((), f((), ()))";
     let source =
         format!("mod pkg/main; import pkg/provider {{fn f}} pub fn run() -> . {{ {body} }}");
@@ -166,12 +166,12 @@ fn ufcs_refactor_rechecks_a_closed_provider_after_an_external_save() {
 
     // No editor notification accompanies an external save.
     dir.write(
-        "pkg/provider.kio",
+        "src/pkg/provider.kio",
         "mod pkg/provider; pub fn f(a: .) -> . { a }",
     );
     let stale = actions(&mut lsp, &uri, &source, body, Some("refactor.rewrite"));
     assert_eq!(stale["result"], json!([]), "{stale}");
-    dir.write("pkg/provider.kio", provider);
+    dir.write("src/pkg/provider.kio", provider);
     let restored = actions(&mut lsp, &uri, &source, body, Some("refactor.rewrite"));
     assert_eq!(restored["result"], before["result"]);
     send_full_text_change(&mut lsp, &uri, 2, &edited);
@@ -216,7 +216,7 @@ fn ufcs_refactor_retains_type_arguments_and_ordered_host_calls() {
     // two opaque host calls while retaining the same type and callable.
     for (left, status) in [(body, 0), ("pair[Item](c(), pair[Item](b(), a()))", 50)] {
         let tested = format!("{edited}\nequiv order() {{ run(); {left} }}\n");
-        dir.write("pkg/main.kio", &tested);
+        dir.write("src/pkg/main.kio", &tested);
         let output = Command::new(test_binary!("kio"))
             .args(["test", "--no-cache"])
             .current_dir(dir.path())

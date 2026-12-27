@@ -87,7 +87,7 @@ from stages_first import create
 package = create(SimpleNamespace(api=SimpleNamespace(mark=lambda: None)))
 assert not hasattr(package.api, "package_refresh_marker")
 PYOLD
-    printf '\npub fn package_refresh_marker() { () }\n' >> "$work/api.kio"
+    printf '\npub fn package_refresh_marker() { () }\n' >> "$work/src/api.kio"
     (cd "$work" && "$KIO_BIN" build --package stages_first "$KIO_TARGET")
     mkdir "$scratch/refresh"
     "$build_python" -m pip wheel --no-index --no-build-isolation --no-deps --wheel-dir "$scratch/refresh" "$work/out/python" > "$scratch/refresh-wheel.log" 2>&1

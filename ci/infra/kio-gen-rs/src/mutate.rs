@@ -139,7 +139,7 @@ fn wrap_with_type_mismatch_let(prog: &Program) -> Program {
 fn prog_kio_mut(files: &mut [(String, String)]) -> &mut String {
     files
         .iter_mut()
-        .find(|(name, _)| name == "workdir/prog.kio")
+        .find(|(name, _)| name == "workdir/src/prog.kio")
         .map(|(_, c)| c)
         .expect("emit::render_package_files always produces a prog.kio entry")
 }
@@ -243,10 +243,10 @@ fn corrupt_import(files: &mut Vec<(String, String)>) {
     // the intended missing-export import error, not a parse error.
     if !files
         .iter()
-        .any(|(name, _)| name == "workdir/kio_gen_empty.kio")
+        .any(|(name, _)| name == "workdir/src/kio_gen_empty.kio")
     {
         files.push((
-            "workdir/kio_gen_empty.kio".to_string(),
+            "workdir/src/kio_gen_empty.kio".to_string(),
             "mod kio_gen_empty;\n".to_string(),
         ));
     }
@@ -288,7 +288,7 @@ mod tests {
     fn root(files: &[(String, String)]) -> &str {
         &files
             .iter()
-            .find(|(path, _)| path == "workdir/prog.kio")
+            .find(|(path, _)| path == "workdir/src/prog.kio")
             .expect("generated root module")
             .1
     }
@@ -353,7 +353,7 @@ mod tests {
                 assert!(source.find("import __intrinsics__;").unwrap() < position);
                 assert!(position < source.find("host type I8").unwrap());
                 assert!(files.iter().any(|(path, source)| {
-                    path == "workdir/kio_gen_empty.kio" && source == "mod kio_gen_empty;\n"
+                    path == "workdir/src/kio_gen_empty.kio" && source == "mod kio_gen_empty;\n"
                 }));
             }
         }

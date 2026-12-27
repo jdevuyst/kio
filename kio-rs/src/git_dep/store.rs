@@ -33,8 +33,21 @@ pub(crate) fn root() -> io::Result<PathBuf> {
     Ok(base.join("git-deps"))
 }
 
-pub(crate) fn mirror(base: &Path, url: &str) -> PathBuf {
-    base.join(key(url)).join("repo.git")
+/// Only a store already on disk needs protection from unrelated writes.
+/// In particular a local fetch must not require a Git cache to exist.
+pub(crate) fn existing_root() -> Option<PathBuf> {
+    root().ok().filter(|p| p.symlink_metadata().is_ok())
+}
+
+/// The cache home is user-selected. Its managed subdirectories must
+/// be real directories for both acquisition and cache inspection.
+pub(crate) fn repository_paths(base: &Path, url: &str) -> io::Result<(PathBuf, PathBuf)> {
+    let repo = base.join(key(url));
+    let mirror = repo.join("repo.git");
+    for dir in [base, &repo, &mirror] {
+        crate::path_comparison::check_destination_directory(dir)?;
+    }
+    Ok((repo, mirror))
 }
 
 pub(crate) fn keys(base: &Path) -> io::Result<Vec<String>> {
@@ -120,7 +133,7 @@ pub(crate) fn verify(base: &Path, id: &str) -> io::Result<PathBuf> {
 pub(super) fn touch_checkout(repo: &Path, checkout: &Path) {
     // Missing or read-only bookkeeping must not invalidate an existing pin.
     let marker = checkout.join(super::CHECKOUT_COMPLETE_SENTINEL);
-    if marker.symlink_metadata().is_ok_and(|m| m.is_file())
+    if super::is_complete_checkout(checkout)
         && let Ok(file) = fs::File::options().write(true).open(marker)
     {
         let _ = file.set_modified(std::time::SystemTime::now());

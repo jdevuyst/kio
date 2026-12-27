@@ -1,5 +1,5 @@
 dep zcore;
 
 source {
-  path "../library/target/target.pkg.kio";
+  path "../library/provider/target.pkg.kio";
 }

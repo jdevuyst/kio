@@ -1,0 +1,9 @@
+mod store;
+
+pub type { Box[A] <X>: A & X { pub mk; pub get } }
+
+pub fn boxed[A](value: A) -> Box[A] { Box.mk[A][.]((value, ())) }
+
+pub fn extract[A](boxed: Box[A]) -> A {
+  Box.get[A](boxed)[A](.[X](first: A, _rest: X) { first })
+}

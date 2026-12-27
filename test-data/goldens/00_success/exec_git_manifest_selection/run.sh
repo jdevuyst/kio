@@ -66,9 +66,9 @@ kio_ok dep fetch
 run_pair
 
 # Swap the packages' behaviors at the next commit.
-cp "$repository/packages/deep/left/greet.kio" "$scratch/left-before.kio" || fail "save left"
-cp "$repository/packages/deep/right/greet.kio" "$repository/packages/deep/left/greet.kio" || fail "change left"
-cp "$scratch/left-before.kio" "$repository/packages/deep/right/greet.kio" || fail "change right"
+cp "$repository/packages/deep/left/src/greet.kio" "$scratch/left-before.kio" || fail "save left"
+cp "$repository/packages/deep/right/src/greet.kio" "$repository/packages/deep/left/src/greet.kio" || fail "change left"
+cp "$scratch/left-before.kio" "$repository/packages/deep/right/src/greet.kio" || fail "change right"
 commit_fixture '2020-01-02T00:00:00 +0000' swapped
 kio_ok dep fetch
 run_pair

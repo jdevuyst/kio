@@ -6,11 +6,11 @@ fn doc_link_notes_point_to_the_surviving_reference_for_each_warning() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../test-data/goldens/00_success/check_unused_documented_functions/workdir");
     let modules = [
-        ("main.kio", 6, "unused-private-declaration"),
-        ("main/guide.kio", 2, "unused-import"),
-        ("main/first.kio", 1, "unused-scoped-declaration"),
-        ("main/second.kio", 1, "unused-scoped-declaration"),
-        ("main/decoy.kio", 1, "unused-scoped-declaration"),
+        ("src/main.kio", 6, "unused-private-declaration"),
+        ("src/main/guide.kio", 2, "unused-import"),
+        ("src/main/first.kio", 1, "unused-scoped-declaration"),
+        ("src/main/second.kio", 1, "unused-scoped-declaration"),
+        ("src/main/decoy.kio", 1, "unused-scoped-declaration"),
     ];
     for file in modules
         .map(|(file, _, _)| file)
@@ -20,8 +20,8 @@ fn doc_link_notes_point_to_the_surviving_reference_for_each_warning() {
         dir.write(file, &fs::read_to_string(fixture.join(file)).unwrap());
     }
 
-    let main_uri = path_to_file_uri(&dir.path().join("main.kio"));
-    let guide_uri = path_to_file_uri(&dir.path().join("main/guide.kio"));
+    let main_uri = path_to_file_uri(&dir.path().join("src/main.kio"));
+    let guide_uri = path_to_file_uri(&dir.path().join("src/main/guide.kio"));
     let mut lsp = LspProcess::spawn();
     lsp.initialize_with_capabilities(
         &path_to_file_uri(dir.path()),
@@ -61,11 +61,11 @@ fn doc_link_notes_point_to_the_surviving_reference_for_each_warning() {
     assert_eq!(
         notes,
         [
-            ("main.kio", 3, main_uri, 16),
-            ("main/first.kio", 3, guide_uri.clone(), 6),
-            ("main/guide.kio", 3, guide_uri.clone(), 6),
-            ("main/guide.kio", 4, guide_uri.clone(), 7),
-            ("main/second.kio", 3, guide_uri, 7),
+            ("src/main.kio", 3, main_uri, 16),
+            ("src/main/first.kio", 3, guide_uri.clone(), 6),
+            ("src/main/guide.kio", 3, guide_uri.clone(), 6),
+            ("src/main/guide.kio", 4, guide_uri.clone(), 7),
+            ("src/main/second.kio", 3, guide_uri, 7),
         ]
     );
 }

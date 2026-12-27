@@ -5,7 +5,7 @@ set -eu
 
 probe=$(mktemp -d "${TMPDIR:?}/probe.XXXXXXXX")
 cp -R workdir "$probe/workdir"
-cp unanchored.kio "$probe/workdir/lituniq/main.kio"
+cp unanchored.kio "$probe/workdir/src/lituniq/main.kio"
 
 set +e
 (cd "$probe/workdir" && "$KIO_BIN" check) >"$probe/stdout" 2>"$probe/stderr"

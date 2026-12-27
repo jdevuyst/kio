@@ -49,13 +49,13 @@ EOF
 
 cd "$scratch/consumer" || fail "cannot enter consumer"
 
-mat="greetlib/greet.kio"
+mat="deps/remapped/greetlib/greet.kio"
 
 # Preview the first fetch, including the lock. The preview may warm the Git cache.
 "$KIO_BIN" dep fetch --dry-run >preview.out || fail "initial preview failed"
 grep -Fq "lock greetlib.lock.kio at " preview.out || fail "preview omitted the initial lock"
 grep -Fq "write $mat" preview.out || fail "preview omitted the missing module"
-if [ -e greetlib.lock.kio ] || [ -e greetlib ]; then
+if [ -e greetlib.lock.kio ] || [ -e deps ]; then
   fail "preview modified the package"
 fi
 
@@ -88,18 +88,20 @@ grep -Fq 'cached commit ' f2.out || fail "up-to-date fetch omitted its cached so
 # Preview a stale file alongside the missing module, then regenerate the whole
 # dependency from an absent output directory and compare it with the original.
 rm "$mat" || fail "cannot remove materialized module"
-printf 'mod greetlib/stale;\n' >greetlib/stale.kio || fail "cannot prepare stale module"
+printf 'mod greetlib/stale;\n' >deps/remapped/greetlib/stale.kio || fail "cannot prepare stale module"
 "$KIO_BIN" dep fetch --dry-run >preview.out || fail "offline preview failed"
 grep -Fq 'cached commit ' preview.out || fail "preview omitted its cached source"
 grep -Fq "write $mat" preview.out || fail "preview omitted the write"
-grep -Fq 'remove greetlib/stale.kio' preview.out || fail "preview omitted the removal"
-if [ -e "$mat" ] || [ ! -f greetlib/stale.kio ]; then
+grep -Fq 'remove deps/remapped/greetlib/stale.kio' preview.out || fail "preview omitted the removal"
+if [ -e "$mat" ] || [ ! -f deps/remapped/greetlib/stale.kio ]; then
   fail "preview changed the module tree"
 fi
 "$KIO_BIN" dep fetch >repair.out || fail "offline repair failed"
-[ ! -e greetlib/stale.kio ] || fail "stale module survived fetch"
+[ ! -e deps/remapped/greetlib/stale.kio ] || fail "stale module survived fetch"
 "$KIO_BIN" clean dep greetlib >/dev/null || fail "cannot clean dependency"
-[ ! -e greetlib ] || fail "expected an absent module tree before fetch"
+if [ -e deps/orig/greetlib ] || [ -e deps/remapped/greetlib ]; then
+  fail "expected an absent module tree before fetch"
+fi
 "$KIO_BIN" dep fetch >f4.out 2>f4.err || {
   printf 'post-drift dep fetch failed:\n' >&2
   cat f4.err >&2

@@ -132,7 +132,6 @@ impl<'s> RemovalDocChecks<'s> {
         source: &'s str,
         repaired: &str,
         validation: FixValidationContext<'_>,
-        overlay: &SourceOverlay,
         edits: &[ByteEdit],
         removed: &[Span],
     ) -> FixCheck {
@@ -182,13 +181,14 @@ impl<'s> RemovalDocChecks<'s> {
         for (i, j, span) in examples {
             let example = &before.examples[i];
             let revised = &after.examples[j];
-            let new = check_example(revised, validation.package_root, overlay);
+            let new = check_example(revised, validation.package_root);
             if example.check_exit_code == 0 && new.exit == crate::exit_code::ExitCode::Success {
                 continue;
             }
-            let old = self.original_examples.entry(i).or_insert_with(|| {
-                check_example(example, validation.package_root, validation.overlay)
-            });
+            let old = self
+                .original_examples
+                .entry(i)
+                .or_insert_with(|| check_example(example, validation.package_root));
             if old.exit.as_i32() != example.check_exit_code {
                 continue;
             }
@@ -205,6 +205,7 @@ impl<'s> RemovalDocChecks<'s> {
             }
             let augmented_file = validation
                 .package_root
+                .join(crate::file_kind::SRC)
                 .join(format!("{}.kio", example.module_name));
             let mut expected = old.diagnostics.clone();
             for diag in &mut expected {
@@ -223,18 +224,14 @@ impl<'s> RemovalDocChecks<'s> {
     }
 }
 
-fn check_example(
-    example: &DocCommentSnippet<&str>,
-    root: &Path,
-    overlay: &SourceOverlay,
-) -> CheckedExample {
-    let (augmented, support) = doc_comments::snippet_package(example, overlay);
+fn check_example(example: &DocCommentSnippet<&str>, root: &Path) -> CheckedExample {
+    let (augmented, support) = doc_comments::snippet_package(example);
     // Kiodoc's self harness contains only these files. Real workspace siblings
     // must not change its result, particularly for expected import failures.
     let files = support
         .into_iter()
         .chain([augmented])
-        .map(|file| (root.join(file.path), file.body))
+        .map(|file| (file.package_path(root), file.body))
         .collect();
     let inputs = SourceOverlay::complete(root.to_owned(), files);
     let start = crate::timing::lsp_enabled().then(std::time::Instant::now);

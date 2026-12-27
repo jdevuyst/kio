@@ -73,6 +73,10 @@ struct Node {
 }
 
 impl Node {
+    fn for_type_observation(&self, _: &(), _: &EvalCtx<'_>) -> Option<std::borrow::Cow<'_, Self>> {
+        Some(std::borrow::Cow::Borrowed(self))
+    }
+
     fn read(input: &[u8], id: usize) -> Self {
         let child = |offset| Self::read(b"a", id + offset);
         let tail = || Self::read(&input[1..], id + 4);

@@ -424,7 +424,7 @@ __type_apply__ : (__Comptime__ & __Type__ & __Type__) -> __Type__
 
 Applies a reflected type head to one reflected type argument.
 
-Appends one reflected argument to a named/path type head. Apply once per argument in source order and respect the head's declared kinds. Applying a non-head or over-applying produces an unusable type that later kind/type validation rejects; this helper has no diagnostic-result arm. During marked evaluation, an unresolved outer head after alias unfolding raises an uncatchable macro error (exit 15). The argument itself may remain opaque; the helper does not need to inspect it.
+Appends one reflected argument to a named/path type head. Apply once per argument in source order and respect the head's declared kinds. A known structural type such as Unit is returned unchanged. Supplying too many arguments to a named head produces an invalid type. This helper has no diagnostic arm. During marked evaluation, an unresolved outer head after alias unfolding raises an uncatchable macro error (exit 15). The argument itself may remain opaque; the helper does not need to inspect it.
 
 #### `__type_instantiate__`
 
@@ -434,7 +434,7 @@ __type_instantiate__ : (__Comptime__ & __Type__ & __Type__) -> (__Type__ | __Dia
 
 Instantiates a reflected polymorphic type with one reflected type argument, returning a diagnostic on failure.
 
-Instantiates the outermost reflected `forall` binder with one argument. Success is the left `__Type__` arm; a non-forall input or a structural argument for a higher-kinded binder returns diagnostic text in the right arm. Call again for additional binders. The scheme and argument must both be complete; missing inference information raises an uncatchable macro error (exit 15), not the diagnostic arm.
+Instantiates the outermost reflected `forall` binder with one argument. Success returns the left `__Type__` arm. The right arm carries a diagnostic if the scheme has no outer binder. It also reports an error when substituting a structural type such as Unit for a higher-kinded binder or for a variable the body applies as a constructor. Call again for additional binders. The scheme and argument must both be complete; missing inference information raises an uncatchable macro error (exit 15), not the diagnostic arm.
 
 #### `__type_arity__`
 

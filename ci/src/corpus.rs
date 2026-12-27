@@ -126,6 +126,87 @@ pub(crate) fn prime_marker(dir: &Path) -> Result<bool, String> {
     }
 }
 
+pub(crate) fn is_module_file(path: &Path) -> bool {
+    let name = path.as_os_str().as_encoded_bytes();
+    name.ends_with(b".kio")
+        && ![".pkg.kio", ".dep.kio", ".lock.kio", ".sig.kio"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix.as_bytes()))
+}
+
+pub(crate) fn has_package(dir: &Path) -> io::Result<bool> {
+    package_declares(dir, None)
+}
+
+fn package_declares(dir: &Path, local: Option<&std::ffi::OsStr>) -> io::Result<bool> {
+    let mut manifest = false;
+    let mut declared = local.is_none();
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        let name = item.file_name();
+        let bytes = name.as_encoded_bytes();
+        if bytes.ends_with(b".pkg.kio") {
+            manifest |= item.path().is_file();
+        } else if local
+            .is_some_and(|n| bytes.strip_suffix(b".dep.kio") == Some(n.as_encoded_bytes()))
+        {
+            declared |= item.path().is_file();
+        }
+        if manifest && declared {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Return the package root and logical module path, including for a
+/// directory on the way to a module. A component named `out` inside a
+/// module path is ordinary source. A nested manifest starts a new package.
+pub(crate) fn module_path(path: &Path) -> io::Result<Option<(&Path, &Path)>> {
+    for base in path.ancestors().skip(1) {
+        let relative = path.strip_prefix(base).expect("ancestor of path");
+        let (root, dependency) = if base.ends_with("src") {
+            (base.parent(), None)
+        } else if base.ends_with("deps/remapped") {
+            (base.ancestors().nth(2), relative.iter().next())
+        } else {
+            continue;
+        };
+        let Some(root) = root else { continue };
+        if package_declares(root, dependency)? {
+            for dir in path.ancestors().skip(1).take_while(|dir| *dir != root) {
+                if has_package(dir)? {
+                    return Ok(None);
+                }
+            }
+            return Ok(Some((root, relative)));
+        }
+    }
+    Ok(None)
+}
+
+fn output_or_hidden(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|name| {
+        name == "out" || name == "target" || name.as_encoded_bytes().starts_with(b".")
+    })
+}
+
+pub(crate) fn skip_source_directory(dir: &Path) -> io::Result<bool> {
+    Ok(output_or_hidden(dir) && module_path(dir)?.is_none())
+}
+
+/// Keep the fetched sources for reproducibility. Only the remapped files
+/// participate in compiler checks. A module named src/deps/orig is ordinary.
+pub(crate) fn is_dependency_archive(dir: &Path) -> io::Result<bool> {
+    if !dir.ends_with("deps/orig") {
+        return Ok(false);
+    }
+    match dir.ancestors().nth(2) {
+        Some(root) => has_package(root),
+        None => Ok(false),
+    }
+}
+
 pub(crate) const LOADER_HOST: &str = "DYN_LOAD_HOST";
 
 pub(crate) fn loader_host(dir: &Path) -> io::Result<bool> {

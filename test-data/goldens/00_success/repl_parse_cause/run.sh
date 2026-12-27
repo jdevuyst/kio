@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd workdir || exit
-"$KIO_BIN" test >/dev/null
+"$KIO_BIN" test demo.kio >/dev/null
 printf '%s\n' \
     'index(x., 0)' \
     ':t index(x., 0)' \

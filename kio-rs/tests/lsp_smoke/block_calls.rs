@@ -13,13 +13,13 @@ fn lsp_reverse_block_ufcs_brace_fix_applies_without_a_parsed_module() {
                 "{}\npub macro prefixed : (. & . & .) -> . {{ block product; block product fallback; impl unit_checked }}",
                 include_str!("../fixtures/trailing-blocks/provider.kio")
             );
-            let provider_file = dir.write("provider.kio", &provider);
+            let provider_file = dir.write("src/provider.kio", &provider);
             let head =
                 "mod app; import provider {macro prefixed; macro two} pub fn run(value: .) -> . { ";
             let source = format!(
                 "{head}{open}prefixed {{ () }} fallback // child\n  {child}{close} // suffix\n  {arrow}value }}"
             );
-            let file = dir.write("app.kio", &source);
+            let file = dir.write("src/app.kio", &source);
             let uri = path_to_file_uri(&file);
             let mut lsp = LspProcess::spawn();
             lsp.initialize(&path_to_file_uri(dir.path()));
@@ -110,7 +110,7 @@ fn lsp_block_ufcs_receivers_keep_navigation_tokens_and_signature_help() {
         "{}\npub macro prefixed : ((. & .) & . & .) -> . {{ block product; block product fallback; impl first_checked }}",
         include_str!("../fixtures/trailing-blocks/provider.kio")
     );
-    let provider_file = dir.write("provider.kio", &provider);
+    let provider_file = dir.write("src/provider.kio", &provider);
     let source = concat!(
         "mod app;\nimport provider {macro prefixed}\n",
         "pub fn run(value: .) -> . {\n",
@@ -119,7 +119,7 @@ fn lsp_block_ufcs_receivers_keep_navigation_tokens_and_signature_help() {
         "  prefixed(()) { () } fallback { () }.<<value;\n",
         "  prefixed(()) { () } fallback { () }.<value\n}\n",
     );
-    let file = dir.write("app.kio", source);
+    let file = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -240,9 +240,9 @@ fn lsp_block_ufcs_label_completion_applies_in_every_direction() {
         "{}\npub macro prefixed : ((. & .) & . & .) -> . {{ block product; block product fallback; impl first_checked }}",
         include_str!("../fixtures/trailing-blocks/provider.kio")
     );
-    let provider_file = dir.write("provider.kio", &provider);
+    let provider_file = dir.write("src/provider.kio", &provider);
     let source = "mod app; import provider {macro prefixed} pub fn run(value: .) { value.>prefixed(()) { () } fallback { () } }";
-    let file = dir.write("app.kio", source);
+    let file = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -297,9 +297,9 @@ fn lsp_block_ufcs_missing_blocks_insert_before_reverse_receiver() {
         "{}\npub macro prefixed : ((. & .) & . & .) -> . {{ block product; block product fallback; impl first_checked }}",
         include_str!("../fixtures/trailing-blocks/provider.kio")
     );
-    let provider_file = dir.write("provider.kio", &provider);
+    let provider_file = dir.write("src/provider.kio", &provider);
     let source = "mod app; import provider {macro prefixed} pub fn run(value: .) { prefixed(()) { () }.<value }";
-    let file = dir.write("app.kio", source);
+    let file = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -341,9 +341,9 @@ fn lsp_block_snippets_require_client_capability() {
     let dir = TempDir::new("block-editor-plain-completion");
     dir.write("app.pkg.kio", "pkg app; bridge { app; provider; }");
     let provider = include_str!("../fixtures/trailing-blocks/provider.kio");
-    let provider_file = dir.write("provider.kio", provider);
+    let provider_file = dir.write("src/provider.kio", provider);
     let valid = "mod app; import provider {macro two} fn run() { two { () } fallback { () } }";
-    let file = dir.write("app.kio", valid);
+    let file = dir.write("src/app.kio", valid);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -393,10 +393,10 @@ fn lsp_block_editor_regions_use_current_selected_headers() {
     dir.write("app.pkg.kio", "pkg app; bridge { app; provider; }");
     let provider = include_str!("../fixtures/trailing-blocks/provider.kio")
         .replace("macro two :", "macro renamed :");
-    let provider_file = dir.write("provider.kio", &provider);
+    let provider_file = dir.write("src/provider.kio", &provider);
     let provider_uri = path_to_file_uri(&provider_file);
     let valid = "mod app; import provider {macro renamed} fn run() { renamed((), ()); renamed { () } fallback { () } }";
-    let file = dir.write("app.kio", valid);
+    let file = dir.write("src/app.kio", valid);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize_with_capabilities(
@@ -594,10 +594,10 @@ fn lsp_block_label_repairs_and_missing_block_scaffolds_reanalyse() {
         "{}\npub macro finish : (. & Sequence[Box][.]) -> . {{ block product; block sequence after; impl first_checked }}",
         include_str!("../fixtures/trailing-blocks/provider.kio")
     );
-    let provider_file = dir.write("provider.kio", &provider);
+    let provider_file = dir.write("src/provider.kio", &provider);
     let provider_uri = path_to_file_uri(&provider_file);
     let source = "mod app; import provider {macro two} fn run() { two { () } wrong { () } }";
-    let file = dir.write("app.kio", source);
+    let file = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -698,11 +698,11 @@ fn lsp_trailing_labels_check_the_closed_provider_and_prefer_its_open_text() {
     let dir = TempDir::new("trailing-label-disk-change");
     dir.write("app.pkg.kio", "pkg app; bridge { app; provider; }");
     let provider = include_str!("../fixtures/trailing-blocks/provider.kio");
-    let provider_file = dir.write("provider.kio", provider);
+    let provider_file = dir.write("src/provider.kio", provider);
     let provider_uri = path_to_file_uri(&provider_file);
     let source =
         "mod app; import provider {macro two} fn run(value: .) { two { value } fallback { () } }";
-    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", source));
     let label = source_position(source, source.find("fallback").unwrap());
     let declared = provider.find("fallback").unwrap();
     let check_label = |lsp: &mut LspProcess, file: &str, pos| {
@@ -760,11 +760,11 @@ fn lsp_trailing_labels_retract_after_provider_only_edits() {
     let dir = TempDir::new("trailing-label-provider-edit");
     dir.write("app.pkg.kio", "pkg app; bridge { app; provider; }");
     let provider = include_str!("../fixtures/trailing-blocks/provider.kio");
-    let provider_file = dir.write("provider.kio", provider);
+    let provider_file = dir.write("src/provider.kio", provider);
     let provider_uri = path_to_file_uri(&provider_file);
     let source =
         "mod app; import provider {macro two} fn run(value: .) { two { value } fallback { () } }";
-    let file = dir.write("app.kio", source);
+    let file = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -829,10 +829,10 @@ fn lsp_trailing_labels_follow_exact_declarations_and_rename_reanalyses() {
         "pub macro alternate : (. & .) -> . { block product; block product fallback; impl unit_checked }",
         "pub macro three : (. & . & .) -> . { block product; block product fallback; block product final; impl unit_checked }"
     );
-    let provider_file = dir.write("provider.kio", &provider);
+    let provider_file = dir.write("src/provider.kio", &provider);
     let provider_uri = path_to_file_uri(&provider_file);
     let source = "mod app;\nimport provider {macro two; macro alternate; macro three}\nfn run(fallback: .) {\n  let chosen = two { fallback } fallback { () };\n  alternate { chosen } fallback { () };\n  three { () } fallback { () } final { () }\n}\n";
-    let file = dir.write("app.kio", source);
+    let file = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -1023,7 +1023,7 @@ fn lsp_neutral_blocks_format_reanalyse_and_complete_lexical_binders() {
     let dir = TempDir::new("trailing-blocks");
     dir.write("app.pkg.kio", "pkg app; bridge { app; provider; }");
     dir.write(
-        "provider.kio",
+        "src/provider.kio",
         include_str!("../fixtures/trailing-blocks/provider.kio"),
     );
     let compact_source = include_str!("../fixtures/trailing-blocks/app.kio")
@@ -1031,7 +1031,7 @@ fn lsp_neutral_blocks_format_reanalyse_and_complete_lexical_binders() {
         .collect::<Vec<_>>()
         .join(" ");
     let source = compact_source.as_str();
-    let file = dir.write("app.kio", source);
+    let file = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));

@@ -22,7 +22,8 @@ fn package(source: &str) -> TempDir {
     )
     .unwrap();
     fs::create_dir(dir.path().join("guide")).unwrap();
-    fs::write(dir.path().join("pkg.kio"), source).unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/pkg.kio"), source).unwrap();
     dir
 }
 
@@ -99,7 +100,7 @@ fn kiodoc_recursive_group_site_and_directives_keep_complete_context() {
             .map(|start| plain[start..start + GROUP.len()].to_owned());
     }
     fs::write(
-        dir.path().join("copied.kio"),
+        dir.path().join("src/copied.kio"),
         format!(
             "mod copied;\n{}\n",
             copied.expect("rendered recursive declaration")
@@ -107,7 +108,7 @@ fn kiodoc_recursive_group_site_and_directives_keep_complete_context() {
     )
     .unwrap();
     let checked = Command::new(test_binary!("kio"))
-        .args(["check", "copied.kio"])
+        .args(["check", "src/copied.kio"])
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -170,9 +171,9 @@ fn kiodoc_recursive_nominals_are_type_oriented_doc_targets() {
     for name in ["Twig", "List"] {
         // Package pages only expose public declarations; exercise the module
         // scope for these deliberately private recursive nominal declarations.
-        let source = fs::read_to_string(dir.path().join("pkg.kio")).unwrap();
+        let source = fs::read_to_string(dir.path().join("src/pkg.kio")).unwrap();
         let bad_source = format!("/// [`@type {name}`]\n{source}");
-        fs::write(dir.path().join("pkg.kio"), &bad_source).unwrap();
+        fs::write(dir.path().join("src/pkg.kio"), &bad_source).unwrap();
         let output = doc(dir.path(), &["check"]);
         assert!(!output.status.success(), "@type admitted nominal {name}");
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -180,7 +181,7 @@ fn kiodoc_recursive_nominals_are_type_oriented_doc_targets() {
             stderr.contains("`@type` expects a value binding"),
             "{stderr}"
         );
-        fs::write(dir.path().join("pkg.kio"), &source).unwrap();
+        fs::write(dir.path().join("src/pkg.kio"), &source).unwrap();
     }
 }
 
@@ -189,8 +190,14 @@ fn kiodoc_recursive_group_private_names_do_not_enter_package_scope() {
     let mut escaped = Vec::new();
     for directive in ["Hidden", "@signature Hidden", "@source Node"] {
         let dir = package(
-            "mod pkg;\nrec { type Hidden = Node; type { Node: . | Hidden { mk; get; }; }; }\n",
+            "mod pkg;\npub type Visible = .;\nrec { type Hidden = Node; type { Node: . | Hidden { mk; get; }; }; }\n",
         );
+        fs::write(
+            dir.path().join("guide/input.md"),
+            "[`@signature Visible`]\n",
+        )
+        .unwrap();
+        success(&doc(dir.path(), &["check"]));
         fs::write(
             dir.path().join("guide/input.md"),
             format!("[`{directive}`]\n"),
@@ -220,7 +227,7 @@ fn kiodoc_recursive_named_compact_type_preserves_group_and_member_ownership() {
         }\n",
     );
     let checked = Command::new(test_binary!("kio"))
-        .args(["check", "pkg.kio"])
+        .args(["check", "src/pkg.kio"])
         .current_dir(dir.path())
         .output()
         .unwrap();

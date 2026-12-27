@@ -3,8 +3,8 @@ use super::*;
 fn open_import_case(source: &str, provider: &str) -> (TempDir, LspProcess, String, Value) {
     let dir = TempDir::new("import-typo-fix");
     dir.write("probe.pkg.kio", "pkg probe;\n");
-    dir.write("support.kio", provider);
-    let path = dir.write("main.kio", "mod main;\n");
+    dir.write("src/support.kio", provider);
+    let path = dir.write("src/main.kio", "mod main;\n");
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -123,7 +123,7 @@ fn selective_import_typo_rechecks_current_provider_overlay() {
         open_import_case(source, "mod support; pub fn helper() { () }");
     let initial = send_code_action(&mut lsp, &uri, &diagnostic);
     assert_eq!(initial["result"].as_array().unwrap().len(), 1, "{initial}");
-    let provider_uri = path_to_file_uri(&dir.path().join("support.kio"));
+    let provider_uri = path_to_file_uri(&dir.path().join("src/support.kio"));
     lsp.send_notification(
         "textDocument/didOpen",
         json!({"textDocument": {"uri": provider_uri, "languageId": "kio", "version": 1,
@@ -140,7 +140,7 @@ fn assert_provider_growth_invalidates_fix(typo: &str, added: &str) {
         open_import_case(&source, "mod support; pub fn helper() { () }");
     let initial = send_code_action(&mut lsp, &uri, &diagnostic);
     assert_eq!(initial["result"].as_array().unwrap().len(), 1, "{initial}");
-    let provider_uri = path_to_file_uri(&dir.path().join("support.kio"));
+    let provider_uri = path_to_file_uri(&dir.path().join("src/support.kio"));
     lsp.send_notification(
             "textDocument/didOpen",
             json!({"textDocument": {"uri": provider_uri, "languageId": "kio", "version": 1,

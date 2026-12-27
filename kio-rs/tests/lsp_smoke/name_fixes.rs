@@ -3,8 +3,8 @@ use super::*;
 fn open_case(source: &str, provider: &str, code: &str) -> (TempDir, LspProcess, String, Value) {
     let dir = TempDir::new("name-fix");
     dir.write("probe.pkg.kio", "pkg probe;\n");
-    dir.write("support.kio", provider);
-    let path = dir.write("main.kio", "mod main;\n");
+    dir.write("src/support.kio", provider);
+    let path = dir.write("src/main.kio", "mod main;\n");
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -198,7 +198,7 @@ fn provider_growth_rejects_nominal_import_fix(typo: &str, added: &str) {
     );
     let initial = send_code_action(&mut lsp, &uri, &diagnostic);
     assert_eq!(initial["result"].as_array().unwrap().len(), 1, "{initial}");
-    let provider_uri = path_to_file_uri(&dir.path().join("support.kio"));
+    let provider_uri = path_to_file_uri(&dir.path().join("src/support.kio"));
     lsp.send_notification(
         "textDocument/didOpen",
         json!({"textDocument": {"uri": provider_uri, "languageId": "kio", "version": 1,
@@ -237,7 +237,7 @@ fn nominal_reference_fix_survives_unrelated_provider_growth() {
         apply_lsp_text_edits(source, edits),
         source.replacen("Heper", "Helper", 1)
     );
-    let provider_uri = path_to_file_uri(&dir.path().join("support.kio"));
+    let provider_uri = path_to_file_uri(&dir.path().join("src/support.kio"));
     lsp.send_notification(
         "textDocument/didOpen",
         json!({"textDocument": {"uri": provider_uri, "languageId": "kio", "version": 1,

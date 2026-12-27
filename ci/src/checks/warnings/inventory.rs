@@ -5,16 +5,16 @@ use super::Unit;
 use crate::diagnostics::{self, Expectations, Observation, resolve};
 use kio_ci_scheduler::Work;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
 
-fn inputs(case: &Path) -> Result<BTreeSet<PathBuf>, String> {
+fn inputs(case: &Path) -> Result<BTreeMap<PathBuf, Vec<PathBuf>>, String> {
     let work = case.join("workdir");
-    let mut found = BTreeSet::new();
+    let mut found = BTreeMap::new();
     let mut pending = vec![case.to_owned()];
-    let mut module = false;
+    let mut loose = Vec::new();
     while let Some(dir) = pending.pop() {
         if dir.join(".kio-generated").is_file()
             || dir != case && dir.join("expected.exit").is_file()
@@ -26,19 +26,24 @@ fn inputs(case: &Path) -> Result<BTreeSet<PathBuf>, String> {
             let name = entry.file_name();
             let bytes = name.as_encoded_bytes();
             if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
-                if !bytes.starts_with(b".") && name != "out" && name != "target" {
-                    pending.push(entry.path());
+                let path = entry.path();
+                if !crate::corpus::skip_source_directory(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?
+                {
+                    pending.push(path);
                 }
             } else if bytes.ends_with(b".kio") && entry.path().is_file() {
-                module |= dir.starts_with(&work);
                 if bytes.ends_with(b".pkg.kio") {
-                    found.insert(dir.clone());
+                    found.insert(dir.clone(), Vec::new());
+                } else if dir.starts_with(&work) && crate::corpus::is_module_file(&entry.path()) {
+                    loose.push(entry.path());
                 }
             }
         }
     }
-    if module && !found.iter().any(|dir| dir.starts_with(&work)) {
-        found.insert(work);
+    if !loose.is_empty() && !found.keys().any(|dir| dir.starts_with(&work)) {
+        loose.sort();
+        found.insert(work, loose);
     }
     Ok(found)
 }
@@ -150,7 +155,7 @@ impl Unit {
                 errors.clear();
             }
         }
-        for (index, path) in inputs(&self.case)?.into_iter().enumerate() {
+        for (index, (path, files)) in inputs(&self.case)?.into_iter().enumerate() {
             let root = resolve(path.clone());
             let prime = errors.get(&path);
             if prime.is_none() && evidence.checked(&root) {
@@ -162,6 +167,7 @@ impl Unit {
                 cmd.arg("--no-cache");
             }
             cmd.arg("check")
+                .args(files)
                 .env("KIO_DEBUG_TYPED_CACHE_ROOT", typed)
                 .env("KIO_DEBUG_CORPUS_WARNING_REPORT", &report)
                 .env("KIO_DEBUG_CORPUS_WARNING_SCOPE", "full");
@@ -260,13 +266,32 @@ mod tests {
         }
         assert_eq!(
             inputs(&f.0).unwrap(),
-            BTreeSet::from([f.0.join("workdir"), f.0.join("a")])
+            BTreeMap::from([
+                (f.0.join("workdir"), vec![f.0.join("workdir/m.kio")]),
+                (f.0.join("a"), vec![])
+            ])
         );
         f.write("workdir/sub/p.pkg.kio", "");
         assert_eq!(
             inputs(&f.0).unwrap(),
-            BTreeSet::from([f.0.join("workdir/sub"), f.0.join("a")])
+            BTreeMap::from([(f.0.join("workdir/sub"), vec![]), (f.0.join("a"), vec![])])
         );
+    }
+
+    #[test]
+    fn warning_inventory_sees_packages_inside_source_directories_named_like_outputs() {
+        let f = Fixture::new();
+        f.write("workdir/app.pkg.kio", "");
+        f.write("workdir/lib.dep.kio", "");
+        f.write("workdir/out/other.pkg.kio", "");
+        f.write("workdir/src/out/generated/.kio-generated", "");
+        f.write("workdir/src/out/generated/other.pkg.kio", "");
+        let mut expected = BTreeMap::from([(f.0.join("workdir"), vec![])]);
+        for dir in ["src/out", "src/target", "deps/remapped/lib/out"] {
+            f.write(&format!("workdir/{dir}/nested.pkg.kio"), "");
+            expected.insert(f.0.join("workdir").join(dir), vec![]);
+        }
+        assert_eq!(inputs(&f.0).unwrap(), expected);
     }
 
     #[test]

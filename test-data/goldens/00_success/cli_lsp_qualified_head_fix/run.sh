@@ -9,10 +9,10 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const clean = readFileSync('main.kio', 'utf8');
+const clean = readFileSync('src/main.kio', 'utf8');
 assert.ok(clean.includes('support.helper'));
 const source = clean.replace('support.helper', 'suport. // 😀 keep member\n  helper');
-const uri = pathToFileURL(resolve('main.kio')).href;
+const uri = pathToFileURL(resolve('src/main.kio')).href;
 const lines = source.split('\n');
 const line = lines.findIndex(text => text.includes('suport.'));
 const start = { line, character: lines[line].indexOf('suport.') };

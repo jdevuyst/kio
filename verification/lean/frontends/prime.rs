@@ -78,7 +78,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
     }
     for side in ["left", "right"] {
         let dir = cases.join(format!("sum-{side}"));
-        let file = dir.join("api.kio");
+        let file = dir.join("src/api.kio");
         let original = read(&file)?;
         for (branch, status, expected) in [
             ("selected", 0, PASS),

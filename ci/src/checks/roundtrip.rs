@@ -172,12 +172,7 @@ fn vacant(path: &Path) -> Result<(), String> {
 }
 
 fn is_module(path: &Path) -> bool {
-    let name = path.as_os_str().as_encoded_bytes();
-    !path.starts_with("out")
-        && name.ends_with(b".kio")
-        && ![".pkg.kio", ".dep.kio", ".lock.kio", ".sig.kio"]
-            .iter()
-            .any(|suffix| name.ends_with(suffix.as_bytes()))
+    !path.starts_with("out") && crate::corpus::is_module_file(path)
 }
 
 #[derive(Clone, Copy, PartialEq)]

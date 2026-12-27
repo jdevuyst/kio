@@ -132,11 +132,11 @@ mod tests {
                     "pkg demo; bridge { main; }".to_owned(),
                 ),
                 (
-                    root.join("main.kio"),
+                    root.join("src/main.kio"),
                     "mod main; fn pair(a: ., b: .) { () }".to_owned(),
                 ),
                 (
-                    root.join("other.kio"),
+                    root.join("src/other.kio"),
                     "mod other; fn pair(a: .) -> . & . { (a, a) }".to_owned(),
                 ),
             ]

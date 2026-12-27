@@ -73,8 +73,10 @@ Listed most-specific to most-general. Each says what it catches, what it doesn't
   the documentation case root. The generator uses `run.observe` for its
   integer comparisons.
 
-  A golden whose entire assertion is the result of `kio check` may use an empty
-  `run.check-only`. The harness checks the source once per selected compiler,
+  For a package check, put the package file in `workdir/`, its modules
+  in `workdir/src/` and an empty `run.check-only` at the case root.
+  To check loose files, name them explicitly in `run.sh`.
+  The harness runs `run.check-only` once per selected compiler,
   independently of the number of targets and their baselines. Each input keeps
   its exit, diagnostic and warning expectations. A trusted golden script can
   declare `# ROUTING: case-binary` for target-independent setup and assertions.

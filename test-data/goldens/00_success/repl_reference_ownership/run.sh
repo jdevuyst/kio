@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd workdir || exit
-"$KIO_BIN" test >/dev/null
+"$KIO_BIN" test demo/a.kio demo/b.kio demo/main.kio >/dev/null
 printf '%s\n' \
     ':refs truth' \
     ':refs second.truth' \

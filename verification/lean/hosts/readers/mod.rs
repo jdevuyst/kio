@@ -160,7 +160,8 @@ pub(super) fn inventory_controls(hosts: &[String]) -> Result {
 
 pub(super) fn build(path: &Path, bin: &Path, source: &str, hosts: &[String]) -> Result<Files> {
     fs::create_dir(path)?;
-    fs::write(path.join("api.kio"), source)?;
+    fs::create_dir(path.join("src"))?;
+    fs::write(path.join("src/api.kio"), source)?;
     rebuild(path, bin, hosts)
 }
 

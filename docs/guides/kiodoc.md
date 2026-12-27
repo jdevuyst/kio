@@ -189,10 +189,11 @@ not Kio input.
 
 ## Root module support files
 
-Markdown snippets can import module helpers with `import`;
-Kiodoc finds `*.kio` modules under the package root automatically.
-Submodules keep their full relative paths: `helpers/map.kio` is imported
-as `helpers/map`, not `map`.
+Markdown snippets can import helpers from the [package's modules](pkg.md#where-modules-live).
+Use `helpers/map` for `src/helpers/map.kio` and `money/currency` for
+`deps/remapped/money/currency.kio` when the package declares `money`.
+Saved originals under `deps/orig/` stay outside the module set.
+
 When documentation snippets share checked helpers from another directory,
 list that directory in the package build block:
 
@@ -215,9 +216,10 @@ module namespace comes entirely from that location; its descendants are not
 filled in from a later directory. Document-scoped files and file-backed
 harnesses take precedence over support files in their module namespace.
 
-Discovery stays within each directory's package: a nested package is a
-separate source boundary. Hidden directories, `out`, and `target` are skipped,
-and directory symlinks are not followed.
+If a support directory contains a package file, Kiodoc uses that
+package's modules. Otherwise it looks for modules relative to the
+support directory, skipping hidden directories, `out` and `target`.
+Discovery stops at nested packages and skips directory symlinks.
 
 ## Documentation for host authors
 

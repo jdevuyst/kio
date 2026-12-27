@@ -8,7 +8,7 @@ cp large/api.kio "$scratch/large.kio"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 small=$(find "out/$KIO_TARGET" -type f \( -name '*.py' -o -name '*.pyi' \) -exec wc -c {} + | awk '$NF != "total" { bytes += $1 } END { print bytes + 0 }')
-cp "$scratch/large.kio" api.kio
+cp "$scratch/large.kio" src/api.kio
 "$KIO_BIN" build "$KIO_TARGET"
 large=$(find "out/$KIO_TARGET" -type f \( -name '*.py' -o -name '*.pyi' \) -exec wc -c {} + | awk '$NF != "total" { bytes += $1 } END { print bytes + 0 }')
 if [ "$small" -le 0 ] || [ "$large" -le "$small" ]; then

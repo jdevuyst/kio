@@ -22,7 +22,7 @@ fn path(body: &str) -> Option<String> {
         .map(str::trim_start)
         .find(|s| !s.is_empty() && !s.starts_with("//"))?;
     if let Some(name) = super::super::declaration(header, "mod") {
-        return Some(format!("{name}.kio"));
+        return Some(format!("src/{name}.kio"));
     }
     let name = super::super::declaration(header, "pkg")?;
     (!name.contains('/')).then(|| format!("{name}.pkg.kio"))
@@ -148,7 +148,7 @@ mod tests {
     fn isolate_hidden_inputs_and_marked_examples() {
         let page = Page::parse(GUIDE, "js", "mod contacts;\n").unwrap();
         assert_eq!(page.files.len(), 2);
-        assert_eq!(page.files["api.kio"], "mod api;\n");
+        assert_eq!(page.files["src/api.kio"], "mod api;\n");
         assert_eq!(page.files["greeter.pkg.kio"], "pkg greeter;\n");
         assert_eq!(page.contacts, "run();\n");
         assert_eq!(page.examples.len(), 1);

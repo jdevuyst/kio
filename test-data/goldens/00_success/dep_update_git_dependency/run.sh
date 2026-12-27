@@ -67,7 +67,7 @@ $(cat "$lock")"
 
 # --- Commit B: change `marker` to return its SECOND argument. A distinct
 # tree, so a distinct SHA; FIXED metadata, so B is reproducible. ---
-cat > "$src/greet.kio" <<'EOF'
+cat > "$src/src/greet.kio" <<'EOF'
 mod greet;
 
 // Commit-B behavior: return the SECOND of two like-typed values.

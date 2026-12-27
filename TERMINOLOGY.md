@@ -152,6 +152,11 @@ dependency name, module path, and emitted artifact namespace serve different
 purposes and need not have the same spelling. See
 [packages](docs/guides/pkg.md) and [package files](specs/package.md).
 
+**Remapping a dependency.** Kio gives the dependency's modules a common
+prefix and applies the consuming package's `rehost` and `retype` rules.
+Fetching saves the originals and remaps them. [`kio dep remap`](specs/cli.md#kio-dep-remap---dry-run---prune-name)
+repeats the second step offline.
+
 **Host, host program; host language, runtime.** The host is the embedding
 program or code that supplies capabilities and invokes package exports.
 The *host language* is the language used for that integration. *Runtime* may

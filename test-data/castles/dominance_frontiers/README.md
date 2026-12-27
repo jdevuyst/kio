@@ -8,7 +8,7 @@ with the edge taken into that block.
 
 ## Inputs
 
-The five functions in [blocks.kio](workdir/blocks.kio) supply fixed
+The five functions in [blocks.kio](workdir/src/blocks.kio) supply fixed
 control-flow graphs. There is no stdin or random seed. Block numbers and
 variable numbers are zero-based array positions. Execution starts at block
 0. A block reads its inputs, writes its definitions, then jumps, branches

@@ -110,12 +110,21 @@ impl EvalArtifact {
     }
 }
 
+/// Only signatures are visible through the resolved types of caller inputs.
+/// Host declaration order determines the order of the converter product.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct LaterConstructors {
+    pub(super) parameters: std::collections::HashMap<String, Vec<usize>>,
+    pub(super) hosts: Vec<crate::ast::HostType<EvalPhase>>,
+}
+
 /// Executable staged code sealed by its existing implementation validator.
 #[derive(Debug)]
 pub(crate) struct UserMacroEvalArtifactPair {
     artifact: Arc<EvalArtifact>,
     implementation: EvalAstExpr,
     implementation_module_path: String,
+    later_constructors: LaterConstructors,
 }
 
 impl UserMacroEvalArtifactPair {
@@ -123,14 +132,33 @@ impl UserMacroEvalArtifactPair {
         input: EvalArtifactInput,
         implementation: EvalAstExpr,
         implementation_module_path: String,
+        later_items: &[crate::ast::Item<crate::ast::Lowered>],
     ) -> Result<Self, crate::error::Error> {
         crate::pass::typecheck_full::validate_user_macro_eval_artifact(
             &input,
             &implementation,
             &implementation_module_path,
         )?;
+        let mut later_constructors = LaterConstructors::default();
+        for item in later_items {
+            crate::pass::resolve::for_each_item_declaration(item, |declaration| {
+                let Some((name, params)) = super::reflected_constructor(declaration) else {
+                    return;
+                };
+                if let Some(host) = declaration.host_type() {
+                    later_constructors
+                        .hosts
+                        .push(crate::ast::convert_host_type(host));
+                }
+                later_constructors.parameters.insert(
+                    name.to_owned(),
+                    params.iter().map(super::parameter_arity).collect(),
+                );
+            });
+        }
         let (package, primitives) = input.into_parts();
         Ok(Self {
+            later_constructors,
             artifact: Arc::new(EvalArtifact::from_parts(package, primitives)),
             implementation,
             implementation_module_path,
@@ -139,6 +167,10 @@ impl UserMacroEvalArtifactPair {
 
     pub(crate) fn artifact(&self) -> &Arc<EvalArtifact> {
         &self.artifact
+    }
+
+    pub(crate) fn later_constructors(&self) -> &LaterConstructors {
+        &self.later_constructors
     }
 
     pub(crate) fn implementation(&self) -> &EvalAstExpr {
@@ -179,6 +211,7 @@ impl UserMacroEvalArtifactPair {
                 ext: (),
             },
             "memo".to_owned(),
+            &[],
         )
         .expect("validate memo fixture")
     }
@@ -239,6 +272,16 @@ impl<'m> AuthenticatedEvalCtx<'m> {
                 .with_primitive_env(artifact.primitives().clone()),
             source_generation: artifact.source_generation(),
         }
+    }
+
+    pub(crate) fn for_macro(prepared: &'m UserMacroEvalArtifactPair) -> Self {
+        let module = prepared
+            .artifact()
+            .prepare_module(prepared.implementation_module_path())
+            .unwrap_or_else(|error| panic!("invalid evaluator artifact context: {error:?}"));
+        let mut ctx = Self::for_module(module);
+        ctx.inner.later_constructors = Some(prepared.later_constructors());
+        ctx
     }
 
     /// No evaluated value escapes a claim. Keep its displayed branch names

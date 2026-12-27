@@ -51,30 +51,30 @@ layout:
   and [`demo/library.dep.kio`](../../test-data/poc/macros/workdir/demo/library.dep.kio)
   — the nested runnable package. It imports the root macro package as
   `library` and supplies the runner-facing host modules.
-- [`demo/macros/main.kio`](../../test-data/poc/macros/workdir/demo/macros/main.kio)
+- [`demo/src/macros/main.kio`](../../test-data/poc/macros/workdir/demo/src/macros/main.kio)
   — the demonstrative entry module. It imports every macro, runs one
   smoke-test `_case` function per form, and carries the `equiv` laws that pin
   each form's rule. This page is organized around that module.
-- The macro modules, each a reusable library:
-  [`types.kio`](../../test-data/poc/macros/workdir/types.kio) (`Bool`),
-  [`control.kio`](../../test-data/poc/macros/workdir/control.kio)
+- The reusable macro modules under `src/` include
+  [`types.kio`](../../test-data/poc/macros/workdir/src/types.kio) (`Bool`),
+  [`control.kio`](../../test-data/poc/macros/workdir/src/control.kio)
   (`if`, `and`, `or`, `not`, `&&`, and `||`),
-  [`sequence.kio`](../../test-data/poc/macros/workdir/sequence.kio)
+  [`sequence.kio`](../../test-data/poc/macros/workdir/src/sequence.kio)
   (`scope`, `Bind`, `Sequence`, and `do`),
-  [`spine_macros.kio`](../../test-data/poc/macros/workdir/spine_macros.kio)
+  [`spine_macros.kio`](../../test-data/poc/macros/workdir/src/spine_macros.kio)
   (the twelve spine operation families),
-  [`algebraic_macros.kio`](../../test-data/poc/macros/workdir/algebraic_macros.kio)
+  [`algebraic_macros.kio`](../../test-data/poc/macros/workdir/src/algebraic_macros.kio)
   (the six algebraic forms),
-  [`match.kio`](../../test-data/poc/macros/workdir/match.kio) (`match`),
-  [`derive.kio`](../../test-data/poc/macros/workdir/derive.kio) (`derive`),
-  [`lookup.kio`](../../test-data/poc/macros/workdir/lookup.kio) (`lookup` /
+  [`match.kio`](../../test-data/poc/macros/workdir/src/match.kio) (`match`),
+  [`derive.kio`](../../test-data/poc/macros/workdir/src/derive.kio) (`derive`),
+  [`lookup.kio`](../../test-data/poc/macros/workdir/src/lookup.kio) (`lookup` /
   `contains`),
-  [`tuple_macros.kio`](../../test-data/poc/macros/workdir/tuple_macros.kio),
-  [`row_macros.kio`](../../test-data/poc/macros/workdir/row_macros.kio),
-  [`type_of.kio`](../../test-data/poc/macros/workdir/type_of.kio),
-  [`show.kio`](../../test-data/poc/macros/workdir/show.kio), and the shared
-  [`macro_util.kio`](../../test-data/poc/macros/workdir/macro_util.kio).
-- `testapi.kio` in the root package and `demo/testapi{.kio,/**}` in the demo
+  [`tuple_macros.kio`](../../test-data/poc/macros/workdir/src/tuple_macros.kio),
+  [`row_macros.kio`](../../test-data/poc/macros/workdir/src/row_macros.kio),
+  [`type_of.kio`](../../test-data/poc/macros/workdir/src/type_of.kio),
+  [`show.kio`](../../test-data/poc/macros/workdir/src/show.kio), and the shared
+  [`macro_util.kio`](../../test-data/poc/macros/workdir/src/macro_util.kio).
+- `src/testapi.kio` in the root package and `demo/src/testapi{.kio,/**}` in the demo
   package — host-boundary scaffolding (`host type` / `host fn` declarations)
   standing in for `String`, `I32`, `Bool`, `print`, `string_concat`, and the
   integer/bool stringifiers. A user replaces these with their own host.
@@ -108,7 +108,7 @@ second spells out the corresponding `__intrinsics__` term. A few inputs
 also use core syntax to exercise a particular branch of the macro.
 
 The `text` blocks quote the package's `equiv` declarations. Run `kio test`
-on the package to check them. It simplifies both sides with opaque values
+in `workdir/demo/` to check them. It simplifies both sides with opaque values
 standing in for the parameters and compares what remains. For a sum, this
 can leave a [symbolic case split](../../specs/formal/equiv.md).
 
@@ -118,8 +118,8 @@ and `match` at the source level.
 
 ## Library-defined control and sequencing
 
-The [`control`](../../test-data/poc/macros/workdir/control.kio) and
-[`sequence`](../../test-data/poc/macros/workdir/sequence.kio) modules use the same
+The [`control`](../../test-data/poc/macros/workdir/src/control.kio) and
+[`sequence`](../../test-data/poc/macros/workdir/src/sequence.kio) modules use the same
 macro mechanism as the coercion palettes. Their block descriptors say
 how the written body becomes an ordinary value argument:
 
@@ -148,7 +148,7 @@ product is evaluated once in order, including a thunk-producing expression;
 the body of the thunk is conditional. The symbolic forms wrap their entire
 right operand in a thunk. The [operator guide](../guides/operators.md#delay-an-operand)
 shows imports, chaining, and equivalent direct calls.
-For macro authors, [`checked_sum_dispatch`](../../test-data/poc/macros/workdir/macro_util.kio)
+For macro authors, [`checked_sum_dispatch`](../../test-data/poc/macros/workdir/src/macro_util.kio)
 is a public pure compile-time helper used by the option, result, and dictionary
 fallback implementations. It takes a checked input packet, result type, fill
 context, and callbacks that construct the sum subject, its two branches, and
@@ -951,7 +951,7 @@ and no runtime machinery is added. The surface contract is in
 The package ships more imported macros, each `equiv`-pinned in `main` and
 mapped in [`using-libraries.md`](../guides/using-libraries.md):
 
-- **`lookup` / `contains`** ([`lookup.kio`](../../test-data/poc/macros/workdir/lookup.kio))
+- **`lookup` / `contains`** ([`lookup.kio`](../../test-data/poc/macros/workdir/src/lookup.kio))
   — look up a requested type in a sum, returning the value with that
   type or absence (`lookup`) or a structural yes/no result
   (`contains`). For a requested `Foo`, `lookup` returns `Foo | .`,
@@ -971,7 +971,7 @@ mapped in [`using-libraries.md`](../guides/using-libraries.md):
   }
   ```
 
-- **Tuple macros** ([`tuple_macros.kio`](../../test-data/poc/macros/workdir/tuple_macros.kio))
+- **Tuple macros** ([`tuple_macros.kio`](../../test-data/poc/macros/workdir/src/tuple_macros.kio))
   — `head`, `tail`, `last`, `concat`, `flatten`, `group`, `split`,
   `zip`, `map`, `distinct` over product spines. `head` and `last`
   select the first and last slots; `tail` removes the first slot.
@@ -988,7 +988,7 @@ mapped in [`using-libraries.md`](../guides/using-libraries.md):
   }
   ```
 
-- **Row macros** ([`row_macros.kio`](../../test-data/poc/macros/workdir/row_macros.kio))
+- **Row macros** ([`row_macros.kio`](../../test-data/poc/macros/workdir/src/row_macros.kio))
   — `record` / `record_`, `with` / `with_`, and `select` construct, update, and select ordinary
   product slots. Selectors are functions, such as nominal projectors:
 
@@ -1014,7 +1014,7 @@ mapped in [`using-libraries.md`](../guides/using-libraries.md):
   `op _ * __` calls that function; select the operator explicitly in an import
   when using that spelling.
 
-- **`type_of`** ([`type_of.kio`](../../test-data/poc/macros/workdir/type_of.kio))
+- **`type_of`** ([`type_of.kio`](../../test-data/poc/macros/workdir/src/type_of.kio))
   — reflects a type argument into the library's `Type_rep` tree. Its nodes
   distinguish unit (`Rep_unit`), bottom (`Rep_bottom`), products
   (`Rep_product`), sums (`Rep_sum`), functions (`Rep_function`), and opaque
@@ -1030,7 +1030,7 @@ mapped in [`using-libraries.md`](../guides/using-libraries.md):
   }
   ```
 
-- **`show`** ([`show.kio`](../../test-data/poc/macros/workdir/show.kio)) —
+- **`show`** ([`show.kio`](../../test-data/poc/macros/workdir/src/show.kio)) —
   evaluates and saves the supplied value once, then builds a renderer for it.
   This happens even for unit or when the renderer is never called. If producing
   the value fails, renderer construction fails. Calling that renderer takes two
@@ -1099,10 +1099,10 @@ source {
 }
 ```
 
-Run `kio dep fetch` from that package root. It writes `macros.lock.kio` and
-materializes the selected modules under `macros/`; the lock records the selected
-path and commit. A consumer of `if` uses the concrete Boolean type declared
-by `macros/types`:
+Run `kio dep fetch` from that package root. It records the selected path
+and commit in `macros.lock.kio`, saves the originals in `deps/orig/macros/`
+and prepares the modules in `deps/remapped/macros/`. A consumer of `if`
+uses the concrete Boolean type declared by `macros/types`.
 
 <!--kio {harness=imports_check placeholder="__INSERT_CODE_HERE__"}
 bridge { kiodoc; }
@@ -1117,7 +1117,7 @@ import macros/types { type Bool }
 
 Use `Bool` for conditions and the host functions that produce them. To share
 an existing Boolean identity instead, add this mapping to `macros.dep.kio`
-before fetching:
+before fetching or run `kio dep remap macros` after adding it.
 
 ```text
 rehost macros/types to app/types;

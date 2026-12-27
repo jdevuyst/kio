@@ -155,7 +155,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
         }
         let out = case.join("out/prime");
         observe(bins.prime, &out, CHECK, 0, "", &[])?;
-        let module = out.join("api.kio");
+        let module = out.join("src/api.kio");
         let actual = read(&module)?;
         if matches!(
             name.as_str(),
@@ -221,7 +221,7 @@ fn nested(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
         let case = program(w, &format!("nested-{side}"), &source)?;
         observe(bins.full, &case, BUILD, 0, "", &[])?;
         let out = case.join("out/prime");
-        let module = out.join("api.kio");
+        let module = out.join("src/api.kio");
         let actual = read(&module)?;
         for (term, status, message) in [(predicted, 0, PASS), (early, 50, FAIL)] {
             let program = format!("{actual}\nfn predicted{sig} {{ {term} }}\n");
@@ -255,7 +255,7 @@ fn returned(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
         let case = program(w, &format!("returned-stage-{name}"), &src)?;
         observe(bins.full, &case, BUILD, 0, "", &[])?;
         let out = case.join("out/prime");
-        let module = out.join("api.kio");
+        let module = out.join("src/api.kio");
         let actual = read(&module)?;
         let value = witness(&actual)?;
         if mono {

@@ -1,0 +1,9 @@
+mod store;
+
+host type I32 role(i32);
+
+pub type { Dict: [A] A -> A { pub mk; pub get } }
+
+pub fn poly_id[A](x: A) -> A { x }
+
+pub fn relay_dict() -> Dict { Dict.mk(poly_id) }

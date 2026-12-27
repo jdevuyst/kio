@@ -65,27 +65,23 @@ impl super::Entry<'_> {
     }
 }
 
+fn parents<'a>(manifest: &'a Path, work: &'a Path) -> impl Iterator<Item = &'a Path> {
+    manifest
+        .ancestors()
+        .skip(1)
+        .take_while(move |dir| *dir != work)
+}
+
 impl Index {
     fn visible(&self, path: &Path, work: &Path) -> bool {
-        for dir in path.ancestors().skip(1) {
-            if dir == work {
-                return true;
-            }
-            if self.generated.contains(dir) {
-                return false;
-            }
-            if let Some(name) = dir.file_name() {
-                if name == "out" || name == "target" || name.as_encoded_bytes().starts_with(b".") {
-                    return false;
-                }
-                if name == "workdir" && dir.parent().is_some_and(|p| self.contains(p)) {
-                    return false;
-                }
-            }
-        }
-        false
+        !parents(path, work).any(|dir| {
+            self.generated.contains(dir)
+                || dir.ends_with("workdir") && dir.parent().is_some_and(|p| self.contains(p))
+        })
     }
 
+    // Recursive cleanup prunes output and hidden names even inside src.
+    // A host case instead accounts for every authored package boundary.
     pub(crate) fn workspaces_with_output(&self) -> Vec<PathBuf> {
         self.paths()
             .map(|dir| dir.join("workdir"))
@@ -95,6 +91,7 @@ impl Index {
                     .take_while(|(p, _)| p.starts_with(work))
                     .any(|(p, _)| {
                         self.visible(p, work)
+                            && !parents(p, work).any(super::output_or_hidden)
                             && p.parent().is_some_and(|dir| dir.join("out").is_dir())
                     })
             })
@@ -109,13 +106,20 @@ impl Index {
         let mut root = None;
         let mut root_count = 0;
         let mut symlink = false;
-        for (path, &link) in self
+        'packages: for (path, &link) in self
             .packages
             .range(work.to_owned()..)
             .take_while(|(p, _)| p.starts_with(work))
         {
             if !self.visible(path, work) {
                 continue;
+            }
+            for dir in parents(path, work) {
+                if super::skip_source_directory(dir)
+                    .map_err(|e| format!("{}: {e}", dir.display()))?
+                {
+                    continue 'packages;
+                }
             }
             n += 1;
             symlink |= link;

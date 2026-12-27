@@ -8,7 +8,7 @@ cp -R library "$scratch/library"
 cd "$scratch/consumer"
 "$KIO_BIN" dep fetch >/dev/null
 "$KIO_BIN" check >/dev/null
-formatted=$("$KIO_BIN" fmt - <widget/relay.kio)
+formatted=$("$KIO_BIN" fmt - <deps/remapped/widget/relay.kio)
 again=$(printf '%s\n' "$formatted" | "$KIO_BIN" fmt -)
 if [ "$formatted" != "$again" ]; then
   printf '%s\n' 'materialized import formatting was not idempotent' >&2

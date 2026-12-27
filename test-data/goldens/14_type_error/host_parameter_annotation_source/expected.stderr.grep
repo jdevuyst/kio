@@ -1,2 +1,2 @@
-provider.kio:
+src/provider.kio:
 host fn take\(value: W\)

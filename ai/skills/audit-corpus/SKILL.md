@@ -233,12 +233,14 @@ resource rule.
 Find the macro library in [the POC index](../../../test-data/meta/poc.tsv).
 A package using it declares a path dependency on `macros.pkg.kio`, imports
 the re-rooted modules (for example `import macros/match { macro match }`)
-and commits the materialized tree. Check the module declarations. A
-committed `mod macros/derive;` differs from the original `mod derive;`.
+and commits both dependency trees. Expect the original `mod derive;` in
+`deps/orig/macros/derive.kio` and `mod macros/derive;` in
+`deps/remapped/macros/derive.kio`.
 
 Run `kio-ci test run repo-lint/golden-reference-deps`. Check `macro_util.kio`,
 `algebraic_macros.kio`, `spine_macros.kio`, `match.kio` and `derive.kio`
-against the canonical modules. Look for byte copies and tracked links,
+against the canonical modules. Outside the declared original trees,
+look for byte copies and tracked links,
 including Git links materialized as text. Inspect `git ls-files -s test-data`
 for mode `120000` and use `git show :<path>` to read each stored target.
 Independently compare same-named files with `cmp`. Outside the shared packages
@@ -358,7 +360,7 @@ A golden is the **smallest** source that pins one behavior or one regression. A 
 
 ### Goldens 3. `IS_KIO_PRIME` biconditional
 
-`IS_KIO_PRIME` is an empty marker asserting that every regular-module `*.kio` source under `workdir/` parses against the formal Kio' grammar in [`specs/prime.md`](../../../specs/prime.md). The contract is **biconditional**: the marker exists iff every regular-module file parses as Kio'. It is verified mechanically by [`ci/src/checks/source/prime.rs`](../../../ci/src/checks/source/prime.rs), which uses the standalone parser at [`ci/infra/kio-prime-check-rs/`](../../../ci/infra/kio-prime-check-rs/) as an oracle. A marker present on a case whose sources are not all Kio', or absent from a case whose sources all are, is a finding — bring markers into agreement with `kio-ci test update-sources goldens/BUCKET/CASE` after a parser change, never by hand-editing a case to dodge the oracle.
+`IS_KIO_PRIME` is an empty marker asserting that every regular-module `*.kio` source under `workdir/` parses against the formal Kio' grammar in [`specs/prime.md`](../../../specs/prime.md). The contract is **biconditional**: the marker exists iff there is at least one regular module and every selected module parses as Kio'. Count tracked modules, including remapped dependencies. Skip the saved originals in each package's `deps/orig/`. For a draft with no tracked files, check all candidate modules. It is verified mechanically by [`ci/src/checks/source/prime.rs`](../../../ci/src/checks/source/prime.rs), which uses the standalone parser at [`ci/infra/kio-prime-check-rs/`](../../../ci/infra/kio-prime-check-rs/) as an oracle. A marker present on a case whose sources are not all Kio', or absent from a case whose sources all are, is a finding — bring markers into agreement with `kio-ci test update-sources goldens/BUCKET/CASE` after a parser change, never by hand-editing a case to dodge the oracle.
 
 Verify that discovery, source checks and source refresh agree on
 marker shape. Test a zero-byte file, a nonempty file and a link.
@@ -571,7 +573,7 @@ A library POC missing the ready-to-drop-in claim, or a worked-example POC missin
 
 ### POC 2. Module `///` documentation
 
-Every real root library `*.kio` file under `test-data/poc/*/workdir/` must have module-level `///` docs immediately above the `mod` directive, and every exported top-level declaration must have attached `///` docs: functions (including `pure` and recursive declarations), `type`, `lit`, `op`, `op_macro`, `op_var`, and `macro`. Demo modules, host adapters, `testapi` host-API modules, and materialized dependency roots are exempt from this root-library doc scan (see [`test-data/poc/README.md`](../../../test-data/poc/README.md) § Module documentation).
+Every library module under `test-data/poc/*/workdir/src/` must have module-level `///` docs immediately above the `mod` directive, and every exported top-level declaration must have attached `///` docs: functions (including `pure` and recursive declarations), `type`, `lit`, `op`, `op_macro`, `op_var`, and `macro`. Demo modules, host adapters, `testapi` host-API modules, and materialized dependency roots are exempt from this root-library doc scan (see [`test-data/poc/README.md`](../../../test-data/poc/README.md) § Module documentation).
 
 Private helpers do not need `///`. If an item is not worth documenting for copyable library users, it should not be `pub` unless another module genuinely needs it across the module boundary. Public constructors and projectors inside a documented nominal type are covered by the type docs unless they need extra semantic explanation.
 
@@ -600,7 +602,7 @@ attachment by hand. The inventory can miss declarations split across lines.
 
 Library POCs must not import `__intrinsics__` from their own root library or demo-owned modules. Surface forms only — imported `if`, `scope`, `do`, and `match` block calls, the algebraic palette, the spine palette, and UFCS. The library promise is "copy this into your own code"; an `__intrinsics__` import drags the spec's escape-hatch surface into the user's file, defeating the promise.
 
-Materialized dependency roots named by `*.dep.kio` are out of scope for this POC-owned scan; those modules are audited at their source package. For example, a library POC may carry a materialized `macros/` dependency whose own worked-example package imports `__intrinsics__`.
+Exclude both `deps/orig/` and `deps/remapped/` from this scan. Audit dependencies in their own packages. For example, a library POC may carry a `deps/remapped/macros/` dependency whose own worked-example package imports `__intrinsics__`.
 
 Review the import findings from the inventory in POC 2. Include demos and
 exclude test API scaffolding. Check multiline and grouped imports by hand.
@@ -676,7 +678,7 @@ A POC package without any `equiv` block is skipped by this check — § POC 5 al
 - `main`'s output is captured in `expected.stdout` (the harness asserts byte-for-byte agreement).
 - The output threads concrete values through the API in a way that reads as a worked example — concrete pairs, lists, dicts, the operators applied to them, output separated for readability.
 
-The optics POC's demo `main` (in `test-data/poc/optics/workdir/demo/testapi/main.kio`) is the shape to compare against. A no-op `main`, or a `main` that exercises only one call style, is a finding.
+The optics POC's demo `main` (in `test-data/poc/optics/workdir/demo/src/testapi/main.kio`) is the shape to compare against. A no-op `main`, or a `main` that exercises only one call style, is a finding.
 
 ### POC 8. `run.sh` chains all three commands
 
@@ -753,7 +755,9 @@ done
 
 A missing required file, a missing `workdir/`, or zero / more-than-one stderr-policy file is a finding.
 
-The corpus must use the actual landed shape: the package tree lives **directly under `workdir/`**, not under a `src/` subdirectory, and there is no `<pkg>.downstream.kio` file — those are not Kio conventions. A castle whose package lives under `workdir/src/` or that ships a `*.downstream.kio` is a finding (it diverges from `maze_replay/workdir/` and from the `build-castle` skill's documented layout).
+Check that each castle has its package file directly under `workdir/`
+and its own modules under `workdir/src/`. Inspect the imports against
+the declared dependencies and verify that a fresh checkout builds offline.
 
 ### Castle 3. `run.args`-only execution
 

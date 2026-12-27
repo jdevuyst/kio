@@ -2528,13 +2528,13 @@ fn discover_package_files(session: &Session) -> Vec<DiscoveredPackage> {
     let mut out: Vec<DiscoveredPackage> = Vec::new();
     let root = session.package_root();
     if session.source_overlay().is_complete_for(root) {
-        for path in session.source_overlay().kio_files_under(root) {
+        for path in session.source_overlay().paths_under(root) {
             if let Some(name) = path.file_name().and_then(|n| n.to_str())
                 && let Some(stem) = crate::file_kind::package_stem(name)
             {
                 out.push(DiscoveredPackage {
                     stem: stem.to_owned(),
-                    path,
+                    path: path.to_owned(),
                 });
             }
         }
@@ -4096,7 +4096,8 @@ mod tests {
             root.join("demo.pkg.kio"),
             "pkg demo;\n\nbridge { main; }\n".to_owned(),
         );
-        files.insert(root.join("main.kio"), "mod main;\n".to_owned());
+        files.insert(root.join("src/main.kio"), "mod main;\n".to_owned());
+        files.insert(root.join("sub/inner.pkg.kio"), "pkg inner;\n".to_owned());
         let mut session = Session::new_in_memory(root, files);
 
         let list = Command::Packages(None).run(
@@ -4106,6 +4107,13 @@ mod tests {
         );
         assert!(list.output.contains("demo"), "got:\n{}", list.output);
 
+        assert!(list.output.contains("inner"), "{}", list.output);
+        let inner = Command::Packages(Some("inner".to_owned())).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            Palette::plain(),
+        );
+        assert!(inner.output.contains("pkg inner"), "{}", inner.output);
         let contract = Command::Packages(Some("demo".to_owned())).run(
             &mut session,
             &mut crate::repl_core::Prompt::default(),
@@ -4131,12 +4139,12 @@ mod tests {
             "pkg app;\n\nbridge {\n  app/**;\n}\n".to_owned(),
         );
         files.insert(
-            root.join("app/syntax.kio"),
+            root.join("src/app/syntax.kio"),
             "mod app/syntax;\npub fn choose(left: ., right: .) -> . { left }\npub op ? _ : _ { impl choose }\n"
                 .to_owned(),
         );
         files.insert(
-            root.join("app/main.kio"),
+            root.join("src/app/main.kio"),
             "mod app/main;\nimport app/syntax {op ? _ : _}\nfn invoke() -> . { ? () : () }\n/// Runs [`@source invoke`].\npub fn run() -> . { invoke() }\n"
                 .to_owned(),
         );
@@ -4555,7 +4563,7 @@ mod tests {
             "pkg app;\n\nbridge {\n  app/**;\n}\n".to_owned(),
         );
         files.insert(
-            root.join("app/syntax.kio"),
+            root.join("src/app/syntax.kio"),
             "mod app/syntax;
 pub fn choose[A](left: A, right: A) -> A { right }
 pub op _ / _ { impl choose; };
@@ -4563,15 +4571,15 @@ pub op _ / _ { impl choose; };
             .to_owned(),
         );
         files.insert(
-            root.join("app/value.kio"),
+            root.join("src/app/value.kio"),
             "mod app/value;\npub fn item() -> . { () }\n".to_owned(),
         );
         files.insert(
-            root.join("left/value.kio"),
+            root.join("src/left/value.kio"),
             "mod left/value;\npub fn item(left: ., right: .) -> . { left }\n".to_owned(),
         );
         files.insert(
-            root.join("app/main.kio"),
+            root.join("src/app/main.kio"),
             "mod app/main;
 import app/syntax {op _ / _}
 import app/value as value;
@@ -4592,7 +4600,7 @@ fn other() -> . { () }
             "pkg totality;\n\nbridge {\n  app/**;\n  macros;\n}\n".to_owned(),
         );
         files.insert(
-            root.join("macros.kio"),
+            root.join("src/macros.kio"),
             r#"mod macros;
 
 import __comptime__;
@@ -4631,7 +4639,7 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
             .to_owned(),
         );
         files.insert(
-            root.join("app/main.kio"),
+            root.join("src/app/main.kio"),
             "mod app/main;\n\nimport macros {macro reentrant}\n\nfn idle() -> . { () }\n"
                 .to_owned(),
         );
@@ -4963,7 +4971,7 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
             "pkg app;\n\nbridge {\n  app/**;\n}\n",
         )
         .expect("pkg file");
-        let module_dir = root.path().join("app");
+        let module_dir = root.path().join("src/app");
         std::fs::create_dir_all(&module_dir).expect("mod directory");
         let provider_path = module_dir.join("syntax.kio");
         std::fs::write(
@@ -5301,7 +5309,7 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
             format!("pkg {package};\n\nbridge {{\n  {package}/**;\n}}\n"),
         )
         .expect("pkg file");
-        let file_path = root.path().join(format!("{path}.kio"));
+        let file_path = root.path().join(format!("src/{path}.kio"));
         std::fs::create_dir_all(file_path.parent().expect("mod parent")).expect("mod directory");
         std::fs::write(&file_path, source).expect("mod source");
 
@@ -6923,7 +6931,11 @@ pub pure fn probe() -> . { () }"#;
         assert!(check(&session, &prompt, "f(())").starts_with("error["));
         assert!(submit(&mut session, &mut prompt, "f((), ())").contains(" : ."));
         assert!(check(&session, &prompt, "f(())").starts_with("error["));
-        std::fs::write(root.path().join("main.kio"), "mod main; fn f(a: .) { () }").unwrap();
+        std::fs::write(
+            root.path().join("src/main.kio"),
+            "mod main; fn f(a: .) { () }",
+        )
+        .unwrap();
         session.refresh().unwrap();
         let answer = submit(&mut session, &mut prompt, "f(())");
         assert!(answer.contains(" : ."), "{answer}");
@@ -7153,7 +7165,7 @@ pub pure fn probe() -> . { () }"#;
             assert_eq!(run(line), "", "{line}");
         }
         std::fs::write(
-            root.path().join("main.kio"),
+            root.path().join("src/main.kio"),
             "mod main; pure fn left(x:., _y:.) {x} op _ * _ { impl left };",
         )
         .unwrap();
@@ -7568,14 +7580,18 @@ pub pure fn probe() -> . { () }"#;
                 .run(&mut session, &mut prompt, Palette::plain())
                 .output
         };
-        std::fs::write(root.path().join("aux.kio"), "mod aux; pub fn unit() { () }").unwrap();
+        std::fs::write(
+            root.path().join("src/aux.kio"),
+            "mod aux; pub fn unit() { () }",
+        )
+        .unwrap();
         run(":enter main");
         assert_eq!(run("import aux as s;"), "");
         assert_eq!(run("fn support() { s.unit() }"), "");
         assert_eq!(run("fn helper() { support() ? () }"), "");
         assert_eq!(run("let ok = ()"), "");
         std::fs::write(
-            root.path().join("main.kio"),
+            root.path().join("src/main.kio"),
             "mod main; fn choose(x:., _y:., _z:.) { x } op _ ? _ : __ { impl choose };",
         )
         .unwrap();
@@ -7584,7 +7600,7 @@ pub pure fn probe() -> . { () }"#;
         assert_eq!(run(":norm ok").trim(), "()");
         assert_eq!(run("fn now() { () ? () : () }"), "");
         std::fs::write(
-            root.path().join("main.kio"),
+            root.path().join("src/main.kio"),
             "mod main; fn s(){()} fn choose(x:., _y:., _z:.) { x } op _ ? _ : __ { impl choose };",
         )
         .unwrap();
@@ -7905,6 +7921,10 @@ pub pure fn probe() -> . { () }"#;
     #[test]
     fn entering_rechecks_output_aliases_even_with_unchanged_sources() {
         let (root, mut session) = reload_fixture();
+        std::fs::create_dir(root.path().join("src")).unwrap();
+        for name in ["rates.kio", "billing.kio"] {
+            std::fs::rename(root.path().join(name), root.path().join("src").join(name)).unwrap();
+        }
         std::fs::write(
             root.path().join("billing.pkg.kio"),
             r#"pkg billing; build { target js { out "out/js"; }; target ts { out "out/ts"; } }"#,

@@ -53,7 +53,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
             CHECK,
             14,
             "",
-            &["api.kio:3:", "error[type-error]", argument, "has kind"],
+            &["src/api.kio:3:", "error[type-error]", argument, "has kind"],
         )?;
         if log.lines().filter(|line| line.contains(": error[")).count() != 1 {
             return Err(format!("expected only the declaration error\n{log}").into());
@@ -90,7 +90,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
             field(&right, "Right")
         );
         fs::write(
-            case.join("provider.kio"),
+            case.join("src/provider.kio"),
             format!("mod provider;\n{alias}\npub type Outer[A][B] = Inner[B][A];\n"),
         )?;
         if prediction == "ok" {
@@ -98,12 +98,15 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
                 return Err("missing model result type".into());
             }
             let shape = format!("{written}fn shape(value: Outer[(. -> .)][(. & .)]) -> ");
-            fs::write(case.join("api.kio"), format!("{shape}{ty} {{ value }}\n"))?;
+            fs::write(
+                case.join("src/api.kio"),
+                format!("{shape}{ty} {{ value }}\n"),
+            )?;
             observe(bins.full, &case, BUILD, 0, "", &[])?;
             observe(bins.prime, &case.join("out/prime"), CHECK, 0, "", &[])?;
             if left == "first" && right == "second" {
                 fs::write(
-                    case.join("api.kio"),
+                    case.join("src/api.kio"),
                     format!("{shape}((. -> .) & (. & .)) {{ value }}\n"),
                 )?;
                 observe(bins.full, &case, CHECK, 14, "", &["type mismatch"])?;
@@ -128,9 +131,9 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
                 .collect::<Vec<_>>();
             let locations = log.lines().map(str::trim).filter(|l| l.starts_with("--> "));
             if primary.len() != 1
-                || !primary[0].starts_with(&format!("api.kio:4:{hole}: error[type-error]:"))
+                || !primary[0].starts_with(&format!("src/api.kio:4:{hole}: error[type-error]:"))
                 || !primary[0].contains("cannot appear beneath a `forall`")
-                || !locations.eq([format!("--> provider.kio:2:{column}")])
+                || !locations.eq([format!("--> src/provider.kio:2:{column}")])
             {
                 return Err(
                     format!("expected hole {hole} and provider binder {column}\n{log}").into(),

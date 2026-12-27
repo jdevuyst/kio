@@ -7,7 +7,7 @@ program prints a concordance between the original edition A and revision B.
 
 ## Inputs
 
-[The manuscript](workdir/shore.kio) supplies ten leaves, their subject marks,
+[The manuscript](workdir/src/shore.kio) supplies ten leaves, their subject marks,
 links to other leaves, a subject vocabulary and nine amendments. It reads no
 stdin. Subject IDs also give the printing order for the index. Repeated marks
 on one leaf count once.

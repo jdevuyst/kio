@@ -2,7 +2,7 @@ Regression guard for a `kio fmt` comment-duplication bug.
 
 Shape: a `//` comment immediately before a `let` whose RHS is a
 multi-line block, inside a closure passed as a comma-prefixed
-positional argument (see workdir/main.kio's `swap`). The lambda literal's
+positional argument (see workdir/src/main.kio's `swap`). The lambda literal's
 block-body parser captured the trivia between `{` and the first
 statement, and the inner `let` captured the same trivia onto its own
 `meta.leading_trivia` — so the comment landed twice and `kio fmt`

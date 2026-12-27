@@ -7,7 +7,7 @@ motion through an 83-tooth idler.
 
 The bench takes one reading with the input rotating clockwise (CW) and one
 counterclockwise (CCW). The tooth counts, readings and calibration table live
-in [bench.kio](workdir/bench.kio). The program reads no stdin.
+in [bench.kio](workdir/src/bench.kio). The program reads no stdin.
 
 ## Reading the report
 

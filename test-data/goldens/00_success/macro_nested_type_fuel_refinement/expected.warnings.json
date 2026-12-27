@@ -2,12 +2,12 @@
   "macro_nested_type_fuel_refinement": {
     "reason": "The private declarations are the compiler acceptance examples for bounded recursion through nested type refinement.",
     "source": [
-      ["main.kio", "UnusedPrivateDeclaration", 62, 67, "Start"],
-      ["main.kio", "UnusedPrivateDeclaration", 102, 106, "Next"],
-      ["main.kio", "UnusedPrivateDeclaration", 136, 140, "Fuel"],
-      ["main.kio", "UnusedPrivateDeclaration", 166, 177, "retain_impl"],
-      ["main.kio", "UnusedPrivateDeclaration", 1121, 1129, "inferred"],
-      ["main.kio", "UnusedPrivateDeclaration", 1220, 1228, "explicit"]
+      ["src/main.kio", "UnusedPrivateDeclaration", 62, 67, "Start"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 102, 106, "Next"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 136, 140, "Fuel"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 166, 177, "retain_impl"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 1121, 1129, "inferred"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 1220, 1228, "explicit"]
     ]
   }
 }

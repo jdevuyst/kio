@@ -5,7 +5,7 @@ set -eu
 
 scratch=$PWD
 cd "$scratch/workdir"
-"${KIO_CASE_TOOL:?}" docs inject testapi/native.kio '/// NATIVE-DOC examples stay presentation only.' \
+"${KIO_CASE_TOOL:?}" docs inject src/testapi/native.kio '/// NATIVE-DOC examples stay presentation only.' \
   '"\rCR-DOC remains commented.\ufeff BOM-DOC stays inert."'
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 

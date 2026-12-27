@@ -624,7 +624,7 @@ fn surface_forms_appear_in_corpus() {
             .unwrap_or("");
         let root = pkg
             .iter()
-            .find(|(n, _)| n == "workdir/prog.kio")
+            .find(|(n, _)| n == "workdir/src/prog.kio")
             .map(|(_, s)| s.as_str())
             .unwrap_or("");
         generated_macro_modules += 1;
@@ -741,7 +741,7 @@ fn surface_forms_appear_in_corpus() {
         let pkg = kio_gen::emit::render_package_files(p, kio_gen::macro_sources().unwrap());
         let root = pkg
             .iter()
-            .find(|(n, _)| n == "workdir/prog.kio")
+            .find(|(n, _)| n == "workdir/src/prog.kio")
             .map(|(_, s)| s.as_str())
             .unwrap_or("");
         assert!(

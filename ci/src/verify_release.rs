@@ -366,9 +366,9 @@ fn compare_cli(
         let mut key = Key::default();
         for file in [
             "greeting.pkg.kio",
-            "main.kio",
+            "src/main.kio",
             "out/kio-prime/greeting.pkg.kio",
-            "out/kio-prime/main.kio",
+            "out/kio-prime/src/main.kio",
             "out/kio-prime/.kio-generated",
         ] {
             if !dir.join(file).is_file() {

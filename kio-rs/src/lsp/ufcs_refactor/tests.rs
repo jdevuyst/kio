@@ -8,16 +8,16 @@ fn fixture(
     provider: Option<&str>,
 ) -> (tempfile::TempDir, Module<Surface>, LspAnalysis) {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir(dir.path().join("pkg")).unwrap();
-    std::fs::write(dir.path().join("pkg.kio"), "mod pkg;\n").unwrap();
+    std::fs::create_dir_all(dir.path().join("src/pkg")).unwrap();
+    std::fs::write(dir.path().join("src/pkg.kio"), "mod pkg;\n").unwrap();
     std::fs::write(
         dir.path().join("pkg.pkg.kio"),
         "pkg pkg; bridge { pkg; pkg/**; }\n",
     )
     .unwrap();
-    std::fs::write(dir.path().join("pkg/main.kio"), source).unwrap();
+    std::fs::write(dir.path().join("src/pkg/main.kio"), source).unwrap();
     if let Some(provider) = provider {
-        std::fs::write(dir.path().join("pkg/provider.kio"), provider).unwrap();
+        std::fs::write(dir.path().join("src/pkg/provider.kio"), provider).unwrap();
     }
     let parsed = crate::pass::parser::parse(source).unwrap();
     let analysis = analyze_workspace_at_with_overlay_lsp_cancellable_with_memos(
@@ -395,7 +395,7 @@ fn ufcs_refactor_request_scaling() {
 fn ufcs_refactor_runtime_golden_uses_the_action_output() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../test-data/goldens/00_success/exec_ufcs_refactor_effects/workdir");
-    let source = std::fs::read_to_string(root.join("testapi/main.kio")).unwrap();
+    let source = std::fs::read_to_string(root.join("src/testapi/main.kio")).unwrap();
     let module = crate::pass::parser::parse(&source).unwrap();
     let analysis = analyze_workspace_at_with_overlay_lsp_cancellable_with_memos(
         &root,
@@ -516,7 +516,7 @@ fn ufcs_refactor_distinct_same_spelled_identity_full_and_focused() {
     let focused = crate::cmd::check::analyze_module_at_with_overlay_lsp_cancellable_with_memos(
         dir.path(),
         &crate::package_collection::SourceOverlay::empty(),
-        &dir.path().join("pkg/main.kio"),
+        &dir.path().join("src/pkg/main.kio"),
         &crate::lsp::cancel::CancellationToken::new(),
         &LspUserMacroMemos::for_editor(),
     )

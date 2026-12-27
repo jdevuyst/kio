@@ -8,6 +8,6 @@ verify:
    through `kio fmt`, is a fixed point of itself.
 
 Same harness shape as the other `fmt_*` goldens: copy the
-deliberately-minified `workdir/main.kio` to a scratch dir so the
+deliberately-minified `workdir/src/main.kio` to a scratch dir so the
 tracked source stays minified, then run `kio fmt` twice and
 `cat` the result twice to show idempotence.

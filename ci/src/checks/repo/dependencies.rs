@@ -86,14 +86,24 @@ pub(in crate::checks) fn check(root: &Path) -> Verdict {
             else {
                 continue;
             };
-            if rules.lines().any(|s| s.strip_suffix('/') == Some(local)) {
-                errors.push(format!(
-                    "{} still ignores the materialized tree {local}/",
-                    ignore.display()
-                ));
-            }
-            if !skip {
-                let tree = dir.join(local);
+            for relative in crate::checks::source::dependency_trees(Path::new(""), local) {
+                // A directory rule can exclude either copy or a shared parent.
+                for rule in rules.lines().filter_map(|s| s.trim().strip_suffix('/')) {
+                    let path = rule.strip_prefix('/').unwrap_or(rule);
+                    if !path.is_empty()
+                        && (relative.starts_with(path)
+                            || (!rule.contains('/') && relative.iter().any(|part| part == rule)))
+                    {
+                        errors.push(format!(
+                            "{} still ignores the materialized tree {rule}/",
+                            ignore.display()
+                        ));
+                    }
+                }
+                if skip {
+                    continue;
+                }
+                let tree = dir.join(relative);
                 // Path ordering compares whole components. The first path
                 // strictly after the directory must be one of its children.
                 use std::ops::Bound::{Excluded, Unbounded};
@@ -111,6 +121,7 @@ pub(in crate::checks) fn check(root: &Path) -> Verdict {
         }
     }
     errors.sort();
+    errors.dedup();
     report(
         format!("checked {} dependency-bearing directories", dirs.len()),
         errors,

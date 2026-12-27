@@ -2,7 +2,7 @@
 
 How many ways can a given set of pieces fill a board with holes? Use every
 piece once and cover each open square exactly once. The eight puzzles and
-their piece coordinates are in [main.kio](workdir/testapi/main.kio). The
+their piece coordinates are in [main.kio](workdir/src/testapi/main.kio). The
 program takes no input. Coordinates start at the upper left, with positive
 x to the right and positive y down the board.
 

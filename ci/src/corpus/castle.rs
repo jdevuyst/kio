@@ -1,7 +1,7 @@
 //! Castles and POCs are direct children of their corpus. Check every directory,
 //! including those that the generic expected.exit scan could not find.
 use super::{Entry, Index, Mode, Stderr, metadata, read};
-use std::{collections::BTreeSet, fs, io, path::Path};
+use std::{fs, io, path::Path};
 
 impl Index {
     fn validate_flat_layout(&self) -> Result<(), String> {
@@ -90,27 +90,22 @@ pub(super) fn reads_line(line: &str) -> bool {
 }
 
 fn reads_stdin(work: &Path) -> io::Result<bool> {
-    let mut dependencies = BTreeSet::new();
-    for item in fs::read_dir(work)? {
-        let item = item?;
-        if item.file_type()?.is_file()
-            && let Some(name) = item
-                .file_name()
-                .to_str()
-                .and_then(|s| s.strip_suffix(".dep.kio"))
-        {
-            dependencies.insert(work.join(name));
-        }
+    let src = work.join("src");
+    if !src.try_exists()? {
+        return Ok(false);
     }
-    let mut pending = vec![work.to_path_buf()];
+    let mut pending = vec![src];
     while let Some(dir) = pending.pop() {
+        if super::has_package(&dir)? {
+            continue;
+        }
         for item in fs::read_dir(dir)? {
             let item = item?;
             let kind = item.file_type()?;
             let path = item.path();
-            if kind.is_dir() && item.file_name() != "out" && !dependencies.contains(&path) {
+            if kind.is_dir() {
                 pending.push(path);
-            } else if kind.is_file() && path.extension().is_some_and(|e| e == "kio") {
+            } else if kind.is_file() && super::is_module_file(&path) {
                 let source = fs::read_to_string(&path)
                     .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
                 if source.lines().any(reads_line) {

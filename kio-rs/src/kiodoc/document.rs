@@ -796,12 +796,11 @@ fn reserve_file_path(
     Ok(())
 }
 
-fn infer_document_file_header(body: &str, span: Span) -> Result<DocumentFileHeader, DocError> {
-    let header_src = first_header_clause(body).ok_or_else(|| DocError {
-        span,
-        message: "`{file}` fence body must start with a Kio file header".to_owned(),
-    })?;
-    let tokens = crate::pass::lexer::lex(header_src).map_err(|e| DocError {
+pub(super) fn infer_document_file_header(
+    body: &str,
+    span: Span,
+) -> Result<DocumentFileHeader, DocError> {
+    let tokens = crate::pass::lexer::lex_header(body).map_err(|e| DocError {
         span,
         message: format!("could not parse `{{file}}` fence header: {e:?}"),
     })?;
@@ -863,39 +862,6 @@ fn infer_document_file_header(body: &str, span: Span) -> Result<DocumentFileHead
         kind,
         package_name,
     })
-}
-
-fn first_header_clause(body: &str) -> Option<&str> {
-    let start = first_meaningful_byte(body)?;
-    let rest = body.get(start..)?;
-    let end = rest.find(';')?;
-    Some(&rest[..=end])
-}
-
-fn first_meaningful_byte(source: &str) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut pos = 0usize;
-    while pos < bytes.len() {
-        match bytes[pos] {
-            b' ' | b'\t' | b'\r' | b'\n' => pos += 1,
-            b'/' if bytes.get(pos + 1) == Some(&b'/') => {
-                let is_doc = bytes.get(pos + 2) == Some(&b'/');
-                let after_marker = pos + if is_doc { 3 } else { 2 };
-                if bytes
-                    .get(after_marker)
-                    .is_some_and(|b| !matches!(*b, b' ' | b'\t' | b'\r' | b'\n'))
-                {
-                    return Some(pos);
-                }
-                pos = after_marker;
-                while bytes.get(pos).is_some_and(|b| *b != b'\n') {
-                    pos += 1;
-                }
-            }
-            _ => return Some(pos),
-        }
-    }
-    None
 }
 
 fn parse_header_path_segments(

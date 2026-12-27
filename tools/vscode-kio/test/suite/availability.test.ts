@@ -600,7 +600,7 @@ suite("Kio extension — real compiler recovery", () => {
     const running = await host(path.join(workspace, "missing-kio"), "");
     try {
       await until(() => running.notifications.length === 1, "invalid compiler path notification");
-      const document = await vscode.workspace.openTextDocument(path.join(workspace, "lsp-pkg/main.kio"));
+      const document = await vscode.workspace.openTextDocument(path.join(workspace, "lsp-pkg/src/main.kio"));
       assert.strictEqual(running.diagnostics.size, 0, "the unavailable client cannot analyze the document");
       await running.configure(binary);
       const recovered = () => running.diagnostics.get(document.uri.toString())?.some((diagnostic) =>

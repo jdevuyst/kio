@@ -34,6 +34,7 @@
 
 #[cfg(test)]
 mod checked_call_tests;
+mod exports;
 mod pre_prime;
 mod walk;
 
@@ -408,7 +409,11 @@ pub(crate) fn eta_materialize_pre_prime(
 
 /// Lower a `Package<Lowered>` to `Package<Prime>` by substituting each
 /// recorded elaboration in place of its surface node.
-fn substitute_package(package: &Package<Lowered>, elaborations: &Elaborations) -> Package<Prime> {
+fn substitute_package(
+    package: &Package<Lowered>,
+    elaborations: &Elaborations,
+    presentation: &crate::pass::binder_presentation::BinderPresentation,
+) -> Package<Prime> {
     let pkg_name = package
         .package_file()
         .map(|e| e.package_name.as_str())
@@ -416,12 +421,8 @@ fn substitute_package(package: &Package<Lowered>, elaborations: &Elaborations) -
     let module_list: Vec<_> = package.modules().collect();
     let entries: Vec<(String, ModuleEntry<Prime>)> = crate::maybe_par_iter!(module_list)
         .map(|(path, entry)| {
-            let module = substitute_module_with_path_in_package(
-                &entry.module,
-                elaborations,
-                path,
-                Some(package),
-            );
+            let module =
+                substitute_normalized_module(&entry.module, elaborations, path, presentation);
             // Substitution may append generated qualified imports and prepend
             // generated type aliases. Rebuild the derived declaration/import
             // index once at this phase boundary; copying the Lowered scope
@@ -461,7 +462,9 @@ pub(super) fn substitute_normalized_package(
     normalized: AlphaNormalizedPackage<Lowered>,
     elaborations: &Elaborations,
 ) -> AlphaNormalizedPackage<Prime> {
-    normalized.renormalize_after(|package| substitute_package(&package, elaborations))
+    let presentation = normalized.presentation_arc();
+    normalized
+        .renormalize_after(|package| substitute_package(&package, elaborations, &presentation))
 }
 
 /// Build the independently resolvable Kio'-shaped package used by
@@ -930,7 +933,7 @@ pub fn substitute_fn_def_for_eval(
 ///
 /// The test helper derives the module-path key from the
 /// `Module<Lowered>` itself; production callers pass the canonical
-/// slash path through [`substitute_module_with_path_in_package`].
+/// slash path through [`substitute_normalized_module`].
 #[cfg(test)]
 pub(crate) fn substitute_module(module: &Module<Lowered>, elabs: &Elaborations) -> Module<Prime> {
     let path = module
@@ -940,14 +943,14 @@ pub(crate) fn substitute_module(module: &Module<Lowered>, elabs: &Elaborations) 
         .map(|s| s.name.as_str())
         .collect::<Vec<_>>()
         .join("/");
-    substitute_module_with_path_in_package(module, elabs, &path, None)
+    substitute_normalized_module(module, elabs, &path, &Default::default())
 }
 
-pub(crate) fn substitute_module_with_path_in_package(
+pub(crate) fn substitute_normalized_module(
     module: &Module<Lowered>,
     elabs: &Elaborations,
     module_path: &str,
-    _package: Option<&Package<Lowered>>,
+    presentation: &crate::pass::binder_presentation::BinderPresentation,
 ) -> Module<Prime> {
     let pre_prime = SubstituteVisitor {
         elabs,
@@ -964,7 +967,9 @@ pub(crate) fn substitute_module_with_path_in_package(
     }
     .walk_module(module)
     .expect(INFALLIBLE);
-    pre_prime::finish_module(pre_prime)
+    let mut result = pre_prime::finish_module(pre_prime);
+    exports::preserve_parameters(&mut result, module_path, presentation);
+    result
 }
 
 #[cfg(test)]
@@ -2644,7 +2649,7 @@ mod tests {
     fn sequence_supported_package(module_path: &str, src: &str) -> Package<Lowered> {
         let parsed = parse(src).expect("parse fixture");
         let sequence = parse(include_str!(
-            "../../../../test-data/poc/macros/workdir/sequence.kio"
+            "../../../../test-data/poc/macros/workdir/src/sequence.kio"
         ))
         .expect("parse canonical sequence provider");
         let (lowered_modules, _) = FullPipeline::lower_package(
@@ -2968,14 +2973,14 @@ mod tests {
                 (
                     PathBuf::from("control.kio"),
                     parse(include_str!(
-                        "../../../../test-data/poc/macros/workdir/control.kio"
+                        "../../../../test-data/poc/macros/workdir/src/control.kio"
                     ))
                     .expect("parse canonical control provider"),
                 ),
                 (
                     PathBuf::from("types.kio"),
                     parse(include_str!(
-                        "../../../../test-data/poc/macros/workdir/types.kio"
+                        "../../../../test-data/poc/macros/workdir/src/types.kio"
                     ))
                     .expect("parse canonical Boolean types"),
                 ),
@@ -5744,11 +5749,11 @@ pub pure fn ordinary(_cb: ! -> .) { () }
         let src = "mod x; import types {type Bool} import control {macro if} fn pick(c: Bool) -> Bool { if (c) { .t } else { .f } } ";
         let parsed_module = parse(src).expect("parse module");
         let control = parse(include_str!(
-            "../../../../test-data/poc/macros/workdir/control.kio"
+            "../../../../test-data/poc/macros/workdir/src/control.kio"
         ))
         .expect("parse ordinary control provider");
         let types = parse(include_str!(
-            "../../../../test-data/poc/macros/workdir/types.kio"
+            "../../../../test-data/poc/macros/workdir/src/types.kio"
         ))
         .expect("parse canonical Boolean types");
         let (lowered_modules, _lowered_package_file) = FullPipeline::lower_package(

@@ -3,7 +3,7 @@
 This case study follows the
 [`optics` package](../../test-data/poc/optics/), a library for reading and
 updating nested data through composable function pairs. Its definitions and
-`equiv` laws live in `optics.kio`; the operator examples come from its runnable
+`equiv` laws live in `src/optics.kio`; the operator examples come from its runnable
 demo.
 
 This case study is the reference-grade walkthrough: it covers the *whole*
@@ -39,7 +39,7 @@ The package name is `optics`. Its `workdir/` follows the split POC layout:
   `spine_macros` and `match` modules the library is built on. The
   dependency form is documented in
   [`pkg.md` § Dependency files](../guides/pkg.md#dependency-files).
-- [`optics.kio`](../../test-data/poc/optics/workdir/optics.kio) — the
+- [`src/optics.kio`](../../test-data/poc/optics/workdir/src/optics.kio) — the
   library itself: a single **root module** holding the entire optic
   vocabulary (lens, prism, iso, their combinators and concrete instances,
   the two coercions) followed by the `equiv` laws.
@@ -47,26 +47,25 @@ The package name is `optics`. Its `workdir/` follows the split POC layout:
   and [`demo/library.dep.kio`](../../test-data/poc/optics/workdir/demo/library.dep.kio)
   — the nested runnable package. It imports the root package as `library`
   and supplies the host-facing tour.
-- [`demo/testapi/main.kio`](../../test-data/poc/optics/workdir/demo/testapi/main.kio)
+- [`demo/src/testapi/main.kio`](../../test-data/poc/optics/workdir/demo/src/testapi/main.kio)
   — the program: host display helpers, the operator DSL, the row-update
   operator, and a demonstrative `main` that exercises the whole surface.
-- `demo/testapi.kio` and `demo/testapi/{arith,fmt,io}.kio` —
+- `demo/src/testapi.kio` and `demo/src/testapi/{arith,fmt,io}.kio` —
   host-boundary scaffolding (`host type` / `host fn` declarations) standing in
   for the capabilities a real host supplies (`I32`, `String`, `add`,
   `int_to_string`, `print`). A user replaces these with their own host.
 - `macros/spine_macros` and `macros/match` — the imported compile-time
   helpers the library is built on, brought in through the `macros` dependency
-  (the modules re-root under the `macros/` local name). They are the subject of
+  in `deps/remapped/macros/`. They are the subject of
   the separate [`macros` POC](../guides/using-libraries.md); here they
   are imported and used, not explained.
 
-The split between `optics.kio` and `demo/testapi/main.kio` is deliberate: the
+The split between `src/optics.kio` and `demo/src/testapi/main.kio` is deliberate: the
 optic vocabulary needs no host capability at all, so it sits alone in the
 root package; the tour needs arithmetic and printing, so those live in the
 nested demo package where the host items are declared. You can depend on the
-package or copy `optics.kio` and declare the `macros` dependency under the local
-name `macros`. If you want the worked tour too, copy `demo/testapi/main.kio` and
-point its host imports at your own host.
+package or copy `src/optics.kio` and declare the `macros` dependency under the local
+name `macros`. See the [adoption instructions](#adopting-the-library) for the worked tour.
 
 The library definitions and tour helpers compile together in a hidden harness.
 It supplies the same host shape the POC's `testapi` modules declare — `Bool`,
@@ -161,8 +160,8 @@ Two of these carry almost the entire library:
   injection that builds an `(A | .)` "hit", drops to the `()` "miss" arm, or
   lands a value at a chosen arm of a sum.
 
-The library imports `one_prod` and `widen_sum` for `optics.kio`. The
-row-update operator in `demo/testapi/main` also imports `narrow_prod`. No
+The library imports `one_prod` and `widen_sum` for `src/optics.kio`. The
+row-update operator in `demo/src/testapi/main.kio` also imports `narrow_prod`. No
 algebraic macro (`iso`, `into`, `onto`, `align`, `ease`, `atom`)
 and no raw `__intrinsics__` appear anywhere in the library — a deliberate
 constraint the library header states: the optic vocabulary is built from the
@@ -606,7 +605,7 @@ type argument. The `__` left slot makes `%%` left-associative, so
 
 ## The demonstrative tour
 
-The [`demo/testapi/main`](../../test-data/poc/optics/workdir/demo/testapi/main.kio)
+The [`demo/src/testapi/main.kio`](../../test-data/poc/optics/workdir/demo/src/testapi/main.kio)
 module runs the whole surface against a real host. Three things in it are
 worth calling out as patterns an adopter can copy: how it keeps host display
 code in the runner-facing tour, how it reads a row back out, and how it
@@ -616,7 +615,7 @@ builds a deeply-nested sum value.
 
 The pure optic vocabulary needs no host item. The tour does: arithmetic drives
 `over`, and display helpers stringify and print the observed values. Because
-those helpers are demo-only rather than reusable optic API, `demo/testapi/main.kio`
+those helpers are demo-only rather than reusable optic API, `demo/src/testapi/main.kio`
 imports the host functions directly instead of wrapping them in a capability
 bundle:
 
@@ -633,7 +632,7 @@ fn say_opt_i32(x: I32 | .) {
 }
 ```
 
-That split is the useful pattern: `optics.kio` stays host-capability-free,
+That split is the useful pattern: `src/optics.kio` stays host-capability-free,
 while the runner-facing module is free to name the host it actually runs
 against. POCs whose public operations genuinely need host capabilities declare
 those host requirements in the root package and let demos `rehost` them to a
@@ -751,7 +750,7 @@ Some(77)
 ## The laws
 
 The library's behavioral contract is not just prose — it is discharged by
-`equiv` blocks at the bottom of `optics.kio`. `kio test` runs each block: it
+`equiv` blocks at the bottom of `src/optics.kio`. `kio test` runs each block: it
 partial-evaluates both sides with **opaque atoms** standing in for the value
 parameters and checks that the two sides reduce to the same residual form. A
 law over a sum value residualizes into a *symbolic case-split*, so the prism
@@ -904,9 +903,10 @@ source {
 }
 ```
 
-Run `kio dep fetch` from that package root. This writes `optics.lock.kio`
-and materializes the selected package, including its `macros` dependency,
-under the `optics/` local root. Import the public module with, for example,
+Run `kio dep fetch` from that package root. This writes `optics.lock.kio`,
+saves the selected modules, including the library's `macros` dependency,
+in `deps/orig/optics/` and prepares them in `deps/remapped/optics/`.
+Import the public module with, for example,
 `import optics/optics {type Lens; fn view; fn set}`. The optic functions themselves are
 host-capability-free. The POC package bridge also exposes `macros/testapi` host
 requirements, re-rooted as `optics/macros/testapi` in the consumer: `String`
@@ -920,15 +920,16 @@ explains that setup, and [Using libraries](../guides/using-libraries.md#the-mini
 explains committing the lock and materialized sources.
 
 If you need to adapt the library source, copy
-[`optics.kio`](../../test-data/poc/optics/workdir/optics.kio) into your package
+[`src/optics.kio`](../../test-data/poc/optics/workdir/src/optics.kio) into your package
 and declare the [`macros` dependency](macros.md#adopting-the-macros) under the
 local name `macros`, which is the root its imports use. The worked tour and
 operator DSL live separately in
-[`demo/testapi/main.kio`](../../test-data/poc/optics/workdir/demo/testapi/main.kio);
-its host imports (`I32`, `String`, `add`, `int_to_string`, `print`) refer to
-the POC scaffolding and must point at your host when copied.
+[`demo/src/testapi/main.kio`](../../test-data/poc/optics/workdir/demo/src/testapi/main.kio);
+point its `testapi` imports at your host when copying it. Replace the
+`library/` prefix in its other imports with your dependency's local name
+and a slash. If you copied the library source instead, drop that prefix.
 
-The `equiv` laws travel with the library source. If you copy `optics.kio`
+The `equiv` laws travel with the library source. If you copy `src/optics.kio`
 into your own package, `kio test` checks them as your package's own laws.
 If you adopt it through `optics.dep.kio`, use `kio test --include-deps` to
 check the dependency's laws too; ordinary `kio test` checks only your own.

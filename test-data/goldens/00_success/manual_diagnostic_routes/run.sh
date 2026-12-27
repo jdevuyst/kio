@@ -19,7 +19,7 @@ check_route doc check
 check_route doc check .
 printf '%s\n' 'mod main;' 'fn misapply[A][B](x: A[B]) -> A[B] { x }' >"$work/main.kio"
 set +e
-(cd "$work" && "$KIO_BIN" check) >"$work/stdout" 2>"$work/stderr"
+(cd "$work" && "$KIO_BIN" check main.kio) >"$work/stdout" 2>"$work/stderr"
 status=$?
 set -e
 [ "$status" = 14 ] && [ ! -s "$work/stdout" ] || exit 1

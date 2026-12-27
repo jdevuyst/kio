@@ -1,19 +1,10 @@
 # Package files and bridges
 
-Every Kio package has one package file at its root: `<pkg>.pkg.kio`.
-A package — Kio's hosted compilation unit — is a named collection of local
-Kio module trees plus that file. The package file declares build
-configuration and a single `bridge { ... }` block that selects which of the
-package's modules form its contract with the host.
-
-A package is not a module. A module is a namespace and typechecking unit.
-The capabilities a package needs from its host, and the entries it offers
-back, are declared as ordinary items inside modules — not in the package file.
-The package file only names, with module globs, which modules participate in
-the host boundary.
-
-The authoritative contract is [`specs/package.md`](../../specs/package.md);
-this guide is the narrative companion.
+Every Kio package has one `<pkg>.pkg.kio` file at its root. It can
+configure builds and use a `bridge` block to choose the modules that
+form the package's contract with the host. The modules themselves
+declare the capabilities the host supplies and the entries it can call.
+See the [package specification](../../specs/package.md) for the exact rules.
 
 ## Starting a project
 
@@ -28,8 +19,8 @@ different extension or capitalization. Use `--no-readme` to skip creation.
 
 If you plan to use `if` or `match`, try `kio init --starter-deps`. Kio uses
 Git to fetch the [macro library](using-libraries.md#the-macro-library)
-for your compiler release. Commit `macros.dep.kio`, `macros.lock.kio` and
-the `macros/` directory with your package. You still choose which macros
+for your compiler release. Commit `macros.dep.kio`, `macros.lock.kio`,
+`deps/orig/macros/` and `deps/remapped/macros/`. You still choose which macros
 to import. The [conditional example](../tutorials/language.md#conditionals)
 shows how to supply the Boolean type.
 
@@ -59,6 +50,50 @@ If your project commits generated files, the hook can catch a missing
 directory as well as a stale file. It always checks tracked output, even
 if a later ignore rule covers it. See the [complete list of checks](../../specs/cli.md#pre-commit-checks)
 and the [setup options](../../specs/cli.md#kio-setup).
+
+## Where modules live
+
+Keep the package file, dependency declarations, locks and signature history
+at the package root. Put your modules under `src/`. For example, a shop
+that depends on a currency library might have these files after a fetch.
+
+```text
+shop.pkg.kio
+money.dep.kio
+src/pricing.kio
+src/tax/rates.kio
+deps/orig/money/currency.kio
+deps/remapped/money/currency.kio
+```
+
+`src/tax/rates.kio` declares `mod tax/rates;`. Kio finds new modules
+under `src/` automatically, even if nothing imports them. A sample in
+`site/_assets/example.kio` stays outside the package. A nested package
+has its own sources.
+
+If your modules sit beside the package file, move them into `src/`,
+keeping their relative paths. Leave their `mod` declarations and imports
+unchanged. Use [`kio dep fetch`](#choosing-a-dependency-command) to
+recreate dependency copies from providers using this layout.
+
+`money.dep.kio` reserves the module prefix `money`. Choose a different
+name if your own modules already use that prefix. Kio saves the
+provider's source under `deps/orig/money/` and prepares a copy for this
+package under `deps/remapped/money/`. Only the latter contributes modules.
+Use `money/currency` in imports and bridge entries. Declaring a dependency
+doesn't bring any of its names into scope.
+
+From the root, `kio check tax/rates` and `kio check src/tax/rates.kio`
+both check that the module exists and typecheck the whole package.
+With [`kio test`](equiv.md#selecting-modules-and-dependencies), the same
+selection limits which claims run after typechecking.
+
+`kio fmt` at the root formats the package file, dependency declarations,
+locks, signature history and all package modules. A directory argument
+narrows that selection. The formatting hook uses the package and dependency
+declarations staged in Git. Outside packages, the formatter walks directories
+recursively, skipping hidden directories, `out` and `target`. Explicit
+filenames and standard input (`kio fmt -`) work independently of discovery.
 
 ## The package file
 
@@ -90,7 +125,7 @@ A module declares what it needs from the host with `host type` and `host fn`
 declarations, and what it offers with ordinary `pub` items:
 
 ```kio {file}
-// logger.kio
+// src/logger.kio
 mod logger;
 
 host type String role(str);
@@ -103,7 +138,7 @@ and ordinary `fn` declarations. Write `host fn print(s: String);` for a host
 capability that returns unit; write `-> Type` when it returns another type.
 
 ```kio {file}
-// logger/main.kio
+// src/logger/main.kio
 mod logger/main;
 
 import logger {type String; fn print}
@@ -146,7 +181,7 @@ type, for example, is written as a parametric `host type`, and host functions
 can bind the same type parameters:
 
 ```kio {variant=module}
-// arrays.kio
+// src/arrays.kio
 mod arrays;
 
 host type I32 role(i32);
@@ -387,9 +422,9 @@ bridge {
 }
 ```
 
-The dependency file makes `macros/...` importable; the bridge entry makes the
-needed `macros/testapi` host-facing declarations visible at the package
-boundary.
+After `kio dep fetch macros`, you can import the library's modules under
+`macros/`. The bridge entry exposes the needed `macros/testapi` declarations
+to the host.
 
 ### Pinning a git dependency
 
@@ -400,7 +435,7 @@ file beside the `<local>.dep.kio`:
 
 ```kio {variant=lock}
 // macros.lock.kio
-lock macro;
+lock macros;
 
 resolved {
   git "https://example.com/libraries.git";
@@ -411,47 +446,64 @@ resolved {
 }
 ```
 
-The lock file is **committed to version control** — it is the pin. Once it is
-present, resolution checks out the locked commit and never re-resolves the
-`ref`, so a floating `ref` like `main` still produces a reproducible build. The
-materialized module tree is committed alongside it; see
-[§ The materialization model](#the-materialization-model) below.
+Commit the lock file with [both copies of the source](#the-materialization-model).
+Subsequent fetches use the pinned commit even if a branch like `main` moves.
 
 The lock records the optional manifest path as well as the URL and ref. Adding,
 removing, or changing that path makes the old lock stale; run `kio dep update`
 to adopt the new declaration, or restore it. A pathless Git dependency has no
 `path` in its lock. Two aliases can select different packages from the same
-repository and commit: they share the checkout cache but retain separate locks
-and materialized module trees.
+repository and commit. They share the checkout cache but keep separate
+locks and source directories.
 
-Three subcommands manage these dependencies:
+### Choosing a dependency command
 
-- **`kio dep fetch`** brings the dependency's checked-in modules up to date.
-  For a Git dependency it records a commit on first use and honors that pin
-  on subsequent fetches. Its status tells you when it used the cached commit.
-  For example, if you delete a generated module, fetch can restore it while
-  the upstream repository is offline. Use `kio dep fetch --dry-run` to see
-  which module files would be written or removed and which locks would be
-  created. Resolving a Git source can still contact its origin and populate
-  the per-user cache during a preview.
-- **`kio dep update`** re-pins git dependencies: it re-resolves each floating
-  `ref` to the commit it designates *now*, rewrites the lock to that commit
-  (and a fresh contract digest), and re-materializes the tree. This is the
-  operation that advances a branch or tag to its current commit; a `path`
-  dependency has no lock to move but is re-materialized from its current
-  modules.
-- **`kio clean dep`** removes the local copies of your dependencies.
-  Preview the directories with `kio clean dep --dry-run`. Add a dependency
-  name to select just that directory. These files are tracked, so save
-  any edits first. The declarations, locks and shared downloads stay in
-  place. Run `kio dep fetch` to regenerate the files or `git restore` to
-  recover the committed copies.
+Run these commands at the package root. Each accepts one or more local
+names. Omit the names to select all declared dependencies.
 
-`kio build`, `kio check`, and `kio test` consume the committed materialized
-tree as ordinary source, so they need no fetch step on a fresh checkout.
-`kio dep fetch` regenerates the tree (when a dependency source has changed, or
-after `kio clean dep`); `kio dep update` is the deliberate step that moves a pin
-forward.
+- **`kio dep fetch money`** saves the provider's modules in
+  `deps/orig/money/` and remaps them into `deps/remapped/money/`. It uses
+  the existing Git pin or creates one on first use. The report tells you
+  when Kio found the commit in its cache. A path dependency
+  supplies its current files. Preview with `kio dep fetch --dry-run money`.
+  The preview can still contact Git and fill the per-user cache.
+- **`kio dep remap money`** reapplies the current rules to those saved
+  originals offline. Use it after editing `rehost` or `retype` in
+  `money.dep.kio`. It leaves the originals and pins alone, even if the
+  provider's checkout has changed or is unavailable.
+- **`kio dep update money`** resolves the Git ref again, checks compatibility
+  and updates the pin. It refreshes both directories. For a path dependency
+  it reads the current source, just like `fetch`.
+- **`kio clean dep money`** removes both directories. Check the paths with
+  `kio clean dep --dry-run money` and save any edits first. The declaration,
+  lock and shared downloads stay in place. Use `git restore` to recover
+  the committed copies or `kio dep fetch money` to recreate them.
+
+### Remapping offline
+
+After changing a rule, preview the plan without writing any files.
+Then apply it and check the result. Kio uses the saved modules without
+contacting Git or reading the provider's directory.
+
+```sh
+kio dep remap --dry-run money
+kio dep remap money
+kio check
+```
+
+If a remapped module has no matching original, Kio lists every affected
+file and asks once before changing any dependency. Press Enter to cancel.
+To keep the modules, restore their originals from version control or run
+`kio dep fetch money` to refresh both copies from the provider.
+
+If you meant to remove the modules, first update any rules that refer to
+them. In a script, preview the changes with `kio dep remap money --dry-run
+--prune`, then omit `--dry-run` to apply them. Without `--prune`, a preview
+lists the unmatched files and succeeds. An actual remap in a script stops
+with exit code 30 if it would remove any of them.
+
+Kio rebuilds missing remapped files from the originals automatically.
+If neither directory contains modules, there is nothing to remap.
 
 ### The update honesty gate
 
@@ -481,44 +533,29 @@ For the full contract, see
 
 ### The materialization model
 
-Materializing a dependency re-roots its module tree under the local name and
-writes those `<local>/…` modules to disk beneath the consumer's package root.
-That tree is **committed to version control** — tracked in git, not gitignored —
-right alongside the `<local>.dep.kio` and any `<local>.lock.kio`. A consumer
-therefore checks in its dependency's whole **materialized closure**: when a
-dependency declares its own dependencies, the consumer commits those nested,
-already-materialized trees too, all nested under the one `<local>/` root.
+Fetching saves the provider's own modules and the remapped dependencies
+it already ships. For example, if `money` uses `math/rates`, the consumer
+saves that module as `deps/orig/money/math/rates.kio`. Kio doesn't fetch
+`math` separately or copy the provider's `deps/orig/` directories.
 
-Two things follow from committing the closure:
+Remapping prefixes module names and references with the local name, applies
+any `rehost` and `retype` rules and formats the result. In this example,
+`deps/remapped/money/math/rates.kio` declares `mod money/math/rates;`.
+Different local names or rules can give two consumers different source
+for the same provider revision.
 
-- **A fresh checkout is self-contained.** Every dependency module is already on
-  disk, so `kio build`, `kio check`, and `kio test` find what they need without
-  a fetch step. Cloning the consumer's repository is enough to build it.
-- **Resolution never recurses.** Because the closure is already present,
-  materializing a dependency is a single, non-recursive step — `kio dep fetch`
-  reads the dependency's committed source and re-roots it; it does **not** walk
-  into the dependency's own `*.dep.kio` and fetch *its* dependencies. Recursive
-  fetch is disallowed by design. A dependency author publishes a package whose
-  closure is already committed; a consumer materializes from that committed
-  source.
+Review and commit both directories alongside `<local>.dep.kio` and any
+`<local>.lock.kio`. Keep the generated files as Kio wrote them. Change
+the rules in the dependency declaration and [remap](#remapping-offline)
+to adapt a dependency. A fresh checkout can run `kio build`, `kio check`
+and `kio test` directly from the remapped sources without fetching or
+comparing them with the provider.
 
-The committed tree is **canonical**: it is byte-for-byte what `kio dep fetch`
-regenerates for the chosen local root and adaptations, because materialization
-pretty-prints each re-rooted module. Different aliases, rehosts, or retypes can
-produce different bytes for consumers of the same shared dependency.
-
-After fetching, review and commit the materialized module tree alongside its
-dependency declaration and Git lockfile. Do not hide the tree with
-`.gitignore` or edit its generated modules by hand: express adaptations in the
-dependency declaration and fetch again. Ordinary builds and checks use the
-source already on disk; they do not fetch or verify it against the remote.
-
-Keep the original source separate from the copy Kio maintains. For example,
-if `dep foo` reads `vendor/foo/library.pkg.kio`, Kio can clean `foo/` and
-fetch it again from `vendor/foo/`. Reading `foo/library.pkg.kio` instead would
-put the original inside the directory being cleaned. Kio reports the conflicting
-paths before removing the source. Using only capitalization to distinguish
-these directories can produce a portability warning.
+Keep a local provider such as `vendor/foo/library.pkg.kio` outside both
+`deps/orig/foo/` and `deps/remapped/foo/`. Cleaning the dependency removes
+both copies. Kio reports conflicts before removing a provider's source.
+Using only capitalization to distinguish these paths can produce a
+portability warning.
 
 To check whether your committed sources still match the dependency, run
 `kio dep fetch --dry-run` from the consumer package root. To exercise a fresh

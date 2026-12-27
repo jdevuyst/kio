@@ -98,7 +98,7 @@ fn scaffold_with_cache(pkg: &TempPkg) {
          build {\n  cache \".cache/\";\n\n  target js { out \"out/\"; }\n}\n\n\
          bridge {\n  main;\n}\n",
     );
-    pkg.write("main.kio", "mod main;\n\npub fn main() -> . { () }\n");
+    pkg.write("src/main.kio", "mod main;\n\npub fn main() -> . { () }\n");
 }
 
 /// Scaffold a minimal single-module package whose package file's
@@ -111,7 +111,7 @@ fn scaffold_with_disabled_cache(pkg: &TempPkg) {
          build {\n  cache ();\n\n  target js { out \"out/\"; }\n}\n\n\
          bridge {\n  main;\n}\n",
     );
-    pkg.write("main.kio", "mod main;\n\npub fn main() -> . { () }\n");
+    pkg.write("src/main.kio", "mod main;\n\npub fn main() -> . { () }\n");
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn source_edit_invalidates_cache() {
     assert_eq!(code1, 0);
 
     pkg.write(
-        "main.kio",
+        "src/main.kio",
         "mod main;\n\npub fn main() -> . { let x = (); x }\n",
     );
     let (code2, log2) = kio_build(pkg.path());

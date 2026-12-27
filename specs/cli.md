@@ -32,7 +32,7 @@ part of those bytes.
 
 Kio reports a compiler error as `error[keyword]` and a warning as `warning[keyword]`. Source locations, messages, related spans and suggested edits describe the individual occurrence. The keyword identifies a documented condition across the CLI and language server. An error without a more specific keyword uses its family, such as `type-error`. The process exit status identifies the command outcome. Several keywords can share an error category. The [code index](../docs/codes/README.md) lists the published keywords.
 
-Commands that report warnings (`check`, `build`, `test`, `sig`, `dep fetch`, `dep update` and `clean dep`) accept the repeatable option `--ignore-warning KEYWORD`. Each occurrence suppresses that kind for this invocation. An unknown keyword, error keyword, number or missing argument is a usage error (status 2), checked before the command changes files. Suppression affects reporting and strict warning counts. All other validation, including authorization for a breaking dependency update, still applies.
+Commands that report warnings (`check`, `build`, `test`, `sig`, `dep fetch`, `dep remap`, `dep update` and `clean dep`) accept the repeatable option `--ignore-warning KEYWORD`. Each occurrence suppresses that kind for this invocation. An unknown keyword, error keyword, number or missing argument is a usage error (status 2), checked before the command changes files. Suppression affects reporting and strict warning counts. All other validation, including authorization for a breaking dependency update, still applies.
 
 ## `kio explain`
 
@@ -170,11 +170,10 @@ words. One leading underscore and any trailing underscores are allowed;
 1. Determine the package name from the positional argument or current
    directory basename.
 2. Reject invalid package names at the CLI-usage tier.
-3. Refuse to overwrite an existing package: if `<package-name>.pkg.kio`,
-   `main.kio`, or any `*.pkg.kio` file already
-   exists at the root, exit with a usage error and name the existing
-   file.
-4. Create `<package-name>.pkg.kio` and `main.kio`.
+3. Refuse to overwrite an existing package. If there is a `*.pkg.kio`
+   file at the root or `src/main.kio` already exists, exit with a
+   usage error and identify the conflicting file.
+4. Create `<package-name>.pkg.kio` and `src/main.kio`.
 5. Create a package-local `README.md` by default, including in an existing
    repository. Skip it for `--no-readme` or if any directory entry here is
    named `README` or starts with `README.` (ASCII case-insensitive).
@@ -185,7 +184,7 @@ The generated package file declares a JS build target under
 `out/js/` with the compiler's latest concrete generation baseline,
 a package cache under `out/.kio-cache/`, and a
 `bridge { main }` block selecting the root module. The generated
-`main.kio` module declares a `String` host type with `role(str)`,
+`src/main.kio` module declares a `String` host type with `role(str)`,
 a `print(p0: String)` host fn, and a `pub fn main` that prints
 a hello-world string. No other host declarations are generated.
 
@@ -199,8 +198,9 @@ belong to `init` alone.
 negative default. Fetch the `macros` library from Kio's Git repository at
 `releases/v<compiler-version>` using the ordinary dependency workflow. The
 version is the package version without development build metadata. Create
-`macros.dep.kio`, `macros.lock.kio` and the `macros/` source tree. Preserve the
-starter's imports and bridge. An existing destination or `macros.kio` blocks
+`macros.dep.kio`, `macros.lock.kio`, `deps/orig/macros/` and
+`deps/remapped/macros/`. Preserve the starter's imports and bridge.
+An existing destination, `src/macros/` or `src/macros.kio` blocks
 initialization. A fetch error leaves the project untouched. Preview and
 interactive planning use temporary download storage. Both may need network
 access. Apply the exact files shown for review without fetching again.
@@ -262,7 +262,7 @@ selection. Repeated checks run once. The hook runs the `kio` on Git's
 
 | Name | Checks |
 | --- | --- |
-| `fmt` | Formatting of added or modified Kio files staged under the package, using each file's actual name and kind. |
+| `fmt` | Formatting of added or modified files that belong to the staged package, using the directory selection rules of [`kio fmt`](#kio-fmt). |
 | `doc-fmt` | Formatting of Kio examples in the staged documentation tree. |
 | `check` | Typechecking of the staged package. |
 | `test` | Package tests, including typechecking. With both `check` and `test`, run `test` once. |
@@ -340,23 +340,20 @@ Runs Kio's typechecker on the current source tree and reports type errors. Does 
 Use [`--linger`](#saved-file-sessions) to reuse analysis between checks
 and share it with the REPL. Each invocation still checks saved files.
 
-`kio check` walks the current directory's local source tree: regular `.kio`
-modules, root `*.kio` files, and the package file at the root when one is
-present. A `*.pkg.kio` package file is optional — `kio check` type-checks a
-bare module tree, inferring the package name from the directory.
+Run `kio check` at the package root. Kio checks the [entire
+package](package.md#module-name-rules), including dependencies. Selectors
+must name modules in that package. For example, `kio check tax/rates` and
+`kio check src/tax/rates.kio` both validate the selection and check the
+whole package. For an unknown selector, list the available modules
+and report a usage error (exit code `2`).
 
-`kio check` accepts the same optional positional selectors as
-[`kio test`](#kio-test-module): with no argument the whole package is checked;
-with one or more `<module>` selectors the package is still checked and
-each selector is validated against its module set. A selector is either
-a **module name** in module-path form (`pkg/utils/string`) or a
-**filename path** (any argument ending in `.kio`, or containing a `\`
-path separator); an unknown selector exits at the CLI-usage tier (code
-`2`) with a diagnostic naming the available modules. With no positional
-selector, a directory containing zero `.kio` files is a CLI-usage error
-(code `2`, message `no .kio files found in the current directory`) —
-there is nothing to check. Cross-module resolution means a selector
-scopes which names are validated, not which modules are type-checked.
+Without a package file in the current directory, supply the filenames of
+all the modules to check. For example, if `bill.kio` imports `tax/rates`,
+run `kio check bill.kio tax/rates.kio`. Only the files named on the
+command line are read. Each must be a module file under the current
+directory, with its declared module path relative to that directory.
+Omitting filenames or supplying a module name instead is a usage error
+(exit code `2`).
 
 A successful check reports unused-code warnings for the selected package.
 An unused value parameter or local binding can be marked intentional by
@@ -490,26 +487,31 @@ use [`kio clean build`](#kio-clean-build).
 
 ## `kio test [<module>...]`
 
-Discharges every [`equiv`](language.md#equivalence-claims-equiv) declaration in the current source tree by partial-evaluating each arm body and comparing the residual normal forms. A `*.pkg.kio` package file is optional — `kio test` discharges equivs in a bare module tree as well as in a package, mirroring `kio check`. The formal account of the reduction strategy and equivalence relation lives in [`specs/formal/equiv.md`](formal/equiv.md).
+Runs [equivalence claims](language.md#equivalence-claims-equiv) by
+partially evaluating each arm and comparing the residual normal forms.
+See the [formal account](formal/equiv.md) for the reduction rules.
 
-With no positional argument, every module in the current directory is discharged. With one or more `<module>` selectors, only the matching modules' equivs run. A selector is either a **module name** in module-path form (`pkg/utils/string`) or a **filename path** (any argument ending in `.kio`, or containing a `\` path separator); unknown selectors exit at the CLI-usage tier (code `2`) with a diagnostic naming the available modules. With no positional selector, a directory containing zero `.kio` files is a CLI-usage error (code `2`, message `no .kio files found in the current directory`) — there is nothing to test. This is distinct from step 5's zero-`equiv` case below: a directory that *has* `.kio` source but declares no `equiv` blocks still prints `no equiv blocks found` and exits `0`.
+The [input rules for `kio check`](#kio-check-module) apply here too.
+In a package, selectors limit which modules' claims run. The whole
+package must still typecheck. Without a package file, list all input
+files explicitly. Kio runs the claims in those files.
 
 **Dependency modules are skipped by default.** A [dependency](package.md#dependency-files) materializes its modules under the `<local>/…` re-rooted root (the dependency's local name becomes a synthetic leading module segment — see [`package.md` § Dependency files](package.md#dependency-files)). `kio test` discharges only the **current package's own** equiv blocks — every module whose leading path segment is *not* a declared dependency's local name — so testing a dependency's internal laws stays the dependency author's job, not the consumer's. Pass `--include-deps` to discharge the dependency modules' equiv blocks as well. When the default skips one or more dependency equiv blocks, `kio test` prints a one-line note to **stderr** (stdout, which the result line and any failure detail go to, stays the consumer's own blocks only): `note: <N> equiv block(s) in dependency modules skipped; pass --include-deps to include`. The note is suppressed when nothing is skipped (the package declares no dependency, or `--include-deps` was given). A `<module>` selector still composes with the default: a selector that matches a dependency module discharges it only under `--include-deps`.
 
 **Behavior:**
 
-1. Run the same parse / use-resolution / name-resolution / type-check pipeline as `kio check` (a `*.pkg.kio` package file is optional; when present it is parsed and validated). Compile-time failures surface their own category exit code per [`exit-codes.md`](exit-codes.md); the runner reports nothing past that point.
+1. Run the same parse / use-resolution / name-resolution / type-check pipeline as `kio check`. Compile-time failures surface their own category exit code per [`exit-codes.md`](exit-codes.md); the runner reports nothing past that point.
 2. Walk every typechecked module that is in scope — the modules matching the `<module>` selectors (or all of them when none is given), minus the dependency modules unless `--include-deps` was passed — and select each `equiv` declaration.
 3. For each equiv, evaluate every arm body via the host-independent partial evaluator and group the residual normal forms by α+η-equivalence (see [`specs/formal/equiv.md`](formal/equiv.md) § 4). Parametric equivs run too: type parameters represent arbitrary types shared across the arms, and each value parameter is bound, once per equiv block, to a fresh opaque atom shared across every arm so equal references on different sides compare equal. Opaque polymorphic applications retain their type arguments for residual comparison; known type abstractions and type-insensitive primitives reduce under their rules. An executed structural-recursion totality fault in an arm or in an α/η closure-comparison probe aborts discharge before normal-form grouping and reports the Totality category. When the package enables `build { cache "<path>"; }`, an implementation may reuse a fresh per-equiv cached result instead of re-running the evaluator; the printed result and exit code are identical to a fresh discharge, stale or malformed cache entries are ignored, and a totality-fault outcome is never stored as an ordinary equiv result.
 4. Print one line per equiv to stdout, indented two spaces: `` pass equiv `<name>` in <module> `` for a single NF group, or `` fail equiv `<name>` in <module>: arms split into <N> normal-form groups `` followed by one further-indented (four spaces) `group <label> (arms <indices>): <pretty-NF>` line per class. Labels follow the first appearance of each class, from `A` through `Z`, then `AA`, `AB` and so on. The `<name>` in equiv lines is wrapped in backticks; module paths are not.
-5. If the source tree contains `.kio` source but zero `equiv` items, print `no equiv blocks found` (no indent) and exit `0` — absence of tests is not a failure. (A directory with no `.kio` files at all is the CLI-usage error described above, not this case.)
+5. If the source tree contains `.kio` source but zero `equiv` items, print `no equiv blocks found` (no indent) and exit `0` — absence of tests is not a failure.
 6. Otherwise print a final summary line preceded by a blank line: `result: <n>/<total> equiv blocks passed` on success or `result: <n>/<total> equiv blocks failed` on failure. The noun agrees with `<n>`: `block` for `1`, `blocks` otherwise.
 
 **Failure modes.** Apart from `0` (every equiv passed), `kio test` exits with one of:
 
 - `50` — at least one equiv split into ≥2 normal-form groups (the `5x` test-error tier).
 - `16` — an evaluated structural-recursion entry or callback edge failed its totality check, including one executed by an α/η closure-comparison probe.
-- `2` — CLI usage error: an unknown flag, an unknown selector, or no `.kio` files in the current directory on the no-selector path.
+- `2` — CLI usage error: an unknown flag, an unknown selector or a missing package when no explicit files were supplied.
 - Any compile-time category code if step 1 fails before the runner sees an `equiv`.
 
 The full table of category codes lives in [`exit-codes.md`](exit-codes.md).
@@ -522,7 +524,16 @@ Formats Kio-family source files in place to the canonical style. The canonical s
 
 Kio's formatting is opinionated and non-configurable: there is one canonical style, and `kio fmt` produces it. Running `kio fmt` on already-formatted source is a no-op.
 
-**Selecting what to format.** With no positional arguments, `kio fmt` walks the current directory recursively and formats every Kio-family source file it finds, skipping build-artifact (`out`, `target`) and hidden (`.*`) directories. With one or more positional arguments, each must be a Kio-family source file or a directory; the formatter visits each in argv order, recursing into directories. Ordinary modules are parsed from their written import clauses, including complete operator grammars, without reading provider declarations. Each selected file retains its declared module-path context: the declaration plus `.kio` must be an exact suffix of the selected path, and a mismatch is a parse error. A nearby `*.pkg.kio` file does not alter that context. Provider availability, visibility, and matching exports are resolution checks, not formatting prerequisites.
+**Selecting what to format.** With no arguments, start at the current
+directory. A directory inside a package selects that package's files
+under the directory. This includes root metadata, modules in `src/`
+and declared dependencies in `deps/remapped/`. Skip `deps/orig/`
+and unrelated files. Outside a package, walk recursively, skipping
+`out`, `target` and hidden directories. On reaching a package, apply
+the package rules. A directory walk does not follow directory symlinks.
+
+An explicit filename selects that file regardless of package membership.
+Visit arguments in command-line order. Ordinary modules are parsed from their written import clauses, including complete operator grammars, without reading provider declarations. Each selected file retains its declared module-path context: the declaration plus `.kio` must be an exact suffix of the selected path, and a mismatch is a parse error. A nearby `*.pkg.kio` file does not alter that context. Provider availability, visibility, and matching exports are resolution checks, not formatting prerequisites.
 
 Kio-family source files include regular modules (`*.kio`), package files (`*.pkg.kio`), signature changelogs (`*.sig.kio`), dependency declarations (`*.dep.kio`), and dependency lock files (`*.lock.kio`).
 
@@ -589,8 +600,8 @@ nested package supplies its own module documentation. With one or more `<path>` 
    `` [`@signature term`] `` / `` [`@source term`] `` /
    `` [`@type term`] `` directive in the prose of both surfaces.
 
-The walker skips build-artifact (`out`, `target`) and hidden
-(`.*`) directories. The run-trigger attributes (`stdout`,
+The Markdown walker skips `out`, `target` and hidden directories.
+Module documentation follows [package membership](package.md#module-name-rules). The run-trigger attributes (`stdout`,
 `stderr`, `run_exit_code=N`) are recognized only structurally —
 their pairing rules are enforced, but the snippet is not run and
 output is not compared.
@@ -727,7 +738,8 @@ answers one question about a saved file and exits. It uses the
 [language server's operations](#kio-lsp) in the current process. It reads
 saved sources, including imported modules. It has no access to an editor's
 unsaved buffers. The [session option](#saved-file-sessions) permits
-reuse of saved analysis.
+reuse of saved analysis. For both `kio query` and `kio view`, a module
+inside a package must [belong to it](package.md#module-name-rules).
 
 Lines and columns start at 1. A column counts Unicode scalar values,
 including one for a tab. The position just after the last character of a
@@ -1048,7 +1060,12 @@ Compact declarations contribute each nominal entry as a `Struct`; a named compac
 
 Other requests return an LSP `MethodNotFound` error so the client can recover.
 
-**Package discovery** for typed analysis mirrors `kio check`: the file's package root is the nearest ancestor directory containing a `*.pkg.kio`. Files outside any package fall back to single-file analysis with no ordinary `import` resolution. This analysis membership does not define the parser source root used by file-backed formatting, hover, or semantic classification; those syntax boundaries use the file-path/declaration rule above.
+**Package discovery.** The nearest ancestor directory with a
+`*.pkg.kio` file is the package root. Typed analysis uses the
+[package's modules](package.md#module-name-rules). Outside packages
+the server can analyse a file on its own without resolving ordinary
+imports. File-backed formatting, hover and semantic classification
+use the file-path and declaration rules above.
 
 ### Diagnostic mapping
 
@@ -1186,7 +1203,9 @@ module path above that prompt.
 
 `kio repl` accepts an optional positional `<selector>...` list to load specific modules at startup instead; each selector matches a module by its module path (`op/main`), by the filename of its `.kio` file (with or without the `.kio` extension), or by the file's stem. A selector that matches nothing aborts startup with a usage error. The last selected module supplies the current scope.
 
-`kio repl` runs on the module tree rooted at the current directory; a `*.pkg.kio` package file is optional. The directory's `.kio` modules are discovered and loaded by their module path, whether or not a package file is present.
+At a package root, the REPL uses the [package's modules](package.md#module-name-rules).
+Without a package file the REPL can also load a tree of loose modules
+relative to the current directory.
 
 **Input.** A leading `:` selects a command even when the module has a
 prefix operator with that spelling. Use `:normalize` or `:t` to submit such
@@ -1309,7 +1328,7 @@ loaded providers.
 
 - *Tab completion* offers `:command` spellings (including synonyms) at the start of a line, and the names the session knows — package module paths, loaded modules' item names, and item fully-qualified paths — in argument position. Command and declared-name discovery match *fuzzily*: candidates are ranked by match quality (an exact prefix outranks a case-insensitive prefix, which outranks a substring, which outranks a scattered subsequence), so `fac` finds `factorial`, `i32` finds every `*_i32` function, and `MAIN` finds `demo/main`. The candidate *set* is still the context-appropriate slice — an `:enter` argument offers only module paths, never item names — fuzzy matching only ranks within that slice. Expression completion instead respects the language's type/value naming namespaces, lexical scope and parser-established context. Tab can insert a suggested continuation directly. If a choice remains, Tab opens the menu. A single match identical to the text it would replace needs no menu. Menus bound the displayed portion without discarding later matches. In the terminal, Tab cycles through candidates, Enter accepts a selection and Escape dismisses the menu. Editing the line dismisses the previous choices.
 - *Argument hints* in the terminal show the signature of a function in scope and highlight the current parameter when the unfinished call makes it clear. Follow the current module, scratch declarations, prompt imports and local shadowing. Leave ambiguous groupings unhighlighted. Hints do not change the input, evaluate expressions or affect the result of checking the call.
-- *Auto-reload*: a change to any `.kio` file in the directory tree triggers a re-typecheck. The check runs when the next command is submitted, so that command sees the current file contents; on success a `reloaded …` line prints, on failure a diagnostic prints and the session keeps the previous successful analysis. Auto-reload is always on. A valid saved tree takes effect even when it invalidates experiments. If a file takes a prompt definition's name, remove its entire declaration and report the removal. If a file takes a prompt import alias, rename the alias and its uses together and report the replacement. Retain other invalidated inputs for inspection and repair, suspend their dependants and keep independent definitions usable. Recheck suspended inputs against changes to the file and prompt declarations.
+- *Auto-reload*: adding, removing or changing a file in the [package inputs](package.md#module-name-rules) or the selected loose module tree triggers a re-typecheck. The check runs when the next command is submitted, so that command sees the current file contents; on success a `reloaded …` line prints, on failure a diagnostic prints and the session keeps the previous successful analysis. Auto-reload is always on. A valid saved tree takes effect even when it invalidates experiments. If a file takes a prompt definition's name, remove its entire declaration and report the removal. If a file takes a prompt import alias, rename the alias and its uses together and report the replacement. Retain other invalidated inputs for inspection and repair, suspend their dependants and keep independent definitions usable. Recheck suspended inputs against changes to the file and prompt declarations.
 - *History* persists across sessions at `kio/history` under the [local data directory](#user-settings).
 - When a check at the prompt produces a diagnostic code, include it in the error label, for example `error[type-error]`. A short answer can give the label and message on one line. Keep the location and source excerpt when displaying a full diagnostic.
 - Output is highlighted for the terminal — types, signatures, source — when standard output is an interactive terminal; it falls back to plain text on a pipe, a redirect, or a `dumb` terminal, and honors the `NO_COLOR` convention.
@@ -1513,7 +1532,7 @@ output error and 1 for an internal error. Input errors retain their usual codes.
 ### `kio clean dep`
 
 Run `kio clean dep [--dry-run] [<name>...]` at the package root.
-Each name selects the materialized directory of a declared dependency.
+Each name selects both `deps/orig/<name>/` and `deps/remapped/<name>/`.
 Omit the names to select all declared dependencies. Check the entire
 selection before removing any directory. Protect [local dependency
 sources](package.md#dependency-files) during both preview and removal.
@@ -1527,12 +1546,34 @@ Report each selected directory and whether it exists. A missing tree
 is already clean. With no names and no dependencies, report that the
 package declares none.
 
-Return 0 on success, 2 for invalid options, 30 for dependency errors
-including an unknown name or source conflict, and 1 for an I/O failure.
+Return 0 on success, 1 for an I/O failure, 2 for invalid options, 11 for
+a parse error, 12 for an import error and 30 for dependency errors
+including an unknown name or source conflict.
 
 ## `kio dep <subcommand>`
 
-`kio dep` is a subcommand container for managing the current package's declared [dependencies](package.md#dependency-files) — the `<local>.dep.kio` files at the package root and the `<local>.lock.kio` pins beside them. Run `kio dep fetch` and `kio dep update` at the package root. To remove materialized modules, use [`kio clean dep`](#kio-clean-dep). Materialization is a `kio dep fetch` / `kio dep update` step; `kio build` / `kio check` / `kio test` consume the materialized `<local>/…` trees as ordinary source, so the analysis pipeline stays dependency-agnostic. The materialized tree is **committed** to version control — a consumer ships its dependency's materialized closure (see [`package.md` § Dependency files](package.md#dependency-files)), so a fresh checkout already carries it.
+Run dependency commands in the directory containing the package file.
+Each `<local>.dep.kio` declares a [dependency](package.md#dependency-files).
+Fetch and update save its modules in `deps/orig/<local>/` and write
+the consumer's version to `deps/remapped/<local>/`. Commit both trees,
+the declaration and any Git lock. A fresh checkout can build and
+[remap](#kio-dep-remap---dry-run---prune-name) offline.
+Use [`kio clean dep`](#kio-clean-dep) to remove both copies.
+
+`fetch`, `update` and `remap` treat the names on the command line as a set.
+Kio applies the selected dependencies' rules together, regardless of argument
+order. It uses the installed modules of any other dependency. Editing
+`money.dep.kio` alone does not change the type that another dependency
+gets from `money`.
+
+If the rules of several dependencies refer back to one another, selecting
+only some of them produces a
+[`partial-dependency-selection`](../docs/codes/entries/partial-dependency-selection.md)
+warning, even if the modules still agree. Kio also warns when a selected
+rule uses a type that an unselected dependency still defines despite a
+`retype` rule for it. The warning uses local files only. It does not
+prevent the command from succeeding. An import cycle created by a rule
+is a [dependency error](package.md#disjoint-selectors-and-visibility).
 
 Each dependency command checks whether a selected output would damage a
 declared local source. It identifies both paths on a conflict. A portability
@@ -1563,9 +1604,10 @@ module tree, including during a preview or when its output is already current.
 This is the [retype visibility guarantee](package.md#dependency-files), not
 transactionality for other dependency errors or lockfile changes.
 
-Fetch computes the expected module tree from the selected source and the
-consumer's declared adaptations. It preserves byte-identical files, restores
-missing or changed modules and removes stale modules. Each dependency's
+Fetch compares both trees with the modules from the selected source
+before and after remapping. It preserves unchanged regular files,
+replaces links at generated filenames, restores missing or changed
+modules and removes stale modules. Each dependency's
 status reports whether its files were materialized or were already up to
 date. For Git the status identifies the commit and whether fetch used the
 cache without checking the origin, checked the origin, or resolved from
@@ -1587,9 +1629,41 @@ declared` and exits successfully.
 **Exit codes.** Per [`exit-codes.md`](exit-codes.md):
 
 - `0` — the selected dependencies were materialized, already current or successfully previewed, or the package declares no dependency.
+- `11`, `12` or `13` — a parse, import or name resolution error while checking the package inputs.
 - `30` — a dependency error: a fetch / clone / ref-resolution or manifest-selection failure, a stale lockfile (its recorded `git` URL, `ref`, or optional `path` no longer matches the `.dep.kio`), a local-name collision, or an unknown named dependency.
 - `2` — CLI usage error (unknown flag).
 - `1` — internal error (e.g. the current directory cannot be read).
+
+### `kio dep remap [--dry-run] [--prune] [<name>...]`
+
+Reapply the current `rehost` and `retype` rules to the modules saved
+in `deps/orig/<name>/`. Write the result under `deps/remapped/<name>/`.
+For example, after changing the provider of a Boolean type in
+`money.dep.kio`, run `kio dep remap money`. Kio uses the same saved
+version of `money` even if its upstream source has changed.
+
+Omit the names to select every declared dependency. The command leaves
+the originals and Git pins unchanged. It does not contact a remote,
+fetch a local package or require a cached Git checkout. `--dry-run`
+previews changes without writing them.
+
+Without `--prune`, if a remapped module lacks an original, list all
+such paths across the selection before writing anything. Restoring the originals lets Kio
+remap the whole selection. With `--prune`, remove the unmatched modules
+and remap the rest. This includes dangling links at module paths, since
+a write can make their targets appear. A missing remapped file is rebuilt from its original
+without confirmation. If both trees are empty, report that there are no
+saved modules to remap.
+
+When standard input, output and error are terminals, ask once before
+removing any unmatched modules. Only an affirmative answer permits
+removal. Declining, closing input or running noninteractively leaves the
+selection unchanged and returns `30` unless `--prune` was supplied.
+A preview never prompts. Without `--prune` it reports where remapping
+would stop and returns `0`. With `--prune` it lists the proposed writes and removals.
+
+The exit codes for
+[`kio dep fetch`](#kio-dep-fetch---dry-run-name) apply.
 
 <!-- markdownlint-disable-next-line MD033 -->
 <a id="kio-dep-update"></a>
@@ -1620,6 +1694,7 @@ With no positional argument, every git dependency is re-pinned. With one or more
 **Exit codes.** Per [`exit-codes.md`](exit-codes.md):
 
 - `0` — the named (or all) git dependencies were re-pinned (whether moved, unchanged, or first-locked, and including an unsealed or `--allow-breaking`-overridden breaking move), or the package declares no dependency.
+- `11`, `12` or `13` — a parse, import or name resolution error while checking the package inputs.
 - `30` — a dependency error: a fetch / clone / ref-resolution or manifest-selection failure, an unknown named dependency, or a breaking change to a **sealed** dependency contract that was not overridden with `--allow-breaking`.
 - `2` — CLI usage error (unknown flag).
 - `1` — internal error (e.g. the current directory cannot be read).

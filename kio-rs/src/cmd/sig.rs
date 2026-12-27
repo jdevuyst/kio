@@ -2175,23 +2175,14 @@ fn sig_path(pkg_dir: &Path, package_name: &str) -> PathBuf {
 /// Find the package file in `pkg_dir` and return `(package_name,
 /// package_file_path)`.
 fn find_package(pkg_dir: &Path, cap: &mut CapturedOutput) -> Result<(String, PathBuf), ExitCode> {
-    let mut hits = Vec::new();
-    let entries = match fs::read_dir(pkg_dir) {
-        Ok(e) => e,
-        Err(e) => {
+    use crate::package_collection::PackageFileError;
+
+    match package_collection::find_package_file(pkg_dir) {
+        Err(PackageFileError::Io(e)) => {
             cap_errln!(cap, "error: cannot read {}: {e}", DisplayPath(pkg_dir));
-            return Err(ExitCode::Internal);
+            Err(ExitCode::Internal)
         }
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if crate::file_kind::is_package_file(name) {
-            hits.push(path);
-        }
-    }
-    match hits.len() {
-        0 => {
+        Err(PackageFileError::Missing) => {
             cap_errln!(
                 cap,
                 "error: no `<name>.pkg.kio` in {} — `kio sig` requires a package file at the package root",
@@ -2199,8 +2190,7 @@ fn find_package(pkg_dir: &Path, cap: &mut CapturedOutput) -> Result<(String, Pat
             );
             Err(ExitCode::Build)
         }
-        1 => {
-            let path = hits.into_iter().next().unwrap();
+        Ok(path) => {
             let stem = path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -2209,8 +2199,7 @@ fn find_package(pkg_dir: &Path, cap: &mut CapturedOutput) -> Result<(String, Pat
                 .to_owned();
             Ok((stem, path))
         }
-        _ => {
-            hits.sort();
+        Err(PackageFileError::Multiple(hits)) => {
             cap_errln!(
                 cap,
                 "error: multiple `*.pkg.kio` files in {}; expected exactly one",
@@ -2802,7 +2791,8 @@ v(2) {
         let tmp = tempfile::tempdir().expect("create package directory");
         fs::write(tmp.path().join("app.pkg.kio"), "pkg app; bridge { api; }")
             .expect("write package file");
-        let module_path = tmp.path().join("api.kio");
+        fs::create_dir(tmp.path().join("src")).unwrap();
+        let module_path = tmp.path().join("src/api.kio");
         let initial = "mod api;
             pub pure fn direct[A] { () }
             pub fn delayed[A]() { () }
@@ -2870,11 +2860,11 @@ v(2) {
                 .map(|duration| duration.as_nanos())
                 .unwrap_or(0)
         ));
-        std::fs::create_dir_all(&tmp).expect("create package directory");
+        std::fs::create_dir_all(tmp.join("src")).expect("create package directory");
         std::fs::write(tmp.join("app.pkg.kio"), "pkg app;\n\nbridge {\n  api;\n}\n")
             .expect("write package file");
         std::fs::write(
-            tmp.join("api.kio"),
+            tmp.join("src/api.kio"),
             "mod api;\n\npub fn live() -> . { () }\n",
         )
         .expect("write live module");

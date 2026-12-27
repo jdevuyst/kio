@@ -43,17 +43,21 @@ fn check_use_added(existing: bool) {
     let dir = TempDir::new("rename-new-use");
     dir.write_pkg_root_package();
     let source = "mod pkg/main;\nimport pkg/lib {fn helper}\npub fn run() -> . { helper() }\n";
-    let main = path_to_file_uri(&dir.write("pkg/main.kio", source));
-    let lib = path_to_file_uri(&dir.write("pkg/lib.kio", "mod pkg/lib;\npub fn helper() { () }\n"));
+    let main = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
+    let lib =
+        path_to_file_uri(&dir.write("src/pkg/lib.kio", "mod pkg/lib;\npub fn helper() { () }\n"));
     if existing {
-        dir.write("pkg/other.kio", "mod pkg/other;\npub fn use_it() { () }\n");
+        dir.write(
+            "src/pkg/other.kio",
+            "mod pkg/other;\npub fn use_it() { () }\n",
+        );
     }
     let mut live = start(&dir, &main, source);
     check_edits(&rename_helper(&mut live, &main), &[(&main, 2), (&lib, 1)]);
 
     // No editor notification. The original edit targets still match byte for byte.
     let other = path_to_file_uri(&dir.write(
-        "pkg/other.kio",
+        "src/pkg/other.kio",
         "mod pkg/other;\nimport pkg/lib {fn helper}\npub fn use_it() { helper() }\n",
     ));
     let actual = rename_helper(&mut live, &main);
@@ -70,11 +74,15 @@ fn rename_rechecks_closed_provider_when_importer_is_unchanged() {
     let dir = TempDir::new("rename-provider");
     dir.write_pkg_root_package();
     let source = "mod pkg/main;\nimport pkg/lib {fn helper}\npub fn run() -> . { helper() }\n";
-    let main = path_to_file_uri(&dir.write("pkg/main.kio", source));
-    let lib = path_to_file_uri(&dir.write("pkg/lib.kio", "mod pkg/lib;\npub fn helper() { () }\n"));
+    let main = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
+    let lib =
+        path_to_file_uri(&dir.write("src/pkg/lib.kio", "mod pkg/lib;\npub fn helper() { () }\n"));
     let mut live = start(&dir, &main, source);
     check_edits(&rename_helper(&mut live, &main), &[(&main, 2), (&lib, 1)]);
-    dir.write("pkg/lib.kio", "mod pkg/lib;\n\npub fn helper() { () }\n");
+    dir.write(
+        "src/pkg/lib.kio",
+        "mod pkg/lib;\n\npub fn helper() { () }\n",
+    );
     let actual = rename_helper(&mut live, &main);
     assert!(actual.is_null(), "{actual}");
     let mut fresh = start(&dir, &main, source);
@@ -96,7 +104,7 @@ fn rename_after_supplementary_character_preserves_text_and_version() {
     let dir = TempDir::new("rename-utf16");
     dir.write_pkg_root_package();
     let source = "mod pkg/main;\r\nhost type Text role(str);\r\npub fn run(x: .) -> Text & . { (\"😀\", x) }\r\n";
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", "mod pkg/main;\n"));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", "mod pkg/main;\n"));
     let mut lsp = start(&dir, &uri, source);
     let (line, col) = source_position(source, source.rfind('x').unwrap());
     let definition = send_definition(&mut lsp, &uri, line, col);
@@ -118,7 +126,7 @@ fn rename_refuses_capture_by_inner_local() {
     let dir = TempDir::new("rename-capture");
     dir.write_pkg_root_package();
     let source = "mod pkg/main;\npub fn run(x: .) -> . & . { let y = (); (x, y) }\n";
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     let mut lsp = start(&dir, &uri, source);
     let response = send_rename(&mut lsp, &uri, 1, 11, "y");
     assert_eq!(response["error"]["code"], -32803, "{response}");
@@ -146,7 +154,7 @@ fn rename_keeps_sibling_bindings_in_equiv_and_literal_proofs() {
         "    let _ = __.t__((.v. { v1 })(ct));\n",
         "    ()\n}\n",
     );
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     let mut live = start(&dir, &uri, source);
     for (needle, conflict) in [
         ("y: B", "x"),
@@ -192,7 +200,7 @@ fn rename_checks_lexical_owners_at_declarations_and_uses() {
         "pub fn generic[T](a: Box, b: T) -> Box { a }\n",
         "pub type Scheme = [A] Box -> A;\n",
     );
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     let mut live = start(&dir, &uri, source);
     for (needle, conflict) in [
         ("x: Text", "y"),
@@ -257,7 +265,7 @@ fn as_pattern_names_keep_exact_declarations_and_checked_products() {
         "    let _ = whole;\n",
         "    ok\n}\n",
     );
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     let mut live = start(&dir, &uri, source);
     let completion = send_completion(&mut live, &uri, 6, 4);
     let labels = completion_labels(&completion);
@@ -295,7 +303,7 @@ fn completion_uses_the_product_of_a_destructured_parameter() {
         "pub fn last((x: B, y: A)) -> A { y }\n",
         "pub fn call(value: A & B) -> A { first(value) }\n",
     );
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     let mut live = start(&dir, &uri, source);
     for (needle, expected, excluded) in [
         ("left }", "left", "right"),
@@ -319,14 +327,14 @@ fn alias_definition_follows_provider_while_edits_and_references_stay_local() {
     let dir = TempDir::new("alias-identity");
     dir.write_pkg_root_package();
     let provider =
-        path_to_file_uri(&dir.write("pkg/lib.kio", "mod pkg/lib;\npub fn helper() { () }\n"));
+        path_to_file_uri(&dir.write("src/pkg/lib.kio", "mod pkg/lib;\npub fn helper() { () }\n"));
     let source = concat!(
         "mod pkg/main;\n",
         "import pkg/lib {fn helper as local}\n",
         "pub fn run() { local(); local() }\n",
         "pub fn another(local: .) { local }\n",
     );
-    let main = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let main = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     let mut live = start(&dir, &main, source);
     let origins = send_definition(&mut live, &main, 1, 21);
     assert_eq!(definition_uri(&origins), provider);
@@ -395,7 +403,7 @@ fn literal_carriers_keep_their_written_type_references() {
         )
     };
     let source = example("Text", "Text");
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", &source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", &source));
     let mut live = start(&dir, &uri, &source);
     let id = live.send_request(
         "textDocument/references",

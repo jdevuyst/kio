@@ -23,8 +23,10 @@ for order in earlier later; do
       || fail "cannot instantiate source dependency declaration"
     mv "$provider.dep.kio.in" "$provider.dep.kio" \
       || fail "cannot instantiate counterpart dependency declaration"
-    test ! -e widget || fail "source dependency was materialized before fresh fetch"
-    test ! -e "$provider" || fail "counterpart provider was materialized before fresh fetch"
+    for tree in deps/orig deps/remapped; do
+      test ! -e "$tree/widget" || fail "source dependency was materialized before fresh fetch"
+      test ! -e "$tree/$provider" || fail "counterpart provider was materialized before fresh fetch"
+    done
     "$KIO_BIN" dep fetch >fetch.out 2>fetch.err \
       || fail "fresh fetch failed: $(cat fetch.err)"
     "$KIO_BIN" dep fetch >repeat.out 2>repeat.err \

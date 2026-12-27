@@ -1,0 +1,7 @@
+mod feature/selective;
+
+import feature/store { type Box; type Public }
+
+fn boxed() { Box.get[.](Box.mk[.](())) }
+
+fn wrapped() { Public.get[.](Public.mk[.](())) }

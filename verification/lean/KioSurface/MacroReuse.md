@@ -20,6 +20,15 @@ In [typecheck_full.rs](../../../kio-rs/src/pass/typecheck_full.rs) compare
 capabilities on the deferred template path. Both read the same ordered
 `abi_inputs`. The declaration is fixed by provider and macro name.
 
+A caller can supply a type declared after that macro in the same module.
+The [evaluator artifact](../../../kio-rs/src/normalization/artifact.rs)
+records the parameter arities of those later type constructors. A lookup
+requires an already resolved path with the same owner. The implementation
+cannot use this table to name later declarations or read their bodies.
+Within the fixed revision the macro declaration determines the remainder
+of its module, so equal artifact keys select the same arities.
+`verify_user_macro_artifact_memo` compares that table with a fresh one.
+
 | Evaluator input | Information establishing a match |
 | --- | --- |
 | Compile-time proof or natural result | Distinct constant tags, neither consumes a snapshot |
@@ -100,9 +109,9 @@ a slot number, conflate captures, consume an earlier sibling or confuse
 two imports. Each computes a wrong answer and breaks the corresponding proof.
 
 The compiler tests exercise the leaf conversions separately. They check
-[captured names](../../../test-data/goldens/00_success/test_macro_capture_spellings/workdir/main.kio),
-[shadowing at the call](../../../test-data/goldens/00_success/test_macro_capture_shadow/workdir/main.kio)
-and [the declaring module](../../../test-data/goldens/00_success/test_macro_capture_providers/workdir/main.kio).
-A [purity check](../../../test-data/goldens/14_type_error/pure_macro_capture_shadow/workdir/main.kio)
+[captured names](../../../test-data/goldens/00_success/test_macro_capture_spellings/workdir/src/main.kio),
+[shadowing at the call](../../../test-data/goldens/00_success/test_macro_capture_shadow/workdir/src/main.kio)
+and [the declaring module](../../../test-data/goldens/00_success/test_macro_capture_providers/workdir/src/main.kio).
+A [purity check](../../../test-data/goldens/14_type_error/pure_macro_capture_shadow/workdir/src/main.kio)
 rejects an expanded host call even when the caller has a parameter with
 the same name.

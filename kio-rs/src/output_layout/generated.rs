@@ -6,7 +6,6 @@ use crate::build_target::BuildTarget;
 use crate::package_collection::DISCOVERY_SKIP_MARKER as MARKER;
 use crate::path_comparison::normalize;
 use crate::path_display::DisplayPath;
-use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
@@ -158,19 +157,14 @@ impl Layout {
     pub fn clean<'a>(
         &self,
         outputs: impl IntoIterator<Item = (PathBuf, &'a Owner)>,
-        inputs: &BTreeMap<PathBuf, PathBuf>,
         dry_run: bool,
     ) -> Result<(), String> {
         let mut plan = Vec::new();
         let mut destinations = Vec::new();
         for (path, owner) in outputs {
             let path = output_entry(&path)?;
-            let resolved = normalize(&path)
-                .map_err(|e| format!("cannot resolve `{}`: {e}", DisplayPath(&path)))?;
-            let dest = Destination {
-                label: format!("`{}`", DisplayPath(&path)),
-                path: resolved.clone(),
-            };
+            let dest = Destination::new(format!("`{}`", DisplayPath(&path)), &path)?;
+            let resolved = dest.locations.resolved.clone();
             self.protect_destinations(std::slice::from_ref(&dest))?;
             let exists = owner.inspect(&path)?;
             if exists && !path.is_symlink() {
@@ -179,7 +173,7 @@ impl Layout {
             plan.push((path, resolved, owner, exists));
         }
         if !dry_run {
-            let admission = self.admit(&destinations, inputs)?;
+            let admission = self.admit(&destinations)?;
             if let Some(error) = admission.failures.into_values().next() {
                 return Err(error);
             }

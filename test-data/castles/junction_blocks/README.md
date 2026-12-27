@@ -4,7 +4,7 @@ A water utility wants to know which sites can still supply one another
 while a junction is closed. Closing a site takes every incident pipe out
 of service. Water can travel either way along an open pipe.
 
-[The district and requests](workdir/testapi/main.kio) are built in. There
+[The district and requests](workdir/src/testapi/main.kio) are built in. There
 is no stdin. Sites are numbered 0 through 15. Each pair of distinct sites
 appended to the pipe array defines one pipe, numbered from zero in insertion
 order. Pipes 9 and 10 both connect 6 to 7. Sites 11 through 13 form a

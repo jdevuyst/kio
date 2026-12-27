@@ -31,9 +31,9 @@ private def writeCase (dir : System.FilePath) (name params : String) (ctx : List
   unless answer == accepted do throw (IO.userError s!"unexpected modeled verdict for {name}")
   let out := dir / ("sum-" ++ name)
   if ← out.pathExists then throw (IO.userError s!"duplicate sum case {name}")
-  IO.FS.createDirAll out
+  IO.FS.createDirAll (out / "src")
   IO.FS.writeFile (out / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
-  IO.FS.writeFile (out / "api.kio") ("mod api;\nimport __intrinsics__;\n" ++
+  IO.FS.writeFile (out / "src" / "api.kio") ("mod api;\nimport __intrinsics__;\n" ++
     "pub fn witness[X](" ++ params ++ ") -> " ++ Source.typeIn ["X"] expected ++ " { " ++
     source term ++ " }\n")
   IO.FS.writeFile (out / "expected.exit") (if answer then "0\n" else "14\n")

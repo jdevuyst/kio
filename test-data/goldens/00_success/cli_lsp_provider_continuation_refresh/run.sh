@@ -10,12 +10,12 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const source = readFileSync('pkg/main.kio', 'utf8');
-const provider = readFileSync('pkg/provider.kio', 'utf8');
+const source = readFileSync('src/pkg/main.kio', 'utf8');
+const provider = readFileSync('src/pkg/provider.kio', 'utf8');
 const changed = provider.replace('product fallback;', 'product alternate;');
 assert.notEqual(changed, provider);
-const uri = pathToFileURL(resolve('pkg/main.kio')).href;
-const providerUri = pathToFileURL(resolve('pkg/provider.kio')).href;
+const uri = pathToFileURL(resolve('src/pkg/main.kio')).href;
+const providerUri = pathToFileURL(resolve('src/pkg/provider.kio')).href;
 const prefix = source.slice(0, source.indexOf('fallback'));
 assert.ok(prefix.includes('choose { () } '));
 const prefixLines = prefix.split('\n');
@@ -86,7 +86,7 @@ function receive(message) {
         tags: [1],
         version: 3,
       }]);
-      assert.equal(readFileSync('pkg/provider.kio', 'utf8'), provider);
+      assert.equal(readFileSync('src/pkg/provider.kio', 'utf8'), provider);
       stage = 'shutdown';
       send('shutdown', null, 3);
     }
@@ -127,7 +127,7 @@ function receive(message) {
       const applied = prefix.slice(0, offset(prefix, actual.range.start))
         + actual.newText + prefix.slice(offset(prefix, actual.range.end));
       assert.equal(applied, `${prefix}alternate`);
-      assert.equal(readFileSync('pkg/provider.kio', 'utf8'), provider);
+      assert.equal(readFileSync('src/pkg/provider.kio', 'utf8'), provider);
       stage = 'analysis';
       edit(uri, 3, `${applied} { () }\n}\n`);
     }

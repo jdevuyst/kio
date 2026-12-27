@@ -39,7 +39,9 @@ for mode in preview fetch; do
   status=$?
   [ "$status" -eq 30 ] || { cat command.err >&2; fail "expected dependency error, got $status"; }
   [ ! -e lib.lock.kio ] || fail "invalid selector wrote a lock"
-  [ ! -e lib ] || fail "invalid selector materialized modules"
+  if [ -e deps/orig/lib ] || [ -e deps/remapped/lib ]; then
+    fail "invalid selector materialized modules"
+  fi
   selected_link=$(find "$KIO_CACHE_HOME" -name escaped.pkg.kio -type l -print) || fail "inspect isolated checkout"
   if [ -z "$selected_link" ] || [ ! -L "$selected_link" ]; then
     fail "Git checkout must preserve the native escaping symlink"

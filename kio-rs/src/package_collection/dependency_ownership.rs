@@ -3,22 +3,26 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::ast::{DependencyFile, SourceOrigin, Surface};
+use crate::ast::SourceOrigin;
 use crate::error::Error;
 use crate::pass::resolve::LocatedError;
-use crate::path_comparison::{self, ClaimPlacement, DirectoryClaims, EntryComparison};
+use crate::path_comparison::{
+    self, ClaimPlacement, DirectoryClaims, EntryComparison, LinkEntries, PathUse,
+};
 use crate::path_display::DisplayPath;
 use crate::span::Span;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Operation {
     Preview,
-    Materialize,
+    Remap { dry_run: bool },
+    Fetch,
+    Update,
     Clean { dry_run: bool },
 }
 
 pub(crate) struct Ownership {
-    inputs: BTreeSet<PathBuf>,
+    inputs: BTreeMap<PathBuf, PathBuf>,
     ancestor_inputs: BTreeMap<PathBuf, PathBuf>,
     access_links: BTreeMap<PathBuf, PathBuf>,
     pub(crate) portability: BTreeSet<String>,
@@ -26,24 +30,89 @@ pub(crate) struct Ownership {
 }
 
 impl Ownership {
-    pub(crate) fn check<'a>(
-        root: &Path,
-        declared: impl IntoIterator<Item = (&'a Path, &'a DependencyFile<Surface>)>,
+    pub(super) fn check(
+        parsed: &super::ParsedPackage,
+        inputs: &[PathBuf],
         selected: Option<&BTreeSet<String>>,
         operation: Operation,
     ) -> Result<Self, LocatedError> {
-        let root = super::canonicalize(root).map_err(|error| {
-            ownership_error(root, format!("cannot resolve the package root: {error}"))
-        })?;
-        let declarations: Vec<_> = declared.into_iter().collect();
-        let outputs: BTreeMap<_, _> = declarations
+        let root = &parsed.root_dir;
+        let outputs: BTreeMap<_, _> = parsed
+            .dep_files
             .iter()
             .filter(|(_, dependency)| selected.is_none_or(|names| names.contains(&dependency.name)))
-            .map(|(declaration, dependency)| (root.join(&dependency.name), *declaration))
+            .flat_map(|(declaration, dependency)| {
+                [crate::file_kind::ORIGINALS, crate::file_kind::REMAPPED]
+                    .into_iter()
+                    .filter(move |base| {
+                        !matches!(operation, Operation::Remap { .. })
+                            || *base != crate::file_kind::ORIGINALS
+                    })
+                    .map(move |base| (root.join(base).join(&dependency.name), declaration))
+            })
             .collect();
-        let mut files = Vec::new();
+        let mut listings = BTreeMap::new();
+        if let Some(&declaration) = outputs.values().next() {
+            // Every command uses the same storage parents, including remap
+            // which reads one tree and writes the other. A manifest in any
+            // of these parents would hide the selected dependency.
+            for base in [
+                "deps",
+                crate::file_kind::ORIGINALS,
+                crate::file_kind::REMAPPED,
+            ] {
+                let dir = root.join(base);
+                path_comparison::check_output_entry(root, &dir, &mut listings)
+                    .and_then(|()| check_storage_parent(&dir))
+                    .map_err(|e| ownership_error(declaration, e.to_string()))?;
+            }
+        }
+        let mut files = inputs.to_vec();
+        // A shared checkout must survive cleanup and pruning even when the
+        // selected dependency comes from a local path.
+        files.extend(crate::git_dep::store::existing_root());
+        if let Some(entry) = &parsed.package_file
+            && let Some(docs) = entry
+                .package_file
+                .build
+                .as_ref()
+                .and_then(|b| b.docs.as_ref())
+        {
+            files.extend(
+                crate::output_layout::Layout::documentation_inputs(root, docs)
+                    .map_err(|message| ownership_error(&entry.file_path, message))?,
+            );
+        }
         let mut source_roots = BTreeSet::new();
-        for (declaration, dependency) in &declarations {
+        for (declaration, dependency) in &parsed.dep_files {
+            if let SourceOrigin::Git(_) = &dependency.source.origin {
+                // Git opens the pin by native lookup. A walk can miss a
+                // differently cased suffix or a link whose target is absent.
+                let pin = crate::git_dep::lock_path_for(declaration);
+                if !parsed.sources.contains_key(&pin) && pin.is_symlink() {
+                    files.push(pin);
+                }
+            }
+            if matches!(operation, Operation::Remap { .. }) {
+                // Protect an existing access path, including any links it
+                // traverses. Never open the provider or require a checkout.
+                if let SourceOrigin::Path { path, .. } = &dependency.source.origin {
+                    let access = root.join(path);
+                    if access.symlink_metadata().is_ok() {
+                        files.push(access);
+                    }
+                }
+                if selected.is_none_or(|names| names.contains(&dependency.name)) {
+                    let snapshot = root
+                        .join(crate::file_kind::ORIGINALS)
+                        .join(&dependency.name);
+                    path_comparison::check_output_entry(root, &snapshot, &mut listings)
+                        .and_then(|()| path_comparison::check_destination_directory(&snapshot))
+                        .map_err(|e| ownership_error(declaration, e.to_string()))?;
+                    files.push(snapshot);
+                }
+                continue;
+            }
             let SourceOrigin::Path { path, .. } = &dependency.source.origin else {
                 continue;
             };
@@ -79,35 +148,77 @@ impl Ownership {
             files.push(access);
             files.push(resolved.clone());
             let source_root = resolved.parent().expect("the source manifest has a parent");
+            match path_comparison::lookup_normalized_entry(root, source_root)
+                .map_err(|error| ownership_error(declaration, error.to_string()))?
+            {
+                EntryComparison::Same => {
+                    if !matches!(operation, Operation::Clean { .. })
+                        && outputs.contains_key(
+                            &root.join(crate::file_kind::REMAPPED).join(&dependency.name),
+                        )
+                    {
+                        return Err(ownership_error(
+                            declaration,
+                            format!(
+                                "dependency `{}` refers to the package itself. Choose a different source package",
+                                dependency.name,
+                            ),
+                        ));
+                    }
+                    // The consumer walk already protects its independent inputs.
+                    // Do not count a previous copy as its own source during cleanup.
+                    continue;
+                }
+                EntryComparison::Undetermined => {
+                    return Err(ownership_error(
+                        declaration,
+                        format!(
+                            "cannot distinguish dependency source `{}` from the package directory `{}`",
+                            DisplayPath(source_root),
+                            DisplayPath(root)
+                        ),
+                    ));
+                }
+                EntryComparison::Distinct => {}
+            }
             if source_roots.insert(source_root.to_owned()) {
                 // The ordinary walker respects an ancestor source's nested package boundary.
-                super::collect_kio_files(source_root, source_root, &mut files)
-                    .map_err(super::WalkError::into_located)?;
+                files.extend(
+                    super::package_input_paths_in(source_root, |_| true)
+                        .map_err(|error| ownership_error(declaration, error.to_string()))?,
+                );
             }
         }
 
-        let mut inputs = BTreeSet::new();
-        for path in files {
-            inputs.extend(fs::canonicalize(&path).ok());
-            inputs.insert(path);
-        }
-        let mut input_ancestors = BTreeMap::new();
-        for path in &inputs {
-            for ancestor in path.ancestors().skip(1) {
-                input_ancestors.entry(ancestor).or_insert(path);
-            }
-        }
+        let mut inputs = BTreeMap::new();
         let mut access_links = BTreeMap::new();
         let mut ancestor_inputs = BTreeMap::new();
-        for (ancestor, input) in input_ancestors {
-            if ancestor.is_symlink() {
-                access_links.insert(ancestor.to_owned(), input.clone());
+        for path in files {
+            // Trace aliases all the way through their targets. A source may
+            // require a link or directory absent from either endpoint.
+            let (resolved, links) = match fs::canonicalize(&path) {
+                Ok(resolved) if resolved == path => (resolved, LinkEntries::default()),
+                _ => path_comparison::normalize_with_links(&path, PathUse::Input)
+                    .map_err(|error| ownership_error(&path, error.to_string()))?,
+            };
+            for directory in resolved
+                .is_dir()
+                .then_some(resolved.as_path())
+                .or_else(|| resolved.parent())
+                .into_iter()
+                .chain(links.required_directories())
+            {
+                for ancestor in directory.ancestors() {
+                    if ancestor_inputs.contains_key(ancestor) {
+                        break;
+                    }
+                    ancestor_inputs.insert(ancestor.to_owned(), path.clone());
+                }
             }
-            let ancestor = path_comparison::normalize(ancestor)
-                .map_err(|error| ownership_error(input, error.to_string()))?;
-            ancestor_inputs
-                .entry(ancestor)
-                .or_insert_with(|| input.clone());
+            for link in links.through.into_iter().chain(links.terminal) {
+                access_links.entry(link).or_insert_with(|| path.clone());
+            }
+            inputs.insert(path, resolved);
         }
         let mut guard = Self {
             inputs,
@@ -119,36 +230,29 @@ impl Ownership {
         if guard.inputs.is_empty() {
             return Ok(guard);
         }
-        for (output, declaration) in outputs {
-            guard.check_output(&output, declaration, operation)?;
+        for (output, declaration) in &outputs {
+            // The two shared parent directories must be real even for
+            // cleanup. Only the final, selected entry may itself be unlinked.
+            let required_dir = if matches!(operation, Operation::Clean { .. }) {
+                output
+                    .parent()
+                    .expect("a dependency has a storage directory")
+            } else {
+                output
+            };
+            path_comparison::check_output_entry(root, required_dir, &mut listings)
+                .and_then(|()| path_comparison::check_destination_directory(required_dir))
+                .map_err(|e| ownership_error(declaration, e.to_string()))?;
+            guard.check_directory(output, declaration, operation)?;
+            if matches!(operation, Operation::Clean { .. })
+                && !output.is_symlink()
+                && output.is_dir()
+            {
+                super::visit_dependency_files(output, &mut |_| Ok(()))
+                    .map_err(|e| ownership_error(declaration, e.to_string()))?;
+            }
         }
         Ok(guard)
-    }
-
-    fn check_output(
-        &mut self,
-        output: &Path,
-        declaration: &Path,
-        operation: Operation,
-    ) -> Result<(), LocatedError> {
-        let mut directories = vec![output.to_owned()];
-        if !matches!(operation, Operation::Clean { .. }) && output.is_dir() {
-            collect_directory_aliases(output, &mut directories, &mut BTreeSet::new()).map_err(
-                |error| {
-                    ownership_error(
-                        declaration,
-                        format!(
-                            "cannot inspect materialized directory `{}`: {error}",
-                            DisplayPath(output),
-                        ),
-                    )
-                },
-            )?;
-        }
-        for directory in directories {
-            self.check_directory(&directory, declaration, operation)?;
-        }
-        Ok(())
     }
 
     fn check_directory(
@@ -172,39 +276,42 @@ impl Ownership {
                 )
             })?
         };
-        if let Some(input) = self
+        let under_output = |path: &Path| path.starts_with(output) || path.starts_with(&normalized);
+        if let Some((input, _)) = self
             .inputs
             .iter()
-            .find(|input| input.starts_with(output) || input.starts_with(&normalized))
+            .find(|(access, resolved)| under_output(access) || under_output(resolved))
         {
             return Err(directory_conflict(declaration, output, input));
         }
-        if terminal_link {
-            for (link, input) in &self.access_links {
-                match path_comparison::lookup_link_entry(output, link)
-                    .map_err(|error| ownership_error(declaration, error.to_string()))?
-                {
-                    EntryComparison::Same => {
-                        return Err(directory_conflict(declaration, output, input));
-                    }
-                    EntryComparison::Distinct => {}
-                    EntryComparison::Undetermined => {
-                        self.notices.insert(format!(
-                            "could not determine whether cleaning `{}` affects access to dependency input `{}`",
-                            DisplayPath(output), DisplayPath(input),
-                        ));
-                    }
-                }
+        let key = path_comparison::portable_key(&normalized);
+        for (link, input) in &self.access_links {
+            if terminal_link
+                && path_comparison::same_link_entry(output, link).map_err(|error| {
+                    ownership_error(
+                        declaration,
+                        format!(
+                            "cannot check access to dependency input `{}`: {error}",
+                            DisplayPath(input)
+                        ),
+                    )
+                })?
+            {
+                return Err(directory_conflict(declaration, output, input));
             }
-            return Ok(());
+            if path_comparison::portable_key(link) == key {
+                self.portability.insert(portability_notice(output, input));
+            }
         }
 
-        let key = path_comparison::portable_key(&normalized);
         let mut uncertain = Vec::new();
         for (ancestor, input) in &self.ancestor_inputs {
             let folded = path_comparison::portable_key(ancestor) == key;
-            let relation = path_comparison::lookup_normalized_entry(&normalized, ancestor)
-                .map_err(|error| {
+            let relation = if terminal_link {
+                // A symlink entry and a resolved directory are distinct.
+                EntryComparison::Distinct
+            } else {
+                path_comparison::lookup_normalized_entry(&normalized, ancestor).map_err(|error| {
                     ownership_error(
                         declaration,
                         format!(
@@ -213,7 +320,8 @@ impl Ownership {
                             DisplayPath(input),
                         ),
                     )
-                })?;
+                })?
+            };
             match relation {
                 EntryComparison::Same => {
                     return Err(directory_conflict(declaration, output, input));
@@ -230,7 +338,9 @@ impl Ownership {
         }
         if matches!(
             operation,
-            Operation::Preview | Operation::Clean { dry_run: true }
+            Operation::Preview
+                | Operation::Remap { dry_run: true }
+                | Operation::Clean { dry_run: true }
         ) {
             for (_, input, _) in uncertain {
                 self.notices.insert(format!(
@@ -298,24 +408,9 @@ impl Ownership {
     }
 }
 
-fn collect_directory_aliases(
-    dir: &Path,
-    aliases: &mut Vec<PathBuf>,
-    visited: &mut BTreeSet<PathBuf>,
-) -> io::Result<()> {
-    if !visited.insert(fs::canonicalize(dir)?) {
-        return Ok(());
-    }
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            collect_directory_aliases(&path, aliases, visited)?;
-        } else if kind.is_symlink() && path.is_dir() {
-            aliases.push(path.clone());
-            collect_directory_aliases(&path, aliases, visited)?;
-        }
+fn check_storage_parent(dir: &Path) -> io::Result<()> {
+    if path_comparison::check_destination_directory(dir)? {
+        super::dependency_entries(dir)?;
     }
     Ok(())
 }

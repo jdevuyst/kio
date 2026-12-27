@@ -25,14 +25,29 @@ pub(super) fn observe(scope: &Path, status: i32) -> Result<(), String> {
 }
 
 fn copied_law(cwd: &Path, sources: &Path) -> io::Result<bool> {
+    let package = crate::corpus::has_package(cwd)?;
+    let roots = if package {
+        &["src", "deps/remapped"][..]
+    } else {
+        &[""][..]
+    };
     for line in fs::read_to_string(sources)?.lines() {
         let source = Path::new(line);
         let Some(name) = source.file_name() else {
             continue;
         };
-        let copy = cwd.join(name);
-        if copy.is_file() && fs::read(&copy)? == fs::read(source)? {
-            return Ok(true);
+        // Loose templates contribute a filename. A staged module keeps its
+        // whole logical path, including any dependency name.
+        let relative =
+            crate::corpus::module_path(source)?.map_or_else(|| Path::new(name), |(_, path)| path);
+        for root in roots {
+            let copy = cwd.join(root).join(relative);
+            if copy.is_file()
+                && (!package || crate::corpus::module_path(&copy)? == Some((cwd, relative)))
+                && fs::read(&copy)? == fs::read(source)?
+            {
+                return Ok(true);
+            }
         }
     }
     Ok(false)

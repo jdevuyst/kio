@@ -9,7 +9,7 @@ fn unclosed_call_preserves_the_name_diagnostic_and_versioned_repair() {
         "fn edges(_text: String, x: .) -> . { x }\n",
         "pub fn run(edge_xyz: .) -> . { edges(\"🧪\"[String], edge__Xyz }\n",
     );
-    let path = dir.write("pkg/main.kio", source);
+    let path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
@@ -105,9 +105,9 @@ fn incomplete_declaration_edit_traces_retain_symbols_and_completion() {
     let header = "mod pkg/main;\n";
     let following = "fn after() -> . { () }\nfn probe() -> . { after() }\n";
     let complete = format!("{header}{following}");
-    let path = dir.write("pkg/main.kio", &complete);
+    let path = dir.write("src/pkg/main.kio", &complete);
     dir.write(
-        "pkg/provider.kio",
+        "src/pkg/provider.kio",
         "mod pkg/provider; pub fn available() { () }\n",
     );
     dir.write_pkg_root_package();

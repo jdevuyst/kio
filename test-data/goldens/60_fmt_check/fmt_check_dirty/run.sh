@@ -1,7 +1,7 @@
 #!/bin/sh
 set -u
 cd workdir || exit
-out=$("$KIO_BIN" fmt --check main.kio)
+out=$("$KIO_BIN" fmt --check src/main.kio)
 status=$?
 # Pin the dirty-path line on stdout (it's the case-relative path, and
 # stable across implementations). The exit status is the load-bearing

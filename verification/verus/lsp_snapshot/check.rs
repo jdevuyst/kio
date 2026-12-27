@@ -30,6 +30,22 @@ fn check_sources(subject: &Subject) -> Result {
             "package_collection.rs",
             &[
                 (
+                    "module::visit",
+                    "7123282d7b2ff76f6221b753c2ffd02d12393ef0b90a095017f46b61b680a6b5",
+                ),
+                (
+                    "module::is_file_entry",
+                    "e9ca8c88ced814c8e4c2b889e01b725f849e6a17ac887f5f3d9689a46fd303c8",
+                ),
+                (
+                    "module::is_package_entry",
+                    "fc334634822f4ad30720d87fa27796cef5754abe2f02477253260b96449db00a",
+                ),
+                (
+                    "kio_files_under",
+                    "dc5f380eef5137c26ab37e93649b532611fa8a06505e439b103e27afa80b0653",
+                ),
+                (
                     "package_source_paths",
                     "30ebb2bf16f9e632d953c7175071df82b3fa2cf7d5eaef3b34f8992abe2c5b3c",
                 ),
@@ -51,15 +67,28 @@ fn check_sources(subject: &Subject) -> Result {
                 ),
                 (
                     "module::parse_package_file_list_with_parser",
-                    "91a597f8b6e7a6326125d201d47309be4bc8009343c181b827f395dc5416952f",
+                    "c3399f28e0779128984b46877e183f28df47ad74d9d328dd09bd21fedcbf13c2",
                 ),
                 (
                     "collect_kio_files",
-                    "706c3b86021469e740092bab43a2880678f8bcfa2cc78d471e6e2e599761d1dd",
+                    "86e5317ebee6a75a370fe2195e63570390f9d6a08aa21a968bbb065eb920cd0f",
                 ),
                 (
                     "collect_current_kio_files",
-                    "2e31d24c5917ae24e4183b8996c6d77f92caeb3a9f68e72eb63a057228a00385",
+                    "de94131fe6d4864243918073f90613afe230e7788317bcdbb49e8018e9e6fdb1",
+                ),
+            ],
+        ),
+        (
+            "file_kind/sources.rs",
+            &[
+                (
+                    "visits",
+                    "92d7ac8a61fbb260b5562d5a9338bfbaec3e97cb5b93bc76c7c427369dd0c8c5",
+                ),
+                (
+                    "includes",
+                    "9098be0661bf4ece87557620febe75cd9baf8196334e51452c922bf40824ba6b",
                 ),
             ],
         ),
@@ -84,6 +113,14 @@ fn check_sources(subject: &Subject) -> Result {
             "lsp/state.rs",
             &[
                 (
+                    "manifest_path",
+                    "e3a30ac9b2fc294207dd41b6bfd8e1ea01196d684a52d9716c2116dacc0db1c9",
+                ),
+                (
+                    "declared_root",
+                    "45504a63dfd95dca1c762aa4246b52f52d761f43e7d6f7c7d28c053bc37c79d0",
+                ),
+                (
                     "open_sources",
                     "356d34ccef1025e8f9ec57fe5df99808d26751fa945c78329025419acb374ea7",
                 ),
@@ -101,7 +138,7 @@ fn check_sources(subject: &Subject) -> Result {
                 ),
                 (
                     "entry_sources_are_current",
-                    "84abf01c9896b03117492760d582e9676acdbf486a785eebaf314a338e602e3f",
+                    "8f4a7993dfbe6ac886b8cca1546e5619edb6b06d4e2978489484879bc6288e6b",
                 ),
                 (
                     "entry_covers_uri",

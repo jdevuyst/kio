@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn prime_pipeline_lowers_a_kio_prime_module() {
         // Per `specs/package.md` § Module-name rules, the declared
-        // segments equal the file's path relative to the package root.
+        // segments match the module path under the selected source root.
         let source = r#"mod x/main;
 
 fn id[A](x: A) -> A { x }

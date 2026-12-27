@@ -507,6 +507,7 @@ fn projected_function_constructor_preserves_closed_and_open_semantic_domains() {
         panic!("open function shell")
     };
     let arrow = crate::pass::typecheck_core::apply::fills::projected_type_arrow(
+        &crate::normalization::EvalCtx::new(),
         &proof,
         &projected_value(open),
         &projected_value(closed),

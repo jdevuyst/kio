@@ -1254,7 +1254,7 @@ impl RuntimeCallbackAdapter<'_> {
                     return RuntimeCallbackTransport::public();
                 };
                 let arg = Self::typed_field(term, arg);
-                let ty = fn_value.ty.instantiate_forall(&arg).unwrap_or_else(|| {
+                let ty = fn_value.ty.instantiate_forall(&arg).unwrap_or_else(|_| {
                     unreachable!(
                         "authenticated recursive callback type application lost its forall"
                     )
@@ -3796,6 +3796,7 @@ pub struct EvalCtx<'m> {
     pub qualified_fn_defs: QualifiedFnMap<'m>,
     package: Option<&'m EvalPackage>,
     root_module: Option<&'m Module<EvalPhase>>,
+    later_constructors: Option<&'m artifact::LaterConstructors>,
     module_fn_index: Mutex<HashMap<usize, ModuleFnIndex<'m>>>,
     module_newtype_index: Mutex<HashMap<usize, ModuleNewtypeIndex>>,
     identity_alias_newtypes: OnceLock<crate::pass::resolve::IdentityAliasNewtypeIndex>,
@@ -3830,6 +3831,7 @@ impl<'m> EvalCtx<'m> {
             qualified_fn_defs: HashMap::new(),
             package: None,
             root_module: None,
+            later_constructors: None,
             module_fn_index: Mutex::new(HashMap::new()),
             module_newtype_index: Mutex::new(HashMap::new()),
             identity_alias_newtypes: OnceLock::new(),
@@ -7054,24 +7056,10 @@ fn type_instantiate_err(message: impl Into<String>) -> Value {
 
 fn type_instantiate_value(scheme: &ReflectedType, arg: &ReflectedType, ctx: &EvalCtx<'_>) -> Value {
     let unfolded = unfold_reflected_carrier(scheme, ctx);
-    let Type::Forall { param, .. } = unfolded.as_type() else {
-        return type_instantiate_err(format!(
-            "__type_instantiate__ expected a forall type, got `{}`",
-            crate::pass::typecheck_core::display_type(scheme.as_type())
-        ));
-    };
-    if param.effective_kind().arity() > 0 && !matches!(arg.as_type(), Type::Path { .. }) {
-        return type_instantiate_err(format!(
-            "__type_instantiate__ cannot substitute structural type `{}` for higher-kinded binder `{}`",
-            crate::pass::typecheck_core::display_type(arg.as_type()),
-            param.name
-        ));
+    match unfolded.instantiate_forall(arg) {
+        Ok(ty) => type_instantiate_ok(ty),
+        Err(reason) => type_instantiate_err(reason.diagnostic(scheme.as_type(), arg.as_type())),
     }
-    type_instantiate_ok(
-        unfolded
-            .instantiate_forall(arg)
-            .expect("validated forall root"),
-    )
 }
 
 fn eval_refl_type_free_bare_heads(ty: &Type<EvalPhase>) -> HashSet<String> {
@@ -7167,7 +7155,7 @@ fn unfold_canonical_refl_type(ty: &Type<EvalPhase>, ctx: &EvalCtx<'_>) -> Type<E
     out
 }
 
-fn unfold_reflected_carrier(ty: &ReflectedType, ctx: &EvalCtx<'_>) -> ReflectedType {
+pub(crate) fn unfold_reflected_carrier(ty: &ReflectedType, ctx: &EvalCtx<'_>) -> ReflectedType {
     let unfolded = ownership::Owned::new(unfold_canonical_refl_type(ty.as_type(), ctx));
     let original = ReflectionTypeKey::new(ty.as_type());
     let expanded = ReflectionTypeKey::new(&unfolded);
@@ -7409,6 +7397,11 @@ fn package_host_types<'m>(ctx: &EvalCtx<'m>) -> Vec<(&'m str, &'m HostType<EvalP
                 out.push((module_path, host_type));
             }
         }
+        if module_path == ctx.module_path
+            && let Some(later) = ctx.later_constructors
+        {
+            out.extend(later.hosts.iter().map(|host| (module_path, host)));
+        }
     }
     out
 }
@@ -7627,13 +7620,32 @@ fn reflection_term_host_convert_value(
     converters: &Value,
     value: &Value,
     ctx: &EvalCtx<'_>,
+    #[cfg(feature = "surface")] proof: Option<
+        &crate::pass::typecheck_core::apply::fills::MarkedComptimeProof,
+    >,
 ) -> Option<Value> {
+    #[cfg(feature = "surface")]
+    use crate::pass::typecheck_core::apply::fills;
     use reflection_bindings::TypeChild;
+
+    // A determined type does not imply a closed term. A fills implementation
+    // can receive a recipe for a caller argument whose body still needs checking.
+    let operand_type = |operand: &Value| {
+        #[cfg(feature = "surface")]
+        if let Value::Projected(term) = operand {
+            let ty = fills::projected_term_type(proof?, term).ok()?;
+            let Value::ReflType(ty) = closed_projected_value(&ty, proof?, ctx)? else {
+                return None;
+            };
+            return Some(ty);
+        }
+        Some(as_checked_term_ref(operand)?.ty.clone())
+    };
     let string_ty = reflected_type_carrier(string_ty)?;
     let source_ty = reflected_type_carrier(source_ty)?;
-    let converters = as_checked_term(converters)?;
-    let value = as_checked_term(value)?;
-    for ty in [string_ty, source_ty, &converters.ty, &value.ty] {
+    let supplied = operand_type(converters)?;
+    let input = operand_type(value)?;
+    for ty in [string_ty, source_ty, &supplied, &input] {
         if reflection_bindings::require_determined(ty).is_err() {
             return Some(incomplete_observation_fault(
                 ComptimeBuiltin::TermHostConvert,
@@ -7647,48 +7659,71 @@ fn reflection_term_host_convert_value(
         .copied()
         .map(|(module, host)| host_converter_carrier(module, host, string_ty))
         .collect();
-    if !checked_reflected_type_equiv(
-        &converters,
-        &reflected_product_type(&converter_types),
-        ComptimeBuiltin::TermHostConvert,
-        ctx,
-    ) {
+    let mut packet = reflected_product_type(&converter_types);
+    if !reflected_types_agree(&supplied, &packet, ComptimeBuiltin::TermHostConvert, ctx) {
         return None;
     }
-    let value_type = unfold_reflected_carrier(&value.ty, ctx);
-    let (index, _host, args) = match_host_type(value_type.as_type(), &host_types, ctx)?;
-    let mut converter = Value::CheckedTerm(project_reflected_product_slot(
-        converters,
-        &converter_types,
-        index,
-    )?);
-    for index in 0..args.len() {
-        converter = reflection_term_type_app_value(
-            &converter,
-            &Value::ReflType(value_type.child(TypeChild::Argument(index))),
-            ctx,
-        )?;
-    }
-    let converter = as_checked_term(&converter)?;
-    let (domain, result) = reflected_function_types(&converter.ty, ctx)?;
-    if !checked_reflected_type_equiv(&value, &domain, ComptimeBuiltin::TermHostConvert, ctx) {
-        return None;
-    }
-    let expected_result = unfold_reflected_carrier(string_ty, ctx);
-    match reflection_bindings::type_correspondence(&result, &expected_result) {
-        Ok(reflection_bindings::TypeComparison::Equal) => {}
-        Ok(reflection_bindings::TypeComparison::Different) => return None,
-        _ => {
-            return Some(incomplete_observation_fault(
-                ComptimeBuiltin::TermHostConvert,
+    let input = unfold_reflected_carrier(&input, ctx);
+    let (index, _host, args) = match_host_type(input.as_type(), &host_types, ctx)?;
+    let mut converter = converters.clone();
+    for offset in 0..converter_types.len() - 1 {
+        let left = offset == index;
+        let product = Value::ReflType(packet.clone());
+        converter = match &converter {
+            #[cfg(feature = "surface")]
+            Value::Projected(_) => projected_value(
+                fills::projected_intrinsic_product_projection(
+                    ctx, proof?, &product, &converter, left,
+                )
+                .ok()?,
+            ),
+            _ => reflection_intrinsic_projection_value(
+                if left {
+                    "__intrinsic_fst__"
+                } else {
+                    "__intrinsic_snd__"
+                },
+                &product,
+                &converter,
                 ctx,
-            ));
+            )?,
+        };
+        if left {
+            break;
         }
+        packet = packet.child(TypeChild::Right);
+    }
+    for index in 0..args.len() {
+        let arg = Value::ReflType(input.child(TypeChild::Argument(index)));
+        converter = match &converter {
+            #[cfg(feature = "surface")]
+            Value::Projected(_) => {
+                projected_value(fills::projected_term_type_app(ctx, proof?, &converter, &arg).ok()?)
+            }
+            _ => reflection_term_type_app_value(&converter, &arg, ctx)?,
+        };
+    }
+    let (domain, result) = reflected_function_types(&operand_type(&converter)?, ctx)?;
+    if !reflected_types_agree(&input, &domain, ComptimeBuiltin::TermHostConvert, ctx)
+        || !reflected_types_agree(&result, string_ty, ComptimeBuiltin::TermHostConvert, ctx)
+    {
+        return None;
+    }
+    #[cfg(feature = "surface")]
+    if matches!(&converter, Value::Projected(_)) || matches!(value, Value::Projected(_)) {
+        let signature = reflection_binary_type_value(
+            ComptimeBuiltin::TypeArrow,
+            &Value::ReflType(domain),
+            &Value::ReflType(string_ty.clone()),
+        )?;
+        return Some(projected_value(
+            fills::projected_term_call(ctx, proof?, &signature, &converter, value).ok()?,
+        ));
     }
     reflected_checked_value(
         ProjectedTermConstruction::Call {
-            fn_value: converter,
-            arg_packet: value,
+            fn_value: as_checked_term(&converter)?,
+            arg_packet: as_checked_term(value)?,
         },
         string_ty.clone(),
     )
@@ -7888,54 +7923,6 @@ pub(crate) fn fresh_checked_term_value_name(prefix: &str) -> String {
     format!("_{name}__")
 }
 
-fn project_reflected_product_slot(
-    mut value: EvalRef<CheckedTerm>,
-    slots: &[ReflectedType],
-    index: usize,
-) -> Option<EvalRef<CheckedTerm>> {
-    if index >= slots.len() {
-        return None;
-    }
-    if slots.len() == 1 {
-        return Some(value);
-    }
-    let mut suffixes = Vec::with_capacity(slots.len());
-    suffixes.push(slots.last()?.clone());
-    for slot in slots[..slots.len() - 1].iter().rev() {
-        let Value::ReflType(next) = reflection_binary_type_value(
-            ComptimeBuiltin::TypeProduct,
-            &Value::ReflType(slot.clone()),
-            &Value::ReflType(suffixes.last()?.clone()),
-        )?
-        else {
-            unreachable!()
-        };
-        suffixes.push(next);
-    }
-    for offset in 0..slots.len() - 1 {
-        let left = &slots[offset];
-        let right = &suffixes[slots.len() - offset - 2];
-        let mut builder = reflection_bindings::ReflectionTypeBuilder::new([left, right]);
-        let left_ty = builder.import(left).take();
-        let right_ty = builder.import(right).take();
-        let select_left = offset == index;
-        let result = type_traversal::clone_type(if select_left { &left_ty } else { &right_ty });
-        value = EvalRef::new(CheckedTerm::from_reflected_node(
-            CheckedTermNode::IntrinsicProjection {
-                intrinsic: if select_left { "__fst__" } else { "__snd__" }.into(),
-                left_ty,
-                right_ty,
-                value,
-            },
-            builder.finish(result),
-        ));
-        if select_left {
-            break;
-        }
-    }
-    Some(value)
-}
-
 fn checked_product_packet(terms: &[EvalRef<CheckedTerm>]) -> EvalRef<CheckedTerm> {
     let Some((last, rest)) = terms.split_last() else {
         return EvalRef::new(CheckedTerm::new(
@@ -8011,7 +7998,16 @@ fn checked_reflected_type_equiv(
     builtin: ComptimeBuiltin,
     ctx: &EvalCtx<'_>,
 ) -> bool {
-    let actual = unfold_reflected_carrier(&term.ty, ctx);
+    reflected_types_agree(&term.ty, expected, builtin, ctx)
+}
+
+fn reflected_types_agree(
+    actual: &ReflectedType,
+    expected: &ReflectedType,
+    builtin: ComptimeBuiltin,
+    ctx: &EvalCtx<'_>,
+) -> bool {
+    let actual = unfold_reflected_carrier(actual, ctx);
     let expected = unfold_reflected_carrier(expected, ctx);
     match reflection_bindings::type_correspondence(&actual, &expected) {
         Ok(reflection_bindings::TypeComparison::Equal) => true,
@@ -8137,6 +8133,122 @@ fn reflection_term_type_app_value_owned(
     reflection_term_type_app_value(&fn_value, &arg, ctx).ok_or_else(|| vec![fn_value, arg])
 }
 
+// The surface grammar gives a type parameter a sequence of ordinary
+// arguments. Count them without constructing a kind tree for live variables.
+fn parameter_arity(param: &TypeParam) -> usize {
+    let mut kind = param.kind.as_deref();
+    let mut arity = 0;
+    while let Some(crate::ast::Kind::Arrow(_, result)) = kind {
+        kind = Some(result);
+        arity += 1;
+    }
+    arity
+}
+
+/// Check the known part of a reflected argument before a macro can inspect
+/// the resulting term. A recipe may contain opaque goals. Unlike source
+/// checking, this walk cannot consult or update the caller's inference state.
+pub(crate) fn reflected_kinds_fit<P: crate::ast::Phase>(
+    param: &TypeParam,
+    argument: &Type<P>,
+    environment: &ReflectionEnvironment,
+    ctx: &EvalCtx<'_>,
+) -> bool {
+    enum Work<'a, P: crate::ast::Phase> {
+        Check(&'a Type<P>, usize),
+        Leave,
+    }
+
+    let heads = ReflectedHeads::new(ctx, environment);
+    let mut bound = Vec::<&TypeParam>::new();
+    let mut pending = vec![Work::Check(argument, parameter_arity(param))];
+    while let Some(task) = pending.pop() {
+        let Work::Check(ty, expected) = task else {
+            bound.pop();
+            continue;
+        };
+        match ty {
+            Type::Goal { .. } | Type::Infer { .. } => continue,
+            Type::Path { segments, args, .. } => {
+                let lexical = match segments.as_slice() {
+                    [name] => bound
+                        .iter()
+                        .rev()
+                        .find(|p| p.name == name.as_str())
+                        .map(|p| ReflectedHead::Variable(parameter_arity(p))),
+                    _ => None,
+                };
+                let Some(head) = lexical.or_else(|| heads.get(segments)) else {
+                    continue;
+                };
+                if head.arity().checked_sub(args.len()) != Some(expected) {
+                    return false;
+                }
+                // Type parameter domains are ordinary types. A remaining
+                // higher-kinded slot cannot fill one, even at the same arity.
+                if (args.len()..head.arity()).any(|i| head.domain_arity(i) != 0) {
+                    return false;
+                }
+                for (i, arg) in args.iter().enumerate() {
+                    pending.push(Work::Check(arg, head.domain_arity(i)));
+                }
+            }
+            _ if expected != 0 => return false,
+            Type::Unit { .. } | Type::Bottom { .. } => {}
+            Type::Product { left, right, .. }
+            | Type::Sum { left, right, .. }
+            | Type::Function {
+                param: left,
+                ret: right,
+                ..
+            } => {
+                pending.extend([Work::Check(left, 0), Work::Check(right, 0)]);
+            }
+            Type::Forall { .. } => {
+                use crate::pass::typecheck_core::kind_scheme::{
+                    CompleteScheme, SchemeFrontier, classify_complete_scheme,
+                };
+                // Enter the whole prefix once. A higher-kinded binder needs
+                // a function at the end of that prefix, even when the term
+                // being checked will be discarded by the macro.
+                let mut needs_function = false;
+                let mut tail = ty;
+                let summary = classify_complete_scheme(ty, |node| {
+                    if let Type::Forall { param, body, .. } = node {
+                        needs_function |= parameter_arity(param) != 0;
+                        bound.push(param);
+                        pending.push(Work::Leave);
+                        return Ok::<_, std::convert::Infallible>(SchemeFrontier::Continue(
+                            body.as_ref(),
+                        ));
+                    }
+                    tail = node;
+                    Ok(match node {
+                        Type::Function { .. } => SchemeFrontier::Complete,
+                        Type::Infer { .. } | Type::Goal { .. } => SchemeFrontier::Deferred,
+                        _ => SchemeFrontier::Incomplete,
+                    })
+                })
+                .expect("classifying a reflected scheme cannot fail");
+                if needs_function && summary == CompleteScheme::Incomplete {
+                    return false;
+                }
+                pending.push(Work::Check(tail, 0));
+            }
+        }
+    }
+    true
+}
+
+pub(crate) fn reflected_argument_fits(
+    param: &TypeParam,
+    argument: &ReflectedType,
+    ctx: &EvalCtx<'_>,
+) -> bool {
+    let expanded = ownership::Owned::new(unfold_canonical_refl_type(argument.as_type(), ctx));
+    reflected_kinds_fit(param, &expanded, &argument.environment, ctx)
+}
+
 fn reflection_term_type_app_value(
     fn_value: &Value,
     arg: &Value,
@@ -8145,7 +8257,13 @@ fn reflection_term_type_app_value(
     let term = as_checked_term(fn_value)?;
     let scheme = unfold_reflected_carrier(&term.ty, ctx);
     let arg = reflected_type_carrier(arg)?.clone();
-    let result = scheme.instantiate_forall(&arg)?;
+    let Type::Forall { param, .. } = scheme.as_type() else {
+        return None;
+    };
+    if !reflected_argument_fits(param, &arg, ctx) {
+        return None;
+    }
+    let result = scheme.instantiate_forall(&arg).ok()?;
     reflected_checked_value(ProjectedTermConstruction::TypeApp { term, arg }, result)
 }
 
@@ -8254,15 +8372,15 @@ fn projected_builtin_class(builtin: ComptimeBuiltin) -> ProjectedBuiltinClass {
         | TypeError
         | StructuralRecur
         | ComptimeIfThenElse => ProjectedHelperClass::ContextInsensitive,
-        TypeHostConverters | TypeEqual | TypeDisplay | TypeShortName | TermHostConvert => {
+        TypeHostConverters | TypeEqual | TypeDisplay | TypeShortName => {
             ProjectedHelperClass::GoalFreeOnly
         }
         ReflectType | TypeView | TypeArityFn | TypeIsHost | TypeIsProductRoot | TypeIsSumRoot
         | TypeUnit | TypeBottom | TypeProduct | TypeSum | TypeArrow | TypeForall | TypeVarFn
         | TypeNameType | TypeApply | TypeInstantiate | TypeProductSpineFold | TypeSumSpineFold
         | TypeArgsFold | TypeForallPrefixFold | TermType | TermLet | TermFn | TermCall
-        | TermTypeFn | TermTypeApp | TermUnit | IntrinsicPair | IntrinsicFst | IntrinsicSnd
-        | IntrinsicLeft | IntrinsicRight | IntrinsicEither | IntrinsicAbsurd
+        | TermHostConvert | TermTypeFn | TermTypeApp | TermUnit | IntrinsicPair | IntrinsicFst
+        | IntrinsicSnd | IntrinsicLeft | IntrinsicRight | IntrinsicEither | IntrinsicAbsurd
         | IntrinsicIfThenElse | IntrinsicAnd | IntrinsicOr => ProjectedHelperClass::FocusStructural,
     };
     ProjectedBuiltinClass::Helper(helper)
@@ -8447,57 +8565,98 @@ fn reflection_intrinsic_absurd_value(
     )
 }
 
-fn specialization_nominal_kind(
-    segments: &[PathSegment],
-    ctx: &EvalCtx<'_>,
-) -> Option<crate::ast::Kind> {
-    fn declaration_kind(
-        declaration: crate::pass::resolve::TopLevelDeclaration<'_, EvalPhase>,
-        name: &str,
-    ) -> Option<crate::ast::Kind> {
-        let params = if let Some(newtype) = declaration.newtype().filter(|item| item.name == name) {
-            &newtype.type_params
-        } else {
-            let host = declaration.host_type().filter(|item| item.name == name)?;
-            &host.type_params
-        };
-        Some(
-            params
-                .iter()
-                .rev()
-                .fold(crate::ast::Kind::Star, |kind, param| {
-                    crate::ast::Kind::Arrow(Box::new(param.effective_kind()), Box::new(kind))
-                }),
-        )
-    }
+enum ReflectedHead<'a> {
+    Variable(usize),
+    Nominal(&'a [TypeParam]),
+    Later(&'a [usize]),
+}
 
-    let (name, module_segments) = segments.split_last()?;
-    let in_module = |module: &Module<EvalPhase>| {
-        (module.path.segments.as_slice() == module_segments)
-            .then(|| {
-                let mut kind = None;
-                for item in &module.items {
-                    crate::pass::resolve::for_each_item_declaration(item, |declaration| {
-                        if kind.is_none() {
-                            kind = declaration_kind(declaration, name.as_str());
-                        }
-                    });
-                    if kind.is_some() {
-                        break;
-                    }
-                }
-                kind
-            })
-            .flatten()
-    };
-    if let Some(package) = ctx.package {
-        for (_, entry) in package.modules() {
-            if let Some(kind) = in_module(&entry.module) {
-                return Some(kind);
-            }
+impl ReflectedHead<'_> {
+    fn arity(&self) -> usize {
+        match self {
+            Self::Variable(n) => *n,
+            Self::Nominal(params) => params.len(),
+            Self::Later(params) => params.len(),
         }
     }
-    ctx.root_module.and_then(in_module)
+
+    fn domain_arity(&self, index: usize) -> usize {
+        match self {
+            Self::Variable(_) => 0,
+            Self::Nominal(params) => parameter_arity(&params[index]),
+            Self::Later(params) => params[index],
+        }
+    }
+
+    fn kind(&self) -> crate::ast::Kind {
+        use crate::ast::Kind;
+        (0..self.arity()).rev().fold(Kind::Star, |result, index| {
+            Kind::Arrow(
+                Box::new(Kind::arrow_chain(self.domain_arity(index))),
+                Box::new(result),
+            )
+        })
+    }
+}
+
+fn reflected_constructor<P: crate::ast::Phase>(
+    declaration: crate::pass::resolve::TopLevelDeclaration<'_, P>,
+) -> Option<(&str, &[TypeParam])> {
+    if let Some(newtype) = declaration.newtype() {
+        Some((&newtype.name, &newtype.type_params))
+    } else if let Some(host) = declaration.host_type() {
+        Some((&host.name, &host.type_params))
+    } else {
+        // An alias application with excess arguments survives materialization.
+        // Its declared arity still rules out that application.
+        let alias = declaration.type_alias()?;
+        Some((&alias.name, &alias.type_params))
+    }
+}
+
+pub(crate) struct ReflectedHeads<'a, 'm> {
+    provider: crate::pass::resolve::NominalProvider<'m, EvalPhase>,
+    environment: &'a ReflectionEnvironment,
+    ctx: &'a EvalCtx<'m>,
+}
+
+impl<'a, 'm> ReflectedHeads<'a, 'm> {
+    pub(crate) fn new(ctx: &'a EvalCtx<'m>, environment: &'a ReflectionEnvironment) -> Self {
+        Self {
+            provider: crate::pass::resolve::NominalProvider::new(ctx.root_module, ctx.package),
+            environment,
+            ctx,
+        }
+    }
+
+    pub(crate) fn kind(&self, segments: &[PathSegment]) -> Option<crate::ast::Kind> {
+        self.get(segments).map(|head| head.kind())
+    }
+
+    fn get(&self, segments: &[PathSegment]) -> Option<ReflectedHead<'m>> {
+        use crate::pass::resolve::NominalSelection;
+
+        // Bare names refer to captured binders or builtin types. A same-named
+        // declaration elsewhere in the package must not capture them.
+        if let [head] = segments {
+            if let Some(variable) = self.environment.get(head.as_str()) {
+                return Some(ReflectedHead::Variable(variable.arity));
+            }
+            return ComptimeBuiltin::from_public_name(head.as_str())
+                .filter(|builtin| builtin.is_type_name())
+                .map(|_| ReflectedHead::Nominal(&[]));
+        }
+        if let NominalSelection::Selected(selected) =
+            self.provider.select(self.provider.root(), segments, true)
+        {
+            let (_, params) = reflected_constructor(selected.declaration)?;
+            return Some(ReflectedHead::Nominal(params));
+        }
+        let name = segments.last()?.as_str();
+        let params = self.ctx.later_constructors?.parameters.get(name)?;
+        host_type_path_matches(segments, &self.ctx.module_path, name)
+            .then_some(ReflectedHead::Later(params))
+    }
 }
 
 fn specialization_nominal_kinds(
@@ -8511,22 +8670,21 @@ fn specialization_nominal_kinds(
         ty: &Type<EvalPhase>,
         bound: &mut HashMap<String, usize>,
         kinds: &mut HashMap<Vec<String>, crate::ast::Kind>,
-        ctx: &EvalCtx<'_>,
-        environment: &reflection_bindings::ReflectionEnvironment,
+        heads: &ReflectedHeads<'_, '_>,
     ) -> Result<(), String> {
         match ty {
             Type::Unit { .. } | Type::Bottom { .. } => Ok(()),
             Type::Function { param, ret, .. } => {
-                collect(param, bound, kinds, ctx, environment)?;
-                collect(ret, bound, kinds, ctx, environment)
+                collect(param, bound, kinds, heads)?;
+                collect(ret, bound, kinds, heads)
             }
             Type::Product { left, right, .. } | Type::Sum { left, right, .. } => {
-                collect(left, bound, kinds, ctx, environment)?;
-                collect(right, bound, kinds, ctx, environment)
+                collect(left, bound, kinds, heads)?;
+                collect(right, bound, kinds, heads)
             }
             Type::Forall { param, body, .. } => {
                 *bound.entry(param.name.clone()).or_default() += 1;
-                let result = collect(body, bound, kinds, ctx, environment);
+                let result = collect(body, bound, kinds, heads);
                 let count = bound
                     .get_mut(&param.name)
                     .expect("specialization binder stack lost its top entry");
@@ -8538,7 +8696,7 @@ fn specialization_nominal_kinds(
             }
             Type::Path { segments, args, .. } => {
                 for arg in args {
-                    collect(arg, bound, kinds, ctx, environment)?;
+                    collect(arg, bound, kinds, heads)?;
                 }
                 if segments.len() == 1 && bound.contains_key(segments[0].as_str()) {
                     return Ok(());
@@ -8547,15 +8705,7 @@ fn specialization_nominal_kinds(
                     .iter()
                     .map(|segment| segment.name.clone())
                     .collect::<Vec<_>>();
-                let kind = (if let [head] = segments.as_slice() {
-                    environment
-                        .get(head.as_str())
-                        .map(|variable| crate::ast::Kind::arrow_chain(variable.arity))
-                } else {
-                    None
-                })
-                .or_else(|| specialization_nominal_kind(segments, ctx))
-                .ok_or_else(|| {
+                let kind = heads.kind(segments).ok_or_else(|| {
                     format!(
                         "__term_specialize__ could not resolve canonical type head `{}`",
                         key.join(".")
@@ -8580,13 +8730,14 @@ fn specialization_nominal_kinds(
         }
     }
 
+    let heads = ReflectedHeads::new(ctx, environment);
     let mut kinds = HashMap::new();
     let mut pattern_bound = HashMap::new();
     for param in params {
         *pattern_bound.entry(param.name.clone()).or_default() += 1;
     }
-    collect(pattern, &mut pattern_bound, &mut kinds, ctx, environment)?;
-    collect(target, &mut HashMap::new(), &mut kinds, ctx, environment)?;
+    collect(pattern, &mut pattern_bound, &mut kinds, &heads)?;
+    collect(target, &mut HashMap::new(), &mut kinds, &heads)?;
     Ok(kinds)
 }
 
@@ -8703,8 +8854,17 @@ fn term_specialize_value(
                     None,
                     prepared.environment.clone(),
                 ));
-                specialized = reflection_term_type_app_value_owned(specialized, argument, ctx)
-                    .unwrap_or_else(|_| unreachable!("the shared specialization solver produced an inapplicable type argument"));
+                let Ok(applied) = reflection_term_type_app_value_owned(specialized, argument, ctx)
+                else {
+                    return Some(value_sum_inject(
+                        2,
+                        3,
+                        Value::DiagnosticText(
+                            "__term_specialize__ produced an inapplicable type argument".to_owned(),
+                        ),
+                    ));
+                };
+                specialized = applied;
             }
             Some(value_sum_inject(0, 3, specialized))
         }
@@ -8726,8 +8886,8 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                 let [term, pattern, target] = reflection_runtime_args(builtin, args) else {
                     return None;
                 };
-                let term = projected_value_from_value(term)?;
                 let outcome = crate::pass::typecheck_core::apply::fills::specialize_projected_term(
+                    ctx,
                     proof,
                     term,
                     pattern,
@@ -8755,6 +8915,15 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                 {
                     let runtime_args = reflection_runtime_args(builtin, args);
                     match (builtin, runtime_args) {
+                        (ComptimeBuiltin::TermHostConvert, [_, _, converters, value]) => {
+                            let types = close_authenticated_projected_args(&runtime_args[..2], proof, ctx)?;
+                            if neutral_reflection_is_pending(builtin, &types, ctx) {
+                                return None;
+                            }
+                            return reflection_term_host_convert_value(
+                                &types[0], &types[1], converters, value, ctx, Some(proof),
+                            );
+                        }
                         (ComptimeBuiltin::TermType, [term]) => {
                             let term = projected_value_from_value(term)?;
                             let ty =
@@ -8765,11 +8934,11 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                             return Some(projected_value(ty));
                         }
                         (ComptimeBuiltin::TypeArityFn, [ty]) => {
-                            let ty = projected_value_from_value(ty)?;
+                            let ty = projected_value_from_value(ty)?.for_type_observation(proof, ctx)?;
                             return Some(Value::ReflTypeArity(ty.observed_outer_arity(proof)?));
                         }
                         (ComptimeBuiltin::TypeIsHost, [ty]) => {
-                            let ty = projected_value_from_value(ty)?;
+                            let ty = projected_value_from_value(ty)?.for_type_observation(proof, ctx)?;
                             let host = ty.observed_nominal_head(proof)?.is_some_and(|(segments, count)| {
                                 package_host_types(ctx).iter().any(|(module_path, host_type)| {
                                     host_type_path_matches(segments, module_path, &host_type.name)
@@ -8779,20 +8948,20 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                             return Some(predicate_value(host));
                         }
                         (ComptimeBuiltin::TypeView, [ty]) => {
-                            let ty = projected_value_from_value(ty)?;
+                            let ty = projected_value_from_value(ty)?.for_type_observation(proof, ctx)?;
                             let view =
                                 crate::pass::typecheck_core::apply::fills::projected_type_view(
-                                    proof, ty,
+                                    proof, &ty,
                                 )
                                 .ok()?;
                             return Some(projected_type_view_value(view));
                         }
                         (ComptimeBuiltin::TypeIsProductRoot, [ty])
                         | (ComptimeBuiltin::TypeIsSumRoot, [ty]) => {
-                            let ty = projected_value_from_value(ty)?;
+                            let ty = projected_value_from_value(ty)?.for_type_observation(proof, ctx)?;
                             let view =
                                 crate::pass::typecheck_core::apply::fills::projected_type_view(
-                                    proof, ty,
+                                    proof, &ty,
                                 )
                                 .ok()?;
                             let matches = match builtin {
@@ -8814,10 +8983,10 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                         ) => {
                             let ty = match builtin {
                                 ComptimeBuiltin::TypeProduct => crate::pass::typecheck_core::apply::fills::projected_type_product(
-                                    proof, left, right,
+                                    ctx, proof, left, right,
                                 ),
                                 ComptimeBuiltin::TypeSum => crate::pass::typecheck_core::apply::fills::projected_type_sum(
-                                    proof, left, right,
+                                    ctx, proof, left, right,
                                 ),
                                 _ => unreachable!("projected binary type dispatch changed builtin"),
                             }
@@ -8827,7 +8996,7 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                         (ComptimeBuiltin::TypeArrow, [params, result]) => {
                             let arrow =
                                 crate::pass::typecheck_core::apply::fills::projected_type_arrow(
-                                    proof, params, result,
+                                    ctx, proof, params, result,
                                 )
                                 .ok()?;
                             return Some(projected_value(arrow));
@@ -8835,14 +9004,14 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                         (ComptimeBuiltin::TypeApply, [head, argument]) => {
                             let applied =
                                 crate::pass::typecheck_core::apply::fills::projected_type_apply(
-                                    proof, head, argument,
+                                    ctx, proof, head, argument,
                                 )
                                 .ok()??;
                             return Some(projected_value(applied));
                         }
                         (ComptimeBuiltin::TypeInstantiate, [scheme, argument]) => {
                             let instantiated = crate::pass::typecheck_core::apply::fills::projected_type_instantiate(
-                                proof,
+                                ctx, proof,
                                 scheme,
                                 argument,
                             )
@@ -8863,6 +9032,7 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                         }
                         (ComptimeBuiltin::TermTypeApp, [term, argument]) => {
                             let applied = crate::pass::typecheck_core::apply::fills::projected_term_type_app(
+                                ctx,
                                 proof,
                                 term,
                                 argument,
@@ -8875,7 +9045,7 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                             [function_type, function, argument],
                         ) => {
                             let call =
-                                crate::pass::typecheck_core::apply::fills::projected_term_call(
+                                crate::pass::typecheck_core::apply::fills::projected_term_call(ctx,
                                     proof,
                                     function_type,
                                     function,
@@ -8885,7 +9055,7 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                             return Some(projected_value(call));
                         }
                         (ComptimeBuiltin::IntrinsicAbsurd, [bottom, result_type]) => {
-                            let absurd = crate::pass::typecheck_core::apply::fills::projected_intrinsic_absurd(
+                            let absurd = crate::pass::typecheck_core::apply::fills::projected_intrinsic_absurd(ctx,
                                 proof,
                                 bottom,
                                 result_type,
@@ -8904,7 +9074,7 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                             ComptimeBuiltin::IntrinsicFst | ComptimeBuiltin::IntrinsicSnd,
                             [product_type, value],
                         ) => {
-                            let projection = crate::pass::typecheck_core::apply::fills::projected_intrinsic_product_projection(
+                            let projection = crate::pass::typecheck_core::apply::fills::projected_intrinsic_product_projection(ctx,
                                 proof,
                                 product_type,
                                 value,
@@ -8917,7 +9087,7 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
                             ComptimeBuiltin::IntrinsicLeft | ComptimeBuiltin::IntrinsicRight,
                             [sum_type, value],
                         ) => {
-                            let injection = crate::pass::typecheck_core::apply::fills::projected_intrinsic_injection(
+                            let injection = crate::pass::typecheck_core::apply::fills::projected_intrinsic_injection(ctx,
                                 proof,
                                 sum_type,
                                 value,
@@ -9068,7 +9238,15 @@ fn reflect_leaf(builtin: ComptimeBuiltin, args: &[Value], ctx: &EvalCtx<'_>) -> 
         }
         ("__term_unit__", []) => Some(reflection_term_unit_value()),
         ("__term_host_convert__", [string_ty, source_ty, converters, value]) => {
-            reflection_term_host_convert_value(string_ty, source_ty, converters, value, ctx)
+            reflection_term_host_convert_value(
+                string_ty,
+                source_ty,
+                converters,
+                value,
+                ctx,
+                #[cfg(feature = "surface")]
+                None,
+            )
         }
         ("__intrinsic_pair__", [left, right]) => reflection_intrinsic_pair_value(left, right),
         ("__intrinsic_fst__", [product_type, value])
@@ -12330,19 +12508,15 @@ mod tests {
             };
             let (direct, direct_metrics) =
                 eval_direct_comptime_builtin(case.builtin, &invalid_args, &elaborations);
-            let mut generic_args = invalid_args;
-            if case.builtin == ComptimeBuiltin::TermTypeFn {
-                let Value::Stuck(_, operands) = &direct else {
-                    panic!("invalid type-function reflection must retain its public operands")
-                };
-                assert!(matches!(
-                    operands.first(),
-                    Some(Value::Primitive(ComptimeBuiltin::ComptimeProof))
-                ));
-                // This direct reflection retries with its public proof operand.
-                generic_args.insert(0, Value::Primitive(ComptimeBuiltin::ComptimeProof));
-            }
-            let (generic, generic_metrics) = apply_comptime_builtin(case.builtin, generic_args);
+            let Value::Stuck(_, operands) = &direct else {
+                panic!("invalid `{name}` must retain its runtime operands")
+            };
+            assert_eq!(
+                operands.len(),
+                invalid_args.len(),
+                "runtime arity of `{name}`"
+            );
+            let (generic, generic_metrics) = apply_comptime_builtin(case.builtin, invalid_args);
             assert_eq!(direct_metrics.root_eval_calls, 1, "direct invalid `{name}`");
             assert_eq!(
                 direct_metrics.apply_atom_calls, 0,
@@ -16631,7 +16805,55 @@ mod tests {
     }
 
     #[test]
-    fn proofed_compiled_term_type_fn_retries_a_projected_callback() {
+    fn nested_proofed_binders_run_each_handler_once() {
+        let (raw, fills, template) =
+            crate::pass::typecheck_core::apply::fills::specialization_term_for_test();
+        let (proof, _) = fills_capability_values(raw, fills);
+        let ctx = EvalCtx::new();
+        let Value::Data(success) = apply(
+            Value::Primitive(ComptimeBuiltin::TermSpecialize),
+            vec![
+                proof.clone(),
+                projected_value(template.clone()),
+                projected_specialization_pattern_for_test(&proof, &template),
+                refl_type_value(Type::Unit { meta: zero_meta() }),
+            ],
+            &ctx,
+        ) else {
+            panic!("specialization should return a sum")
+        };
+        let [Value::Projected(recipe)] = success.args() else {
+            panic!("expected a projected unit")
+        };
+        let mut expr = EvalExpr::Const(Value::Projected(recipe.clone()));
+        const DEPTH: usize = 7;
+        for _ in 0..DEPTH {
+            expr = EvalExpr::ProofedReflection {
+                builtin: ComptimeBuiltin::TermLet,
+                proof: EvalRef::new(EvalExpr::Local(0)),
+                direct: EvalRef::new(EvalExpr::ReflTermLet {
+                    value_type: EvalRef::new(EvalExpr::ReflTypeUnit),
+                    value: EvalRef::new(EvalExpr::ReflTermUnit),
+                    body: EvalRef::new(EvalExpr::FnExpr {
+                        function: test_eval_function(&["ignored"], expr),
+                        empty_closure_cache: Arc::new(OnceLock::new()),
+                        captured_slots: vec![0].into(),
+                    }),
+                }),
+            };
+        }
+        let metrics = Arc::new(EvalMetrics::default());
+        let value = eval_compiled_expr(
+            &expr,
+            &mut EvalSlots::root(vec![proof]),
+            &EvalCtx::new().with_metrics(metrics.clone()),
+        );
+        assert!(matches!(value, Value::Projected(_)), "{value:?}");
+        assert_eq!(metrics.snapshot().reflection_calls, DEPTH * 3);
+    }
+
+    #[test]
+    fn proofed_compiled_term_type_fn_accepts_a_projected_callback() {
         let ctx = EvalCtx::new();
         let (raw_proof, fills, template) =
             crate::pass::typecheck_core::apply::fills::specialization_term_for_test();
@@ -21131,6 +21353,24 @@ mod tests {
     }
 
     #[test]
+    fn reflected_later_constructor_requires_the_resolved_owner() {
+        let package = lowered_package(&[("owner.kio", "mod owner;")]);
+        let owner = &package.module("owner").unwrap().module;
+        let later = artifact::LaterConstructors {
+            parameters: HashMap::from([("Later".to_owned(), vec![0])]),
+            ..Default::default()
+        };
+        let mut ctx = EvalCtx::for_module(&package, owner, "owner").unwrap();
+        ctx.later_constructors = Some(&later);
+        let environment = ReflectionEnvironment::default();
+        let heads = ReflectedHeads::new(&ctx, &environment);
+        let seg = |name: &str| PathSegment::synth(name, zero_span());
+        assert_eq!(heads.get(&[seg("owner"), seg("Later")]).unwrap().arity(), 1);
+        assert!(heads.get(&[seg("other"), seg("Later")]).is_none());
+        assert!(heads.get(&[seg("Later")]).is_none());
+    }
+
+    #[test]
     fn term_specialize_resolves_closed_nominals_and_preserves_binder_order() {
         let package = lowered_package(&[
             (
@@ -24443,6 +24683,37 @@ mod tests {
     }
 
     #[test]
+    fn reflected_instantiation_rejects_an_applied_star_binder() {
+        let unit = || Type::Unit { meta: zero_meta() };
+        let scheme = Type::Forall {
+            param: TypeParam {
+                presentation: Default::default(),
+                name: "A".into(),
+                span: zero_span(),
+                kind: None,
+            },
+            body: Box::new(Type::synth_path(
+                vec!["A".into()],
+                vec![unit()],
+                zero_span(),
+            )),
+            meta: zero_meta(),
+        };
+        let result = apply(
+            Value::Primitive(ComptimeBuiltin::TypeInstantiate),
+            vec![refl_type_value(scheme), refl_type_value(unit())],
+            &EvalCtx::new(),
+        );
+        assert!(
+            matches!(&result, Value::Data(data)
+                if data.ctor() == "__right__"
+                    && matches!(data.args(), [Value::DiagnosticText(message)]
+                        if message.contains("A"))),
+            "expected a diagnostic for applying A as a constructor: {result:?}"
+        );
+    }
+
+    #[test]
     fn apply_reflection_type_instantiate_higher_kind_returns_diagnostic() {
         let scheme = Type::Forall {
             param: TypeParam {
@@ -24802,9 +25073,10 @@ mod tests {
                 zero_span(),
             )),
         );
-        let nested = projected_type_apply(&proof, &projected_value(head), &projected_value(goal))
-            .expect("a same-proof path application is authenticated")
-            .expect("a known path root must reduce");
+        let nested =
+            projected_type_apply(&ctx, &proof, &projected_value(head), &projected_value(goal))
+                .expect("a same-proof path application is authenticated")
+                .expect("a known path root must reduce");
         let nested_arguments = projected_type_arguments(&proof, &nested)
             .expect("a same-proof path is authenticated")
             .expect("a known path with an open interior must expose its arguments");
@@ -24840,6 +25112,7 @@ mod tests {
 
         assert!(
             projected_type_apply(
+                &ctx,
                 &proof,
                 &projected_value(goal.clone()),
                 &projected_value(foreign_argument),
@@ -24850,13 +25123,19 @@ mod tests {
 
         for unresolved in [&goal, &infer, &alias_goal] {
             assert!(
-                projected_type_apply(&proof, &projected_value((*unresolved).clone()), &unit_value,)
-                    .expect("an authenticated unresolved head is not malformed")
-                    .is_none(),
+                projected_type_apply(
+                    &ctx,
+                    &proof,
+                    &projected_value((*unresolved).clone()),
+                    &unit_value,
+                )
+                .expect("an authenticated unresolved head is not malformed")
+                .is_none(),
                 "an unresolved canonical head discarded its type argument"
             );
             assert!(
                 projected_type_apply(
+                    &ctx,
                     &foreign,
                     &projected_value((*unresolved).clone()),
                     &unit_value,
@@ -24880,10 +25159,14 @@ mod tests {
         }
 
         let non_path = focused_type_for_test(&proof, ReflectedType::new_trusted(unit.clone()));
-        let unchanged =
-            projected_type_apply(&proof, &projected_value(non_path.clone()), &unit_value)
-                .expect("a known unit head is authenticated")
-                .expect("a known non-path head must retain its existing no-op behavior");
+        let unchanged = projected_type_apply(
+            &ctx,
+            &proof,
+            &projected_value(non_path.clone()),
+            &unit_value,
+        )
+        .expect("a known unit head is authenticated")
+        .expect("a known non-path head must retain its existing no-op behavior");
         assert!(unchanged.same_snapshot(&non_path));
 
         let head = focused_type_for_test(
@@ -24894,10 +25177,11 @@ mod tests {
                 zero_span(),
             )),
         );
-        let nested = projected_type_apply(&proof, &projected_value(head), &projected_value(goal))
-            .expect("a same-proof path application is authenticated")
-            .expect("a known path root must reduce");
-        let applied = projected_type_apply(&proof, &projected_value(nested), &unit_value)
+        let nested =
+            projected_type_apply(&ctx, &proof, &projected_value(head), &projected_value(goal))
+                .expect("a same-proof path application is authenticated")
+                .expect("a known path root must reduce");
+        let applied = projected_type_apply(&ctx, &proof, &projected_value(nested), &unit_value)
             .expect("a same-proof nested path is authenticated")
             .expect("a known path with an open interior must remain applicable");
         assert_eq!(

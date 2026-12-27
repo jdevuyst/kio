@@ -24,7 +24,7 @@ fn replace_and_complete(
 fn structured_doc_completion_protocol_edits_and_retraction() {
     let dir = TempDir::new("doc-completion-protocol");
     dir.write("app.pkg.kio", "pkg app;\n");
-    let path = dir.write("app.kio", "mod app;\n");
+    let path = dir.write("src/app.kio", "mod app;\n");
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -93,9 +93,9 @@ fn structured_doc_completion_protocol_current_provider_scope() {
     let dir = TempDir::new("doc-completion-provider");
     dir.write("app.pkg.kio", "pkg app;\n");
     let provider = "mod app/provider;\n/// Current provider docs.\npub fn value() -> . { () }\npub type Shape = .;\nfn private() -> . { () }\n";
-    let provider_path = dir.write("app/provider.kio", provider);
+    let provider_path = dir.write("src/app/provider.kio", provider);
     let source = "mod app; import app/provider as p; import app/provider {fn value}\n/// [`p.`]\nfn documented() -> . { () }\n";
-    let path = dir.write("app.kio", source);
+    let path = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&path);
     let provider_uri = path_to_file_uri(&provider_path);
     let mut lsp = LspProcess::spawn();
@@ -164,7 +164,7 @@ fn structured_doc_completion_protocol_current_provider_scope() {
 fn structured_doc_completion_protocol_requires_module_attachment() {
     let dir = TempDir::new("doc-completion-attachment");
     dir.write("app.pkg.kio", "pkg app;\n");
-    let path = dir.write("app.kio", "mod app;\n");
+    let path = dir.write("src/app.kio", "mod app;\n");
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -203,10 +203,10 @@ fn structured_doc_imported_operator_edit_passes_batch_checker() {
         "pkg app; build { cache (); docs { md_src \".\"; html_out () } } bridge { app; app/** }",
     );
     let provider = "mod app/provider; pub fn pair(a: ., b: .) -> . { a } pub fn identity(value: .) -> . { value } pub op _ + _ { impl pair }; pub op + _ { impl identity }; op _ - _ { impl pair };";
-    let provider_path = dir.write("app/provider.kio", provider);
+    let provider_path = dir.write("src/app/provider.kio", provider);
     let source =
         "mod app; import app/provider {op _ + _}\n/// [`+`]\nfn documented() -> . { () }\n";
-    let path = dir.write("app.kio", source);
+    let path = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -264,10 +264,10 @@ fn structured_doc_completion_withholds_cross_provider_identity_collisions() {
     dir.write("app.pkg.kio", "pkg app;\n");
     let left = "mod app/left;\n/// Left declaration.\npub fn value() -> . { () }\npub fn pair(a: ., b: .) -> . { a }\npub op _ + _ { impl pair }\n";
     let right = "mod app/right;\n/// Right declaration.\npub fn value(arg: .) -> . { arg }\npub fn identity(arg: .) -> . { arg }\npub op + _ { impl identity }\n";
-    let left_path = dir.write("app/left.kio", left);
-    let right_path = dir.write("app/right.kio", right);
+    let left_path = dir.write("src/app/left.kio", left);
+    let right_path = dir.write("src/app/right.kio", right);
     let source = "mod app; import app/left as left; import app/right as right; import app/left {fn value; op _ + _}\n/// [`value`]\nfn documented() -> . { () }\n";
-    let path = dir.write("app.kio", source);
+    let path = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));

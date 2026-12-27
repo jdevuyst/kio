@@ -81,6 +81,7 @@ problem_codes! {
         SkippedUnsupportedTarget => "skipped-unsupported-target";
         SignatureDraftNetZero => "signature-draft-net-zero";
         BreakingDependencyUpdate => "breaking-dependency-update";
+        PartialDependencySelection => "partial-dependency-selection";
     }
 }
 

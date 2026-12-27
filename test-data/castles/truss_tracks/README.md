@@ -3,7 +3,7 @@
 A repair crew needs to cover three parallel lanes of a damaged rail bed.
 Which rebuild costs least, and how many ways can the crew achieve that
 price? The four surveys and requested plan numbers live in
-[main.kio](workdir/testapi/main.kio). The program reads no stdin.
+[main.kio](workdir/src/testapi/main.kio). The program reads no stdin.
 
 ## Reading a work order
 
@@ -47,15 +47,15 @@ to the same middle cell, so a complete rebuild is impossible.
 
 ## What this adds to the corpus
 
-[The solver](workdir/tracks/ledger.kio) uses frontier dynamic programming.
+[The solver](workdir/src/tracks/ledger.kio) uses frontier dynamic programming.
 Three base-three digits record how many cells in each lane still belong
 to pieces from earlier columns. The 27 profiles suffice to price aligned
 joints and extend each partial layout. Working backward from an empty
 final profile gives both the count of all completions and the count
 attaining the minimum. Arrays retain the winning moves in rank order.
 
-[Rank selection](workdir/tracks/rank.kio) uses mutually recursive walks
-to skip whole groups of tied completions. [Inspection](workdir/tracks/inspection.kio)
+[Rank selection](workdir/src/tracks/rank.kio) uses mutually recursive walks
+to skip whole groups of tied completions. [Inspection](workdir/src/tracks/inspection.kio)
 stamps the chosen placements onto a fresh grid, checking bounds, supports,
 gaps, overlaps and coverage. It prices seams by comparing neighboring
 piece identities. A plan earns `verified` when this independent bill

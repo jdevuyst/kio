@@ -8,9 +8,10 @@ work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 cp -R workdir/. "$work/"
 cp omitted.input "$work/before.pkg.kio"
 cd "$work"
-mv testapi.input testapi.kio
-mv testapi/io.input testapi/io.kio
-mv testapi/main.input testapi/main.kio
+mkdir -p src/testapi
+mv testapi.input src/testapi.kio
+mv testapi/io.input src/testapi/io.kio
+mv testapi/main.input src/testapi/main.kio
 
 "$KIO_BIN" test >/dev/null
 "$KIO_BIN" build "$KIO_TARGET" >/dev/null

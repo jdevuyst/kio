@@ -46,7 +46,10 @@ A dangling spec or POC link is a finding (the case study points a reader at cont
 
 ## 3. `docs ⊆ POC` — nothing documented is absent from the POC
 
-This is the load-bearing check. Every Kio identifier a case study presents as belonging to the package — types, functions, macros, operators, labels — must exist in the backing package's `workdir/` sources. The case study is a read-through of the POC, not a place to invent or rename API.
+Check each identifier the case study attributes to the POC against the
+package that declares it. Look in `workdir/src/` for the library and
+`workdir/demo/src/` for its demo when present. A name found only in
+`deps/` or another package does not establish that the POC declares it.
 
 The high-signal classes to verify:
 
@@ -55,28 +58,12 @@ The high-signal classes to verify:
   POC. A harness can supply a helper absent from the package or give it
   different behavior. Verify the example against the backing code and
   flag either discrepancy.
-- **Named declarations in prose and `text` fences.** A case study also quotes `equiv` laws and type / fn signatures in non-validated `text` fences. Each top-level declaration name those quote (`fn <name>`, `type <name>`, `equiv <name>`, `op` pattern, `pub macro <name>`) must appear in the backing package. Spot-check by extracting the declaration names the page quotes and grepping the package:
-
-```sh
-# For docs/poc/<x>.md, every `equiv <name>` quoted in the page must exist in the POC.
-page=docs/poc/<x>.md
-topic=<x>
-grep -oE '^equiv [A-Za-z_][A-Za-z0-9_]*' "$page" | sort -u | while read -r _ name; do
-  grep -rqE "^equiv $name\\b" "test-data/poc/$topic/workdir" \
-    || printf 'docs ⊄ POC: equiv %s quoted in %s not found in package\n' "$name" "$page"
-done
-
-# Likewise top-level fn / type / macro names the page quotes inside kio/text fences.
-grep -oE '\b(fn|type|pub macro) [A-Za-z_][A-Za-z0-9_]*' "$page" | sort -u | while read -r kind name; do
-  grep -rqE "(^|\\bpub )$kind $name\\b" "test-data/poc/$topic/workdir" \
-    || printf 'docs ⊄ POC: %s %s quoted in %s not found in package\n' "$kind" "$name" "$page"
-done
-```
-
-Compact type declarations have entry names inside braces; inspect those entries separately because this grep only finds named declaration heads.
-
-A name the case study presents as the package's that the package does not declare is a `docs ⊄ POC` violation. (Filter false positives: a name introduced only as an *illustrative* generic — `A`, `B`, `T` type binders, a lambda parameter — is not a package declaration; the grep above keys on declaration leads, not every identifier.) When a violation is real, the fix is to correct the prose to match the POC, never to reshape the POC to match the prose.
-
+- **Named declarations in prose and `text` fences.** Locate each quoted
+  function, type, macro, operator pattern and `equiv` law in the module
+  the page describes. Include names inside compact type declarations.
+  Distinguish a declaration from an import or a use. Illustrative names,
+  type parameters and lambda bindings need no matching top-level item.
+  When the prose attributes a name to the wrong package, correct the prose.
 - **`equiv` laws quoted verbatim.** When a case study shows an `equiv` block in a `text` fence claiming it is the package's law, the block must match the package's source. A reworded or simplified law is a `⊄` violation — it misrepresents what `kio test` actually discharges.
 
 ## 4. The POC's headline public surface is covered

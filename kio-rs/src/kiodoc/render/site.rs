@@ -27,8 +27,7 @@ pub struct Site {
     pub package_name: String,
     /// One page per `.kio` module, sorted by module path.
     pub modules: Vec<ModulePage>,
-    /// The package-boundary page — `None` when the package has no
-    /// `*.pkg.kio`.
+    /// The package-boundary page, when the package file parses.
     pub package_boundary: Option<PackageBoundaryPage>,
     /// Mirrored tutorial / guide pages from the markdown source
     /// tree, sorted by relative path.
@@ -210,6 +209,29 @@ impl std::fmt::Display for SiteError {
 /// resolves. A `.kio` file that fails to parse here is skipped
 /// rather than erroring — `kio doc check` is the gate.
 pub fn build_site(package_root: &Path, md_dir: &Path) -> Result<Site, SiteError> {
+    let path = crate::package_collection::find_package_file(package_root).ok();
+    let stem = path
+        .as_deref()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .and_then(crate::file_kind::package_stem);
+    let manifest = path
+        .as_deref()
+        .and_then(|path| super::read_manifest_file(path).ok());
+    build_with_manifest(
+        package_root,
+        md_dir,
+        stem,
+        manifest.as_ref().map(|m| &m.package),
+    )
+}
+
+pub(super) fn build_with_manifest(
+    package_root: &Path,
+    md_dir: &Path,
+    package_name: Option<&str>,
+    package: Option<&crate::ast::PackageFile>,
+) -> Result<Site, SiteError> {
     // ---- Walk the package's .kio modules ----
     let mut kio_files: Vec<PathBuf> = Vec::new();
     crate::kiodoc::doc_comments::collect_kio_files(package_root, &mut kio_files)
@@ -254,32 +276,18 @@ pub fn build_site(package_root: &Path, md_dir: &Path) -> Result<Site, SiteError>
     }
     modules.sort_by(|a, b| a.module_path.cmp(&b.module_path));
 
-    // ---- Find and parse the package file ----
-    let mut package_name = String::new();
-    let mut package_boundary: Option<PackageBoundaryPage> = None;
-    if let Some((package_file_path, package_file_source)) = find_package_file(package_root) {
-        package_name = package_file_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .and_then(crate::file_kind::package_stem)
-            .unwrap_or("")
-            .to_owned();
-        if let Ok(package_file) =
-            crate::pass::parser::parse_package_file(&package_file_source, Some(&package_name))
-        {
-            package_boundary = Some(PackageBoundaryPage {
-                items: package_file_item_sections(&package_file, &module_asts),
-            });
-        }
-    }
-    if package_name.is_empty() {
-        // No package file — fall back to the first module-path segment.
-        package_name = modules
-            .first()
-            .and_then(|m| m.module_path.split('/').next())
-            .unwrap_or("package")
-            .to_owned();
-    }
+    let package_name = package_name
+        .map(str::to_owned)
+        .or_else(|| {
+            modules
+                .first()
+                .and_then(|m| m.module_path.split('/').next())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "package".to_owned());
+    let package_boundary = package.map(|package| PackageBoundaryPage {
+        items: package_file_item_sections(package, &module_asts),
+    });
 
     // ---- Walk the markdown tutorial tree ----
     let mut tutorials: Vec<TutorialPage> = Vec::new();
@@ -332,23 +340,6 @@ pub fn build_site(package_root: &Path, md_dir: &Path) -> Result<Site, SiteError>
     })
 }
 
-/// Find the package's `*.pkg.kio` at `package_root` and read it.
-fn find_package_file(package_root: &Path) -> Option<(PathBuf, String)> {
-    let entries = fs::read_dir(package_root).ok()?;
-    let mut hits: Vec<PathBuf> = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if crate::file_kind::is_package_file(name) {
-            hits.push(path);
-        }
-    }
-    hits.sort();
-    let path = hits.into_iter().next()?;
-    let src = fs::read_to_string(&path).ok()?;
-    Some((path, src))
-}
-
 /// Public declarations keep the same identities and source owners on both pages.
 fn package_file_item_sections(
     package_file: &crate::ast::PackageFile,
@@ -368,6 +359,26 @@ fn package_file_item_sections(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_stem_survives_invalid_metadata_in_a_read_only_site() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let read = || build_site(root, &root.join("guide")).unwrap();
+        fs::write(root.join("api.kio"), "mod api; pub fn ok() { () }").unwrap();
+        assert_eq!(read().package_name, "api");
+        fs::create_dir(root.join("src")).unwrap();
+        fs::rename(root.join("api.kio"), root.join("src/api.kio")).unwrap();
+        fs::write(root.join("demo.pkg.kio"), "pkg other;").unwrap();
+        let site = read();
+        assert_eq!(site.package_name, "demo");
+        assert!(site.package_boundary.is_none());
+        assert_eq!(site.modules[0].module_path, "api");
+        fs::write(root.join("demo.pkg.kio"), "pkg demo;").unwrap();
+        let site = read();
+        assert_eq!(site.package_name, "demo");
+        assert!(site.package_boundary.is_some());
+    }
 
     #[test]
     fn symbol_index_first_wins() {
@@ -521,7 +532,7 @@ pub type { Wrapped: . { mk; get; }; };
 
         let temp = tempfile::tempdir().expect("temporary package");
         let package_root = temp.path();
-        let module_dir = package_root.join("pkg");
+        let module_dir = package_root.join("src/pkg");
         fs::create_dir_all(&module_dir).expect("create module directory");
         fs::write(package_root.join("pkg.pkg.kio"), "pkg pkg;\n").expect("write package file");
         let provider_source = "mod pkg/syntax; pub fn combine(left: ., right: .) -> . { () } pub op _ + _ { impl combine; };

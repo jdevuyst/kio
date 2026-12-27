@@ -776,11 +776,30 @@ fn a_frontend_verdict_cannot_substitute_for_testing_a_law() {
     put("workdir/out/ignored.kio", law);
     put("workdir/.kio-cache/ignored.kio", law);
     put("workdir/main.kio", "// equiv law\n");
+    put("workdir/deps/orig/library/main.kio", law);
     p.test(&["preview", id], 0);
-    put("workdir/sub/main.kio", law);
-    for action in ["preview", "run"] {
-        assert!(p.test(&[action, id], 2).contains("requires kio test"));
+    put("workdir/library.dep.kio", "dep library;");
+    put("workdir/outside.kio", law);
+    put("workdir/deps/remapped/missing/law.kio", law);
+    put("workdir/src/example/nested.pkg.kio", "pkg nested;");
+    put("workdir/src/example/src/law.kio", law);
+    p.test(&["preview", id], 0);
+    for module in [
+        "workdir/src/out/main.kio",
+        "workdir/src/deps/orig/laws.kio",
+        "workdir/deps/remapped/library/out/main.kio",
+        "workdir/src/sub/main.kio",
+    ] {
+        put(module, law);
+        for action in ["preview", "run"] {
+            assert!(
+                p.test(&[action, id], 2).contains("requires kio test"),
+                "{module}"
+            );
+        }
+        put(module, "// no law\n");
     }
+    put("workdir/src/sub/main.kio", law);
     put("expected.exit", "14\n");
     p.test(&["preview", id], 0);
     put("expected.exit", "0\n");
@@ -2208,20 +2227,48 @@ fn tracked_macro_copies_and_links_cannot_hide_behind_rerooted_modules() {
     let p = Project::new();
     let run = ["run", "repo-lint/golden-reference-deps"];
     p.shared_pocs();
-    p.put("test-data/poc/lib/workdir/match.kio", "original");
-    p.put("test-data/poc/lib/workdir/derive.kio", "later");
+    for module in ["macro_util", "algebraic_macros", "spine_macros"] {
+        p.put(
+            &format!("test-data/poc/lib/workdir/src/{module}.kio"),
+            module,
+        );
+    }
+    p.put("test-data/poc/lib/workdir/src/match.kio", "original");
+    p.put("test-data/poc/lib/workdir/src/derive.kio", "later");
     p.put("test-data/poc/interpreter/derive.kio", "later");
-    p.put("test-data/consumer/match.kio", "rerooted");
+    p.put("test-data/consumer/demo.pkg.kio", "pkg demo;");
+    p.put("test-data/consumer/library.dep.kio", "dep library;");
+    p.put("test-data/consumer/deps/orig/library/match.kio", "original");
+    p.put(
+        "test-data/consumer/deps/remapped/library/match.kio",
+        "rerooted",
+    );
     p.git(&["add", "test-data"]);
     p.put("test-data/last case/derive.kio", "later");
     p.test(&run, 0);
+    p.put(
+        "test-data/consumer/src/deps/orig/library/match.kio",
+        "original",
+    );
+    p.put(
+        "test-data/consumer/deps/orig/undeclared/derive.kio",
+        "later",
+    );
     p.git(&["add", "test-data"]);
     let text = p.test(&run, 1);
     assert!(
         text.contains("last case") && !text.contains("dyn_load_prime"),
         "{text}"
     );
-    p.put("test-data/consumer/link", "../poc/lib/workdir/match.kio");
+    assert_eq!(
+        text.matches("byte-identical macro copy:").count(),
+        3,
+        "{text}"
+    );
+    p.put(
+        "test-data/consumer/link",
+        "../poc/lib/workdir/src/match.kio",
+    );
     p.git(&["add", "test-data/consumer/link"]);
     // Model a Git checkout that materializes a symlink as a regular file.
     let hash = p
@@ -2246,7 +2293,7 @@ fn tracked_macro_copies_and_links_cannot_hide_behind_rerooted_modules() {
     {
         let path = p.0.join("test-data/consumer/link");
         fs::remove_file(&path).unwrap();
-        std::os::unix::fs::symlink("../poc/lib/workdir/match.kio", path).unwrap();
+        std::os::unix::fs::symlink("../poc/lib/workdir/src/match.kio", path).unwrap();
         assert!(p.test(&run, 1).contains("consumer/link"));
     }
 }
@@ -3559,10 +3606,12 @@ fn castle_contract_covers_missing_cases_and_consumer_input_before_sampling() {
     put("expected.exit", "0");
     let reader = "host fn read_ascii_line  () -> ();\n";
     put("workdir/library.dep.kio", "");
-    put("workdir/library/module.kio", reader);
+    put("workdir/deps/orig/library/module.kio", reader);
+    put("workdir/deps/remapped/library/module.kio", reader);
+    put("workdir/example.kio", reader);
     put("workdir/out/temp.kio", reader);
     p.test(&preview, 0);
-    put("workdir/nested/module.kio", reader);
+    put("workdir/src/nested/module.kio", reader);
     let text = p.test(&preview, 2);
     assert!(
         text.contains("puzzle") && text.contains("input.stdin"),
@@ -3797,7 +3846,8 @@ fn dependency_verdict_requires_a_successful_refresh_and_clean_trees() {
         ("expected.exit", "0\n"),
         ("workdir/demo.pkg.kio", "build {\n target js {\n }\n}\n"),
         ("workdir/library.dep.kio", "dep library;\n"),
-        ("workdir/library/widget.kio", "original"),
+        ("workdir/deps/orig/library/widget.kio", "original"),
+        ("workdir/deps/remapped/library/widget.kio", "original"),
     ] {
         put(file, data);
     }
@@ -3823,9 +3873,10 @@ case "$*" in
     if test -e "$STAMP"; then
       case "$MODE" in
         fail) exit 30 ;;
-        change) echo changed >library/widget.kio ;;
-        extra) echo extra >library/extra.kio ;;
-        delete) rm library/widget.kio ;;
+        change) echo changed >deps/remapped/library/widget.kio ;;
+        original) echo changed >deps/orig/library/widget.kio ;;
+        extra) echo extra >deps/remapped/library/extra.kio ;;
+        delete) rm deps/orig/library/widget.kio ;;
       esac
     fi
     touch "$STAMP" ;;
@@ -3854,12 +3905,15 @@ esac
     };
     assert_eq!(trial("clean", 0, "PASS"), 2);
     assert_eq!(trial("fail", 1, "30"), 2);
-    for mode in ["change", "extra", "delete"] {
+    for mode in ["change", "original", "extra", "delete"] {
         assert_eq!(trial(mode, 1, "library"), 2);
-        put("workdir/library/widget.kio", "original");
+        put("workdir/deps/orig/library/widget.kio", "original");
+        put("workdir/deps/remapped/library/widget.kio", "original");
         if mode == "extra" {
-            fs::remove_file(p.0.join("test-data/castles/example/workdir/library/extra.kio"))
-                .unwrap();
+            fs::remove_file(
+                p.0.join("test-data/castles/example/workdir/deps/remapped/library/extra.kio"),
+            )
+            .unwrap();
         }
     }
     put("SKIP_DEP_MATERIALIZED", "");
@@ -4716,25 +4770,37 @@ fn dependency_lint_uses_head_for_trees_and_checks_ignore_rules_even_with_exempti
     };
     p.put("outside/sample.dep.kio", "");
     put("lib.dep.kio", "");
-    put("lib-other/mod.kio", "");
-    put("lib", "");
+    put("deps/remapped/lib-other/mod.kio", "");
+    put("deps/orig/lib-other/mod.kio", "");
+    put("deps/orig/lib", "");
     put(".gitignore", "lib-other/\n");
     commit();
     assert!(run(1).contains("no committed materialized tree"));
     p.put(&format!("{case}/SKIP_DEP_MATERIALIZED"), "");
     run(0);
-    put(".gitignore", "lib/\r\n");
-    assert!(run(1).contains("still ignores"));
+    put(".gitignore", "/lib/\n/orig/\n");
+    run(0);
+    for rule in ["deps/remapped/lib/", "/deps/orig/", "deps/", "lib/"] {
+        put(".gitignore", &format!("{rule}\r\n"));
+        assert!(run(1).contains("still ignores"), "{rule}");
+    }
     fs::remove_file(p.0.join(case).join("SKIP_DEP_MATERIALIZED")).unwrap();
     put(".gitignore", "");
     put("SKIP_DEP_MATERIALIZED", "");
     run(0);
-    for f in ["SKIP_DEP_MATERIALIZED", "lib"] {
+    for f in ["SKIP_DEP_MATERIALIZED", "deps/orig/lib"] {
         fs::remove_file(p.0.join(case).join("workdir/nested").join(f)).unwrap();
     }
-    put("lib/mod.kio", "");
+    put("deps/orig/lib/mod.kio", "");
     p.git(&["add", "-f", "."]);
     assert!(run(1).contains("no committed materialized tree"));
+    commit();
+    let missing = run(1).replace('\\', "/");
+    assert!(
+        missing.contains("deps/remapped/lib/") && !missing.contains("deps/orig/lib/"),
+        "{missing}"
+    );
+    put("deps/remapped/lib/mod.kio", "");
     commit();
     assert!(run(0).contains("1 dependency-bearing"));
     put("other.dep.kio", "");

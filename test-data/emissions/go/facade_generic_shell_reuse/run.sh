@@ -7,7 +7,7 @@ rm -rf \
   "$scratch/workdir/out" \
   "$scratch/workdir/namespace_alpha_extended/out" \
   "$scratch/workdir/namespace_beta/out"
-cmp "$scratch/workdir/api.kio" "$scratch/workdir/namespace_beta/api.kio" >/dev/null || {
+cmp "$scratch/workdir/src/api.kio" "$scratch/workdir/namespace_beta/src/api.kio" >/dev/null || {
   printf 'generic-shell namespace fixture: API modules differ\n' >&2
   exit 1
 }

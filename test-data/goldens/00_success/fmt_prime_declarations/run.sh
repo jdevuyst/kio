@@ -2,7 +2,7 @@
 set -eu
 
 work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
-cp workdir/main.kio workdir/defs.kio workdir/data.kio "$work/"
+cp workdir/src/main.kio workdir/src/defs.kio workdir/src/data.kio "$work/"
 for pass in 1 2; do
   (cd "$work" && "$KIO_BIN" fmt >/dev/null)
   for module in main defs data; do

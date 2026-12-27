@@ -67,17 +67,60 @@ fn compare(root: &Path, args: &[&str], input: &str) -> Output {
 
 fn package() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("src")).unwrap();
     fs::write(
         root.path().join("pkg.pkg.kio"),
         "pkg pkg;\nbuild { cache \"out/.kio-cache/\"; }\nbridge { pkg }\n",
     )
     .unwrap();
     fs::write(
-        root.path().join("pkg.kio"),
+        root.path().join("src/pkg.kio"),
         "mod pkg;\npub fn run() -> . { () }\n",
     )
     .unwrap();
     root
+}
+
+#[test]
+#[cfg(feature = "repl")]
+fn prompt_definitions_share_the_source_layout_without_writing_to_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("deps/remapped/money")).unwrap();
+    fs::write(root.join("shop.pkg.kio"), "pkg shop;\n").unwrap();
+    fs::write(
+        root.join("src/billing.kio"),
+        "mod billing;\nfn total() { () }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("money.dep.kio"),
+        "dep money; source { path \"../lib/shop.pkg.kio\" }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("deps/remapped/money/cash.kio"),
+        "mod money/cash;\npub fn pay() { () }\n",
+    )
+    .unwrap();
+    let out = compare(
+        root,
+        &["repl"],
+        "let x = ()\n:type x\n:enter billing\nlet y = total()\n:type y\n:enter money/cash\nlet z = pay()\n:type z\n:leave\n:type x\n:quit\n",
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && !text.contains("error"), "{text}");
+    for name in ["x", "y", "z"] {
+        assert!(text.contains(&format!("{name} : .")), "{text}");
+    }
+    assert_eq!(fs::read_dir(root.join("src")).unwrap().count(), 1);
+    assert_eq!(
+        fs::read_dir(root.join("deps/remapped/money"))
+            .unwrap()
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -98,13 +141,13 @@ fn timing_views_report_only_the_current_check() {
     assert!(first.contains("1 checked, 0 reused"), "{first}");
     let second = timed("--timings=modules");
     assert!(
-        second.contains("session + package cache  pkg.kio"),
+        second.contains("session + package cache  src/pkg.kio"),
         "{second}"
     );
     assert!(second.contains("0 checked, 1 reused"), "{second}");
     assert!(second.contains("--no-cache and omit --linger"), "{second}");
     fs::write(
-        root.join("pkg.kio"),
+        root.join("src/pkg.kio"),
         "mod pkg;\npub fn changed() -> . { () }\n",
     )
     .unwrap();
@@ -115,7 +158,7 @@ fn timing_views_report_only_the_current_check() {
     assert!(trace(&plain).contains("package hit"), "{plain:?}");
     assert!(!String::from_utf8_lossy(&plain.stderr).contains("Check timings"));
 
-    fs::write(root.join("pkg.kio"), "mod pkg;\npub fn broken( {").unwrap();
+    fs::write(root.join("src/pkg.kio"), "mod pkg;\npub fn broken( {").unwrap();
     let reference = invoke(&test_binary!("kio"), root, &["check"], "");
     assert!(!reference.status.success());
     for view in ["--timings", "--timings=modules", "--timings=macros"] {
@@ -151,11 +194,11 @@ fn warm_check_requires_current_sources_cache_and_options() {
         let full = compare(root, args, "");
         assert!(!trace(&full).contains("package hit"));
     }
-    fs::create_dir(root.join("lib")).unwrap();
-    let dependency = root.join("lib/helper.kio");
+    fs::create_dir(root.join("src/lib")).unwrap();
+    let dependency = root.join("src/lib/helper.kio");
     fs::write(&dependency, "mod lib/helper;\npub fn id() -> . { () }\n").unwrap();
     fs::write(
-        root.join("pkg.kio"),
+        root.join("src/pkg.kio"),
         "mod pkg;\nimport lib/helper as helper;\npub fn run() -> . { helper.id() }\n",
     )
     .unwrap();
@@ -189,7 +232,7 @@ fn check_and_repl_share_syntax_in_both_directions_but_not_prompt_state() {
     assert!(trace(&prompt).contains("syntax hit"));
     assert!(String::from_utf8_lossy(&prompt.stdout).contains("run :"));
     fs::write(
-        root.join("pkg.kio"),
+        root.join("src/pkg.kio"),
         "mod pkg;\npub fn other() -> . { () }\n",
     )
     .unwrap();
@@ -269,7 +312,7 @@ fn changing_only_an_output_symlink_rechecks_the_layout() {
 fn saved_queries_follow_the_cursor_and_reuse_only_matching_inputs() {
     let dir = package();
     let root = dir.path();
-    let provider = root.join("rates.kio");
+    let provider = root.join("src/rates.kio");
     let save = |description: &str| {
         fs::write(
             &provider,
@@ -280,13 +323,13 @@ fn saved_queries_follow_the_cursor_and_reuse_only_matching_inputs() {
     save("Today's rate.");
     let call = "pub pure fn invoice() -> . { r.currency(()) }";
     fs::write(
-        root.join("pkg.kio"),
+        root.join("src/pkg.kio"),
         format!("mod pkg;\nimport rates as r;\n{call}\n"),
     )
     .unwrap();
     let at = |needle: &str| format!("3:{}", call.find(needle).unwrap() + 1);
     let query = |kind: &str, needle: &str| {
-        let output = compare(root, &["query", kind, "pkg.kio", &at(needle)], "");
+        let output = compare(root, &["query", kind, "src/pkg.kio", &at(needle)], "");
         assert!(output.status.success(), "{output:?}");
         assert!(trace(&output).contains("syntax hit"), "{output:?}");
         String::from_utf8(output.stdout).unwrap()
@@ -328,7 +371,11 @@ fn saved_queries_follow_the_cursor_and_reuse_only_matching_inputs() {
         "mod rates; pub pure fn currency(x: .) -> . { missing }",
     )
     .unwrap();
-    let error = compare(root, &["query", "hover", "pkg.kio", &at("currency")], "");
+    let error = compare(
+        root,
+        &["query", "hover", "src/pkg.kio", &at("currency")],
+        "",
+    );
     assert!(
         !error.status.success() && error.stdout.is_empty(),
         "{error:?}"
@@ -346,21 +393,22 @@ fn saved_queries_follow_the_cursor_and_reuse_only_matching_inputs() {
 fn query_indexes_the_annotations_of_an_immediately_called_lambda() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
     fs::write(root.join("book.pkg.kio"), "pkg book; bridge { main }").unwrap();
     let named = "pure fn a() { .(u:T) -> T { u }(()) }";
     let generic = "pure fn b[A](x:A) -> A { .(u:A) -> A { u }(x) }";
     fs::write(
-        root.join("main.kio"),
+        root.join("src/main.kio"),
         format!("mod main;\ntype T = .;\n{named}\n{generic}\n"),
     )
     .unwrap();
     for (decl, line, src, name) in [("2:6", 3, named, 'T'), ("4:11", 4, generic, 'A')] {
-        let refs = compare(root, &["query", "references", "main.kio", decl], "");
+        let refs = compare(root, &["query", "references", "src/main.kio", decl], "");
         assert!(refs.status.success(), "{refs:?}");
         let expected = src
             .match_indices(name)
             .filter(|(i, _)| format!("{line}:{}", i + 1) != decl)
-            .map(|(i, _)| format!("main.kio:{line}:{}  {src}\n", i + 1))
+            .map(|(i, _)| format!("src/main.kio:{line}:{}  {src}\n", i + 1))
             .collect::<String>();
         assert_eq!(String::from_utf8(refs.stdout).unwrap(), expected);
     }
@@ -388,20 +436,21 @@ fn query_indexes_explicit_arguments_and_annotations_with_holes() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
+        fs::create_dir(root.join("src")).unwrap();
         fs::write(root.join("book.pkg.kio"), "pkg book; bridge { main }").unwrap();
         fs::write(
-            root.join("main.kio"),
+            root.join("src/main.kio"),
             format!("mod main;\n{}\n", lines.join("\n")),
         )
         .unwrap();
-        let refs = compare(root, &["query", "references", "main.kio", decl], "");
+        let refs = compare(root, &["query", "references", "src/main.kio", decl], "");
         assert!(refs.status.success(), "{refs:?}");
         let mut expected = String::new();
         for (row, line) in lines.iter().enumerate() {
             for (column, _) in line.match_indices(name) {
                 let at = format!("{}:{}", row + 2, column + 1);
                 if at != decl {
-                    expected.push_str(&format!("main.kio:{at}  {line}\n"));
+                    expected.push_str(&format!("src/main.kio:{at}  {line}\n"));
                 }
             }
         }
@@ -415,11 +464,12 @@ fn query_uses_character_columns_and_reports_exact_saved_lines() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("book # 🎯 %");
     fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
     fs::write(root.join("book.pkg.kio"), "pkg book; bridge { main }").unwrap();
     // A real CRLF file in a directory requiring URI escaping.
     let decl = "pub fn choose[A](a: A, b: A) -> A { b }";
     let call = "pub fn run() -> . { choose((), ()) } // 🎯";
-    let write = |file: &str| fs::write(root.join("main.kio"), file).unwrap();
+    let write = |file: &str| fs::write(root.join("src/main.kio"), file).unwrap();
     write(&format!("mod main;\r\n{decl}\r\n{call}\r\n"));
     let at = |needle: &str| {
         format!(
@@ -428,7 +478,7 @@ fn query_uses_character_columns_and_reports_exact_saved_lines() {
         )
     };
     let query = |op: &str, cursor: &str| {
-        let out = compare(&root, &["query", op, "main.kio", cursor], "");
+        let out = compare(&root, &["query", op, "src/main.kio", cursor], "");
         assert!(out.status.success(), "{out:?}");
         let s = String::from_utf8(out.stdout).unwrap();
         assert!(!s.contains(['\r', '\x1b']), "{s:?}");
@@ -436,10 +486,10 @@ fn query_uses_character_columns_and_reports_exact_saved_lines() {
     };
     let pos = at("choose");
     let def = query("definition", &pos);
-    assert_eq!(def, format!("main.kio:2:8  {decl}\n"));
+    assert_eq!(def, format!("src/main.kio:2:8  {decl}\n"));
     assert_eq!(
         query("references", "2:8"),
-        format!("main.kio:{pos}  {call}\n")
+        format!("src/main.kio:{pos}  {call}\n")
     );
     let sig = query("signature-help", &at("())"));
     assert!(sig.contains("parameter 2  b: A"), "{sig}");
@@ -457,7 +507,7 @@ fn query_uses_character_columns_and_reports_exact_saved_lines() {
         let output = invoke(
             &test_binary!("kio"),
             &root,
-            &["query", "hover", "main.kio", cursor],
+            &["query", "hover", "src/main.kio", cursor],
             "",
         );
         assert_eq!(output.status.code(), Some(2), "{output:?}");
@@ -472,14 +522,14 @@ fn query_uses_character_columns_and_reports_exact_saved_lines() {
 fn view_prints_a_single_numbered_copy_with_the_current_diagnostics() {
     let dir = package();
     let root = dir.path();
-    let path = root.join("pkg.kio");
+    let path = root.join("src/pkg.kio");
     let good = "mod pkg;\n/// A saved function.\npub fn run() -> . { () }\n";
     fs::write(&path, good).unwrap();
     let check = compare(root, &["check"], "");
     assert!(check.status.success(), "{check:?}");
     let view = |args: &[&str]| compare(root, args, "");
-    let auto = view(&["view", "pkg.kio"]);
-    let plain = view(&["view", "-P", "pkg.kio", "3:8"]);
+    let auto = view(&["view", "src/pkg.kio"]);
+    let plain = view(&["view", "-P", "src/pkg.kio", "3:8"]);
     assert!(
         plain.status.success() && trace(&plain).contains("syntax hit"),
         "{plain:?}"
@@ -490,7 +540,7 @@ fn view_prints_a_single_numbered_copy_with_the_current_diagnostics() {
         "1 │ mod pkg;\n2 │ /// A saved function.\n3 │ pub fn run() -> . { () }\n"
     );
     fs::write(&path, "mod pkg;\npub fn run() -> . {\n\tmissing\n}\n").unwrap();
-    let broken = view(&["view", "pkg.kio"]);
+    let broken = view(&["view", "src/pkg.kio"]);
     assert!(!broken.status.success());
     let listing = String::from_utf8(broken.stdout).unwrap();
     assert!(
@@ -506,7 +556,7 @@ fn view_prints_a_single_numbered_copy_with_the_current_diagnostics() {
         "mod pkg;\nfn unused_fn() -> . { () }\npub fn run() -> . { () }\n",
     )
     .unwrap();
-    let warned = view(&["view", "pkg.kio"]);
+    let warned = view(&["view", "src/pkg.kio"]);
     assert!(
         warned.status.success() && String::from_utf8_lossy(&warned.stdout).contains("warning["),
         "{warned:?}"
@@ -517,20 +567,20 @@ fn view_prints_a_single_numbered_copy_with_the_current_diagnostics() {
     )
     .unwrap();
     fs::write(
-        root.join("rates.kio"),
+        root.join("src/rates.kio"),
         "mod rates; pub fn amount() -> . { bad }",
     )
     .unwrap();
-    let other = view(&["view", "pkg.kio"]);
+    let other = view(&["view", "src/pkg.kio"]);
     assert!(
         !other.status.success() && String::from_utf8_lossy(&other.stdout).contains("rates.kio:1:"),
         "{other:?}"
     );
     for args in [
-        &["view", "-P", "-P", "pkg.kio"][..],
-        &["view", "-P", "pkg.kio", "2:1"],
+        &["view", "-P", "-P", "src/pkg.kio"][..],
+        &["view", "-P", "src/pkg.kio", "2:1"],
         &["view", "-P", "missing.kio"],
-        &["view", "--linger", "--linger=1m", "pkg.kio"],
+        &["view", "--linger", "--linger=1m", "src/pkg.kio"],
     ] {
         let err = invoke(&test_binary!("kio"), root, args, "");
         assert_eq!(err.status.code(), Some(2), "{err:?}");
@@ -544,11 +594,11 @@ fn private_names_and_operators_keep_the_original_context() {
     let dir = package();
     let root = dir.path();
     fs::write(
-        root.join("pkg.kio"),
+        root.join("src/pkg.kio"),
         "mod pkg;\nimport math as m;\npub pure fn run() -> . { m.pair((), ()) }\n",
     )
     .unwrap();
-    fs::write(root.join("math.kio"),"mod math;\n\n// 📐 Mathematical helper\npure fn   secret(x: .) -> . { x }\npub pure fn pair(n: ., y: .) -> . { secret(n) }\nop _ + _ { impl pair }\n").unwrap();
+    fs::write(root.join("src/math.kio"),"mod math;\n\n// 📐 Mathematical helper\npure fn   secret(x: .) -> . { x }\npub pure fn pair(n: ., y: .) -> . { secret(n) }\nop _ + _ { impl pair }\n").unwrap();
     let result = compare(
         root,
         &["repl"],
@@ -578,7 +628,7 @@ fn prompt_view_uses_the_sources_that_were_checked() {
     let dir = package();
     let root = dir.path();
     let line = "pure fn   local(x: .) -> . { x }";
-    fs::write(root.join("pkg.kio"),format!("mod pkg;\n\n// An unsimplified declaration.\n{line}\npub fn run() -> . {{ local(()) }}\n")).unwrap();
+    fs::write(root.join("src/pkg.kio"),format!("mod pkg;\n\n// An unsimplified declaration.\n{line}\npub fn run() -> . {{ local(()) }}\n")).unwrap();
     let result = compare(
         root,
         &["repl"],

@@ -61,7 +61,8 @@ function or expression meets Kio's purity rules.
 
 ## Inspect a module
 
-Suppose the package — call it `my_package` — has a module `my_package/examples`. Its body declares two documented placeholder functions (the snippet below is that module body):
+Suppose `src/my_package/examples.kio` declares `mod my_package/examples;`
+and contains these two documented functions.
 
 <!--kio {harness=module placeholder="__INSERT_CODE_HERE__"}
 bridge {
@@ -174,13 +175,13 @@ Most commands have a short and a long spelling. Both are first-class — use whi
 ## Ask about a saved file
 
 When you know where a call is written, you can inspect it directly.
-Suppose the name of a function starts at line 12, column 8 of `orders.kio`.
+Suppose the name of a function starts at line 12, column 8 of `src/orders.kio`.
 Run these commands from the project's root.
 
 ```sh
-kio query hover orders.kio 12:8
-kio query definition orders.kio 12:8
-kio query references orders.kio 12:8
+kio query hover src/orders.kio 12:8
+kio query definition src/orders.kio 12:8
+kio query references src/orders.kio 12:8
 ```
 
 The first command shows the type at that call and any documentation on
@@ -195,14 +196,14 @@ inside that argument. Line and column numbers start at 1.
 To read the surrounding code, open the [viewer](../../specs/cli.md#kio-view).
 
 ```sh
-kio view orders.kio 12:8
+kio view src/orders.kio 12:8
 ```
 
 Move with the arrow keys. Press Tab to hide or show the type and
 documentation, `]` to jump to the next diagnostic and `q` to quit.
 The viewer follows saved changes, even when the change is in an imported
 file. To print the file once with line numbers and error messages, use
-`kio view -P orders.kio`.
+`kio view -P src/orders.kio`.
 
 At the terminal REPL, try `:view example_fn1` to see the declaration in
 context. Like `:source`, it uses the version the prompt checked. It shows
@@ -401,12 +402,13 @@ to inspect the whole declaration.
 
 ## Auto-reload
 
-While a REPL session is open, editing any `.kio` file of the package on disk triggers a re-typecheck. The check runs the next time you submit a command, so that command sees the current file contents:
+When you edit a package module on disk, the REPL checks the change
+the next time you submit a command.
 
 ```text
 kio> :t example_fn1
 example_fn1 : (Int & Int) -> Int
-   ... you edit examples.kio in your editor, adding an `example_fn3` function ...
+   ... you edit src/my_package/examples.kio in your editor, adding an `example_fn3` function ...
 kio> :ls my_package/examples
 reloaded my_package/examples
 my_package/examples:

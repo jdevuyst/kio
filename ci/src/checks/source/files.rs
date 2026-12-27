@@ -40,12 +40,13 @@ fn discover(
             continue;
         }
         let path = item.path();
+        if crate::corpus::is_dependency_archive(&path)? {
+            continue;
+        }
         let metadata = fs::metadata(&path)
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
         if metadata.is_dir() {
-            if matches!(purpose, Purpose::Format)
-                && (name == "target" || name == "out" || name.as_encoded_bytes().starts_with(b"."))
-            {
+            if matches!(purpose, Purpose::Format) && crate::corpus::skip_source_directory(&path)? {
                 continue;
             }
             discover(root, &path, purpose, ancestors, files)?;
@@ -59,4 +60,38 @@ fn discover(
     }
     ancestors.pop();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formatting_keeps_output_names_inside_package_sources() {
+        let directory = crate::checks::artifact::Stage(
+            crate::scratch::new_directory(&std::env::temp_dir(), "kio-source-paths-").unwrap(),
+        );
+        let root = &directory.0;
+        let inputs = [
+            "demo.pkg.kio",
+            "deps/remapped/library/out/main.kio",
+            "library.dep.kio",
+            "src/deps/orig/laws.kio",
+            "src/out/main.kio",
+            "src/target/main.kio",
+        ];
+        for path in inputs.into_iter().chain([
+            "deps/orig/library/out/main.kio",
+            "out/generated.kio",
+            "target/generated.kio",
+        ]) {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        assert_eq!(
+            collect(root, Purpose::Format).unwrap(),
+            inputs.map(|name| root.join(name))
+        );
+    }
 }

@@ -7,7 +7,7 @@ cd workdir || exit
 "$KIO_BIN" test >/dev/null || exit
 "$KIO_BIN" build kio-prime >/dev/null || exit
 
-prime_main=out/kio-prime/testapi/main.kio
+prime_main=out/kio-prime/src/testapi/main.kio
 provider_alias=$(
   awk '
     /^import ops as [a-z_][a-z0-9_]*;$/ {

@@ -11,7 +11,7 @@ use std::{
 const MANIFEST: &str = "pkg app;\nbridge { api }\nbuild { cache \"out/cache\" }\n";
 const KEPT: &str =
     "mod api; host fn effect() -> .; pub fn run() -> . { let kept = effect(); () }\n";
-const API: &str = "api.kio";
+const API: &str = "src/api.kio";
 const SKIP_BINDING: &[&str] = &["check", "--ignore-warning", "unused-binding"];
 const HIT: &str = "hit:";
 const MISS: &str = "miss";
@@ -56,6 +56,7 @@ struct App<'a> {
 impl<'a> App<'a> {
     fn new(compiler: &'a Path, root: PathBuf, api: &str) -> Result<Self> {
         fs::create_dir(&root)?;
+        fs::create_dir(root.join("src"))?;
         fs::write(root.join("app.pkg.kio"), MANIFEST)?;
         fs::write(root.join(API), api)?;
         Ok(Self { compiler, root })
@@ -356,8 +357,9 @@ fn cache_reuse(work: &Path, full: &Path, prime: &Path) -> Result {
     let api = app.root.join(API);
     let provider = work.join("provider");
     fs::create_dir(&provider)?;
+    fs::create_dir(provider.join("src"))?;
     fs::write(provider.join("provider.pkg.kio"), "pkg provider;\n")?;
-    let module = provider.join("provider.kio");
+    let module = provider.join("src/provider.kio");
     fs::write(&module, "mod provider;\npub fn effect() -> . { () }\n")?;
     fs::write(
         app.root.join("lib.dep.kio"),
@@ -408,12 +410,17 @@ fn cache_reuse(work: &Path, full: &Path, prime: &Path) -> Result {
     }
     app.compare(std::slice::from_ref(&moved), MISS)?;
     fs::write(
-        module,
+        &module,
         "mod provider;\npub fn effect() -> . { let unused = (); () }\n",
     )?;
     app.compare(std::slice::from_ref(&moved), HIT)?;
+    fs::copy(&module, app.root.join("deps/orig/lib/provider.kio"))?;
+    app.compare(std::slice::from_ref(&moved), HIT)?;
     app.plain(&["dep", "fetch"], 0, "")?;
-    let wanted = [moved, app.binding("lib/provider.kio", "unused")?];
+    let wanted = [
+        app.binding("deps/remapped/lib/provider.kio", "unused")?,
+        moved,
+    ];
     app.compare(&wanted, MISS)?;
 
     let old_header = payload(&entry)?.0;
@@ -459,9 +466,9 @@ fn cache_reuse(work: &Path, full: &Path, prime: &Path) -> Result {
 }
 
 fn documentation(app: &App) -> Result {
-    let provider = "api/lib.kio";
+    let provider = "src/api/lib.kio";
     let original = "mod api/lib;\npub(api) fn hidden() -> . { () }\n";
-    fs::create_dir(app.root.join("api"))?;
+    fs::create_dir(app.root.join("src/api"))?;
     fs::write(app.root.join(provider), original)?;
     let source = "mod api;\nimport api/lib { fn hidden as renamed }\n\n/// Café [`renamed`], again [`renamed`].\npub fn guide() -> . { () }\n";
     let expected = |decl_note: &Value, import_note: &Value| -> Result<[Value; 2]> {
@@ -489,7 +496,7 @@ fn documentation(app: &App) -> Result {
         let wanted = expected(&note, &note)?;
         let result = app.compare(&wanted, first)?;
         let location = format!(
-            "documentation links here at api.kio:{}:{}",
+            "documentation links here at {API}:{}:{}",
             note["line"], note["column"]
         );
         if result.stderr.matches(&location).count() != 2 {

@@ -2,7 +2,7 @@
 set -u
 
 scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
+cp -R workdir/app.pkg.kio workdir/src "$scratch/" || exit 1
 cd "$scratch" || exit 1
 
 # v(1): nonbreaking export add of `serve`.
@@ -10,12 +10,12 @@ cd "$scratch" || exit 1
 "$KIO_BIN" sig commit -m "gen 1" >/dev/null 2>&1 || exit 1
 
 # v(2): breaking removal of `serve` + nonbreaking add of `widen`.
-printf 'mod api;\n\npub fn widen() -> . { () }\n' > api.kio
+printf 'mod api;\n\npub fn widen() -> . { () }\n' > src/api.kio
 "$KIO_BIN" sig stage --force >/dev/null 2>&1 || exit 1
 "$KIO_BIN" sig commit -m "gen 2" >/dev/null 2>&1 || exit 1
 
 # v(3): nonbreaking add of `extend`.
-printf 'mod api;\n\npub fn widen() -> . { () }\n\npub fn extend() -> . { () }\n' > api.kio
+printf 'mod api;\n\npub fn widen() -> . { () }\n\npub fn extend() -> . { () }\n' > src/api.kio
 "$KIO_BIN" sig stage >/dev/null 2>&1 || exit 1
 "$KIO_BIN" sig commit -m "gen 3" >/dev/null 2>&1 || exit 1
 

@@ -16,6 +16,8 @@ mod support;
 
 #[path = "lsp_smoke/binding_edits.rs"]
 mod binding_edits;
+#[path = "lsp_smoke/package_membership.rs"]
+mod package_membership;
 #[path = "lsp_smoke/recovery.rs"]
 mod recovery;
 #[path = "lsp_smoke/unused_documentation_notes.rs"]
@@ -61,7 +63,7 @@ impl TempDir {
     }
 
     fn write_pkg_root_package(&self) {
-        self.write("pkg.kio", "mod pkg;\n");
+        self.write("src/pkg.kio", "mod pkg;\n");
         self.write(
             "pkg.pkg.kio",
             "pkg pkg;\n\nbridge {\n  pkg;\n  pkg/**;\n}\n",
@@ -430,7 +432,7 @@ fn lsp_initialize_and_shutdown_cleanly() {
 fn lsp_timing_telemetry_emits_request_analysis_and_publish_lines() {
     let dir = TempDir::new("timing");
     let source = "mod pkg/main;\n\npub fn run() -> . { 1 }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let (mut lsp, stderr_rx) =
@@ -475,7 +477,7 @@ fn lsp_timing_telemetry_emits_request_analysis_and_publish_lines() {
 fn lsp_hover_before_background_analysis_schedules_foreground_work() {
     let dir = TempDir::new("foreground-timing");
     let source = "mod pkg/main;\n\npub fn run() -> . { 1 }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let (mut lsp, stderr_rx) =
@@ -518,7 +520,10 @@ fn lsp_reports_type_error_for_open_document() {
     // Package with a guaranteed type error: returning an I32
     // literal where the signature says `.`. `kio check` exits 14
     // on this; the LSP must surface the diagnostic.
-    let main_path = dir.write("pkg/main.kio", "mod pkg/main;\n\npub fn run() -> . { 1 }\n");
+    let main_path = dir.write(
+        "src/pkg/main.kio",
+        "mod pkg/main;\n\npub fn run() -> . { 1 }\n",
+    );
     // The package needs a package file so `kio check`'s walker
     // treats `dir` as a package root.
     dir.write_pkg_root_package();
@@ -579,7 +584,7 @@ fn lsp_nominal_payload_context_clears_a_conflicting_factory_argument() {
         "type { First: Box[. -> .] }\n",
         "fn run() -> First { First.mk(empty[.](())) }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -625,11 +630,11 @@ fn lsp_nominal_payload_context_clears_a_conflicting_factory_argument() {
 fn lsp_fills_computed_input_diagnostic_clears_with_an_outside_annotation() {
     let dir = TempDir::new("fills-computed-input");
     let source = include_str!(
-        "../../test-data/goldens/14_type_error/fills_computed_input_requires_determined_type/workdir/main.kio"
+        "../../test-data/goldens/14_type_error/fills_computed_input_requires_determined_type/workdir/src/main.kio"
     )
     .replace("mod main;", "mod pkg/main;")
     .replace("fn run()", "pub fn run()");
-    let main_path = dir.write("pkg/main.kio", &source);
+    let main_path = dir.write("src/pkg/main.kio", &source);
     dir.write_pkg_root_package();
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -684,14 +689,14 @@ fn lsp_unrelated_package_keeps_current_diagnostic_and_its_quick_fix() {
     let dir = TempDir::new("diagnostic-package-ownership");
     let source =
         "mod main; import support as host; pub rec(host.drive) fn again(x: .) { again(x) }\n";
-    let call_path = dir.write("call/main.kio", source);
+    let call_path = dir.write("call/src/main.kio", source);
     dir.write(
-        "call/support.kio",
+        "call/src/support.kio",
         "mod support; host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
     );
     dir.write("call/call.pkg.kio", "pkg call; bridge { main; support; }\n");
     let other_source = "mod main; pub fn main() { () }\n";
-    let other_path = dir.write("other/main.kio", other_source);
+    let other_path = dir.write("other/src/main.kio", other_source);
     dir.write("other/other.pkg.kio", "pkg other; bridge { main; }\n");
     let call_uri = path_to_file_uri(&call_path);
     let other_uri = path_to_file_uri(&other_path);
@@ -761,7 +766,7 @@ fn lsp_publish_diagnostics_groups_multiple_errors_for_one_file() {
         "pub fn a() -> . { 1 }\n",
         "pub fn b() -> . { 2 }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -813,7 +818,7 @@ fn lsp_diagnostic_suggestion_produces_quickfix_code_action() {
         "fn helper() -> . { () }\n",
         "pub fn run() -> . { hepler() }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -920,9 +925,9 @@ fn lsp_code_action_resolve_auto_import_inserts_use_and_qualifies_call() {
     let dir = TempDir::new("auto-import");
     let clean = "mod pkg/main;\n\npub fn run() -> . { () }\n";
     let broken = "mod pkg/main;\n\npub fn run() -> . { helper() }\n";
-    let main_path = dir.write("pkg/main.kio", clean);
+    let main_path = dir.write("src/pkg/main.kio", clean);
     dir.write(
-        "pkg/util.kio",
+        "src/pkg/util.kio",
         "mod pkg/util;\n\npub fn helper() -> . { () }\n",
     );
     dir.write_pkg_root_package();
@@ -972,12 +977,12 @@ fn lsp_code_action_resolve_auto_import_inserts_use_and_qualifies_call() {
     assert_eq!(version, Some(2));
     // The provider can change on disk while this action is on screen.
     dir.write(
-        "pkg/util.kio",
+        "src/pkg/util.kio",
         "mod pkg/util; import pkg/main as main; pub fn helper() { () }",
     );
     let changed = send_code_action_resolve(&mut lsp, action);
     assert!(changed["result"]["edit"].is_null(), "{changed}");
-    dir.write("pkg/util.kio", "mod pkg/util; pub fn helper() { () }");
+    dir.write("src/pkg/util.kio", "mod pkg/util; pub fn helper() { () }");
     assert!(
         edits
             .iter()
@@ -1018,9 +1023,9 @@ fn lsp_auto_import_checks_module_visibility_before_suppressing_creation() {
         let dir = TempDir::new("scoped-import");
         let clean = "mod pkg/main;\n\npub fn run() { () }\n";
         let broken = "mod pkg/main;\n\npub fn run() { helper() }\n";
-        let uri = path_to_file_uri(&dir.write("pkg/main.kio", clean));
+        let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", clean));
         dir.write(
-            "pkg/util.kio",
+            "src/pkg/util.kio",
             &format!("mod pkg/util;\npub({scope}) fn helper() {{ () }}\n"),
         );
         dir.write_pkg_root_package();
@@ -1061,14 +1066,14 @@ fn lsp_auto_import_uses_only_available_names_and_acyclic_providers() {
         let dir = TempDir::new("import-candidates");
         let clean = format!("mod pkg/main;\n{before}\npub fn run() {{ () }}\n{after}\n");
         let broken = clean.replace("run() { () }", "run() { helper() }");
-        let uri = path_to_file_uri(&dir.write("pkg/main.kio", &clean));
-        dir.write("pkg/other.kio", "mod pkg/other; pub fn util() { () }");
+        let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", &clean));
+        dir.write("src/pkg/other.kio", "mod pkg/other; pub fn util() { () }");
         dir.write(
-            "pkg/middle.kio",
+            "src/pkg/middle.kio",
             "mod pkg/middle; import pkg/main as caller; pub fn relay() { caller.run() }",
         );
         dir.write(
-            "pkg/util.kio",
+            "src/pkg/util.kio",
             &format!("mod pkg/util; {dependency} pub fn helper() {{ () }}"),
         );
         dir.write_pkg_root_package();
@@ -1110,9 +1115,9 @@ fn lsp_auto_import_finds_public_recursive_type_group_members() {
     let dir = TempDir::new("auto-import-recursive-type-member");
     let clean = "mod pkg/main;\n\npub fn run(value: .) -> . { () }\n";
     let broken = "mod pkg/main;\n\npub fn run(value: Node) -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", clean);
+    let main_path = dir.write("src/pkg/main.kio", clean);
     dir.write(
-        "pkg/types.kio",
+        "src/pkg/types.kio",
         concat!(
             "mod pkg/types;\n",
             "rec {\n",
@@ -1177,13 +1182,13 @@ fn lsp_code_action_resolve_auto_import_alias_collision_uses_selective_import() {
         "\n",
         "pub fn run() -> . { helper() }\n",
     );
-    let main_path = dir.write("pkg/main.kio", clean);
+    let main_path = dir.write("src/pkg/main.kio", clean);
     dir.write(
-        "pkg/other.kio",
+        "src/pkg/other.kio",
         "mod pkg/other;\n\npub fn noop() -> . { () }\n",
     );
     dir.write(
-        "pkg/util.kio",
+        "src/pkg/util.kio",
         "mod pkg/util;\n\npub fn helper() -> . { () }\n",
     );
     dir.write_pkg_root_package();
@@ -1244,7 +1249,7 @@ fn lsp_code_action_resolve_auto_import_alias_collision_uses_selective_import() {
 fn lsp_add_stub_rejects_changed_text_after_reopening_at_the_same_version() {
     let dir = TempDir::new("stale-add-stub");
     let source = "mod pkg/main;\n\npub fn run() -> . { missing(()) }\n";
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     dir.write_pkg_root_package();
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -1310,7 +1315,7 @@ fn lsp_add_stub_rechecks_what_it_inserts_before_the_caller() {
     ] {
         let dir = TempDir::new("create-fn");
         let source = format!("mod pkg/main; /// Runs the example.\npub fn run() {{ {body} }}\n");
-        let uri = path_to_file_uri(&dir.write("pkg/main.kio", &source));
+        let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", &source));
         dir.write_pkg_root_package();
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
@@ -1350,7 +1355,7 @@ fn lsp_add_stub_requires_a_direct_call_and_an_available_name() {
     ] {
         let dir = TempDir::new("no-stub");
         let source = format!("mod pkg/main;\npub fn run() {{ {body} }}\n");
-        let uri = path_to_file_uri(&dir.write("pkg/main.kio", &source));
+        let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", &source));
         dir.write_pkg_root_package();
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
@@ -1387,7 +1392,7 @@ fn lsp_code_action_resolve_add_stub_keeps_the_callers_documentation() {
         "/// Run the example.\r\n",
         "pub pure fn run() -> . { missing((), // a comma, not an argument\r\n  ()) }\r\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -1449,7 +1454,7 @@ fn lsp_inlay_hint_returns_let_type_and_inferred_type_args() {
         "  x\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -1543,17 +1548,17 @@ fn lsp_symmetric_common_results_refresh_hover_and_inlay_hints() {
         "  ()\n",
         "}\n",
     );
-    dir.write("pkg/common.kio", common_source);
+    dir.write("src/pkg/common.kio", common_source);
     dir.write(
-        "control.kio",
-        include_str!("../../test-data/poc/macros/workdir/control.kio"),
+        "src/control.kio",
+        include_str!("../../test-data/poc/macros/workdir/src/control.kio"),
     );
     dir.write(
-        "types.kio",
-        include_str!("../../test-data/poc/macros/workdir/types.kio"),
+        "src/types.kio",
+        include_str!("../../test-data/poc/macros/workdir/src/types.kio"),
     );
-    let main_path = dir.write("pkg/main.kio", initial_source);
-    dir.write("pkg.kio", "mod pkg;\n");
+    let main_path = dir.write("src/pkg/main.kio", initial_source);
+    dir.write("src/pkg.kio", "mod pkg;\n");
     dir.write(
         "pkg.pkg.kio",
         "pkg pkg;\n\nbridge {\n  pkg;\n  pkg/**;\n  control;\n  types;\n}\n",
@@ -1717,7 +1722,7 @@ fn lsp_signature_help_uses_value_argument_active_parameter() {
         "\n",
         "pub fn run() -> . { choose((), ()) }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -1760,7 +1765,7 @@ fn lsp_signature_help_preserves_shadowed_source_binder_spelling() {
         "\n",
         "pub fn run() -> . { choose((), .[B](x: B) -> B { x }) }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -1799,7 +1804,7 @@ fn lsp_hover_uses_the_source_shadowed_binder_spelling() {
         "  outer\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -1831,7 +1836,7 @@ fn lsp_hover_retains_the_occurrences_polymorphic_binder_spelling() {
         "  ()\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -1854,7 +1859,7 @@ fn lsp_composed_types_keep_each_providers_written_binders() {
     let dir = TempDir::new("composed-binder-names");
     for (module, binder) in [("left", "Left"), ("rite", "Rite")] {
         dir.write(
-            &format!("pkg/{module}.kio"),
+            &format!("src/pkg/{module}.kio"),
             &format!(
                 "mod pkg/{module};\n\
                  pub fn make[{binder}](value: {binder}) -> [{binder}] {binder} -> {binder} {{\n\
@@ -1875,7 +1880,7 @@ fn lsp_composed_types_keep_each_providers_written_binders() {
         "  ()\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -1914,7 +1919,7 @@ fn lsp_unused_warning_publishes_and_offers_underscore_quickfix() {
         "  ()\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -1989,7 +1994,7 @@ fn lsp_source_fix_all_applies_every_coexisting_warning_in_a_recursive_module() {
         "\n",
         "pub fn run(first: ., second: .) -> . { () }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -2079,7 +2084,7 @@ fn lsp_reports_declared_dependency_that_is_not_materialized() {
         "\n",
         "pub fn run() -> . { () }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     let dep_path = dir.write(
         "foo.dep.kio",
         "dep foo;\nsource { path \"../foo/foo.pkg.kio\"; }\n",
@@ -2129,7 +2134,10 @@ fn lsp_reports_declared_dependency_that_is_not_materialized() {
 fn lsp_reports_parse_error() {
     let dir = TempDir::new("parse-err");
     // Unterminated paren list — a guaranteed parse error.
-    let main_path = dir.write("pkg/main.kio", "mod pkg/main;\n\npub fn run() -> . { (\n");
+    let main_path = dir.write(
+        "src/pkg/main.kio",
+        "mod pkg/main;\n\npub fn run() -> . { (\n",
+    );
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -2161,7 +2169,7 @@ fn lsp_reports_parse_error() {
 fn lsp_publishes_empty_diagnostics_for_clean_package() {
     let dir = TempDir::new("clean");
     let main_path = dir.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { () }\n",
     );
     dir.write_pkg_root_package();
@@ -2194,7 +2202,10 @@ fn lsp_publishes_empty_diagnostics_for_clean_package() {
 #[test]
 fn lsp_clears_diagnostics_when_file_becomes_clean() {
     let dir = TempDir::new("clear");
-    let main_path = dir.write("pkg/main.kio", "mod pkg/main;\n\npub fn run() -> . { 1 }\n");
+    let main_path = dir.write(
+        "src/pkg/main.kio",
+        "mod pkg/main;\n\npub fn run() -> . { 1 }\n",
+    );
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -2266,7 +2277,7 @@ fn lsp_didchange_incremental_edit_publishes_fresh_diagnostics() {
     // diagnostic appears.
     let dir = TempDir::new("didchange-incr");
     let main_path = dir.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { () }\n",
     );
     dir.write_pkg_root_package();
@@ -2328,7 +2339,7 @@ fn lsp_didchange_overlay_overrides_disk() {
     // overlay overrides disk.
     let dir = TempDir::new("overlay-overrides");
     let broken = "mod pkg/main;\n\npub fn run() -> . { 1 }\n";
-    let main_path = dir.write("pkg/main.kio", broken);
+    let main_path = dir.write("src/pkg/main.kio", broken);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -2395,7 +2406,10 @@ fn lsp_publish_diagnostics_carries_overlay_version() {
     // must carry `version: 2` to let the client correlate the
     // diagnostic with its local state.
     let dir = TempDir::new("version-tag");
-    let main_path = dir.write("pkg/main.kio", "mod pkg/main;\n\npub fn run() -> . { 1 }\n");
+    let main_path = dir.write(
+        "src/pkg/main.kio",
+        "mod pkg/main;\n\npub fn run() -> . { 1 }\n",
+    );
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -2466,7 +2480,7 @@ fn lsp_didchange_burst_coalesces_to_single_publish() {
     // "clean → clean, nothing to clear" short-circuit.
     let dir = TempDir::new("debounce");
     let broken = "mod pkg/main;\n\npub fn run() -> . { 1 }\n";
-    let main_path = dir.write("pkg/main.kio", broken);
+    let main_path = dir.write("src/pkg/main.kio", broken);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -2653,6 +2667,16 @@ fn open_and_wait_for_analysis(lsp: &mut LspProcess, uri: &str, text: &str) {
 }
 
 fn wait_for_analysis_event(events: &Receiver<String>, uri: &str, version: i32) -> u64 {
+    wait_for_scheduled_analysis(events, uri, version, "background", "full")
+}
+
+fn wait_for_scheduled_analysis(
+    events: &Receiver<String>,
+    uri: &str,
+    version: i32,
+    priority: &str,
+    scope: &str,
+) -> u64 {
     let deadline = Instant::now() + Duration::from_secs(30);
     let expected_version = format!("Some({version})");
     let mut scheduled = None;
@@ -2676,8 +2700,8 @@ fn wait_for_analysis_event(events: &Receiver<String>, uri: &str, version: i32) -
         if line.starts_with("lsp-timing: schedule ")
             && field("trigger_uri") == Some(uri)
             && field("trigger_version") == Some(expected_version.as_str())
-            && field("priority") == Some("background")
-            && field("scope") == Some("full")
+            && field("priority") == Some(priority)
+            && field("scope") == Some(scope)
         {
             scheduled = Some(snapshot.expect("scheduled snapshot identity"));
         } else if line.starts_with("lsp-timing: publish ")
@@ -2790,7 +2814,7 @@ fn lsp_hover_returns_type_on_expression() {
     //   Inner `()` starts at col 21 on line 2.
     let dir = TempDir::new("hover");
     let source = "mod pkg/main;\n\npub fn run() -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -2828,7 +2852,7 @@ fn destructured_locals_use_their_own_type_at_the_declaration_and_in_scope() {
         "    let .(right, left) = (b, a);\n",
         "    let _ = right;\n    left\n}\n",
     );
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     let mut server = LspProcess::spawn();
     server.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut server, &uri, source);
@@ -2877,7 +2901,7 @@ fn lsp_recursive_documentation_group_hover_and_completion_preserve_doc_ownership
     let dir = TempDir::new("recursive-group-documentation");
     dir.write_pkg_root_package();
     let source = "mod pkg/main;\n\n/// Group prose.\nrec {\n  /// Alias prose.\n  type Chain = Node;\n  /// Nominal prose.\n  type { Node: . | Chain { mk; get; }; };\n}\nfn use_site(value: Node) -> . { () }\n";
-    let path = dir.write("pkg/main.kio", source);
+    let path = dir.write("src/pkg/main.kio", source);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     let uri = path_to_file_uri(&path);
@@ -2923,7 +2947,7 @@ fn lsp_recursive_documentation_outer_group_hover_is_not_a_member() {
     let dir = TempDir::new("recursive-group-outer-documentation");
     dir.write_pkg_root_package();
     let source = "mod pkg/main;\n/// Group prose.\nrec {\n  /// Alias prose.\n  type Chain = Node;\n  /// Nominal prose.\n  type { Node: . | Chain { mk; get; }; };\n}\n";
-    let path = dir.write("pkg/main.kio", source);
+    let path = dir.write("src/pkg/main.kio", source);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     let uri = path_to_file_uri(&path);
@@ -2951,7 +2975,7 @@ fn lsp_recursive_documentation_labels_preserve_their_written_owner() {
     let dir = TempDir::new("recursive-label-documentation");
     dir.write_pkg_root_package();
     let source = "mod pkg/main;\nrec {\n  type Tree = Twig;\n  /// Twig prose.\n  type { Twig: . | Tree; };\n}\n/// List prose.\nrec type { List: . | List; };\nfn use_site(value: Twig) -> . { () }\n";
-    let path = dir.write("pkg/main.kio", source);
+    let path = dir.write("src/pkg/main.kio", source);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     let uri = path_to_file_uri(&path);
@@ -3004,9 +3028,9 @@ fn lsp_hover_returns_type_on_elaborator_implementation_path() {
         "\n",
         "pub fn run() -> . { unit() }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write(
-        "pkg/provider.kio",
+        "src/pkg/provider.kio",
         concat!(
             "mod pkg/provider;\n",
             "\n",
@@ -3074,7 +3098,7 @@ fn lsp_callable_declaration_targets_use_exact_semantic_leaf_positions() {
         "fn use_operator() -> . { () + () }\n",
         "fn use_macro_operator() -> . { (# ())() }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     let provider = concat!(
         "mod pkg/provider;\n",
         "\n",
@@ -3090,7 +3114,7 @@ fn lsp_callable_declaration_targets_use_exact_semantic_leaf_positions() {
         "  __term_unit__(ct)\n",
         "}\n",
     );
-    let provider_path = dir.write("pkg/provider.kio", provider);
+    let provider_path = dir.write("src/pkg/provider.kio", provider);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3256,9 +3280,9 @@ fn lsp_identity_alias_callable_paths_keep_head_and_member_identities_separate() 
         "op _ + _ { impl forwarded.Alias.mk; };\n",
         "fn direct() -> forwarded.Alias { forwarded.Alias.mk(()) }\n",
     );
-    let origin_path = dir.write("pkg/origin.kio", origin);
-    let relay_path = dir.write("pkg/relay.kio", relay);
-    let main_path = dir.write("pkg/main.kio", source);
+    let origin_path = dir.write("src/pkg/origin.kio", origin);
+    let relay_path = dir.write("src/pkg/relay.kio", relay);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3443,7 +3467,7 @@ fn lsp_recursive_newtype_callable_path_uses_packed_declaration_identity() {
         "}\n",
         "op _ + _ { impl A.mk; };\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3475,8 +3499,11 @@ fn lsp_recursive_newtype_callable_path_uses_packed_declaration_identity() {
 fn lsp_hover_uses_focused_module_when_sibling_body_fails() {
     let dir = TempDir::new("hover-focused");
     let source = "mod pkg/main;\n\npub fn run() -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", source);
-    dir.write("pkg/bad.kio", "mod pkg/bad;\n\npub fn bad() -> . { 1 }\n");
+    let main_path = dir.write("src/pkg/main.kio", source);
+    dir.write(
+        "src/pkg/bad.kio",
+        "mod pkg/bad;\n\npub fn bad() -> . { 1 }\n",
+    );
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3522,7 +3549,7 @@ fn lsp_hover_returns_null_for_whitespace() {
     //   line 1: "\n"  (blank between module decl and fn)
     let dir = TempDir::new("hover-ws");
     let source = "mod pkg/main;\n\npub fn run() -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3547,7 +3574,7 @@ fn lsp_definition_returns_null_or_location() {
     // never an error response.
     let dir = TempDir::new("def");
     let source = "mod pkg/main;\n\npub fn run() -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3585,7 +3612,7 @@ fn lsp_references_returns_null_or_list() {
     // responds with either null (no binder at cursor) or a list.
     let dir = TempDir::new("refs");
     let source = "mod pkg/main;\n\npub fn run() -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3623,7 +3650,7 @@ fn lsp_document_highlight_returns_occurrences_in_current_file() {
     // both occurrences, each with kind = Text (1).
     let dir = TempDir::new("highlight");
     let source = "mod pkg/main;\n\npub fn run() -> . { run() }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3701,7 +3728,7 @@ fn lsp_definition_resolves_local_to_let_declaration() {
     //   line 4: "}"
     let dir = TempDir::new("def-local");
     let source = "mod pkg/main;\npub fn run() -> . {\n  let payload = ();\n  payload\n}\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3734,7 +3761,7 @@ fn lsp_definition_resolves_fn_param_to_declaration() {
     //   line 3: "}"
     let dir = TempDir::new("def-param");
     let source = "mod pkg/main;\npub fn echo(x: .) -> . {\n  x\n}\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3766,7 +3793,7 @@ fn lsp_definition_resolves_type_param_to_binder() {
     // line 1 but the binder's own span is what we resolve to.
     let dir = TempDir::new("def-tyvar");
     let source = "mod pkg/main;\npub fn id[A](x: A) -> A {\n  x\n}\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3799,8 +3826,8 @@ fn lsp_definition_does_not_cross_module_for_same_named_local() {
     let dir = TempDir::new("def-xmod");
     let main_src = "mod pkg/main;\npub fn run() -> . {\n  let payload = ();\n  payload\n}\n";
     let other_src = "mod pkg/other;\npub fn go() -> . {\n  let payload = ();\n  payload\n}\n";
-    let main_path = dir.write("pkg/main.kio", main_src);
-    dir.write("pkg/other.kio", other_src);
+    let main_path = dir.write("src/pkg/main.kio", main_src);
+    dir.write("src/pkg/other.kio", other_src);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3815,7 +3842,7 @@ fn lsp_definition_does_not_cross_module_for_same_named_local() {
     );
     let resolved_uri = definition_uri(&result);
     assert!(
-        resolved_uri.ends_with("pkg/main.kio"),
+        resolved_uri.ends_with("src/pkg/main.kio"),
         "same-named local must resolve in pkg/main, never pkg/other; got {resolved_uri}"
     );
     let (line, _col) = definition_start(&result);
@@ -3875,7 +3902,7 @@ fn lsp_document_symbol_returns_symbols_for_multi_item_file() {
         "\n",
         "type { Wrap[A]: A { pub mk; pub get; }; }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3933,7 +3960,7 @@ fn lsp_document_symbol_stale_snapshot_serves_from_overlay() {
     // possibly-absent analysis snapshot).
     let dir = TempDir::new("sym-stale");
     let source = "mod pkg/main;\n\npub fn run() -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -3976,7 +4003,7 @@ fn lsp_document_symbol_stale_snapshot_serves_from_overlay() {
 fn lsp_document_symbol_uses_lazy_parse_when_body_is_broken() {
     let dir = TempDir::new("sym-lazy-body");
     let source = "mod pkg/main;\n\npub fn run() -> . { let x = ; () }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -4023,7 +4050,7 @@ fn lsp_document_symbol_selects_scoped_rec_member_name_from_lazy_overlay() {
         "  pub(pkg) fn pkg(value: .) -> . { let broken = ; recur pkg(value) }\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", disk_source);
+    let main_path = dir.write("src/pkg/main.kio", disk_source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -4078,7 +4105,7 @@ fn lsp_folding_range_returns_ranges_for_multi_brace_file() {
         "    r\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -4127,7 +4154,7 @@ fn lsp_folding_range_on_single_line_body_returns_empty() {
     // return an empty array (no collapse points).
     let dir = TempDir::new("fold-empty");
     let source = "mod pkg/main;\n\npub fn run() -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -4213,7 +4240,7 @@ fn lsp_formatting_matches_cli_for_every_file_kind() {
 
     for (filename, source) in [
         (
-            "pkg/main.kio",
+            "src/pkg/main.kio",
             "mod pkg/main;\n\nfn run() {\n  if(ready) { yes() } else { no() }\n}\n",
         ),
         ("pkg.pkg.kio", "pkg pkg;\n\nbridge {\n  pkg/main\n}\n"),
@@ -4280,7 +4307,7 @@ fn lsp_formatting_already_canonical_returns_empty() {
     // Canonical form: blank line between module header and fn, fn body
     // on its own line if it fits inline, trailing newline.
     let canonical = "mod pkg/main;\n\nfn run() { () }\n";
-    let main_path = dir.write("pkg/main.kio", canonical);
+    let main_path = dir.write("src/pkg/main.kio", canonical);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -4320,7 +4347,7 @@ fn lsp_formatting_parse_broken_returns_empty() {
     // list — no JSON-RPC error, no MethodNotFound, just silence.
     let dir = TempDir::new("fmt-broken");
     let broken = "mod pkg/main;\n\nfn run() -> . { (\n";
-    let main_path = dir.write("pkg/main.kio", broken);
+    let main_path = dir.write("src/pkg/main.kio", broken);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -4491,7 +4518,7 @@ fn numbered_let_stem_has_no_individual_slot_hint() {
         "    let keep = pair2;\n",
         "    pair1\n}\n",
     );
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     let mut live = LspProcess::spawn();
     live.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut live, &uri, source);
@@ -4521,7 +4548,7 @@ fn numbered_completion_projects_the_declared_product_tail() {
         "pub fn unknown[T](value: T, a: A) -> A { let .pair. = (value, a); let _ = pair2; a }\n",
         "pub fn shadow(a: A, b: B) -> A { let .pair. = (b, a); let _ = pair2; let pair1 = a; pair1 }\n",
     );
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     let mut live = LspProcess::spawn();
     live.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut live, &uri, source);
@@ -4554,7 +4581,7 @@ fn numbered_completion_can_replace_the_only_use_of_the_highest_slot() {
         "mod pkg/main;\nhost type A;\nhost type B;\n",
         "pub fn shrink(a: A, b: B) -> A & B { let .pair. = (a, b); pair2 }\n",
     );
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     let mut live = LspProcess::spawn();
     live.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut live, &uri, source);
@@ -4570,7 +4597,7 @@ fn numbered_completion_can_replace_the_only_use_of_the_highest_slot() {
 fn lsp_numbered_binding_completion_retains_only_the_nearest_family() {
     let dir = TempDir::new("completion-numbered");
     let source = "mod pkg/main;\nfn run() -> . { let .x. = ((), (), ()); let keep = x3; let .x. = (); x1 }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -4621,7 +4648,7 @@ fn lsp_completion_exact_scope_and_shadow_identity() {
         "fn consumer(value: .) -> . { value }\n",
         "fn later() -> . { () }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -4655,7 +4682,7 @@ fn lsp_completion_returns_module_level_fn_names() {
         "pub fn run() -> . { () }\n",
         "fn helper() -> . { () }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -4703,7 +4730,7 @@ fn lsp_completion_inside_nested_let() {
         "    y\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -4745,7 +4772,7 @@ fn lsp_completion_shadowing_deduplication() {
     // exactly one `x` entry.
     let dir = TempDir::new("completion-shadow");
     let source = "mod pkg/main;\n\nfn f(x: .) -> . { let x = (); x }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -4787,7 +4814,7 @@ fn lsp_completion_use_import_visible() {
         "\n",
         "fn f() -> . { () }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -4834,7 +4861,7 @@ fn lsp_completion_at_top_level_no_fn_locals() {
     // names (parameters, let-bound variables).
     let dir = TempDir::new("completion-toplevel");
     let source = "mod pkg/main;\n\nfn f(x: .) -> . { x }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -4881,7 +4908,7 @@ fn lsp_type_completion_obeys_explicit_recursive_scopes_and_source_order() {
         "}\n",
         "type Later = .;\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -4979,7 +5006,7 @@ fn lsp_type_completion_recovery_uses_declarations_not_capitalized_text() {
         ),
     ] {
         let dir = TempDir::new(&format!("completion-recovery-{case}"));
-        let main_path = dir.write("pkg/main.kio", source);
+        let main_path = dir.write("src/pkg/main.kio", source);
         dir.write_pkg_root_package();
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
@@ -5034,8 +5061,11 @@ fn lsp_incomplete_generic_recursive_labels_complete_their_generated_heads() {
         ),
     ] {
         let dir = TempDir::new(&format!("completion-incomplete-generic-rec-labels-{case}"));
-        let main_path = dir.write("pkg/main.kio", source);
-        dir.write("pkg/dep.kio", "mod pkg/dep;\npub type Imported[A] = A;\n");
+        let main_path = dir.write("src/pkg/main.kio", source);
+        dir.write(
+            "src/pkg/dep.kio",
+            "mod pkg/dep;\npub type Imported[A] = A;\n",
+        );
         dir.write_pkg_root_package();
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
@@ -5095,8 +5125,11 @@ fn lsp_incomplete_unmarked_type_declarations_keep_only_active_binders() {
         ),
     ] {
         let dir = TempDir::new(&format!("completion-incomplete-unmarked-{case}"));
-        let main_path = dir.write("pkg/main.kio", source);
-        dir.write("pkg/dep.kio", "mod pkg/dep;\npub type Imported[A] = A;\n");
+        let main_path = dir.write("src/pkg/main.kio", source);
+        dir.write(
+            "src/pkg/dep.kio",
+            "mod pkg/dep;\npub type Imported[A] = A;\n",
+        );
         dir.write_pkg_root_package();
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
@@ -5171,7 +5204,7 @@ fn lsp_valid_recursive_groups_retract_every_diagnostic_after_reanalysis() {
     ] {
         let dir = TempDir::new(&format!("valid-recursive-reanalysis-{case}"));
         let invalid = format!("{valid}fn broken() -> Missing {{ () }}\n");
-        let main_path = dir.write("pkg/main.kio", &invalid);
+        let main_path = dir.write("src/pkg/main.kio", &invalid);
         dir.write_pkg_root_package();
 
         let mut lsp = LspProcess::spawn();
@@ -5221,7 +5254,7 @@ fn lsp_mutual_type_references_navigate_to_exact_group_member_heads() {
         "  type { Tree: Forest { mk; get; }; }\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -5367,9 +5400,9 @@ fn lsp_identity_alias_members_keep_alias_heads_and_terminal_member_identity() {
         "fn third() -> forwarded.Tag { forwarded.Tag.mk(()) }\n",
         "fn fourth(value: forwarded.Tag) -> . { forwarded.Tag.get(value) }\n",
     );
-    let origin_path = dir.write("pkg/origin.kio", origin_source);
-    let relay_path = dir.write("pkg/relay.kio", relay_source);
-    let consumer_path = dir.write("pkg/consumer.kio", consumer_source);
+    let origin_path = dir.write("src/pkg/origin.kio", origin_source);
+    let relay_path = dir.write("src/pkg/relay.kio", relay_source);
+    let consumer_path = dir.write("src/pkg/consumer.kio", consumer_source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -5588,7 +5621,7 @@ fn lsp_type_binders_shadow_same_named_recursive_group_heads() {
         "  type Etail = Existential;\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -5644,7 +5677,7 @@ fn lsp_recursive_singleton_binders_shadow_outer_type_heads() {
         "rec type { Ubox[Universal]: . | Ubox[Universal] { mk; get; }; };\n",
         "rec type { Ebox <Existential>: . | (Ebox & Existential) { mk; get; }; };\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -5707,8 +5740,8 @@ fn lsp_recursive_type_identity_does_not_cross_same_leaf_module_names() {
         "  type { Edge: Node { mk; get; }; }\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", main_source);
-    dir.write("pkg/other.kio", other_source);
+    let main_path = dir.write("src/pkg/main.kio", main_source);
+    dir.write("src/pkg/other.kio", other_source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -5767,7 +5800,7 @@ fn lsp_later_type_diagnostic_does_not_create_navigation_authority() {
         "type Before = Later;\n",
         "type Later = .;\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -5843,7 +5876,7 @@ fn lsp_alias_only_recursive_components_publish_totality_diagnostics() {
         ),
     ] {
         let dir = TempDir::new(&format!("alias-only-recursive-component-{case}"));
-        let main_path = dir.write("pkg/main.kio", source);
+        let main_path = dir.write("src/pkg/main.kio", source);
         dir.write_pkg_root_package();
 
         let mut lsp = LspProcess::spawn();
@@ -5900,7 +5933,7 @@ fn lsp_forbidden_recursive_type_spellings_offer_no_unsound_rewrite() {
         ),
     ] {
         let dir = TempDir::new(&format!("forbidden-recursive-type-spelling-{case}"));
-        let main_path = dir.write("pkg/main.kio", source);
+        let main_path = dir.write("src/pkg/main.kio", source);
         dir.write_pkg_root_package();
 
         let mut lsp = LspProcess::spawn();
@@ -5967,7 +6000,7 @@ fn lsp_type_group_visibility_diagnostic_highlights_only_the_modifier() {
         let source = format!(
             "mod pkg/main;\n\n{modifier} rec {{\n  // alias stays attached\n  type A = B;\n  /// nominal docs stay attached\n  type {{ B: A {{ mk; get; }}; }}\n  // trailing group comment survives\n}}\n"
         );
-        let main_path = dir.write("pkg/main.kio", &source);
+        let main_path = dir.write("src/pkg/main.kio", &source);
         dir.write_pkg_root_package();
 
         let mut lsp = LspProcess::spawn();
@@ -6065,7 +6098,7 @@ fn lsp_type_group_visibility_fix_is_withheld_when_a_member_already_has_visibilit
         "  type { B: A { mk; get; }; }\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -6113,7 +6146,7 @@ fn lsp_recursive_labels_keep_alias_and_generated_nominal_identities_distinct() {
         "\n",
         "rec type Tree = { Leaf: . | Leaf; } | { Branch: Tree & Branch; };\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -6270,7 +6303,7 @@ fn lsp_rename_checks_generated_nominals_in_the_complete_module_namespace() {
         "type Bar = .;\n",
         "type { Foo: .; };\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -6317,7 +6350,7 @@ fn lsp_recursive_labels_support_multiple_internal_knots_and_mutual_named_peers()
         "  type B = { To_a: A; };\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -6470,7 +6503,7 @@ fn lsp_unmarked_labels_keep_only_earlier_generated_heads_in_scope() {
         "\n",
         "type { Early: .; Uses_early: Early; Uses_later: Later; Later: .; };\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -6546,7 +6579,7 @@ fn lsp_doc_roles_follow_current_utf16_source_and_hidden_fence_recovery() {
     let dir = TempDir::new("doc-roles");
     dir.write_pkg_root_package();
     let source = "mod pkg/main;\r\n/// é [`😀`]; [`@type value`].\r\n/// ``[`literal`]`` [url](x/[`destination`])\r\n/// <!--text\r\n/// [`hidden`]\r\n/// -->\r\n/// # Heading\r\n/// **strong** and *emphasis*\r\n/// ```kio {@}\r\n/// let nested = ();\r\n/// nested\r\n/// ```\r\nfn value() { () }\r\n/// [`eof`]";
-    let path = dir.write("pkg/main.kio", source);
+    let path = dir.write("src/pkg/main.kio", source);
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
     let id = lsp.send_request("initialize", json!({
@@ -6798,7 +6831,7 @@ fn lsp_semantic_tokens_full_returns_tokens_for_open_document() {
     //   line 2: "pub fn run() -> . { () }"
     let dir = TempDir::new("semtok-basic");
     let source = "mod pkg/main;\n\npub fn run() -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -6890,7 +6923,7 @@ fn lsp_semantic_tokens_full_data_has_keyword_tokens() {
     // for a token of that type.
     let dir = TempDir::new("semtok-kw");
     let source = "mod pkg/main;\n\nfn run() -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -6974,7 +7007,7 @@ fn lsp_semantic_tokens_keep_rec_contextual_across_value_and_declaration_sites() 
         "rec type { Cell: . | Cell { mk; get; }; };\n",
         "rec type Rows = { Row: . | Row; };\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -7240,7 +7273,7 @@ fn lsp_prepare_rename_returns_range_on_identifier() {
     // `placeholder` matches the identifier text.
     let dir = TempDir::new("prep-rename");
     let source = "mod pkg/main;\n\npub fn run() -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -7277,7 +7310,7 @@ fn lsp_prepare_rename_returns_null_on_whitespace() {
     // must return null — there is no identifier to rename.
     let dir = TempDir::new("prep-rename-ws");
     let source = "mod pkg/main;\n\npub fn run() -> . { () }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -7314,7 +7347,7 @@ fn lsp_rename_produces_workspace_edit_for_local_binder() {
     // The `x` in `{ x }` is at character 24.
     let dir = TempDir::new("rename-local");
     let source = "mod pkg/main;\n\npub fn run(x: .) -> . { x }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -7344,7 +7377,7 @@ fn lsp_rename_produces_workspace_edit_for_local_binder() {
 fn lsp_rename_returns_versioned_document_changes_for_open_file() {
     let dir = TempDir::new("rename-versioned");
     let source = "mod pkg/main;\n\npub fn run(x: .) -> . { x }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -7405,9 +7438,9 @@ fn lsp_pattern_let_rename_preserves_lexical_and_nominal_identity() {
         "fn direct() -> . { let value = Value.get(Value.mk(())); value }\n",
         "fn ordinary(value: .) -> . { value }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write(
-        "pkg/other.kio",
+        "src/pkg/other.kio",
         concat!(
             "mod pkg/other;\n",
             "type { Field: . }\n",
@@ -7529,7 +7562,7 @@ fn lsp_newtype_member_rename_rejects_sibling_collisions() {
         "fn labeled(value: .) -> Field { Field.mk(value) }\n",
         "fn unlabeled(value: Field) -> . { Field.get(value) }\n",
     );
-    let path = dir.write("pkg/main.kio", source);
+    let path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -7644,11 +7677,11 @@ fn lsp_ordinary_newtype_head_rename_covers_checked_type_positions() {
         "pub fn identity(value: Token) -> Token { value }\n",
     );
     let paths = [
-        dir.write("pkg/provider.kio", provider),
-        dir.write("pkg/main.kio", consumer),
-        dir.write("pkg/qualified.kio", qualified),
+        dir.write("src/pkg/provider.kio", provider),
+        dir.write("src/pkg/main.kio", consumer),
+        dir.write("src/pkg/qualified.kio", qualified),
     ];
-    let decoy_path = dir.write("pkg/other.kio", decoy);
+    let decoy_path = dir.write("src/pkg/other.kio", decoy);
     dir.write_pkg_root_package();
     let checked = Command::new(test_binary!("kio"))
         .arg("check")
@@ -7871,7 +7904,7 @@ fn lsp_rename_invalid_name_returns_error() {
     // The `x` body reference is at character 27.
     let dir = TempDir::new("rename-invalid");
     let source = "mod pkg/main;\n\npub fn run(x: .) -> . { x }\n";
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -7913,9 +7946,9 @@ fn lsp_rename_cross_file_produces_edits_in_multiple_files() {
         "\n",
         "pub fn run() -> . { helper() }\n",
     );
-    dir.write("pkg.kio", "mod pkg;\n");
-    dir.write("pkg/lib.kio", lib_source);
-    let main_path = dir.write("pkg/main.kio", main_source);
+    dir.write("src/pkg.kio", "mod pkg;\n");
+    dir.write("src/pkg/lib.kio", lib_source);
+    let main_path = dir.write("src/pkg/main.kio", main_source);
     dir.write(
         "pkg.pkg.kio",
         "pkg pkg;\n\nbridge {\n  pkg;\n  pkg/**;\n}\n",
@@ -7960,7 +7993,7 @@ fn lsp_rename_cross_file_produces_edits_in_multiple_files() {
 /// why no hover test could reach a literal until now.
 fn write_pkg_root_with_host_types(dir: &TempDir) {
     dir.write(
-        "pkg.kio",
+        "src/pkg.kio",
         "mod pkg;\n\nhost type I32 role(i32);\n\nhost type String role(str);\n",
     );
     dir.write(
@@ -7991,7 +8024,7 @@ fn lsp_hover_returns_literal_types_in_checking_position() {
         "\n",
         "pub fn use_it() -> I32 { take(7, \"seven\") }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     write_pkg_root_with_host_types(&dir);
 
     let mut lsp = LspProcess::spawn();
@@ -8154,7 +8187,7 @@ fn json_range(range: &Value) -> (u64, u64, u64, u64) {
 
 fn assert_lsp_nested_rec_call_identity(tag: &str, source: &str) {
     let dir = TempDir::new(tag);
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -8320,17 +8353,17 @@ fn lsp_publishes_no_diagnostics_for_a_clean_rec_loop() {
         "  }\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write(
-        "control.kio",
-        include_str!("../../test-data/poc/macros/workdir/control.kio"),
+        "src/control.kio",
+        include_str!("../../test-data/poc/macros/workdir/src/control.kio"),
     );
     dir.write(
-        "types.kio",
-        include_str!("../../test-data/poc/macros/workdir/types.kio"),
+        "src/types.kio",
+        include_str!("../../test-data/poc/macros/workdir/src/types.kio"),
     );
     dir.write(
-        "pkg.kio",
+        "src/pkg.kio",
         concat!(
             "mod pkg;\n",
             "\n",
@@ -8418,7 +8451,7 @@ fn lsp_recursive_newtype_marker_fix_applies_and_retracts_the_diagnostic() {
         "\n",
         "rec type { Tree: . | Tree { mk; get; }; }\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -8556,7 +8589,7 @@ fn lsp_marked_recursive_newtype_supports_every_navigation_surface() {
         "  };\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -8669,7 +8702,7 @@ fn lsp_invalid_edit_cannot_reuse_stale_recursive_type_bindings() {
         "rec type { Tree: . | Tree { mk; get; }; }\n",
     );
     let invalid = valid.replacen("rec ", "    ", 1);
-    let main_path = dir.write("pkg/main.kio", valid);
+    let main_path = dir.write("src/pkg/main.kio", valid);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -8753,7 +8786,7 @@ fn lsp_incomplete_recursive_declaration_retracts_recovery_diagnostics_at_new_ver
         "\n",
         "rec type { Tree: . | Tree { mk; get; }; }\n",
     );
-    let main_path = dir.write("pkg/main.kio", incomplete);
+    let main_path = dir.write("src/pkg/main.kio", incomplete);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -8805,7 +8838,7 @@ fn lsp_recursive_labels_marker_fix_applies_and_retracts_the_diagnostic() {
         "\n",
         "rec type Tree = { Leaf: .; } | { Branch: Tree & Tree; };\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -8885,7 +8918,7 @@ fn lsp_anonymous_recursive_labels_marker_fix_applies_and_retracts_the_diagnostic
     let dir = TempDir::new("anonymous-recursive-labels-marker-fix");
     let source = concat!("mod pkg/main;\n", "\n", "type { Node: . | Node; };\n",);
     let repaired = concat!("mod pkg/main;\n", "\n", "rec type { Node: . | Node; };\n",);
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -8980,7 +9013,7 @@ fn lsp_mutual_type_group_fix_applies_and_retracts_the_diagnostic() {
         "type { B: . | A { mk; get; }; };\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -9114,7 +9147,7 @@ fn lsp_mutual_type_group_fix_preserves_visibility_and_attached_docs() {
         ),
     ] {
         let dir = TempDir::new(&format!("mutual-type-group-{case}-fix"));
-        let main_path = dir.write("pkg/main.kio", source);
+        let main_path = dir.write("src/pkg/main.kio", source);
         dir.write_pkg_root_package();
 
         let mut lsp = LspProcess::spawn();
@@ -9190,7 +9223,7 @@ fn lsp_mutual_label_group_fix_wraps_the_complete_labels_owner() {
         "type { Bar: Foo { mk; get; }; };\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -9263,7 +9296,7 @@ fn lsp_mutual_label_group_fix_includes_acyclic_generated_siblings() {
         "type { Bar: Foo { mk; get; }; };\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -9331,7 +9364,7 @@ fn lsp_higher_kinded_type_group_fix_applies_and_retracts_the_diagnostic() {
         "type { B[*G]: A[G] { mk; get; }; };\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -9395,7 +9428,7 @@ fn lsp_higher_kinded_type_group_fix_is_withheld_when_invalid() {
         "type A[X] = B[X];\n",
         "type { B[*G]: A[.] { mk; get; }; };\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -9448,7 +9481,7 @@ fn lsp_recursive_group_and_marker_repairs_are_applied_sequentially() {
         "\n",
         "type Tree = { Leaf: .; } | { Branch: Tree & Tree; };\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -9551,7 +9584,7 @@ fn lsp_acyclic_type_group_unwrap_preserves_text_and_retracts_the_diagnostic() {
         "  // trailing group comment survives\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -9627,7 +9660,7 @@ fn lsp_acyclic_type_group_is_topologically_ordered_before_unwrap() {
         "  type Base = .;\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -9696,7 +9729,7 @@ fn lsp_later_type_move_is_versioned_applied_and_retracted() {
         ";\n",
         "type Dependency = .;\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -9769,7 +9802,7 @@ fn lsp_later_newtype_member_move_is_versioned_applied_and_retracted() {
         "\n",
         "type { Later: . { mk; get; }; };\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -9862,7 +9895,7 @@ fn lsp_later_compact_nominal_member_move_is_versioned_applied_and_retracted() {
         "\n",
         "type { Later: .; };\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -9956,9 +9989,9 @@ fn lsp_later_identity_alias_member_move_is_versioned_applied_and_retracted() {
         "\n",
         "type Later = imported.Tag;\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write(
-        "pkg/origin.kio",
+        "src/pkg/origin.kio",
         concat!(
             "mod pkg/origin;\n",
             "pub type { Tag: . { pub mk; pub get; }; };\n",
@@ -10092,9 +10125,9 @@ fn lsp_invalid_later_alias_member_heads_have_no_move_action() {
 
     for (case, source) in cases {
         let dir = TempDir::new(&format!("later-alias-no-move-{case}"));
-        let main_path = dir.write("pkg/main.kio", source);
+        let main_path = dir.write("src/pkg/main.kio", source);
         dir.write(
-            "pkg/origin.kio",
+            "src/pkg/origin.kio",
             concat!(
                 "mod pkg/origin;\n",
                 "pub type { Tag: . { pub mk; pub get; }; };\n",
@@ -10161,7 +10194,7 @@ fn lsp_later_generated_label_member_has_no_partial_move_action() {
         "\n",
         "type { Foo: .; Bar: .; };\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -10237,7 +10270,7 @@ fn lsp_later_compact_nominal_move_is_withheld_for_ambiguous_owners() {
         let dir = TempDir::new(&format!("later-compact-no-move-{case}"));
         let source =
             format!("mod pkg/main;\n\nfn before() {{ let _ = Later.mk(()); () }}\n\n{declaration}");
-        let main_path = dir.write("pkg/main.kio", &source);
+        let main_path = dir.write("src/pkg/main.kio", &source);
         dir.write_pkg_root_package();
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
@@ -10287,7 +10320,7 @@ fn lsp_overbroad_type_group_is_split_into_exact_components() {
         "  type Helper = .;\n",
         "}\n",
     );
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
 
     let mut lsp = LspProcess::spawn();
@@ -10389,7 +10422,7 @@ fn lsp_structural_type_fixes_are_withheld_for_ambiguous_comment_ownership() {
         ),
     ] {
         let dir = TempDir::new(&format!("comment-owned-{case}"));
-        let main_path = dir.write("pkg/main.kio", source);
+        let main_path = dir.write("src/pkg/main.kio", source);
         dir.write_pkg_root_package();
 
         let mut lsp = LspProcess::spawn();
@@ -10460,7 +10493,7 @@ fn lsp_host_source_order_diagnostics_retract_after_declaration_reorder() {
     ] {
         let dir = TempDir::new(&format!("host-source-order-{case}"));
         let initial = "mod pkg/main;\nfn seed() -> . { missing() }\n";
-        let main_path = dir.write("pkg/main.kio", initial);
+        let main_path = dir.write("src/pkg/main.kio", initial);
         dir.write_pkg_root_package();
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
@@ -10530,7 +10563,7 @@ fn lsp_host_source_order_diagnostics_retract_after_declaration_reorder() {
 fn lsp_owned_parse_context_preserves_the_error_range() {
     let source = "mod pkg/main;\nhost fn value() -> . { () }\n";
     let dir = TempDir::new("owned-parse-context");
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -10558,10 +10591,10 @@ fn lsp_owned_parse_context_preserves_the_error_range() {
 fn lsp_type_as_value_preserves_the_inner_binding_and_has_no_missing_name_fix() {
     let source = "mod pkg/main;\nfn outer[A](value: A) -> . {\n  let inner = .[A](other: A) -> . { A };\n  ()\n}\n";
     let dir = TempDir::new("type-as-value-binding");
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     let provider_source = "mod pkg/provider;\npub type Value = .;\n";
-    let provider_path = dir.write("pkg/provider.kio", provider_source);
-    dir.write("pkg/decoy.kio", "mod pkg/decoy;\npub type Value = .;\n");
+    let provider_path = dir.write("src/pkg/provider.kio", provider_source);
+    dir.write("src/pkg/decoy.kio", "mod pkg/decoy;\npub type Value = .;\n");
     dir.write_pkg_root_package();
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -10644,16 +10677,16 @@ fn lsp_imported_parameter_diagnostics_retain_signature_owner_across_overlays() {
         let dir = TempDir::new("imported-parameter-source");
         dir.write_pkg_root_package();
         dir.write(
-            "pkg/origin.kio",
+            "src/pkg/origin.kio",
             "mod pkg/origin;\npub type { W: . { pub mk; pub get; }; };\n",
         );
-        dir.write("pkg/decoy.kio", "mod pkg/decoy;\npub type W = .;\n");
+        dir.write("src/pkg/decoy.kio", "mod pkg/decoy;\npub type W = .;\n");
         let provider = "mod pkg/provider;\nimport pkg/origin as o;\npub type W = o.W;\n\npub fn take(value: W) -> . { () }\n";
-        let provider_path = dir.write("pkg/provider.kio", provider);
+        let provider_path = dir.write("src/pkg/provider.kio", provider);
         let source = format!(
             "mod pkg/main;\n{import}\n// Caller-only padding makes a foreign annotation offset land on visibly unrelated source text, not a type.\nfn caller() -> . {{ {binding}{callee}(()) }}\n"
         );
-        let main_path = dir.write("pkg/main.kio", &source);
+        let main_path = dir.write("src/pkg/main.kio", &source);
         let uri = path_to_file_uri(&main_path);
         let provider_uri = path_to_file_uri(&provider_path);
         let mut lsp = LspProcess::spawn();
@@ -10717,9 +10750,9 @@ fn lsp_rec_loop_diagnostics_select_written_path_and_related_signature() {
         let dir = TempDir::new("rec-loop-diagnostic");
         dir.write_pkg_root_package();
         let provider = format!("mod pkg/provider;\n\n{signature}\n");
-        let provider_path = dir.write("pkg/provider.kio", &provider);
+        let provider_path = dir.write("src/pkg/provider.kio", &provider);
         let source = "mod pkg/main;\nimport pkg/provider as p;\n\nrec(p.selected) fn again(value: .) { recur again(value) }\n";
-        let main_path = dir.write("pkg/main.kio", source);
+        let main_path = dir.write("src/pkg/main.kio", source);
         let uri = path_to_file_uri(&main_path);
         let provider_uri = path_to_file_uri(&provider_path);
         let mut lsp = LspProcess::spawn();
@@ -10796,7 +10829,7 @@ fn lsp_rec_loop_diagnostics_select_written_path_and_related_signature() {
 fn lsp_module_header_diagnostic_describes_the_local_header_shape() {
     let source = "mod pkg main;\n";
     let dir = TempDir::new("module-header-diagnostic");
-    let main_path = dir.write("pkg/main.kio", source);
+    let main_path = dir.write("src/pkg/main.kio", source);
     dir.write_pkg_root_package();
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -10868,7 +10901,7 @@ fn lsp_unit_and_product_type_repairs_apply_and_reanalyse() {
         ),
     ] {
         let dir = TempDir::new(&format!("type-syntax-fix-{case}"));
-        let main_path = dir.write("pkg/main.kio", source);
+        let main_path = dir.write("src/pkg/main.kio", source);
         dir.write_pkg_root_package();
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
@@ -10935,7 +10968,7 @@ fn lsp_redundant_recursive_data_markers_are_removed_and_reanalysed() {
         ),
     ] {
         let dir = TempDir::new(&format!("redundant-rec-{case}"));
-        let main_path = dir.write("pkg/main.kio", source);
+        let main_path = dir.write("src/pkg/main.kio", source);
         dir.write_pkg_root_package();
 
         let mut lsp = LspProcess::spawn();
@@ -11056,7 +11089,7 @@ fn lsp_one_member_type_groups_unwrap_to_the_canonical_singleton_form() {
         ),
     ] {
         let dir = TempDir::new(&format!("one-member-group-{case}"));
-        let main_path = dir.write("pkg/main.kio", source);
+        let main_path = dir.write("src/pkg/main.kio", source);
         dir.write_pkg_root_package();
 
         let mut lsp = LspProcess::spawn();
@@ -11153,7 +11186,7 @@ fn lsp_nested_recursive_markers_are_removed_from_mutual_type_groups() {
         ),
     ] {
         let dir = TempDir::new(&format!("nested-rec-marker-{case}"));
-        let main_path = dir.write("pkg/main.kio", source);
+        let main_path = dir.write("src/pkg/main.kio", source);
         dir.write_pkg_root_package();
 
         let mut lsp = LspProcess::spawn();
@@ -11224,27 +11257,27 @@ fn cached_macro_result_diagnostics_use_each_callers_import() {
             ),
         ),
         (
-            "defs.kio",
+            "src/defs.kio",
             include_str!(
-                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/defs.kio"
+                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/src/defs.kio"
             ),
         ),
         (
-            "syntax.kio",
+            "src/syntax.kio",
             include_str!(
-                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/syntax.kio"
+                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/src/syntax.kio"
             ),
         ),
         (
-            "first.kio",
+            "src/first.kio",
             include_str!(
-                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/first.kio"
+                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/src/first.kio"
             ),
         ),
         (
-            "second.kio",
+            "src/second.kio",
             include_str!(
-                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/second.kio"
+                "../../test-data/goldens/15_macro_error/user_macro_cached_result_caller_spelling/workdir/src/second.kio"
             ),
         ),
     ];
@@ -11312,9 +11345,9 @@ fn lsp_unresolved_call_identifies_the_parameter_in_the_imported_declaration() {
     let dir = TempDir::new("inferred-parameter-source");
     dir.write_pkg_root_package();
     let provider = "mod pkg/provider;\npub fn pick[A](x: A, _y: A) -> A { x }\n";
-    let path = dir.write("pkg/provider.kio", provider);
+    let path = dir.write("src/pkg/provider.kio", provider);
     let source = "mod pkg/main;\nimport pkg/provider as p;\nfn pick[A](x: A) -> A { x }\nfn use_it() { let x = p.pick(1, 2); () }\n";
-    let caller = dir.write("pkg/main.kio", source);
+    let caller = dir.write("src/pkg/main.kio", source);
     let uri = path_to_file_uri(&caller);
     let provider_uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();

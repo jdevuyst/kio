@@ -3296,12 +3296,12 @@ op _ + __ { impl add }
                 "pkg demo; bridge { demo/**; }".to_owned(),
             ),
             (
-                root.join("demo/main.kio"),
+                root.join("src/demo/main.kio"),
                 "mod demo/main; import demo/other { fn foreign as alias } import demo/other as other; pub pure fn factorial(n: .) -> . { n } pub fn factory(n: .) -> . { n }"
                     .to_owned(),
             ),
             (
-                root.join("demo/other.kio"),
+                root.join("src/demo/other.kio"),
                 "mod demo/other; import __intrinsics__; pub pure fn foreign(n: .) -> . { n } fn foreign_private() -> . { () }"
                     .to_owned(),
             ),
@@ -3424,12 +3424,12 @@ op _ + __ { impl add }
             "pkg app;\n\nbridge {\n  app/**;\n}\n".to_owned(),
         );
         files.insert(
-            root.join("app/syntax.kio"),
+            root.join("src/app/syntax.kio"),
             "mod app/syntax;\npub fn choose(left: ., right: .) -> . { left }\npub op ? _ : _ { impl choose }\n"
                 .to_owned(),
         );
         files.insert(
-            root.join("app/main.kio"),
+            root.join("src/app/main.kio"),
             "mod app/main;\nimport app/syntax {op ? _ : _}\npub fn factorial(value: .) -> . { value }\nfn run() -> . { ? () : () }\n"
                 .to_owned(),
         );

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
-cp workdir/*.kio "$work/"
+cp -R workdir/*.pkg.kio workdir/src "$work/"
 cd "$work"
 for signature_offsets in false true; do
 SIGNATURE_OFFSETS="$signature_offsets" node --input-type=module <<'JS'
@@ -10,10 +10,10 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-const source = readFileSync('main.kio', 'utf8');
-const uri = pathToFileURL(resolve('main.kio')).href;
-const provider = readFileSync('provider.kio', 'utf8');
-const providerUri = pathToFileURL(resolve('provider.kio')).href;
+const source = readFileSync('src/main.kio', 'utf8');
+const uri = pathToFileURL(resolve('src/main.kio')).href;
+const provider = readFileSync('src/provider.kio', 'utf8');
+const providerUri = pathToFileURL(resolve('src/provider.kio')).href;
 const offsets = process.env.SIGNATURE_OFFSETS === 'true';
 const child = spawn(process.env.KIO_BIN, ['lsp'], { stdio: ['pipe', 'pipe', 'inherit'] });
 const closed = new Promise(resolve => child.on('close', resolve));

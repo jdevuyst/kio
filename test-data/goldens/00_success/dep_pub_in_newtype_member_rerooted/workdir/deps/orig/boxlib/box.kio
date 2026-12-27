@@ -1,0 +1,7 @@
+mod box;
+
+// The members are restricted to their declaring module subtree: `roundtrip`
+// can use them here, while code outside the subtree cannot.
+pub type { Box[A]: A { pub(box) mk; pub(box) get } }
+
+pub fn roundtrip[A](value: A) -> A { Box.get(Box.mk(value)) }

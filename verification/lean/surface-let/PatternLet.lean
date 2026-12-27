@@ -104,8 +104,8 @@ private def source (r : Row) : String :=
 def emit (r : Row) (root : System.FilePath) : IO Unit := do
   let dir := root / name r
   if ← dir.pathExists then throw (IO.userError s!"duplicate case: {dir}")
-  IO.FS.createDirAll dir
-  IO.FS.writeFile (dir / "api.kio") (source r)
+  IO.FS.createDirAll (dir / "src")
+  IO.FS.writeFile (dir / "src" / "api.kio") (source r)
   IO.FS.writeFile (dir / "probe.pkg.kio")
     "pkg probe;\nbridge { api }\nbuild { target kio-prime { out \"image/\" } }\n"
   IO.FS.writeFile (dir / "expected.exit") (if admit r then "0\n" else "14\n")

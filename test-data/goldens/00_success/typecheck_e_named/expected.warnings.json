@@ -2,10 +2,10 @@
   "ten": {
     "reason": "The private declarations are the compiler acceptance examples for references to named values.",
     "source": [
-      ["main.kio", "UnusedPrivateDeclaration", 214, 220, "helper"],
-      ["main.kio", "UnusedPrivateDeclaration", 245, 258, "via_top_level"],
-      ["main.kio", "UnusedPrivateDeclaration", 485, 498, "via_intrinsic"],
-      ["main.kio", "UnusedPrivateDeclaration", 705, 723, "via_two_intrinsics"]
+      ["src/main.kio", "UnusedPrivateDeclaration", 214, 220, "helper"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 245, 258, "via_top_level"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 485, 498, "via_intrinsic"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 705, 723, "via_two_intrinsics"]
     ]
   }
 }

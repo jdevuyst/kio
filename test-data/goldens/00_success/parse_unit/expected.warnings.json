@@ -2,7 +2,7 @@
   "parse_unit": {
     "reason": "The private declarations are the compiler acceptance examples for the unit literal and unit return type.",
     "source": [
-      ["main.kio", "UnusedPrivateDeclaration", 14, 18, "main"]
+      ["src/main.kio", "UnusedPrivateDeclaration", 14, 18, "main"]
     ]
   }
 }

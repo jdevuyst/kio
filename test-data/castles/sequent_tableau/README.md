@@ -5,7 +5,7 @@ to imply `p3`. The second removes the implication from `p2`. Both searches
 close the branches that assume `p1`, but the second finds a counterexample
 when only `p2` is true.
 
-The program reads no stdin. [The entry point](workdir/testapi/main.kio)
+The program reads no stdin. [The entry point](workdir/src/testapi/main.kio)
 builds seven sequents. A sequent is valid if every assignment
 that makes all premises before `|-` true also makes at least one conclusion
 after it true. An empty left side puts no restrictions on the atoms. The

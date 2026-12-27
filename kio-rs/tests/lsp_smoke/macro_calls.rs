@@ -26,9 +26,9 @@ fn token_type_at(lsp: &mut LspProcess, uri: &str, source: &str, needle: &str) ->
 fn lsp_macro_tokens_follow_alias_shadowing_and_import_edits() {
     let dir = TempDir::new("macro-token-scope");
     dir.write("app.pkg.kio", "pkg app; bridge { app; }");
-    dir.write("provider.kio", PROVIDER);
+    dir.write("src/provider.kio", PROVIDER);
     let source = "mod app; import provider {macro identity as selected} pub fn run() { selected(()); (.(selected: . -> .) { selected(()) })(.(value: .) { value }) }";
-    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     lsp.send_notification(
@@ -56,10 +56,10 @@ fn lsp_macro_import_kind_fixes_apply_and_refuse_stale_diagnostics() {
     ] {
         let dir = TempDir::new("macro-import-kind-fix");
         dir.write("app.pkg.kio", "pkg app; bridge { app; }");
-        dir.write("provider.kio", PROVIDER);
+        dir.write("src/provider.kio", PROVIDER);
         let source =
             format!("mod app; import provider {{{selection}}} pub fn run() {{ selected(()) }}");
-        let uri = path_to_file_uri(&dir.write("app.kio", &source));
+        let uri = path_to_file_uri(&dir.write("src/app.kio", &source));
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
         lsp.send_notification("textDocument/didOpen", json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": source}}));
@@ -107,10 +107,10 @@ fn lsp_unused_macro_import_removal_owns_its_tag_and_preserves_other_kinds() {
     ] {
         let dir = TempDir::new("unused-macro-import");
         dir.write("app.pkg.kio", "pkg app; bridge { app; }");
-        dir.write("provider.kio", PROVIDER);
+        dir.write("src/provider.kio", PROVIDER);
         let source =
             format!("mod app; import provider {{{selection}}} pub fn run() {{ ordinary(()) }}");
-        let uri = path_to_file_uri(&dir.write("app.kio", &source));
+        let uri = path_to_file_uri(&dir.write("src/app.kio", &source));
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
         lsp.send_notification("textDocument/didOpen", json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": source}}));
@@ -146,8 +146,8 @@ fn lsp_macro_call_head_survives_returned_type_application() {
     let provider = "mod provider; import __comptime__; pure fn keep(_ct: __Comptime__, _from: __Type__, value: __Checked_term__, _to: __Type__) -> __Checked_term__ { value }\n/// Preserves the supplied value.\npub macro choose : [Source] Source -> [Target] Target { impl keep }";
     let source = "mod app; import provider {macro choose as hold} fn plain(value: .) { value } pub fn run() { plain(hold(())[.]) }";
     dir.write("app.pkg.kio", "pkg app; bridge { app; }");
-    let provider_uri = path_to_file_uri(&dir.write("provider.kio", provider));
-    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let provider_uri = path_to_file_uri(&dir.write("src/provider.kio", provider));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     lsp.send_notification(
@@ -182,14 +182,14 @@ fn lsp_macro_call_head_survives_returned_type_application() {
 fn lsp_macro_signature_follows_the_applied_callee() {
     let dir = TempDir::new("macro-signature-callee");
     dir.write("app.pkg.kio", "pkg app; bridge { app; }");
-    dir.write("provider.kio", PROVIDER);
+    dir.write("src/provider.kio", PROVIDER);
     let source = "mod app; import provider {macro identity as hold}
 pub fn run() {
     hold(.{ .{ () } })()();
     ().>hold;
     hold.<()
 }";
-    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     lsp.send_notification(
@@ -233,8 +233,8 @@ fn lsp_macro_hover_and_signature_follow_provider_edits() {
         "/// Accepts two alternatives.\npub macro two",
     );
     let source = "mod app; import provider {macro two as choose} pub fn run() { choose((), ()) }";
-    let provider_uri = path_to_file_uri(&dir.write("provider.kio", &provider));
-    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let provider_uri = path_to_file_uri(&dir.write("src/provider.kio", &provider));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut lsp, &provider_uri, &provider);

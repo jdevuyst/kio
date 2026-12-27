@@ -5,7 +5,7 @@ set -eu
 
 scratch=$PWD
 cd "$scratch/workdir"
-"${KIO_CASE_TOOL:?}" docs inject testapi/main.kio '/// EXPORT-DOC main.' \
+"${KIO_CASE_TOOL:?}" docs inject src/testapi/main.kio '/// EXPORT-DOC main.' \
   '" big.Int.\rCR-DOC remains commentary."'
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 

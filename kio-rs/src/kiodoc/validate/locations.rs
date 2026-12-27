@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::kiodoc) struct Origin {
-    external: Option<Box<(PathBuf, Option<String>)>>,
+    external: Option<PathBuf>,
     pieces: Vec<Piece>,
     edits: Vec<(Range<usize>, usize)>,
 }
@@ -21,11 +21,15 @@ struct Piece {
 }
 
 impl Origin {
-    pub(in crate::kiodoc) fn external(path: PathBuf, original: Option<String>) -> Self {
+    pub(in crate::kiodoc) fn external(path: PathBuf) -> Self {
         Self {
-            external: Some(Box::new((path, original))),
+            external: Some(path),
             ..Self::default()
         }
+    }
+
+    pub(in crate::kiodoc) fn path(&self) -> Option<&Path> {
+        self.external.as_deref()
     }
 
     pub(in crate::kiodoc) fn copy(&mut self, at: usize, source: usize, len: usize) {
@@ -111,7 +115,7 @@ pub(super) fn render<'a>(
     output: &mut String,
 ) {
     let root = std::fs::canonicalize(scratch).unwrap_or_else(|_| scratch.to_owned());
-    let files: HashMap<_, _> = files.map(|file| (root.join(&file.path), file)).collect();
+    let files: HashMap<_, _> = files.map(|file| (file.package_path(&root), file)).collect();
     let mut locate = |file: &Path, span: Span, secondary: bool| {
         let file = file
             .strip_prefix(scratch)
@@ -127,11 +131,8 @@ pub(super) fn render<'a>(
                 .is_some()
             && let Some(mapped) = input.origin.project(span)
         {
-            let (owner, source) = match input.origin.external.as_deref() {
-                Some((external, original)) => (
-                    external.as_path(),
-                    original.as_deref().unwrap_or(&input.body),
-                ),
+            let (owner, source) = match input.origin.path() {
+                Some(external) => (external, input.body.as_str()),
                 None => (path, text),
             };
             if source

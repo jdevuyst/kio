@@ -134,7 +134,8 @@ pub(super) fn query_scope(
         );
     }
     let source = format!("mod {path};\n{}\n", draft.inherited.join("\n"));
-    let file = root.join(format!("{path}.kio"));
+    let file =
+        crate::file_kind::PackageSources::from_paths(&root, files.keys()).prompt_path(&root, &path);
     files.insert(file.clone(), source);
     let mut query = Session::new_in_memory(root, files);
     query

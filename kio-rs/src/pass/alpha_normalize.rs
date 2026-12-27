@@ -264,6 +264,31 @@ fn normalize_module_in_place<P: TypecheckVisitPhase + Phase<FnBody = Expr<P>>>(
     }
 }
 
+/// Give every slot a distinct name before generating a call that needs
+/// all of them in scope at once. Only the signature can affect these names.
+#[cfg(any(feature = "surface", feature = "cli"))]
+pub(crate) fn normalize_forwarding_signature<P: Phase>(
+    sig: &mut crate::ast::Signature<P>,
+    ret: &mut Type<P>,
+    span: Span,
+) {
+    use super::visit_mut::{enter_signature, exit_signature};
+    let mut names = CollectedNames::default();
+    let mut collect = NameCollector {
+        names: &mut names,
+        captures: &HashMap::new(),
+    };
+    enter_signature(&mut collect, sig, span);
+    collect.visit_type(ret);
+    exit_signature(&mut collect, sig, span);
+
+    let mut unused = BinderPresentation::default();
+    let mut rename = BinderNormalizer::new("", &mut unused, names, OccurrencePolicy::Refresh);
+    enter_signature(&mut rename, sig, span);
+    rename.visit_type(ret);
+    exit_signature(&mut rename, sig, span);
+}
+
 /// A capture from this module replays as an unqualified reference. A
 /// selective import replays with a module qualifier, even if the macro
 /// used a single name. Neither it nor a macro the item never invokes
@@ -330,7 +355,7 @@ struct NameCollector<'a> {
     captures: &'a HashMap<String, Vec<String>>,
 }
 
-impl<P: TypecheckVisitPhase> TypecheckVisitMut<P> for NameCollector<'_> {
+impl<P: Phase> TypecheckVisitMut<P> for NameCollector<'_> {
     fn enter_type_binder(&mut self, param: &mut TypeParam, _scope: Span) {
         self.names.occupied.insert(param.name.clone());
     }
@@ -350,7 +375,10 @@ impl<P: TypecheckVisitPhase> TypecheckVisitMut<P> for NameCollector<'_> {
         walk_type(self, ty);
     }
 
-    fn visit_expr(&mut self, expr: &mut crate::ast::Expr<P>) {
+    fn visit_expr(&mut self, expr: &mut crate::ast::Expr<P>)
+    where
+        P: crate::pass::visit_mut::ExpressionVisitPhase,
+    {
         let selected = match &*expr {
             Expr::UserMacro { name, .. } => Some(name.as_str()),
             Expr::Ufcs {
@@ -449,7 +477,7 @@ pub(crate) fn type_binder_needs_fresh_name(name: &str, already_bound: bool) -> b
             .is_some_and(crate::comptime::ComptimeBuiltin::is_type_name)
 }
 
-impl<P: TypecheckVisitPhase> TypecheckVisitMut<P> for BinderNormalizer<'_> {
+impl<P: Phase> TypecheckVisitMut<P> for BinderNormalizer<'_> {
     fn enter_type_binder(&mut self, param: &mut TypeParam, _scope: Span) {
         let source = param.name.clone();
         let already_bound = self.type_bindings.contains_key(&source);
@@ -550,7 +578,10 @@ impl<P: TypecheckVisitPhase> TypecheckVisitMut<P> for BinderNormalizer<'_> {
         }
     }
 
-    fn visit_expr(&mut self, expr: &mut crate::ast::Expr<P>) {
+    fn visit_expr(&mut self, expr: &mut crate::ast::Expr<P>)
+    where
+        P: crate::pass::visit_mut::ExpressionVisitPhase,
+    {
         if matches!(self.occurrences, OccurrencePolicy::Refresh) {
             *expr.occurrence_mut() = crate::ast::ExpressionOccurrenceCarrier::fresh();
             if let crate::ast::Expr::UserMacro { stages, .. }

@@ -2,7 +2,7 @@
 set -u
 
 scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
+cp -R workdir/app.pkg.kio workdir/src "$scratch/" || exit 1
 cd "$scratch" || exit 1
 
 # Assert that `$@` exits with the expected status (first arg).
@@ -36,7 +36,7 @@ expect_exit 0 "$KIO_BIN" sig commit
 expect_exit 0 "$KIO_BIN" sig status
 
 # Introduce a breaking change: remove the sealed export `serve`.
-printf 'mod api;\n\npub fn other() -> . { () }\n' > api.kio
+printf 'mod api;\n\npub fn other() -> . { () }\n' > src/api.kio
 
 # The break is unrecorded -> status 80 (incompatibility).
 expect_exit 80 "$KIO_BIN" sig status

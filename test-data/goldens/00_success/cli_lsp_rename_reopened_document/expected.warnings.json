@@ -3,7 +3,7 @@
     "reason": "An unused local distinguishes the initial and reopened bindings.",
     "source": [
       [
-        "main.kio",
+        "src/main.kio",
         "LocalBinding",
         63,
         68

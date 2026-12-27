@@ -8,9 +8,12 @@ fn open_module_path_case(
     let dir = TempDir::new("module-path-typo-fix");
     dir.write("probe.pkg.kio", "pkg probe;\n");
     for (name, contents) in providers {
-        dir.write(&format!("{name}.kio"), contents);
+        dir.write(&format!("src/{name}.kio"), contents);
     }
-    let path = dir.write(&format!("{importer}.kio"), &format!("mod {importer};\n"));
+    let path = dir.write(
+        &format!("src/{importer}.kio"),
+        &format!("mod {importer};\n"),
+    );
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -161,7 +164,7 @@ fn module_path_typo_authenticates_candidates_after_module_growth() {
         let initial = send_code_action(&mut lsp, &uri, &diagnostic);
         assert_eq!(initial["result"].as_array().unwrap().len(), 1, "{initial}");
         let provider_source = format!("mod {added}; pub fn helper() {{ () }}");
-        let added_path = dir.write(&format!("{added}.kio"), &provider_source);
+        let added_path = dir.write(&format!("src/{added}.kio"), &provider_source);
         lsp.send_notification(
             "textDocument/didOpen",
             json!({"textDocument": {"uri": path_to_file_uri(&added_path), "languageId": "kio", "version": 1,

@@ -14,7 +14,7 @@ pub fn run() {\n\
   let third = staged;\n\
   first(); second(); third()[.]\n\
 }\n";
-    let uri = path_to_file_uri(&dir.write("pkg/test.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/test.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut lsp, &uri, source);
@@ -49,7 +49,7 @@ pub fn run() {\n\
   wait()\n\
 }\n";
     let broken = source.replacen("mark[A]", "mark[A", 1);
-    let uri = path_to_file_uri(&dir.write("pkg/test.kio", &broken));
+    let uri = path_to_file_uri(&dir.write("src/pkg/test.kio", &broken));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     lsp.send_notification(
@@ -134,7 +134,7 @@ fn sum_left[A][B][C](x: (A | B) | C) -> (A | B) | C { x }\n\
 fn mixed[A][B][C](x: A & (B | C)) -> A & (B | C) { x }\n\
 fn arrow[A][B][C](x: (A & B) -> C) -> (A & B) -> C { x }\n\
 fn poly(x: [A] A -> A) -> [A] A -> A { x }\n";
-    let file = dir.write("pkg/test.kio", source);
+    let file = dir.write("src/pkg/test.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -176,7 +176,7 @@ fn lsp_type_display_is_shared_by_inlay_completion_and_signature_help() {
     let source = "mod pkg/test;\n\
 fn packet(x: . & . & .) -> . & . & . { x }\n\
 fn run() -> . & . & . { let triple = ((), (), ()); packet(triple) }\n";
-    let file = dir.write("pkg/test.kio", source);
+    let file = dir.write("src/pkg/test.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));

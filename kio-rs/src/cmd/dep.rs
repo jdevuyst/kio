@@ -8,6 +8,8 @@
 //!   the selected source. A preview validates the same dependency tree,
 //!   listing project changes without applying them. Source resolution can
 //!   populate the per-user Git cache in either mode.
+//! - `kio dep remap [--dry-run] [--prune] [<name>...]` — rebuild selected
+//!   modules from saved originals without contacting their providers.
 //! - `kio dep update [--allow-breaking] [<name>...]` — re-pin **and**
 //!   re-materialize: for each git dependency, re-resolve its `ref` to the
 //!   commit it designates **now** and rewrite the `<local>.lock.kio`
@@ -24,7 +26,8 @@
 //!   dependency is updated; with names, only the named ones. The command
 //!   reports each git dependency's `old → new` commit move (or that it was
 //!   unchanged).
-//! - `kio clean dep [--dry-run] [<name>...]` — remove the materialized module trees.
+//! - `kio clean dep [--dry-run] [<name>...]` — remove both the
+//!   original and remapped module trees.
 //!
 //! `init --starter-deps` uses the same fetch plan in a staged package.
 //! `kio build` / `kio check` / `kio test` consume the re-rooted trees
@@ -45,7 +48,7 @@ use crate::package_collection::dependency_ownership::{Operation, Ownership};
 use crate::package_collection::{
     self, DependencyMaterialization, MaterializeOutcome, PreparedFetch,
 };
-use crate::path_display::DisplayPath;
+use crate::path_display::{DisplayPath, report_path};
 
 const HELP_DEP_TEMPLATE: &str = "Usage: kio dep <subcommand>
 
@@ -55,6 +58,9 @@ Subcommands:
   fetch [--dry-run]   Materialize dependencies at their existing Git locks
         [<name>...]    or resolve and lock an unlocked Git dependency.
                       With names, select only those dependencies.
+  remap [--dry-run]   Apply current rules to saved originals, offline.
+        [--prune]     Permit removal of modules without originals.
+        [<name>...]    Omit names to remap every dependency.
   update [<name>...]  Re-pin git dependencies (re-resolve each `ref` to
                       the commit it points at now, rewrite the
                       `<local>.lock.kio`) and re-materialize every
@@ -67,19 +73,19 @@ Subcommands:
 Use `kio clean dep --dry-run` to preview removal of materialized dependencies.
 
 Options:
-  --dry-run          (fetch) Preview changed and removed modules and any
-                     first lock. The private Git cache can still be warmed.
+  --dry-run          (fetch, remap) Preview changes without writing project files.
+                     Fetch can still populate the Git cache.
+  --prune            (remap) Skip confirmation when removing unmatched modules.
   --ignore-warning KEYWORD  Hide this warning kind; repeatable.
   --allow-breaking   (update) downgrade a sealed-contract break to a
                      warning and proceed, instead of erroring.
   -h, --help         Show this help and exit.
 
-Exit codes (per {base}/specs/exit-codes.md): 0 on success / no-op (the
-package declares no dependency, or selected dependencies are up to date);
-2 on CLI usage error (missing / unknown subcommand, unknown
-flag); 30 on dependency error (a fetch / clone / ref-resolution
-failure, a stale lockfile, an unknown named dependency, a blocked
-sealed-contract break on `update`); 1 on internal error.
+Exit codes (per {base}/specs/exit-codes.md): 0 on success, 1 for an
+internal error, 2 for invalid usage, 11 for a parse error, 12 for an
+import error, 13 for a name resolution error and 30 for a dependency
+error, including an unknown dependency, a stale lock or a blocked
+breaking change. Commands that find everything up to date return 0.
 
 See {base}/specs/cli.md#kio-dep-subcommand for full command behavior.";
 
@@ -103,12 +109,39 @@ Options:
   --ignore-warning KEYWORD  Hide this warning kind; repeatable.
   -h, --help    Show this help and exit.
 
-Exit codes (per {base}/specs/exit-codes.md): 0 on success / no-op; 2 on
-CLI usage error (unknown flag); 30 on dependency error (fetch / clone /
-ref-resolution failure, stale lockfile, unknown named dependency); 1 on
-internal error.
+Exit codes (per {base}/specs/exit-codes.md): 0 on success, 1 for an
+internal error, 2 for invalid usage, 11 for a parse error, 12 for an
+import error, 13 for a name resolution error and 30 for a dependency
+error, including an unknown dependency, a stale lock or a failed fetch.
+A successful preview returns 0 even if files would change.
 
 See {base}/specs/cli.md#kio-dep-fetch---dry-run-name for full command behavior.";
+
+const HELP_REMAP_TEMPLATE: &str = "Usage: kio dep remap [--dry-run] [--prune] [<name>...]
+
+Reapply the current dependency rules to the sources in `deps/orig/`.
+Write the result to `deps/remapped/`. Omit names to remap all declared
+dependencies. Originals and locks stay unchanged. This command never
+fetches from Git or reads the upstream directory.
+
+If a remapped module has no saved original, Kio stops before making
+changes and lists the affected files. Restore the originals or confirm
+removal in a terminal. Use --dry-run --prune to preview the changes.
+Use --prune to allow removal without prompting.
+
+Options:
+  --prune            Allow removal of every listed module without a prompt.
+  --dry-run          Show planned writes and removals without changing files.
+  --ignore-warning KEYWORD  Hide this warning kind; repeatable.
+  -h, --help         Show this help and exit.
+
+Exit codes (per {base}/specs/exit-codes.md): 0 on success, 1 for an
+internal error, 2 for invalid usage, 11 for a parse error, 12 for an
+import error, 13 for a name resolution error and 30 for a dependency
+error, including an unconfirmed removal. A preview succeeds even when
+the same command without --dry-run would need confirmation.
+
+See {base}/specs/cli.md#kio-dep-remap---dry-run---prune-name for full command behavior.";
 
 const HELP_UPDATE_TEMPLATE: &str = "Usage: kio dep update [--allow-breaking] [<name>...]
 
@@ -141,16 +174,17 @@ Options:
                      proceed with the re-pin, instead of erroring.
   -h, --help         Show this help and exit.
 
-Exit codes (per {base}/specs/exit-codes.md): 0 on success / no-op; 2 on
-CLI usage error (unknown flag); 30 on dependency error (fetch / clone /
-ref-resolution failure, unknown named dependency, a blocked
-sealed-contract break); 1 on internal error.
+Exit codes (per {base}/specs/exit-codes.md): 0 on success, 1 for an
+internal error, 2 for invalid usage, 11 for a parse error, 12 for an
+import error, 13 for a name resolution error and 30 for a dependency
+error, including an unknown dependency, a failed fetch or a blocked
+breaking change.
 
 See {base}/specs/cli.md#kio-dep-update---allow-breaking-name for full command behavior.";
 
 const HELP_CLEAN_TEMPLATE: &str = "Usage: kio clean dep [--dry-run] [<name>...]
 
-Remove the selected dependencies' materialized directories from this package.
+Remove the selected dependencies from both `deps/orig/` and `deps/remapped/`.
 Omit the names to remove all of them. This can delete edits to tracked files.
 The declarations, lock files and shared downloads stay in place.
 Run `kio dep fetch` to restore the modules from their sources.
@@ -160,8 +194,9 @@ Options:
   --ignore-warning KEYWORD  Hide this warning kind. Repeat to hide others.
   -h, --help                Show this help and exit.
 
-Exit codes (per {base}/specs/exit-codes.md): 0 on success, 2 for invalid
-usage, 30 for a dependency or source conflict and 1 for an internal error.
+Exit codes (per {base}/specs/exit-codes.md): 0 on success, 1 for an
+internal error, 2 for invalid usage, 11 for a parse error, 12 for an
+import error and 30 for a dependency error, including a source conflict.
 
 See {base}/specs/cli.md#kio-clean-dep for full command behavior.";
 
@@ -178,7 +213,7 @@ pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
                 print_help(prime_only, HELP_DEP_TEMPLATE);
                 return ExitCode::Success;
             }
-            "fetch" => return run_fetch(prime_only, &args[1..]),
+            "fetch" | "remap" => return run_fetch(prime_only, &args[1..], first == "remap"),
             "update" => return run_update(prime_only, &args[1..]),
             other => {
                 eprintln!("error: unknown subcommand: kio dep {other}");
@@ -194,13 +229,24 @@ pub(crate) fn run_in_mode(args: &[String], prime_only: bool) -> ExitCode {
     ExitCode::Usage
 }
 
-/// `kio dep fetch [--dry-run] [<name>...]`.
-fn run_fetch(prime_only: bool, args: &[String]) -> ExitCode {
-    let (policy, args) = match WarningPolicy::extract(args) {
+enum FetchSource {
+    Provider,
+    Originals { prune: bool },
+}
+
+fn run_fetch(prime_only: bool, args: &[String], remap: bool) -> ExitCode {
+    let (policy, mut args) = match WarningPolicy::extract(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
-    let (names, dry_run) = match parse_tree_args(prime_only, &args, HELP_FETCH_TEMPLATE) {
+    let (source, help) = if remap {
+        let prune = args.iter().any(|arg| arg == "--prune");
+        args.retain(|arg| arg != "--prune");
+        (FetchSource::Originals { prune }, HELP_REMAP_TEMPLATE)
+    } else {
+        (FetchSource::Provider, HELP_FETCH_TEMPLATE)
+    };
+    let (names, dry_run) = match parse_tree_args(prime_only, &args, help) {
         Ok(Some(parsed)) => parsed,
         Ok(None) => return ExitCode::Success, // --help
         Err(code) => return code,
@@ -212,7 +258,7 @@ fn run_fetch(prime_only: bool, args: &[String]) -> ExitCode {
             return ExitCode::Internal;
         }
     };
-    fetch_with_policy(&cwd, &names, dry_run, &policy)
+    fetch_with_policy(&cwd, &names, dry_run, &policy, source)
 }
 
 /// `kio dep update [--allow-breaking] [<name>...]`.
@@ -238,7 +284,13 @@ fn run_update(prime_only: bool, args: &[String]) -> ExitCode {
 
 /// Fetch the selected dependencies or preview the project files they need.
 pub fn fetch_at(root: &Path, names: &[String], dry_run: bool) -> ExitCode {
-    fetch_with_policy(root, names, dry_run, &WarningPolicy::default())
+    fetch_with_policy(
+        root,
+        names,
+        dry_run,
+        &WarningPolicy::default(),
+        FetchSource::Provider,
+    )
 }
 
 fn fetch_with_policy(
@@ -246,13 +298,15 @@ fn fetch_with_policy(
     names: &[String],
     dry_run: bool,
     policy: &WarningPolicy,
+    source: FetchSource,
 ) -> ExitCode {
+    let remap = matches!(source, FetchSource::Originals { .. });
     let filter = (!names.is_empty()).then(|| names.iter().cloned().collect());
-    let fetch = match PreparedFetch::new(root, filter.as_ref()) {
+    let mut fetch = match PreparedFetch::new(root, filter.as_ref()) {
         Ok(fetch) => fetch,
         Err(diag) => return report_dep_error(&diag),
     };
-    if fetch.declared_names().next().is_none() {
+    if names.is_empty() && fetch.declared_names().next().is_none() {
         println!("no dependencies declared");
         return ExitCode::Success;
     }
@@ -260,23 +314,66 @@ fn fetch_with_policy(
         return code;
     }
 
-    let result = match super::progress::during(
-        if dry_run {
-            "Checking dependencies"
-        } else {
-            "Fetching dependencies"
-        },
-        || fetch.apply(dry_run),
-    ) {
+    report_selection(
+        &fetch.partial_selection_warnings(if remap { "remap" } else { "fetch" }),
+        policy,
+    );
+    let result = match source {
+        FetchSource::Provider => super::progress::during(
+            if dry_run {
+                "Checking dependencies"
+            } else {
+                "Fetching dependencies"
+            },
+            || fetch.apply(dry_run),
+        ),
+        FetchSource::Originals { prune } => {
+            let plan = match fetch.plan_remap(dry_run) {
+                Ok(plan) => plan,
+                Err(diag) => return report_dep_error(&diag),
+            };
+            if !prune && plan.removals().next().is_some() {
+                if let Some(code) = confirm_removals(root, &plan, dry_run) {
+                    return code;
+                }
+                // Re-read the declarations and protected paths after waiting.
+                // Never apply an answer to a different list of files.
+                fetch = match PreparedFetch::new(root, filter.as_ref()) {
+                    Ok(current) => current,
+                    Err(diag) => return report_dep_error(&diag),
+                };
+                match fetch.plan_remap(false) {
+                    Ok(current) if current == plan => {}
+                    Ok(_) => {
+                        eprintln!(
+                            "error[dependency-error]: saved modules changed while waiting. No files changed. Run the command again."
+                        );
+                        return ExitCode::Dep;
+                    }
+                    Err(diag) => return report_dep_error(&diag),
+                }
+            }
+            super::progress::during(
+                if dry_run {
+                    "Checking dependencies"
+                } else {
+                    "Remapping dependencies"
+                },
+                || fetch.remap(dry_run, &plan),
+            )
+        }
+    };
+    let result = match result {
         Ok(result) => result,
         Err(diag) => return report_dep_error(&diag),
     };
+    report_selection(&result.selection_warnings, policy);
     report_ownership(&result.ownership, policy);
     for (name, report) in result.dependencies {
         print!(
             "{}",
             crate::diagnostic::style_inline_code(
-                &format_fetch_report(&name, dry_run, &report),
+                &format_fetch_report(&name, dry_run, &report, remap),
                 crate::diagnostic::ColorMode::for_stdout()
             )
         );
@@ -284,9 +381,62 @@ fn fetch_with_policy(
     ExitCode::Success
 }
 
-fn format_fetch_report(name: &str, dry_run: bool, report: &DependencyMaterialization) -> String {
+fn confirm_removals(
+    root: &Path,
+    plan: &package_collection::RemapPlan,
+    dry_run: bool,
+) -> Option<ExitCode> {
+    let terminal = !dry_run && super::prompt::interactive();
+    let mut message = String::from("These remapped modules have no saved original:\n");
+    for path in plan.removals() {
+        writeln!(
+            message,
+            "  {}",
+            report_path(path.strip_prefix(root).unwrap_or(path))
+        )
+        .unwrap();
+    }
+    message.push_str("Restore the missing originals to keep these modules.");
+    if dry_run {
+        println!(
+            "{message}\nRemapping would stop here. Use --dry-run --prune to preview all changes including removals."
+        );
+        return Some(ExitCode::Success);
+    }
+    if !terminal {
+        eprintln!(
+            "error[dependency-error]: {message}\nNo files changed. Use --dry-run --prune to preview removals or --prune to allow them."
+        );
+        return Some(ExitCode::Dep);
+    }
+    eprintln!("{message}");
+    match super::prompt::confirm("Remove these files and continue remapping?", false) {
+        Ok(Some(true)) => None,
+        Ok(Some(false) | None) => {
+            eprintln!("Remapping cancelled. No files changed.");
+            Some(ExitCode::Dep)
+        }
+        Err(error) => {
+            eprintln!("error: cannot read confirmation: {error}. No files changed.");
+            Some(ExitCode::Internal)
+        }
+    }
+}
+
+fn format_fetch_report(
+    name: &str,
+    dry_run: bool,
+    report: &DependencyMaterialization,
+    remap: bool,
+) -> String {
     let kind = if report.git.is_some() { "git" } else { "path" };
     let mut output = match (dry_run, report.outcome) {
+        (_, MaterializeOutcome::UpToDate) if remap && report.source_modules == 0 => {
+            format!("`{name}`: no saved modules to remap")
+        }
+        (_, MaterializeOutcome::UpToDate) if remap => format!("`{name}`: up to date"),
+        (true, _) if remap => format!("`{name}`: would remap"),
+        (false, _) if remap => format!("remapped `{name}`"),
         (false, MaterializeOutcome::Fetched) => format!("fetched `{name}` ({kind})"),
         (true, MaterializeOutcome::Fetched) => format!("`{name}` ({kind}): would materialize"),
         (_, MaterializeOutcome::UpToDate) => {
@@ -317,15 +467,15 @@ fn format_fetch_report(name: &str, dry_run: bool, report: &DependencyMaterializa
     output.push('\n');
     if dry_run {
         for path in &report.writes {
-            writeln!(output, "  write {}", DisplayPath(path)).unwrap();
+            writeln!(output, "  write {}", report_path(path)).unwrap();
         }
         for path in &report.removals {
-            writeln!(output, "  remove {}", DisplayPath(path)).unwrap();
+            writeln!(output, "  remove {}", report_path(path)).unwrap();
         }
         if let Some(git) = &report.git
             && let Some(path) = &git.lock_path
         {
-            writeln!(output, "  lock {} at {}", DisplayPath(path), git.commit).unwrap();
+            writeln!(output, "  lock {} at {}", report_path(path), git.commit).unwrap();
         }
     }
     output
@@ -374,33 +524,27 @@ fn update_with_policy(
     allow_breaking: bool,
     policy: &WarningPolicy,
 ) -> ExitCode {
-    let declared = match package_collection::read_dependency_files(root) {
-        Ok(d) => d,
+    let filter = (!names.is_empty()).then(|| names.iter().cloned().collect());
+    let prepared = match PreparedFetch::for_update(root, filter.as_ref()) {
+        Ok(prepared) => prepared,
         Err(diag) => return report_dep_error(&diag),
     };
-    if declared.is_empty() {
+    if names.is_empty() && prepared.declared_names().next().is_none() {
         println!("no dependencies declared");
         return ExitCode::Success;
     }
 
-    let selected = match select(declared.iter().map(|d| d.dependency.name.as_str()), names) {
+    let selected = match select(prepared.declared_names(), names) {
         Ok(set) => set,
         Err(code) => return code,
     };
 
-    let filter = (!names.is_empty()).then(|| selected.clone());
-
-    let ownership = match Ownership::check(
-        root,
-        declared
-            .iter()
-            .map(|d| (d.dep_file_path.as_path(), &d.dependency)),
-        filter.as_ref(),
-        Operation::Materialize,
-    ) {
+    let ownership = match prepared.check_ownership(Operation::Update) {
         Ok(ownership) => ownership,
         Err(diag) => return report_dep_error(&diag),
     };
+    report_selection(&prepared.partial_selection_warnings("update"), policy);
+    let declared = prepared.into_declarations();
 
     // Re-pin atomically. Each git dependency's `ref` is re-resolved and run
     // through the honesty gate, and its new lock is *staged* — computed but
@@ -452,11 +596,13 @@ fn update_with_policy(
     // re-rooted trees are committed (a consumer ships its dependency's
     // materialized closure), and `update` rewrites them in place to the
     // current source.
-    if let Err(diag) = super::progress::during("Updating dependencies", || {
-        package_collection::materialize_dependencies_filtered(root, filter.as_ref(), true)
+    let result = match super::progress::during("Updating dependencies", || {
+        PreparedFetch::for_update(root, filter.as_ref())?.update()
     }) {
-        return report_dep_error(&diag);
-    }
+        Ok(result) => result,
+        Err(diag) => return report_dep_error(&diag),
+    };
+    report_selection(&result.selection_warnings, policy);
 
     // Report only after the locks and trees are both committed, so the
     // printed outcome matches disk.
@@ -515,31 +661,26 @@ fn clean_with_policy(
     dry_run: bool,
     policy: &WarningPolicy,
 ) -> ExitCode {
-    let declared = match package_collection::read_dependency_files(root) {
-        Ok(d) => d,
+    let filter = (!names.is_empty()).then(|| names.iter().cloned().collect());
+    let prepared = match PreparedFetch::new(root, filter.as_ref()) {
+        Ok(prepared) => prepared,
         Err(diag) => return report_dep_error(&diag),
     };
-    if declared.is_empty() && names.is_empty() {
+    if prepared.declared_names().next().is_none() && names.is_empty() {
         println!("no dependencies declared");
         return ExitCode::Success;
     }
 
-    let selected = match select(declared.iter().map(|d| d.dependency.name.as_str()), names) {
+    let selected = match select(prepared.declared_names(), names) {
         Ok(set) => set,
         Err(code) => return code,
     };
 
-    let ownership = match Ownership::check(
-        root,
-        declared
-            .iter()
-            .map(|d| (d.dep_file_path.as_path(), &d.dependency)),
-        Some(&selected),
-        Operation::Clean { dry_run },
-    ) {
+    let ownership = match prepared.check_ownership(Operation::Clean { dry_run }) {
         Ok(ownership) => ownership,
         Err(diag) => return report_dep_error(&diag),
     };
+    let declared = prepared.into_declarations();
     report_ownership(&ownership, policy);
     // Inspect every entry before deleting any. A terminal link belongs
     // to the package, but the directory it points to does not.
@@ -548,34 +689,36 @@ fn clean_with_policy(
         if !selected.contains(&d.dependency.name) {
             continue;
         }
-        let dir = root.join(&d.dependency.name);
-        match std::fs::symlink_metadata(&dir) {
-            Ok(meta) if meta.is_dir() || meta.is_symlink() => plan.push((d, dir)),
-            Ok(_) => {
-                eprintln!(
-                    "error: expected a materialized directory at `{}`",
-                    DisplayPath(&dir)
-                );
-                return ExitCode::Dep;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                println!("`{}`: nothing to clean", d.dependency.name);
-            }
-            Err(error) => {
-                eprintln!("error: cannot inspect `{}`: {error}", DisplayPath(&dir));
-                return ExitCode::Internal;
+        for base in [crate::file_kind::ORIGINALS, crate::file_kind::REMAPPED] {
+            let dir = root.join(base).join(&d.dependency.name);
+            match std::fs::symlink_metadata(&dir) {
+                Ok(meta) if meta.is_dir() || meta.is_symlink() => plan.push(dir),
+                Ok(_) => {
+                    eprintln!(
+                        "error: expected a materialized directory at `{}`",
+                        DisplayPath(&dir)
+                    );
+                    return ExitCode::Dep;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    println!("`{}`: nothing to clean", DisplayPath(&dir));
+                }
+                Err(error) => {
+                    eprintln!("error: cannot inspect `{}`: {error}", DisplayPath(&dir));
+                    return ExitCode::Internal;
+                }
             }
         }
     }
-    for (d, dir) in plan {
+    for dir in plan {
         if dry_run {
             println!("would remove `{}`", DisplayPath(&dir));
             continue;
         }
         match std::fs::remove_dir_all(&dir) {
-            Ok(()) => println!("cleaned `{}`", d.dependency.name),
+            Ok(()) => println!("cleaned `{}`", DisplayPath(&dir)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                println!("`{}`: nothing to clean", d.dependency.name);
+                println!("`{}`: nothing to clean", DisplayPath(&dir));
             }
             Err(e) => {
                 eprintln!(
@@ -587,6 +730,18 @@ fn clean_with_policy(
         }
     }
     ExitCode::Success
+}
+
+fn report_selection(messages: &[String], policy: &WarningPolicy) {
+    let mut warnings = String::new();
+    for warning in messages {
+        policy.write(
+            &mut warnings,
+            ProblemCode::PartialDependencySelection,
+            format_args!("{warning}"),
+        );
+    }
+    eprint!("{warnings}");
 }
 
 fn report_ownership(ownership: &Ownership, policy: &WarningPolicy) {
@@ -777,8 +932,14 @@ mod tests {
     /// before any filesystem read (so it needs no package on disk).
     #[test]
     fn unknown_flag_exits_usage() {
-        assert_eq!(run_fetch(false, &argv(&["--bogus"])), ExitCode::Usage);
-        assert_eq!(run_fetch(false, &argv(&["--force"])), ExitCode::Usage);
+        assert_eq!(
+            run_fetch(false, &argv(&["--bogus"]), false),
+            ExitCode::Usage
+        );
+        assert_eq!(
+            run_fetch(false, &argv(&["--force"]), false),
+            ExitCode::Usage
+        );
         assert_eq!(run_update(false, &argv(&["--bogus"])), ExitCode::Usage);
     }
 
@@ -822,20 +983,27 @@ mod tests {
     #[test]
     fn update_path_dependency_materializes() {
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::write(dir.path().join("app.pkg.kio"), "pkg app;\n").expect("write pkg");
-        std::fs::create_dir_all(dir.path().join("src/greet")).expect("mk dep dir");
-        std::fs::write(dir.path().join("src/greet/greet.pkg.kio"), "pkg greet;\n")
-            .expect("write dep pkg");
-        std::fs::write(dir.path().join("src/greet/hello.kio"), "mod hello;\n")
-            .expect("write dep mod");
+        std::fs::create_dir_all(dir.path().join("vendor/greet/src")).expect("mk dep dir");
+        std::fs::write(
+            dir.path().join("vendor/greet/greet.pkg.kio"),
+            "pkg greet;\n",
+        )
+        .expect("write dep pkg");
+        std::fs::write(
+            dir.path().join("vendor/greet/src/hello.kio"),
+            "mod hello;\n",
+        )
+        .expect("write dep mod");
         std::fs::write(
             dir.path().join("greet.dep.kio"),
-            "dep greet;\n\nsource {\n  path \"src/greet/greet.pkg.kio\";\n}\n",
+            "dep greet;\n\nsource {\n  path \"vendor/greet/greet.pkg.kio\";\n}\n",
         )
         .expect("write dep");
         assert_eq!(update_at(dir.path(), &[], false), ExitCode::Success);
         // The path dependency's module is re-rooted under its local name.
-        assert!(dir.path().join("greet/hello.kio").exists());
+        assert!(dir.path().join("deps/remapped/greet/hello.kio").exists());
         // A path dependency carries no lockfile.
         assert!(!dir.path().join("greet.lock.kio").exists());
     }
@@ -846,24 +1014,31 @@ mod tests {
     #[test]
     fn clean_removes_materialized_tree() {
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::write(dir.path().join("app.pkg.kio"), "pkg app;\n").expect("write pkg");
-        std::fs::create_dir_all(dir.path().join("src/greet")).expect("mk dep dir");
-        std::fs::write(dir.path().join("src/greet/greet.pkg.kio"), "pkg greet;\n")
-            .expect("write dep pkg");
-        std::fs::write(dir.path().join("src/greet/hello.kio"), "mod hello;\n")
-            .expect("write dep mod");
+        std::fs::create_dir_all(dir.path().join("vendor/greet/src")).expect("mk dep dir");
+        std::fs::write(
+            dir.path().join("vendor/greet/greet.pkg.kio"),
+            "pkg greet;\n",
+        )
+        .expect("write dep pkg");
+        std::fs::write(
+            dir.path().join("vendor/greet/src/hello.kio"),
+            "mod hello;\n",
+        )
+        .expect("write dep mod");
         std::fs::write(
             dir.path().join("greet.dep.kio"),
-            "dep greet;\n\nsource {\n  path \"src/greet/greet.pkg.kio\";\n}\n",
+            "dep greet;\n\nsource {\n  path \"vendor/greet/greet.pkg.kio\";\n}\n",
         )
         .expect("write dep");
 
         assert_eq!(fetch_at(dir.path(), &[], false), ExitCode::Success);
-        assert!(dir.path().join("greet/hello.kio").exists());
+        assert!(dir.path().join("deps/remapped/greet/hello.kio").exists());
 
         // clean removes the materialized tree but leaves the declaration.
         assert_eq!(clean_at(dir.path(), &[]), ExitCode::Success);
-        assert!(!dir.path().join("greet").exists());
+        assert!(!dir.path().join("deps/remapped/greet").exists());
         assert!(dir.path().join("greet.dep.kio").exists());
 
         // A second clean has nothing to remove and still succeeds.
@@ -871,7 +1046,7 @@ mod tests {
 
         // fetch re-materializes the removed tree.
         assert_eq!(fetch_at(dir.path(), &[], false), ExitCode::Success);
-        assert!(dir.path().join("greet/hello.kio").exists());
+        assert!(dir.path().join("deps/remapped/greet/hello.kio").exists());
     }
 
     /// `rehost` rebinds a re-rooted module's host items to a provider with
@@ -882,30 +1057,31 @@ mod tests {
     #[test]
     fn fetch_rehost_rebinds_locally() {
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::write(dir.path().join("app.pkg.kio"), "pkg app;\n").expect("write pkg");
         std::fs::write(
-            dir.path().join("provtypes.kio"),
+            dir.path().join("src/provtypes.kio"),
             "mod provtypes;\n\nhost type Str role(str);\n",
         )
         .expect("write type provider");
         std::fs::write(
-            dir.path().join("provfn.kio"),
+            dir.path().join("src/provfn.kio"),
             "mod provfn;\n\nimport provtypes {type Str}\n\nhost fn shout(s: Str);\n",
         )
         .expect("write function provider");
-        std::fs::create_dir_all(dir.path().join("src/lib")).expect("mk dep");
+        std::fs::create_dir_all(dir.path().join("vendor/lib/src")).expect("mk dep");
         std::fs::write(
-            dir.path().join("src/lib/lib.pkg.kio"),
+            dir.path().join("vendor/lib/lib.pkg.kio"),
             "pkg lib;\n\nbridge {\n  greet;\n  types;\n}\n",
         )
         .expect("write dep pkg");
         std::fs::write(
-            dir.path().join("src/lib/types.kio"),
+            dir.path().join("vendor/lib/src/types.kio"),
             "mod types;\n\nhost type Str role(str);\n",
         )
         .expect("write types");
         std::fs::write(
-            dir.path().join("src/lib/greet.kio"),
+            dir.path().join("vendor/lib/src/greet.kio"),
             "mod greet;
 
 import types {type Str}
@@ -921,7 +1097,7 @@ pub fn greet(s: Str) -> . { shout(s) }
             "dep lib;
 
 source {
-  path \"src/lib/lib.pkg.kio\";
+  path \"vendor/lib/lib.pkg.kio\";
 }
 
 rehost lib/greet to provfn;
@@ -933,7 +1109,8 @@ rehost lib/types to provtypes;
         assert_eq!(fetch_at(dir.path(), &[], false), ExitCode::Success);
 
         // The host type is rebound as a transparent alias to the provider.
-        let types = std::fs::read_to_string(dir.path().join("lib/types.kio")).expect("read types");
+        let types = std::fs::read_to_string(dir.path().join("deps/remapped/lib/types.kio"))
+            .expect("read types");
         assert!(
             types.contains("import provtypes as _rehost_hahcgphghehjhagfhd;"),
             "types: {types}"
@@ -943,7 +1120,8 @@ rehost lib/types to provtypes;
             "types: {types}"
         );
 
-        let greet = std::fs::read_to_string(dir.path().join("lib/greet.kio")).expect("read greet");
+        let greet = std::fs::read_to_string(dir.path().join("deps/remapped/lib/greet.kio"))
+            .expect("read greet");
         // The host fn is rebound as a forwarding wrapper to its provider.
         assert!(
             greet.contains("import provfn as _rehost_hahcgphggggo;"),
@@ -965,24 +1143,25 @@ rehost lib/types to provtypes;
     #[test]
     fn fetch_rehost_avoids_recursive_member_provider_alias() {
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::write(
             dir.path().join("app.pkg.kio"),
             "pkg app;\n\nbridge {\n  provider;\n}\n",
         )
         .expect("write pkg");
         std::fs::write(
-            dir.path().join("provider.kio"),
+            dir.path().join("src/provider.kio"),
             "mod provider;\n\nhost fn loop[S][R](step: S -> (S | R), state: S) -> R;\n",
         )
         .expect("write provider");
-        std::fs::create_dir_all(dir.path().join("src/lib")).expect("mk dep");
+        std::fs::create_dir_all(dir.path().join("vendor/lib/src")).expect("mk dep");
         std::fs::write(
-            dir.path().join("src/lib/lib.pkg.kio"),
+            dir.path().join("vendor/lib/lib.pkg.kio"),
             "pkg lib;\n\nbridge {\n  api;\n}\n",
         )
         .expect("write dep pkg");
         std::fs::write(
-            dir.path().join("src/lib/api.kio"),
+            dir.path().join("vendor/lib/src/api.kio"),
             "mod api;
 
 host fn loop[S][R](step: S -> (S | R), state: S) -> R;
@@ -996,7 +1175,7 @@ rec(loop) fn _rehost_hahcgphggjgegfhc(_value: .) -> . { () }
             "dep lib;
 
 source {
-  path \"src/lib/lib.pkg.kio\";
+  path \"vendor/lib/lib.pkg.kio\";
 }
 
 rehost lib/api to provider;
@@ -1005,7 +1184,8 @@ rehost lib/api to provider;
         .expect("write dep");
 
         assert_eq!(fetch_at(dir.path(), &[], false), ExitCode::Success);
-        let api = std::fs::read_to_string(dir.path().join("lib/api.kio")).expect("read api");
+        let api = std::fs::read_to_string(dir.path().join("deps/remapped/lib/api.kio"))
+            .expect("read api");
         assert!(
             api.contains("import provider as _rehost_hahcgphggjgegfhc_n2;"),
             "api: {api}"
@@ -1025,6 +1205,7 @@ rehost lib/api to provider;
     #[test]
     fn fetch_retype_remaps_and_redirects() {
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::write(
             dir.path().join("app.pkg.kio"),
             "pkg app;\n\nbridge {\n  local;\n}\n",
@@ -1032,18 +1213,18 @@ rehost lib/api to provider;
         .expect("write pkg");
         // The consumer holds the congruent counterpart newtype.
         std::fs::write(
-            dir.path().join("local.kio"),
+            dir.path().join("src/local.kio"),
             "mod local;\n\npub type { Tag: . { pub mk; pub get; }; };\n",
         )
         .expect("write local");
-        std::fs::create_dir_all(dir.path().join("src/lib")).expect("mk dep");
+        std::fs::create_dir_all(dir.path().join("vendor/lib/src")).expect("mk dep");
         std::fs::write(
-            dir.path().join("src/lib/lib.pkg.kio"),
+            dir.path().join("vendor/lib/lib.pkg.kio"),
             "pkg lib;\n\nbridge {\n  store;\n  relay;\n}\n",
         )
         .expect("write dep pkg");
         std::fs::write(
-            dir.path().join("src/lib/store.kio"),
+            dir.path().join("vendor/lib/src/store.kio"),
             "mod store;
 
 pub type { Tag: . { pub mk; pub get; }; };
@@ -1053,7 +1234,7 @@ pub fn make_tag() -> Tag { Tag.mk(()) }
         )
         .expect("write store");
         std::fs::write(
-            dir.path().join("src/lib/relay.kio"),
+            dir.path().join("vendor/lib/src/relay.kio"),
             "mod relay;
 
 import store {type Tag; fn make_tag}
@@ -1067,7 +1248,7 @@ pub fn relay_tag() -> Tag { make_tag() }
             "dep lib;
 
 source {
-  path \"src/lib/lib.pkg.kio\";
+  path \"vendor/lib/lib.pkg.kio\";
 }
 
 retype lib/store to local;
@@ -1076,7 +1257,8 @@ retype lib/store to local;
         .expect("write dep");
 
         assert_eq!(fetch_at(dir.path(), &[], false), ExitCode::Success);
-        let store = std::fs::read_to_string(dir.path().join("lib/store.kio")).expect("read store");
+        let store = std::fs::read_to_string(dir.path().join("deps/remapped/lib/store.kio"))
+            .expect("read store");
         // The original-slot alias preserves both the public type and its members.
         assert!(
             store.contains("import local as _rehost_gmgpgdgbgm;"),
@@ -1098,7 +1280,8 @@ retype lib/store to local;
                 .any(|item| matches!(item, crate::ast::Item::Newtype(nominal) if nominal.name == "Tag")),
             "store still declares Tag: {store}"
         );
-        let relay = std::fs::read_to_string(dir.path().join("lib/relay.kio")).expect("read relay");
+        let relay = std::fs::read_to_string(dir.path().join("deps/remapped/lib/relay.kio"))
+            .expect("read relay");
         // `relay`'s `import lib/store { type Tag }` is redirected to the
         // counterpart; `make_tag` (a non-retyped fn) keeps its `from`.
         assert!(
@@ -1115,25 +1298,26 @@ retype lib/store to local;
     #[test]
     fn fetch_retype_avoids_function_and_literal_provider_aliases() {
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::write(
             dir.path().join("app.pkg.kio"),
             "pkg app;\n\nbridge {\n  core/store;\n}\n",
         )
         .expect("write pkg");
-        std::fs::create_dir_all(dir.path().join("core")).expect("mk core");
+        std::fs::create_dir_all(dir.path().join("src/core")).expect("mk core");
         std::fs::write(
-            dir.path().join("core/store.kio"),
+            dir.path().join("src/core/store.kio"),
             "mod core/store;\n\npub type { Tag: . { pub mk; pub get; }; };\n",
         )
         .expect("write counterpart");
-        std::fs::create_dir_all(dir.path().join("src/lib")).expect("mk dep");
+        std::fs::create_dir_all(dir.path().join("vendor/lib/src")).expect("mk dep");
         std::fs::write(
-            dir.path().join("src/lib/lib.pkg.kio"),
+            dir.path().join("vendor/lib/lib.pkg.kio"),
             "pkg lib;\n\nbridge {\n  store;\n}\n",
         )
         .expect("write dep pkg");
         std::fs::write(
-            dir.path().join("src/lib/store.kio"),
+            dir.path().join("vendor/lib/src/store.kio"),
             "mod store;
 
 pub type { Tag: . { pub mk; pub get; }; };
@@ -1149,7 +1333,7 @@ lit _rehost_gdgphcgfcphdhegphcgf_n2 = 2;
             "dep lib;
 
 source {
-  path \"src/lib/lib.pkg.kio\";
+  path \"vendor/lib/lib.pkg.kio\";
 }
 
 retype lib/store to core/store;
@@ -1158,7 +1342,8 @@ retype lib/store to core/store;
         .expect("write dep");
 
         assert_eq!(fetch_at(dir.path(), &[], false), ExitCode::Success);
-        let store = std::fs::read_to_string(dir.path().join("lib/store.kio")).expect("read store");
+        let store = std::fs::read_to_string(dir.path().join("deps/remapped/lib/store.kio"))
+            .expect("read store");
         assert!(
             store.contains("import core/store as _rehost_gdgphcgfcphdhegphcgf_n3;"),
             "store: {store}"
@@ -1177,6 +1362,7 @@ retype lib/store to core/store;
     #[test]
     fn fetch_retype_incongruent_counterpart_rejected() {
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::write(
             dir.path().join("app.pkg.kio"),
             "pkg app;\n\nbridge {\n  local;\n}\n",
@@ -1184,18 +1370,18 @@ retype lib/store to core/store;
         .expect("write pkg");
         // Counterpart `Tag` has an incongruent payload (`!` vs the dep's `.`).
         std::fs::write(
-            dir.path().join("local.kio"),
+            dir.path().join("src/local.kio"),
             "mod local;\n\npub type { Tag: ! { pub mk; pub get; }; };\n",
         )
         .expect("write local");
-        std::fs::create_dir_all(dir.path().join("src/lib")).expect("mk dep");
+        std::fs::create_dir_all(dir.path().join("vendor/lib/src")).expect("mk dep");
         std::fs::write(
-            dir.path().join("src/lib/lib.pkg.kio"),
+            dir.path().join("vendor/lib/lib.pkg.kio"),
             "pkg lib;\n\nbridge {\n  store;\n}\n",
         )
         .expect("write dep pkg");
         std::fs::write(
-            dir.path().join("src/lib/store.kio"),
+            dir.path().join("vendor/lib/src/store.kio"),
             "mod store;\n\npub type { Tag: . { pub mk; pub get; }; };\n",
         )
         .expect("write store");
@@ -1204,7 +1390,7 @@ retype lib/store to core/store;
             "dep lib;
 
 source {
-  path \"src/lib/lib.pkg.kio\";
+  path \"vendor/lib/lib.pkg.kio\";
 }
 
 retype lib/store to local;
@@ -1229,14 +1415,16 @@ retype lib/store to local;
     /// materialize into. The dependency is unmaterialized until the first
     /// fetch.
     fn write_path_dependency_consumer(dir: &Path) {
+        std::fs::create_dir(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("deps/remapped")).unwrap();
         std::fs::write(dir.join("app.pkg.kio"), "pkg app;\n").expect("write pkg");
-        std::fs::create_dir_all(dir.join("vendor/greetlib")).expect("mk vendor");
+        std::fs::create_dir_all(dir.join("vendor/greetlib/src")).expect("mk vendor");
         std::fs::write(
             dir.join("vendor/greetlib/greetlib.pkg.kio"),
             "pkg greetlib;\n",
         )
         .expect("write dep pkg");
-        std::fs::write(dir.join("vendor/greetlib/greet.kio"), "mod greet;\n")
+        std::fs::write(dir.join("vendor/greetlib/src/greet.kio"), "mod greet;\n")
             .expect("write dep mod");
         std::fs::write(
             dir.join("greetlib.dep.kio"),
@@ -1268,7 +1456,7 @@ retype lib/store to local;
             "first fetch materializes"
         );
         // The re-rooted module is on disk under the `greetlib/` prefix.
-        assert!(dir.path().join("greetlib/greet.kio").exists());
+        assert!(dir.path().join("deps/remapped/greetlib/greet.kio").exists());
 
         assert_eq!(
             fetch_once(dir.path()),
@@ -1291,7 +1479,7 @@ retype lib/store to local;
         // A stale module the source no longer has must trigger a re-fetch
         // (the full path prunes it).
         std::fs::write(
-            dir.path().join("greetlib/stale.kio"),
+            dir.path().join("deps/remapped/greetlib/stale.kio"),
             "mod greetlib/stale;\n",
         )
         .expect("write stale");
@@ -1301,20 +1489,545 @@ retype lib/store to local;
             "an extra stale module is not up to date"
         );
         assert!(
-            !dir.path().join("greetlib/stale.kio").exists(),
+            !dir.path().join("deps/remapped/greetlib/stale.kio").exists(),
             "the stale module was pruned by the re-fetch"
         );
         // Now current again.
         assert_eq!(fetch_once(dir.path()), MaterializeOutcome::UpToDate);
 
         // A hand-deleted current module must also trigger a re-fetch.
-        std::fs::remove_file(dir.path().join("greetlib/greet.kio")).expect("rm greet");
+        std::fs::remove_file(dir.path().join("deps/remapped/greetlib/greet.kio"))
+            .expect("rm greet");
         assert_eq!(
             fetch_once(dir.path()),
             MaterializeOutcome::Fetched,
             "a missing module is not up to date"
         );
-        assert!(dir.path().join("greetlib/greet.kio").exists(), "rewritten");
+        assert!(
+            dir.path().join("deps/remapped/greetlib/greet.kio").exists(),
+            "rewritten"
+        );
+    }
+
+    #[test]
+    fn clean_accepts_incomplete_edits_in_selected_outputs() {
+        for names in [argv(&["greetlib"]), vec![]] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            write_path_dependency_consumer(root);
+            fetch_once(root);
+            let module = root.join("deps/remapped/greetlib/greet.kio");
+            let edited = b"this is an incomplete module header\n";
+            std::fs::write(&module, edited).unwrap();
+
+            assert_eq!(update_at(root, &names, false), ExitCode::Parse);
+            assert_eq!(
+                clean_with_policy(root, &names, true, &WarningPolicy::default()),
+                ExitCode::Success
+            );
+            assert_eq!(std::fs::read(&module).unwrap(), edited);
+            assert_eq!(clean_at(root, &names), ExitCode::Success);
+            assert!(!root.join("deps/remapped/greetlib").exists());
+            assert!(root.join("greetlib.dep.kio").is_file());
+            assert!(root.join("vendor/greetlib/src/greet.kio").is_file());
+        }
+    }
+
+    #[test]
+    fn clean_still_checks_declarations_sources_and_unselected_outputs() {
+        for invalid in [
+            "greetlib.dep.kio",
+            "src/main.kio",
+            "deps/remapped/other/greet.kio",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            write_path_dependency_consumer(root);
+            fetch_once(root);
+            let module = root.join("deps/remapped/greetlib/greet.kio");
+            let original = std::fs::read(&module).unwrap();
+            std::fs::write(
+                root.join("other.dep.kio"),
+                r#"dep other; source { path "vendor/greetlib/greetlib.pkg.kio"; }"#,
+            )
+            .unwrap();
+            std::fs::create_dir(root.join("deps/remapped/other")).unwrap();
+            std::fs::write(root.join(invalid), "incomplete input\n").unwrap();
+
+            for dry_run in [true, false] {
+                assert_eq!(
+                    clean_with_policy(
+                        root,
+                        &argv(&["greetlib"]),
+                        dry_run,
+                        &WarningPolicy::default()
+                    ),
+                    ExitCode::Parse,
+                    "{invalid}",
+                );
+                assert_eq!(std::fs::read(&module).unwrap(), original);
+                assert!(root.join(invalid).is_file());
+            }
+        }
+    }
+
+    #[test]
+    fn materialization_requires_the_declared_spelling_but_clean_can_remove_an_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        let listed = root.join("deps/remapped/GREETLIB");
+        std::fs::create_dir(&listed).unwrap();
+        let edited = listed.join("greet.kio");
+        std::fs::write(&edited, "incomplete input\n").unwrap();
+        let selected = root.join("deps/remapped/greetlib");
+        let same = selected.is_dir();
+        if !same {
+            std::fs::create_dir(&selected).unwrap();
+        }
+        let names = argv(&["greetlib"]);
+        // On a case-sensitive volume the other directory is not
+        // a declared dependency, so neither command owns its contents.
+        assert_eq!(
+            fetch_at(root, &names, true),
+            if same {
+                ExitCode::Dep
+            } else {
+                ExitCode::Success
+            }
+        );
+        assert_eq!(
+            clean_with_policy(root, &names, true, &WarningPolicy::default()),
+            ExitCode::Success
+        );
+        assert!(edited.is_file());
+        assert_eq!(clean_at(root, &names), ExitCode::Success);
+        assert_eq!(edited.is_file(), !same);
+        assert!(!selected.is_dir());
+    }
+
+    #[test]
+    fn materialization_does_not_publish_under_a_misspelled_module_path() {
+        use std::fs;
+
+        for (listed, wanted) in [
+            ("GREETLIB", "greetlib"),
+            ("greetlib/MODEL", "greetlib/model"),
+            ("greetlib/model/GREET.kio", "greetlib/model/greet.kio"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            write_path_dependency_consumer(root);
+            let source = root.join("vendor/greetlib/src");
+            fs::create_dir(source.join("model")).unwrap();
+            fs::write(source.join("model/greet.kio"), "mod model/greet;").unwrap();
+
+            let existing = root.join("deps/remapped").join(listed);
+            if listed.ends_with(".kio") {
+                fs::create_dir_all(existing.parent().unwrap()).unwrap();
+                fs::write(&existing, "mod greetlib/model/greet;").unwrap();
+            } else {
+                fs::create_dir_all(&existing).unwrap();
+            }
+            if root.join("deps/remapped").join(wanted).exists() {
+                // The native lookup works but a fresh walk would see the
+                // wrong spelling and either prune or reject the module.
+                assert_eq!(fetch_at(root, &[], true), ExitCode::Dep, "{listed}");
+                assert_eq!(fetch_at(root, &[], false), ExitCode::Dep, "{listed}");
+                assert_eq!(update_at(root, &[], false), ExitCode::Dep, "{listed}");
+                assert!(existing.exists());
+                assert!(!root.join("deps/remapped/greetlib/greet.kio").exists());
+            } else {
+                assert_eq!(fetch_at(root, &[], false), ExitCode::Success, "{listed}");
+                assert!(
+                    root.join("deps/remapped/greetlib/model/greet.kio")
+                        .is_file()
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dependency_commands_protect_consumer_inputs_in_the_selected_tree() {
+        use std::{fs, os::unix::fs::symlink};
+
+        for name in [
+            "app.pkg.kio",
+            "greetlib.dep.kio",
+            "remote.lock.kio",
+            "REMOTE.LOCK.KIO",
+            "src/main.kio",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            write_path_dependency_consumer(root);
+            if name == "src/main.kio" {
+                fs::write(root.join(name), "mod main;\n").unwrap();
+            } else if name.eq_ignore_ascii_case("remote.lock.kio") {
+                fs::write(
+                    root.join("remote.dep.kio"),
+                    r#"dep remote; source { git "unused"; ref "main"; }"#,
+                )
+                .unwrap();
+                fs::write(root.join(name), r#"lock remote; resolved { git "unused"; ref "main"; commit "revision"; sig "digest"; }"#).unwrap();
+            }
+            let original = fs::read(root.join(name)).unwrap();
+            fs::create_dir(root.join("deps/remapped/greetlib")).unwrap();
+            fs::rename(
+                root.join(name),
+                root.join("deps/remapped/greetlib/text.lock.kio"),
+            )
+            .unwrap();
+            symlink(
+                root.join("deps/remapped/greetlib/text.lock.kio"),
+                root.join(name),
+            )
+            .unwrap();
+            let name = if name == "REMOTE.LOCK.KIO" {
+                if !root.join("remote.lock.kio").is_symlink() {
+                    continue;
+                }
+                "remote.lock.kio"
+            } else {
+                name
+            };
+
+            let names = argv(&["greetlib"]);
+            let selected = BTreeSet::from(["greetlib".to_owned()]);
+            for force in [false, true] {
+                let error = package_collection::materialize_dependencies_filtered(
+                    root,
+                    Some(&selected),
+                    force,
+                )
+                .expect_err(name);
+                assert!(error.error.diag().1.contains(name));
+            }
+            for dry_run in [true, false] {
+                assert_eq!(fetch_at(root, &names, dry_run), ExitCode::Dep, "{name}");
+                assert_eq!(
+                    clean_with_policy(root, &names, dry_run, &WarningPolicy::default()),
+                    ExitCode::Dep,
+                    "{name}"
+                );
+            }
+            assert_eq!(update_at(root, &names, false), ExitCode::Dep, "{name}");
+            assert_eq!(fs::read(root.join(name)).unwrap(), original);
+            assert!(!root.join("deps/remapped/greetlib/greet.kio").exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dependency_commands_check_all_outputs_before_changing_the_first() {
+        use std::{fs, os::unix::fs::symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        fs::write(
+            root.join("a.dep.kio"),
+            r#"dep a; source { path "vendor/greetlib/greetlib.pkg.kio"; }"#,
+        )
+        .unwrap();
+        fs::create_dir(root.join("deps/remapped/a")).unwrap();
+        fs::write(root.join("deps/remapped/a/edited.kio"), "mod a/edited;\n").unwrap();
+        fs::create_dir(root.join("deps/remapped/greetlib")).unwrap();
+        fs::write(root.join("text"), "mod main;\n").unwrap();
+        symlink("../../../text", root.join("deps/remapped/greetlib/step")).unwrap();
+        symlink("deps/remapped/greetlib/step", root.join("alias")).unwrap();
+        symlink("../alias", root.join("src/main.kio")).unwrap();
+
+        let error = package_collection::materialize_dependencies(root).unwrap_err();
+        assert!(error.error.diag().1.contains("src/main.kio"));
+        assert_eq!(fetch_at(root, &[], false), ExitCode::Dep);
+        assert_eq!(update_at(root, &[], false), ExitCode::Dep);
+        assert_eq!(clean_at(root, &[]), ExitCode::Dep);
+        assert_eq!(
+            fs::read_to_string(root.join("src/main.kio")).unwrap(),
+            "mod main;\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("deps/remapped/a/edited.kio")).unwrap(),
+            "mod a/edited;\n"
+        );
+        assert!(!root.join("deps/remapped/a/greet.kio").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn materializing_through_a_directory_link_must_preserve_authored_modules() {
+        use std::{fs, os::unix::fs::symlink};
+
+        for nested in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            write_path_dependency_consumer(root);
+            fs::create_dir(root.join("src/independent")).unwrap();
+            let input = root.join("src/independent/local.kio");
+            fs::write(&input, "mod independent/local;\n").unwrap();
+            if nested {
+                fs::create_dir(root.join("deps/remapped/greetlib")).unwrap();
+                symlink(
+                    "../../../src/independent",
+                    root.join("deps/remapped/greetlib/inside"),
+                )
+                .unwrap();
+            } else {
+                symlink("../../src/independent", root.join("deps/remapped/greetlib")).unwrap();
+            }
+            // An unused link is a leaf. Only the required directory blocks publication.
+            let expected = if nested {
+                ExitCode::Success
+            } else {
+                ExitCode::Dep
+            };
+            assert_eq!(fetch_at(root, &[], true), expected);
+            assert_eq!(fetch_at(root, &[], false), expected);
+            assert_eq!(update_at(root, &[], false), expected);
+            assert_eq!(
+                fs::read_to_string(&input).unwrap(),
+                "mod independent/local;\n"
+            );
+            assert_eq!(
+                clean_with_policy(root, &[], true, &WarningPolicy::default()),
+                ExitCode::Success
+            );
+            assert_eq!(clean_at(root, &[]), ExitCode::Success);
+            assert!(!root.join("deps/remapped/greetlib").exists());
+            assert_eq!(
+                fs::read_to_string(input).unwrap(),
+                "mod independent/local;\n"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleaning_a_distinct_terminal_link_preserves_the_consumer_link() {
+        use std::{fs, os::unix::fs::symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        fs::create_dir(root.join("store")).unwrap();
+        fs::write(root.join("store/text"), "mod main;\n").unwrap();
+        symlink("../../store", root.join("deps/remapped/greetlib")).unwrap();
+        symlink("store", root.join("alias")).unwrap();
+        symlink("../alias/text", root.join("src/main.kio")).unwrap();
+
+        assert_eq!(clean_at(root, &[]), ExitCode::Success);
+        assert!(!root.join("deps/remapped/greetlib").is_symlink());
+        assert_eq!(
+            fs::read_to_string(root.join("src/main.kio")).unwrap(),
+            "mod main;\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fetch_and_clean_can_replace_a_looping_generated_link() {
+        use std::{fs, os::unix::fs::symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        fetch_once(root);
+        let module = root.join("deps/remapped/greetlib/greet.kio");
+        let bytes = fs::read(&module).unwrap();
+        let selected = argv(&["greetlib"]);
+
+        for clean in [false, true] {
+            fs::remove_file(&module).unwrap();
+            symlink("greet.kio", &module).unwrap();
+            if clean {
+                assert_eq!(clean_at(root, &selected), ExitCode::Success);
+                assert!(!module.is_symlink());
+                assert!(!root.join("deps/remapped/greetlib").exists());
+            } else {
+                assert_eq!(fetch_at(root, &selected, true), ExitCode::Success);
+                assert!(module.is_symlink());
+                assert_eq!(fetch_at(root, &selected, false), ExitCode::Success);
+                assert_eq!(fs::read(&module).unwrap(), bytes);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_selected_link_does_not_hide_an_independent_directory_from_parsing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        std::fs::create_dir(root.join("src/independent")).unwrap();
+        let edited = root.join("src/independent/local.kio");
+        std::fs::write(&edited, "incomplete input\n").unwrap();
+        let selected = root.join("deps/remapped/greetlib");
+        std::os::unix::fs::symlink("../../src/independent", &selected).unwrap();
+
+        assert_eq!(fetch_at(root, &[], true), ExitCode::Parse);
+        assert_eq!(clean_at(root, &[]), ExitCode::Parse);
+        assert!(selected.is_symlink());
+        assert!(edited.is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_current_module_must_remain_readable_after_pruning() {
+        use std::{fs, os::unix::fs::symlink};
+
+        for update in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            write_path_dependency_consumer(root);
+            assert_eq!(fetch_once(root), MaterializeOutcome::Fetched);
+            let out = root.join("deps/remapped/greetlib");
+            let module = out.join("greet.kio");
+            let expected = fs::read(&module).unwrap();
+            fs::rename(&module, out.join("content")).unwrap();
+            fs::create_dir(out.join("old")).unwrap();
+            fs::create_dir(out.join("unrelated")).unwrap();
+            let stale = out.join("old/unused.kio");
+            fs::write(&stale, "mod greetlib/old/unused;").unwrap();
+            symlink("old/../content", &module).unwrap();
+
+            assert_eq!(fs::read(&module).unwrap(), expected);
+            assert_eq!(fetch_at(root, &[], true), ExitCode::Success);
+            let preview = PreparedFetch::new(root, None)
+                .unwrap()
+                .materialize(true)
+                .unwrap();
+            assert_eq!(
+                preview["greetlib"].writes,
+                [Path::new("deps/remapped/greetlib/greet.kio")]
+            );
+            assert!(module.is_symlink() && stale.exists());
+            let code = if update {
+                update_at(root, &[], false)
+            } else {
+                fetch_at(root, &[], false)
+            };
+            assert_eq!(code, ExitCode::Success);
+            assert!(!stale.exists());
+            assert!(!module.is_symlink());
+            assert!(!out.join("old").exists());
+            assert!(out.join("unrelated").is_dir());
+            assert_eq!(fs::read(out.join("content")).unwrap(), expected);
+            assert_eq!(fs::read(&module).unwrap(), expected);
+            assert_eq!(fetch_once(root), MaterializeOutcome::UpToDate);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spelling_errors_point_at_the_module_entry_not_its_referent() {
+        use std::{fs, os::unix::fs::symlink};
+
+        for dangling in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            write_path_dependency_consumer(root);
+            let out = root.join("deps/remapped/greetlib");
+            fs::create_dir(&out).unwrap();
+            if !dangling {
+                fs::write(out.join("backing-file"), "unrelated").unwrap();
+            }
+            symlink("backing-file", out.join("GREET.kio")).unwrap();
+            if !out.join("greet.kio").is_symlink() {
+                continue;
+            }
+            let error = PreparedFetch::new(root, None)
+                .unwrap()
+                .materialize(true)
+                .err()
+                .unwrap();
+            let message = error.error.diag().1;
+            assert!(message.contains("greet.kio"), "{message}");
+            assert!(message.contains("spelling"), "{message}");
+            assert!(!message.contains("backing-file"), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_consumer_cannot_be_its_own_source_but_can_clean_its_copy() {
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        fs::write(root.join("src/app.kio"), "mod app;").unwrap();
+        fs::write(
+            root.join("greetlib.dep.kio"),
+            "dep greetlib; source { path \"app.pkg.kio\"; }",
+        )
+        .unwrap();
+        for dry_run in [true, false] {
+            let error = PreparedFetch::new(root, None)
+                .unwrap()
+                .materialize(dry_run)
+                .err()
+                .unwrap();
+            assert!(error.error.diag().1.contains("itself"));
+            assert!(!root.join("deps/remapped/greetlib").exists());
+        }
+        assert_eq!(update_at(root, &[], false), ExitCode::Dep);
+        assert!(!root.join("deps/remapped/greetlib").exists());
+        fs::create_dir(root.join("deps/remapped/greetlib")).unwrap();
+        fs::write(
+            root.join("deps/remapped/greetlib/app.kio"),
+            "mod greetlib/app;",
+        )
+        .unwrap();
+        assert_eq!(clean_at(root, &[]), ExitCode::Success);
+        assert!(!root.join("deps/remapped/greetlib").exists());
+        assert_eq!(
+            fs::read_to_string(root.join("src/app.kio")).unwrap(),
+            "mod app;"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_required_directory_link_is_never_writable_and_others_are_leaves() {
+        use std::{fs, os::unix::fs::symlink};
+
+        for required in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            write_path_dependency_consumer(root);
+            let vendor = root.join("vendor/greetlib/src");
+            let copy = root.join("deps/remapped/greetlib");
+            let neighbor = dir.path().join("other");
+            fs::create_dir(&neighbor).unwrap();
+            fs::write(neighbor.join("other.pkg.kio"), "pkg other;").unwrap();
+            fs::write(neighbor.join("keep.kio"), "mod keep;").unwrap();
+            fs::create_dir(&copy).unwrap();
+            symlink("../../../other", copy.join("nested")).unwrap();
+            if required {
+                fs::create_dir(vendor.join("nested")).unwrap();
+                fs::write(vendor.join("nested/item.kio"), "mod nested/item;").unwrap();
+            }
+            let expected = if required {
+                ExitCode::Dep
+            } else {
+                ExitCode::Success
+            };
+            assert_eq!(fetch_at(root, &[], true), expected);
+            assert!(!copy.join("greet.kio").exists());
+            assert_eq!(fetch_at(root, &[], false), expected);
+            assert_eq!(update_at(root, &[], false), expected);
+            assert_eq!(copy.join("greet.kio").is_file(), !required);
+            assert!(copy.join("nested").is_symlink());
+            assert!(!neighbor.join("item.kio").exists());
+            assert_eq!(
+                fs::read_to_string(neighbor.join("keep.kio")).unwrap(),
+                "mod keep;"
+            );
+            assert_eq!(
+                fs::read_to_string(neighbor.join("other.pkg.kio")).unwrap(),
+                "pkg other;"
+            );
+        }
     }
 
     #[test]
@@ -1328,14 +2041,14 @@ retype lib/store to local;
             .materialize(true)
             .unwrap();
         assert_eq!(
-            format_fetch_report("greetlib", true, &preview["greetlib"]),
-            "`greetlib` (path): would materialize\n  write greetlib/greet.kio\n",
+            format_fetch_report("greetlib", true, &preview["greetlib"], false),
+            "`greetlib` (path): would materialize\n  write deps/orig/greetlib/greet.kio\n  write deps/remapped/greetlib/greet.kio\n",
         );
-        assert!(!root.join("greetlib").exists());
+        assert!(!root.join("deps/remapped/greetlib").exists());
 
         assert_eq!(fetch_once(root), MaterializeOutcome::Fetched);
-        let module = root.join("greetlib/greet.kio");
-        let obsolete = root.join("greetlib/obsolete.kio");
+        let module = root.join("deps/remapped/greetlib/greet.kio");
+        let obsolete = root.join("deps/remapped/greetlib/obsolete.kio");
         let edited = b"this is an incomplete module header\n";
         let stale = b"this stale file also fails to parse\n";
         std::fs::write(&module, edited).unwrap();
@@ -1345,8 +2058,8 @@ retype lib/store to local;
             .materialize(true)
             .unwrap();
         assert_eq!(
-            format_fetch_report("greetlib", true, &preview["greetlib"]),
-            "`greetlib` (path): would materialize\n  write greetlib/greet.kio\n  remove greetlib/obsolete.kio\n",
+            format_fetch_report("greetlib", true, &preview["greetlib"], false),
+            "`greetlib` (path): would materialize\n  write deps/remapped/greetlib/greet.kio\n  remove deps/remapped/greetlib/obsolete.kio\n",
         );
         assert_eq!(std::fs::read(&module).unwrap(), edited);
         assert_eq!(std::fs::read(&obsolete).unwrap(), stale);
@@ -1359,7 +2072,7 @@ retype lib/store to local;
             .materialize(true)
             .unwrap();
         assert_eq!(
-            format_fetch_report("greetlib", true, &preview["greetlib"]),
+            format_fetch_report("greetlib", true, &preview["greetlib"], false),
             "`greetlib` (path): up to date\n",
         );
     }
@@ -1369,11 +2082,11 @@ retype lib/store to local;
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
         write_path_dependency_consumer(root);
-        let source = root.join("vendor/greetlib/nested");
-        let blocked = root.join("greetlib/nested");
+        let source = root.join("vendor/greetlib/src/nested");
+        let blocked = root.join("deps/remapped/greetlib/nested");
         let target = blocked.join("item.kio");
         std::fs::create_dir(&source).unwrap();
-        std::fs::create_dir(root.join("greetlib")).unwrap();
+        std::fs::create_dir(root.join("deps/remapped/greetlib")).unwrap();
         std::fs::write(source.join("item.kio"), "mod nested/item;").unwrap();
         std::fs::write(&blocked, "obstructing regular file").unwrap();
         for dry_run in [true, false] {
@@ -1390,7 +2103,7 @@ retype lib/store to local;
                     .1
                     .contains("cannot write materialized module")
             );
-            assert!(!root.join("greetlib/greet.kio").exists());
+            assert!(!root.join("deps/remapped/greetlib/greet.kio").exists());
         }
 
         std::fs::remove_file(&blocked).unwrap();
@@ -1402,7 +2115,7 @@ retype lib/store to local;
             .unwrap();
         assert!(error.error.diag().1.contains("expected a regular file"));
         assert!(target.is_dir());
-        assert!(!root.join("greetlib/greet.kio").exists());
+        assert!(!root.join("deps/remapped/greetlib/greet.kio").exists());
     }
 
     #[test]
@@ -1410,7 +2123,7 @@ retype lib/store to local;
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
         write_path_dependency_consumer(root);
-        let source_root = root.join("greetlib/vendor");
+        let source_root = root.join("deps/remapped/greetlib/vendor");
         std::fs::create_dir_all(&source_root).unwrap();
         let package = source_root.join("nested.pkg.kio");
         let original = "pkg nested;\n";
@@ -1418,7 +2131,7 @@ retype lib/store to local;
         std::fs::write(source_root.join("item.kio"), "mod item;\n").unwrap();
         std::fs::write(
             root.join("second.dep.kio"),
-            "dep second; source { path \"greetlib/vendor/nested.pkg.kio\"; }",
+            "dep second; source { path \"deps/remapped/greetlib/vendor/nested.pkg.kio\"; }",
         )
         .unwrap();
         let selected = vec!["greetlib".to_owned()];
@@ -1428,7 +2141,7 @@ retype lib/store to local;
         assert_eq!(clean_at(root, &selected), ExitCode::Dep);
         assert_eq!(std::fs::read_to_string(package).unwrap(), original);
         assert!(source_root.join("item.kio").is_file());
-        assert!(!root.join("greetlib/greet.kio").exists());
+        assert!(!root.join("deps/remapped/greetlib/greet.kio").exists());
     }
 
     #[test]
@@ -1437,7 +2150,8 @@ retype lib/store to local;
         let root = dir.path().join("demo");
         std::fs::create_dir(&root).unwrap();
         std::fs::write(dir.path().join("source.pkg.kio"), "pkg source;\n").unwrap();
-        std::fs::write(dir.path().join("entry.kio"), "mod entry;\n").unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/entry.kio"), "mod entry;\n").unwrap();
         std::fs::write(root.join("demo.pkg.kio"), "pkg demo;\n").unwrap();
         std::fs::write(
             root.join("library.dep.kio"),
@@ -1446,12 +2160,12 @@ retype lib/store to local;
         .unwrap();
 
         assert_eq!(fetch_at(&root, &[], true), ExitCode::Success);
-        assert!(!root.join("library").exists());
+        assert!(!root.join("deps/remapped/library").exists());
         assert_eq!(fetch_at(&root, &[], false), ExitCode::Success);
-        assert!(root.join("library/entry.kio").is_file());
+        assert!(root.join("deps/remapped/library/entry.kio").is_file());
         assert_eq!(update_at(&root, &[], false), ExitCode::Success);
         assert_eq!(clean_at(&root, &[]), ExitCode::Success);
-        assert!(dir.path().join("entry.kio").is_file());
+        assert!(dir.path().join("src/entry.kio").is_file());
     }
 
     #[test]
@@ -1459,9 +2173,9 @@ retype lib/store to local;
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
         write_path_dependency_consumer(root);
-        let source = root.join("vendor/greetlib/greet.kio");
-        let target = root.join("greetlib/greet.kio");
-        std::fs::create_dir(root.join("greetlib")).unwrap();
+        let source = root.join("vendor/greetlib/src/greet.kio");
+        let target = root.join("deps/remapped/greetlib/greet.kio");
+        std::fs::create_dir(root.join("deps/remapped/greetlib")).unwrap();
         std::fs::hard_link(&source, &target).unwrap();
         let original = std::fs::read(&source).unwrap();
 
@@ -1479,19 +2193,23 @@ retype lib/store to local;
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
         write_path_dependency_consumer(root);
-        std::fs::create_dir(root.join("GREETLIB")).unwrap();
-        std::fs::write(root.join("GREETLIB/nested.pkg.kio"), "pkg nested;").unwrap();
+        std::fs::create_dir(root.join("deps/remapped/GREETLIB")).unwrap();
+        std::fs::write(
+            root.join("deps/remapped/GREETLIB/nested.pkg.kio"),
+            "pkg nested;",
+        )
+        .unwrap();
         std::fs::write(
             root.join("second.dep.kio"),
-            "dep second; source { path \"GREETLIB/nested.pkg.kio\"; }",
+            "dep second; source { path \"deps/remapped/GREETLIB/nested.pkg.kio\"; }",
         )
         .unwrap();
         let selection = BTreeSet::from(["greetlib".to_owned()]);
         let prepare = || PreparedFetch::new(root, Some(&selection)).unwrap();
-        if root.join("greetlib").exists() {
-            assert!(prepare().check_ownership(false).is_err());
+        if root.join("deps/remapped/greetlib").exists() {
+            assert!(prepare().check_ownership(Operation::Fetch).is_err());
         } else {
-            let ownership = prepare().check_ownership(true).unwrap();
+            let ownership = prepare().check_ownership(Operation::Preview).unwrap();
             assert!(
                 ownership
                     .portability
@@ -1499,8 +2217,148 @@ retype lib/store to local;
                     .any(|message| message.contains("GREETLIB"))
             );
             assert!(ownership.notices.is_empty());
-            assert!(!root.join("greetlib").exists());
+            assert!(!root.join("deps/remapped/greetlib").exists());
+            #[cfg(unix)]
+            {
+                std::fs::create_dir(root.join("separate")).unwrap();
+                std::os::unix::fs::symlink("../../separate", root.join("deps/remapped/greetlib"))
+                    .unwrap();
+                let ownership = prepare()
+                    .check_ownership(Operation::Clean { dry_run: true })
+                    .unwrap();
+                assert!(ownership.portability.iter().any(|s| s.contains("GREETLIB")));
+            }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn direct_materialization_checks_ownership_before_writing() {
+        use package_collection::{materialize_dependencies, materialize_dependencies_filtered};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        std::os::unix::fs::symlink("../../vendor/greetlib", root.join("deps/remapped/greetlib"))
+            .unwrap();
+        let selection = BTreeSet::from(["greetlib".to_owned()]);
+        let source = root.join("vendor/greetlib/src/greet.kio");
+        for force in [None, Some(false), Some(true)] {
+            let result = match force {
+                None => materialize_dependencies(root),
+                Some(force) => {
+                    materialize_dependencies_filtered(root, Some(&selection), force).map(|_| ())
+                }
+            };
+            let error = result.expect_err("the destination is the original source");
+            assert!(error.error.diag().1.contains("is a link"));
+            assert_eq!(std::fs::read_to_string(&source).unwrap(), "mod greet;\n");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dependency_source_access_includes_intermediate_manifest_links() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        symlink("../../vendor/greetlib", root.join("deps/remapped/greetlib")).unwrap();
+        symlink("deps/remapped/greetlib", root.join("alias")).unwrap();
+        std::fs::write(
+            root.join("greetlib.dep.kio"),
+            r#"dep greetlib; source { path "alias/greetlib.pkg.kio"; }"#,
+        )
+        .unwrap();
+        for dry_run in [true, false] {
+            assert_eq!(
+                clean_with_policy(root, &[], dry_run, &WarningPolicy::default()),
+                ExitCode::Dep
+            );
+            assert!(root.join("alias/greetlib.pkg.kio").is_file());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dependency_source_access_includes_module_links_and_parent_traversals() {
+        use std::os::unix::fs::symlink;
+
+        for module_link in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            write_path_dependency_consumer(root);
+            std::fs::create_dir(root.join("deps/remapped/greetlib")).unwrap();
+            let module = root.join("vendor/greetlib/src/greet.kio");
+            if module_link {
+                std::fs::rename(&module, root.join("vendor/greetlib/body")).unwrap();
+                symlink(
+                    "../../../vendor/greetlib/body",
+                    root.join("deps/remapped/greetlib/step"),
+                )
+                .unwrap();
+                symlink("../../../deps/remapped/greetlib/step", &module).unwrap();
+            } else {
+                std::fs::create_dir(root.join("deps/remapped/greetlib/stub")).unwrap();
+                symlink(
+                    "deps/remapped/greetlib/stub/../../../../vendor/greetlib",
+                    root.join("alias"),
+                )
+                .unwrap();
+                std::fs::write(
+                    root.join("greetlib.dep.kio"),
+                    r#"dep greetlib; source { path "alias/greetlib.pkg.kio"; }"#,
+                )
+                .unwrap();
+            }
+            assert_eq!(fetch_at(root, &[], true), ExitCode::Dep);
+            assert_eq!(fetch_at(root, &[], false), ExitCode::Dep);
+            assert_eq!(update_at(root, &[], false), ExitCode::Dep);
+            assert_eq!(clean_at(root, &[]), ExitCode::Dep);
+            assert_eq!(std::fs::read_to_string(module).unwrap(), "mod greet;\n");
+            if !module_link {
+                assert!(root.join("alias/greetlib.pkg.kio").is_file());
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dependency_source_access_must_be_clear_before_unlinking() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_path_dependency_consumer(root);
+        symlink("../../vendor/greetlib", root.join("deps/remapped/greetlib")).unwrap();
+        symlink("vendor/greetlib", root.join("alias")).unwrap();
+        if !root.join("deps/remapped/GREETLIB").is_symlink() {
+            return;
+        }
+        std::fs::write(
+            root.join("greetlib.dep.kio"),
+            r#"dep greetlib; source { path "deps/remapped/GREETLIB/greetlib.pkg.kio"; }"#,
+        )
+        .unwrap();
+        for dry_run in [true, false] {
+            assert_eq!(
+                clean_with_policy(root, &[], dry_run, &WarningPolicy::default()),
+                ExitCode::Dep
+            );
+            assert!(
+                root.join("deps/remapped/GREETLIB/greetlib.pkg.kio")
+                    .is_file()
+            );
+        }
+        std::fs::write(
+            root.join("greetlib.dep.kio"),
+            r#"dep greetlib; source { path "ALIAS/greetlib.pkg.kio"; }"#,
+        )
+        .unwrap();
+        assert_eq!(clean_at(root, &[]), ExitCode::Success);
+        assert!(!root.join("deps/remapped/greetlib").is_symlink());
+        assert!(root.join("ALIAS/greetlib.pkg.kio").is_file());
     }
 
     #[cfg(unix)]
@@ -1510,7 +2368,7 @@ retype lib/store to local;
         let root = dir.path();
         write_path_dependency_consumer(root);
         let source_root = root.join("vendor/greetlib");
-        let managed = root.join("greetlib");
+        let managed = root.join("deps/remapped/greetlib");
         let declaration = root.join("greetlib.dep.kio");
         std::os::unix::fs::symlink(&source_root, &managed).unwrap();
         std::os::unix::fs::symlink(&source_root, root.join("alias")).unwrap();
@@ -1528,7 +2386,7 @@ retype lib/store to local;
         std::os::unix::fs::symlink(&source_root, &managed).unwrap();
         std::fs::write(
             &declaration,
-            "dep greetlib; source { path \"greetlib/greetlib.pkg.kio\"; }",
+            "dep greetlib; source { path \"deps/remapped/greetlib/greetlib.pkg.kio\"; }",
         )
         .unwrap();
         assert_eq!(clean_at(root, &[]), ExitCode::Dep);
@@ -1541,6 +2399,7 @@ retype lib/store to local;
         let commit = "0123456789abcdef0123456789abcdef01234567";
         let report = DependencyMaterialization {
             outcome: MaterializeOutcome::UpToDate,
+            source_modules: 1,
             writes: Vec::new(),
             removals: Vec::new(),
             git: Some(crate::package_collection::DependencyGitSource {
@@ -1550,7 +2409,7 @@ retype lib/store to local;
             }),
         };
         assert_eq!(
-            format_fetch_report("greetlib", true, &report),
+            format_fetch_report("greetlib", true, &report, false),
             format!(
                 "`greetlib` (git): would create lock (checked origin for 0123456789ab)\n  lock greetlib.lock.kio at {commit}\n"
             ),

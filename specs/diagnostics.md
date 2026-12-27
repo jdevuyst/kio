@@ -97,8 +97,9 @@ the admitted string escape sequences.
 ### Declaration context and value-shaped type syntax
 
 A malformed module header with adjacent names explains that `mod` takes
-one slash-separated path, relative to the package root with `.kio` removed,
-without a package-name prefix. Keyword spellings remain legal module path
+one slash-separated module path. In a package, omit `src/` or
+`deps/remapped/`. For loose modules, use the path from the current
+directory. In both cases omit `.kio` and the package-name prefix. Keyword spellings remain legal module path
 segments. A package declaration in a regular module explains that package
 headers belong in `*.pkg.kio` files. These diagnostics do not guess an
 intended module path from the invalid header.

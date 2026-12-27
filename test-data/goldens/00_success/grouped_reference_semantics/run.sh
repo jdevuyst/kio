@@ -7,6 +7,8 @@ set -eu
 # retain grouping deliberately; this compiler-only case emits no host code.
 work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 cp package.input "$work/semantic.pkg.kio"
-cp main.input "$work/main.kio"
-(cd "$work" && "$KIO_BIN" --no-cache test) >/dev/null
+mkdir "$work/src"
+cp main.input "$work/src/main.kio"
+(cd "$work" && "$KIO_BIN" --no-cache test) >"$work/result"
+grep -Fq 'result: 5/5 equiv blocks passed' "$work/result"
 printf '%s\n' 'grouped references preserve meaning'

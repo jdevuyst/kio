@@ -50,13 +50,13 @@ def cases (root : System.FilePath) : IO Unit := do
       for grow in [false, true] do
         for front in [false, true] do
           let dir := root / s!"header-{i}-{body}-{grow}-{front}"
-          IO.FS.createDirAll dir
+          IO.FS.createDirAll (dir / "src")
           let more := line ++ "\n"
           let imports := if front then more ++ original else original ++ more
           let header := if front then fields ++ fixed else fixed ++ fields
-          IO.FS.writeFile (dir / "m.kio") (provider "m" grow)
-          IO.FS.writeFile (dir / "n.kio") (provider "n" grow)
-          IO.FS.writeFile (dir / "client.kio") ("mod client;\n" ++ imports ++
+          IO.FS.writeFile (dir / "src" / "m.kio") (provider "m" grow)
+          IO.FS.writeFile (dir / "src" / "n.kio") (provider "n" grow)
+          IO.FS.writeFile (dir / "src" / "client.kio") ("mod client;\n" ++ imports ++
             "pub fn call(x: T) -> T { " ++ code ++ " }\n")
           if admit header then IO.FS.writeFile (dir / "expected.equiv") (
             "equiv same(x: T) { call(x); " ++ witness ++ " }\n")

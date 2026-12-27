@@ -53,11 +53,11 @@ fn assemble(repo: &Path, stage: &Path) -> Result<Stage, String> {
         "source",
         0,
     )?;
-    for file in ["dyn_load_prime.pkg.kio", "testapi/main.kio"] {
+    for file in ["dyn_load_prime.pkg.kio", "src/testapi/main.kio"] {
         fs::remove_file(assembly.0.join(file)).map_err(|e| format!("driver input {file}: {e}"))?;
     }
     let driver = repo.join("ci/infra/kio-test-runner-rs/dyn-load-prime-driver");
-    for file in ["driver.kio", "dyn_load_prime_driver.pkg.kio"] {
+    for file in ["src/driver.kio", "dyn_load_prime_driver.pkg.kio"] {
         fs::copy(driver.join(file), assembly.0.join(file))
             .map_err(|e| format!("driver input {file}: {e}"))?;
     }
@@ -127,24 +127,26 @@ mod tests {
         .unwrap();
         let app = repo.join("test-data/poc/interpreter/workdir");
         let host = repo.join("ci/infra/kio-test-runner-rs/dyn-load-prime-driver");
-        fs::create_dir_all(app.join("testapi")).unwrap();
+        fs::create_dir_all(app.join("src/testapi")).unwrap();
         fs::create_dir_all(app.join("out/js")).unwrap();
-        fs::create_dir_all(&host).unwrap();
+        fs::create_dir_all(host.join("src")).unwrap();
         let compiler = repo.join("kio");
         for file in [
             compiler.clone(),
             app.join("dyn_load_prime.pkg.kio"),
-            app.join("testapi/main.kio"),
+            app.join("src/testapi/main.kio"),
             app.join("out/js").join(DRIVER),
-            app.join("loader.kio"),
-            host.join("driver.kio"),
+            app.join("src/loader.kio"),
+            host.join("src/driver.kio"),
             host.join("dyn_load_prime_driver.pkg.kio"),
         ] {
             fs::write(file, "initial").unwrap();
         }
         let emit = |dir: &Path| {
             assert!(!dir.join("out").exists());
-            assert!(!dir.join("testapi/main.kio").exists());
+            assert!(!dir.join("src/testapi/main.kio").exists());
+            assert!(dir.join("src/driver.kio").is_file());
+            assert!(dir.join("src/loader.kio").is_file());
             fs::create_dir_all(dir.join("out/js")).unwrap();
             fs::write(dir.join("out/js").join(DRIVER), "complete").unwrap();
             Ok(())
@@ -172,15 +174,15 @@ mod tests {
             assert_eq!(competing.join().unwrap(), first);
             first
         });
-        fs::write(app.join("testapi/main.kio"), "new demo").unwrap();
+        fs::write(app.join("src/testapi/main.kio"), "new demo").unwrap();
         assert_eq!(
             prepare(repo, &compiler, |_| panic!("expected hit")).unwrap(),
             first
         );
         let mut previous = first.clone();
         for file in [
-            app.join("loader.kio"),
-            host.join("driver.kio"),
+            app.join("src/loader.kio"),
+            host.join("src/driver.kio"),
             compiler.clone(),
         ] {
             fs::write(file, "changed").unwrap();

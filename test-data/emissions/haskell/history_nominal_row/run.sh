@@ -9,7 +9,7 @@ cd "$scratch/workdir"
 printf 'packages: out/haskell ../host\nactive-repositories: :none\n' > cabal.project
 cabal v2-build --offline exe:nominal-row-history >"$scratch/build.log" 2>&1 || { cat "$scratch/build.log" >&2; exit 1; }
 "$(cabal list-bin --offline exe:nominal-row-history)"
-cp "$scratch/next/records.kio" records.kio
+cp "$scratch/next/records.kio" src/records.kio
 "$KIO_BIN" sig stage --force >&2
 "$KIO_BIN" sig commit >&2
 "$KIO_BIN" build "$KIO_TARGET"

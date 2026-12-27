@@ -23,9 +23,9 @@ GIT_COMMITTER_NAME='Kio Test'
 GIT_COMMITTER_EMAIL='test@kio.invalid'
 export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 
-src="$scratch/library/contract"
+provider="$scratch/library/contract"
 (
-  cd "$src" || exit 1
+  cd "$provider" || exit 1
   git init --quiet -b main . || exit 1
   git add -A || exit 1
   GIT_AUTHOR_DATE='2020-01-01T00:00:00 +0000' \
@@ -34,7 +34,7 @@ src="$scratch/library/contract"
 ) || fail "cannot assemble baseline dependency"
 
 bare="$scratch/contract.git"
-git clone --quiet --bare "$src" "$bare" || fail "cannot create dependency repository"
+git clone --quiet --bare "$provider" "$bare" || fail "cannot create dependency repository"
 
 cat > "$scratch/consumer/contract.dep.kio" <<EOF
 dep contract;
@@ -54,10 +54,10 @@ publish() {
   fixture=$1
   date=$2
   message=$3
-  cp "$scratch/library/$fixture/api.kio" "$src/api.kio" || return 1
+  cp "$scratch/library/$fixture/api.kio" "$provider/src/api.kio" || return 1
   (
-    cd "$src" || exit 1
-    git add api.kio || exit 1
+    cd "$provider" || exit 1
+    git add src/api.kio || exit 1
     GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" \
       git commit --quiet -m "$message" || exit 1
     git push --quiet "$bare" main || exit 1

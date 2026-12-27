@@ -11,21 +11,15 @@ fi
 
 work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 
-for f in "$PKG_SRC"/*.kio; do
-  base=$(basename "$f")
-  case "$base" in
-    dyn_load_prime.pkg.kio) continue ;;
-  esac
-  cp "$f" "$work/$base"
-done
-cp "$REPO_ROOT/test-data/fixtures/dyn-load-prime/guest_sources.kio" "$work/guest_sources.kio"
-mkdir -p "$work/testapi"
-cp "$PKG_SRC"/testapi/*.kio "$work/testapi/"
-cp -R "$PKG_SRC/list" "$work/list"
-cp -R "$PKG_SRC/loader" "$work/loader"
-cp -R "$PKG_SRC/macros" "$work/macros"
+mkdir -p "$work/src/testapi"
+cp "$PKG_SRC"/*.dep.kio "$work/"
+cp -R "$PKG_SRC/deps" "$work/"
+cp "$PKG_SRC"/src/*.kio "$work/src/"
+cp -R "$PKG_SRC/src/loader" "$work/src/"
+cp "$PKG_SRC"/src/testapi/*.kio "$work/src/testapi/"
+cp "$REPO_ROOT/test-data/fixtures/dyn-load-prime/guest_sources.kio" "$work/src/guest_sources.kio"
 
-cp "$CASE_DIR/workdir/testapi/main.kio" "$work/testapi/main.kio"
+cp "$CASE_DIR/workdir/src/testapi/main.kio" "$work/src/testapi/main.kio"
 cp "$CASE_DIR/workdir/exec_dyn_load_float_exponent.pkg.kio" "$work/exec_dyn_load_float_exponent.pkg.kio"
 
 # Build the guest package to its Kio' image with the impl's own compiler,
@@ -40,7 +34,9 @@ cp -R "$CASE_DIR/workdir/guest/." "$guestwork/"
 
 # Kio' artifact assembly is the subject here. This declaration is deliberately
 # not passed through the compiler, whose semantic rendering can remove `e`.
-cat >> "$guestwork/out/kio-prime/guest.kio" <<'PRIME'
+guest_source="$guestwork/out/kio-prime/src/guest.kio"
+test -s "$guest_source"
+cat >> "$guest_source" <<'PRIME'
 
 pub fn lexical() -> F64 { add_f64(1.5e-3[F64], 2.5E+2[F64]) }
 PRIME

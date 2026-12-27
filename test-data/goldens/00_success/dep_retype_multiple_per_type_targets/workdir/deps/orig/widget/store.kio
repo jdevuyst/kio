@@ -1,0 +1,7 @@
+mod store;
+
+pub type { A: . { pub mk; pub get } }
+
+pub type { B: . { pub mk; pub get } }
+
+pub type { C: . { pub mk; pub get } }

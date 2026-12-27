@@ -13,7 +13,7 @@ pub(super) enum Finish {
         result_ty: ReflectedType,
         value: EvalRef<CheckedTerm>,
         left_name: String,
-        left_body: Option<EvalRef<CheckedTerm>>,
+        left_body: Option<Value>,
         right_name: Option<String>,
     },
     Conditional {
@@ -68,7 +68,7 @@ pub(super) fn prepare(
             let right_name = fresh_checked_term_value_name("right");
             let (prepared, left, right) =
                 crate::pass::typecheck_core::apply::fills::projected_intrinsic_either_prepare(
-                    proof, &args[0], &args[1], &args[2], left_name, right_name,
+                    ctx, proof, &args[0], &args[1], &args[2], left_name, right_name,
                 )
                 .ok()?;
             return Some((
@@ -146,24 +146,21 @@ impl Finish {
                 left_body,
                 right_name,
             } => {
-                let Some(body) = as_checked_term(&body) else {
-                    return Step::Done(None);
-                };
-                if !checked_reflected_type_equiv(&body, &result_ty, source.builtin, ctx) {
+                if let Some(checked) = as_checked_term_ref(&body) {
+                    if !checked_reflected_type_equiv(checked, &result_ty, source.builtin, ctx) {
+                        return Step::Done(None);
+                    }
+                } else if !is_projected_branch(source, &body) {
                     return Step::Done(None);
                 }
                 if let Some(left_body) = left_body {
-                    Step::Done(reflected_checked_value(
-                        ProjectedTermConstruction::Either {
-                            left_ty,
-                            right_ty,
-                            value,
-                            left_name,
-                            left_body,
-                            right_name: right_name.expect("prepared right binder"),
-                            right_body: body,
-                        },
+                    Step::Done(finish_either(
+                        source,
+                        (left_ty, left_name, left_body),
+                        (right_ty, right_name.expect("prepared right binder"), body),
                         result_ty,
+                        value,
+                        ctx,
                     ))
                 } else {
                     let right_name = fresh_checked_term_value_name("right");
@@ -245,6 +242,58 @@ impl Finish {
             }
         }
     }
+}
+
+fn is_projected_branch(source: &callback::Source<'_>, body: &Value) -> bool {
+    #[cfg(feature = "surface")]
+    {
+        source.proof().is_some_and(|proof| {
+            projected_value_from_value(body)
+                .is_some_and(|value| value.authenticated_checked_recipe(proof).is_some())
+        })
+    }
+    #[cfg(not(feature = "surface"))]
+    {
+        let _ = (source, body);
+        false
+    }
+}
+
+fn finish_either(
+    source: &callback::Source<'_>,
+    (left_ty, left_name, left): (ReflectedType, String, Value),
+    (right_ty, right_name, right): (ReflectedType, String, Value),
+    result_ty: ReflectedType,
+    value: EvalRef<CheckedTerm>,
+    ctx: &EvalCtx<'_>,
+) -> Option<Value> {
+    #[cfg(feature = "surface")]
+    if matches!(left, Value::Projected(_)) || matches!(right, Value::Projected(_)) {
+        let args = source.runtime();
+        let term = crate::pass::typecheck_core::apply::fills::projected_either_from_callbacks(
+            ctx,
+            source.proof()?,
+            [&args[0], &args[1], &args[2]],
+            [left_name, right_name],
+            [&left, &right],
+        )
+        .ok()?;
+        return Some(projected_value(term));
+    }
+    #[cfg(not(feature = "surface"))]
+    let _ = (source, ctx);
+    reflected_checked_value(
+        ProjectedTermConstruction::Either {
+            left_ty,
+            right_ty,
+            value,
+            left_name,
+            left_body: as_checked_term(&left)?,
+            right_name,
+            right_body: as_checked_term(&right)?,
+        },
+        result_ty,
+    )
 }
 
 fn finish_conditional(

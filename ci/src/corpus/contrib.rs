@@ -78,15 +78,13 @@ fn validate(dir: &Path) -> Result<(), String> {
         return Err("a library requires an empty expected.stdout".into());
     }
     let workdir = dir.join("workdir");
+    let src = workdir.join("src");
+    let output = workdir.join("out");
     let mut pending = vec![workdir.clone()];
     let mut package = false;
     let mut law = false;
     while let Some(current) = pending.pop() {
-        let generated = current
-            .strip_prefix(&workdir)
-            .expect("inside workdir")
-            .iter()
-            .any(|part| part == "out");
+        let generated = current.starts_with(&output);
         for entry in files(&current)? {
             let ty = entry.file_type().map_err(|e| e.to_string())?;
             let path = entry.path();
@@ -111,6 +109,14 @@ fn validate(dir: &Path) -> Result<(), String> {
             }
             let name = entry.file_name();
             package |= current == workdir && name.as_encoded_bytes().ends_with(b".pkg.kio");
+            if !current.starts_with(&src)
+                || !super::is_module_file(&path)
+                || super::module_path(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?
+                    .is_none_or(|(owner, _)| owner != workdir)
+            {
+                continue;
+            }
             for line in read(&path)?.lines() {
                 law |= line
                     .trim_start()

@@ -249,7 +249,7 @@ fn generated_support_exercises_ordinary_and_marked_type_names() {
     let files = emit::render_package_files(&prog, kio_gen::macro_sources().unwrap());
     let root = files
         .iter()
-        .find(|(path, _)| path == "workdir/prog.kio")
+        .find(|(path, _)| path == "workdir/src/prog.kio")
         .map(|(_, source)| source.as_str())
         .expect("generated root module");
 
@@ -380,7 +380,7 @@ fn type_only_support_tracks_body_calls_and_shrinking() {
             let root = |program: &Program| {
                 emit::render_package_files(program, kio_gen::macro_sources().unwrap())
                     .into_iter()
-                    .find(|(path, _)| path == "workdir/prog.kio")
+                    .find(|(path, _)| path == "workdir/src/prog.kio")
                     .unwrap()
                     .1
             };

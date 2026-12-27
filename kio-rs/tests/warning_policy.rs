@@ -26,17 +26,18 @@ fn check_filters_raw_findings_from_the_cold_and_warm_package() {
     for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
         let work = TempDir::new().unwrap();
         let root = work.path();
+        fs::create_dir(root.join("src")).unwrap();
         fs::write(
             root.join("app.pkg.kio"),
             "pkg app; build { cache \"out/cache\"; } bridge { main; }\n",
         )
         .unwrap();
         fs::write(
-            root.join("provider.kio"),
+            root.join("src/provider.kio"),
             "mod provider; pub fn helper() -> . { () }\n",
         )
         .unwrap();
-        fs::write(root.join("main.kio"), "mod main; import provider {fn helper} fn dead() -> . { () } pub fn go(arg: .) -> . { () }\n").unwrap();
+        fs::write(root.join("src/main.kio"), "mod main; import provider {fn helper} fn dead() -> . { () } pub fn go(arg: .) -> . { () }\n").unwrap();
 
         let check = |args: &[&str], status| kio(&binary, root, args, status);
         // The first cache record is written by a filtered invocation.
@@ -96,7 +97,7 @@ fn check_filters_raw_findings_from_the_cold_and_warm_package() {
         assert_eq!(raw["warnings"].as_array().unwrap().len(), 3, "{raw}");
 
         fs::write(
-            root.join("main.kio"),
+            root.join("src/main.kio"),
             "mod main; host type T; pub fn broken() -> T { () }\n",
         )
         .unwrap();
@@ -127,13 +128,14 @@ fn unknown_warning_links_to_the_offline_and_online_code_index() {
 #[test]
 fn unknown_error_numeric_and_missing_selectors_fail_before_output_or_mutation() {
     let root = TempDir::new().unwrap();
+    fs::create_dir(root.path().join("src")).unwrap();
     fs::write(
         root.path().join("app.pkg.kio"),
         "pkg app; build { target kio-prime { out \"output\"; } } bridge { main; }\n",
     )
     .unwrap();
     fs::write(
-        root.path().join("main.kio"),
+        root.path().join("src/main.kio"),
         "mod main; pub fn go() -> . { () }\n",
     )
     .unwrap();
@@ -167,12 +169,17 @@ fn cache_write_failure_can_be_selected_without_losing_other_findings() {
     for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
         let work = TempDir::new().unwrap();
         let root = work.path();
+        fs::create_dir(root.join("src")).unwrap();
         fs::write(
             root.join("app.pkg.kio"),
             "pkg app; build { cache \"out/cache\"; } bridge { main; }\n",
         )
         .unwrap();
-        fs::write(root.join("main.kio"), "mod main; pub fn go() -> . { () }\n").unwrap();
+        fs::write(
+            root.join("src/main.kio"),
+            "mod main; pub fn go() -> . { () }\n",
+        )
+        .unwrap();
         // The cache itself opens, but its per-package directory cannot be created.
         fs::create_dir_all(root.join("out/cache/package-check")).unwrap();
         fs::write(root.join("out/cache/package-check/app"), "file").unwrap();
@@ -201,8 +208,9 @@ fn signature_warnings_remain_independent_of_status_and_recording() {
     for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
         let work = TempDir::new().unwrap();
         let root = work.path();
+        fs::create_dir(root.join("src")).unwrap();
         fs::write(root.join("app.pkg.kio"), "pkg app; bridge { main; }\n").unwrap();
-        let module = root.join("main.kio");
+        let module = root.join("src/main.kio");
         let baseline = "mod main; pub fn serve() -> . { () }\n";
         fs::write(&module, baseline).unwrap();
         let run = |args: &[&str], status| kio(&binary, root, args, status);
@@ -258,7 +266,7 @@ fn hiding_a_dependency_update_warning_never_authorizes_a_break() {
     for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
         let work = TempDir::new().unwrap();
         let provider = work.path().join("provider");
-        fs::create_dir(&provider).unwrap();
+        fs::create_dir_all(provider.join("src")).unwrap();
         let run = |cwd: &Path, args: &[&str], status| {
             let output = Command::new(&binary)
                 .current_dir(cwd)
@@ -288,7 +296,7 @@ fn hiding_a_dependency_update_warning_never_authorizes_a_break() {
         };
         git(&["init", "-q", "-b", "main"]);
         fs::write(provider.join("lib.pkg.kio"), "pkg lib; bridge { api; }\n").unwrap();
-        let source = provider.join("api.kio");
+        let source = provider.join("src/api.kio");
         fs::write(
             &source,
             "mod api; pub fn first() -> . { () } pub fn second() -> . { () }\n",
@@ -296,7 +304,7 @@ fn hiding_a_dependency_update_warning_never_authorizes_a_break() {
         .unwrap();
         run(&provider, &["sig", "stage"], 0);
         run(&provider, &["sig", "commit"], 0);
-        git(&["add", "api.kio", "lib.pkg.kio", "lib.sig.kio"]);
+        git(&["add", "src/api.kio", "lib.pkg.kio", "lib.sig.kio"]);
         git(&["commit", "-qm", "Initial exports"]);
 
         let consumers = [work.path().join("show"), work.path().join("ignore")];

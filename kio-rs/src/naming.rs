@@ -187,6 +187,21 @@ pub(crate) fn indexed_name(base: &str, index: impl std::fmt::Display) -> String 
     format!("{body}_n{index}{}", &base[body.len()..])
 }
 
+/// Use the written stem when available, otherwise add a numeric word.
+pub(crate) fn fresh_name_with(base: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    if !is_taken(base) {
+        return base.to_string();
+    }
+    let mut i = 2usize;
+    loop {
+        let candidate = indexed_name(base, i);
+        if !is_taken(&candidate) {
+            return candidate;
+        }
+        i += 1;
+    }
+}
+
 pub(crate) fn name_repairs(name: &str, role: NameRole) -> Vec<String> {
     if validate_user_name(name, role).is_ok()
         || !name.bytes().any(|byte| byte.is_ascii_alphabetic())

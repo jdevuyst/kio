@@ -97,11 +97,12 @@ pub(super) fn primitive_type_fold_items(
     #[cfg(feature = "surface")]
     if let Value::Projected(typ) = typ {
         let proof = marked_comptime_proof_from_value(args.first()?)?;
+        let typ = typ.for_type_observation(proof, ctx)?;
         if builtin == ComptimeBuiltin::TypeForallPrefixFold {
             use crate::pass::typecheck_core::apply::fills::{
                 ProjectedTypeView, projected_type_view,
             };
-            let mut cursor = typ.as_ref().clone();
+            let mut cursor = typ.into_owned();
             let mut items = Vec::new();
             loop {
                 match projected_type_view(proof, &cursor).ok()? {
@@ -120,11 +121,15 @@ pub(super) fn primitive_type_fold_items(
         }
         let items = match builtin {
             ComptimeBuiltin::TypeProductSpineFold | ComptimeBuiltin::TypeSumSpineFold => {
-                projected_spine(proof, typ, builtin == ComptimeBuiltin::TypeProductSpineFold)
-                    .ok()?
+                projected_spine(
+                    proof,
+                    &typ,
+                    builtin == ComptimeBuiltin::TypeProductSpineFold,
+                )
+                .ok()?
             }
             ComptimeBuiltin::TypeArgsFold => {
-                crate::pass::typecheck_core::apply::fills::projected_type_arguments(proof, typ)
+                crate::pass::typecheck_core::apply::fills::projected_type_arguments(proof, &typ)
                     .ok()??
             }
             _ => unreachable!("projected type fold carries its extractor"),
@@ -171,6 +176,26 @@ pub(super) fn is_direct(expr: &EvalExpr) -> bool {
 
 pub(super) fn child(expr: &EvalExpr, index: usize) -> Option<&EvalRef<EvalExpr>> {
     let parts = match expr {
+        EvalExpr::ProofedReflection {
+            builtin,
+            proof,
+            direct,
+        } => {
+            // A marked callback uses the value-based evaluator from the start.
+            // Supply its proof, header and closures in ordinary application order.
+            if index == 0 {
+                return Some(proof);
+            }
+            let arity = direct_comptime_runtime_arity(*builtin).expect("direct callback");
+            let header = arity - callback::handler_count(*builtin);
+            return if index <= header {
+                child(direct, index - 1)
+            } else if index <= arity {
+                Some(callback::handler_expr(direct, index - 1 - header))
+            } else {
+                None
+            };
+        }
         EvalExpr::ReflTypeUnit | EvalExpr::ReflTypeBottom | EvalExpr::ReflTermUnit => {
             [None, None, None]
         }

@@ -2,15 +2,15 @@
   "fmt_prime_declarations": {
     "reason": "The formatter examples include unused aliases and declarations, and a function that returns its first argument.",
     "source": [
-      ["defs.kio", "LocalBinding", 91, 92],
-      ["defs.kio", "UnusedPrivateDeclaration", 14, 18, "unit"],
-      ["defs.kio", "UnusedPrivateDeclaration", 68, 78, "intermixed"],
-      ["main.kio", "UnusedPrivateDeclaration", 16, 20, "Pair"],
-      ["main.kio", "UnusedPrivateDeclaration", 42, 48, "Triple"],
-      ["main.kio", "UnusedPrivateDeclaration", 77, 80, "Sum"],
-      ["main.kio", "UnusedPrivateDeclaration", 102, 106, "Sum3"],
-      ["main.kio", "UnusedPrivateDeclaration", 135, 141, "Bottom"],
-      ["main.kio", "UnusedPrivateDeclaration", 153, 157, "Unit"]
+      ["src/defs.kio", "LocalBinding", 91, 92],
+      ["src/defs.kio", "UnusedPrivateDeclaration", 14, 18, "unit"],
+      ["src/defs.kio", "UnusedPrivateDeclaration", 68, 78, "intermixed"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 16, 20, "Pair"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 42, 48, "Triple"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 77, 80, "Sum"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 102, 106, "Sum3"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 135, 141, "Bottom"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 153, 157, "Unit"]
     ]
   }
 }

@@ -15,15 +15,15 @@
 //!     prog.pkg.kio       (`pkg prog;`, cache and five base targets;
 //!                      invoked control probes add go/swift/haskell,
 //!                      and bridge their standard print capability)
-//!     prog.kio           (mod prog; `host type` declarations for
+//!     src/prog.kio       (mod prog; `host type` declarations for
 //!                      every base role type, polymorphic helpers +
 //!                      deftypes + fn gen(...))
-//!     *.kio  (macro support files when surface
+//!     src/*.kio  (macro support files when surface
 //!                      macro forms may be emitted)
 //! ```
 //!
 //! Each module file sits at the path its `mod <path>;`
-//! declaration implies relative to the package root (`workdir/`), per the
+//! declaration implies relative to `workdir/src/`, per the
 //! module-path / filesystem coherence rule in `specs/package.md`
 //! § Module-name rules.
 
@@ -174,7 +174,7 @@ host type Int role(i32);
 host type Bool role(bool);
 ";
 
-const GENERATED_MACROS_PATH: &str = "workdir/kio_gen_macros.kio";
+const GENERATED_MACROS_PATH: &str = "workdir/src/kio_gen_macros.kio";
 
 pub(crate) fn add_macro_support_files(
     files: &mut Vec<(String, String)>,
@@ -188,7 +188,7 @@ pub(crate) fn add_macro_support_files(
     for (path, content) in &sources.common {
         add(path, content);
     }
-    add("workdir/testapi.kio", GENERATED_TESTAPI_KIO);
+    add("workdir/src/testapi.kio", GENERATED_TESTAPI_KIO);
 }
 
 // Flat constructor/projector wrappers match the generator's nominal
@@ -596,14 +596,9 @@ import __intrinsics__;
         macro_imports,
         util_kio(prog),
     );
-    // Each module's file sits at the path its `mod <path>;`
-    // declaration implies relative to the package root (`workdir/`): under
-    // the module-name rules in `specs/package.md`, the declared
-    // segments equal the file's path relative to the package root with
-    // directory separators written as `/`.
     let mut files = vec![
         ("workdir/prog.pkg.kio".to_string(), package_file),
-        ("workdir/prog.kio".to_string(), root_module),
+        ("workdir/src/prog.kio".to_string(), root_module),
     ];
     if prog.surface_mode {
         add_macro_support_files(&mut files, sources);
@@ -876,7 +871,7 @@ build {
         let files = render_package_files(&prog, kio_gen::macro_sources().unwrap());
         let root = files
             .iter()
-            .find(|(path, _)| path == "workdir/prog.kio")
+            .find(|(path, _)| path == "workdir/src/prog.kio")
             .map(|(_, source)| source.as_str())
             .expect("generated root module");
         let first_item = root.find("host type I8").expect("first host item");
@@ -950,7 +945,7 @@ build {
         let files = render_package_files(&prog, kio_gen::macro_sources().unwrap());
         let root = files
             .iter()
-            .find(|(path, _)| path == "workdir/prog.kio")
+            .find(|(path, _)| path == "workdir/src/prog.kio")
             .map(|(_, source)| source.as_str())
             .expect("generated root module");
         assert!(
@@ -992,7 +987,7 @@ build {
             let files = render_package_files(&prog, kio_gen::macro_sources().unwrap());
             let root = &files
                 .iter()
-                .find(|(p, _)| p == "workdir/prog.kio")
+                .find(|(p, _)| p == "workdir/src/prog.kio")
                 .unwrap()
                 .1;
             assert!(root.contains(&format!("fn kio_gen_observed() -> I32 {{ {call} }}")));

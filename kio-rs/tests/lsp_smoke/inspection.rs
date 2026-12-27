@@ -5,9 +5,9 @@ fn inspection_tracks_resolved_function_contract_and_provider_edits() {
     let dir = TempDir::new("inspection-contract");
     dir.write_pkg_root_package();
     let provider = "mod pkg/provider; pub pure fn apply(x: .) -> . { x }";
-    let provider_uri = path_to_file_uri(&dir.write("pkg/provider.kio", provider));
+    let provider_uri = path_to_file_uri(&dir.write("src/pkg/provider.kio", provider));
     let source = "mod pkg/test;\nimport pkg/provider { fn apply as selected }\npub fn run() { let saved = selected; selected(()); saved(()) }\n";
-    let uri = path_to_file_uri(&dir.write("pkg/test.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/test.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut lsp, &provider_uri, provider);
@@ -60,12 +60,15 @@ fn dependency_package_inspection_uses_current_selected_declaration() {
         "dep dep; source { path \"../dep/dep.pkg.kio\"; }",
     );
     dir.write("dep/dep.pkg.kio", "pkg dep; bridge { api; }");
-    dir.write("dep/api.kio", "mod api; pub pure fn apply(x: .) -> . { x }");
+    dir.write(
+        "dep/src/api.kio",
+        "mod api; pub pure fn apply(x: .) -> . { x }",
+    );
     let provider = "mod dep/api; pub pure fn apply(x: .) -> . { x }";
-    let provider_uri = path_to_file_uri(&dir.write("app/dep/api.kio", provider));
+    let provider_uri = path_to_file_uri(&dir.write("app/deps/remapped/dep/api.kio", provider));
     let source =
         "mod app/main; import dep/api { fn apply as selected } pub fn run() { selected(()) }";
-    let uri = path_to_file_uri(&dir.write("app/app/main.kio", source));
+    let uri = path_to_file_uri(&dir.write("app/src/app/main.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut lsp, &provider_uri, provider);

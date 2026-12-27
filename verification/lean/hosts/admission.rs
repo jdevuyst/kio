@@ -29,6 +29,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
     let temp = tempfile::tempdir_in(w.build)?;
     let root = temp.path().join("package");
     fs::create_dir(&root)?;
+    fs::create_dir(root.join("src"))?;
     let outputs = root.join("out");
     fs::write(
         root.join("app.pkg.kio"),
@@ -37,7 +38,10 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
             targets(&names)
         ),
     )?;
-    fs::write(root.join("main.kio"), "mod main; fn empty() -> . { () }\n")?;
+    fs::write(
+        root.join("src/main.kio"),
+        "mod main; fn empty() -> . { () }\n",
+    )?;
     let build = || {
         let mut cmd = Command::new(bins.full);
         cmd.current_dir(&root).env("KIO_DEBUG_TIMING", "build");

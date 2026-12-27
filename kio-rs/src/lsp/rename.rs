@@ -1223,8 +1223,8 @@ mod tests {
         let root = test_file_path("/virtual/selective-alias-tooling");
         let provider = "mod provider; import __comptime__; pub fn foo() { () } host fn external(); host type Int role(i32); pub type { Box: . { pub mk; pub get }; } pub type { Foo: .; }; pub lit token = 1; pure fn identity_impl(_ct: __Comptime__, _source: __Type__, value: __Checked_term__) -> __Checked_term__ { value } pub macro identity : [Source] Source -> Source { impl identity_impl }";
         let source = "mod main; import provider {fn foo as foo; fn foo as local; fn external as invoke; type Box as Parcel; type Int as Number; lit token as count; macro identity as preserve} type Capture[B] = Number; fn bar() { () } pub fn run() { local(); foo(); invoke(); preserve(()); Parcel.get(Parcel.mk(())) } fn numeral() -> Number { count[Number] }";
-        let main_file = root.join("main.kio");
-        let provider_file = root.join("provider.kio");
+        let main_file = root.join("src/main.kio");
+        let provider_file = root.join("src/provider.kio");
         let overlay = crate::package_collection::SourceOverlay::complete(
             root.clone(),
             BTreeMap::from([
@@ -1465,17 +1465,18 @@ mod tests {
                     root.join("demo.pkg.kio"),
                     "pkg demo; bridge { main; }".to_owned(),
                 ),
-                (root.join("main.kio"), source.to_owned()),
+                (root.join("src/main.kio"), source.to_owned()),
                 (
-                    root.join("sequence.kio"),
-                    include_str!("../../../test-data/poc/macros/workdir/sequence.kio").to_owned(),
+                    root.join("src/sequence.kio"),
+                    include_str!("../../../test-data/poc/macros/workdir/src/sequence.kio")
+                        .to_owned(),
                 ),
             ]);
             let overlay = crate::package_collection::SourceOverlay::complete(root.clone(), files);
             let analysis =
                 crate::cmd::check::analyze_workspace_at_with_overlay_lsp(&root, &overlay)
                     .expect("typed placeholder source");
-            let uri = path_to_uri(&root.join("main.kio"), &root).unwrap();
+            let uri = path_to_uri(&root.join("src/main.kio"), &root).unwrap();
             let stem = source.find(".x.").unwrap() as u32 + 1;
             let stem_position = Position::new(0, stem);
             let stem_span = Span::new(stem, stem + 1);

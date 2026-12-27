@@ -125,7 +125,8 @@ impl Prompt {
             (key.to_owned(), entry.file_path.clone())
         } else {
             let (name, _) = scratch::Scratch::default().fresh_name(&files);
-            let path = root.join(format!("{name}.kio"));
+            let path = crate::file_kind::PackageSources::from_paths(&root, files.keys())
+                .prompt_path(&root, &name);
             if files
                 .insert(path.clone(), format!("mod {name};\n"))
                 .is_some()
@@ -313,8 +314,9 @@ mod tests {
     fn preview_rejects_the_same_wrapper_when_an_import_changes() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let provider = root.join("provider.kio");
-        let main = root.join("main.kio");
+        std::fs::create_dir(root.join("src")).unwrap();
+        let provider = root.join("src/provider.kio");
+        let main = root.join("src/main.kio");
         std::fs::write(root.join("demo.pkg.kio"), "pkg demo; bridge { main; }").unwrap();
         std::fs::write(&main, "mod main; import provider { fn answer; }").unwrap();
         std::fs::write(&provider, "mod provider; pub pure fn answer() { () }").unwrap();

@@ -252,13 +252,7 @@ fn source_map_for(id: &str, root: &Path) -> Result<BTreeMap<PathBuf, String>, St
     let mut files = BTreeMap::new();
     let prefix = format!("{id}/workdir/");
     for (rel, text) in POC_SOURCES {
-        if let Some(workdir_rel) = rel.strip_prefix(&prefix)
-            && !workdir_rel.starts_with("demo/")
-            && Path::new(workdir_rel)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(kio_lang::file_kind::has_kio_extension)
-        {
+        if let Some(workdir_rel) = rel.strip_prefix(&prefix) {
             files.insert(root.join(workdir_rel), (*text).to_owned());
         }
     }
@@ -316,12 +310,12 @@ fn literal_types_repl() -> Repl {
             include_str!("../../kio-rs/tests/fixtures/literal-inference/app.pkg.kio"),
         ),
         (
-            "app.kio",
-            include_str!("../../kio-rs/tests/fixtures/literal-inference/app.kio"),
+            "src/app.kio",
+            include_str!("../../kio-rs/tests/fixtures/literal-inference/src/app.kio"),
         ),
         (
-            "provider.kio",
-            include_str!("../../kio-rs/tests/fixtures/literal-inference/provider.kio"),
+            "src/provider.kio",
+            include_str!("../../kio-rs/tests/fixtures/literal-inference/src/provider.kio"),
         ),
     ]
     .into_iter()
@@ -362,11 +356,11 @@ fn trailing_blocks_repl() -> Repl {
             "pkg app; bridge { app; provider; }".to_owned(),
         ),
         (
-            root.join("app.kio"),
+            root.join("src/app.kio"),
             include_str!("../../kio-rs/tests/fixtures/trailing-blocks/app.kio").to_owned(),
         ),
         (
-            root.join("provider.kio"),
+            root.join("src/provider.kio"),
             include_str!("../../kio-rs/tests/fixtures/trailing-blocks/provider.kio").to_owned(),
         ),
     ]);
@@ -391,7 +385,7 @@ fn type_only_values_repl() -> Repl {
             "pkg app; bridge { app; }".to_owned(),
         ),
         (
-            root.join("app.kio"),
+            root.join("src/app.kio"),
             "mod app; type Existing = .; fn mark[A] { () } fn delayed[A]() { () }".to_owned(),
         ),
     ]);
@@ -495,8 +489,8 @@ mod tests {
             prompt: Prompt::default(),
             session: Session::new_in_memory(root.clone(), std::collections::BTreeMap::from([
                 (root.join("app.pkg.kio"), "pkg app; bridge { app; }".to_owned()),
-                (root.join("app.kio"), "mod app; import provider {macro identity as selected}".to_owned()),
-                (root.join("provider.kio"), "mod provider; import __comptime__; pure fn implementation(_ct: __Comptime__, _source: __Type__, value: __Checked_term__) -> __Checked_term__ { value } pub macro identity : [Source] Source -> Source { impl implementation; };".to_owned()),
+                (root.join("src/app.kio"), "mod app; import provider {macro identity as selected}".to_owned()),
+                (root.join("src/provider.kio"), "mod provider; import __comptime__; pure fn implementation(_ct: __Comptime__, _source: __Type__, value: __Checked_term__) -> __Checked_term__ { value } pub macro identity : [Source] Source -> Source { impl implementation; };".to_owned()),
             ])),
             init_banner: String::new(),
             completion_names: OnceCell::new(),
@@ -555,6 +549,36 @@ mod tests {
             !refs.contains("demo/b:") && !refs.contains("shadow"),
             "{refs}"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn embedded_packages_match_the_compiler_on_disk() {
+        let poc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-data/poc");
+        let mut expected = Vec::new();
+        for entry in std::fs::read_dir(poc).unwrap() {
+            let entry = entry.unwrap();
+            let root = entry.path().join("workdir");
+            if !root.is_dir() {
+                continue;
+            }
+            let id = entry.file_name().into_string().unwrap();
+            let walk = kio_lang::package_collection::walk(&root)
+                .unwrap_or_else(|(error, _)| panic!("{id}: {error:?}"));
+            let files = source_map_for(&id, &walk.root.canonical_dir).unwrap();
+            let disk = &walk.packages[&walk.root].sources;
+            assert_eq!(
+                files.keys().collect::<Vec<_>>(),
+                disk.keys().collect::<Vec<_>>(),
+                "{id}"
+            );
+            for (path, text) in files {
+                assert_eq!(text, disk[&path], "{id}: {}", path.display());
+            }
+            expected.push(id);
+        }
+        expected.sort();
+        assert_eq!(poc_ids(), expected);
     }
 
     #[test]
@@ -1021,10 +1045,13 @@ mod tests {
                 "pkg app; bridge { app/**; }".to_owned(),
             ),
             (
-                root.join("app/first.kio"),
+                root.join("src/app/first.kio"),
                 "mod app/first; import __comptime__;".to_owned(),
             ),
-            (root.join("app/second.kio"), "mod app/second;".to_owned()),
+            (
+                root.join("src/app/second.kio"),
+                "mod app/second;".to_owned(),
+            ),
         ]);
         let mut repl = Repl {
             poc_id: "completion".to_owned(),
@@ -1068,11 +1095,11 @@ mod tests {
                 "pkg app; bridge { app/**; }".to_owned(),
             ),
             (
-                root.join("app/first.kio"),
+                root.join("src/app/first.kio"),
                 "mod app/first; fn first() { () }".to_owned(),
             ),
             (
-                root.join("app/second.kio"),
+                root.join("src/app/second.kio"),
                 "mod app/second; fn second() { () }".to_owned(),
             ),
         ]);

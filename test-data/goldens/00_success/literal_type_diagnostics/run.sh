@@ -14,8 +14,8 @@ check_case() {
   expected=$1
   name=$2
   fixture=$work/$name
-  mkdir "$fixture"
-  cp "$source_dir/numbers.kio" "$source_dir/provider.kio" "$source_dir/$name/main.kio" "$fixture/"
+  mkdir -p "$fixture/src"
+  cp "$source_dir/numbers.kio" "$source_dir/provider.kio" "$source_dir/$name/main.kio" "$fixture/src/"
   printf 'pkg %s;\n' "$name" >"$fixture/$name.pkg.kio"
   status=0
   (cd "$fixture" &&

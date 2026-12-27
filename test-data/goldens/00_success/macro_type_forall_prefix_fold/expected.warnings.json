@@ -2,8 +2,8 @@
   "macro_type_forall_prefix_fold": {
     "reason": "The private declarations are the compiler acceptance examples for folding the leading parameters of a generic type.",
     "source": [
-      ["main.kio", "UnusedPrivateDeclaration", 65, 77, "inspect_impl"],
-      ["main.kio", "UnusedPrivateDeclaration", 1410, 1413, "run"]
+      ["src/main.kio", "UnusedPrivateDeclaration", 65, 77, "inspect_impl"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 1410, 1413, "run"]
     ]
   }
 }

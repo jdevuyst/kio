@@ -64,7 +64,7 @@ fn invoked_control_distribution_covers_semantic_catalog() {
         let files = emit::render_package_files(&p, kio_gen::macro_sources().unwrap());
         let root = &files
             .iter()
-            .find(|(path, _)| path == "workdir/prog.kio")
+            .find(|(path, _)| path == "workdir/src/prog.kio")
             .unwrap()
             .1;
         let main = if p.ret == kio_gen::ast::Type::Base(kio_gen::ast::Base::I32) {
@@ -75,13 +75,13 @@ fn invoked_control_distribution_covers_semantic_catalog() {
         assert!(root.contains(main));
         let runtime = &files
             .iter()
-            .find(|(path, _)| path == "workdir/kio_gen_control.kio")
+            .find(|(path, _)| path == "workdir/src/kio_gen_control.kio")
             .unwrap()
             .1;
         assert!(runtime.contains("pub fn run()"));
         let descriptors = &files
             .iter()
-            .find(|(path, _)| path == "workdir/kio_gen_control_blocks.kio")
+            .find(|(path, _)| path == "workdir/src/kio_gen_control_blocks.kio")
             .unwrap()
             .1;
         assert!(descriptors.contains("[Left][Right] ((Left -> Right -> .) & Left & Right) -> ."));
@@ -277,7 +277,7 @@ fn invoked_type_and_recursion_probes_cover_grammar_cells() {
         let files = emit::render_package_files(&p, kio_gen::macro_sources().unwrap());
         let source = &files
             .iter()
-            .find(|(path, _)| path == "workdir/kio_gen_types.kio")
+            .find(|(path, _)| path == "workdir/src/kio_gen_types.kio")
             .unwrap()
             .1;
         assert!(source.contains("pub fn transform(input: String) -> String"));
@@ -341,7 +341,7 @@ fn invoked_type_and_recursion_probes_cover_grammar_cells() {
             assert!(probe.depth <= 3);
             let source = &files
                 .iter()
-                .find(|(path, _)| path == "workdir/kio_gen_recursion.kio")
+                .find(|(path, _)| path == "workdir/src/kio_gen_recursion.kio")
                 .unwrap()
                 .1;
             assert!(
@@ -493,14 +493,14 @@ fn existential_oracle_preserves_the_selected_sequence_value() {
             let files = kio_gen::control_render::files(&probe);
             let runtime = &files
                 .iter()
-                .find(|(p, _)| p == "workdir/kio_gen_control.kio")
+                .find(|(p, _)| p == "workdir/src/kio_gen_control.kio")
                 .unwrap()
                 .1;
             assert!(runtime.contains("let value = control_value(); io.print(value); let selected = type_probe.transform(value); io.print(selected)"));
             assert!(runtime.contains("Box.get(result) }"));
             let types = &files
                 .iter()
-                .find(|(p, _)| p == "workdir/kio_gen_types.kio")
+                .find(|(p, _)| p == "workdir/src/kio_gen_types.kio")
                 .unwrap()
                 .1;
             assert!(types.contains("observe(seed)"));
@@ -523,7 +523,7 @@ fn generated_control_calls_exercise_selective_and_qualified_imports() {
         let files = emit::render_package_files(&program, kio_gen::macro_sources().unwrap());
         let source = &files
             .iter()
-            .find(|(path, _)| path == "workdir/kio_gen_control.kio")
+            .find(|(path, _)| path == "workdir/src/kio_gen_control.kio")
             .unwrap()
             .1;
         if matches!(types, TypeProbe::HigherRank { .. }) {
@@ -555,12 +555,12 @@ fn invoked_row_probes_cover_updates_bindings_and_preserved_fields() {
         let files = emit::render_package_files(&p, kio_gen::macro_sources().unwrap());
         let source = &files
             .iter()
-            .find(|(path, _)| path == "workdir/kio_gen_rows.kio")
+            .find(|(path, _)| path == "workdir/src/kio_gen_rows.kio")
             .unwrap()
             .1;
         let driver = &files
             .iter()
-            .find(|(path, _)| path == "workdir/kio_gen_control.kio")
+            .find(|(path, _)| path == "workdir/src/kio_gen_control.kio")
             .unwrap()
             .1;
         assert!(driver.contains("import kio_gen_rows as row_probe;"));

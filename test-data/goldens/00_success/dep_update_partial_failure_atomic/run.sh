@@ -90,7 +90,7 @@ grep -q "commit \"$sha_a_blib\";" "$blib_lock" || fail "blib not pinned to A; lo
 $(cat "$blib_lock")"
 
 # --- Advance both repos to commit B. ---
-cp "$scratch/library/alib-commitB/util.kio" "$alib_src/util.kio" || fail "apply alib B"
+cp "$scratch/library/alib-commitB/util.kio" "$alib_src/src/util.kio" || fail "apply alib B"
 (
   cd "$alib_src" || exit 1
   git add -A || exit 1
@@ -102,7 +102,7 @@ cp "$scratch/library/alib-commitB/util.kio" "$alib_src/util.kio" || fail "apply 
 sha_b_alib=$(git --git-dir="$alib_bare" rev-parse HEAD) || fail "read alib B"
 [ "$sha_a_alib" != "$sha_b_alib" ] || fail "alib A and B share a SHA"
 
-cp "$scratch/library/blib-commitB/greet.kio" "$blib_src/greet.kio" || fail "apply blib B greet"
+cp "$scratch/library/blib-commitB/greet.kio" "$blib_src/src/greet.kio" || fail "apply blib B greet"
 cp "$scratch/library/blib-commitB/blib.sig.kio" "$blib_src/blib.sig.kio" || fail "apply blib B sig"
 (
   cd "$blib_src" || exit 1
@@ -144,6 +144,11 @@ $(cat "$alib_lock")"
 grep -q "commit \"$sha_b_blib\";" "$blib_lock" \
   || fail "--allow-breaking did not advance blib to B; blib lockfile:
 $(cat "$blib_lock")"
+
+git diff --no-index --ignore-cr-at-eol -- "$scratch/library/alib-commitB/util.kio" deps/orig/alib/util.kio >&2 \
+  || fail "did not materialize alib at commit B"
+git diff --no-index --ignore-cr-at-eol -- "$scratch/library/blib-commitB/greet.kio" deps/orig/blib/greet.kio >&2 \
+  || fail "did not materialize blib at commit B"
 
 # --- Build + run against the re-pinned dependencies. ---
 "$KIO_BIN" build "$KIO_TARGET" >/dev/null 2>build.err || {

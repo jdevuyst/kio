@@ -24,5 +24,6 @@ check_host() {
 }
 
 check_host
-printf '\npub type { Unrelated: . { pub mk; pub get } }\n' >> api.kio
+test -f src/api.kio
+printf '\npub type { Unrelated: . { pub mk; pub get } }\n' >> src/api.kio
 check_host

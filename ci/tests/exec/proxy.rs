@@ -58,12 +58,21 @@ fn requires_an_actual_test_in_the_right_package_with_the_expected_outcome() {
     fs::copy(&law, room.dir.join("copy/one.kio")).unwrap();
     fs::write(room.dir.join("wrong/one.kio"), "equiv other { () == () }").unwrap();
     fs::write(room.dir.join("sources"), format!("{}\n", law.display())).unwrap();
+    for dir in ["package", "stale"] {
+        let root = room.dir.join(dir);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("app.pkg.kio"), "pkg app;").unwrap();
+    }
+    fs::copy(&law, room.dir.join("package/src/one.kio")).unwrap();
+    fs::copy(&law, room.dir.join("stale/one.kio")).unwrap();
     let scope = room.dir.join("scope");
     let marker = scope.join("discharged");
     for (dir, expected, actual, mark) in [
         ("original", 0, 0, true),
         ("other", 0, 0, false),
         ("wrong", 0, 0, false),
+        ("package", 0, 0, true),
+        ("stale", 0, 0, false),
         ("copy", 0, 0, true),
         ("copy", 50, 0, false),
         ("original", 0, 50, false),
@@ -100,6 +109,47 @@ fn requires_an_actual_test_in_the_right_package_with_the_expected_outcome() {
         ),
     )
     .unwrap();
+    let copied = |relative: &str, expected: bool| {
+        let source = room.dir.join("original").join(relative);
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::copy(&law, &source).unwrap();
+        fs::write(room.dir.join("sources"), format!("{}\n", source.display())).unwrap();
+        let out = command(&room, &exe)
+            .current_dir(room.dir.join("package"))
+            .env("KIO_TEST_EQUIV_SCOPE", &scope)
+            .env("KIO_FIXTURE_STATUS", "0")
+            .args(["test", "--exact", "proxy::test"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(marker.exists(), expected, "{relative} {out:?}");
+        if expected {
+            fs::remove_file(&marker).unwrap();
+        }
+    };
+    fs::write(room.dir.join("original/app.pkg.kio"), "pkg app;").unwrap();
+    fs::write(room.dir.join("original/lib.dep.kio"), "dep lib;").unwrap();
+    for relative in ["src/nested/one.kio", "deps/remapped/lib/out/one.kio"] {
+        // package/src/one.kio has the right bytes but the wrong module path.
+        copied(relative, false);
+        let destination = room.dir.join("package").join(relative);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::copy(&law, destination).unwrap();
+        if relative.starts_with("deps/") {
+            copied(relative, false);
+            fs::write(room.dir.join("package/lib.dep.kio"), "dep lib;").unwrap();
+        }
+        copied(relative, true);
+        let manifest = room
+            .dir
+            .join("package")
+            .join(relative)
+            .parent()
+            .unwrap()
+            .join("nested.pkg.kio");
+        fs::write(manifest, "pkg nested;").unwrap();
+        copied(relative, false);
+    }
     for arg in ["--help", "-h"] {
         let out = command(&room, &exe)
             .current_dir(room.dir.join("original"))

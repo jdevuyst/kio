@@ -1,0 +1,9 @@
+mod relay;
+
+import store { type A; type B; type C }
+
+pub fn make_a() -> A { A.mk(()) }
+
+pub fn make_b() -> B { B.mk(()) }
+
+pub fn make_c() -> C { C.mk(()) }

@@ -10762,11 +10762,13 @@ build {
 
     #[test]
     fn package_bridge_invalid_segment_rejected() {
-        let msg = pe_err("bridge { Foo; }");
-        assert!(
-            msg.contains("value name") || msg.contains("module-name"),
-            "got: {msg}"
-        );
+        for (glob, invalid) in [("Foo", "Foo"), ("api/*/_1", "_1")] {
+            let msg = pe_err(&format!("bridge {{ {glob}; }}"));
+            assert!(
+                msg.contains(&format!("module name `{invalid}`")),
+                "got: {msg}"
+            );
+        }
     }
 
     #[test]

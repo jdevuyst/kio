@@ -41,16 +41,16 @@ fn host_requirement_locations_follow_provider_only_overlays() {
     ] {
         let dir = TempDir::new("host-requirement-source");
         dir.write_pkg_root_package();
-        dir.write("pkg/origin.kio", "mod pkg/origin;\npub host type W;\n");
-        dir.write("pkg/decoy.kio", "mod pkg/decoy;\npub type W = .;\n");
+        dir.write("src/pkg/origin.kio", "mod pkg/origin;\npub host type W;\n");
+        dir.write("src/pkg/decoy.kio", "mod pkg/decoy;\npub type W = .;\n");
         let provider = format!(
             "mod pkg/provider;\nimport pkg/origin as o;\npub type W = o.W;\npub host fn make(value: .) -> W;\n{declaration}\n"
         );
-        let provider_path = dir.write("pkg/provider.kio", &provider);
+        let provider_path = dir.write("src/pkg/provider.kio", &provider);
         let source = format!(
             "mod pkg/main;\n{import}\n// Caller-only padding places its call well beyond the provider header and annotations.\nfn caller() -> . {{ {body} }}\n"
         );
-        let main_path = dir.write("pkg/main.kio", &source);
+        let main_path = dir.write("src/pkg/main.kio", &source);
         let uri = path_to_file_uri(&main_path);
         let provider_uri = path_to_file_uri(&provider_path);
         let mut lsp = LspProcess::spawn();

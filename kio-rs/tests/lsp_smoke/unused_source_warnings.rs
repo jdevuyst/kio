@@ -2,7 +2,7 @@ use super::*;
 
 fn open(dir: &TempDir, source: &str) -> (LspProcess, String) {
     dir.write_pkg_root_package();
-    let file = dir.write("pkg/main.kio", source);
+    let file = dir.write("src/pkg/main.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize_with_capabilities(
@@ -34,7 +34,7 @@ fn assert_warning_range(diagnostic: &Value, source: &str, name: &str) {
 fn selective_import_removal_is_exact_and_rechecks_cleanly() {
     let dir = TempDir::new("unused-source-import");
     dir.write(
-        "pkg/provider.kio",
+        "src/pkg/provider.kio",
         "mod pkg/provider; pub fn used() -> . { () } pub fn unused() -> . { () }",
     );
     let source =
@@ -78,7 +78,7 @@ fn selective_import_removal_is_exact_and_rechecks_cleanly() {
 fn selective_import_removal_preserves_kind_name_comment() {
     let dir = TempDir::new("unused-source-import-comment");
     dir.write(
-        "pkg/provider.kio",
+        "src/pkg/provider.kio",
         "mod pkg/provider; pub fn used() -> . { () } pub fn unused() -> . { () }",
     );
     let source = "mod pkg/main;\nimport pkg/provider {fn used; fn // keep\n unused}\npub fn run() -> . { used() }\n";
@@ -106,7 +106,7 @@ fn selective_import_removal_preserves_kind_name_comment() {
 fn private_removal_owns_docs_and_allows_a_new_unused_import_warning() {
     let dir = TempDir::new("unused-source-private");
     dir.write(
-        "pkg/provider.kio",
+        "src/pkg/provider.kio",
         "mod pkg/provider; pub fn used() -> . { () }",
     );
     let owned =
@@ -277,7 +277,10 @@ fn removing_a_doc_dependency_cannot_substitute_another_expected_rejection() {
 #[test]
 fn expected_missing_provider_in_the_kiodoc_harness_protects_the_import() {
     let dir = TempDir::new("unused-doc-example-package");
-    dir.write("pkg/provider.kio", "mod pkg/provider; pub fn run() { () }");
+    dir.write(
+        "src/pkg/provider.kio",
+        "mod pkg/provider; pub fn run() { () }",
+    );
     let source = "mod pkg/main;\nimport pkg/provider as alias;\n/// ```kio {@ check_exit_code=12}\n/// ()\n/// ```\npub fn live() { () }\n";
     let (mut lsp, uri) = open(&dir, source);
     let publish = wait_for_publish_version(&mut lsp, &uri, 1);

@@ -2,11 +2,11 @@
   "litann": {
     "reason": "The private declarations are the compiler acceptance examples for explicit literal annotations.",
     "source": [
-      ["litann/main.kio", "UnusedPrivateDeclaration", 80, 81, "s"],
-      ["litann/main.kio", "UnusedPrivateDeclaration", 109, 110, "b"],
-      ["litann/main.kio", "UnusedPrivateDeclaration", 138, 139, "i"],
-      ["litann/main.kio", "UnusedPrivateDeclaration", 165, 166, "f"],
-      ["litann/main.kio", "UnusedPrivateDeclaration", 194, 208, "explicit_float"]
+      ["src/litann/main.kio", "UnusedPrivateDeclaration", 80, 81, "s"],
+      ["src/litann/main.kio", "UnusedPrivateDeclaration", 109, 110, "b"],
+      ["src/litann/main.kio", "UnusedPrivateDeclaration", 138, 139, "i"],
+      ["src/litann/main.kio", "UnusedPrivateDeclaration", 165, 166, "f"],
+      ["src/litann/main.kio", "UnusedPrivateDeclaration", 194, 208, "explicit_float"]
     ]
   }
 }

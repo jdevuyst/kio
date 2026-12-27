@@ -45,8 +45,13 @@ impl<P: AsRef<Path>> fmt::Display for DisplayPath<P> {
 /// characters. Commands that return paths as data must retain the original.
 #[cfg(feature = "cli")]
 pub(crate) fn report_path(path: impl AsRef<Path>) -> String {
+    let path = path.as_ref();
+    // A lossy rendering can give distinct deletion candidates the same name.
+    if path.to_str().is_none() {
+        return format!("{path:?}");
+    }
     let text = DisplayPath(path).to_string();
-    if text.chars().any(char::is_control) {
+    if text.contains('\\') || text.chars().any(char::is_control) {
         text.escape_debug().to_string()
     } else {
         text
@@ -68,6 +73,21 @@ pub fn display_path_from_root(path: &Path, display_root: Option<&Path>) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(unix, feature = "cli"))]
+    #[test]
+    fn report_paths_distinguish_non_utf8_names_and_literal_escape_sequences() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let paths = [
+            report_path(OsStr::from_bytes(b"\x80/lost.kio")),
+            report_path(OsStr::from_bytes(b"\x81/lost.kio")),
+            report_path(r"\x80/lost.kio"),
+            report_path("�/lost.kio"),
+        ];
+        let unique = paths.iter().collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(unique.len(), paths.len(), "{paths:?}");
+    }
 
     #[test]
     fn display_path_from_root_is_purely_lexical() {

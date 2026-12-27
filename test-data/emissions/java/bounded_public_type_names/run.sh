@@ -9,7 +9,7 @@ cd "$scratch/workdir"
 
 "${KIO_CASE_TOOL:?}" inspect java-bounded-callback-interfaces \
   out/java/bounded_names/Shapes.java out/java/bounded_names/BoundedNamesHost.java \
-  out/java/bounded_names/BoundedNames.java api.kio ShapeHost.java bounded_names
+  out/java/bounded_names/BoundedNames.java src/api.kio ShapeHost.java bounded_names
 
 javac -J-Djava.io.tmpdir="$scratch" -d "$scratch/classes" out/java/bounded_names/*.java ShapeHost.java
 "${KIO_CASE_TOOL:?}" inspect java-classfile-budget "$scratch/classes"

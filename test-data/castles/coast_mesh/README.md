@@ -2,7 +2,7 @@
 
 How does a rising tide change the coastline of an archipelago? This program
 traces every exposed unit edge at three tide levels. It uses the fixed height
-chart in [chart.kio](workdir/chart.kio) and reads no stdin. A square is dry
+chart in [chart.kio](workdir/src/chart.kio) and reads no stdin. A square is dry
 when its height meets or exceeds the tide. Dots denote zero.
 
 ```text

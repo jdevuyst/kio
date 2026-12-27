@@ -1,5 +1,3 @@
-`kio check <file>` accepts the same file-path / module-name selectors
-as `kio test` (specs/cli.md § kio check). With two package-less
-modules, selecting `a.kio` checks the package and validates the
-selector against its module set; a valid selector exits 0 with no
-output, mirroring `kio check` with no arguments.
+Without a package file, `kio check a.kio` checks the named file and exits
+silently. The separate `kio test a.kio b.kio` invocation exercises both
+modules’ `equiv` blocks.

@@ -1,0 +1,5 @@
+mod store;
+
+pub type { Token: . { pub mk; get } }
+
+fn inspect_token(value: Token) { Token.get(value) }

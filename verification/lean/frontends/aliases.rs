@@ -65,7 +65,7 @@ fn compare(dir: &Path, kio: &Path, template: &str, rows: &[(String, usize)]) -> 
     for (a, root) in rows {
         for (b, child) in rows {
             let source = once(&once(template, "ROOT", a)?, "NEXT", b)?;
-            fs::write(dir.join("main.kio"), source)?;
+            fs::write(dir.join("src/main.kio"), source)?;
             let out = Command::new(kio).args(CHECK).current_dir(dir).output()?;
             let status = if child < root { 0 } else { 16 };
             let log = String::from_utf8(out.stderr)?;
@@ -92,6 +92,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
     }
     let dir = w.build.join("alias-measures");
     fs::create_dir(&dir)?;
+    fs::create_dir(dir.join("src"))?;
     fs::write(
         dir.join("probe.pkg.kio"),
         "pkg probe;\nbuild { cache (); }\n",
@@ -118,10 +119,10 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
         &load("aliases", 8, ' ')?,
     )?;
     let rows = load("imported-aliases", 12, '\t')?;
-    fs::write(dir.join("middle.kio"), MIDDLE)?;
+    fs::write(dir.join("src/middle.kio"), MIDDLE)?;
     for grown in [false, true] {
         let (provider, extra) = if grown {
-            fs::write(dir.join("other.kio"), "mod other; pub type T = .;\n")?;
+            fs::write(dir.join("src/other.kio"), "mod other; pub type T = .;\n")?;
             (
                 format!("{ORIGIN}{PROVIDER}{OPERATIONS}{OWN}pub type Extra = .;\n"),
                 "import other as spare;\n",
@@ -129,7 +130,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
         } else {
             (format!("{ORIGIN}{OPERATIONS}{PROVIDER}{OWN}"), "")
         };
-        fs::write(dir.join("origin.kio"), provider)?;
+        fs::write(dir.join("src/origin.kio"), provider)?;
         compare(
             &dir,
             bins.full,

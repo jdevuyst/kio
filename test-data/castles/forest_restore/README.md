@@ -5,7 +5,7 @@ one incoming line and can transmit to any number of others. A line works in
 one direction. The job is to restore service to everyone at minimum net cost.
 A salvage credit can make a line's cost negative.
 
-The input is the fixed survey in [district.kio](workdir/district.kio). The
+The input is the fixed survey in [district.kio](workdir/src/district.kio). The
 program reads no stdin. Each offer gives a sender, a receiver and a price in
 credits. Site indices start at zero with Studio. In the report, line numbers
 start at one and follow survey order. The order breaks ties between equal
@@ -35,7 +35,7 @@ directed spanning tree.
 
 ## Why 8 is optimal
 
-The [verifier](workdir/verify.kio) uses the original offers and the printed
+The [verifier](workdir/src/verify.kio) uses the original offers and the printed
 price certificate. It checks that each relay receives exactly one available
 line and propagates the signal to prove every relay is reachable.
 

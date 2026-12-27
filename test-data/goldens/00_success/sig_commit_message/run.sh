@@ -2,7 +2,7 @@
 set -u
 
 scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
+cp -R workdir/app.pkg.kio workdir/src "$scratch/" || exit 1
 cd "$scratch" || exit 1
 
 # Record the compatible export addition into the draft, then seal it

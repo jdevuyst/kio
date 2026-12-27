@@ -108,7 +108,7 @@ async function main(): Promise<void> {
     }
   } else {
     // A real Kio package, in a subdirectory so the server's package-root
-    // walk scopes analysis to it. `main.kio` carries one deliberate type
+    // walk scopes analysis to it. `src/main.kio` carries one deliberate type
     // error — `kio check` on this package exits 14.
     fs.cpSync(
       path.join(fixturesDir, "lsp-pkg"),

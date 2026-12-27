@@ -177,7 +177,7 @@ fn doc_build_validates_each_packages_own_sources_in_a_workspace() {
     let package = root.join("app");
     write_skip_package(&package, "app", r#"docs { md_src "docs" }"#);
     let markdown = "docs/guide.md";
-    let module = "main.kio";
+    let module = "src/main.kio";
     let valid_md = "# Guide\n";
     let valid_module = "mod main;\nfn empty() -> . { () }\n";
     let bad_md = "```kio {bad_md}\n()\n```\n";
@@ -276,7 +276,7 @@ fn build_protects_the_declared_markdown_tree_even_without_kio_files() {
         r#"pkg app; build { cache (); docs { md_src "guide" }; target js { out "guide/sub" } }"#,
     );
     write(
-        &root.join("main.kio"),
+        &root.join("src/main.kio"),
         "mod main;\npub fn hello() -> . { () }\n",
     );
     let input = root.join("guide/sub/intro.md");
@@ -361,6 +361,710 @@ fn declared_output_aliases_follow_the_native_filesystem_in_both_builders() {
 
 #[cfg(unix)]
 #[test]
+fn terminal_output_links_protect_their_entries_and_their_referents() {
+    use std::os::unix::fs::symlink;
+
+    let binary = test_binary!("kio");
+    for (build, clean, doc) in [
+        (["build", "js"], ["clean", "build"], false),
+        (["doc", "build"], ["clean", "doc"], true),
+    ] {
+        for parent in ["guide", "cache", "support", "other", "allowed"] {
+            let temp = TempDir::new().unwrap();
+            let root = temp.path();
+            let link = root.join(parent).join("preview");
+            write(&root.join("guide/intro.md"), "# Original\n");
+            write(&root.join("landing/keep"), "unchanged");
+            fs::create_dir(root.join("support")).unwrap();
+            fs::create_dir_all(root.join(parent)).unwrap();
+            symlink(parent, root.join("via")).unwrap();
+            symlink("../landing", &link).unwrap();
+            let (html, js) = if doc {
+                ("via/preview/", "other")
+            } else {
+                ("other", "via/preview/")
+            };
+            write(
+                &root.join("app.pkg.kio"),
+                &format!(
+                    r#"pkg app; build {{
+                        cache "cache";
+                        docs {{ md_src "guide"; support "support"; html_out "{html}" }};
+                        target js {{ out "{js}" }}
+                    }}"#
+                ),
+            );
+            write(&root.join("src/app.kio"), "mod app; pub fn run() { () }");
+            if parent == "allowed" {
+                assert_success("allowed link", &run(&binary, root, &build));
+                assert!(!link.is_symlink() && link.join(".kio-generated").is_file());
+                assert!(root.join("via").is_symlink());
+            } else {
+                for args in [build, clean] {
+                    assert_build_rejected(parent, &run(&binary, root, &args), "overlap");
+                    assert_eq!(fs::read_link(&link).unwrap(), Path::new("../landing"));
+                }
+            }
+            assert_eq!(
+                fs::read_to_string(root.join("landing/keep")).unwrap(),
+                "unchanged"
+            );
+            assert_eq!(fs::read_dir(root.join("landing")).unwrap().count(), 1);
+            assert_eq!(
+                fs::read_to_string(root.join("guide/intro.md")).unwrap(),
+                "# Original\n"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_an_output_cannot_remove_a_link_needed_to_reach_another_tree() {
+    use std::os::unix::fs::symlink;
+
+    let binary = test_binary!("kio");
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let package = |js: &str, prime: &str| {
+        write(
+            &root.join("app.pkg.kio"),
+            &format!(
+                r#"pkg app; build {{
+                    target js {{ out "{js}" }};
+                    target kio-prime {{ out "{prime}" }}
+                }}"#
+            ),
+        );
+    };
+    package("site", "other");
+    write(&root.join("src/app.kio"), "mod app; pub fn run() { () }");
+    assert_success("seed", &run(&binary, root, &["build", "js"]));
+    let site = root.join("site");
+    let outside = root.join("outside");
+    fs::create_dir(&outside).unwrap();
+    symlink("../outside", site.join("link")).unwrap();
+    symlink("site/link", root.join("alias")).unwrap();
+    symlink("..", site.join("back")).unwrap();
+    let marker = fs::read(site.join(".kio-generated")).unwrap();
+    for (js, prime) in [
+        ("site", "site/link/child"),
+        ("site", "alias/child"),
+        ("site/back/site", "other"),
+    ] {
+        package(js, prime);
+        for command in [&["build"][..], &["clean", "build"]] {
+            assert_build_rejected(js, &run(&binary, root, command), "conflicting output");
+            assert_eq!(fs::read(site.join(".kio-generated")).unwrap(), marker);
+            assert!(site.join("link").is_symlink() && site.join("back").is_symlink());
+            // A broken access path could split the marker from the generated files.
+            assert!(!outside.join("child").exists() && !site.join("link/child").exists());
+        }
+    }
+
+    package("alias/js", "alias/prime");
+    assert_success("shared parent", &run(&binary, root, &["build"]));
+    for path in [
+        "js/.kio-generated",
+        "js/app.js",
+        "prime/.kio-generated",
+        "prime/src/app.kio",
+    ] {
+        assert!(outside.join(path).is_file(), "{path}");
+    }
+    package("site", "site/../sibling");
+    assert_success("normalized siblings", &run(&binary, root, &["build"]));
+    assert!(root.join("sibling/src/app.kio").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn output_preflight_protects_every_link_in_a_source_chain() {
+    use std::os::unix::fs::symlink;
+
+    let binary = test_binary!("kio");
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build { target js { out "site" } }"#,
+    );
+    write(&root.join("src/app.kio"), "mod app; pub fn run() { () }");
+    assert_success("seed", &run(&binary, root, &["build", "js"]));
+    let source = "mod api; pub fn keep() { () }";
+    write(&root.join("data"), source);
+    symlink("../data", root.join("site/link")).unwrap();
+    symlink("../site/link", root.join("src/api.kio")).unwrap();
+    for command in [["build", "js"], ["clean", "build"]] {
+        assert_build_rejected("input", &run(&binary, root, &command), "input `");
+        assert_eq!(
+            fs::read_to_string(root.join("src/api.kio")).unwrap(),
+            source
+        );
+    }
+}
+
+#[test]
+fn published_kio_assets_do_not_join_the_program() {
+    let binary = test_binary!("kio");
+    for (output, owner) in [("site", "app"), ("../neighbor/site", "neighbor")] {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("app");
+        let owner_dir = temp.path().join(owner);
+        write(
+            &root.join("app.pkg.kio"),
+            &format!(
+                r#"pkg app; build {{ docs {{ md_src "../guide"; md_out "markdown"; html_out "{output}" }} }}"#
+            ),
+        );
+        write(
+            &temp.path().join("neighbor/neighbor.pkg.kio"),
+            "pkg neighbor;",
+        );
+        write(&temp.path().join("guide/intro.md"), "# Intro\n");
+        write(
+            &temp.path().join("guide/_assets/example.kio"),
+            "mod example;",
+        );
+        write(
+            &owner_dir.join("src/example.kio"),
+            "mod example; pub fn keep() { () }",
+        );
+        assert_success("check before", &run(&binary, &owner_dir, &["check"]));
+        let result = run(&binary, &root, &["doc", "build"]);
+        assert_success(output, &result);
+        assert_eq!(
+            fs::read_to_string(root.join(output).join("_assets/example.kio")).unwrap(),
+            "mod example;"
+        );
+        assert_success("check after", &run(&binary, &owner_dir, &["check"]));
+        assert_success(
+            "Markdown only",
+            &run(&binary, &root, &["doc", "build", "--format=md"]),
+        );
+    }
+}
+
+#[test]
+fn published_trees_preserve_neighboring_package_modules() {
+    let binary = test_binary!("kio");
+    for (folder, build, clean) in [
+        ("site", ["doc", "build"], ["clean", "doc"]),
+        ("lib", ["build", "js"], ["clean", "build"]),
+    ] {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("app");
+        let neighbor = temp.path().join("neighbor");
+        write(
+            &root.join("app.pkg.kio"),
+            r#"pkg app; build { target js { out "../neighbor/src/lib" }; docs { md_src "guide"; html_out "../neighbor/src/site" } }"#,
+        );
+        write(&root.join("src/main.kio"), "mod main; pub fn run() { () }");
+        write(&root.join("guide/intro.md"), "# Intro\n");
+        assert_success("seed", &run(&binary, &root, &build));
+        // The neighboring package appeared after this output was created.
+        write(&neighbor.join("neighbor.pkg.kio"), "pkg neighbor;");
+        let input = neighbor.join("src").join(folder).join("page.kio");
+        let text = format!("mod {folder}/page; pub fn keep() {{ () }}");
+        write(&input, &text);
+        assert_success("check before", &run(&binary, &neighbor, &["check"]));
+        for args in [&clean[..], &build[..]] {
+            assert_build_rejected(folder, &run(&binary, &root, args), "page.kio");
+            assert_eq!(fs::read_to_string(&input).unwrap(), text);
+        }
+        assert_success("check after", &run(&binary, &neighbor, &["check"]));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_preserves_the_link_that_marks_a_nested_package() {
+    let binary = test_binary!("kio");
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build { docs { md_src "guide"; html_out "site" } }"#,
+    );
+    write(&root.join("guide/intro.md"), "# Intro\n");
+    assert_success("seed", &run(&binary, root, &["doc", "build"]));
+    write(&root.join("site/body"), "pkg p;");
+    write(&root.join("src/out/page.kio"), "mod page;");
+    std::os::unix::fs::symlink("../../site/body", root.join("src/out/p.pkg.kio")).unwrap();
+    assert_success("check before", &run(&binary, root, &["check"]));
+    for args in [["clean", "doc"], ["doc", "build"]] {
+        assert_build_rejected("nested package", &run(&binary, root, &args), "p.pkg.kio");
+        assert!(root.join("site/body").is_file());
+    }
+    assert_success("check after", &run(&binary, root, &["check"]));
+}
+
+#[test]
+fn neighbor_docs_must_survive_another_packages_output_cleanup() {
+    let binary = test_binary!("kio");
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("app");
+    let neighbor = temp.path().join("neighbor");
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build { target js { out "../neighbor/site" } }"#,
+    );
+    write(&root.join("src/main.kio"), "mod main; pub fn keep() { () }");
+    assert_success("seed", &run(&binary, &root, &["build", "js"]));
+    write(
+        &neighbor.join("neighbor.pkg.kio"),
+        r#"pkg neighbor; build { docs { md_src "site"; html_out "rendered" } }"#,
+    );
+    let intro = neighbor.join("site/intro.md");
+    write(&intro, "# Introduction");
+    for args in [["clean", "build"], ["build", "js"]] {
+        assert_build_rejected("neighboring docs", &run(&binary, &root, &args), "site");
+        assert!(intro.is_file());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_package_boundary_in_doc_support_survives_clean() {
+    let binary = test_binary!("kio");
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("app");
+    let examples = temp.path().join("examples");
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build { docs { md_src "guide"; support "../examples"; html_out "site" } }"#,
+    );
+    write(&root.join("guide/intro.md"), "# Intro\n");
+    write(&examples.join("main.kio"), "mod main;");
+    assert_success("seed", &run(&binary, &root, &["doc", "build"]));
+    write(&root.join("site/body"), "pkg p;");
+    write(&examples.join("sub/page.kio"), "mod page;");
+    std::os::unix::fs::symlink("../../app/site/body", examples.join("sub/p.pkg.kio")).unwrap();
+    assert_build_rejected(
+        "nested support",
+        &run(&binary, &root, &["clean", "doc"]),
+        "p.pkg.kio",
+    );
+    assert!(root.join("site/body").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn doc_publication_and_cleanup_protect_a_module_read_by_check() {
+    let binary = test_binary!("kio");
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build { docs { md_src "guide"; html_out "site" } }"#,
+    );
+    write(&root.join("guide/intro.md"), "# Intro\n");
+    assert_success("seed", &run(&binary, root, &["doc", "build"]));
+    let input = root.join("site/page.kio");
+    let text = "mod page; pub fn keep() { () }";
+    fs::create_dir(root.join("src")).unwrap();
+    let link = root.join("src/page.kio");
+    std::os::unix::fs::symlink("../site/page.kio", &link).unwrap();
+    write(&input, text);
+    assert_success("check before", &run(&binary, root, &["check"]));
+    for args in [
+        &["doc", "build"][..],
+        &["clean", "doc", "--dry-run"],
+        &["clean", "doc"],
+    ] {
+        assert_build_rejected("protect module", &run(&binary, root, args), "page.kio");
+        assert_eq!(fs::read_to_string(&input).unwrap(), text);
+    }
+    assert_success("check after", &run(&binary, root, &["check"]));
+    fs::remove_file(link).unwrap();
+    fs::remove_file(input).unwrap();
+    write(&root.join("site/stale.sig.kio"), "obsolete");
+    assert_success("clean", &run(&binary, root, &["clean", "doc"]));
+    assert!(!root.join("site").exists());
+}
+
+#[test]
+fn external_documentation_output_can_contain_kio_files() {
+    let binary = test_binary!("kio");
+    let temp = TempDir::new().unwrap();
+    let root = &temp.path().join("app");
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build { docs { md_src "../guide"; html_out "../site" } }"#,
+    );
+    write(&root.join("../guide/intro.md"), "# Intro\n");
+    write(&root.join("../guide/_assets/example.kio"), "mod example;");
+    let build = ["doc", "build"];
+    assert_success("seed", &run(&binary, root, &build));
+    let asset = root.join("../site/_assets/example.kio");
+    assert!(asset.exists());
+    let extra = root.join("../site/stale.sig.kio");
+    write(&extra, "obsolete");
+    assert_success(
+        "preview",
+        &run(&binary, root, &["clean", "doc", "--dry-run"]),
+    );
+    assert!(extra.exists());
+    assert_success("rebuild", &run(&binary, root, &build));
+    assert!(asset.exists());
+    assert!(!extra.exists());
+    assert_success("clean", &run(&binary, root, &["clean", "doc"]));
+    assert!(!root.join("../site").exists());
+    assert!(root.join("../guide/_assets/example.kio").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn asset_root_must_not_be_activated_by_publication() {
+    use std::os::unix::fs::symlink;
+    let binary = test_binary!("kio");
+    for target in ["../site", "../site/_assets"] {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        write(
+            &root.join("app.pkg.kio"),
+            r#"pkg app; build { docs { md_src "guide"; html_out "site" } }"#,
+        );
+        write(&root.join("guide/intro.md"), "# Intro\n");
+        symlink(target, root.join("guide/_assets")).unwrap();
+        assert_build_rejected(target, &run(&binary, root, &["doc", "build"]), "input");
+        assert!(!root.join("site").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn asset_cycles_only_prevent_copying_assets() {
+    use std::os::unix::fs::symlink;
+    let binary = test_binary!("kio");
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build {
+        docs { md_src "guide"; html_out "site"; md_out "book" };
+        target js { out "generated" }
+    }"#,
+    );
+    write(&root.join("src/app.kio"), "mod app; pub fn keep() { () }");
+    write(&root.join("guide/intro.md"), "# Intro\n");
+    let assets = root.join("guide/_assets");
+    write(&assets.join("photos/cover.txt"), "image");
+    symlink("photos", assets.join("covers")).unwrap();
+    let html = ["doc", "build", "--format=html"];
+    assert_success("seed", &run(&binary, root, &html));
+    for folder in ["photos", "covers"] {
+        assert_eq!(
+            fs::read_to_string(root.join("site/_assets").join(folder).join("cover.txt")).unwrap(),
+            "image"
+        );
+    }
+    let extra = root.join("site/keep");
+    write(&extra, "keep");
+    symlink("..", assets.join("photos/loop")).unwrap();
+    for command in [
+        &["build", "js"][..],
+        &["build", "js", "--check"],
+        &["clean", "build"],
+        &["doc", "build", "--format=md"],
+    ] {
+        assert_success(&format!("{command:?}"), &run(&binary, root, command));
+    }
+    assert_build_rejected("cycle", &run(&binary, root, &html), "cycle");
+    assert!(extra.exists());
+    assert_success("clean", &run(&binary, root, &["clean", "doc"]));
+}
+
+#[cfg(unix)]
+#[test]
+fn markdown_reference_inputs_survive_build_and_cleanup() {
+    use std::os::unix::fs::symlink;
+    for (name, binary) in binaries() {
+        for (kind, folder, build) in [
+            ("doc", "site", ["doc", "build"]),
+            ("build", "generated", ["build", "js"]),
+        ] {
+            if name == "kio-prime" && kind == "doc" {
+                continue;
+            }
+            for input in [
+                "../guide/src/api.kio",
+                "../guide/p.pkg.kio",
+                "src/local.kio",
+            ] {
+                let temp = TempDir::new().unwrap();
+                let root = temp.path().join("project");
+                write(
+                    &root.join("app.pkg.kio"),
+                    r#"pkg app; build {
+                    docs { md_src "../guide"; html_out "site" };
+                    target js { out "generated" }
+                }"#,
+                );
+                write(&root.join("src/app.kio"), "mod app; pub fn run() { () }");
+                write(&root.join("src/.kio-generated"), "");
+                write(&root.join("src/local.kio"), "mod local;");
+                write(
+                    &root.join("../guide/intro.md"),
+                    "# First\n\nSee [`keep`].\n",
+                );
+                write(&root.join("../guide/p.pkg.kio"), "pkg p; bridge { api; }");
+                write(
+                    &root.join("../guide/src/api.kio"),
+                    "mod api; pub fn keep() { () }",
+                );
+                assert_success("seed", &run(&binary, &root, &build));
+                let link = root.join(input);
+                let original = root.join("original");
+                fs::rename(&link, &original).unwrap();
+                let hop = root.join(folder).join("hop");
+                symlink(&original, &hop).unwrap();
+                symlink(&hop, &link).unwrap();
+                for command in [&["clean", kind, "--dry-run"][..], &build, &["clean", kind]] {
+                    let label = format!("{name} {command:?} {input}");
+                    assert_build_rejected(&label, &run(&binary, &root, command), "input");
+                    assert_eq!(fs::read(&link).unwrap(), fs::read(&original).unwrap());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_documentation_inputs_survive_build_and_cleanup() {
+    use std::os::unix::fs::symlink;
+
+    let manifest = r#"pkg app; build {
+        docs { md_src "guide"; support "../examples"; html_out "site" };
+        target js { out "generated" }
+    }"#;
+    let module = "mod app; pub fn keep() { () }";
+    for (name, binary) in binaries() {
+        for (kind, folder, build) in [
+            ("doc", "site", ["doc", "build"]),
+            ("build", "generated", ["build", "js"]),
+        ] {
+            if name == "kio-prime" && kind == "doc" {
+                continue;
+            }
+            for (input, text) in [
+                ("guide/intro.md", "# Intro\n"),
+                ("guide/_assets/pictures/icon.svg", "<svg/>"),
+                ("../examples/helper.kio", "mod helper;"),
+                ("app.pkg.kio", manifest),
+                ("src/app.kio", module),
+            ] {
+                let temp = TempDir::new().unwrap();
+                let root = temp.path().join("project");
+                write(&root.join("app.pkg.kio"), manifest);
+                write(&root.join("src/app.kio"), module);
+                write(&root.join("guide/intro.md"), "# Intro\n");
+                write(&root.join("../examples/helper.kio"), "mod helper;");
+                write(&root.join(input), text);
+                assert_success("seed", &run(&binary, &root, &build));
+                let link = root.join(input);
+                let original = root.join("original");
+                fs::rename(&link, &original).unwrap();
+                let hop = root.join(folder).join("hop");
+                symlink(&original, &hop).unwrap();
+                symlink(&hop, &link).unwrap();
+                for command in [&["clean", kind, "--dry-run"][..], &build, &["clean", kind]] {
+                    let label = format!("{name} {command:?} {input}");
+                    assert_build_rejected(&label, &run(&binary, &root, command), "input");
+                    assert_eq!(fs::read_to_string(&link).unwrap(), text);
+                }
+
+                // Reading through a link is safe when the output doesn't own any hop.
+                fs::remove_file(&link).unwrap();
+                symlink(&original, &link).unwrap();
+                assert_success("independent link", &run(&binary, &root, &build));
+                assert_eq!(fs::read_to_string(&link).unwrap(), text);
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn removing_a_directory_cannot_break_parent_traversal_inside_an_input_link() {
+    use std::os::unix::fs::symlink;
+
+    let binary = test_binary!("kio");
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let source = "mod api; pub fn keep() { () }";
+    fs::create_dir_all(root.join("outside/sub")).unwrap();
+    write(&root.join("outside/data"), source);
+    symlink("outside/sub", root.join("alias")).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    symlink("../alias/../data", root.join("src/api.kio")).unwrap();
+    for output in ["alias", "outside/sub"] {
+        write(
+            &root.join("app.pkg.kio"),
+            &format!(r#"pkg app; build {{ target js {{ out "{output}" }} }}"#),
+        );
+        let result = run(&binary, root, &["clean", "build"]);
+        assert_build_rejected(output, &result, "input `");
+        assert_eq!(
+            fs::read_to_string(root.join("src/api.kio")).unwrap(),
+            source
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn outputs_must_preserve_directories_traversed_by_documentation_inputs() {
+    let binary = test_binary!("kio");
+    for (field, md, support) in [
+        ("md_src", "site/tmp/../../guide", "examples"),
+        ("support", "guide", "site/tmp/../../examples"),
+    ] {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        let manifest = root.join("app.pkg.kio");
+        write(&manifest, r#"pkg app; build { target js { out "site" } }"#);
+        write(&root.join("src/app.kio"), "mod app; pub fn run() { () }");
+        write(&root.join("guide/intro.md"), "# Intro\n");
+        fs::create_dir(root.join("examples")).unwrap();
+        assert_success("seed", &run(&binary, root, &["build", "js"]));
+        fs::create_dir(root.join("site/tmp")).unwrap();
+        let configure = |md: &str, support: &str| {
+            write(
+                &manifest,
+                &format!(
+                    r#"pkg app; build {{
+                        docs {{ md_src "{md}"; support "{support}"; html_out "book" }};
+                        target js {{ out "site" }}
+                    }}"#
+                ),
+            );
+        };
+        configure(md, support);
+        for command in [["build", "js"], ["clean", "build"]] {
+            assert_build_rejected(field, &run(&binary, root, &command), "overlap");
+            assert!(root.join(md).is_dir() && root.join(support).is_dir());
+        }
+        fs::create_dir_all(root.join("spare/tmp")).unwrap();
+        configure("spare/tmp/../../guide", "examples");
+        assert_success("independent access", &run(&binary, root, &["build", "js"]));
+        assert_success("documentation", &run(&binary, root, &["doc", "build"]));
+        assert!(root.join("book/intro.html").is_file());
+    }
+}
+
+#[test]
+fn admitting_a_missing_directory_cannot_break_the_next_documentation_build() {
+    let binary = test_binary!("kio");
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    write(&root.join("guide/intro.md"), "# Intro\n");
+    write(
+        &root.join("app.pkg.kio"),
+        r#"pkg app; build { docs { md_src "book/../guide"; html_out "book" } }"#,
+    );
+    for command in [["doc", "build"], ["clean", "doc"]] {
+        assert_build_rejected("missing parent", &run(&binary, root, &command), "overlap");
+        assert!(!root.join("book").exists());
+    }
+    let check = run(&binary, root, &["check"]);
+    assert_eq!(check.status.code(), Some(11));
+    assert!(!root.join("book").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn unproven_link_identity_is_reported_before_writing_or_cleaning() {
+    use std::os::unix::fs::symlink;
+
+    let binary = test_binary!("kio");
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join("outside/sub")).unwrap();
+    for name in ["one", "two"] {
+        symlink("outside/sub", root.join(name)).unwrap();
+    }
+    write(&root.join("src/app.kio"), "mod app; pub fn run() { () }");
+    let configure = |via| {
+        write(
+            &root.join("app.pkg.kio"),
+            &format!(
+                r#"pkg app; build {{
+                    target js {{ out "one" }};
+                    target kio-prime {{ out "{via}/../prime" }}
+                }}"#
+            ),
+        );
+    };
+    configure("two");
+    assert_success("distinct entries", &run(&binary, root, &["check"]));
+    configure("one");
+    assert_build_rejected(
+        "same entry",
+        &run(&binary, root, &["build", "js"]),
+        "overlap",
+    );
+
+    if !root.join("ONE").is_symlink() {
+        return;
+    }
+    configure("TWO");
+    assert_success(
+        "alternate sibling spelling",
+        &run(&binary, root, &["check"]),
+    );
+    configure("ONE");
+    assert_build_rejected(
+        "alternate output spelling",
+        &run(&binary, root, &["build", "js"]),
+        "overlap",
+    );
+
+    // Two hard links to one symlink share its ID. The exact listed names
+    // are distinct, but the ID cannot identify an alternate spelling.
+    fs::remove_file(root.join("two")).unwrap();
+    if let Err(error) = fs::hard_link(root.join("one"), root.join("two")) {
+        if matches!(
+            error.kind(),
+            std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied
+        ) {
+            return;
+        }
+        panic!("hard-link a symlink: {error}");
+    }
+    if !root.join("two").is_symlink() {
+        return;
+    }
+    configure("two");
+    assert_success("hard-linked sibling", &run(&binary, root, &["check"]));
+    for via in ["ONE", "TWO"] {
+        configure(via);
+        for args in [
+            &["check"][..],
+            &["build", "js", "--check"],
+            &["clean", "build", "js", "--dry-run"],
+            &["build", "js"],
+            &["clean", "build", "js"],
+        ] {
+            let result = run(&binary, root, args);
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert_eq!(
+                result.status.code(),
+                Some(if args == ["check"] { 11 } else { 40 }),
+                "{error}"
+            );
+            assert!(
+                error.contains("cannot determine") && error.contains(via),
+                "{error}"
+            );
+            assert!(root.join("one").is_symlink() && root.join("two").is_symlink());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn declared_output_alias_rechecked_before_reusing_a_successful_check() {
     let temp = TempDir::new().unwrap();
     let root = temp.path();
@@ -432,7 +1136,7 @@ fn doc_build_observes_module_ownership_even_without_a_bridge() {
     );
     write(&root.join("guide/sub/intro.md"), "# Introduction\n");
     write(&root.join("other.md"), "```kio {outside}\n()\n```\n");
-    let module = root.join("internal.kio");
+    let module = root.join("src/internal.kio");
     write(
         &module,
         "mod internal;\n/// Private.\nfn helper() -> . { () }\n",
@@ -621,7 +1325,7 @@ fn write_prime_package(root: &Path, package: &str, main: &str) {
              }}\n"
         ),
     );
-    write(&root.join("main.kio"), main);
+    write(&root.join("src/main.kio"), main);
 }
 
 fn write_skip_package(root: &Path, package: &str, targets: &str) {
@@ -639,7 +1343,7 @@ fn write_skip_package(root: &Path, package: &str, targets: &str) {
         ),
     );
     write(
-        &root.join("main.kio"),
+        &root.join("src/main.kio"),
         "mod main;\n\nfn empty() -> . { () }\n",
     );
 }
@@ -663,7 +1367,7 @@ fn named_targets_select_independently_and_roundtrip_through_prime() {
         "#,
         );
         assert_success(label, &run(&binary, package.path(), &["build", "archive"]));
-        assert!(package.path().join("out/archive/main.kio").is_file());
+        assert!(package.path().join("out/archive/src/main.kio").is_file());
         assert!(!package.path().join("out/backup").exists());
         assert_build_rejected(
             label,
@@ -678,10 +1382,10 @@ fn named_targets_select_independently_and_roundtrip_through_prime() {
                 &["build", "backup", "archive", "archive"],
             ),
         );
-        assert!(package.path().join("out/backup/main.kio").is_file());
+        assert!(package.path().join("out/backup/src/main.kio").is_file());
         let emitted = package.path().join("out/archive");
         assert_success(label, &run(&binary, &emitted, &["build", "backup"]));
-        assert!(emitted.join("out/backup/main.kio").is_file());
+        assert!(emitted.join("out/backup/src/main.kio").is_file());
     }
 }
 
@@ -750,7 +1454,7 @@ fn named_package_options_and_targets_are_interspersed_but_invocation_wide() {
         );
         let unrelated = workspace.path().join("unrelated");
         write_skip_package(&unrelated, "unrelated", "target kio-prime { out \"out\" }");
-        write(&unrelated.join("main.kio"), "not a valid module");
+        write(&unrelated.join("src/main.kio"), "not a valid module");
 
         assert_success(
             label,
@@ -767,7 +1471,7 @@ fn named_package_options_and_targets_are_interspersed_but_invocation_wide() {
             c.join("out/e"),
         ] {
             assert!(
-                output.join("main.kio").is_file(),
+                output.join("src/main.kio").is_file(),
                 "{label}: {}",
                 output.display()
             );
@@ -786,9 +1490,9 @@ fn named_target_selection_skips_nonmatching_modules_and_requires_each_name_somew
         let c = workspace.path().join("c");
         write_skip_package(&a, "a", "target (kio-prime, \"web\") { out \"out\" }");
         write_skip_package(&b, "b", "target (kio-prime, \"worker\") { out \"out\" }");
-        write(&b.join("main.kio"), "not a valid module");
+        write(&b.join("src/main.kio"), "not a valid module");
         write(&c.join("c.pkg.kio"), "pkg c; bridge { main; }");
-        write(&c.join("main.kio"), "not a valid module");
+        write(&c.join("src/main.kio"), "not a valid module");
 
         assert_build_rejected(
             label,
@@ -800,7 +1504,7 @@ fn named_target_selection_skips_nonmatching_modules_and_requires_each_name_somew
             "missing-global-match must fail before writes"
         );
         assert_success(label, &run(&binary, workspace.path(), &["build", "web"]));
-        assert!(a.join("out/main.kio").is_file());
+        assert!(a.join("out/src/main.kio").is_file());
         assert!(!b.join("out").exists());
         assert!(!c.join("out").exists());
     }
@@ -834,10 +1538,10 @@ fn named_package_selection_uses_manifest_names_and_reports_ambiguity() {
             label,
             &run(&binary, &first, &["build", "--package=app", "--pkg", "app"]),
         );
-        assert!(first.join("out/kio-prime/main.kio").is_file());
+        assert!(first.join("out/kio-prime/src/main.kio").is_file());
         assert!(!second.join("out").exists());
         assert_success(label, &run(&binary, workspace.path(), &["build"]));
-        assert!(second.join("out/kio-prime/main.kio").is_file());
+        assert!(second.join("out/kio-prime/src/main.kio").is_file());
     }
 }
 
@@ -865,8 +1569,8 @@ fn named_targets_preserve_flag_and_path_shaped_names_without_path_inference() {
             label,
             &run(&binary, package.path(), &["build", "./app", "app.pkg.kio"]),
         );
-        assert!(package.path().join("out/t1/main.kio").is_file());
-        assert!(package.path().join("out/t2/main.kio").is_file());
+        assert!(package.path().join("out/t1/src/main.kio").is_file());
+        assert!(package.path().join("out/t2/src/main.kio").is_file());
         assert!(!package.path().join("out/t0").exists());
         let rejected = run(&binary, package.path(), &["build", "--target", "./app"]);
         assert_eq!(rejected.status.code(), Some(2), "{label}: {rejected:?}");
@@ -882,7 +1586,7 @@ fn named_targets_preserve_flag_and_path_shaped_names_without_path_inference() {
             assert!(
                 package
                     .path()
-                    .join(format!("out/t{index}/main.kio"))
+                    .join(format!("out/t{index}/src/main.kio"))
                     .is_file()
             );
         }
@@ -1013,11 +1717,12 @@ fn build_without_selectors_recursively_builds_every_discovered_package() {
             let emitted = root.join("out/kio-prime");
             assert_eq!(
                 public_files(&emitted),
-                vec!["main.kio".to_owned(), format!("{package}.pkg.kio")],
+                vec![format!("{package}.pkg.kio")],
                 "{label} emitted an unexpected public file set for {package}",
             );
+            assert_eq!(public_files(&emitted.join("src")), ["main.kio"]);
             let main =
-                fs::read_to_string(emitted.join("main.kio")).expect("read emitted main module");
+                fs::read_to_string(emitted.join("src/main.kio")).expect("read emitted main module");
             assert!(main.contains(sentinel), "{label} lost {package}'s sentinel");
             let manifest = fs::read_to_string(emitted.join(format!("{package}.pkg.kio")))
                 .expect("read emitted package file");
@@ -1189,11 +1894,11 @@ fn every_backend_rejects_output_containing_source_before_writes() {
                 "app",
                 &format!("target {target} {{ out \"src\"; }}"),
             );
-            let source = "mod src/extra;\n";
+            let source = "mod extra;\n";
             write(&package.path().join("src/extra.kio"), source);
             write(&package.path().join("src/sentinel.txt"), "keep me");
             let output = run(&binary, package.path(), &["build"]);
-            assert_build_rejected(label, &output, "contains input");
+            assert_build_rejected(label, &output, "package sources");
             assert_eq!(
                 fs::read_to_string(package.path().join("src/extra.kio")).unwrap(),
                 source
@@ -1269,7 +1974,7 @@ fn selected_outputs_follow_the_destination_filesystem_even_on_cache_hits() {
         "#,
         );
         write(
-            &root.join("main.kio"),
+            &root.join("src/main.kio"),
             "mod main;\n\npub fn empty() -> . { () }\n",
         );
         let manifest = root.join("app.pkg.kio");
@@ -1395,7 +2100,7 @@ fn an_inaccessible_selected_output_preserves_independent_builds() {
         } else {
             assert_success(label, &result);
         }
-        assert!(package.join("good/main.kio").is_file(), "{label}");
+        assert!(package.join("good/src/main.kio").is_file(), "{label}");
     }
 }
 
@@ -1451,7 +2156,7 @@ fn existing_dangling_output_link_cannot_be_activated_by_an_earlier_build() {
         fs::remove_file(package.join("alias_target")).unwrap();
         symlink("../separate", package.join("alias_target")).unwrap();
         assert_success(label, &run(&binary, &package, &["build", "first"]));
-        assert!(work.path().join("shared/main.kio").is_file());
+        assert!(work.path().join("shared/src/main.kio").is_file());
         assert!(!work.path().join("separate").exists());
     }
 }
@@ -1494,6 +2199,58 @@ fn cross_package_portable_ancestors_are_checked_before_publication() {
                 );
             }
         }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn target_selection_failure_preserves_the_siblings_documentation_inputs() {
+    use std::os::unix::fs::symlink;
+    for (name, binary) in binaries() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        write_skip_package(&root.join("a"), "a", r#"target js { out "site" }"#);
+        let selected = ["build", "--package", "a"];
+        assert_success("seed", &run(&binary, root, &selected));
+        write_skip_package(
+            &root.join("b"),
+            "b",
+            r#"docs { md_src "guide"; html_out "book" };
+        target js { out "one" }; target (rust,"js") { out "two" }"#,
+        );
+        let original = root.join("original");
+        write(&original, "# Kept\n");
+        let hop = root.join("a/site/hop");
+        symlink(&original, &hop).unwrap();
+        fs::create_dir(root.join("b/guide")).unwrap();
+        let page = root.join("b/guide/intro.md");
+        symlink(&hop, &page).unwrap();
+        for command in [
+            &selected[..],
+            &["clean", "build", "--package", "a", "--dry-run"],
+            &["clean", "build", "--package", "a"],
+            &["build"],
+        ] {
+            assert_build_rejected(
+                &format!("{command:?}"),
+                &run(&binary, root, command),
+                "input",
+            );
+            assert_eq!(fs::read_to_string(&page).unwrap(), "# Kept\n");
+        }
+        fs::remove_file(&page).unwrap();
+        symlink(&original, &page).unwrap();
+        assert_build_rejected(
+            name,
+            &run(&binary, root, &["build"]),
+            "duplicate target name",
+        );
+        assert!(
+            !hop.is_symlink(),
+            "{name} should still publish the independent package"
+        );
+        assert_eq!(fs::read_to_string(&page).unwrap(), "# Kept\n");
+        assert_success("disjoint sibling", &run(&binary, root, &selected));
     }
 }
 
@@ -1551,7 +2308,7 @@ fn cross_package_preflight_protects_outputs_and_other_package_inputs() {
         assert_build_rejected(
             label,
             &run(&binary, workspace.path(), &["build"]),
-            "contains input",
+            "package sources",
         );
         assert_eq!(fs::read(b.join("b.pkg.kio")).unwrap(), manifest);
         assert!(!b.join("out").exists());
@@ -1581,7 +2338,7 @@ fn independent_package_error_keeps_safe_sibling_builds_and_external_output() {
 fn warm_artifact_restore_cannot_erase_newly_collected_input() {
     for (label, binary) in binaries() {
         let package = TempDir::new().unwrap();
-        write_skip_package(package.path(), "app", "target js { out \"out/js\"; }");
+        write_skip_package(package.path(), "app", "target js { out \"out/src/js\"; }");
         let manifest = package.path().join("app.pkg.kio");
         write(
             &manifest,
@@ -1605,15 +2362,16 @@ fn warm_artifact_restore_cannot_erase_newly_collected_input() {
             stderr.contains("artifact_hit=1"),
             "{label}: expected a real artifact hit: {stderr}"
         );
-        let source = "mod out/js/preserved;\n";
-        write(&package.path().join("out/js/preserved.kio"), source);
+        write(&package.path().join("out/new.pkg.kio"), "pkg new;");
+        let source = "mod js/preserved;\n";
+        write(&package.path().join("out/src/js/preserved.kio"), source);
         let output = timed_build();
         assert_build_rejected(label, &output, "contains input");
         assert_eq!(
-            fs::read_to_string(package.path().join("out/js/preserved.kio")).unwrap(),
+            fs::read_to_string(package.path().join("out/src/js/preserved.kio")).unwrap(),
             source
         );
-        assert!(package.path().join("out/js/app.js").is_file());
+        assert!(package.path().join("out/src/js/app.js").is_file());
     }
 }
 
@@ -1653,7 +2411,7 @@ fn haskell_multifile_artifacts_replace_stale_output_on_build_and_restore() {
         assert!(out.join("app.cabal").is_file());
         write(&out.join("old/Old.hs"), "obsolete again");
         write(
-            &package.path().join("main.kio"),
+            &package.path().join("src/main.kio"),
             "mod main; fn fresh() -> . { () }\n",
         );
         let changed = build();
@@ -1972,13 +2730,20 @@ fn clean_dep_previews_and_checks_the_complete_selection_before_removing() {
         for dep in ["alpha", "beta"] {
             write(
                 &root.join(format!("{dep}.dep.kio")),
-                &format!("dep {dep};\nsource {{ path \"src/{dep}/{dep}.pkg.kio\" }}\n"),
+                &format!("dep {dep};\nsource {{ path \"vendor/{dep}/{dep}.pkg.kio\" }}\n"),
             );
             write(
-                &root.join(format!("src/{dep}/{dep}.pkg.kio")),
+                &root.join(format!("vendor/{dep}/{dep}.pkg.kio")),
                 &format!("pkg {dep};\n"),
             );
-            write(&root.join(format!("{dep}/hello.kio")), "mod hello;\n");
+            write(
+                &root.join(format!("deps/orig/{dep}/hello.kio")),
+                "mod hello;\n",
+            );
+            write(
+                &root.join(format!("deps/remapped/{dep}/hello.kio")),
+                &format!("mod {dep}/hello;\n"),
+            );
         }
         let help = run(&binary, root, &["clean"]);
         assert_success(name, &help);
@@ -1990,19 +2755,28 @@ fn clean_dep_previews_and_checks_the_complete_selection_before_removing() {
         let before = output_tree(root);
         let preview = run(&binary, root, &["clean", "dep", "--dry-run", "alpha"]);
         assert_success(name, &preview);
-        let text = String::from_utf8(preview.stdout).unwrap();
+        let text = String::from_utf8(preview.stdout)
+            .unwrap()
+            .replace('\\', "/");
         assert!(text.contains("alpha") && !text.contains("beta"), "{text}");
         assert_eq!(output_tree(root), before);
-        assert!(root.join("alpha/hello.kio").is_file());
+        for tree in ["orig", "remapped"] {
+            assert!(root.join(format!("deps/{tree}/alpha/hello.kio")).is_file());
+            assert!(text.contains(&format!("deps/{tree}/alpha")), "{text}");
+        }
         for _ in 0..2 {
             assert_success(name, &run(&binary, root, &["clean", "dep", "alpha"]));
-            assert!(!root.join("alpha").exists());
+            for tree in ["orig", "remapped"] {
+                assert!(!root.join(format!("deps/{tree}/alpha")).exists());
+                assert!(root.join(format!("deps/{tree}/beta/hello.kio")).is_file());
+            }
             assert!(root.join("alpha.dep.kio").is_file());
-            assert!(root.join("src/alpha/alpha.pkg.kio").is_file());
-            assert!(root.join("beta/hello.kio").is_file());
+            assert!(root.join("vendor/alpha/alpha.pkg.kio").is_file());
         }
         assert_success(name, &run(&binary, root, &["clean", "dep"]));
-        assert!(!root.join("beta").exists());
+        for tree in ["orig", "remapped"] {
+            assert!(!root.join(format!("deps/{tree}/beta")).exists());
+        }
     }
 }
 
@@ -2090,7 +2864,7 @@ fn rebuild_and_clean_require_the_same_package_and_target_even_on_cache_hits() {
         assert!(!web.join("notes.bak").exists());
         assert_eq!(fs::read_to_string(&marker).unwrap(), saved);
         assert_success(label, &run(&binary, root, &["build", "--check"]));
-        write(&root.join("main.kio"), "(((");
+        write(&root.join("src/main.kio"), "(((");
         for _ in 0..2 {
             assert_success(label, &run(&binary, root, &["clean", "build", "web"]));
             assert!(!web.exists());

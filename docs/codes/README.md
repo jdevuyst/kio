@@ -25,6 +25,7 @@ Pass `--ignore-warning unused-import` to omit that warning for one invocation. R
 - [cache-write-failed](entries/cache-write-failed.md) — a compiler cache entry could not be saved.
 - [nonportable-output-path](entries/nonportable-output-path.md) — an output path may overlap another output or a dependency source on another filesystem.
 - [nonportable-target-name](entries/nonportable-target-name.md) — a target name is unsuitable on a supported platform.
+- [partial-dependency-selection](entries/partial-dependency-selection.md) — a dependency command selected only part of a group that shares types or host functions.
 - [signature-draft-net-zero](entries/signature-draft-net-zero.md) — a draft added and then removed the same entry.
 - [skipped-unsupported-target](entries/skipped-unsupported-target.md) — a selected build target was skipped.
 - [unimportable-target-name](entries/unimportable-target-name.md) — a native name interferes with loading the generated library.

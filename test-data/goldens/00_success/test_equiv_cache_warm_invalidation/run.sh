@@ -11,22 +11,22 @@ KIO_DEBUG_EQUIV_CACHE=1 "$KIO_BIN" test >cold.out 2>cold.err
 KIO_DEBUG_EQUIV_CACHE=1 "$KIO_BIN" test >warm.out 2>warm.err
 cmp cold.out warm.out >/dev/null
 
-perl -0pi -e 's/fn a\(\) \{ \(\) \}/fn a() { let _ = (); () }/' m.kio
+perl -0pi -e 's/fn a\(\) \{ \(\) \}/fn a() { let _ = (); () }/' src/m.kio
 KIO_DEBUG_EQUIV_CACHE=1 "$KIO_BIN" test >edit.out 2>edit.err
 "$KIO_BIN" test --no-cache >edit-cold.out 2>edit-cold.err
 cmp edit.out edit-cold.out >/dev/null
 
-perl -0pi -e 's/fn hidden\(\) \{ \(\) \}/fn hidden() { let _ = (); () }/' helper_provider.kio
+perl -0pi -e 's/fn hidden\(\) \{ \(\) \}/fn hidden() { let _ = (); () }/' src/helper_provider.kio
 KIO_DEBUG_EQUIV_CACHE=1 "$KIO_BIN" test >helper-edit.out 2>helper-edit.err
 "$KIO_BIN" test --no-cache >helper-edit-cold.out 2>helper-edit-cold.err
 cmp helper-edit.out helper-edit-cold.out >/dev/null
 
-perl -0pi -e 's/pub type Shape = \.;/pub type Shape = . \& .;/' alias_provider.kio
+perl -0pi -e 's/pub type Shape = \.;/pub type Shape = . \& .;/' src/alias_provider.kio
 KIO_DEBUG_EQUIV_CACHE=1 "$KIO_BIN" test >alias-edit.out 2>alias-edit.err
 "$KIO_BIN" test --no-cache >alias-edit-cold.out 2>alias-edit-cold.err
 cmp alias-edit.out alias-edit-cold.out >/dev/null
 
-perl -0pi -e 's/pub fn answer\(\) -> Bool \{ \.t\[Bool\] \}/pub fn answer() -> Bool { .f[Bool] }/' qualified_provider.kio
+perl -0pi -e 's/pub fn answer\(\) -> Bool \{ \.t\[Bool\] \}/pub fn answer() -> Bool { .f[Bool] }/' src/qualified_provider.kio
 set +e
 KIO_DEBUG_EQUIV_CACHE=1 "$KIO_BIN" test >qualified-edit.out 2>qualified-edit.err
 qualified_cached_status=$?

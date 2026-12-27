@@ -354,7 +354,7 @@ fn starter_deps_use_the_release_tag_and_the_same_checked_plan() {
     let cache = root.path().join("shared");
     let package = repo.join("test-data/poc/macros/workdir");
     let config = root.path().join("gitconfig");
-    fs::create_dir_all(&package).unwrap();
+    fs::create_dir_all(package.join("src")).unwrap();
     fs::create_dir(&work).unwrap();
     fs::write(
         package.join("macros.pkg.kio"),
@@ -362,7 +362,7 @@ fn starter_deps_use_the_release_tag_and_the_same_checked_plan() {
     )
     .unwrap();
     fs::write(
-        package.join("example.kio"),
+        package.join("src/example.kio"),
         "mod example;\npub fn sample() { () }\n",
     )
     .unwrap();
@@ -428,7 +428,7 @@ fn starter_deps_use_the_release_tag_and_the_same_checked_plan() {
     assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
     let tag = format!("releases/v{}", env!("CARGO_PKG_VERSION"));
     git(&["tag", &tag]);
-    fs::write(package.join("example.kio"), "unreleased").unwrap();
+    fs::write(package.join("src/example.kio"), "unreleased").unwrap();
     git(&[
         "-c",
         "user.name=Fixture",
@@ -438,17 +438,35 @@ fn starter_deps_use_the_release_tag_and_the_same_checked_plan() {
         "-qam",
         "later",
     ]);
-    for name in ["macros", "macros.kio", "macros.dep.kio", "macros.lock.kio"] {
+    for name in [
+        "src/macros",
+        "src/macros.kio",
+        "deps/orig/macros",
+        "deps/remapped/macros",
+        "macros.dep.kio",
+        "macros.lock.kio",
+    ] {
+        let parent = work.join(name);
+        let parent = parent.parent().unwrap();
+        fs::create_dir_all(parent).unwrap();
         fs::write(work.join(name), "owned").unwrap();
         invoke(&preview, 2);
         assert_eq!(fs::read(work.join(name)).unwrap(), b"owned");
         fs::remove_file(work.join(name)).unwrap();
+        for dir in parent.ancestors().take_while(|dir| *dir != work) {
+            fs::remove_dir(dir).unwrap();
+        }
     }
     let plan = invoke(&preview, 0);
     assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
     assert!(!cache.exists());
     let written = invoke(&preview[..4], 0);
-    for file in ["macros.dep.kio", "macros.lock.kio", "macros/example.kio"] {
+    for file in [
+        "macros.dep.kio",
+        "macros.lock.kio",
+        "deps/orig/macros/example.kio",
+        "deps/remapped/macros/example.kio",
+    ] {
         for output in [&plan, &written] {
             assert!(output.replace('\\', "/").contains(file), "{output}");
         }
@@ -461,7 +479,7 @@ fn starter_deps_use_the_release_tag_and_the_same_checked_plan() {
     );
     invoke(&["fmt", "--check"], 0);
     fs::write(
-        work.join("main.kio"),
+        work.join("src/main.kio"),
         "mod main;\nimport macros/example {fn sample}\npub fn main() { sample() }\n",
     )
     .unwrap();
@@ -601,7 +619,8 @@ fn init_points_to_setup_only_after_success() {
 #[test]
 fn init_keeps_dangling_links_and_leaves_no_partial_package() {
     let pkg = TempPkg::new();
-    let path = pkg.path().join("main.kio");
+    fs::create_dir(pkg.path().join("src")).unwrap();
+    let path = pkg.path().join("src/main.kio");
     std::os::unix::fs::symlink("absent/subdir/module.kio", &path).unwrap();
     let (code, _, stderr) = kio(pkg.path(), &["init", "hello"]);
     assert!(!pkg.path().join("hello.pkg.kio").exists(), "{stderr}");
@@ -626,8 +645,8 @@ fn init_scaffolds_a_package_that_checks_clean() {
         "expected demo.pkg.kio to be written"
     );
     assert!(
-        pkg.path().join("main.kio").is_file(),
-        "expected main.kio to be written"
+        pkg.path().join("src/main.kio").is_file(),
+        "expected src/main.kio to be written"
     );
 
     let (code, stdout, stderr) = kio(pkg.path(), &["check"]);

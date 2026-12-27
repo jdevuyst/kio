@@ -1,0 +1,8 @@
+/// A `Box` newtype the dependency owns, over its own `String`.
+mod boxed;
+
+host type String role(str);
+
+/// The dependency's `Box`, whose constructor/projector PAYLOAD is the
+/// dependency's own `String`.
+pub type { Box: String { pub mk; pub get } }

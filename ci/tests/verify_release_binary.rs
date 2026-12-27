@@ -13,14 +13,15 @@ case "$*" in
     'build --help'|'check --help')
         echo "$1 help 0.3.5 https://github.com/jdevuyst/kio/blob/releases/v$base/specs/cli.md" ;;
     'init greeting --no-git --no-readme --no-skill --target kio-prime')
-        test ! -e main.kio
+        test ! -e src/main.kio
         echo package > greeting.pkg.kio
-        echo source > main.kio ;;
-    '--no-cache check') test -f main.kio ;;
+        mkdir -p src
+        echo source > src/main.kio ;;
+    '--no-cache check') test -f src/main.kio ;;
     '--no-cache build')
-        mkdir -p out/kio-prime
+        mkdir -p out/kio-prime/src
         cp greeting.pkg.kio out/kio-prime
-        echo emitted > out/kio-prime/main.kio
+        echo emitted > out/kio-prime/src/main.kio
         touch out/kio-prime/.kio-generated ;;
     *) exit 89 ;;
 esac
@@ -229,8 +230,8 @@ fn verify_release_mismatches_cannot_establish_readiness() {
         ("help 0.3.5", "help 0.3.6", "build --help stdout"),
         ("v$base/", "v0.3.5/", "build --help stdout"),
         ("echo emitted", "echo changed", "emitted"),
-        ("test -f main.kio", "exit 11", "check failed"),
-        ("test -f main.kio", "echo changed >&2", "check stderr"),
+        ("test -f src/main.kio", "exit 11", "check failed"),
+        ("test -f src/main.kio", "echo changed >&2", "check stderr"),
     ] {
         let text = p.verify("0.3.6", "0.3.6", &KIO.replace(from, to), false);
         assert!(text.contains(why), "{text}");

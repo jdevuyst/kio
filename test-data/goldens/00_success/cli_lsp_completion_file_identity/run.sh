@@ -68,8 +68,9 @@ try {
     ['', 'mod probe;', '|fn run() { () }', 'fn run() { |', null],
   ];
   for (const [kind, header, completeBody, incompleteBody, expected] of cases) {
-    const matching = pathToFileURL(resolve(`probe${kind}.kio`)).href;
-    const wrongPath = resolve(`wrong${kind}.kio`);
+    const directory = kind ? '.' : 'src';
+    const matching = pathToFileURL(resolve(directory, `probe${kind}.kio`)).href;
+    const wrongPath = resolve(directory, `wrong${kind}.kio`);
     assert.equal(existsSync(wrongPath), false, 'mismatched overlays need no disk file');
     const wrong = pathToFileURL(wrongPath).href;
     for (const [context, marked] of [
@@ -99,7 +100,7 @@ try {
     const keyword = header.split(' ')[0];
     const initial = await completion(wrong, `${keyword.slice(0, -1)}|`);
     check(`${kind} header keyword prefix`, () => assert.deepEqual(initial.items.map(item => item.label), [keyword]));
-    const missingPath = resolve(`absent/probe${kind}.kio`);
+    const missingPath = resolve(directory, `absent/probe${kind}.kio`);
     assert.equal(existsSync(missingPath), false);
     const absent = await completion(pathToFileURL(missingPath).href, `${header}\n${incompleteBody}`);
     check(`${kind} coherent missing file`, () => assert.notEqual(absent, null));

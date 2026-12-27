@@ -8,8 +8,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const source = readFileSync('main.kio', 'utf8');
-const uri = pathToFileURL(resolve('main.kio')).href;
+const source = readFileSync('src/main.kio', 'utf8');
+const uri = pathToFileURL(resolve('src/main.kio')).href;
 const child = spawn(process.env.KIO_BIN, ['lsp'], { stdio: ['pipe', 'pipe', 'inherit'] });
 const closed = new Promise(resolve => child.on('close', resolve));
 const hardTimeout = setTimeout(() => child.kill('SIGKILL'), 120000);

@@ -82,7 +82,7 @@ that name in your own package resolver.
 The package asks the host to look up a contact ID. A successful lookup returns a
 row-typed record with a name and email address. The other result is `Not_found`.
 
-In a separate directory, save the module below as `contacts.kio`.
+In a separate directory, save the module below as `src/contacts.kio`.
 For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
 change `pkg greeter;` to `pkg contacts;` and replace the bridge with
 `bridge { contacts }`.
@@ -170,7 +170,7 @@ Callable leaves use word casing (`do_work` → `doWork`). A `host fn print` in m
 is supplied as `greeter.print`:
 
 ```kio {variant=module}
-// greeter.kio
+// src/greeter.kio
 mod greeter;
 
 host type String role(str);
@@ -312,7 +312,7 @@ bridge {
 }
 ```
 
-`greeter.kio` declares the host capability:
+`src/greeter.kio` declares the host capability:
 
 ```kio {file}
 mod greeter;
@@ -321,7 +321,7 @@ host type String role(str);
 host fn print(p0: String);
 ```
 
-`greeter/main.kio` imports it and exports `main`:
+`src/greeter/main.kio` imports it and exports `main`:
 
 <!--kio {file}
 pkg greeter;
@@ -366,7 +366,7 @@ Build the package:
 kio build js
 ```
 
-Save this host as `host.mjs` in the same directory:
+Save this host as `host.mjs` beside `greeter.pkg.kio`.
 
 ```js
 import { create } from './out/js/greeter.js';

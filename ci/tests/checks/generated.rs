@@ -203,12 +203,12 @@ shift 2
 test "$*" = '--count 2 --seed 7 --jobs 1'
 for index in 0 1; do
   case_dir="$dir/00_success/prog_00000$index"
-  mkdir -p "$case_dir/workdir"
+  mkdir -p "$case_dir/workdir/src"
   echo 0 >"$case_dir/expected.exit"
   echo trace >"$case_dir/expected.stdout"
   touch "$case_dir/expected.stderr.ignore"
   printf 'build {\n target js {\n }\n}\n' >"$case_dir/workdir/prog.pkg.kio"
-  echo 'mod broken {' >"$case_dir/workdir/prog.kio"
+  echo 'mod broken {' >"$case_dir/workdir/src/prog.kio"
   case "$index:$FAULT" in
     1:script) echo false >"$case_dir/run.sh" ;;
     1:protocol) printf 'generated-core-main\nfalse\n' >"$case_dir/run.observe" ;;
@@ -226,7 +226,7 @@ case "$*" in
     printf '[{"package_root":"%s","target":"js","backend":"js","baseline":"es2020","output_dir":"%s/out/js/"}]\n' "$PWD" "$PWD" ;;
   "build js") mkdir -p out/js ;;
   test)
-    grep -Fq 'equiv kio_gen_runtime_observation { kio_gen_observed(); 7[I32] }' prog.kio || exit 50 ;;
+    grep -Fq 'equiv kio_gen_runtime_observation { kio_gen_observed(); 7[I32] }' src/prog.kio || exit 50 ;;
   *) exit 9 ;;
 esac
 "#,

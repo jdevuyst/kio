@@ -14,7 +14,7 @@ cp -R library "$scratch/library" || fail "cannot copy dependency fixture"
 cd "$scratch/consumer" || fail "cannot enter consumer fixture"
 "$KIO_BIN" dep fetch
 status=$?
-if [ -e widget/store.kio ]; then
+if [ -e deps/orig/widget ] || [ -e deps/remapped/widget ]; then
   fail "conflicting retypes wrote dependency output before rejection"
 fi
 exit "$status"

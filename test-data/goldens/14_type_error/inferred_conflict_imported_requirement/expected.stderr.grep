@@ -1,3 +1,3 @@
-^main\.kio:16:44: error\[type-error\]: type mismatch: expected `values\.Left`, found `values\.Right`$
-^[[:space:]]*--> values\.kio:7:6$
+^src/main\.kio:16:44: error\[type-error\]: type mismatch: expected `values\.Left`, found `values\.Right`$
+^[[:space:]]*--> src/values\.kio:7:6$
 expected `values\.Left` because of this

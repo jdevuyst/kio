@@ -50,10 +50,9 @@ Then build that target:
 kio build kio-prime
 ```
 
-`out/kio-prime/` now holds the image: one `.kio` file per module, written
-in Kio' — the small, fully-desugared core — plus the emitted `.pkg.kio`
-package manifest and the package’s `.sig.kio` history if it has one. The files are human-readable source you can open and
-inspect, not an opaque blob. The same source text is what the loader reads.
+`out/kio-prime/` now holds the package manifest and any `.sig.kio` history.
+Its `src/` directory contains one `.kio` file per module, written in Kio'.
+You can inspect the same source text the loader reads.
 
 ## What the loader consumes
 
@@ -106,10 +105,8 @@ loader in by **depending on its package** — declare a `<local>.dep.kio`
 file for it, the same way any package reuses another; the dependency form
 (local-path or git source, and the lock file) is documented once in
 [`pkg.md` § Dependency files](pkg.md#dependency-files).
-A dependency's materialized module tree is **committed** alongside its
-`<local>.dep.kio`, so once you have vendored the loader your checkout is
-self-contained — the loader's modules build with no fetch step (see
-[§ The materialization model](pkg.md#the-materialization-model)).
+Commit [both copies of the dependency](pkg.md#the-materialization-model)
+with its declaration and any lock so the loader builds offline.
 The [case study](../poc/dyn_load_prime.md) and the package under
 [`test-data/poc/dyn_load_prime/`](../../test-data/poc/dyn_load_prime/) show
 the module set the loader exposes. Once linked, the loader's API is
@@ -127,8 +124,10 @@ source {
 }
 ```
 
-Then run `kio dep fetch` from that root and commit the dependency file, lock,
-and materialized `docs_loader/` tree. The local alias determines your imports:
+Then run `kio dep fetch` from that root and commit the declaration,
+`docs_loader.lock.kio`, `deps/orig/docs_loader/` and `deps/remapped/docs_loader/`.
+The local alias determines your imports. For example, put this module in
+`src/consumer/loader_api.kio`.
 
 ```kio
 mod consumer/loader_api;
@@ -141,8 +140,8 @@ import docs_loader/testapi { type String }
 pub fn instantiate_image(im: Image) -> Loaded | Diag { instantiate_default(im) }
 ```
 
-For a complete bridge, this simple consumer package exposes the loader's
-entire public module tree as well as its own entry module:
+To expose the loader's entire public module tree along with the consumer's
+entry module, use this bridge in `consumer.pkg.kio`.
 
 ```kio {variant=package}
 pkg consumer;

@@ -839,7 +839,7 @@ mod tests {
     #[test]
     fn worker_runs_one_analysis_against_overlay() {
         let dir = TempDir::new("one");
-        let main_path = dir.write("main.kio", "mod main;\n\npub fn run() -> . { () }\n");
+        let main_path = dir.write("src/main.kio", "mod main;\n\npub fn run() -> . { () }\n");
         dir.write("pkg.pkg.kio", "pkg pkg;\n\nbridge { main; }\n");
         let canonical_main = fs::canonicalize(&main_path).expect("canon");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon");
@@ -880,7 +880,7 @@ mod tests {
     #[test]
     fn worker_surfaces_type_error_against_overlay() {
         let dir = TempDir::new("type-err");
-        let main_path = dir.write("main.kio", "mod main;\n\npub fn run() -> . { 1 }\n");
+        let main_path = dir.write("src/main.kio", "mod main;\n\npub fn run() -> . { 1 }\n");
         dir.write("pkg.pkg.kio", "pkg pkg;\n\nbridge { main; }\n");
         let canonical_main = fs::canonicalize(&main_path).expect("canon");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon");
@@ -912,7 +912,7 @@ mod tests {
     #[test]
     fn debounce_coalesces_rapid_schedules() {
         let dir = TempDir::new("debounce");
-        let main_path = dir.write("main.kio", "mod main;\n\npub fn run() -> . { () }\n");
+        let main_path = dir.write("src/main.kio", "mod main;\n\npub fn run() -> . { () }\n");
         dir.write("pkg.pkg.kio", "pkg pkg;\n\nbridge { main; }\n");
         let canonical_main = fs::canonicalize(&main_path).expect("canon");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon");
@@ -953,7 +953,7 @@ mod tests {
     #[test]
     fn worker_drops_obsolete_queued_work_before_running() {
         let dir = TempDir::new("worker-queue");
-        let main_path = dir.write("main.kio", "mod main;\n\npub fn run() -> . { () }\n");
+        let main_path = dir.write("src/main.kio", "mod main;\n\npub fn run() -> . { () }\n");
         dir.write("pkg.pkg.kio", "pkg pkg;\n\nbridge { main; }\n");
         let canonical_main = fs::canonicalize(&main_path).expect("canon");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon");
@@ -1000,7 +1000,7 @@ mod tests {
     #[test]
     fn worker_prefers_highest_snapshot_id_not_receive_order() {
         let dir = TempDir::new("worker-freshness-order");
-        let main_path = dir.write("main.kio", "mod main;\n\npub fn run() -> . { () }\n");
+        let main_path = dir.write("src/main.kio", "mod main;\n\npub fn run() -> . { () }\n");
         dir.write("pkg.pkg.kio", "pkg pkg;\n\nbridge { main; }\n");
         let canonical_main = fs::canonicalize(&main_path).expect("canon");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon");
@@ -1054,7 +1054,7 @@ mod tests {
     #[test]
     fn scheduling_new_background_work_cancels_older_tokens() {
         let dir = TempDir::new("cancel-background");
-        let main_path = dir.write("main.kio", "mod main;\n\npub fn run() -> . { () }\n");
+        let main_path = dir.write("src/main.kio", "mod main;\n\npub fn run() -> . { () }\n");
         dir.write("pkg.pkg.kio", "pkg pkg;\n\nbridge { main; }\n");
         let canonical_main = fs::canonicalize(&main_path).expect("canon");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon");
@@ -1102,7 +1102,7 @@ mod tests {
     #[test]
     fn focused_foreground_preserves_full_diagnostics_token() {
         let dir = TempDir::new("focused-preserves-token");
-        let main_path = dir.write("main.kio", "mod main;\n\npub fn run() -> . { () }\n");
+        let main_path = dir.write("src/main.kio", "mod main;\n\npub fn run() -> . { () }\n");
         dir.write("pkg.pkg.kio", "pkg pkg;\n\nbridge { main; }\n");
         let canonical_main = fs::canonicalize(&main_path).expect("canon");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon");
@@ -1173,7 +1173,7 @@ mod tests {
     #[test]
     fn foreground_schedule_bypasses_and_cancels_debounce() {
         let dir = TempDir::new("foreground");
-        let main_path = dir.write("main.kio", "mod main;\n\npub fn run() -> . { () }\n");
+        let main_path = dir.write("src/main.kio", "mod main;\n\npub fn run() -> . { () }\n");
         dir.write("pkg.pkg.kio", "pkg pkg;\n\nbridge { main; }\n");
         let canonical_main = fs::canonicalize(&main_path).expect("canon");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon");
@@ -1234,9 +1234,12 @@ mod tests {
     fn foreground_focus_typechecks_one_module_despite_sibling_body_error() {
         let dir = TempDir::new("foreground-focus");
         let main_source = "mod pkg/main;\n\npub fn run() -> . { () }\n";
-        dir.write("pkg.kio", "mod pkg;\n");
-        let main_path = dir.write("pkg/main.kio", main_source);
-        dir.write("pkg/bad.kio", "mod pkg/bad;\n\npub fn bad() -> . { 1 }\n");
+        dir.write("src/pkg.kio", "mod pkg;\n");
+        let main_path = dir.write("src/pkg/main.kio", main_source);
+        dir.write(
+            "src/pkg/bad.kio",
+            "mod pkg/bad;\n\npub fn bad() -> . { 1 }\n",
+        );
         dir.write("pkg.pkg.kio", "pkg pkg;\n\nbridge { pkg; }\n");
         let canonical_main = fs::canonicalize(&main_path).expect("canon main");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon root");
@@ -1281,9 +1284,12 @@ mod tests {
     fn focused_foreground_does_not_displace_full_diagnostics_work() {
         let dir = TempDir::new("focused-keeps-full");
         let main_source = "mod pkg/main;\n\npub fn run() -> . { () }\n";
-        dir.write("pkg.kio", "mod pkg;\n");
-        let main_path = dir.write("pkg/main.kio", main_source);
-        dir.write("pkg/bad.kio", "mod pkg/bad;\n\npub fn bad() -> . { 1 }\n");
+        dir.write("src/pkg.kio", "mod pkg;\n");
+        let main_path = dir.write("src/pkg/main.kio", main_source);
+        dir.write(
+            "src/pkg/bad.kio",
+            "mod pkg/bad;\n\npub fn bad() -> . { 1 }\n",
+        );
         dir.write("pkg.pkg.kio", "pkg pkg;\n\nbridge { pkg; }\n");
         let canonical_main = fs::canonicalize(&main_path).expect("canon main");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon root");
@@ -1339,7 +1345,7 @@ mod tests {
     #[test]
     fn shutdown_can_finish_the_single_pending_analysis() {
         let dir = TempDir::new("shutdown");
-        let main_path = dir.write("main.kio", "mod main;\n\npub fn run() -> . { () }\n");
+        let main_path = dir.write("src/main.kio", "mod main;\n\npub fn run() -> . { () }\n");
         dir.write("pkg.pkg.kio", "pkg pkg;\n\nbridge { main; }\n");
         let canonical_main = fs::canonicalize(&main_path).expect("canon");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon");

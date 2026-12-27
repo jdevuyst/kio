@@ -176,8 +176,20 @@ fn contribution_layout_is_checked_even_outside_named_cases() {
     assert!(plan(2).contains("equiv law"));
     let put = |file: &str, text: &str| p.put(&format!("test-data/contrib/author-2/{file}"), text);
     put("workdir/laws.kio", "equiv law { () == () }");
+    assert!(plan(2).contains("equiv law"));
+    put("workdir/src/example/nested.pkg.kio", "pkg nested;");
+    put("workdir/src/example/src/law.kio", "equiv law { () == () }");
+    assert!(plan(2).contains("equiv law"));
+    put("workdir/src/example/src/io.kio", "read_ascii_line ()");
+    put("workdir/io.kio", "read_ascii_line ()");
+    put("workdir/src/out/laws.kio", "equiv law { () == () }");
     plan(0);
-    let lib = p.test(&["preview", "contrib/author-2", "--impls=js"], 0);
+    // The inventory above checks the root's own laws. Selecting the library
+    // for a host build additionally requires exactly one package in the case.
+    let library = ["preview", "contrib/author-2", "--impls=js"];
+    assert!(p.test(&library, 2).contains("one top-level package"));
+    fs::remove_dir_all(p.0.join("test-data/contrib/author-2/workdir/src/example")).unwrap();
+    let lib = p.test(&library, 0);
     assert!(
         lib.contains("kio test") && lib.contains("kio build js"),
         "{lib}"
@@ -187,7 +199,11 @@ fn contribution_layout_is_checked_even_outside_named_cases() {
         ("workdir/nested/dep.dep.kio", "", "self-contained"),
         ("workdir/out/invalid.dep.kio", "", "self-contained"),
         ("workdir/host.py", "", "regular .kio source"),
-        ("workdir/io.kio", "read_ascii_line ()", "input.stdin"),
+        (
+            "workdir/src/out/io.kio",
+            "read_ascii_line ()",
+            "input.stdin",
+        ),
         ("run.check-only", "", "unexpected entry"),
         ("run.sh", "exit 1", "multiple execution files"),
         ("workdir/out/expected.exit", "0", "unexpected case root"),

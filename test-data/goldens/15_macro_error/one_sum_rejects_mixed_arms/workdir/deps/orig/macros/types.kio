@@ -1,0 +1,5 @@
+/// Host types for the macro library.
+mod types;
+
+/// Boolean values shared by control and predicate libraries.
+host type Bool role(bool);

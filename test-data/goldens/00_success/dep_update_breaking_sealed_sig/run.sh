@@ -61,7 +61,7 @@ $(cat "$lock")"
 sig_a=$(grep 'sig ' "$lock") || fail "lockfile recorded no sig at A"
 
 # --- Commit B: sealed v2 dropping the `second` export (breaking). ---
-cp "$scratch/library/commitB/greet.kio" "$src/greet.kio" || fail "cannot apply B greet"
+cp "$scratch/library/commitB/greet.kio" "$src/src/greet.kio" || fail "cannot apply B greet"
 cp "$scratch/library/commitB/greetlib.sig.kio" "$src/greetlib.sig.kio" || fail "cannot apply B sig"
 (
   cd "$src" || exit 1
@@ -113,6 +113,9 @@ grep -q "commit \"$sha_b\";" "$lock" \
 $(cat "$lock")"
 [ "$sig_a" != "$(grep 'sig ' "$lock")" ] \
   || fail "--allow-breaking did not advance the recorded sig digest"
+
+git diff --no-index --ignore-cr-at-eol -- "$scratch/library/commitB/greet.kio" deps/orig/greetlib/greet.kio >&2 \
+  || fail "did not materialize greetlib at commit B"
 
 # --- Build + run the consumer against the re-pinned dependency, to
 # confirm commit B materializes and the consumer links against it (it

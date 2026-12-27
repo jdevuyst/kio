@@ -15,7 +15,7 @@ fn completion_uses_the_selected_operator_handler_at_each_operand() {
         )
     };
     let provider_a = provider("A");
-    let owner = dir.write("pkg/ops.kio", &provider_a);
+    let owner = dir.write("src/pkg/ops.kio", &provider_a);
     let owner_uri = path_to_file_uri(&owner);
     let header="mod pkg/main; import pkg/ops {type A; type B; op _ @@ ._ as _ %% ._; op_var [* *] as [# #]}
         fn keep[T](_left: B, right: . -> T) -> T { right() }
@@ -25,7 +25,7 @@ fn completion_uses_the_selected_operator_handler_at_each_operand() {
         op_var [% %] { foldr1 next end }
         fn run(candidate_a:A,candidate_b:B) -> A { ";
     let initial = format!("{header}candidate_a }}");
-    let file = dir.write("pkg/main.kio", &initial);
+    let file = dir.write("src/pkg/main.kio", &initial);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));

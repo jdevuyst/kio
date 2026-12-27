@@ -46,9 +46,9 @@ private def name : Variance → String
 private def writeCase (root : System.FilePath) (label input : String) (ok : Bool) : IO Unit := do
   let dir := root / ("positivity-" ++ label)
   if ← dir.pathExists then throw (IO.userError s!"duplicate positivity case {label}")
-  IO.FS.createDirAll dir
+  IO.FS.createDirAll (dir / "src")
   IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
-  IO.FS.writeFile (dir / "api.kio") ("mod api;\n" ++ input ++ "\n")
+  IO.FS.writeFile (dir / "src" / "api.kio") ("mod api;\n" ++ input ++ "\n")
   IO.FS.writeFile (dir / "expected.exit") (if ok then "0\n" else "16\n")
   unless ok do IO.FS.writeFile (dir / "expected.diagnostic") "strictly positive position\n"
 

@@ -91,7 +91,7 @@ test-data/castles/<name>/
   README.md
   workdir/
     <pkg>.pkg.kio        # package file, carrying the build { ... } block
-    ...                  # the regular-module tree that provides main
+    src/                 # the castle’s modules, including main
   run.args
   expected.stdout
   expected.stderr.ignore
@@ -99,11 +99,8 @@ test-data/castles/<name>/
   input.stdin            # present iff the package reads stdin
 ```
 
-The package's regular module tree lives **directly under `workdir/`**
-(e.g. `workdir/<pkg>.pkg.kio`, `workdir/maze/world.kio`). There is no
-`src/` subdirectory and no `<pkg>.downstream.kio` file — those are not
-Kio conventions. Match the direct-child package shape described by the
-castle corpus contract.
+Keep the package file at `workdir/<pkg>.pkg.kio`. A module named
+`maze/world` belongs in `workdir/src/maze/world.kio`.
 
 The case runs through the same [native case](../../../ci/src/checks/cases.rs)
 harness as goldens and POCs, so the shared per-case marker menu and
@@ -147,7 +144,8 @@ Do these in order. Steps 1–3 are mandatory reading before you touch any
 
    ```sh
    ls test-data/poc/
-   ls test-data/poc/*/workdir/*.kio
+   ls test-data/poc/*/workdir/*.pkg.kio
+   git ls-files 'test-data/poc/*/workdir/src/*.kio'
    ```
 
    Summarize which freestanding packages and modules are currently
@@ -190,11 +188,10 @@ Do these in order. Steps 1–3 are mandatory reading before you touch any
    `out/docs-md/` pages as the builder-facing API reference.
    When you add the castle's own `<local>.dep.kio` (e.g. depending on
    `macros` or another POC package), run `kio dep fetch` in the castle
-   `workdir` and **commit** the materialized `<local>/…` tree it writes:
-   a consumer ships its dependency's materialized closure, so the castle
-   source includes the committed re-rooted tree (this is what lets a fresh
-   checkout build the castle with no fetch step). The repo-lint
-   `dep-materialization` gate checks that the tree is committed. The castle
+   `workdir` and commit both `deps/orig/<local>/` and
+   `deps/remapped/<local>/`. The first lets contributors remap offline.
+   The second lets a fresh checkout build without a fetch step.
+   The repo-lint `dep-materialization` gate checks both trees. The castle
    source check verifies its contents. To refresh the castle, run
    `kio-ci test update-sources castles/NAME` and review the changes. Nested dependencies stay materialized-only: a depended-on POC
    that itself declares dependencies already ships its own committed
@@ -222,7 +219,7 @@ Do these in order. Steps 1–3 are mandatory reading before you touch any
      the program models or computes, the shape of `input.stdin` and
      where any fixture seed appears, what stdout means, and a final
      "What this adds to the corpus" paragraph naming the diversity.
-   - `workdir/<pkg>.pkg.kio` plus the regular-module tree that provides
+   - `workdir/<pkg>.pkg.kio` plus the `workdir/src/` tree that provides
      `main`. Write **natural** Kio — qualified imports by default, `pub`
      only for intentional exports, `&` for products. Declare POC package
      dependencies per step 4 when reusing POC code.

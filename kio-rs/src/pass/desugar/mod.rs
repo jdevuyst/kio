@@ -8530,7 +8530,7 @@ next
     fn projected_sequence_desugar(src: &str) -> Result<Module<Desugared>, Error> {
         let mut module = parsed(src);
         let provider = parsed(include_str!(
-            "../../../../test-data/poc/macros/workdir/sequence.kio"
+            "../../../../test-data/poc/macros/workdir/src/sequence.kio"
         ));
         let module_file = format!("{}.kio", module.path.segments.join("/"));
         let scope = crate::pass::surface_registry::PackageBlockScope::from_modules(&[

@@ -22,7 +22,7 @@ break the grammar or introduce a surface macro. Use
 
 The generator looks up `macro-library` in the [POC index](../../../test-data/meta/poc.tsv)
 in the checkout it was built from. It reads the support modules from that
-package's `workdir/` and takes one snapshot before the
+package's `workdir/src/` and takes one snapshot before the
 workers start. Keep that checkout available and use the same fixture
 revision when replaying a seed. A missing input stops generation before
 any case is written.
@@ -42,8 +42,8 @@ Each case has exactly one of the three `run.*` files shown below.
 <batch>/<NN_category>/prog_<n>/
   workdir/                     # directory where the case commands run
     prog.pkg.kio               # five targets; invoked control probes declare all eight
-    prog.kio                   # mod prog; generated host mirror + helpers + fn gen(...)
-    *.kio                      # macro support files in surface-mode cases
+    src/prog.kio               # mod prog; generated host mirror + helpers + fn gen(...)
+    src/*.kio                  # macro support files in surface-mode cases
   run.check-only               # invalid frontend input: check the predicted rejection
   run.args                     # accepted program with a generated runner protocol
   run.observe                  # valid I32 results: capture execution, then kio test

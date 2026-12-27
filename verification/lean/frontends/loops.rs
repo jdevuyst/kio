@@ -76,7 +76,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
         observe(bins.full, &case, BUILD, 0, "", &[])?;
         let emitted = case.join("out/prime");
         observe(bins.prime, &emitted, CHECK, 0, "", &[])?;
-        let module = emitted.join("api.kio");
+        let module = emitted.join("src/api.kio");
         fs::write(&module, read(&module)? + "\n" + &claims)?;
         compare(&emitted)?;
     }

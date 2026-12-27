@@ -2,7 +2,7 @@
 set -u
 
 scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
+cp -R workdir/app.pkg.kio workdir/src "$scratch/" || exit 1
 cd "$scratch" || exit 1
 
 # True iff `$@`'s stderr mentions the contract-staleness warning.
@@ -46,7 +46,7 @@ expect_exit 0 "$KIO_BIN" sig commit
 
 # (silent) Only a nonbreaking unrecorded drift (a new export): no
 # advisory.
-printf 'mod api;\n\npub fn serve() -> . { () }\n\npub fn more() -> . { () }\n' > api.kio
+printf 'mod api;\n\npub fn serve() -> . { () }\n\npub fn more() -> . { () }\n' > src/api.kio
 if warns "$KIO_BIN" check; then
   printf 'a nonbreaking unrecorded drift must not warn\n' >&2
   cat warn.err >&2
@@ -55,7 +55,7 @@ fi
 
 # (warns) An unrecorded BREAKING change (drop the sealed export
 # `serve`): `kio check` AND `kio build` warn on stderr but still exit 0.
-printf 'mod api;\n\npub fn other() -> . { () }\n' > api.kio
+printf 'mod api;\n\npub fn other() -> . { () }\n' > src/api.kio
 warns "$KIO_BIN" check || {
   # shellcheck disable=SC2016
   printf '`kio check` must warn on an unrecorded breaking change\n' >&2

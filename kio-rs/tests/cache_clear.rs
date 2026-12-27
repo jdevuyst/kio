@@ -54,6 +54,149 @@ fn sample() -> (TempPkg, PathBuf) {
 }
 
 #[test]
+fn clear_matches_the_artifact_preview_and_keeps_unrelated_files() {
+    let (pkg, root) = sample();
+    let artifacts = root.join("artifacts");
+    fs::create_dir(&artifacts).unwrap();
+    let marker = artifacts.join(".kio-cache.json");
+    fs::write(&marker, r#"{"format":"kio-disposable-cache-v1","layout":"target-trees-v1","description":"temporary entries"}"#).unwrap();
+    let notes = artifacts.join("notes.txt");
+    fs::write(&notes, "keep").unwrap();
+    for with_entry in [false, true] {
+        let entry = artifacts.join("js/blob");
+        if with_entry {
+            fs::create_dir_all(&entry).unwrap();
+            fs::write(entry.join("file"), "cached").unwrap();
+        }
+        let (preview, _) = cache_cli(&pkg, &["clear", "pkg/artifacts", "--dry-run"], 0);
+        assert!(
+            preview.contains(if with_entry {
+                "would remove 1 "
+            } else {
+                "already empty"
+            }),
+            "{preview}"
+        );
+        assert_eq!(entry.exists(), with_entry);
+        let (report, _) = cache_cli(&pkg, &["clear", "pkg/artifacts"], 0);
+        assert!(
+            report.contains(if with_entry {
+                "cleared 1 "
+            } else {
+                "already empty"
+            }),
+            "{report}"
+        );
+        assert!(!entry.exists());
+        assert_eq!(fs::read_to_string(&notes).unwrap(), "keep");
+        assert!(marker.is_file());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn clear_keeps_links_inside_a_marked_file_cache() {
+    let (pkg, root) = sample();
+    let original = pkg.path().join("original");
+    fs::write(&original, "keep").unwrap();
+    let link = root.join("typed/link");
+    std::os::unix::fs::symlink(&original, &link).unwrap();
+    cache_cli(&pkg, &["clear", "pkg/typed"], 0);
+    assert!(!root.join("typed/recent").exists());
+    assert_eq!(fs::read_link(&link).unwrap(), original);
+    assert_eq!(fs::read_to_string(&original).unwrap(), "keep");
+}
+
+#[cfg(unix)]
+#[test]
+fn all_cache_commands_accept_a_configured_link_with_or_without_a_trailing_slash() {
+    for location in [".cache", ".cache/", ".cache/."] {
+        let (pkg, root) = sample();
+        let store = pkg.path().join("store");
+        fs::rename(&root, &store).unwrap();
+        std::os::unix::fs::symlink(&store, &root).unwrap();
+        write_pkg(pkg.path(), &format!("  cache \"{location}\";\n"));
+        let (info, _) = cache_cli(&pkg, &["info", "pkg"], 0);
+        assert!(info.contains("pkg/typed"), "{info}");
+        let (path, _) = cache_cli(&pkg, &["path", "pkg/typed"], 0);
+        assert_eq!(
+            fs::canonicalize(path.trim()).unwrap(),
+            fs::canonicalize(store.join("typed")).unwrap()
+        );
+        cache_cli(&pkg, &["gc", "pkg", "--dry-run"], 0);
+        cache_cli(&pkg, &["clear", "pkg"], 0);
+        assert_eq!(fs::read_link(&root).unwrap(), store);
+        assert!(store.is_dir());
+        assert!(!store.join("typed/recent").exists());
+    }
+}
+
+#[test]
+fn family_and_marker_names_follow_native_lookup() {
+    let (pkg, root) = sample();
+    let artifacts = root.join("ARTIFACTS");
+    fs::create_dir(&artifacts).unwrap();
+    let marker = artifacts.join(".kio-cache.json");
+    fs::write(&marker, r#"{"format":"kio-disposable-cache-v1","layout":"target-trees-v1","description":"temporary entries"}"#).unwrap();
+    let notes = artifacts.join("notes.txt");
+    fs::write(&notes, "keep").unwrap();
+    let alias = root.join("artifacts").exists();
+    if !alias {
+        fs::create_dir(root.join("artifacts")).unwrap();
+        fs::copy(&marker, root.join("artifacts/.kio-cache.json")).unwrap();
+    }
+    let (report, _) = cache_cli(&pkg, &["info", "pkg/artifacts"], 0);
+    assert!(report.contains("pkg/artifacts"), "{report}");
+    cache_cli(&pkg, &["clear", "pkg/artifacts"], 0);
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "keep");
+    if !alias {
+        cache_cli(&pkg, &["clear", "pkg/ARTIFACTS"], 0);
+        assert!(!artifacts.exists());
+    }
+
+    let marker = root.join("typed/.kio-cache.json");
+    let other = root.join("typed/.KIO-CACHE.JSON");
+    fs::rename(&marker, &other).unwrap();
+    let same = marker.exists();
+    if !same {
+        mark(&root.join("typed"));
+    }
+    cache_cli(&pkg, &["gc", "pkg/typed", "--max-size=0B"], 0);
+    assert!(marker.is_file());
+    assert_eq!(other.exists(), same);
+    assert!(!root.join("typed/recent").exists());
+}
+
+#[test]
+fn cleanup_preserves_the_path_used_to_open_the_store() {
+    let (pkg, root) = sample();
+    write_pkg(pkg.path(), "  cache \".cache/typed/..\";\n");
+    for args in [&["clear", "pkg", "--dry-run"][..], &["clear", "pkg"]] {
+        let (_, error) = cache_cli(&pkg, args, 1);
+        assert!(
+            error.contains("typed") && error.contains("cache"),
+            "{error}"
+        );
+        assert!(root.join("typed/recent").is_file());
+    }
+}
+
+#[test]
+fn gc_uses_the_directory_age_for_temporary_artifacts() {
+    let (pkg, root) = sample();
+    let artifacts = root.join("artifacts");
+    let entry = artifacts.join("js/entry.tmp.fresh");
+    fs::create_dir_all(&entry).unwrap();
+    fs::write(artifacts.join(".kio-cache.json"), r#"{"format":"kio-disposable-cache-v1","layout":"target-trees-v1","description":"temporary entries"}"#).unwrap();
+    fs::File::create(entry.join("manifest.txt"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    cache_cli(&pkg, &["gc", "pkg/artifacts", "--max-age=1d"], 0);
+    assert!(entry.is_dir());
+}
+
+#[test]
 fn validate_every_selector_and_budget_before_mutation() {
     let (pkg, root) = sample();
     for args in [

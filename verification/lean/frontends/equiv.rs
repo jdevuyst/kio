@@ -10,9 +10,10 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
     replay(&w.build.join("equiv-replay"), kio)?;
     let root = w.build.join("residual-claims");
     fs::create_dir(&root)?;
+    fs::create_dir(root.join("src"))?;
     fs::write(root.join("law.pkg.kio"), "pkg law;\nbuild { cache (); }\n")?;
     fs::write(
-        root.join("law.kio"),
+        root.join("src/law.kio"),
         r#"mod law;
 import __intrinsics__;
 host type Bool role(bool);
@@ -247,6 +248,7 @@ fn product_probes(w: &Workspace<'_>, kio: &Path) -> Result {
 
 fn faults(dir: &Path, kio: &Path, table: &Path) -> Result {
     fs::create_dir(dir)?;
+    fs::create_dir(dir.join("src"))?;
     fs::write(dir.join("app.pkg.kio"), "pkg app;\n")?;
     let header = r#"mod main;
 import __comptime__;
@@ -281,7 +283,7 @@ equiv timing(ct: __Comptime__) {
             };
             writeln!(source, "  {arm};")?;
         }
-        fs::write(dir.join("main.kio"), source + "}\n")?;
+        fs::write(dir.join("src/main.kio"), source + "}\n")?;
         let out = Command::new(kio)
             .args(TEST)
             .current_dir(dir)
@@ -305,7 +307,9 @@ equiv timing(ct: __Comptime__) {
             };
             out.status.code() == Some(16)
                 && errors.len() == 1
-                && errors[0].starts_with(&format!("main.kio:{line}:{col}: error[totality-error]: "))
+                && errors[0].starts_with(&format!(
+                    "src/main.kio:{line}:{col}: error[totality-error]: "
+                ))
                 && errors[0].ends_with(&format!("(root={size}, current={size}, next={size})"))
         };
         if !ok {
@@ -324,12 +328,13 @@ equiv timing(ct: __Comptime__) {
 
 fn replay(dir: &Path, kio: &Path) -> Result {
     fs::create_dir(dir)?;
+    fs::create_dir(dir.join("src"))?;
     fs::write(
         dir.join("probe.pkg.kio"),
         "pkg probe;\nbuild { cache \"out/cache/\"; }\nbridge { client; provider; }\n",
     )?;
     fs::write(
-        dir.join("client.kio"),
+        dir.join("src/client.kio"),
         r#"mod client;
 import provider as q;
 import provider { fn answer as renamed; fn delayed as callback }
@@ -345,7 +350,7 @@ equiv shadow(renamed: .) { renamed; renamed; }
         fancy_regex::Regex::new(r"(?m)^equiv-cache: (hit|miss) [a-f0-9]{64} client\.(\w+)")?;
     for (flag, status) in [("t", 0), ("f", 50)] {
         fs::write(
-            dir.join("provider.kio"),
+            dir.join("src/provider.kio"),
             r#"mod provider;
 host type Bool role(bool);
 fn hidden() -> Bool { .%s[Bool] }
@@ -491,7 +496,14 @@ equiv {name}(observe: {observer}, {params}, _second: H0) {{
         } else {
             (50, "fail")
         };
-        let output = observe(kio, dir, TEST, status, "", &[])?;
+        let output = observe(
+            kio,
+            dir,
+            &["test", "--no-cache", "main.kio"],
+            status,
+            "",
+            &[],
+        )?;
         for name in names {
             if !output.contains(&format!("{word} equiv `{name}` in main")) {
                 return Err(format!("opening {change}: {name}\n{output}").into());

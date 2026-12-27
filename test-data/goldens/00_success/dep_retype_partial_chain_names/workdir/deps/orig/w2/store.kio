@@ -1,0 +1,9 @@
+mod store;
+
+pub type { A: . { pub mk; pub get } }
+
+pub type { B: . { pub mk; pub get } }
+
+pub fn make_a() -> A { A.mk(()) }
+
+pub fn make_b() -> B { B.mk(()) }

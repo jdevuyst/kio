@@ -205,11 +205,11 @@ fn save(dir: &Path, catalog: &Catalog) -> Result<()> {
 }
 
 fn load_at(base: &Path, url: &str, now: u64, dry_run: bool) -> Result<Catalog> {
-    let repo = store::mirror(base, url);
-    let parent = repo.parent().unwrap();
-    if parent.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
-        return Err(Error::io("expected a regular directory for the Git cache"));
+    let (parent, repo) = store::repository_paths(base, url)?;
+    if !dry_run {
+        crate::output_layout::Layout::validate_downloads(None, base).map_err(Error::io)?;
     }
+    let parent = parent.as_path();
     let mut refresh_lock = None;
     let mut cached = match repo.symlink_metadata() {
         Ok(m) if m.is_dir() => {
@@ -374,13 +374,30 @@ mod tests {
         assert_eq!(catalog.templates["t"].body, "One\nTwo\n");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn catalog_rejects_a_linked_download_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("licenses");
+        publish(
+            &source,
+            "---\nspdx-id: T\ntitle: Test\nhidden: false\n---\n\nOne\n",
+        );
+        let target = dir.path().join("other");
+        fs::create_dir(&target).unwrap();
+        let cache = dir.path().join("git-deps");
+        std::os::unix::fs::symlink(&target, &cache).unwrap();
+        assert!(load_at(&cache, source.to_str().unwrap(), DAY, false).is_err());
+        assert_eq!(fs::read_dir(target).unwrap().count(), 0);
+    }
+
     #[test]
     fn offline_use_and_failed_refresh_never_advance_the_success_clock() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("licenses");
         let cache = dir.path().join("cache");
         let url = source.to_str().unwrap();
-        let repo = store::mirror(&cache, url);
+        let (_, repo) = store::repository_paths(&cache, url).unwrap();
         let snapshot = |day: u64, dry_run| load_at(&cache, url, day * DAY, dry_run);
         assert!(snapshot(0, false).is_err());
         assert!(!repo.exists());

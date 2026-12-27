@@ -91,11 +91,11 @@ bridge {
 }
 ```
 
-The module declares the host capabilities it needs as `host` declarations, and
-the submodule at `hello/main.kio` reaches them with an `import`.
+Create a directory named `src` beside the package file. Put the host
+declarations in `src/hello.kio`.
 
 ```kio {file}
-// hello.kio
+// src/hello.kio
 mod hello;
 
 host type String role(str);
@@ -109,8 +109,10 @@ host fn print(p0: String);
 such as `print`'s parameter, determines the carrier of an unannotated string.
 The host also supplies `print`, which accepts values of that type.
 
+Create `src/hello/main.kio`. This submodule imports the host declarations.
+
 ```kio {file}
-// hello/main.kio
+// src/hello/main.kio
 mod hello/main;
 
 import hello {type String; fn print}
@@ -174,9 +176,12 @@ read it as *the body of `pub fn main() { ... }` in a module whose host supplies 
 
 ## Chapter 2 — Inside a module
 
-The hello-world's `hello/main.kio` is a **module**. A module is a `.kio` source file with a `mod` declaration at the top, optional `import` statements pulling names into scope, and a sequence of definitions — types, functions, operators. Modules group definitions; the *package* groups modules.
+The hello-world's `src/hello/main.kio` is a **module**. A module is a `.kio` source file with a `mod` declaration at the top, optional `import` statements pulling names into scope, and a sequence of definitions — types, functions, operators. Modules group definitions and the *package* groups modules.
 
-The `mod hello/main;` line says "this file is the module at path `hello/main`." The path mirrors the directory layout: `hello/main.kio` is the module `hello/main`; `hello/util/string.kio` would be `hello/util/string`.
+The `mod hello/main;` line names the module by its path inside `src/`,
+without the `.kio` suffix. A file at `src/hello/util/string.kio` would
+declare `mod hello/util/string;`. Use the same module path in imports
+and in the package's `bridge` block.
 
 ### Import statements
 
@@ -244,10 +249,10 @@ Kio gets its numbers, strings and Booleans from the host. A `role`
 annotation tells Kio which literals a host type accepts. The package's
 `bridge` block tells the host which declarations to supply.
 
-Recall `hello.kio`:
+Recall `src/hello.kio`:
 
 ```kio {variant=module}
-// hello.kio
+// src/hello.kio
 mod hello;
 
 host type String role(str);
@@ -266,11 +271,11 @@ roleless host type may still be parameterized, such as `host type Array[A];`;
 `host type Array[A] role(i32);` is rejected.
 
 To try the next examples, start a separate package in an empty
-directory. Create `arith.kio` with these declarations. The `i32` role
+directory. Create `src/arith.kio` with these declarations. The `i32` role
 lets us use integer literals where an `Int` is expected.
 
 ```kio {variant=module}
-// arith.kio
+// src/arith.kio
 mod arith;
 
 host type Int role(i32);
@@ -284,7 +289,7 @@ host fn int_to_string(p0: Int) -> String;
 host fn print(p0: String);
 ```
 
-The package file admits that module's surface by listing it in `bridge`:
+At the package root, create `arith.pkg.kio` and list the module in `bridge`.
 
 ```kio {variant=package}
 // arith.pkg.kio
@@ -355,7 +360,7 @@ For a generic function requiring two values of the same type,
 See [literal types and local inference](../guides/typechecking.md#literal-types-and-local-inference)
 for aliases, source scope, conflicts and editor repairs.
 
-We'll use `arith.kio` for the next examples. Add the functions below
+We'll use `src/arith.kio` for the next examples. Add the functions below
 after the host declarations. The host provides `add`, `int_to_string`
 and `print`. In Chapter 4 we'll add a library for control flow.
 
@@ -475,7 +480,8 @@ Run this command in the same directory.
 kio dep fetch
 ```
 
-Kio downloads the library into `macros/` and records the revision in
+Kio saves the original modules in `deps/orig/macros/`, prepares the
+modules you'll import in `deps/remapped/macros/` and records the revision in
 `macros.lock.kio`. The [library guide](../guides/using-libraries.md#the-minimal-dependency-workflow)
 explains what to commit and how to use a local checkout instead.
 
@@ -493,7 +499,7 @@ bridge {
 }
 ```
 
-In `arith.kio`, put these imports right after `mod arith;`. They bring in
+In `src/arith.kio`, put these imports right after `mod arith;`. They bring in
 the Boolean type and two macros. Kio expands the macros at compile time.
 Only the module that declares the host type needs a bridge entry here.
 

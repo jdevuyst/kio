@@ -12141,7 +12141,7 @@ pub fn keep_right(value: Shared) -> Shared { value }
     #[test]
     fn inferred_fn_expr_partial_result_adapts_inline_and_let_bound_paths() {
         let routed = full_pipeline_to_routed(&[(
-            "test",
+            "test.kio",
             "mod test; host type N; fn consume(value: [B] (B & B) -> B) -> . { () } fn inline() -> . { consume(.(_seed: .)[B] { .(left: B, _right: B) -> B { left } }(())) } fn bound() -> . { let value = .(_seed: .)[B] { .(left: B, _right: B) -> B { left } }(()); consume(value) }",
         )]);
 
@@ -12158,7 +12158,7 @@ pub fn keep_right(value: Shared) -> Shared { value }
     #[test]
     fn anonymous_fn_return_tracks_let_bound_and_called_partial_results() {
         let routed = full_pipeline_to_routed(&[(
-            "test",
+            "test.kio",
             "mod test; host type N; fn consume(value: [B] (B & B) -> B) -> . { () } fn inferred() -> . { consume(.(_outer: .) { let f = .(_seed: .)[B] { .(left: B, _right: B) -> B { left } }(()); f }(())) } fn explicit() -> . { consume(.(_outer: .) -> [B] (B & B) -> B { let f = .(_seed: .)[B] { .(left: B, _right: B) -> B { left } }(()); f }(())) } fn called() -> . { consume(.(_outer: .) { let make = .(_seed: .)[B] { .(left: B, _right: B) -> B { left } }; make(()) }(())) }",
         )]);
 
@@ -12193,7 +12193,7 @@ pub fn keep_right(value: Shared) -> Shared { value }
     #[test]
     fn inferred_fn_expr_returned_parameter_keeps_checked_callable_abi() {
         let routed = full_pipeline_to_routed(&[(
-            "test",
+            "test.kio",
             "mod test; host type N; fn consume(value: [B] (B & B) -> B) -> . { () } fn caller() -> . { let source = .[B](left: B, _right: B) -> B { left }; consume(.(f: [B] (B & B) -> B) { f }(source)) }",
         )]);
         let args = first_low_module_call(&routed_fn(&routed, "test", "caller").body, "consume")

@@ -82,14 +82,14 @@ fn every_identifier_word_violation_repairs_the_current_version() {
     ] {
         let source = format!("mod pkg/main;\npub fn {invalid}() -> . {{ () }}\n");
         let expected = format!("mod pkg/main;\npub fn {valid}() -> . {{ () }}\n");
-        assert_local_repair("value", &source, &expected, valid, "pkg/main.kio", &[]);
+        assert_local_repair("value", &source, &expected, valid, "src/pkg/main.kio", &[]);
     }
     assert_local_repair(
         "type",
         "mod pkg/main;\npub type Foo_Bar = .;\n",
         "mod pkg/main;\npub type Foo_bar = .;\n",
         "Foo_bar",
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         &[],
     );
     assert_local_repair(
@@ -97,7 +97,7 @@ fn every_identifier_word_violation_repairs_the_current_version() {
         "mod pkg/main;\npub type { Foo_Bar: .; };\n",
         "mod pkg/main;\npub type { Foo_bar: .; };\n",
         "Foo_bar",
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         &[],
     );
 }
@@ -109,7 +109,7 @@ fn name_repairs_cover_module_and_package_headers() {
         "mod pkg/foo_123;\n",
         "mod pkg/foo123;\n",
         "foo123",
-        "pkg/foo123.kio",
+        "src/pkg/foo123.kio",
         &[],
     );
     assert_local_repair(
@@ -118,7 +118,7 @@ fn name_repairs_cover_module_and_package_headers() {
         "pkg foo123;\n",
         "foo123",
         "foo123.pkg.kio",
-        &[("foo123.kio", "mod foo123;\n")],
+        &[("src/foo123.kio", "mod foo123;\n")],
     );
 }
 
@@ -132,10 +132,10 @@ fn dependency_local_name_repairs_keep_the_exact_filename_identity() {
         "foo123.dep.kio",
         &[
             ("pkg.pkg.kio", "pkg pkg;\n"),
-            ("pkg.kio", "mod pkg;\n"),
+            ("src/pkg.kio", "mod pkg;\n"),
             ("provider/provider.pkg.kio", "pkg provider;\n"),
-            ("provider/provider.kio", "mod provider;\n"),
-            ("foo123/main.kio", "mod foo123/main;\n"),
+            ("provider/src/provider.kio", "mod provider;\n"),
+            ("deps/remapped/foo123/main.kio", "mod foo123/main;\n"),
         ],
     );
 }
@@ -151,7 +151,7 @@ fn a_token_local_name_repair_does_not_rename_other_namespaces_or_text() {
         "pub fn text() -> Str { \"Foo\" }\n",
     );
     let expected = source.replacen("fn Foo(", "fn foo(", 1);
-    assert_local_repair("value", source, &expected, "foo", "pkg/main.kio", &[]);
+    assert_local_repair("value", source, &expected, "foo", "src/pkg/main.kio", &[]);
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn invalid_name_repairs_withhold_collisions_and_letterless_guesses() {
     ] {
         let dir = TempDir::new("identifier-repair-withheld");
         dir.write_pkg_root_package();
-        let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+        let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
         lsp.send_notification("textDocument/didOpen",
@@ -185,7 +185,7 @@ fn marked_type_and_numbered_words_are_valid_without_a_naming_action() {
     let invalid_source = source.replace("_Foo", "_FooBar");
     let dir = TempDir::new("identifier-valid-roles");
     dir.write_pkg_root_package();
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", &invalid_source));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", &invalid_source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     lsp.send_notification(

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
-cp workdir/*.kio "$work/"
+cp -R workdir/*.pkg.kio workdir/src "$work/"
 cd "$work"
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
@@ -9,10 +9,10 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-const source = readFileSync('main.kio', 'utf8');
-const provider = readFileSync('provider.kio', 'utf8');
-const uri = pathToFileURL(resolve('main.kio')).href;
-const providerUri = pathToFileURL(resolve('provider.kio')).href;
+const source = readFileSync('src/main.kio', 'utf8');
+const provider = readFileSync('src/provider.kio', 'utf8');
+const uri = pathToFileURL(resolve('src/main.kio')).href;
+const providerUri = pathToFileURL(resolve('src/provider.kio')).href;
 const child = spawn(process.env.KIO_BIN, ['lsp'], { stdio: ['pipe', 'pipe', 'inherit'] });
 const closed = new Promise(resolve => child.on('close', resolve));
 const hardTimeout = setTimeout(() => child.kill('SIGKILL'), 30000);
@@ -100,15 +100,15 @@ try {
   expectOnly(await completion(), 'alternate');
   close(providerUri);
   expectOnly(await completion(), 'chosen');
-  unlinkSync('provider.kio');
+  unlinkSync('src/provider.kio');
   const removed = await completion();
   assert.equal(removed.isIncomplete, true);
   assert.deepEqual(removed.items, []);
   // The suffix alone is valid, but this file cannot declare `provider`
-  // relative to the owning package root.
-  mkdirSync('nested');
-  writeFileSync('nested/provider.kio', provider);
-  const nestedUri = pathToFileURL(resolve('nested/provider.kio')).href;
+  // relative to the source directory of this package.
+  mkdirSync('src/nested');
+  writeFileSync('src/nested/provider.kio', provider);
+  const nestedUri = pathToFileURL(resolve('src/nested/provider.kio')).href;
   send('textDocument/didChange', { textDocument: { uri, version: 2 }, contentChanges: [{ text: source }] });
   await waitFor(async () => notifications, notes => notes.some(message => message.method === 'textDocument/publishDiagnostics' && message.params.uri === nestedUri && message.params.diagnostics.some(d => d.severity === 1)));
   const misplaced = await completion();

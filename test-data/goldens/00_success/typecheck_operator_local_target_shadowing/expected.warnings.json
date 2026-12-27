@@ -2,7 +2,7 @@
   "typecheck_operator_local_target_shadowing": {
     "reason": "The parameter must have the same spelling as the operator implementation. The expression resolves the declared operator target.",
     "source": [
-      ["main.kio", "LocalBinding", 84, 89]
+      ["src/main.kio", "LocalBinding", 84, 89]
     ]
   }
 }

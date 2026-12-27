@@ -46,7 +46,11 @@ delays.
    the ordinary parser. No previously selected diagnostic is replayed.
 2. A successful [source walk](../../../kio-rs/src/package_collection.rs)
    can supply a receipt for a later check. The receipt witnesses that
-   the source bytes and paths passed the parser. The [check](../../../kio-rs/src/cmd/check.rs)
+   the source bytes and paths passed the parser. For packages, both
+   walks use the same [membership rules](../../../kio-rs/src/file_kind/sources.rs).
+   The module inputs are the files under `src/` and the remapped trees of
+   declared dependencies. Editing `deps/orig/` alone leaves them unchanged.
+   The [check](../../../kio-rs/src/cmd/check.rs)
    reads the current files, compares their complete fingerprint, parses
    the manifest and checks the physical output layout again. A layout
    failure returns to the ordinary walk to preserve error ordering.

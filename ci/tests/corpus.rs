@@ -97,6 +97,19 @@ fn every_execution_file_excludes_every_other_one() {
 }
 
 #[test]
+fn package_source_directories_do_not_hide_nested_manifests() {
+    for prefix in ["src/out", "src/target", "deps/remapped/lib/out"] {
+        let f = Fixture::new("run.args");
+        f.put("workdir/app.pkg.kio", HOST);
+        f.put("workdir/lib.dep.kio", "dep lib;");
+        f.put("workdir/out/other.pkg.kio", HOST);
+        assert_eq!(f.inspect().unwrap().shape, Shape::Exact("app".into()));
+        f.put(&format!("workdir/{prefix}/nested.pkg.kio"), HOST);
+        f.error("Multiple");
+    }
+}
+
+#[test]
 fn bad_execution_contracts_cannot_silently_disappear() {
     let f = Fixture::new("run.args");
     f.error("regular top-level");

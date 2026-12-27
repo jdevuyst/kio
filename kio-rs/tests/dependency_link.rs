@@ -86,7 +86,7 @@ fn write_library(root: &Path) {
         "pkg lib;\n\nbridge {\n  lib;\n}\n",
     );
     write(
-        &root.join("lib/lib.kio"),
+        &root.join("lib/src/lib.kio"),
         "mod lib;\n\npub fn helper[A](x: A) -> A { x }\n",
     );
 }
@@ -110,7 +110,7 @@ fn consumer_depending_on_local_library_typechecks() {
         "dep lib;\n\nsource {\n  path \"../lib/lib.pkg.kio\";\n}\n",
     );
     write(
-        &root.join("consumer/main.kio"),
+        &root.join("consumer/src/main.kio"),
         "mod main;\n\nimport lib/lib { fn helper }\n\npub fn run[A](x: A) -> A { helper(x) }\n",
     );
 
@@ -149,11 +149,11 @@ fn intra_dependency_import_resolves_after_rerooting() {
         "pkg dep;\n\nbridge {\n  core;\n  helper;\n}\n",
     );
     write(
-        &root.join("dep/core.kio"),
+        &root.join("dep/src/core.kio"),
         "mod core;\n\nimport helper { fn h }\n\npub fn run[A](x: A) -> A { h(x) }\n",
     );
     write(
-        &root.join("dep/helper.kio"),
+        &root.join("dep/src/helper.kio"),
         "mod helper;\n\npub fn h[A](x: A) -> A { x }\n",
     );
 
@@ -166,7 +166,7 @@ fn intra_dependency_import_resolves_after_rerooting() {
         "dep dep;\n\nsource {\n  path \"../dep/dep.pkg.kio\";\n}\n",
     );
     write(
-        &root.join("consumer/main.kio"),
+        &root.join("consumer/src/main.kio"),
         "mod main;\n\nimport dep/core { fn run }\n\npub fn use_it[A](x: A) -> A { run(x) }\n",
     );
 
@@ -205,13 +205,13 @@ fn dependency_name_colliding_with_local_module_is_a_dep_error() {
         "dep lib;\n\nsource {\n  path \"../lib/lib.pkg.kio\";\n}\n",
     );
     write(
-        &root.join("consumer/main.kio"),
+        &root.join("consumer/src/main.kio"),
         "mod main;\n\npub fn run[A](x: A) -> A { x }\n",
     );
     // A local module `lib` whose first segment collides with the
     // dependency's local name.
     write(
-        &root.join("consumer/lib.kio"),
+        &root.join("consumer/src/lib.kio"),
         "mod lib;\n\npub fn local_thing[A](x: A) -> A { x }\n",
     );
 
@@ -245,7 +245,7 @@ fn dependency_path_that_does_not_resolve_is_a_dep_error() {
         "dep lib;\n\nsource {\n  path \"../nonexistent/lib.pkg.kio\";\n}\n",
     );
     write(
-        &root.join("consumer/main.kio"),
+        &root.join("consumer/src/main.kio"),
         "mod main;\n\npub fn run[A](x: A) -> A { x }\n",
     );
 
@@ -277,7 +277,7 @@ fn materialized_nested_dependency_re_roots_with_dependency() {
         "pkg deeplib;\n\nbridge {\n  deeplib;\n}\n",
     );
     write(
-        &root.join("deeplib/deeplib.kio"),
+        &root.join("deeplib/src/deeplib.kio"),
         "mod deeplib;\n\npub fn deep[A](x: A) -> A { x }\n",
     );
     // `lib` depends on `deeplib`; its local materialized tree mirrors
@@ -287,7 +287,7 @@ fn materialized_nested_dependency_re_roots_with_dependency() {
         "pkg lib;\n\nbridge {\n  lib;\n}\n",
     );
     write(
-        &root.join("lib/lib.kio"),
+        &root.join("lib/src/lib.kio"),
         "mod lib;\n\nimport deeplib/deeplib { fn deep }\n\npub fn helper[A](x: A) -> A { deep(x) }\n",
     );
     write(
@@ -295,7 +295,7 @@ fn materialized_nested_dependency_re_roots_with_dependency() {
         "dep deeplib;\n\nsource {\n  path \"../deeplib/deeplib.pkg.kio\";\n}\n",
     );
     write(
-        &root.join("lib/deeplib/deeplib.kio"),
+        &root.join("lib/deps/remapped/deeplib/deeplib.kio"),
         "mod deeplib/deeplib;\n\npub fn deep[A](x: A) -> A { x }\n",
     );
     // The consumer depends on `lib`.
@@ -308,7 +308,7 @@ fn materialized_nested_dependency_re_roots_with_dependency() {
         "dep lib;\n\nsource {\n  path \"../lib/lib.pkg.kio\";\n}\n",
     );
     write(
-        &root.join("consumer/main.kio"),
+        &root.join("consumer/src/main.kio"),
         "mod main;\n\nimport lib/lib { fn helper }\n\npub fn run[A](x: A) -> A { helper(x) }\n",
     );
 

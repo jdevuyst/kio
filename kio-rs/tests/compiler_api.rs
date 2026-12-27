@@ -122,7 +122,7 @@ fn a_closed_project_does_not_create_its_configured_cache() {
     );
     let input = Sources::from_files([
         ("app.pkg.kio", manifest.as_str()),
-        ("api.kio", "mod api; pub fn run() -> . { () }"),
+        ("src/api.kio", "mod api; pub fn run() -> . { () }"),
     ])
     .unwrap();
     typecheck(&input).unwrap();
@@ -135,7 +135,7 @@ fn disk_and_memory_projects_check_unselected_outputs() {
     let api = "mod api; pub fn run() -> . { () }";
     let path = Path::new("app.pkg.kio");
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("api.kio"), api).unwrap();
+    write(&dir.path().join("src/api.kio"), api);
     let disk = Sources::from_dir(dir.path()).unwrap();
     for (other, conflict) in [
         (r#"target rust { out "lib" }"#, false),
@@ -153,7 +153,7 @@ fn disk_and_memory_projects_check_unselected_outputs() {
         );
         fs::write(dir.path().join(path), &source).unwrap();
         let memory =
-            Sources::from_files([("app.pkg.kio", source.as_str()), ("api.kio", api)]).unwrap();
+            Sources::from_files([("app.pkg.kio", source.as_str()), ("src/api.kio", api)]).unwrap();
         for input in [&memory, &disk] {
             for result in [
                 compile(input, path, "js").map(|_| ()),
@@ -229,18 +229,18 @@ fn every_target_compiles_to_the_cli_package_files() {
     let api = "mod api; import util/helper { fn unit }; pub fn demo() -> . { unit() }";
     let helper = "mod util/helper; pub fn unit() -> . { () }";
     write(&root.join("app.pkg.kio"), &manifest);
-    write(&root.join("api.kio"), api);
-    write(&root.join("util/helper.kio"), helper);
+    write(&root.join("src/api.kio"), api);
+    write(&root.join("src/util/helper.kio"), helper);
     run(&kio, root, &["sig", "stage"]);
     run(&kio, root, &["sig", "commit"]);
     let signature = fs::read_to_string(root.join("app.sig.kio")).unwrap();
     let input = Sources::from_files([
         ("packages/one/app.pkg.kio", manifest.as_str()),
         ("packages/one/app.sig.kio", signature.as_str()),
-        ("packages/one/api.kio", api),
-        ("packages/one/util/helper.kio", helper),
+        ("packages/one/src/api.kio", api),
+        ("packages/one/src/util/helper.kio", helper),
         ("packages/two/app.pkg.kio", "pkg app;"),
-        ("packages/two/bad.kio", "not a Kio module"),
+        ("packages/two/src/bad.kio", "not a Kio module"),
     ])
     .unwrap();
     let manifest_path = Path::new("packages/one/app.pkg.kio");
@@ -261,7 +261,7 @@ fn every_target_compiles_to_the_cli_package_files() {
             report.warnings()
         );
         if target == "kio-prime" {
-            assert!(collected.contains_key(Path::new("util/helper.kio")));
+            assert!(collected.contains_key(Path::new("src/util/helper.kio")));
             assert!(collected.contains_key(Path::new("app.sig.kio")));
         }
         if target == "ts" {

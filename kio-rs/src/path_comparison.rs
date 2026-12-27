@@ -1,7 +1,7 @@
 //! Filesystem and logical path comparison for compiler-owned outputs.
 
 use crate::path_display::DisplayPath;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
@@ -9,11 +9,118 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use unicode_normalization::UnicodeNormalization;
 
+/// Native lookup can find a differently spelled entry. A walk sees the
+/// listed spelling, so the pruner would delete a freshly written module
+/// or the parser would reject its declared path. Check only planned names.
+fn check_spelling(
+    path: &Path,
+    listings: &mut BTreeMap<PathBuf, BTreeSet<std::ffi::OsString>>,
+) -> io::Result<()> {
+    let parent = path.parent().expect("a output has a parent");
+    let name = path.file_name().expect("a output has a name");
+    let entries = match listings.entry(parent.to_owned()) {
+        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            let contents = fs::read_dir(parent)?
+                .map(|entry| entry.map(|item| item.file_name()))
+                .collect::<io::Result<_>>()?;
+            entry.insert(contents)
+        }
+    };
+    if entries.contains(name) {
+        return Ok(());
+    }
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(_) => Err(io::Error::other(format!(
+            "output `{}` has a different spelling on disk. Move the entry aside or correct its spelling before retrying",
+            DisplayPath(path),
+        ))),
+    }
+}
+
+/// Walk required components from the root outwards. Never read a listing
+/// through a link or require that an unrelated directory be writable.
+pub(crate) fn check_output_entry(
+    directory: &Path,
+    path: &Path,
+    listings: &mut BTreeMap<PathBuf, BTreeSet<std::ffi::OsString>>,
+) -> io::Result<()> {
+    let mut parent = directory.to_owned();
+    for name in path
+        .strip_prefix(directory)
+        .expect("output is under the selected directory")
+    {
+        if !check_destination_directory(&parent)? {
+            break;
+        }
+        parent.push(name);
+        check_spelling(&parent, listings)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn check_destination_directory(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(meta) if meta.is_symlink() => Err(io::Error::other(format!(
+            "output directory `{}` is a link. Move it aside before retrying",
+            DisplayPath(path)
+        ))),
+        Ok(_) => Err(io::Error::other(format!(
+            "expected `{}` to be a directory",
+            DisplayPath(path)
+        ))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// Resolve existing aliases before interpreting `..`; a missing tail needs no
 /// filesystem creation. Leaf symlinks intentionally receive the same conservative
 /// alias check as existing parent directories.
 pub(crate) fn normalize(path: &Path) -> std::io::Result<PathBuf> {
-    resolve_prefixes(path, &mut BTreeSet::new())
+    resolve_prefixes(path, &mut BTreeSet::new(), None, PathUse::Output)
+}
+
+/// Input reads pass the path to the filesystem as written. Kio resolves
+/// parent traversal in output paths before it replaces the destination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PathUse {
+    Input,
+    Output,
+}
+
+/// Replacing a terminal output link removes that entry. Every other link
+/// used to reach a path must survive, even across a chain of link targets.
+#[derive(Debug, Default)]
+pub(crate) struct LinkEntries {
+    pub terminal: Option<PathBuf>,
+    /// Spellings at links in the selected output path. They inform warnings
+    /// only. Physical paths, including links inside link targets, govern admission.
+    pub output_spellings: Vec<PathBuf>,
+    pub through: Vec<PathBuf>,
+    pub directories: Vec<PathBuf>,
+}
+
+impl LinkEntries {
+    pub(crate) fn required_directories(&self) -> impl Iterator<Item = &Path> {
+        self.through
+            .iter()
+            .chain(&self.terminal)
+            .map(|link| link.parent().expect("a link has a parent"))
+            .chain(self.directories.iter().map(PathBuf::as_path))
+    }
+}
+
+pub(crate) fn normalize_with_links(
+    path: &Path,
+    access: PathUse,
+) -> io::Result<(PathBuf, LinkEntries)> {
+    let mut links = LinkEntries::default();
+    let resolved = resolve_prefixes(path, &mut BTreeSet::new(), Some(&mut links), access)?;
+    Ok((resolved, links))
 }
 
 /// Paths have been normalized, including dangling symlinks. Existing
@@ -67,7 +174,12 @@ pub(crate) fn logical_trees_overlap(left: &Path, right: &Path) -> bool {
     contains(left, right) || contains(right, left)
 }
 
-fn resolve_prefixes(path: &Path, following: &mut BTreeSet<PathBuf>) -> std::io::Result<PathBuf> {
+fn resolve_prefixes(
+    path: &Path,
+    following: &mut BTreeSet<PathBuf>,
+    mut links: Option<&mut LinkEntries>,
+    access: PathUse,
+) -> std::io::Result<PathBuf> {
     // In particular, a Windows drive-relative prefix can replace the absolute
     // package root when joined; it must not escape absolute-path comparison.
     if !path.is_absolute() {
@@ -77,42 +189,83 @@ fn resolve_prefixes(path: &Path, following: &mut BTreeSet<PathBuf>) -> std::io::
         ));
     }
     let mut result = PathBuf::new();
-    for component in path.components() {
+    let mut components = path.components();
+    while let Some(component) = components.next() {
         match component {
             Component::Prefix(_) | Component::RootDir => result.push(component.as_os_str()),
             Component::CurDir => {}
             Component::ParentDir => {
+                // The filesystem needs this directory to traverse `..`
+                // in an input or link target, even if admission would
+                // create it for the first time.
+                if access == PathUse::Input
+                    && let Some(entries) = links.as_deref_mut()
+                {
+                    entries.directories.push(result.clone());
+                }
                 result.pop();
             }
             Component::Normal(name) => {
                 result.push(name);
-                match fs::canonicalize(&result) {
-                    Ok(canonical) => result = canonical,
+                let target = match fs::canonicalize(&result) {
+                    // Canonicalization alone hides any intermediate links
+                    // in a link target. Trace those only for ownership checks.
+                    Ok(canonical)
+                        if links.is_some()
+                            && canonical != result
+                            && fs::symlink_metadata(&result)?.is_symlink() =>
+                    {
+                        fs::read_link(&result)?
+                    }
+                    Ok(canonical) => {
+                        result = canonical;
+                        continue;
+                    }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                         // A dangling link can become live when an earlier target
                         // creates its referent. Its declared destination is already
                         // known, even though canonicalize cannot follow it yet.
                         match fs::read_link(&result) {
-                            Ok(target) => {
-                                if !following.insert(result.clone()) {
-                                    return Err(std::io::Error::other(
-                                        "output path contains a symlink cycle",
-                                    ));
-                                }
-                                let destination = result
-                                    .parent()
-                                    .expect("a normal component has a parent")
-                                    .join(target);
-                                let resolved = resolve_prefixes(&destination, following)?;
-                                following.remove(&result);
-                                result = resolved;
-                            }
-                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                            Ok(target) => target,
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                             Err(error) => return Err(error),
                         }
                     }
                     Err(error) => return Err(error),
+                };
+                if let Some(entries) = links.as_deref_mut() {
+                    // A suffix containing a parent component cannot be
+                    // interpreted until the link target has been resolved.
+                    if access == PathUse::Output
+                        && !components.clone().any(|part| part == Component::ParentDir)
+                    {
+                        entries
+                            .output_spellings
+                            .push(result.join(components.as_path()));
+                    }
+                    if following.is_empty() && components.as_path().as_os_str().is_empty() {
+                        entries.terminal = Some(result.clone());
+                    } else {
+                        entries.through.push(result.clone());
+                    }
                 }
+                if !following.insert(result.clone()) {
+                    return Err(std::io::Error::other(
+                        "output path contains a symlink cycle",
+                    ));
+                }
+                let destination = result
+                    .parent()
+                    .expect("a normal component has a parent")
+                    .join(target);
+                let resolved = resolve_prefixes(
+                    &destination,
+                    following,
+                    links.as_deref_mut(),
+                    PathUse::Input,
+                )?;
+                following.remove(&result);
+                result = resolved;
             }
         }
     }
@@ -225,9 +378,28 @@ pub(crate) fn lookup_normalized_entry(left: &Path, right: &Path) -> io::Result<E
     Ok(EntryComparison::Distinct)
 }
 
+// A probe in the referent cannot establish which directory entry a
+// terminal symlink names. Report an inconclusive comparison before writing.
+pub(crate) fn same_link_entry(left: &Path, right: &Path) -> Result<bool, String> {
+    match lookup_link_entry(left, right) {
+        Ok(EntryComparison::Same) => Ok(true),
+        Ok(EntryComparison::Distinct) => Ok(false),
+        Ok(EntryComparison::Undetermined) => Err(format!(
+            "cannot determine whether `{}` and `{}` name the same symlink entry",
+            DisplayPath(left),
+            DisplayPath(right)
+        )),
+        Err(error) => Err(format!(
+            "cannot compare symlink entries `{}` and `{}`: {error}",
+            DisplayPath(left),
+            DisplayPath(right)
+        )),
+    }
+}
+
 /// Unlinking one symlink preserves other links to its referent. Identify
 /// the actual directory entry without following the last component.
-pub(crate) fn lookup_link_entry(left: &Path, right: &Path) -> io::Result<EntryComparison> {
+fn lookup_link_entry(left: &Path, right: &Path) -> io::Result<EntryComparison> {
     let split = |path: &Path| {
         let parent = path.parent().ok_or_else(|| {
             io::Error::new(
@@ -271,7 +443,7 @@ fn compare_listed_names(
     };
     let mut found_left = false;
     let mut found_right = false;
-    let mut possible_links = 0;
+    let mut possible_links = Vec::new();
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
@@ -284,16 +456,56 @@ fn compare_listed_names(
             && entry.file_type()?.is_symlink()
             && fs::read_link(entry.path())?.as_os_str() == target.as_os_str()
         {
-            possible_links += 1;
+            possible_links.push(name);
         }
     }
     // Both access spellings resolved as links with this exact stored target.
     // If just one listed link has it, both lookups selected that entry.
-    if possible_links == 1 {
-        Ok(EntryComparison::Same)
-    } else {
-        Ok(EntryComparison::Undetermined)
+    if possible_links.len() == 1 {
+        return Ok(EntryComparison::Same);
     }
+    #[cfg(unix)]
+    if !possible_links.is_empty()
+        && let Some(a) = listed_link(parent, left, &possible_links)?
+        && let Some(b) = listed_link(parent, right, &possible_links)?
+    {
+        return Ok(if a == b {
+            EntryComparison::Same
+        } else {
+            EntryComparison::Distinct
+        });
+    }
+    Ok(EntryComparison::Undetermined)
+}
+
+/// Match an alternate spelling to an actual listed name. Only a positive
+/// ID match on a singly linked symlink identifies a directory entry.
+#[cfg(unix)]
+fn listed_link(
+    parent: &Path,
+    name: &std::ffi::OsStr,
+    candidates: &[std::ffi::OsString],
+) -> io::Result<Option<usize>> {
+    use std::os::unix::fs::MetadataExt;
+
+    if let Some(index) = candidates.iter().position(|candidate| candidate == name) {
+        return Ok(Some(index));
+    }
+    let identity = |name: &std::ffi::OsStr| -> io::Result<_> {
+        let meta = fs::symlink_metadata(parent.join(name))?;
+        Ok((meta.is_symlink() && meta.nlink() == 1 && meta.ino() != 0)
+            .then_some((meta.dev(), meta.ino())))
+    };
+    let Some(id) = identity(name)? else {
+        return Ok(None);
+    };
+    let mut matched = None;
+    for (index, candidate) in candidates.iter().enumerate() {
+        if identity(candidate)? == Some(id) && matched.replace(index).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(matched)
 }
 
 fn missing(error: &io::Error) -> bool {
@@ -563,6 +775,17 @@ mod tests {
             lookup_link_entry(&one, &through_parent).unwrap(),
             EntryComparison::Same
         );
+        let alternate = directory.join("../project/ONE");
+        if alternate.is_symlink() {
+            assert_eq!(
+                lookup_link_entry(&one, &alternate).unwrap(),
+                EntryComparison::Same
+            );
+            assert_eq!(
+                lookup_link_entry(&two, &alternate).unwrap(),
+                EntryComparison::Distinct
+            );
+        }
     }
 
     #[cfg(any(unix, windows))]

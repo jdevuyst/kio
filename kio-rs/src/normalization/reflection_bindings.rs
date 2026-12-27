@@ -576,12 +576,14 @@ impl ReflectedType {
         Some((variable, body))
     }
 
-    pub(super) fn instantiate_forall(&self, argument: &Self) -> Option<Self> {
-        let Type::Forall { param, .. } = self.as_type() else {
-            return None;
-        };
+    pub(super) fn instantiate_forall(
+        &self,
+        argument: &Self,
+    ) -> Result<Self, crate::pass::typecheck_core::ReflectedInstantiationError<'_>> {
+        let param =
+            crate::pass::typecheck_core::reflected_binder(self.as_type(), argument.as_type())?;
         let body = self.child(TypeChild::ForallBody);
-        Some(type_arguments::substitute_reflected(
+        Ok(type_arguments::substitute_reflected(
             &body,
             &[(param.name.as_str(), argument.clone())],
         ))

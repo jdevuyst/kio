@@ -33,11 +33,12 @@ fn project(template: &str, source: &str) -> Result<String> {
                 "Some(Built::Boolean(body))",
             ),
             (
-                "let Some(body) = as_checked_term(&body) else {",
-                "if !facts.checked {",
+                "if let Some(checked) = as_checked_term_ref(&body) {",
+                "if facts.checked {",
             ),
+            ("is_projected_branch(source, &body)", "facts.projected"),
             (
-                "checked_reflected_type_equiv(&body, &result_ty, source.builtin, ctx)",
+                "checked_reflected_type_equiv(checked, &result_ty, source.builtin, ctx)",
                 "facts.agrees",
             ),
             ("fresh_checked_term_value_name(\"right\")", "facts.name"),
@@ -59,7 +60,7 @@ fn project(template: &str, source: &str) -> Result<String> {
         &compact(&resume),
         &[
             (
-                "reflected_checked_value( ProjectedTermConstruction::Either { left_ty, right_ty, value, left_name, left_body, right_name: right_name.expect(\"prepared right binder\"), right_body: body, }, result_ty, )",
+                "finish_either( source, (left_ty, left_name, left_body), (right_ty, right_name.expect(\"prepared right binder\"), body), result_ty, value, ctx, )",
                 "Some(Built::Either(left_ty, right_ty, result_ty, value, left_name, left_body, right_name.unwrap(), body))",
             ),
             (
@@ -128,8 +129,13 @@ pub(super) fn verify(subject: &Subject, execution: &str) -> Result {
         ("wrong_payload", "Some(payload),", "Some(right_name),"),
         (
             "ignore_type",
-            "if !checked_reflected_type_equiv(&body,",
-            "if false && !checked_reflected_type_equiv(&body,",
+            "if !checked_reflected_type_equiv(checked,",
+            "if false && !checked_reflected_type_equiv(checked,",
+        ),
+        (
+            "ignore_projected",
+            "else if !is_projected_branch(source, &body)",
+            "else if false && !is_projected_branch(source, &body)",
         ),
         (
             "repeat_projected",

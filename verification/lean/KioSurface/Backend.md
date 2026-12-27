@@ -1848,8 +1848,8 @@ function and argument relations for one application. Use an outcome as
 the result when observable calls matter. Then the result relation must
 include heap, event and exception correspondence.
 
-To check the following fragment, save it as `api.kio` in an empty
-directory. Build a package with `bridge { api }`, one target per host,
+To check the following fragment, save it as `src/api.kio` in a new
+package. Use `bridge { api }`, one target per host,
 and separate output directories. For instance, the JavaScript target
 can use `target js { out "out/js/" }`. Inspect the result of `kio build`
 at the call sites described below.

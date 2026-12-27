@@ -280,7 +280,7 @@ fn parser_context_value_arguments_work_with_or_without_current_types() {
         let source = format!(
             "mod app/main; type Item = .; fn identity(value: .) -> . {{ value }} fn choose[A](value: A) -> A {{ value }} fn run(value: .) -> . {{ {callee}(value) }}"
         );
-        let file = root.join("app/main.kio");
+        let file = root.join("src/app/main.kio");
         let files = std::collections::BTreeMap::from([
             (
                 root.join("app.pkg.kio"),

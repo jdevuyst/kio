@@ -1,7 +1,11 @@
 //! Check the reference modules covered by the golden dependency contract.
 //! Re-rooted dependencies can have the same basename as a reference module.
 use super::{Verdict, git_files, git_path, report};
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::Path,
+};
 
 const MODULES: &[&str] = &[
     "macro_util.kio",
@@ -36,20 +40,16 @@ pub(in crate::checks) fn check(root: &Path) -> Verdict {
     let library = Path::new(&libraries.macros).join("workdir");
     let mut modules = BTreeMap::new();
     for &name in MODULES {
-        let reference = root.join(&library).join(name);
-        match fs::read(&reference) {
-            Ok(data) => {
-                modules.insert(name, data);
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(e) => return Err(format!("{}: {e}", reference.display())),
-        }
-    }
-    if modules.is_empty() {
-        return Err(format!("no reference modules in {}", library.display()));
+        let reference = root.join(&library).join("src").join(name);
+        let data = fs::read(&reference).map_err(|e| format!("{}: {e}", reference.display()))?;
+        modules.insert(name, data);
     }
 
-    let mut errors = vec![];
+    // Only declared dependencies of tracked packages carry original copies.
+    // The materialization check compares those trees against a fresh fetch.
+    let mut packages = BTreeSet::new();
+    let mut archives = BTreeMap::new();
+    let mut candidates = Vec::new();
     let index = git_files(root, &["--stage", "--", "test-data"])?;
     for row in index.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let tab = row
@@ -60,27 +60,50 @@ pub(in crate::checks) fn check(root: &Path) -> Verdict {
         if name.starts_with(&library) || name.starts_with(&libraries.loader) {
             continue;
         }
+        let link = row.starts_with(b"120000 ");
+        if link {
+            candidates.push((name, None));
+            continue;
+        }
+        let Some(file) = name.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let dir = name.parent().expect("entry under test-data");
+        if file.ends_with(".pkg.kio") {
+            packages.insert(dir.to_owned());
+        } else if let Some(local) = file.strip_suffix(".dep.kio")
+            && !local.is_empty()
+            && !local.starts_with('.')
+        {
+            let [original, _] = crate::checks::source::dependency_trees(dir, local);
+            archives.insert(original, dir.to_owned());
+        } else if let Some(reference) = modules.get(file) {
+            candidates.push((name, Some(reference)));
+        }
+    }
+    archives.retain(|_, owner| packages.contains(owner));
+    let mut errors = vec![];
+    for (name, reference) in candidates {
         let path = root.join(&name);
-        if row.starts_with(b"120000 ") {
+        let Some(reference) = reference else {
             if link_to_macros(&path, &libraries.macros)
                 .map_err(|e| format!("{}: {e}", name.display()))?
             {
                 errors.push(format!("link into the macro library: {}", name.display()));
             }
-        } else if let Some(reference) = name
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| modules.get(n))
+            continue;
+        };
+        if name.ancestors().any(|dir| archives.contains_key(dir)) {
+            continue;
+        }
+        let meta = path
+            .symlink_metadata()
+            .map_err(|e| format!("{}: {e}", name.display()))?;
+        if meta.is_file()
+            && meta.len() == reference.len() as u64
+            && fs::read(&path).map_err(|e| format!("{}: {e}", name.display()))? == *reference
         {
-            let meta = path
-                .symlink_metadata()
-                .map_err(|e| format!("{}: {e}", name.display()))?;
-            if meta.is_file()
-                && meta.len() == reference.len() as u64
-                && fs::read(&path).map_err(|e| format!("{}: {e}", name.display()))? == *reference
-            {
-                errors.push(format!("byte-identical macro copy: {}", name.display()));
-            }
+            errors.push(format!("byte-identical macro copy: {}", name.display()));
         }
     }
     if !errors.is_empty() {

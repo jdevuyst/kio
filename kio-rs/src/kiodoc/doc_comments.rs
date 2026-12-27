@@ -30,7 +30,6 @@
 //!   a tutorial in a `.md` file instead.
 //! - **`harness=NAME`** — rejected for the same reason.
 
-use crate::package_collection::SourceOverlay;
 use crate::path_display::DisplayPath;
 #[cfg(test)]
 use std::fs;
@@ -515,7 +514,7 @@ pub fn validate_doc_comment_snippet(
     snippet: &DocCommentSnippet,
     cache: &DocCache,
 ) -> Result<(), DocCommentError> {
-    let (augmented, support) = snippet_package(snippet, &SourceOverlay::empty());
+    let (augmented, support) = snippet_package(snippet);
     let result = check_snippet_package(
         cache,
         &snippet.kio_path,
@@ -626,7 +625,6 @@ fn augmented_source<S: AsRef<str>>(snippet: &DocCommentSnippet<S>, origin: &mut 
 
 pub(crate) fn snippet_package<S: AsRef<str>>(
     snippet: &DocCommentSnippet<S>,
-    overlay: &SourceOverlay,
 ) -> (AssembledFile, Vec<AssembledFile>) {
     let mut origin = Origin::default();
     let augmented = AssembledFile {
@@ -634,103 +632,22 @@ pub(crate) fn snippet_package<S: AsRef<str>>(
         body: augmented_source(snippet, &mut origin),
         origin,
     };
-    (augmented, doc_comment_package_files(snippet, overlay))
-}
-
-/// Reproduce the surrounding package's manifest and root module alongside
-/// the augmented source. A root-module example supplies the root itself.
-fn doc_comment_package_files<S>(
-    snippet: &DocCommentSnippet<S>,
-    overlay: &SourceOverlay,
-) -> Vec<AssembledFile> {
-    let pkg_name = snippet.module_name.split('/').next().unwrap_or("kiodoc");
-    let mut origin = Origin::default();
-    let manifest = match find_and_read_package_file(&snippet.kio_path, pkg_name, overlay) {
-        Some((path, source)) if !source.trim().is_empty() => {
-            origin = Origin::external(path, Some(source.clone()));
-            source
-        }
-        _ => format!("pkg {pkg_name};\n"),
-    };
-    let mut files = vec![AssembledFile {
-        path: format!("{pkg_name}.pkg.kio"),
-        body: with_root_bridge_globs(&manifest, pkg_name, &mut origin),
-        origin,
+    // The real bridge applies to the full inventory. A self example has
+    // only the augmented module and, for a submodule, a synthetic root.
+    let root = snippet.module_name.split('/').next().expect("module path");
+    let mut support = vec![AssembledFile {
+        path: format!("{root}.pkg.kio"),
+        body: format!("pkg {root};\nbridge {{ {root}/**; }}\n"),
+        origin: Origin::default(),
     }];
-    if snippet.module_name != pkg_name {
-        files.push(AssembledFile {
-            path: format!("{pkg_name}.kio"),
-            body: format!("mod {pkg_name};\n"),
+    if snippet.module_name != root {
+        support.push(AssembledFile {
+            path: format!("{root}.kio"),
+            body: format!("mod {root};\n"),
             origin: Origin::default(),
         });
     }
-    files
-}
-
-/// Ensure the package body's `bridge { … }` block selects the package's
-/// root module and its submodules, so the assembled doc-comment module
-/// (`mod <pkg>;` or `mod <pkg>/…;`) is bridged. Inserts the
-/// `<pkg>;` and `<pkg>/**;` globs that aren't already present,
-/// synthesizing the `bridge { … }` block when the package file carries
-/// none. Reuses the glob-insertion machinery the `.md` snippet
-/// assembler uses (`super::validate`).
-fn with_root_bridge_globs(package_file: &str, package_name: &str, origin: &mut Origin) -> String {
-    let mut out = package_file.to_owned();
-    if !super::validate::package_file_has_bridge_glob(&out, package_name) {
-        out = super::validate::package_file_with_inserted_glob(&out, package_name, origin);
-    }
-    let submodule_glob = format!("{package_name}/**");
-    if !bridge_lists_glob_literal(&out, &submodule_glob) {
-        out = super::validate::package_file_with_inserted_glob(&out, &submodule_glob, origin);
-    }
-    out
-}
-
-/// True when the package body's `bridge { … }` block lists the exact
-/// glob spelling `glob` (e.g. `pkg/**`). Distinct from
-/// `package_file_has_bridge_glob`, which matches on the leading literal
-/// segment only — here we need the `/**` submodule glob specifically.
-fn bridge_lists_glob_literal(package_file: &str, glob: &str) -> bool {
-    package_file
-        .lines()
-        .map(str::trim_start)
-        .any(|line| line.trim_end_matches(';').trim_end() == glob)
-}
-
-/// Try to find and read the package's package file next to the given
-/// `.kio` source path. Looks for `<pkg_name>.pkg.kio` starting
-/// in `kio_path`'s parent directory, then one level up (in case
-/// `kio_path` is in a subdirectory like `<root>/<pkg>/main.kio` and
-/// the package file is at `<root>/<pkg>.pkg.kio`).
-///
-/// An empty result, including a missing or unreadable file, lets
-/// the caller synthesize a minimal `pkg <name>;` manifest.
-fn find_and_read_package_file(
-    kio_path: &Path,
-    pkg_name: &str,
-    overlay: &SourceOverlay,
-) -> Option<(PathBuf, String)> {
-    let export_name = format!("{pkg_name}.pkg.kio");
-
-    // Check the immediate parent directory first.
-    if let Some(parent) = kio_path.parent() {
-        let candidate = parent.join(&export_name);
-        if overlay.get(&candidate).is_some() || candidate.is_file() {
-            return overlay.read(&candidate).ok().map(|text| (candidate, text));
-        }
-        // Check one level up (the package root, for modules in a
-        // subdirectory like `<root>/<pkg>/main.kio`).
-        if let Some(grandparent) = parent.parent() {
-            let candidate2 = grandparent.join(&export_name);
-            if overlay.get(&candidate2).is_some() || candidate2.is_file() {
-                return overlay
-                    .read(&candidate2)
-                    .ok()
-                    .map(|text| (candidate2, text));
-            }
-        }
-    }
-    None
+    (augmented, support)
 }
 
 /// Return the 1-based line number of byte `offset` in `source`.
@@ -777,16 +694,14 @@ fn line_col(source: &str, offset: u32) -> (usize, usize) {
 /// Collect the regular modules owned by this package, including
 /// private modules. A nested package owns its own documentation.
 pub fn collect_kio_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    let files = crate::package_collection::package_sources_in(dir, super::source_directory)?;
-    out.extend(files.into_iter().filter(|p| is_regular_kio_module(p)));
+    out.extend(crate::output_layout::doc_inputs::module_files(dir)?);
     Ok(())
 }
 
 /// True iff `path` is a regular Kio module file (`.kio` extension,
 /// not a package file and not a signature changelog).
 pub fn is_regular_kio_module(path: &Path) -> bool {
-    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    crate::file_kind::is_module_file(name)
+    crate::output_layout::doc_inputs::is_module(path)
 }
 
 #[cfg(test)]
@@ -841,7 +756,8 @@ mod tests {
     #[test]
     fn collect_kio_files_excludes_package_files() {
         let dir = tempdir();
-        write(&dir, "main.kio", "");
+        fs::create_dir(dir.join("src")).unwrap();
+        write(&dir, "src/main.kio", "");
         write(&dir, "pkg.pkg.kio", "");
         let mut files = Vec::new();
         collect_kio_files(&dir, &mut files).unwrap();

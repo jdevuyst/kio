@@ -2,18 +2,18 @@
   "derive_memo_wide_candidate_set": {
     "reason": "The private renderers form the supplied candidate set. The case checks compile-time derivation with competing candidates and repeated requests.",
     "source": [
-      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 581, 599, "render_cell_string"],
-      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 669, 681, "render_atom0"],
-      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 745, 757, "render_atom1"],
-      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 821, 833, "render_atom2"],
-      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 897, 909, "render_atom3"],
-      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 973, 985, "render_atom4"],
-      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1049, 1061, "render_atom5"],
-      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1125, 1136, "render_pair"],
-      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1276, 1284, "derived0"],
-      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1686, 1694, "derived1"],
-      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 2096, 2104, "derived2"],
-      ["derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 2506, 2514, "derived3"]
+      ["src/derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 581, 599, "render_cell_string"],
+      ["src/derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 669, 681, "render_atom0"],
+      ["src/derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 745, 757, "render_atom1"],
+      ["src/derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 821, 833, "render_atom2"],
+      ["src/derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 897, 909, "render_atom3"],
+      ["src/derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 973, 985, "render_atom4"],
+      ["src/derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1049, 1061, "render_atom5"],
+      ["src/derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1125, 1136, "render_pair"],
+      ["src/derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1276, 1284, "derived0"],
+      ["src/derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 1686, 1694, "derived1"],
+      ["src/derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 2096, 2104, "derived2"],
+      ["src/derive_memo_wide_candidate_set/main.kio", "UnusedPrivateDeclaration", 2506, 2514, "derived3"]
     ]
   }
 }

@@ -994,7 +994,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temporary package");
         let mut bridge = String::from("pkg lint; bridge { ");
         for (name, source) in sources {
-            let path = dir.path().join(format!("{name}.kio"));
+            let path = dir.path().join(format!("src/{name}.kio"));
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, source).expect("module");
             bridge.push_str(name);

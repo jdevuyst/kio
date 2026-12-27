@@ -26,6 +26,8 @@ pub(super) struct Row {
     pub dir: PathBuf,
     pub entries: Vec<Entry>,
     pub marked: bool,
+    /// A marked family may still contain entries reported as Other.
+    pub clear_whole: bool,
     pub last: Option<u64>,
 }
 
@@ -38,6 +40,7 @@ impl Row {
             dir,
             entries: Vec::new(),
             marked: false,
+            clear_whole: false,
             last: None,
         }
     }
@@ -72,7 +75,14 @@ fn children(path: &Path) -> io::Result<Vec<fs::DirEntry>> {
         Err(e) => return Err(e),
         Ok(_) => {}
     }
-    let mut entries = fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
+    list_directory(path)
+}
+
+fn list_directory(path: &Path) -> io::Result<Vec<fs::DirEntry>> {
+    let mut entries = match fs::read_dir(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        result => result?.collect::<io::Result<Vec<_>>>()?,
+    };
     entries.sort_by_key(|e| e.file_name());
     Ok(entries)
 }
@@ -120,23 +130,37 @@ impl Inventory {
         inventory.previous = state.previous();
         inventory.next = state.next();
         let whole = names.iter().any(|s| s == "pkg");
-        for entry in children(root)? {
+        // The configured path locates the store and may itself be a link.
+        // Below it, follow only directories owned by the cache.
+        for entry in list_directory(root)? {
             let path = entry.path();
-            if !whole
-                && !names.iter().any(|s| {
-                    s.strip_prefix("pkg/")
-                        .is_some_and(|n| entry.file_name() == n)
-                })
-            {
-                continue;
-            }
-            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-                inventory.unrelated(path)?;
+            let Some(listed) = path.file_name().and_then(|s| s.to_str()) else {
+                if whole {
+                    inventory.unrelated(path)?;
+                }
                 continue;
             };
             let kind = entry.file_type()?;
-            if (kind.is_dir() && name == ".gc")
-                || (kind.is_file() && matches!(name, ".kio-generated" | ".gitignore"))
+            let mut name = listed;
+            if kind.is_dir() {
+                for known in CacheFamily::all()
+                    .iter()
+                    .map(|family| family.name())
+                    .chain(gc::RETIRED_CACHE_FAMILIES.iter().copied())
+                {
+                    if metadata::listed_as(&path, known)? {
+                        name = known;
+                        break;
+                    }
+                }
+            }
+            if !whole && !names.iter().any(|s| s.strip_prefix("pkg/") == Some(name)) {
+                continue;
+            }
+            if (kind.is_dir() && metadata::listed_as(&path, gc::GC_DIR)?)
+                || (kind.is_file()
+                    && (metadata::listed_as(&path, ".kio-generated")?
+                        || metadata::listed_as(&path, ".gitignore")?))
             {
                 continue;
             }
@@ -174,7 +198,10 @@ impl Inventory {
             if let Some(family) = family
                 && marker.as_ref().is_none_or(|m| m.supports(family))
             {
+                let others = inventory.other.len();
                 inventory.scan_entries(root, &mut row, family, cutoff, now)?;
+                row.clear_whole =
+                    row.marked && !row.entries.is_empty() && inventory.other.len() == others;
             } else {
                 // Only explicit clearing can dispose of an unknown layout.
                 row.entries.push(Entry {
@@ -207,7 +234,7 @@ impl Inventory {
             for item in children(&dir)? {
                 let path = item.path();
                 let kind = item.file_type()?;
-                if dir == row.dir && item.file_name() == metadata::FILE {
+                if dir == row.dir && metadata::listed_as(&path, metadata::FILE)? {
                     continue;
                 }
                 if kind.is_dir() && (!artifacts || dir == row.dir) {
@@ -230,12 +257,16 @@ impl Inventory {
                 let rel = path
                     .strip_prefix(&row.dir)
                     .expect("walked below cache directory");
-                let last = gc::entry_access_secs(root, family, rel)
-                    .or_else(|| gc::modified_secs(&header))
-                    .or_else(|| gc::modified_secs(&path))
-                    .unwrap_or(now);
                 let temp = gc::is_temp_path(&path);
-                let eligible = !temp || now.saturating_sub(last) > gc::TEMP_ENTRY_GRACE_SECS;
+                let last = if temp {
+                    gc::modified_secs(&path)
+                } else {
+                    gc::entry_access_secs(root, family, rel)
+                        .or_else(|| gc::modified_secs(&header))
+                        .or_else(|| gc::modified_secs(&path))
+                }
+                .unwrap_or(now);
+                let eligible = !temp || gc::temp_expired(last, now);
                 let stale = eligible && (temp || last < cutoff);
                 row.entries.push(Entry {
                     bytes: size(&path)?,
@@ -312,10 +343,7 @@ impl Inventory {
                     )
                 } else if revisions.contains(&key) {
                     let marker = path.join(crate::git_dep::CHECKOUT_COMPLETE_SENTINEL);
-                    if !marker
-                        .symlink_metadata()
-                        .is_ok_and(|m| m.is_file() && m.len() == 0)
-                    {
+                    if !crate::git_dep::is_complete_checkout(&path) {
                         if whole {
                             inventory.unrelated(path)?;
                         }

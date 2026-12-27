@@ -17,7 +17,7 @@ const policy = new AsyncFunction('github', 'context', 'core', source);
 
 async function check({ name, dir, followUp, rejected, library = false,
   entryMode = '100644', ancestorMode = '040000', truncatedAt, missing = false,
-  warningFixture = false, sizes = {} }) {
+  warningFixture = false, sizes = {}, modulePath = 'src/main.kio', nestedPackage, missingLaw }) {
   const casePath = `test-data/contrib/${dir}`;
   const topLevelFiles = [
     'README.md', library ? 'run.test-only' : 'run.args', 'expected.stdout',
@@ -58,7 +58,7 @@ async function check({ name, dir, followUp, rejected, library = false,
       request(args);
       if (method === listFiles) {
         assert.equal(args.pull_number, 99);
-        const files = [`${casePath}/workdir/main.kio`];
+        const files = [`${casePath}/workdir/${modulePath}`];
         if (warningFixture) files.push(`${casePath}/expected.warnings.json`);
         return files.map(filename => ({ filename }));
       }
@@ -125,15 +125,17 @@ async function check({ name, dir, followUp, rejected, library = false,
             return { data: { truncated: truncatedAt === args.tree_sha, tree } };
           }
           assert.equal(args.recursive, 'true');
-          return { data: { truncated: truncatedAt === 'tree', tree: [
+          const tree = [
             { path: 'app.pkg.kio', type: 'blob', mode: '100644', sha: 'package' },
-            { path: 'main.kio', type: 'blob', mode: '100644', sha: 'module' }
-          ] } };
+            { path: modulePath, type: 'blob', mode: '100644', sha: 'module' }
+          ];
+          if (nestedPackage) tree.push({ path: nestedPackage, type: 'blob', mode: '100644', sha: 'nested' });
+          return { data: { truncated: truncatedAt === 'tree', tree } };
         },
         async getBlob(args) {
           request(args);
           assert(['package', 'module'].includes(args.file_sha), 'unexpected blob request');
-          const text = args.file_sha === 'package' ? 'pkg app;\n' : `mod main;\n${library ? 'equiv identity x = x;\n' : ''}`;
+          const text = args.file_sha === 'package' ? 'pkg app;\n' : `mod main;\n${library ? 'equiv unit() { (); (); }\n' : ''}`;
           return { data: { encoding: 'base64', content: Buffer.from(text).toString('base64') } };
         }
       }
@@ -145,6 +147,9 @@ async function check({ name, dir, followUp, rejected, library = false,
     setFailed(message) { failures.push(message); }
   });
   assert.equal(failures.length, rejected ? 1 : 0, `${name}: policy verdict`);
+  if (missingLaw) {
+    assert.match(comments[0], /must declare at least one `equiv` law/, name);
+  }
   assert.deepEqual(added, rejected ? [] : ['contrib case'], `${name}: added labels`);
   assert.deepEqual(removed, rejected ? ['contrib case'] : [], `${name}: removed labels`);
   assert.equal(comments.length, rejected || 'KNOWN_FAILING' in sizes ? 1 : 0, `${name}: feedback comments`);
@@ -165,6 +170,9 @@ async function check({ name, dir, followUp, rejected, library = false,
     { name: 'nonempty Prime marker', dir: 'alice-42', sizes: { IS_KIO_PRIME: 1 }, rejected: true },
     { name: 'nonempty library marker', dir: 'alice-42', library: true, sizes: { 'run.test-only': 1 }, rejected: true },
     { name: 'regular library', dir: 'alice-42', library: true, rejected: false },
+    { name: 'law outside src', dir: 'alice-42', library: true, modulePath: 'main.kio', rejected: true, missingLaw: true },
+    { name: 'law in a nested package', dir: 'alice-42', library: true, rejected: true,
+      modulePath: 'src/other/src/main.kio', nestedPackage: 'src/other/other.pkg.kio', missingLaw: true },
     { name: 'regular warning fixture', dir: 'alice-42', warningFixture: true, rejected: false },
     { name: 'top-level gitlink new case', dir: 'alice-42', entryMode: '160000', rejected: true },
     { name: 'top-level gitlink follow-up', dir: 'alice-42', followUp: true, entryMode: '160000', rejected: true },

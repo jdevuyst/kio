@@ -688,7 +688,7 @@ function generateLanguages(languages) {
 }
 
 function generateHelloExample() {
-  const files = ['hello.kio', 'hello.pkg.kio'].map((name) => {
+  const files = ['src/hello.kio', 'hello.pkg.kio'].map((name) => {
     const rendered = highlightKioFile(path.join(helloExampleDir, name))
     return { name, ...rendered }
   })

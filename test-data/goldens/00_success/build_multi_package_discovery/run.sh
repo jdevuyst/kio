@@ -8,8 +8,8 @@ cd "$scratch/workdir"
 
 for package in pkg_a pkg_b; do
   out="$package/out/kio-prime"
-  test -f "$out/main.kio" || {
-    printf 'missing %s/main.kio — package %s was not discovered/built\n' "$out" "$package" >&2
+  test -f "$out/src/main.kio" || {
+    printf 'missing %s/src/main.kio — package %s was not discovered/built\n' "$out" "$package" >&2
     exit 1
   }
   test -f "$out/$package.pkg.kio" || {

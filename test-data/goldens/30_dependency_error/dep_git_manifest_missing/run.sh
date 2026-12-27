@@ -32,7 +32,9 @@ for mode in preview fetch; do
   status=$?
   [ "$status" -eq 30 ] || { cat command.err >&2; fail "expected dependency error, got $status"; }
   [ ! -e lib.lock.kio ] || fail "invalid selector wrote a lock"
-  [ ! -e lib ] || fail "invalid selector materialized modules"
+  if [ -e deps/orig/lib ] || [ -e deps/remapped/lib ]; then
+    fail "invalid selector materialized modules"
+  fi
 done
 cat command.err >&2
 exit "$status"

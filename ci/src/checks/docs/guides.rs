@@ -48,7 +48,7 @@ struct Client<'a> {
 impl Client<'_> {
     fn build(&self, dir: &Path, package: &str, module: &str, source: &str) -> Result<()> {
         let Self { lang, baseline, .. } = self;
-        write(dir, &format!("{module}.kio"), source)?;
+        write(dir, &format!("src/{module}.kio"), source)?;
         write(
             dir,
             &format!("{package}.pkg.kio"),

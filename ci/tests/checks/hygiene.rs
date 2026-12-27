@@ -822,7 +822,8 @@ set -eu
 case "$*" in
   "debug builtin-docs") printf 'reference\n' ;;
   "debug tokens "*) test "$(cat "$3")" != broken; cat "$3"; printf '\n' ;;
-  "check") if test -f other.kio; then test ! -f example/part.kio; else test -f example/part.kio; fi ;;
+  "check other.kio") test -f other.kio && test ! -f example/part.kio ;;
+  "check example/part.kio") test -f example/part.kio && test ! -f other.kio ;;
   "fmt --check example/part.kio") grep -q '^mod example/part;' example/part.kio ;;
   "fmt --check other.kio") grep -q '^mod other;' other.kio ;;
   "doc check") test -f docs.pkg.kio ;;
@@ -1147,8 +1148,8 @@ test "$KIO_CI_SCHEDULE_HELD" = work,compiler
 echo "$*" >> "$CONTROL/calls"
 case "$*" in
     "debug baselines") cat "$CONTROL/baselines" ;;
-    "init smoke") test ! -f main.kio && touch main.kio ;;
-    check) test -f main.kio ;;
+    "init smoke") mkdir src && touch src/main.kio ;;
+    check) test -f src/main.kio ;;
     test) if test -f "$CONTROL/fail"; then echo "law failed" >&2; exit 50; fi ;;
     build)
         sed -n 's/.*target \([a-z]*\) {.*/\1/p' smoke.pkg.kio > targets
@@ -1201,7 +1202,8 @@ esac
         "run.check-only",
         "expected.stdout",
         "expected.stderr",
-        "workdir/main.kio",
+        "workdir/demo.pkg.kio",
+        "workdir/src/main.kio",
     ] {
         p.put(&format!("{case}/{file}"), "");
     }

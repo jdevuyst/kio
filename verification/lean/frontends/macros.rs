@@ -296,7 +296,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
                     "discarded-identity-fill" => &["cannot infer type argument `T`"],
                     "unanchored-identity" => &["cannot infer type argument `T`"],
                     "ignored-bad-callback" => &[
-                        "api.kio:9:62: error[type-error]",
+                        "src/api.kio:9:62: error[type-error]",
                         "a lambda requires a function type here",
                         "expected type is `.`",
                     ],
@@ -318,7 +318,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
             }
             let out = case.join("out/prime");
             observe(bins.prime, &out, CHECK, 0, "", &[])?;
-            let actual = read(out.join("api.kio"))?;
+            let actual = read(out.join("src/api.kio"))?;
             let claim = |term: &str| {
                 format!(
                     "{actual}\nequiv same_result(action: . -> .) {{ witness(action); {term} }}\n"

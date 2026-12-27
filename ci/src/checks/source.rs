@@ -11,7 +11,7 @@ enum Mode {
     Update,
 }
 
-pub(super) use dependencies::local_path;
+pub(super) use dependencies::{dependency_trees, local_path};
 pub(super) mod prime;
 use super::{cases::Run, warnings::Unit};
 use kio_ci_scheduler::Work;

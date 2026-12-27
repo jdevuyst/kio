@@ -653,7 +653,7 @@ fn history(w: &Workspace<'_>, bin: &Path, package: &Path, hosts: &[String]) -> R
     // declaration could otherwise go undetected in the final package.
     let retained = probes.iter().filter(|p| p.width != 4).collect::<Vec<_>>();
     let mut middle = source(retained.iter().copied());
-    fs::write(package.join("api.kio"), &middle)?;
+    fs::write(package.join("src/api.kio"), &middle)?;
     seal(bin, package, true)?;
     entries(
         w,
@@ -665,7 +665,7 @@ fn history(w: &Workspace<'_>, bin: &Path, package: &Path, hosts: &[String]) -> R
     // Both declarations prefer Choose202 in Go. The original selects the
     // first input, while the new lexical winner selects the second.
     middle += "pub fn _choose202[A](_p0: A, _p1: A) -> A { _p1 }\n";
-    fs::write(package.join("api.kio"), &middle)?;
+    fs::write(package.join("src/api.kio"), &middle)?;
     seal(bin, package, true)?;
     let mut recorded = go_pair(&rebuild(package, bin, hosts)?)?;
     let expected = |slot| Observation {
@@ -682,7 +682,7 @@ fn history(w: &Workspace<'_>, bin: &Path, package: &Path, hosts: &[String]) -> R
     let bare = build(&w.build.join("unrecorded"), bin, &middle, hosts)?;
     recorded.reverse();
     require(go_pair(&bare)? == recorded, "Go unrecorded projections")?;
-    fs::write(package.join("api.kio"), source(probes.iter().rev()))?;
+    fs::write(package.join("src/api.kio"), source(probes.iter().rev()))?;
     seal(bin, package, true)?;
     require(
         original == observe(w, rebuild(package, bin, hosts)?, hosts)?,
@@ -704,7 +704,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
         build(&w.build.join("redirected"), bin, &redirect, &hosts)?,
         &hosts,
     )?;
-    fs::write(package.join("api.kio"), redirect)?;
+    fs::write(package.join("src/api.kio"), redirect)?;
     success(
         Command::new(bin)
             .args(["sig", "status"])

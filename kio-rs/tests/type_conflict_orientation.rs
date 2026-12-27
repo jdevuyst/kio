@@ -10,22 +10,23 @@ use tempfile::TempDir;
 
 fn check(source: &str) -> (i32, String) {
     let fixture = TempDir::new().unwrap();
+    fs::create_dir(fixture.path().join("src")).unwrap();
     fs::write(
         fixture.path().join("probe.pkg.kio"),
         "pkg probe;\nbridge { main; control; types; }\n",
     )
     .unwrap();
     fs::write(
-        fixture.path().join("control.kio"),
-        include_str!("../../test-data/poc/macros/workdir/control.kio"),
+        fixture.path().join("src/control.kio"),
+        include_str!("../../test-data/poc/macros/workdir/src/control.kio"),
     )
     .unwrap();
     fs::write(
-        fixture.path().join("types.kio"),
-        include_str!("../../test-data/poc/macros/workdir/types.kio"),
+        fixture.path().join("src/types.kio"),
+        include_str!("../../test-data/poc/macros/workdir/src/types.kio"),
     )
     .unwrap();
-    fs::write(fixture.path().join("main.kio"), source).unwrap();
+    fs::write(fixture.path().join("src/main.kio"), source).unwrap();
     let output = Command::new(test_binary!("kio"))
         .args(["check", "--no-cache"])
         .current_dir(fixture.path())
@@ -34,7 +35,7 @@ fn check(source: &str) -> (i32, String) {
     assert!(output.stdout.is_empty());
     (
         output.status.code().unwrap(),
-        String::from_utf8(output.stderr).unwrap(),
+        String::from_utf8(output.stderr).unwrap().replace('\\', "/"),
     )
 }
 
@@ -57,7 +58,7 @@ fn independent_results_report_the_incoming_expression_as_found() {
         let line_number = source.lines().count();
         assert!(
             stderr.starts_with(&format!(
-                "main.kio:{line_number}:{column}: error[type-error]:"
+                "src/main.kio:{line_number}:{column}: error[type-error]:"
             )),
             "{stderr}"
         );
@@ -85,7 +86,7 @@ fn ordinary_shared_arguments_keep_their_directional_requirement() {
         let second_column = first_column + arguments.split_once(", ").unwrap().0.len() + 2;
         assert!(
             stderr.starts_with(&format!(
-                "main.kio:4:{}: error[type-error]:",
+                "src/main.kio:4:{}: error[type-error]:",
                 second_column + 1
             )),
             "{stderr}"
@@ -141,7 +142,7 @@ fn unresolved_call_results_point_to_the_parameter_that_needs_a_type() {
         let column = 3 + expression.find(span).unwrap();
         assert!(
             stderr.starts_with(&format!(
-                "main.kio:7:{column}: error[type-error]: cannot infer type argument `{parameter}` for `{owner}`"
+                "src/main.kio:7:{column}: error[type-error]: cannot infer type argument `{parameter}` for `{owner}`"
             )),
             "{stderr}"
         );

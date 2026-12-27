@@ -37,9 +37,9 @@ private def writeCase (dir : System.FilePath) (name : String) (term : Term) (exp
   unless (infer (fun _ => none) [.star] ctx term == some expected) == accepted do
     throw (IO.userError s!"unexpected modeled verdict for {name}")
   let out := dir / name
-  IO.FS.createDirAll out
+  IO.FS.createDirAll (out / "src")
   IO.FS.writeFile (out / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
-  IO.FS.writeFile (out / "api.kio") ("mod api;\npub fn witness[X](payload: X) -> " ++
+  IO.FS.writeFile (out / "src" / "api.kio") ("mod api;\npub fn witness[X](payload: X) -> " ++
     Source.typeIn ["X"] expected ++ " { " ++ blockText names term ["X"] ++ " }\n")
   IO.FS.writeFile (out / "expected.exit") (if accepted then "0\n" else "14\n")
   unless accepted do

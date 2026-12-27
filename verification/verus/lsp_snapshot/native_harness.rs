@@ -3,7 +3,7 @@
 extern crate self as lsp_types;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub type Uri = u8;
 mod owner;
@@ -20,7 +20,17 @@ struct OpenDocument {
     text: String,
     version: i32,
 }
+struct Manifest {
+    file_path: PathBuf,
+}
+struct Package(Option<Manifest>);
+impl Package {
+    fn package_file(&self) -> Option<&Manifest> {
+        self.0.as_ref()
+    }
+}
 struct LspAnalysis {
+    root_package_lowered: Package,
     sources: BTreeMap<PathBuf, String>,
 }
 struct StoredAnalysis {
@@ -66,11 +76,12 @@ const PROVIDERS: [Provider; 5] = [
     Provider::LinkedPath,
     Provider::UnanalyzedPath,
 ];
-const ROOTS: [Option<&str>; 4] = [
+const ROOTS: [Option<&str>; 5] = [
     None,
     Some("/pkg"),
     Some("/pkg/provider"),
     Some("/pkg/provide"),
+    Some("/"),
 ];
 
 fn check(
@@ -79,11 +90,12 @@ fn check(
     consumer_same_text: bool,
     versions: (i32, i32),
     same_text: bool,
-    scheduled_root: usize,
+    scheduling: (usize, bool),
     ids: (u64, u64),
 ) {
     let (captured_version, live_version) = versions;
     let (snapshot_id, scheduled_id) = ids;
+    let (scheduled_root, declared) = scheduling;
     let mut versions = BTreeMap::from([(CONSUMER, 5)]);
     let mut paths = BTreeMap::from([(CONSUMER, PathBuf::from(CONSUMER_PATH).into())]);
     if captured.is_open() {
@@ -96,6 +108,9 @@ fn check(
         snapshot: Snapshot::new(SnapshotId::from_pilot(snapshot_id), versions)
             .with_source_identities(paths),
         analysis: LspAnalysis {
+            root_package_lowered: Package(declared.then(|| Manifest {
+                file_path: "/pkg/sample.pkg.kio".into(),
+            })),
             sources: BTreeMap::from([
                 (CONSUMER_PATH.into(), "consumer".to_owned()),
                 (PROVIDER_PATH.into(), "provider".to_owned()),
@@ -154,7 +169,9 @@ fn check(
         _ => true,
     };
     let scheduled_after = scheduled_id > snapshot_id;
-    let old_analysis = scheduled_after && (scheduled_root == 1 || scheduled_root == 2);
+    // An ancestor may own a loose tree, but a declared package is independent.
+    let old_analysis = scheduled_after
+        && (matches!(scheduled_root, 1 | 2) || (scheduled_root == 4 && !declared));
     let expected = consumer_same_text && provider_compatible && !old_analysis;
     #[cfg(not(kani))]
     if actual != expected {
@@ -186,15 +203,17 @@ fn main() {
                                 (u64::MAX, u64::MAX)
                             };
                             for consumer_same_text in [false, true] {
-                                check(
-                                    captured,
-                                    live,
-                                    consumer_same_text,
-                                    versions,
-                                    same_text,
-                                    root,
-                                    ids,
-                                );
+                                for declared in [false, true] {
+                                    check(
+                                        captured,
+                                        live,
+                                        consumer_same_text,
+                                        versions,
+                                        same_text,
+                                        (root, declared),
+                                        ids,
+                                    );
+                                }
                             }
                         }
                     }

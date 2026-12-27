@@ -1086,24 +1086,28 @@ nominal slot and its payload through ordinary functions or imported macros.
 
 ## Module system
 
-A **module** is a namespace and typechecking unit. Modules are addressed by their filesystem path inside the current package, with directory separators written as `/` — so a module path reads like its on-disk location (`utils/string` → `utils/string.kio`).
+A **module** is a namespace and typechecking unit. Modules are addressed by their filesystem path inside the current package, with directory separators written as `/` — so a module path reads like its on-disk location (`utils/string` → `src/utils/string.kio`).
 
-**Every module file begins with a `mod` declaration.** A module file starts with `mod <path>;`. The `<path>` is the module's location relative to the package root: any subdirectory segments, ending with the module's filename without `.kio`. The package name is not prepended at the declaration site or in `import` paths.
+**Every module file begins with a `mod` declaration.** Its path identifies
+the module within the package. For example, the file `hello/src/main.kio`
+in a package named `hello` declares `main`.
 
 ```kio
-// hello/main.kio
+// hello/src/main.kio
 mod main;
 
 pub fn run() { print("hi") }
 ```
 
-The package root is the directory containing `<name>.pkg.kio`. The file stem is the package name, and regular module paths are checked relative to that root. The declared segments must equal the file's path relative to the package root (`.kio` stripped); mismatch is a parse error (exit code `11`). A module belongs to exactly one package.
+The [module-name rules](package.md#module-name-rules) determine the path
+for both local modules and dependencies. Neither `src` nor the package's
+own name is part of a local module's name.
 
-A root `.kio` file may declare `host type` / `host fn` items after its `mod` declaration and `import` clauses, like any other module. Host declarations are ordinary module items under ordinary lexical scoping: a host item's signature names types brought in by `import`, and another module reaches a host item through a plain `import`. There is no env block.
+A module may declare `host type` / `host fn` items after its `mod` declaration and `import` clauses, like any other module. Host declarations are ordinary module items under ordinary lexical scoping: a host item's signature names types brought in by `import`, and another module reaches a host item through a plain `import`. There is no env block.
 
 A `host type` is either roleless and optionally parameterized by ordinary kind-`*` parameters (`host type Array[A];`), or role-bearing and nullary (`host type Int role(i32);`). Higher-kinded binders are not admitted on a host type: `host type Wrapper[*F];` is a type error. The roleless and role-bearing forms are disjoint, so combining any type parameters with `role(...)` is also a type error. A role identifies the literal or conditional syntax the nullary type receives; it cannot describe a family of such atomic types.
 
-**Subdirectories organize the module path.** A module at `utils/string.kio` declares `mod utils/string;` and is reached by consumers as `utils/string`. Each `/`-segment in the declaration is a subdirectory, and the final segment is the module's filename. Nesting is unlimited; intermediate directories are path segments only, holding no declarations of their own.
+**Subdirectories organize the module path.** A module at `src/utils/string.kio` declares `mod utils/string;` and is reached by consumers as `utils/string`. Each `/`-segment in the declaration is a subdirectory, and the final segment is the module's filename. Nesting is unlimited; intermediate directories are path segments only, holding no declarations of their own.
 
 **Paths are absolute inside the current package.** Every `import` path names a module path in the current package, never a file location or a relative point in the module tree. Naming a sibling module is written `import utils/string as s`. There is no relative-path form and no `crate::`/`super::`/`self::`-style prefix.
 

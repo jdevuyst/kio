@@ -1,5 +1,58 @@
 use super::*;
 
+pub(super) enum Kind {
+    Branch,
+    Binder,
+}
+
+pub(super) fn kind(builtin: ComptimeBuiltin) -> Option<Kind> {
+    use ComptimeBuiltin::*;
+    match builtin {
+        IntrinsicEither | IntrinsicIfThenElse | IntrinsicAnd | IntrinsicOr => Some(Kind::Branch),
+        TermLet | TermFn | TermTypeFn | TypeForall => Some(Kind::Binder),
+        _ => None,
+    }
+}
+
+pub(super) fn handler_count(builtin: ComptimeBuiltin) -> usize {
+    if matches!(
+        builtin,
+        ComptimeBuiltin::IntrinsicEither | ComptimeBuiltin::IntrinsicIfThenElse
+    ) {
+        2
+    } else {
+        1
+    }
+}
+
+pub(super) fn handler_expr(expr: &EvalExpr, index: usize) -> &EvalRef<EvalExpr> {
+    match expr {
+        EvalExpr::ReflTermLet { body, .. }
+        | EvalExpr::ReflTermFn { body, .. }
+        | EvalExpr::ReflTermTypeFn { body, .. } => body,
+        EvalExpr::ReflIntrinsicEither {
+            on_left, on_right, ..
+        } => {
+            if index == 0 {
+                on_left
+            } else {
+                on_right
+            }
+        }
+        EvalExpr::ReflIntrinsicBoolean { on_right, .. } => on_right,
+        EvalExpr::ReflIntrinsicIfThenElse {
+            on_true, on_false, ..
+        } => {
+            if index == 0 {
+                on_true
+            } else {
+                on_false
+            }
+        }
+        _ => unreachable!("compiled binder callback"),
+    }
+}
+
 pub(super) struct Source<'code> {
     pub builtin: ComptimeBuiltin,
     pub args: Vec<Value>,
@@ -19,40 +72,9 @@ impl<'code> Source<'code> {
 
     pub fn handler(&self, index: usize) -> Handler<'code> {
         if let Some(code) = &self.code {
-            return Handler::Expr(code.child(|expr| match expr {
-                EvalExpr::ReflTermLet { body, .. }
-                | EvalExpr::ReflTermFn { body, .. }
-                | EvalExpr::ReflTermTypeFn { body, .. } => body,
-                EvalExpr::ReflIntrinsicEither {
-                    on_left, on_right, ..
-                } => {
-                    if index == 0 {
-                        on_left
-                    } else {
-                        on_right
-                    }
-                }
-                EvalExpr::ReflIntrinsicBoolean { on_right, .. } => on_right,
-                EvalExpr::ReflIntrinsicIfThenElse {
-                    on_true, on_false, ..
-                } => {
-                    if index == 0 {
-                        on_true
-                    } else {
-                        on_false
-                    }
-                }
-                _ => unreachable!("compiled binder callback"),
-            }));
+            return Handler::Expr(code.child(|expr| handler_expr(expr, index)));
         }
-        let count = if matches!(
-            self.builtin,
-            ComptimeBuiltin::IntrinsicEither | ComptimeBuiltin::IntrinsicIfThenElse
-        ) {
-            2
-        } else {
-            1
-        };
+        let count = handler_count(self.builtin);
         let args = self.runtime();
         Handler::Value(args[args.len() - count + index].clone())
     }
@@ -102,7 +124,7 @@ impl<'code> Source<'code> {
                     ));
                 }
                 ComptimeBuiltin::TermFn => {
-                    let types = crate::pass::typecheck_core::apply::fills::projected_term_fn_parameter_types(proof, &args[0]).ok()?;
+                    let types = crate::pass::typecheck_core::apply::fills::projected_term_fn_parameter_types(ctx, proof, &args[0]).ok()?;
                     let mut names = Vec::with_capacity(types.len());
                     let mut locals = Vec::with_capacity(types.len());
                     for (index, typ) in types.iter().enumerate() {
@@ -217,6 +239,7 @@ impl Finish {
             #[cfg(feature = "surface")]
             Finish::ProjectedFunction { names } => {
                 let term = crate::pass::typecheck_core::apply::fills::projected_term_fn(
+                    ctx,
                     source.proof()?,
                     &args[0],
                     names,
@@ -259,6 +282,7 @@ impl Finish {
                         })
                         .collect();
                     let term = crate::pass::typecheck_core::apply::fills::projected_term_fn(
+                        ctx,
                         source.proof()?,
                         &args[0],
                         names,

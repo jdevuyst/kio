@@ -33,7 +33,7 @@ Then build just that target:
 kio build kio-prime
 ```
 
-The output directory contains one Kio' text file per completed module.
+Look in `out/kio-prime/src/` for one Kio' text file per completed module.
 Those files are source, not an implementation AST dump, so you can read
 them directly. The `kio build` invocation that emitted them first checked the
 Lowered surface program, substituted every recorded elaboration and inferred
@@ -81,10 +81,10 @@ Use the full `kio test` command to test functions written in Kio'. Add ordinary
 the usual visibility rules. The functions need no rewriting, but the tree
 containing those surface test declarations is not a Kio' artifact.
 
-The reduced compiler's `kio-prime check` validates a Prime-only source tree;
-it does not run claims. Selecting one module does not exclude sibling test
-modules from that check, so validate the Prime-only source or emitted artifact
-separately from the test-containing tree. To inspect or change the contract
+The reduced compiler's `kio-prime check` validates a Prime-only source tree
+without running claims. In a package, selecting one module still checks
+sibling test modules. Validate the emitted artifact separately from
+the package containing the tests. To inspect or change the contract
 history of a Kio' package, use `kio-prime sig`. For example, run
 `kio-prime sig status` in the emitted directory to check it against the
 same sealed versions as the source package. To exercise host/runtime behavior,

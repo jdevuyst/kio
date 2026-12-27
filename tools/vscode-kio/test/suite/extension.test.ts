@@ -553,12 +553,19 @@ suite("Kio extension — real kio lsp", () => {
     assert.fail("the native hover provider responds for the valid fixture");
   }
 
-  test("composed hover and inlay types keep each provider's written binders", async () => {
-    const root = path.join(workspaceDir(), "composed-binders");
+  function createProbeSources(name: string): string {
+    const root = path.join(workspaceDir(), name);
+    const src = path.join(root, "src");
     fs.mkdirSync(root);
+    fs.mkdirSync(src);
     fs.writeFileSync(path.join(root, "probe.pkg.kio"), "pkg probe;\n");
+    return src;
+  }
+
+  test("composed hover and inlay types keep each provider's written binders", async () => {
+    const src = createProbeSources("composed-binders");
     for (const [module, binder] of [["left", "Left"], ["rite", "Rite"]]) {
-      fs.writeFileSync(path.join(root, `${module}.kio`),
+      fs.writeFileSync(path.join(src, `${module}.kio`),
         `mod ${module};\npub fn make[${binder}](value: ${binder}) -> [${binder}] ${binder} -> ${binder} { .[Item](inner: Item) -> Item { inner } }\n`);
     }
     const source = "mod main;\nimport left as l;\nimport rite as r;\n"
@@ -566,8 +573,8 @@ suite("Kio extension — real kio lsp", () => {
       + "  let forward = (l.make(()), r.make(()));\n"
       + "  let backward = (r.make(()), l.make(()));\n"
       + "  let _ = forward;\n  let _ = backward;\n  ()\n}\n";
-    fs.writeFileSync(path.join(root, "main.kio"), source);
-    const doc = await openFixture("composed-binders/main.kio");
+    fs.writeFileSync(path.join(src, "main.kio"), source);
+    const doc = await openFixture("composed-binders/src/main.kio");
     const expected = [
       "([Left] Left -> Left) & ([Rite] Rite -> Rite)",
       "([Rite] Rite -> Rite) & ([Left] Left -> Left)",
@@ -592,14 +599,12 @@ suite("Kio extension — real kio lsp", () => {
 
   test("forward UFCS completion uses the current receiver and replaces the whole name", async () => {
     const fixture = "ufcs-completion";
-    const root = path.join(workspaceDir(), fixture);
-    fs.mkdirSync(root);
-    fs.writeFileSync(path.join(root, "probe.pkg.kio"), "pkg probe;\n");
+    const src = createProbeSources(fixture);
     const header = "mod main; host type A; host type B; host fn first(x: A, y: B) -> B; host fn last(x: B, y: A) -> B; ";
     const prefix = header + "fn test(a: A, b: B) -> B { a";
     const original = prefix + ".>first(b) }\n";
-    fs.writeFileSync(path.join(root, "main.kio"), original);
-    const doc = await openFixture(fixture + "/main.kio");
+    fs.writeFileSync(path.join(src, "main.kio"), original);
+    const doc = await openFixture(fixture + "/src/main.kio");
     const editor = await vscode.window.showTextDocument(doc);
     await nativeHovers(doc, doc.positionAt(original.lastIndexOf("first")));
     for (const [operator, valid, wrong] of [[".>", "first", "last"], [".>>", "last", "first"]] as const) {
@@ -625,22 +630,28 @@ suite("Kio extension — real kio lsp", () => {
   });
 
   test("operator operand completion follows an unsaved provider edit", async () => {
-    const root = path.join(workspaceDir(), "operator-operand-completion");
-    fs.mkdirSync(root);
-    fs.writeFileSync(path.join(root, "probe.pkg.kio"), "pkg probe;\n");
+    const src = createProbeSources("operator-operand-completion");
     const providerSource = "mod ops; host type A; host type B;\n"
       + "pub pure fn choose(left: B, next: . -> A) -> B { let _ = next(); left }\n"
       + "pub op _ @@ ._ { impl choose }\n";
-    fs.writeFileSync(path.join(root, "ops.kio"), providerSource);
+    fs.writeFileSync(path.join(src, "ops.kio"), providerSource);
     const source = "mod main; import ops { type A; type B; op _ @@ ._ }\n"
       + "fn run(candidate_a: A, candidate_b: B) -> B { candidate_b @@ candidate_a }\n";
-    fs.writeFileSync(path.join(root, "main.kio"), source);
-    const provider = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(root, "ops.kio")));
-    const consumer = await openFixture("operator-operand-completion/main.kio");
+    fs.writeFileSync(path.join(src, "main.kio"), source);
+    const provider = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(src, "ops.kio")));
+    const consumer = await openFixture("operator-operand-completion/src/main.kio");
     const editor = await vscode.window.showTextDocument(consumer);
     const version = consumer.version;
     const cursor = consumer.positionAt(source.lastIndexOf("candidate_a") + "candidate_".length);
     await nativeHovers(consumer, cursor);
+    // Hover can answer before the initial package analysis has resolved the operator.
+    await waitFor(
+      () => vscode.languages.getDiagnostics(consumer.uri).some((diagnostic) =>
+        diagnostic.source === "kio" && diagnostic.severity === vscode.DiagnosticSeverity.Warning
+          && consumer.getText(diagnostic.range) === "run"),
+      20_000,
+      "initial unused function warning for run",
+    );
     const operand = async (wanted: string) => {
       const result = await completeEditorRequest(() => vscode.commands.executeCommand<vscode.CompletionList>(
         "vscode.executeCompletionItemProvider", consumer.uri, cursor,
@@ -675,14 +686,12 @@ suite("Kio extension — real kio lsp", () => {
       ["multiline", "cont, // 😀 keep\n ", " // 😀 keep\n escape"],
     ]) {
       const fixture = `recursive-completion-${name}`;
-      const root = path.join(workspaceDir(), fixture);
-      fs.mkdirSync(root);
-      fs.writeFileSync(path.join(root, "probe.pkg.kio"), "pkg probe;\n");
-      fs.writeFileSync(path.join(root, "support.kio"),
+      const src = createProbeSources(fixture);
+      fs.writeFileSync(path.join(src, "support.kio"),
         "mod support; host fn drive[S][R](step: ((S -> R) & S) -> (S | R), state: S) -> R;\n");
       const source = `mod main; import support as host; pub rec(host.drive) fn again(x: .) { let callback = .() -> . { recur(${annotations}) again(x) }; callback() }\n`;
-      fs.writeFileSync(path.join(root, "main.kio"), source);
-      const doc = await openFixture(`${fixture}/main.kio`);
+      fs.writeFileSync(path.join(src, "main.kio"), source);
+      const doc = await openFixture(`${fixture}/src/main.kio`);
       const errors = (): vscode.Diagnostic[] => vscode.languages.getDiagnostics(doc.uri)
         .filter((diagnostic) => diagnostic.source === "kio"
           && diagnostic.severity === vscode.DiagnosticSeverity.Error);
@@ -782,13 +791,11 @@ suite("Kio extension — real kio lsp", () => {
       ],
     ] as const) {
       const relative = `native-fix-${name}`;
-      const root = path.join(workspaceDir(), relative);
-      fs.mkdirSync(root);
-      fs.writeFileSync(path.join(root, "probe.pkg.kio"), "pkg probe;\n");
-      fs.writeFileSync(path.join(root, "support.kio"),
+      const src = createProbeSources(relative);
+      fs.writeFileSync(path.join(src, "support.kio"),
         "mod support; pub fn helper() { () } pub type { Mark: .; }; host fn drive[S][R](step: S -> (S | R), state: S) -> R; host fn reenter[S][R](step: ((S -> R) & S) -> (S | R), state: S) -> R; host fn after(value: .) -> .; host fn retain(callback: . -> .) -> .;\n");
-      fs.writeFileSync(path.join(root, "main.kio"), source);
-      const doc = await openFixture(`${relative}/main.kio`);
+      fs.writeFileSync(path.join(src, "main.kio"), source);
+      const doc = await openFixture(`${relative}/src/main.kio`);
       const severity = name === "unused-import" ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Error;
       const diagnostics = (): vscode.Diagnostic[] => vscode.languages.getDiagnostics(doc.uri)
         .filter((diagnostic) => diagnostic.source === "kio"
@@ -879,13 +886,13 @@ suite("Kio extension — real kio lsp", () => {
 
   test("nested-call UFCS refactoring applies a whole imported host chain", async () => {
     const root = path.join(workspaceDir(), "ufcs-refactor");
-    fs.mkdirSync(path.join(root, "demo"), { recursive: true });
+    fs.mkdirSync(path.join(root, "src", "demo"), { recursive: true });
     fs.writeFileSync(path.join(root, "demo.pkg.kio"), "pkg demo; bridge { demo/**; }\n");
-    fs.writeFileSync(path.join(root, "demo/provider.kio"), "mod demo/provider; host type Text role(str); host fn string_concat(a: Text, b: Text) -> Text;\n");
+    fs.writeFileSync(path.join(root, "src", "demo/provider.kio"), "mod demo/provider; host type Text role(str); host fn string_concat(a: Text, b: Text) -> Text;\n");
     const body = 'p.string_concat("a", string_concat("b", p.string_concat("c", "d")))';
     const source = `mod demo/main; import demo/provider {type Text; fn string_concat} import demo/provider as p; pub fn run() -> Text { ${body} }\n`;
-    fs.writeFileSync(path.join(root, "demo/main.kio"), source);
-    const doc = await openFixture("ufcs-refactor/demo/main.kio");
+    fs.writeFileSync(path.join(root, "src", "demo/main.kio"), source);
+    const doc = await openFixture("ufcs-refactor/src/demo/main.kio");
     const start = source.indexOf(body);
     const range = new vscode.Range(doc.positionAt(start), doc.positionAt(start + body.length));
     const query = (at: vscode.Range, deadline: number): Promise<vscode.CodeAction[] | undefined> =>
@@ -913,7 +920,7 @@ suite("Kio extension — real kio lsp", () => {
   });
 
   test("a type error in the package reaches the editor as a diagnostic", async () => {
-    const doc = await openFixture("lsp-pkg/main.kio");
+    const doc = await openFixture("lsp-pkg/src/main.kio");
     const fromKio = (): vscode.Diagnostic[] =>
       vscode.languages.getDiagnostics(doc.uri).filter((d) => d.source === "kio");
 
@@ -924,7 +931,7 @@ suite("Kio extension — real kio lsp", () => {
     await waitFor(
       () => fromKio().length > 0,
       20_000,
-      "a `kio` diagnostic to appear on lsp-pkg/main.kio",
+      "a `kio` diagnostic to appear on lsp-pkg/src/main.kio",
     );
 
     const diags = fromKio();
@@ -945,7 +952,7 @@ suite("Kio extension — real kio lsp", () => {
 if (MODE === "stale")
 suite("Kio extension — a kio that cannot serve LSP", () => {
   test("the extension activates and highlights with a stale compiler", async () => {
-    const doc = await openFixture("lsp-pkg/main.kio");
+    const doc = await openFixture("lsp-pkg/src/main.kio");
 
     const ext = vscode.extensions.getExtension("kio-lang.kio")!;
     await ext.activate();

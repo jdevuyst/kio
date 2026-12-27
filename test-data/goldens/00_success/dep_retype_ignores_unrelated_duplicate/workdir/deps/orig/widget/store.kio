@@ -1,0 +1,3 @@
+mod store;
+
+pub type { Node: . { pub mk; pub get } }

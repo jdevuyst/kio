@@ -12,7 +12,7 @@
 //!     ("app.pkg.kio", r#"pkg app; bridge { api } build {
 //!         target (js, "web") { out "out/web"; }
 //!     }"#),
-//!     ("api.kio", "mod api; pub fn run() -> . { () }"),
+//!     ("src/api.kio", "mod api; pub fn run() -> . { () }"),
 //! ];
 //! let sources = Sources::from_files(files)?;
 //! let report = typecheck(&sources)?;

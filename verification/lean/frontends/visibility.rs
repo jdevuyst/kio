@@ -117,7 +117,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
             ("poly", if pair { BOTH } else { POLY }),
         ] {
             fs::write(
-                case.join("api.kio"),
+                case.join("src/api.kio"),
                 probe(outer, inner, result, ty, "supply()", pair),
             )?;
             if mode != observed {
@@ -133,7 +133,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
             }
             observe(bins.full, &case, BUILD, 0, "", &[])?;
             let emitted = case.join("out/prime");
-            let actual = read(emitted.join("api.kio"))?;
+            let actual = read(emitted.join("src/api.kio"))?;
             if !placement(&witness(&actual)?, &stage, pair) {
                 return Err(format!("{name}: expected {stage} in {actual}").into());
             }
@@ -142,7 +142,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
     }
     let case = program(w, "visible-unresolved", "")?;
     let reject = |src: String, status, diag: &[&str]| -> Result {
-        fs::write(case.join("api.kio"), src)?;
+        fs::write(case.join("src/api.kio"), src)?;
         observe(bins.full, &case, CHECK, status, "", diag)?;
         Ok(())
     };

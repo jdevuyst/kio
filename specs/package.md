@@ -24,12 +24,14 @@ A package directory contains:
 - **`<name>.pkg.kio`** — the package file. Exactly one per package. Begins
   with `pkg <name>;`, where `<name>` is the filename stem. Carries the
   optional `build` block and the optional single `bridge { ... }` block.
-- **`*.kio`** (except `<pkg>.sig.kio`, `<local>.dep.kio`, and
-  `<local>.lock.kio`, below) — Kio source modules. Contain
-  types, functions, operators, macros, `equiv` claims, `host type` /
-  `host fn` declarations, and other module-body items.
-  A root module begins with `mod <name>;`. Submodules live in
-  separate files (`mod root/sub;`).
+- **`src/`** — the package's own modules. For example,
+  `src/tax/rates.kio` declares `mod tax/rates;`.
+- **`deps/remapped/<local>/`** — modules supplied by the dependency
+  declared in `<local>.dep.kio`. For example, `deps/remapped/money/currency.kio`
+  declares `mod money/currency;`.
+- **`deps/orig/<local>/`** — the dependency's modules before applying this
+  package's rules. Only dependency commands read these copies as inputs to
+  [remapping](cli.md#kio-dep-remap---dry-run---prune-name).
 - **`<pkg>.sig.kio`** — the optional compatibility changelog (at most one per
   package, at the package root), recording the contract surface version by
   version; maintained by `kio sig` (see [§ Compatibility](#compatibility) and
@@ -46,27 +48,23 @@ A package directory contains:
   the `.kio` suffix, is **not** a source module and is excluded from module
   discovery. See [§ Dependency files](#dependency-files).
 
-At the package root, root `*.kio` stems must be unique. Package files are
-identified by their `.pkg.kio` suffix and may share a stem with a root module.
-Inside subdirectories, module stems only need to be unique among directory
-siblings.
-
 ## Module-name rules
 
-Two coherence rules constrain a regular module's `mod <path>;`
-declaration. Both are checked at parse time; a violation is a parse error
-(exit code `11`).
+A package begins at the directory containing its `*.pkg.kio` file.
+Kio searches recursively under `src/` and each declared dependency's
+directory in `deps/remapped/`. A nested package starts a separate tree.
+A regular `.kio` file elsewhere, such as a program in a documentation
+example, does not belong to the package. The suffixes `.pkg.kio`,
+`.sig.kio`, `.dep.kio` and `.lock.kio` are reserved for metadata.
 
-1. **Declared name matches filesystem path.** The `/`-separated segments in
-   `mod <path>;` must equal the file's location relative to the package
-   root, with the trailing `.kio` extension stripped.
-2. **Package membership is path-derived.** The package root is the nearest
-   ancestor containing `<name>.pkg.kio`; a regular module belongs to that
-   package. Adding declarations to a module body cannot change another
-   module's package membership.
+Strip `src/` or `deps/remapped/` and the final `.kio` to obtain the
+module path. The declaration `mod <path>;` must match this path exactly.
+A mismatch is a parse error (exit code `11`). A module may have the same
+name as its package. A root module has a single path segment.
 
-These checks preserve open-world compilation: both are properties of one
-file's path and header, not of another module's declarations.
+Membership depends on the package boundaries, dependency declarations
+and file paths. Adding an item to a module cannot change which modules
+belong to the package or introduce a new import into another module.
 
 ## Package file
 
@@ -447,10 +445,14 @@ role. Transparent aliases inherit their terminal host type's role. Missing or
 different roles are dependency errors checked before publishing the rewritten
 dependency, including on a preview or when the output is current. A roleless source type
 imposes no literal-role requirement. A `host fn` f becomes a forwarding wrapper
-`pub fn f(..) -> R { <consumer>.f(..) }`. The rebound items stay exported, so a
-module that imports them keeps its import unchanged — the rewrite touches no
-other module. The consumer module must export an item of a compatible type for
-each rebound name. The rebound aliases and functions also undergo ordinary
+`pub fn f(..) -> R { <consumer>.f(..) }`. The wrapper applies each type and
+value group in order, including empty value groups. For example, a declaration
+with parameters `[A](x: A)[B](y: B)` calls `<consumer>.f[A](x)[B](y)`.
+If a later group reuses a name, the wrapper gives the two parameters distinct
+names so it can pass both. The same rule applies to the arguments of a
+generated type alias. The rebound items stay exported, so a module that
+imports them keeps its import unchanged. The consumer module must export
+an item of a compatible type for each rebound name. The rebound aliases and functions also undergo ordinary
 typechecking. A dependency file may carry any number of `rehost` statements — one per
 dependency module to rebind; `kio fmt` sorts them after the `source` block.
 Any second selector for the same source module is a dependency error, even
@@ -498,10 +500,13 @@ these replacements, preserving the scope needed by retained declarations.
 A **per-type** form restricts the
 remap to a single `newtype`, written with a trailing `.<Name>` on **both** sides:
 `retype <local>/<mod>.Tag to <to>/<mod>.Tag;`. Omitting `.<Name>` remaps every
-`newtype` under the module. When the counterpart module is **itself** a `retype`
-source — a chain `retype A to B; retype B to C;` — the remap reconciles to the
-chain's origin (`A`'s `newtype` rebinds to `C`'s, the module that still declares
-it), so chained remaps collapse a multi-hop diamond onto one shared type.
+`newtype` under the module. Kio follows a chain separately for each selected type. For example, if
+`retype a/api to b/api;` and `retype b/api to common;` both select `Token`,
+then `a/api.Token` and `b/api.Token` both refer directly to `common.Token`.
+If `b/api` also re-exports `Pair` through an ordinary alias, the second rule
+does not select it.
+A remap of `a/api.Pair` to `b/api.Pair` keeps that alias, even if `common`
+declares a type called `Pair`.
 
 #### Retyping nominal entries
 
@@ -535,9 +540,16 @@ the target module does not export the imported name. Qualified consumers keep
 access through the source module's visibility-preserving alias. These
 visibility obligations are checked before writing or pruning the affected
 dependency's module tree, including previews and already-up-to-date fetches.
-Visibility failure is a dependency error (exit code `30`). This guarantee is
-specific to the retype interface; it does not make dependency commands atomic
-across other validation failures, other dependencies, or lockfile updates.
+Following a chain to its final declaration cannot bypass these checks on
+the written target. Visibility failure is a dependency error (exit code
+`30`). Kio also checks the imports introduced by `rehost` and `retype` against the
+modules that would be present after the command. If one of those imports
+forms a [module cycle](language.md#module-system), Kio reports a dependency
+error before replacing the affected modules. Two dependencies can use each
+other as long as their modules do not form a cycle.
+
+These checks do not make dependency commands atomic across other validation
+failures, other dependencies, or lockfile updates.
 
 Each public or scoped constructor and projector must keep its name on the
 counterpart's corresponding role, with visibility covering the source member's
@@ -552,8 +564,13 @@ access are not checked by fetch; when a retained use becomes invalid, ordinary
 #### Counterpart shape
 
 Each remap is checked at materialization: the counterpart must declare a
-**same-named** `newtype` (`from`'s newtypes ⊆ `to`'s) with the **same
-type-parameter shape**: universal and existential binder counts both match,
+**same-named** `newtype` (`from`'s newtypes ⊆ `to`'s). A re-export through
+an [identity alias](prime.md#the-newtype-primitive) must pass each type parameter
+once, in order. For example, `pub type Pair[A][A] = p.Pair[A][A];` passes the
+second parameter twice and cannot supply the counterpart.
+
+Both declarations must have the **same type-parameter shape**. Universal
+and existential binder counts both match,
 and corresponding binders have the same effective kind. A `Box[A]` is not
 interchangeable with either `Box[A][B]` or `Box[*F]`, because its use sites
 apply a different arity or kind. The payload must be **structurally
@@ -586,49 +603,44 @@ dependency resolves in that dependency's re-rooted tree, otherwise it resolves
 in the consumer's own modules. The open-world argument is stated in
 [`language.md` § Open-world design](language.md#open-world-design).
 
-**Materialization is committed.** `kio dep fetch` / `kio dep update` write the
-re-rooted `<local>/…` module tree under the consumer's package root, and that
-tree is **committed to version control** alongside the `<local>.dep.kio` and any
-`<local>.lock.kio`. A consumer therefore ships its dependency's **materialized
-closure**: when a dependency itself declares dependencies, the consumer commits
-the dependency's already-materialized nested trees too, re-rooted under the one
-`<local>/` root. Two consequences follow. First, a fresh checkout is
-**self-contained** — `kio build` / `kio check` / `kio test` find every dependency
-module already on disk, with no fetch step required. Second, resolving a
-dependency never recurses into the dependency's own `*.dep.kio`: the closure is
-already present, so a single non-recursive materialization suffices (see
-the *Transitive dependencies* boundary below). The committed tree is canonical —
-byte-for-byte what `kio dep fetch` regenerates, since materialization
-pretty-prints each re-rooted module — so a shared dependency yields identical
-re-rooted module bytes across every consumer, which content-addressed version
-control stores once. `kio clean dep` removes the working-tree copy (dirtying the
-tree) only to force a clean re-materialization; the committed tree is the source
-of truth.
+**Materialization is committed.** Fetch and update save two trees for
+each selected dependency. For example, if `money` supplies the module
+`currency`, the consumer commits both of these files alongside
+`money.dep.kio` and any `money.lock.kio`.
 
-A selected dependency output must preserve the declared local sources. Fetch,
-update and clean report a dependency error if writing or removing that output
-would damage an original source. Both the path used to reach a source and its
-referent matter. Removing a link and writing through it affect different files.
-If the paths are separate here but could overlap on another filesystem,
+| File | Contents |
+| --- | --- |
+| `deps/orig/money/currency.kio` | The provider's source, with `mod currency;` |
+| `deps/remapped/money/currency.kio` | The formatted module with `mod money/currency;` and the consumer's `rehost` and `retype` rules applied |
+
+A fresh checkout builds offline. Checking, testing and building use the
+remapped tree. After changing a rule, run
+[`kio dep remap`](cli.md#kio-dep-remap---dry-run---prune-name) to regenerate
+that tree from the originals without consulting the upstream package.
+
+A local dependency must name a different package. A parent directory
+can supply a package of its own. Dependency commands protect declared
+inputs, including the paths used to reach them through links. An output
+directory must be a real directory. A refresh replaces a link at a
+generated file's location with a regular file and leaves the link's
+target alone. Cleanup can unlink a selected dependency directory itself
+without following it. Neither operation descends into a nested package.
+
+If paths are separate here but could overlap on another filesystem,
 the command issues a [portability warning](#filesystem-path-conflicts).
-An ancestor package can supply modules outside a nested consumer’s output.
 
 **Boundaries.** A dependency is **direct** — resolved in a single,
 non-recursive step — from a local `path` or a remote `git` source:
 
 - **No archive source.** The `path` and `git` source forms are the only
   dependency sources.
-- **Transitive dependencies: materialized-only.** A dependency that declares its
-  own `*.dep.kio` is accepted; its **committed** `<local>/…` closure (it ships its
-  own materialized dependency trees — see *Materialization is committed* above)
-  re-roots along with it. The consumer materializes the dependency from its
-  committed source; it does **not** recurse into the dependency's own
-  declarations, so resolving a dependency is a single, non-recursive step. A
-  nested dependency the dependency author did not commit surfaces as an
-  ordinary unresolved-module error, and diamond/shared resolution is never
-  automatic: a diamond's two same-named-`newtype` copies are collapsed
-  **manually** with a `retype` statement (see *Retyping a dependency's
-  newtypes* above).
+- **Transitive dependencies.** Fetch uses the modules the provider ships,
+  including its declared dependencies' remapped modules. For example, if
+  `money` depends on `units`, the consumer saves `units/scale.kio` in
+  `deps/orig/money/units/scale.kio` and imports the remapped module as
+  `money/units/scale`. Kio does not fetch `units` again. A missing module
+  surfaces as an unresolved import. Use `retype` to share a newtype
+  reached through two dependencies.
 - **No sealing.** Every `pub` item in every dependency module is importable by
   the consumer; a non-bridged dependency module is present and open, and the
   dependency's bridge exports place no restriction on the consumer-visible
@@ -746,6 +758,12 @@ format, including its default path. Directories overlap if they are equal
 or one contains the other. Selecting a single target or format does not
 relax this rule. For example, a package cannot use `out/` for JavaScript
 and `out/docs/` for HTML.
+
+Keep generated outputs and caches outside the package's `src/` and
+`deps/` directories, even when those directories do not exist yet.
+A package nested under `src/` owns its own sources and outputs.
+For example, a package at `src/lib/lib.pkg.kio` can build into
+`src/lib/out/` when built alone or together with its parent.
 
 Package analysis checks the declarations before reusing cached results.
 It can reject a conflict without creating the directories. A builder also

@@ -51,7 +51,8 @@ For each new finding that isn't a duplicate, produce a golden-case proposal:
 - **Case name**: short and descriptive of the construct, not the input bytes (e.g., `parse_unclosed_string_at_eof`, not `crash_42`).
 - **Bucket**: the exit-code category the corrected parser should produce (e.g. `test-data/goldens/11_parse_error/` for parse failures).
 - **Files**:
-  - `<case>/workdir/main.kio` — the input (or a hand-cleaned equivalent if the raw bytes are non-UTF-8 or non-printable noise that hides the underlying construct).
+  - `<case>/workdir/sample.pkg.kio` declaring `pkg sample;` for `run.check-only`.
+  - `<case>/workdir/src/main.kio` — the input (or a hand-cleaned equivalent if the raw bytes are non-UTF-8 or non-printable noise that hides the underlying construct).
   - Use an empty `run.check-only` for an ordinary frontend rejection. For other workflows choose the single applicable `run.*` file as described in [the corpus rules](../../../../TESTING.md). Explain the regression in `case.txt`.
   - `<case>/expected.exit` — the target exit code.
   - `<case>/expected.stderr.ignore` if stderr text isn't part of the contract.

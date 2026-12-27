@@ -1,7 +1,7 @@
 # Integer interval solver
 
 Find every pair of integers `(x,y)` that satisfies a set of arithmetic
-constraints. Seven small problems are built into [main](workdir/testapi/main.kio).
+constraints. Seven small problems are built into [main](workdir/src/testapi/main.kio).
 They use inclusive ranges, keep every intermediate value within signed 32-bit
 bounds and take no input or seed.
 

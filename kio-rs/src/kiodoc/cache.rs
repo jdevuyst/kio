@@ -3,8 +3,9 @@
 //! Sits between [`super::validate`] and the `kio check` it would
 //! otherwise run for every snippet on every invocation. A snippet
 //! is keyed by the validation operation and its exact inputs. Package
-//! checks use the assembled file paths and contents. Parser checks use
-//! the file kind and source text.
+//! checks use the assembled file paths and contents. Packages whose
+//! verdict depends on the physical output layout are checked afresh.
+//! Parser checks use the file kind and source text.
 //!
 //! ## Layout
 //!
@@ -120,17 +121,30 @@ impl DocCache {
     ///
     /// [`disabled`]: DocCache::disabled
     pub fn resolve_from_workspace(workspace_root: &Path) -> Self {
-        match resolve_cache_dir(workspace_root) {
-            Some(cache_root) => match DocCache::open(cache_root) {
-                Ok(c) => c,
-                // I/O failure opening the cache directory: don't
-                // block `kio doc`, just run every snippet uncached.
-                // The user gets the same observable behavior as
-                // `cache ();`.
-                Err(_) => DocCache::disabled(),
-            },
-            None => DocCache::disabled(),
+        let Ok(Some(manifest)) = super::render::read_manifest(workspace_root) else {
+            return Self::disabled();
+        };
+        Self::from_build(workspace_root, manifest.package.build.as_ref())
+    }
+
+    pub(super) fn from_build(
+        workspace_root: &Path,
+        build: Option<&crate::ast::BuildBlock>,
+    ) -> Self {
+        let Some(crate::ast::BuildBlockCache::Path { path, .. }) =
+            build.and_then(|block| block.cache.as_ref())
+        else {
+            return Self::disabled();
+        };
+        let cache = crate::cache::package_check::resolve_cache_root(workspace_root, path);
+        if crate::output_layout::Layout::default()
+            .validate_cache(workspace_root, &cache)
+            .is_err()
+        {
+            return Self::disabled();
         }
+        // An unavailable cache must not prevent snippet validation.
+        Self::open(cache).unwrap_or_else(|_| Self::disabled())
     }
 
     /// True iff caching is enabled (the active variant). Exposed
@@ -421,59 +435,6 @@ fn decode_entry(text: &str, expected: &DocCacheKey) -> Result<CachedResult, Stri
         .parse::<i32>()
         .map_err(|_| format!("`exit=` not an i32: `{exit_str}`"))?;
     Ok(CachedResult { check_exit_code })
-}
-
-// =========================================================================
-// Package-file driven cache-directory resolution
-// =========================================================================
-
-/// Locate a `<name>.pkg.kio` at the workspace root and resolve
-/// its `build { ... }` block's `cache` field. Returns `Some(abs_path)`
-/// when caching is enabled (the block declared `cache "<path>";`),
-/// or `None` otherwise — no package file, multiple package
-/// files, unreadable file, unparseable file, no build block, or
-/// `cache ();`. The driver maps a `None` to a disabled cache.
-fn resolve_cache_dir(workspace_root: &Path) -> Option<PathBuf> {
-    let package_path = find_package_file(workspace_root).ok()?;
-    let source = fs::read_to_string(&package_path).ok()?;
-    let stem = package_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .and_then(crate::file_kind::package_stem);
-    let package = crate::pass::parser::parse_package_file(&source, stem).ok()?;
-    match package.build?.cache? {
-        crate::ast::BuildBlockCache::Path { path, .. } => {
-            let p = PathBuf::from(&path);
-            Some(if p.is_absolute() {
-                p
-            } else {
-                workspace_root.join(p)
-            })
-        }
-        crate::ast::BuildBlockCache::Disabled { .. } => None,
-    }
-}
-
-/// Find the package's `<name>.pkg.kio` at `dir`. Subdirectories
-/// are not searched — the package file lives at the package root
-/// per spec. Returns `Err(())` for "missing", "multiple", or I/O
-/// failure; the caller treats all three as "no cache directory."
-fn find_package_file(dir: &Path) -> Result<PathBuf, ()> {
-    let mut hits = Vec::new();
-    let read = fs::read_dir(dir).map_err(|_| ())?;
-    for entry in read {
-        let entry = entry.map_err(|_| ())?;
-        let path = entry.path();
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if crate::file_kind::is_package_file(name) {
-            hits.push(path);
-        }
-    }
-    if hits.len() == 1 {
-        Ok(hits.into_iter().next().unwrap())
-    } else {
-        Err(())
-    }
 }
 
 // =========================================================================

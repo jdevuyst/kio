@@ -17,6 +17,17 @@ pub(super) struct Output {
     pub configured: String,
     pub owner: crate::output_layout::Owner,
     pub path: PathBuf,
+    pub spellings: Vec<PathBuf>,
+}
+
+impl Output {
+    // On another volume a spelling can collide before a parent link is
+    // followed, at the link being replaced, or at the resolved destination.
+    fn portable_paths(&self) -> impl Iterator<Item = PathBuf> {
+        std::iter::once(&self.path)
+            .chain(&self.spellings)
+            .map(|path| portable_key(path))
+    }
 }
 
 impl fmt::Display for Output {
@@ -33,10 +44,9 @@ impl fmt::Display for Output {
 
 #[derive(Debug)]
 pub(in crate::cmd::build) struct OutputGuard {
-    outputs: Vec<Output>,
+    pub(super) outputs: Vec<Output>,
     paths: BTreeMap<PathBuf, usize>,
     files: BTreeMap<FileIdentity, usize>,
-    inputs: BTreeMap<PathBuf, PathBuf>,
     pub(super) layout: Layout,
     admission: Admission,
 }
@@ -69,7 +79,6 @@ impl OutputGuard {
             outputs,
             paths,
             files,
-            inputs: BTreeMap::new(),
             layout: Layout::default(),
             admission: Admission::default(),
         })
@@ -89,12 +98,8 @@ impl OutputGuard {
             if let Some(&id) = self.paths.get(ancestor) {
                 return Err(contains_input(&self.outputs[id], reported));
             }
-            if ancestor != input {
-                self.inputs
-                    .entry(ancestor.to_owned())
-                    .or_insert_with(|| reported.to_owned());
-            }
         }
+        self.layout.protect_input_parents(input, reported);
         Ok(())
     }
 
@@ -115,7 +120,6 @@ impl OutputGuard {
             self.outputs
                 .iter()
                 .map(|o| (o.root.join(&o.configured), &o.owner)),
-            &self.inputs,
             dry_run,
         )
     }
@@ -127,13 +131,11 @@ impl OutputGuard {
         let destinations = self
             .outputs
             .iter()
-            .map(|output| Destination {
-                label: output.to_string(),
-                path: output.path.clone(),
+            .map(|output| {
+                Destination::new(output.to_string(), &output.root.join(&output.configured))
             })
-            .collect::<Vec<_>>();
-        self.admission = self.layout.admit(&destinations, &self.inputs)?;
-        self.inputs.clear();
+            .collect::<Result<Vec<_>, _>>()?;
+        self.admission = self.layout.admit(&destinations)?;
         Ok(self)
     }
 
@@ -157,10 +159,13 @@ impl OutputGuard {
         build()?;
         let mut warnings = Vec::new();
         if self.outputs.len() > 1 {
-            let path = portable_key(&output.path);
+            let paths = output.portable_paths().collect::<Vec<_>>();
             for other in &self.outputs[..id] {
-                let other_path = portable_key(&other.path);
-                if path.starts_with(&other_path) || other_path.starts_with(&path) {
+                if other.portable_paths().any(|other_path| {
+                    paths
+                        .iter()
+                        .any(|path| path.starts_with(&other_path) || other_path.starts_with(path))
+                }) {
                     warnings.push(OutputPortabilityWarning {
                         target: output.target.clone(),
                         out: output.configured.clone(),
@@ -205,6 +210,40 @@ mod tests {
             target: target.into(),
             configured: path.into(),
             path: root.join(path),
+            spellings: Vec::new(),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn portability_checks_each_link_spelling_after_resolving_parent_traversals() {
+        use crate::path_comparison::{PathUse, normalize_with_links};
+        use std::os::unix::fs::symlink;
+        let work = tempfile::tempdir().unwrap();
+        let root = &fs::canonicalize(work.path()).unwrap();
+        fs::create_dir(root.join("out")).unwrap();
+        fs::create_dir_all(root.join("landing/sub")).unwrap();
+        symlink("out", root.join("via")).unwrap();
+        symlink("../landing/sub", root.join("out/Report")).unwrap();
+        for (configured, peer, expected) in [
+            ("via/Report", "out/report", 1),
+            ("via/Report/child", "via/report", 1),
+            ("via/Report/child", "out/report", 1),
+            ("via/Report/child", "out/report/CHILD", 1),
+            ("via/Report/child", "landing/sub/CHILD", 1),
+            ("via/Report/child", "out/report/sibling", 0),
+            ("out/Report/../x", "out/x", 0),
+            ("out/Report/../x", "landing/X", 1),
+        ] {
+            let mut child = output(root, "A", configured);
+            let (resolved, links) = normalize_with_links(&child.path, PathUse::Output).unwrap();
+            child.path = resolved;
+            child.spellings = links.output_spellings;
+            // Model a distinct peer on a case-sensitive volume even when
+            // this test runs on a host that folds case.
+            let guard = OutputGuard::new(vec![child, output(root, "B", peer)]).unwrap();
+            let warnings = guard.dispatch(root, "B", || Ok(())).unwrap();
+            assert_eq!(warnings.len(), expected, "{configured} and {peer}");
         }
     }
 

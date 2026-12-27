@@ -59,7 +59,7 @@ impl TypecheckVisitPhase for Lowered {}
 impl TypecheckVisitPhase for Prime {}
 
 /// A mutable, same-phase traversal of every type-bearing checker-input node.
-pub(crate) trait TypecheckVisitMut<P: ExpressionVisitPhase> {
+pub(crate) trait TypecheckVisitMut<P: Phase> {
     fn visit_package(&mut self, package: &mut Package<P>)
     where
         P: TypecheckVisitPhase + Phase<FnBody = Expr<P>>,
@@ -81,7 +81,10 @@ pub(crate) trait TypecheckVisitMut<P: ExpressionVisitPhase> {
         walk_item(self, item);
     }
 
-    fn visit_expr(&mut self, expr: &mut Expr<P>) {
+    fn visit_expr(&mut self, expr: &mut Expr<P>)
+    where
+        P: ExpressionVisitPhase,
+    {
         walk_expr(self, expr);
     }
 
@@ -235,7 +238,7 @@ where
 
 pub(crate) fn enter_signature<P, V>(visitor: &mut V, sig: &mut Signature<P>, scope: Span)
 where
-    P: ExpressionVisitPhase,
+    P: Phase,
     V: TypecheckVisitMut<P> + ?Sized,
 {
     for param in &mut sig.params {
@@ -257,7 +260,7 @@ where
 
 pub(crate) fn exit_signature<P, V>(visitor: &mut V, sig: &mut Signature<P>, scope: Span)
 where
-    P: ExpressionVisitPhase,
+    P: Phase,
     V: TypecheckVisitMut<P> + ?Sized,
 {
     for param in sig.params.iter_mut().rev() {
@@ -294,7 +297,7 @@ where
 
 pub(crate) fn walk_type<P, V>(visitor: &mut V, ty: &mut Type<P>)
 where
-    P: ExpressionVisitPhase,
+    P: Phase,
     V: TypecheckVisitMut<P> + ?Sized,
 {
     match ty {
@@ -473,6 +476,75 @@ where
             CallArg::Value(expr) => visitor.visit_expr(expr),
         }
     }
+}
+
+/// Reserve declarations, local imports and binders before introducing names.
+/// Include reference heads as well when later name resolution could see them.
+#[cfg(feature = "surface")]
+pub(super) fn reserved_module_names<P: TypecheckVisitPhase + Phase<FnBody = Expr<P>>>(
+    module: &mut Module<P>,
+    include_references: bool,
+) -> std::collections::HashSet<String> {
+    use crate::ast::ImportKind;
+    use std::collections::HashSet;
+    struct Names(HashSet<String>, bool);
+    impl<P: TypecheckVisitPhase> TypecheckVisitMut<P> for Names {
+        fn enter_value_binder(&mut self, name: &mut String, _: Span, _: Span) {
+            self.0.insert(name.clone());
+        }
+        fn enter_type_binder(&mut self, param: &mut TypeParam, _: Span) {
+            self.0.insert(param.name.clone());
+        }
+        fn visit_expr(&mut self, expr: &mut Expr<P>) {
+            if self.1
+                && let Expr::Path { segments, .. } = expr
+            {
+                self.0
+                    .extend(segments.iter().map(|segment| segment.name.clone()));
+            }
+            walk_expr(self, expr);
+        }
+        fn visit_type(&mut self, ty: &mut Type<P>) {
+            if self.1
+                && let Type::Path { segments, .. } = ty
+            {
+                self.0
+                    .extend(segments.iter().map(|segment| segment.name.clone()));
+            }
+            walk_type(self, ty);
+        }
+    }
+    let mut names = Names(HashSet::new(), include_references);
+    for item in &module.items {
+        crate::pass::resolve::for_each_item_declaration(item, |declaration| {
+            let name = declaration
+                .fn_def()
+                .map(|def| def.name.as_str())
+                .or_else(|| declaration.host_fn().map(|def| def.name.as_str()))
+                .or_else(|| declaration.host_type().map(|def| def.name.as_str()))
+                .or_else(|| declaration.type_alias().map(|def| def.name.as_str()))
+                .or_else(|| declaration.newtype().map(|def| def.name.as_str()));
+            if let Some(name) = name {
+                names.0.insert(name.to_owned());
+            }
+        });
+    }
+    for import in &module.imports {
+        match &import.kind {
+            ImportKind::Qualified { alias, .. } => {
+                names.0.insert(alias.clone());
+            }
+            ImportKind::Selective { items, .. } => names.0.extend(
+                items
+                    .iter()
+                    .filter_map(crate::ast::ImportItem::as_local_name)
+                    .map(str::to_owned),
+            ),
+            _ => {}
+        }
+    }
+    names.visit_module(module);
+    names.0
 }
 
 #[cfg(test)]

@@ -1715,7 +1715,14 @@ fn publish_worker_result(
         return Ok(retry_root.then_some(package_root));
     }
 
+    let mut recheck = None;
     if matches!(outcome, WorkerOutcome::Full(_)) {
+        recheck = state.reconcile_membership(
+            &package_root,
+            workspace_root,
+            snapshot.id(),
+            declarations.as_ref(),
+        );
         state.store_declarations(&package_root, declarations);
     }
 
@@ -1833,7 +1840,7 @@ fn publish_worker_result(
         );
     }
 
-    Ok(None)
+    Ok(recheck)
 }
 
 fn collect_worker_diagnostics(
@@ -2136,11 +2143,11 @@ mod tests {
         let base = std::fs::canonicalize(directory.path()).unwrap();
         let root = base.join("app");
         let other_root = base.join("other");
-        std::fs::create_dir(&root).unwrap();
-        std::fs::create_dir(&other_root).unwrap();
-        let consumer_path = root.join("main.kio");
-        let provider_path = root.join("provider.kio");
-        let other_path = other_root.join("main.kio");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(other_root.join("src")).unwrap();
+        let consumer_path = root.join("src/main.kio");
+        let provider_path = root.join("src/provider.kio");
+        let other_path = other_root.join("src/main.kio");
         let consumer = "mod main; import provider {fn produce} fn f() -> . { let value = produce(); let _ = value; () }";
         let provider = "mod provider; pub fn produce() -> . { () }";
         let next_provider = "mod provider; pub fn produce() -> . -> . { .(x: .) -> . { x } }";
@@ -2249,10 +2256,10 @@ mod tests {
         use crate::lsp::snapshot::{Snapshot, SnapshotIdGen};
         use crate::package_collection::SourceOverlay;
         let root = workspace_path("");
-        let consumer_path = workspace_path("app/main.kio");
-        let consumer_uri = workspace_uri("app/main.kio");
-        let provider_path = workspace_path("provider.kio");
-        let provider_uri = workspace_uri("provider.kio");
+        let consumer_path = workspace_path("src/app/main.kio");
+        let consumer_uri = workspace_uri("src/app/main.kio");
+        let provider_path = workspace_path("src/provider.kio");
+        let provider_uri = workspace_uri("src/provider.kio");
         let consumer = "mod app/main; import provider {fn produce} fn run() { let value = produce(); let _ = value; () }";
         let old = "mod provider; pub pure fn produce() -> . { () }";
         let new = "mod provider; pub fn produce() -> . -> . { .(x: .) { x } }";
@@ -2324,10 +2331,10 @@ mod tests {
         use crate::lsp::snapshot::{Snapshot, SnapshotIdGen};
         use crate::package_collection::SourceOverlay;
         let root = workspace_path("");
-        let consumer_path = workspace_path("app/main.kio");
-        let consumer_uri = workspace_uri("app/main.kio");
-        let provider_path = workspace_path("provider.kio");
-        let provider_uri = workspace_uri("provider.kio");
+        let consumer_path = workspace_path("src/app/main.kio");
+        let consumer_uri = workspace_uri("src/app/main.kio");
+        let provider_path = workspace_path("src/provider.kio");
+        let provider_uri = workspace_uri("src/provider.kio");
         let consumer = "mod app/main; import provider {fn produce; macro expand; lit answer} host type Int role(i32); fn f() -> . { let value = produce(); let _ = value; let _ = answer[Int]; expand() }";
         let provider = |item: &str, body: &str, doc: &str| {
             format!(
@@ -2479,10 +2486,10 @@ mod tests {
         use crate::package_collection::SourceOverlay;
 
         let root = workspace_path("");
-        let consumer_path = workspace_path("app/main.kio");
-        let consumer_uri = workspace_uri("app/main.kio");
-        let provider_path = workspace_path("syntax.kio");
-        let provider_uri = workspace_uri("syntax.kio");
+        let consumer_path = workspace_path("src/app/main.kio");
+        let consumer_uri = workspace_uri("src/app/main.kio");
+        let provider_path = workspace_path("src/syntax.kio");
+        let provider_uri = workspace_uri("src/syntax.kio");
         let consumer = "mod app/main;\nimport syntax {op";
         let mut state = ServerState::new();
         state.open(consumer_uri.clone(), consumer.to_owned(), 1);
@@ -2694,9 +2701,9 @@ mod tests {
         for present_on_disk in [true, false] {
             let directory = tempfile::tempdir().expect("completion workspace");
             let root = std::fs::canonicalize(directory.path()).expect("canonical root");
-            std::fs::create_dir(root.join("app")).expect("consumer directory");
-            let consumer_path = root.join("app/main.kio");
-            let provider_path = root.join("syntax.kio");
+            std::fs::create_dir_all(root.join("src/app")).expect("consumer directory");
+            let consumer_path = root.join("src/app/main.kio");
+            let provider_path = root.join("src/syntax.kio");
             let consumer = "mod app/main; import syntax {fn op} pub fn run() -> . { () }";
             let provider = |operator| {
                 format!(
@@ -3234,11 +3241,12 @@ mod tests {
             "pkg app; bridge { main; }\n",
         )
         .expect("write workspace package");
-        let file_path = workspace_root.join("main.kio");
+        std::fs::create_dir(workspace_root.join("src")).unwrap();
+        let file_path = workspace_root.join("src/main.kio");
         std::fs::write(&file_path, "mod main;\n").expect("write source");
         let request_root = request_root(&workspace_root);
         let uri =
-            crate::lsp::diagnostics::path_to_uri(&request_root.join("main.kio"), &request_root)
+            crate::lsp::diagnostics::path_to_uri(&request_root.join("src/main.kio"), &request_root)
                 .expect("file URI");
         let mut state = ServerState::new();
         let (mut scheduler, results) = Scheduler::spawn_with_debounce(Duration::from_millis(1));

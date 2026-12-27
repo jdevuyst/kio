@@ -31,7 +31,7 @@ for mode in explicit inferred; do
       (cd "$package_dir" && "$KIO_BIN" init) >/dev/null
     fi
     [ -f "$package_dir/$name.pkg.kio" ]
-    [ -f "$package_dir/main.kio" ]
+    [ -f "$package_dir/src/main.kio" ]
     (cd "$package_dir" && "$KIO_BIN" check)
   done
 done

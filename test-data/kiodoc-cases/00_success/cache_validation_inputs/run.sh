@@ -2,7 +2,7 @@
 set -eu
 
 scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
-cp -R guide guide.pkg.kio variant.md harness.md "$scratch/"
+cp -R src guide.pkg.kio variant.md harness.md "$scratch/"
 cd "$scratch"
 
 failed=0
@@ -32,15 +32,15 @@ check marker-warm 70 doc check harness.md
 
 cp guide.pkg.kio original-manifest
 printf '\nbridge { missing; }\n' >>guide.pkg.kio
-check manifest-cold 70 --no-cache doc check guide/topic.kio
-check manifest-warm 70 doc check guide/topic.kio
+check manifest-cold 70 --no-cache doc check src/guide/topic.kio
+check manifest-warm 70 doc check src/guide/topic.kio
 mv original-manifest guide.pkg.kio
 
 # The second rejection must still explain the type error, alongside the assembled source.
-sed 's/identity(())/identity(identity)/' guide/topic.kio >changed
-mv changed guide/topic.kio
-check first-rejection 70 doc check guide/topic.kio
-check repeated-rejection 70 doc check guide/topic.kio
+sed 's/identity(())/identity(identity)/' src/guide/topic.kio >changed
+mv changed src/guide/topic.kio
+check first-rejection 70 doc check src/guide/topic.kio
+check repeated-rejection 70 doc check src/guide/topic.kio
 for label in first-rejection repeated-rejection; do
   sed -n 's/^.*: error\[type-error\]: \(..*\)$/\1/p' "$label.stderr" >"$label.reason"
 done

@@ -549,7 +549,7 @@ mod tests {
 
     #[test]
     fn qualified_nominal_projection_keeps_declaring_owner_despite_alias_collision() {
-        let control = include_str!("../../../../test-data/poc/macros/workdir/control.kio")
+        let control = include_str!("../../../../test-data/poc/macros/workdir/src/control.kio")
             .lines()
             .filter(|line| !line.trim_start().starts_with("///"))
             .collect::<Vec<_>>()

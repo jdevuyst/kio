@@ -1,0 +1,7 @@
+mod testapi/text;
+
+import testapi { type Bool; type String }
+
+host fn string_concat(p0: String, p1: String) -> String;
+
+host fn string_eq(p0: String, p1: String) -> Bool;

@@ -7,19 +7,19 @@ scratch=$PWD
 cd "$scratch/workdir"
 
 measure() {
-  cp "$scratch/base.kio" api.kio
+  cp "$scratch/base.kio" src/api.kio
   awk -v calls="$1" 'BEGIN {
     value = "value"
     for (i = 0; i < calls; i++) value = "echo(" value ")"
     print "pub fn repeat[Item](value: Item) -> Item { " value " }"
-  }' >>api.kio
+  }' >>src/api.kio
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
   api=$(wc -c < "out/$KIO_TARGET/API.swift")
   implementation=$(wc -c < "out/$KIO_TARGET/Implementation.swift")
   size=$((api + implementation))
 }
 
-cp api.kio "$scratch/base.kio"
+cp src/api.kio "$scratch/base.kio"
 measure 8
 small=$size
 measure 32

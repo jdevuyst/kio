@@ -673,16 +673,20 @@ impl Session {
             // A failed read belongs to normal analysis and its diagnostics.
             return BTreeSet::from(["package".into()]);
         };
+        let layout = crate::file_kind::ModuleLayout::from_manifest(
+            analysis.root_package_lowered.package_file().is_some(),
+        );
+        let label = |path: &Path| source_label(root, layout, path);
         let mut missing: BTreeSet<_> = analysis.sources.keys().collect();
         let mut changed = BTreeSet::new();
         for path in paths {
             if !missing.remove(&path)
                 || self.source_overlay.read(&path).ok().as_ref() != analysis.sources.get(&path)
             {
-                changed.insert(source_label(root, &path));
+                changed.insert(label(&path));
             }
         }
-        changed.extend(missing.into_iter().map(|path| source_label(root, path)));
+        changed.extend(missing.into_iter().map(|path| label(path)));
         // A symlink can make two declared outputs overlap without a source edit.
         // The checked manifest suffices while the inventory and text still agree.
         if changed.is_empty()
@@ -690,7 +694,7 @@ impl Session {
             && let Some(build) = &entry.package_file.build
             && crate::output_layout::Layout::check(root, build).is_err()
         {
-            changed.insert(source_label(root, &entry.file_path));
+            changed.insert(label(&entry.file_path));
         }
         changed
     }
@@ -907,9 +911,11 @@ fn analysis_source<'a>(analysis: &'a LspAnalysis, file_path: &Path) -> Option<&'
 }
 
 /// A new or removed input need not have a declaration in the checked tree.
-fn source_label(root: &Path, path: &Path) -> String {
+fn source_label(root: &Path, layout: crate::file_kind::ModuleLayout, path: &Path) -> String {
     let relative = path.strip_prefix(root).unwrap_or(path);
-    let name = relative
+    let name = layout
+        .module_path(relative)
+        .unwrap_or(relative)
         .to_string_lossy()
         .replace(std::path::MAIN_SEPARATOR, "/");
     if crate::file_kind::is_module_file(&name) {
@@ -950,7 +956,7 @@ mod tests {
             "pkg app;\n\nbridge {\n  app/**;\n}\n",
         )
         .expect("pkg file");
-        let module_dir = root.path().join("app");
+        let module_dir = root.path().join("src/app");
         std::fs::create_dir_all(&module_dir).expect("mod directory");
         std::fs::write(
             module_dir.join("syntax.kio"),

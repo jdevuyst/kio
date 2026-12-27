@@ -1,6 +1,3 @@
-A `bridge { … }` glob names module-path-shaped value entries
-(`<module>` or `<module>.<leaf>`). A bare uppercase type name like
-`Widget` is not a value-name-shaped segment, so it fails the
-value-name lexical rule during package-file parsing — exit 11, a
-parse error, before any bridge-contract (dead-glob, exit 20) check
-runs. Pins that tier.
+A bridge glob matches module paths. Each literal segment must be a
+valid module name. The uppercase `Widget` fails during parsing (exit 11),
+before Kio checks whether the glob matches a module (exit 20).

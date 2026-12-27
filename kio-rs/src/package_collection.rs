@@ -174,40 +174,45 @@ impl SourceOverlay {
             .is_some_and(|root| path.starts_with(root))
     }
 
+    /// All files in this tree, including entries in nested packages.
+    #[cfg(feature = "repl-core")]
+    pub(crate) fn paths_under(&self, root: &Path) -> impl Iterator<Item = &Path> {
+        self.files
+            .keys()
+            .filter(move |path| path.starts_with(root))
+            .map(PathBuf::as_path)
+    }
+
     pub fn kio_files_under(&self, root: &Path) -> Vec<PathBuf> {
         // A closed workspace may contain several separate packages. Just
         // like the disk walker, select this package's paths without reading
         // bodies underneath another package's manifest.
-        let nested_roots: BTreeSet<_> = if self.closed {
-            self.files
-                .keys()
-                .filter_map(|path| {
-                    let filename = path.file_name()?.to_str()?;
-                    let parent = path.parent()?;
-                    (parent != root
-                        && parent.starts_with(root)
-                        && crate::file_kind::is_package_file(filename))
-                    .then_some(parent)
-                })
-                .collect()
-        } else {
-            BTreeSet::new()
-        };
+        let mut roots = BTreeSet::new();
+        let mut names = Vec::new();
+        for path in self.files.keys() {
+            let (Some(parent), Some(name)) =
+                (path.parent(), path.file_name().and_then(|n| n.to_str()))
+            else {
+                continue;
+            };
+            if parent == root {
+                names.push(name);
+            } else if parent.starts_with(root) && crate::file_kind::is_package_file(name) {
+                roots.insert(parent);
+            }
+        }
+        let sources = crate::file_kind::PackageSources::from_root_files(names);
         let mut files: Vec<PathBuf> = self
             .files
             .keys()
             .filter(|path| {
-                path.starts_with(root)
-                    && (!self.closed
-                        || !path
-                            .ancestors()
-                            .skip(1)
-                            .take_while(|parent| *parent != root)
-                            .any(|parent| nested_roots.contains(parent)))
-                    && path
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .is_some_and(crate::file_kind::has_kio_extension)
+                path.strip_prefix(root)
+                    .is_ok_and(|relative| sources.includes(relative))
+                    && !path
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|parent| *parent != root)
+                        .any(|parent| roots.contains(parent))
             })
             .cloned()
             .collect();
@@ -332,26 +337,38 @@ pub(crate) fn parse_module_file_with_file_context(
 
 #[cfg(all(feature = "surface", feature = "lsp", feature = "cli"))]
 pub(crate) fn find_package_root(start: &Path) -> Option<PathBuf> {
-    let mut directory = if start.is_dir() {
-        Some(start)
+    let directory = if start.is_dir() {
+        start
     } else {
-        start.parent()
+        start.parent()?
     };
-    while let Some(candidate) = directory {
-        let has_package_file = fs::read_dir(candidate).ok().is_some_and(|entries| {
-            entries.flatten().any(|entry| {
-                entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(crate::file_kind::is_package_file)
-            })
-        });
-        if has_package_file {
-            return Some(candidate.to_path_buf());
-        }
-        directory = candidate.parent();
+    enclosing_package(directory).ok().flatten()
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn module_layout(root: &Path) -> io::Result<crate::file_kind::ModuleLayout> {
+    use crate::file_kind::ModuleLayout;
+    match find_package_file(root) {
+        Ok(_) | Err(PackageFileError::Multiple(_)) => Ok(ModuleLayout::Package),
+        Err(PackageFileError::Missing) => Ok(ModuleLayout::Loose),
+        Err(PackageFileError::Io(error)) => Err(error),
     }
-    None
+}
+
+/// Search physical directories, including the existing parents of a
+/// planned output. Multiple manifests still establish a package boundary.
+#[cfg(feature = "cli")]
+pub(crate) fn enclosing_package(directory: &Path) -> io::Result<Option<PathBuf>> {
+    for candidate in directory.ancestors() {
+        match find_package_file(candidate) {
+            Ok(_) | Err(PackageFileError::Multiple(_)) => return Ok(Some(candidate.to_owned())),
+            Err(PackageFileError::Io(error)) if error.kind() != io::ErrorKind::NotFound => {
+                return Err(error);
+            }
+            Err(PackageFileError::Missing | PackageFileError::Io(_)) => {}
+        }
+    }
+    Ok(None)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -474,6 +491,8 @@ pub struct ParsedPackageCollection {
 pub(crate) struct PreparedBuildInputs {
     pub(crate) root: PathBuf,
     pub(crate) files: Vec<PathBuf>,
+    /// Linked manifests delimit the walk without becoming compiler inputs.
+    pub(crate) boundary_links: Vec<PathBuf>,
     pub(crate) manifest: PackageFileEntry<Surface>,
     manifest_source: String,
 }
@@ -508,23 +527,36 @@ pub(crate) fn prepare_build_inputs_with_overlay(
     );
     known_paths.clear();
     known_paths.push(manifest_path.clone());
+    let mut boundary_links = Vec::new();
     if overlay.is_complete_for(&root) {
         known_paths.extend(overlay.kio_files_under(&root));
     } else {
-        collect_kio_files(&root, &root, known_paths)?;
+        collect_current_kio_files(
+            &root,
+            &root,
+            known_paths,
+            &BTreeSet::new(),
+            |_| true,
+            &mut boundary_links,
+        )
+        .inspect_err(|_| known_paths.append(&mut boundary_links))?;
     }
     known_paths.sort();
     known_paths.dedup();
-    let source = overlay
+    let (manifest, source) = overlay
         .read(&manifest_path)
         .map_err(|source| WalkError::ReadFile {
             path: manifest_path.clone(),
             source,
-        })?;
-    let manifest = parse_package_manifest(&manifest_path, &source)?;
+        })
+        .and_then(|source| Ok((parse_package_manifest(&manifest_path, &source)?, source)))
+        // Even a failed package retains its discovered inputs while the
+        // other packages in this workspace prepare their output.
+        .inspect_err(|_| known_paths.append(&mut boundary_links))?;
     Ok(PreparedBuildInputs {
         root,
         files: std::mem::take(known_paths),
+        boundary_links,
         manifest,
         manifest_source: source,
     })
@@ -683,6 +715,59 @@ fn parse_package_sources(
 }
 
 #[cfg(feature = "cli")]
+#[derive(Debug)]
+pub(crate) enum PackageFileError {
+    Missing,
+    Multiple(Vec<PathBuf>),
+    Io(std::io::Error),
+}
+
+/// A suffix identifies a candidate. A directory with that suffix cannot
+/// be a source or a package boundary. A file link can serve as either.
+#[cfg(feature = "cli")]
+pub(crate) fn is_file_entry(entry: &fs::DirEntry) -> io::Result<bool> {
+    let kind = entry.file_type()?;
+    if !kind.is_symlink() {
+        return Ok(kind.is_file());
+    }
+    match fs::metadata(entry.path()) {
+        Ok(meta) => Ok(meta.is_file()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn is_package_entry(entry: &fs::DirEntry) -> io::Result<bool> {
+    Ok(entry
+        .file_name()
+        .to_str()
+        .is_some_and(crate::file_kind::is_package_file)
+        && is_file_entry(entry)?)
+}
+
+/// Inspect just this root. A missing manifest may be allowed by a caller
+/// that still needs to reject ambiguous or unreadable roots.
+#[cfg(feature = "cli")]
+pub(crate) fn find_package_file(cwd: &Path) -> Result<PathBuf, PackageFileError> {
+    let mut hits = Vec::new();
+    for entry in fs::read_dir(cwd).map_err(PackageFileError::Io)? {
+        let entry = entry.map_err(PackageFileError::Io)?;
+        if is_package_entry(&entry).map_err(PackageFileError::Io)? {
+            hits.push(entry.path());
+        }
+    }
+    match hits.len() {
+        0 => Err(PackageFileError::Missing),
+        1 => Ok(hits.into_iter().next().unwrap()),
+        _ => {
+            hits.sort();
+            Err(PackageFileError::Multiple(hits))
+        }
+    }
+}
+
+#[cfg(feature = "cli")]
 pub(crate) fn parse_package_manifest(
     path: &Path,
     source: &str,
@@ -770,6 +855,10 @@ fn parse_package_file_list_with_parser(
     let mut lazy_modules = BTreeMap::new();
     let mut dep_files = Vec::new();
 
+    // Use the same root metadata for all modules regardless of where
+    // the declarations sort relative to src/. Report a conflict during
+    // the walk so that editor refreshes can observe the exact prefix.
+    let membership = crate::file_kind::PackageSources::from_paths(root, files);
     // Only retain the prefix actually visited. A later error must not
     // discard a checked manifest or make a skipped file look checked.
     for (path, source, parsed_module) in parsed_files {
@@ -828,6 +917,23 @@ fn parse_package_file_list_with_parser(
                     source_text: source,
                     error,
                 })?;
+            if membership.layout == crate::file_kind::ModuleLayout::Package
+                && path.starts_with(root.join(crate::file_kind::SRC))
+                && let Some(head) = parsed.module.path.segments.first()
+                && membership.declares_dependency(&head.name)
+            {
+                return Err(WalkError::Parse {
+                    path: path.clone(),
+                    source_text: sources[path].clone(),
+                    error: Error::dep(
+                        head.span,
+                        format!(
+                            "dependency `{}` collides with the local module root `{}`. Rename the dependency or the local module",
+                            head.name, head.name
+                        ),
+                    ),
+                });
+            }
             if let Some(lazy) = parsed.lazy {
                 lazy_modules.insert(path.clone(), lazy);
             }
@@ -945,7 +1051,19 @@ pub enum MaterializeOutcome {
 enum MaterializationMode<'a> {
     Fetch(Option<&'a Path>),
     Preview,
+    Remap { dry_run: bool, plan: &'a RemapPlan },
     Update,
+}
+
+#[cfg(feature = "cli")]
+impl MaterializationMode<'_> {
+    fn previews(self) -> bool {
+        matches!(self, Self::Preview | Self::Remap { dry_run: true, .. })
+    }
+
+    fn remaps(self) -> bool {
+        matches!(self, Self::Remap { .. })
+    }
 }
 
 /// Materialize the selected dependencies. `force` is used by update to
@@ -961,13 +1079,12 @@ pub fn materialize_dependencies_filtered(
     } else {
         MaterializationMode::Fetch(None)
     };
-    let (root, parsed) = prepare_materialization(root, only, mode)?;
-    materialize_selected_dependencies(&root, &parsed, only, mode).map(|reports| {
-        reports
-            .into_iter()
-            .map(|(name, report)| (name, report.outcome))
-            .collect()
-    })
+    let result = prepare_materialization(root, only, mode)?.execute(mode)?;
+    Ok(result
+        .dependencies
+        .into_iter()
+        .map(|(name, report)| (name, report.outcome))
+        .collect())
 }
 
 #[cfg(feature = "cli")]
@@ -975,6 +1092,7 @@ pub(crate) struct DependencyMaterialization {
     pub(crate) outcome: MaterializeOutcome,
     pub(crate) writes: Vec<PathBuf>,
     pub(crate) removals: Vec<PathBuf>,
+    pub(crate) source_modules: usize,
     pub(crate) git: Option<DependencyGitSource>,
 }
 
@@ -985,12 +1103,33 @@ pub(crate) struct DependencyGitSource {
     pub(crate) lock_path: Option<PathBuf>,
 }
 
-/// The declarations and authored inputs for a single fetch or preview.
+#[cfg(feature = "cli")]
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct RemapPlan {
+    modules: BTreeMap<String, SavedModules>,
+}
+
+#[cfg(feature = "cli")]
+#[derive(PartialEq, Eq)]
+struct SavedModules {
+    files: Vec<PathBuf>,
+    removals: Vec<PathBuf>,
+}
+
+#[cfg(feature = "cli")]
+impl RemapPlan {
+    pub(crate) fn removals(&self) -> impl Iterator<Item = &PathBuf> {
+        self.modules.values().flat_map(|entry| &entry.removals)
+    }
+}
+
+/// The declarations and authored inputs for a fetch, update or preview.
 #[cfg(feature = "cli")]
 pub(crate) struct PreparedFetch<'a> {
     root: PathBuf,
     parsed: ParsedPackage,
     only: Option<&'a BTreeSet<String>>,
+    inputs: Vec<PathBuf>,
 }
 
 #[cfg(feature = "cli")]
@@ -999,8 +1138,14 @@ impl<'a> PreparedFetch<'a> {
         root: &Path,
         only: Option<&'a BTreeSet<String>>,
     ) -> Result<Self, LocatedError> {
-        let (root, parsed) = prepare_materialization(root, only, MaterializationMode::Fetch(None))?;
-        Ok(Self { root, parsed, only })
+        prepare_materialization(root, only, MaterializationMode::Fetch(None))
+    }
+
+    pub(crate) fn for_update(
+        root: &Path,
+        only: Option<&'a BTreeSet<String>>,
+    ) -> Result<Self, LocatedError> {
+        prepare_materialization(root, only, MaterializationMode::Update)
     }
 
     pub(crate) fn declared_names(&self) -> impl Iterator<Item = &str> {
@@ -1010,24 +1155,22 @@ impl<'a> PreparedFetch<'a> {
             .map(|(_, dependency)| dependency.name.as_str())
     }
 
+    pub(crate) fn into_declarations(self) -> Vec<DeclaredDependency> {
+        self.parsed
+            .dep_files
+            .into_iter()
+            .map(|(dep_file_path, dependency)| DeclaredDependency {
+                dep_file_path,
+                dependency,
+            })
+            .collect()
+    }
+
     pub(crate) fn check_ownership(
         &self,
-        dry_run: bool,
+        operation: dependency_ownership::Operation,
     ) -> Result<dependency_ownership::Ownership, LocatedError> {
-        let operation = if dry_run {
-            dependency_ownership::Operation::Preview
-        } else {
-            dependency_ownership::Operation::Materialize
-        };
-        dependency_ownership::Ownership::check(
-            &self.root,
-            self.parsed
-                .dep_files
-                .iter()
-                .map(|(path, dep)| (path.as_path(), dep)),
-            self.only,
-            operation,
-        )
+        dependency_ownership::Ownership::check(&self.parsed, &self.inputs, self.only, operation)
     }
 
     pub(crate) fn apply(self, dry_run: bool) -> Result<FetchResult, LocatedError> {
@@ -1039,18 +1182,76 @@ impl<'a> PreparedFetch<'a> {
         self.execute(mode)
     }
 
+    /// Remapping preserves relative module paths. Compare those paths for
+    /// the entire selection before publishing any one dependency.
+    pub(crate) fn plan_remap(&self, dry_run: bool) -> Result<RemapPlan, LocatedError> {
+        self.check_ownership(dependency_ownership::Operation::Remap { dry_run })?;
+        let mut plan = RemapPlan::default();
+        for (declaration, dep) in &self.parsed.dep_files {
+            if self.only.is_some_and(|names| !names.contains(&dep.name)) {
+                continue;
+            }
+            let originals = self.root.join(crate::file_kind::ORIGINALS).join(&dep.name);
+            let output = self.root.join(crate::file_kind::REMAPPED).join(&dep.name);
+            let failed = |error| LocatedError {
+                file_path: declaration.clone(),
+                error: Error::dep(
+                    dep.meta.span,
+                    format!("cannot compare saved modules for `{}`: {error}", dep.name),
+                ),
+            };
+            let files = original_module_paths(&originals).map_err(failed)?;
+            let expected: BTreeSet<_> = files
+                .iter()
+                .map(|path| output.join(path.strip_prefix(&originals).expect("saved module")))
+                .collect();
+            let mut removals = Vec::new();
+            collect_stale_modules(&output, |path| expected.contains(path), &mut removals)
+                .map_err(failed)?;
+            removals.sort();
+            plan.modules
+                .insert(dep.name.clone(), SavedModules { files, removals });
+        }
+        Ok(plan)
+    }
+
+    pub(crate) fn remap(
+        self,
+        dry_run: bool,
+        plan: &RemapPlan,
+    ) -> Result<FetchResult, LocatedError> {
+        self.execute(MaterializationMode::Remap { dry_run, plan })
+    }
+
+    pub(crate) fn update(self) -> Result<FetchResult, LocatedError> {
+        self.execute(MaterializationMode::Update)
+    }
+
     /// Fill a staged package without updating the user's dependency cache.
     pub(crate) fn fetch_in(self, cache_home: &Path) -> Result<FetchResult, LocatedError> {
         self.execute(MaterializationMode::Fetch(Some(cache_home)))
     }
 
     fn execute(self, mode: MaterializationMode<'_>) -> Result<FetchResult, LocatedError> {
-        let ownership = self.check_ownership(mode == MaterializationMode::Preview)?;
-        let dependencies =
-            materialize_selected_dependencies(&self.root, &self.parsed, self.only, mode)?;
+        use dependency_ownership::Operation;
+        let ownership = self.check_ownership(match mode {
+            MaterializationMode::Preview => Operation::Preview,
+            MaterializationMode::Remap { dry_run, .. } => Operation::Remap { dry_run },
+            MaterializationMode::Fetch(_) => Operation::Fetch,
+            MaterializationMode::Update => Operation::Update,
+        })?;
+        let mut selection_warnings = Vec::new();
+        let dependencies = materialize_selected_dependencies(
+            &self.root,
+            &self.parsed,
+            self.only,
+            mode,
+            &mut selection_warnings,
+        )?;
         Ok(FetchResult {
             dependencies,
             ownership,
+            selection_warnings,
         })
     }
 
@@ -1065,16 +1266,17 @@ impl<'a> PreparedFetch<'a> {
 
 #[cfg(feature = "cli")]
 pub(crate) struct FetchResult {
+    pub(crate) selection_warnings: Vec<String>,
     pub(crate) dependencies: BTreeMap<String, DependencyMaterialization>,
     pub(crate) ownership: dependency_ownership::Ownership,
 }
 
 #[cfg(feature = "cli")]
-fn prepare_materialization(
+fn prepare_materialization<'a>(
     root: &Path,
-    only: Option<&BTreeSet<String>>,
+    only: Option<&'a BTreeSet<String>>,
     mode: MaterializationMode<'_>,
-) -> Result<(PathBuf, ParsedPackage), LocatedError> {
+) -> Result<PreparedFetch<'a>, LocatedError> {
     let root = canonicalize(root).map_err(|source| LocatedError {
         file_path: root.to_path_buf(),
         error: Error::internal(
@@ -1085,13 +1287,59 @@ fn prepare_materialization(
             ),
         ),
     })?;
-    let parsed = if mode == MaterializationMode::Update {
-        parse_package_files(&root, &SourceOverlay::empty())
-    } else {
-        parse_fetch_inputs(&root, only)
+    match find_package_file(&root) {
+        Ok(_) => {}
+        Err(PackageFileError::Missing) => {
+            return Err(LocatedError {
+                file_path: root.clone(),
+                error: Error::dep(
+                    Span::new(0, 0),
+                    "no .pkg.kio file found. Run this command at the package root".to_owned(),
+                ),
+            });
+        }
+        Err(PackageFileError::Multiple(paths)) => {
+            return Err(WalkError::MultiplePackageFiles { root, paths }.into_located());
+        }
+        Err(PackageFileError::Io(source)) => {
+            return Err(WalkError::Io { path: root, source }.into_located());
+        }
     }
+    let remapped = root.join(crate::file_kind::REMAPPED);
+    let selected = |path: &Path| {
+        path.parent() == Some(remapped.as_path())
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| only.is_none_or(|names| names.contains(name)))
+    };
+    let mut files = Vec::new();
+    let mut boundary_links = Vec::new();
+    // Update checks edited copies too. Fetch and clean must be able to
+    // repair a selected copy without reading through any links inside it.
+    let updating = mode == MaterializationMode::Update;
+    collect_current_kio_files(
+        &root,
+        &root,
+        &mut files,
+        &BTreeSet::new(),
+        |path| updating || !selected(path),
+        &mut boundary_links,
+    )
     .map_err(WalkError::into_located)?;
-    Ok((root, parsed))
+    files.sort();
+    let parsed = parse_package_file_list(&root, &SourceOverlay::empty(), &files, None)
+        .map_err(WalkError::into_located)?;
+    files.extend(boundary_links);
+    if updating {
+        files.retain(|path| !path.ancestors().any(selected));
+    }
+    Ok(PreparedFetch {
+        root,
+        parsed,
+        only,
+        inputs: files,
+    })
 }
 
 #[cfg(feature = "cli")]
@@ -1100,49 +1348,49 @@ fn materialize_selected_dependencies(
     parsed: &ParsedPackage,
     only: Option<&BTreeSet<String>>,
     mode: MaterializationMode<'_>,
+    selection_warnings: &mut Vec<String>,
 ) -> Result<BTreeMap<String, DependencyMaterialization>, LocatedError> {
     if parsed.dep_files.is_empty() {
         return Ok(BTreeMap::new());
     }
-    // Every discovered module's `(first-path-segment, file-path)` — the
-    // collision check (below, per dependency) consults this. A module
-    // discovered under a previously-materialized `<local>/…` tree carries
-    // that local name as its first segment *and* lives under
-    // `<root>/<local>/`, so the per-dependency check excludes a
-    // dependency's own materialized modules by file location; a
-    // hand-written root module `<root>/<local>.kio` is not under that
-    // directory and so still collides.
-    let local_modules: Vec<(String, PathBuf)> = parsed
-        .modules
-        .iter()
-        .filter_map(|(file_path, module)| {
-            module
-                .path
-                .segments
-                .first()
-                .map(|s| (s.name.clone(), file_path.clone()))
-        })
-        .collect();
-
-    // Every `retype` declaration across all dependencies, so a chained
-    // remap (A→B, B→C) can be flattened to its ultimate origin when a
-    // module is materialized — the counterpart it names may itself be a
-    // retype source whose `newtype` is gone by the time the consumer
-    // checks. Collected up front because the chain spans
-    // dependencies and the per-dependency materialization runs in an
-    // arbitrary order.
-    let all_retypes: Vec<crate::ast::RetypeDecl> = parsed
-        .dep_files
-        .iter()
-        .flat_map(|(_p, dep)| dep.retype.iter().cloned())
-        .collect();
-    let mut retype_graph = RetypeGraph::build(&all_retypes);
+    // Resolve module-wide selectors against the provider that will actually
+    // be used. An ordinary alias in that module is not a selected newtype.
+    // Only dependencies with retype rules need to be ready before the first
+    // rewrite. Other sources are still read and released one at a time.
+    let mut inputs = BTreeMap::new();
+    let mut retype_graph = RetypeGraph::default();
+    for (path, dep) in &parsed.dep_files {
+        if dep.retype.is_empty() || only.is_some_and(|names| !names.contains(&dep.name)) {
+            continue;
+        }
+        let input = read_dependency(root, path, dep, mode)?;
+        if let Some(input) = &input {
+            for check in &input.checks {
+                retype_graph.insert(
+                    &check.from,
+                    &check.to,
+                    check
+                        .from_newtypes
+                        .iter()
+                        .map(|s| s.declaration.name.as_str()),
+                );
+            }
+        }
+        inputs.insert(&dep.name, input);
+    }
+    if let Some(names) = only
+        && names.len() < parsed.dep_files.len()
+        && !retype_graph.edges.is_empty()
+    {
+        retype_graph.add_installed_forwards(root, parsed, names);
+        *selection_warnings = pending_retypes(parsed, names, &retype_graph);
+    }
 
     let mut validation = DependencyValidationState {
         has_selected_rehost: parsed.dep_files.iter().any(|(_, dependency)| {
             only.is_none_or(|only| only.contains(&dependency.name)) && !dependency.rehost.is_empty()
         }),
-        preview: (mode == MaterializationMode::Preview).then(MaterializationPreview::default),
+        preview: mode.previews().then(MaterializationPreview::default),
         ..Default::default()
     };
     if parsed.dep_files.iter().any(|(_, dependency)| {
@@ -1164,19 +1412,33 @@ fn materialize_selected_dependencies(
         {
             continue;
         }
-        let outcome = materialize_one_dependency(
-            root,
-            dep_file_path,
-            dependency,
-            &local_modules,
-            &mut retype_graph,
-            &mut validation,
-            mode,
-        )?;
+        let input = match inputs.remove(&dependency.name) {
+            Some(input) => input,
+            None => read_dependency(root, dep_file_path, dependency, mode)?,
+        };
+        let outcome = match input {
+            Some(input) => materialize_one_dependency(
+                root,
+                dep_file_path,
+                dependency,
+                input,
+                &mut retype_graph,
+                &mut validation,
+                mode,
+            )?,
+            None => DependencyMaterialization {
+                outcome: MaterializeOutcome::UpToDate,
+                source_modules: 0,
+                writes: Vec::new(),
+                removals: Vec::new(),
+                git: None,
+            },
+        };
         outcomes.insert(dependency.name.clone(), outcome);
     }
 
     if let Some(modules) = validation.visibility_modules.take() {
+        validation.remap_imports.check_cycles(&modules)?;
         validate_rehost_roles(&validation.rehost_roles, &modules)?;
         let (retyped, role_checked): (Vec<_>, Vec<_>) = std::mem::take(&mut validation.pending)
             .into_iter()
@@ -1201,8 +1463,8 @@ fn materialize_selected_dependencies(
             Some(preview) => preview.parse_package_files(root),
             None => parse_package_files(root, &SourceOverlay::empty()),
         }
-        .map(|p| p.modules)
-        .unwrap_or_default();
+        .map_err(WalkError::into_located)?
+        .modules;
         let semantics = RetypeSemanticPackage::build(
             &validation.retype_checks,
             &validation.source_modules,
@@ -1448,39 +1710,41 @@ fn validate_retype_interface(
             continue;
         };
         for snapshot in &check.from_newtypes {
-            // Missing counterparts are diagnosed by semantic congruence,
-            // which also validates their binder shapes and payloads.
-            if let Some((counterpart, owner)) =
-                resolve_retyped_counterpart(target, &snapshot.declaration.name, &projected)
-            {
-                let counterpart = counterpart.declaration();
-                validate_retype_visibility_floor(
-                    check,
-                    snapshot,
-                    &counterpart.name,
-                    &counterpart.vis,
-                    &owner.path,
-                )?;
-                validate_retype_member_interface(
-                    check,
-                    snapshot,
-                    counterpart.as_ref(),
-                    &owner.path,
-                )?;
-            }
+            let name = &snapshot.declaration.name;
+            let (counterpart, owner) = match resolve_retyped_counterpart(target, name, &projected) {
+                Ok(pair) => pair,
+                // The complete package check diagnoses missing and cyclic targets.
+                Err(CounterpartError::Missing) => continue,
+                Err(error) => return Err(error.diagnostic(check, name)),
+            };
+            let counterpart = counterpart.declaration();
+            validate_retype_visibility_floor(
+                check,
+                snapshot,
+                &counterpart.name,
+                &counterpart.vis,
+                &owner.path,
+            )?;
+            validate_retype_member_interface(check, snapshot, counterpart.as_ref(), &owner.path)?;
         }
     }
     for import in imports {
         let Some(target) = find_module(&import.to) else {
             continue;
         };
-        if resolve_retyped_counterpart(target, &import.name, &projected).is_none() {
-            continue;
-        }
         let check = checks
             .iter()
-            .find(|check| check.from.segments == import.from.segments && check.span == import.span)
+            .find(|check| {
+                check.from.segments == import.from.segments
+                    && check.to.segments == import.to.segments
+                    && check.span == import.span
+            })
             .expect("each retype-created import has a retained source obligation");
+        match resolve_retyped_counterpart(target, &import.name, &projected) {
+            Ok(_) => {}
+            Err(CounterpartError::Missing) => continue,
+            Err(error) => return Err(error.diagnostic(check, &import.name)),
+        }
         let snapshot = check
             .from_newtypes
             .iter()
@@ -1536,28 +1800,64 @@ fn retype_head_visibility(module: &Module<Surface>, name: &str) -> Option<crate:
     visibility
 }
 
-/// Resolve a retyped `newtype`'s counterpart in `to_module`: the
-/// `newtype` named `name` it declares, or — when `to_module` was itself
-/// retyped and now re-imports the name — the declaration reached by
-/// following its `import <origin>(<name>)` chain to the origin module.
-/// Returns the borrowed written nominal and its label-family classification with
-/// its declaring module (needed to qualify its payload leaves). A re-import
-/// cycle or a missing origin yields `None`.
+#[cfg(feature = "cli")]
+#[derive(Debug)]
+enum CounterpartError {
+    Missing,
+    NotPositional,
+}
+
+#[cfg(feature = "cli")]
+impl CounterpartError {
+    fn diagnostic(self, check: &DeferredRetypeCheck, name: &str) -> LocatedError {
+        let target = module_path_surface(&check.to);
+        let message = match self {
+            Self::Missing => format!(
+                "`retype` target module `{target}` has no `nominal type {name}` to match \
+                 `{}`'s — every retyped newtype needs a same-named counterpart",
+                module_path_surface(&check.from),
+            ),
+            Self::NotPositional => format!(
+                "`retype` cannot use `{target}.{name}` as a nominal type. Each alias must \
+                 forward each type parameter once, in order, with its original kind",
+            ),
+        };
+        LocatedError {
+            file_path: check.dep_file_path.clone(),
+            error: Error::dep(check.span, message),
+        }
+    }
+}
+
+/// Follow re-exports to the module where the payload is defined. An alias
+/// must preserve the argument positions and kinds at each step. Missing or
+/// cyclic targets remain distinct from a known loss of parameter identity.
 #[cfg(feature = "cli")]
 fn resolve_retyped_counterpart<'a>(
     to_module: &'a Module<Surface>,
     name: &str,
     all: &'a [(PathBuf, Module<Surface>)],
-) -> Option<(DeclaredRetypeNominal<'a>, &'a Module<Surface>)> {
+) -> Result<(DeclaredRetypeNominal<'a>, &'a Module<Surface>), CounterpartError> {
     let mut module = to_module;
     let mut selected = name.to_owned();
+    let mut forwarded: Option<&[TypeParam]> = None;
+    let same_shape = |left: &[TypeParam], right: &[TypeParam]| {
+        left.iter()
+            .map(TypeParam::effective_kind)
+            .eq(right.iter().map(TypeParam::effective_kind))
+    };
     let mut seen: Vec<Vec<String>> = Vec::new();
     loop {
         if let Some(nominal) = declared_retype_nominals(module)
             .into_iter()
             .find(|nominal| nominal.name() == selected)
         {
-            return Some((nominal, module));
+            if let Some(params) = forwarded
+                && !same_shape(params, nominal.type_params())
+            {
+                return Err(CounterpartError::NotPositional);
+            }
+            return Ok((nominal, module));
         }
         let key: Vec<String> = module
             .path
@@ -1566,30 +1866,34 @@ fn resolve_retyped_counterpart<'a>(
             .map(|s| s.name.clone())
             .collect();
         if seen.contains(&key) {
-            return None;
+            return Err(CounterpartError::Missing);
         }
         seen.push(key);
-        let (origin, source) = module
-            .imports
-            .iter()
-            .find_map(|u| match &u.kind {
-                crate::ast::ImportKind::Selective { items, from } => {
-                    let source = items
-                        .iter()
-                        .find(|item| item.as_local_name() == Some(selected.as_str()))?
-                        .as_name()?;
-                    Some((from, source.to_owned()))
-                }
-                _ => None,
-            })
-            .or_else(|| {
-                identity_reexport_origin(module, &selected).map(|origin| (origin, selected.clone()))
-            })?;
-        selected = source;
+        let selected_import = module.imports.iter().find_map(|import| {
+            let crate::ast::ImportKind::Selective { items, from } = &import.kind else {
+                return None;
+            };
+            let item = items
+                .iter()
+                .find(|item| item.as_local_name() == Some(selected.as_str()))?;
+            Some((from, item.as_name()?))
+        });
+        let origin = if let Some((origin, source)) = selected_import {
+            selected = source.to_owned();
+            origin
+        } else {
+            let (origin, params) = identity_reexport_origin(module, &selected)?;
+            if forwarded.is_some_and(|prior| !same_shape(prior, params)) {
+                return Err(CounterpartError::NotPositional);
+            }
+            forwarded = Some(params);
+            origin
+        };
         module = all
             .iter()
             .find(|(_p, m)| m.path.segments == origin.segments)
-            .map(|(_p, m)| m)?;
+            .map(|(_p, m)| m)
+            .ok_or(CounterpartError::Missing)?;
     }
 }
 
@@ -1597,38 +1901,40 @@ fn resolve_retyped_counterpart<'a>(
 fn identity_reexport_origin<'a>(
     module: &'a Module<Surface>,
     name: &str,
-) -> Option<&'a crate::ast::ModulePath> {
-    let alias = module.items.iter().find_map(|item| match item {
-        Item::TypeAlias(alias) if alias.vis.is_pub() && alias.name == name => Some(alias),
-        _ => None,
-    })?;
-    let Type::Path { segments, args, .. } = &alias.body else {
-        return None;
+) -> Result<(&'a crate::ast::ModulePath, &'a [TypeParam]), CounterpartError> {
+    let alias = module
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::TypeAlias(alias) if alias.vis.is_pub() && alias.name == name => Some(alias),
+            _ => None,
+        })
+        .ok_or(CounterpartError::Missing)?;
+    let Type::Path { segments, .. } = alias.type_body() else {
+        return Err(CounterpartError::Missing);
     };
     let [qualifier, target_name] = segments.as_slice() else {
-        return None;
+        return Err(CounterpartError::Missing);
     };
-    if target_name.as_str() != name
-        || args.len() != alias.type_params.len()
-        || !args.iter().zip(&alias.type_params).all(|(arg, param)| {
-            matches!(arg,
-                Type::Path { segments, args, .. }
-                    if args.is_empty()
-                        && matches!(segments.as_slice(), [segment] if segment.as_str() == param.name)
-            )
-        })
-    {
-        return None;
+    if target_name.as_str() != name {
+        return Err(CounterpartError::Missing);
     }
-    module
+    let path = module
         .imports
         .iter()
-        .find_map(|import_| match &import_.kind {
-            crate::ast::ImportKind::Qualified { path, alias } if alias == qualifier.as_str() => {
+        .find_map(|import| match &import.kind {
+            crate::ast::ImportKind::Qualified { path, alias: local }
+                if local == qualifier.as_str() =>
+            {
                 Some(path)
             }
             _ => None,
         })
+        .ok_or(CounterpartError::Missing)?;
+    alias
+        .positional_target()
+        .ok_or(CounterpartError::NotPositional)?;
+    Ok((path, &alias.type_params))
 }
 
 /// One declared dependency, surfaced for the `kio dep` command: its
@@ -1649,57 +1955,7 @@ pub struct DeclaredDependency {
 /// `(url, ref)` to re-pin each selected Git dependency.
 #[cfg(feature = "cli")]
 pub fn read_dependency_files(root: &Path) -> Result<Vec<DeclaredDependency>, LocatedError> {
-    let root = canonicalize(root).map_err(|source| LocatedError {
-        file_path: root.to_path_buf(),
-        error: Error::internal(
-            Span::new(0, 0),
-            format!(
-                "cannot resolve package root `{}`: {source}",
-                DisplayPath(root)
-            ),
-        ),
-    })?;
-    let parsed = parse_package_files(&root, &SourceOverlay::empty())
-        .map_err(|walk_err| walk_err.into_located())?;
-    Ok(parsed
-        .dep_files
-        .into_iter()
-        .map(|(dep_file_path, dependency)| DeclaredDependency {
-            dep_file_path,
-            dependency,
-        })
-        .collect())
-}
-
-/// Selected dependency directories are outputs. Excluding them from the
-/// initial parse lets fetch repair materialized bytes that no longer parse.
-#[cfg(feature = "cli")]
-fn parse_fetch_inputs(
-    root: &Path,
-    only: Option<&BTreeSet<String>>,
-) -> Result<ParsedPackage, WalkError> {
-    let mut files = Vec::new();
-    collect_kio_files(root, root, &mut files)?;
-    let outputs: BTreeSet<_> = files
-        .iter()
-        .filter_map(|path| {
-            if path.parent() != Some(root) {
-                return None;
-            }
-            let name = crate::file_kind::dep_stem(path.file_name()?.to_str()?)?;
-            only.is_none_or(|names| names.contains(name))
-                .then(|| OsStr::new(name).to_owned())
-        })
-        .collect();
-    files.retain(|file| {
-        !file
-            .strip_prefix(root)
-            .ok()
-            .and_then(|path| path.components().next())
-            .is_some_and(|head| outputs.contains(head.as_os_str()))
-    });
-    files.sort();
-    parse_package_file_list(root, &SourceOverlay::empty(), &files, None)
+    Ok(PreparedFetch::for_update(root, None)?.into_declarations())
 }
 
 /// The local name of every `<local>.dep.kio` dependency declared at the
@@ -1889,22 +2145,22 @@ fn validate_rehost_selectors(declarations: &[crate::ast::RehostDecl]) -> Result<
 /// so the injected qualified import is not itself re-rooted under the
 /// dependency.
 #[cfg(feature = "cli")]
-fn apply_rehost(module: &mut crate::ast::Module, targets: &[RehostTarget]) {
+fn apply_rehost<'a>(
+    module: &mut crate::ast::Module,
+    targets: &'a [RehostTarget],
+) -> Option<&'a RehostTarget> {
     use crate::ast::{Import, ImportKind, Item};
 
     // At most one `rehost` names this module as its `from`.
-    let Some(target) = targets
+    let target = targets
         .iter()
-        .find(|t| t.from.segments == module.path.segments)
-    else {
-        return;
-    };
+        .find(|t| t.from.segments == module.path.segments)?;
     if !module
         .items
         .iter()
         .any(|item| matches!(item, Item::HostType(_) | Item::HostFn(_)))
     {
-        return;
+        return None;
     }
 
     let provider_alias = fresh_provider_alias(module, &target.to);
@@ -1924,6 +2180,7 @@ fn apply_rehost(module: &mut crate::ast::Module, targets: &[RehostTarget]) {
         span: target.span,
         leading_trivia: Vec::new(),
     });
+    Some(target)
 }
 
 /// A qualified-import alias for the provider module `to` that does not
@@ -2033,70 +2290,64 @@ fn fresh_provider_alias(module: &crate::ast::Module, to: &crate::ast::ModulePath
 /// (`pub type Box[T] = <provider>.Box[T]`).
 #[cfg(feature = "cli")]
 fn host_type_to_alias(h: &crate::ast::HostType, provider_alias: &str) -> crate::ast::TypeAlias {
-    let span = h.meta.span;
-    let args = h
-        .type_params
-        .iter()
-        .map(|tp| crate::ast::Type::synth_path(vec![tp.name.clone()], Vec::new(), span))
-        .collect();
-    let body =
-        crate::ast::Type::synth_path(vec![provider_alias.to_owned(), h.name.clone()], args, span);
-    crate::ast::TypeAlias {
-        vis: crate::ast::Visibility::Public,
-        name: h.name.clone(),
-        name_span: span,
-        type_params: h.type_params.clone(),
-        body,
-        meta: crate::ast::Meta::new(span),
-        editable_span: None,
-        doc: None,
-    }
+    reexport_type_alias(
+        &h.name,
+        &h.type_params,
+        crate::ast::Visibility::Public,
+        provider_alias,
+        h.meta.span,
+    )
 }
 
-/// Rewrite a `host fn f(..) -> R` into the forwarding wrapper
-/// `pub fn f(..) -> R { <provider>.f(..) }`. The wrapper mirrors the host
-/// fn's signature — value parameters keep their names (a name is
-/// synthesized for any anonymous slot) and types, type-binder groups are
-/// preserved — and its body re-applies every binder and parameter to the
-/// provider's function, so a polymorphic host fn (`host fn loop[S][R](..)`)
-/// rebinds with its quantification intact.
+/// A generated reference to each parameter must still denote its own
+/// position even when a later group used the same spelling. Reserve
+/// distinct written names before allocating names for repeated binders.
+#[cfg(feature = "cli")]
+fn forwarding_type_params(params: &[TypeParam]) -> Vec<TypeParam> {
+    let mut occupied = params
+        .iter()
+        .map(|p| p.name.clone())
+        .collect::<std::collections::HashSet<_>>();
+    let mut seen = std::collections::HashSet::new();
+    params
+        .iter()
+        .map(|param| {
+            if seen.insert(&param.name) {
+                return param.clone();
+            }
+            let name = crate::naming::fresh_name_with(&param.name, |n| occupied.contains(n));
+            occupied.insert(name.clone());
+            param.renamed(name)
+        })
+        .collect()
+}
+
+/// Forward each group to the provider in order. A later group can
+/// shadow an earlier binder, but the call needs both arguments.
 #[cfg(feature = "cli")]
 fn host_fn_to_wrapper(h: &crate::ast::HostFn, provider_alias: &str) -> crate::ast::FnDef {
     use crate::ast::{
-        CallArg, Expr, FnDef, HostFnParam, Meta, Param, Purity, Signature, SignatureParam, Type,
-        Visibility,
+        Expr, FnDef, HostFnParam, Meta, Param, Purity, Signature, SignatureParam, Visibility,
     };
 
     let span = h.meta.span;
-    let mut sig_params = Vec::with_capacity(h.params.len());
-    let mut call_args = Vec::with_capacity(h.params.len());
-    for (i, p) in h.params.iter().enumerate() {
-        match p {
-            HostFnParam::Type(tp) => {
-                sig_params.push(SignatureParam::Type(tp.clone()));
-                call_args.push(CallArg::Type(Type::synth_path(
-                    vec![tp.name.clone()],
-                    Vec::new(),
-                    span,
-                )));
-            }
-            HostFnParam::Value(vp) => {
-                let name = vp.name.clone().unwrap_or_else(|| format!("p{i}"));
-                sig_params.push(SignatureParam::Value(Param {
-                    name: name.clone(),
-                    ty: Some(vp.ty.clone()),
-                    pattern: None,
-                    meta: vp.meta.clone(),
-                }));
-                call_args.push(CallArg::Value(Expr::Path {
-                    occurrence: Default::default(),
-                    segments: vec![crate::ast::PathSegment::synth(name, span)],
-                    meta: Meta::new(span),
-                    ext: (),
-                }));
-            }
-        }
-    }
+    let params = h
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| match p {
+            HostFnParam::Type(tp) => SignatureParam::Type(tp.clone()),
+            HostFnParam::Value(vp) => SignatureParam::Value(Param {
+                name: vp.name.clone().unwrap_or_else(|| format!("p{i}")),
+                ty: Some(vp.ty.clone()),
+                pattern: None,
+                meta: vp.meta.clone(),
+            }),
+        })
+        .collect();
+    let mut sig = Signature::from_parts(params, h.param_groups.clone());
+    let mut ret = h.ret.clone();
+    crate::pass::alpha_normalize::normalize_forwarding_signature(&mut sig, &mut ret, span);
     let callee = Expr::Path {
         occurrence: Default::default(),
         segments: vec![
@@ -2106,21 +2357,13 @@ fn host_fn_to_wrapper(h: &crate::ast::HostFn, provider_alias: &str) -> crate::as
         meta: Meta::new(span),
         ext: (),
     };
-    let body = Expr::Call {
-        source_trivia: Default::default(),
-        occurrence: Default::default(),
-        diagnostic: Default::default(),
-        callee: Box::new(callee),
-        args: call_args,
-        meta: Meta::new(span),
-        ext: (),
-    };
+    let body = sig.forward_call(callee, span, || None);
     FnDef {
         vis: Visibility::Public,
         purity: Purity::Impure,
         name: h.name.clone(),
-        sig: Signature::from_parts(sig_params, h.param_groups.clone()),
-        ret: h.ret.clone(),
+        sig,
+        ret,
         ret_elided: false,
         body,
         meta: Meta::new(span),
@@ -2147,6 +2390,7 @@ fn reexport_type_alias(
     counterpart_alias: &str,
     span: crate::span::Span,
 ) -> crate::ast::TypeAlias {
+    let type_params = forwarding_type_params(type_params);
     let args = type_params
         .iter()
         .map(|tp| crate::ast::Type::synth_path(vec![tp.name.clone()], Vec::new(), span))
@@ -2160,7 +2404,7 @@ fn reexport_type_alias(
         vis: visibility,
         name: name.to_owned(),
         name_span: span,
-        type_params: type_params.to_vec(),
+        type_params,
         body,
         meta: crate::ast::Meta::new(span),
         editable_span: None,
@@ -2276,22 +2520,23 @@ impl DeclaredRetypeNominal<'_> {
         }
     }
 
-    fn reexport(&self, counterpart_alias: &str) -> crate::ast::TypeAlias<Surface> {
-        let (params, name_span, meta, doc) = match self {
-            Self::Newtype(newtype) => (
-                &newtype.type_params,
-                newtype.name_span,
-                &newtype.meta,
-                &newtype.doc,
-            ),
+    fn type_params(&self) -> &[TypeParam] {
+        match self {
+            Self::Newtype(newtype) => &newtype.type_params,
             #[cfg(feature = "surface")]
-            Self::Label { owner, entry, .. } => {
-                (&entry.type_params, entry.name_span, &entry.meta, &owner.doc)
-            }
+            Self::Label { entry, .. } => &entry.type_params,
+        }
+    }
+
+    fn reexport(&self, counterpart_alias: &str) -> crate::ast::TypeAlias<Surface> {
+        let (name_span, meta, doc) = match self {
+            Self::Newtype(newtype) => (newtype.name_span, &newtype.meta, &newtype.doc),
+            #[cfg(feature = "surface")]
+            Self::Label { owner, entry, .. } => (entry.name_span, &entry.meta, &owner.doc),
         };
         let mut alias = reexport_type_alias(
             self.name(),
-            params,
+            self.type_params(),
             self.visibility().clone(),
             counterpart_alias,
             meta.span,
@@ -2448,38 +2693,123 @@ fn resolve_retype_selections<'decl, 'module>(
     Ok(resolved)
 }
 
+/// A cycle among dependency declarations is a reason to select them
+/// together. It need not be an import cycle between their modules.
 #[cfg(feature = "cli")]
-#[derive(Clone)]
-enum IndexedRetypeEdge {
-    Target(crate::ast::ModulePath),
-    /// More than one raw statement occupies this selector slot. The exact
-    /// source-inventory preflight reports the paired-span user error; graph
-    /// traversal merely refuses to make a source-order-dependent choice.
-    Ambiguous,
+impl PreparedFetch<'_> {
+    pub(crate) fn partial_selection_warnings(&self, action: &str) -> Vec<String> {
+        let Some(only) = self.only else {
+            return Vec::new();
+        };
+        let parsed = &self.parsed;
+        let declarations = &parsed.dep_files;
+        let indices = declarations
+            .iter()
+            .enumerate()
+            .map(|(i, (_, d))| (d.name.as_str(), i))
+            .collect::<BTreeMap<_, _>>();
+        let refs = declarations
+            .iter()
+            .map(|(_, d)| {
+                d.retype
+                    .iter()
+                    .map(|r| &r.to)
+                    .chain(d.rehost.iter().map(|r| &r.to))
+                    .filter_map(|path| match path.segments.as_slice() {
+                        [dep, _, ..] => indices.get(dep.name.as_str()).copied(),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let mut warnings = Vec::new();
+        for group in crate::pass::resolve::strongly_connected_components(&refs, |_| true) {
+            let names = group
+                .iter()
+                .map(|&i| declarations[i].1.name.as_str())
+                .collect::<Vec<_>>();
+            let selected = names
+                .iter()
+                .copied()
+                .filter(|name| only.contains(*name))
+                .collect::<Vec<_>>();
+            if !selected.is_empty() && selected.len() != names.len() {
+                warnings.push(format!(
+                    "selecting only `{}` can leave related dependencies out of step. \
+                     The rules for `{}` refer back to each other. \
+                     To select the whole group, use `kio dep {action} {}`",
+                    selected.join("`, `"),
+                    names.join("`, `"),
+                    names.join(" ")
+                ));
+            }
+        }
+
+        warnings
+    }
 }
 
+// Report a skipped rule only when the selected rewrite uses the type
+// that the installed module itself still declares.
 #[cfg(feature = "cli")]
-#[derive(Clone)]
-enum CachedRetypeTerminal {
-    Target(crate::ast::ModulePath),
-    Invalid,
+fn pending_retypes(
+    parsed: &ParsedPackage,
+    only: &BTreeSet<String>,
+    graph: &RetypeGraph,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let declarations = &parsed.dep_files;
+    let mut used = BTreeMap::<String, BTreeSet<&str>>::new();
+    for ((_, name), target) in &graph.edges {
+        used.entry(module_path_surface(target))
+            .or_default()
+            .insert(name);
+    }
+    let mut installed = BTreeMap::new();
+    for (_, module) in &parsed.modules {
+        let path = module_path_surface(&module.path);
+        if let Some(names) = used.get(&path) {
+            let present = declared_retype_nominals(module)
+                .into_iter()
+                .filter(|d| names.contains(d.name()))
+                .map(|d| d.name().to_owned())
+                .collect::<BTreeSet<_>>();
+            installed.insert(path, present);
+        }
+    }
+    for (_, dep) in declarations {
+        if only.contains(&dep.name) {
+            continue;
+        }
+        for rule in &dep.retype {
+            let from = module_path_surface(&rule.from);
+            let Some(names) = installed.get(&from) else {
+                continue;
+            };
+            let name = match &rule.type_name {
+                Some(name) => names.get(name),
+                None => names.first(),
+            };
+            if let Some(name) = name {
+                warnings.push(format!(
+                    "the installed module still defines `{from}.{name}`. \
+                     The rule in `{}.dep.kio` that maps it to `{}.{name}` only applies when you select `{}`",
+                    dep.name, module_path_surface(&rule.to), dep.name,
+                ));
+            }
+        }
+    }
+    warnings
 }
 
+/// Only a selected nominal or a confirmed installed forward is an edge.
+/// A module selector cannot redirect another type that happens to share
+/// the same module. Cache the result of each exact (module, name) walk.
 #[cfg(feature = "cli")]
-enum IndexedRetypeNext {
-    Target(crate::ast::ModulePath),
-    End,
-    Invalid,
-}
-
-/// Exact indexed `retype` graph shared by every dependency materialization.
-/// Raw declarations are indexed once by module-default or per-type selector;
-/// resolved `(module, name)` suffixes are memoized after their first walk.
-#[cfg(feature = "cli")]
+#[derive(Default)]
 struct RetypeGraph {
-    module_edges: BTreeMap<Vec<String>, IndexedRetypeEdge>,
-    type_edges: BTreeMap<(Vec<String>, String), IndexedRetypeEdge>,
-    terminals: BTreeMap<(Vec<String>, String), CachedRetypeTerminal>,
+    edges: BTreeMap<(String, String), crate::ast::ModulePath>,
+    terminals: BTreeMap<(String, String), Option<crate::ast::ModulePath>>,
     #[cfg(test)]
     declaration_visits: usize,
     #[cfg(test)]
@@ -2488,115 +2818,142 @@ struct RetypeGraph {
 
 #[cfg(feature = "cli")]
 impl RetypeGraph {
-    fn build(declarations: &[crate::ast::RetypeDecl]) -> Self {
-        let mut graph = Self {
-            module_edges: BTreeMap::new(),
-            type_edges: BTreeMap::new(),
-            terminals: BTreeMap::new(),
-            #[cfg(test)]
-            declaration_visits: 0,
-            #[cfg(test)]
-            edge_lookups: 0,
-        };
-        for declaration in declarations {
-            #[cfg(test)]
-            {
-                graph.declaration_visits += 1;
-            }
-            let module = declaration
-                .from
-                .segments
-                .iter()
-                .map(|segment| segment.name.clone())
-                .collect::<Vec<_>>();
-            match &declaration.type_name {
-                Some(name) => Self::insert_edge(
-                    &mut graph.type_edges,
-                    (module, name.clone()),
-                    declaration.to.clone(),
-                ),
-                None => Self::insert_edge(&mut graph.module_edges, module, declaration.to.clone()),
-            }
-        }
-        graph
-    }
-
-    fn insert_edge<K: Ord>(
-        edges: &mut BTreeMap<K, IndexedRetypeEdge>,
-        key: K,
-        target: crate::ast::ModulePath,
+    fn insert<'a>(
+        &mut self,
+        from: &crate::ast::ModulePath,
+        to: &crate::ast::ModulePath,
+        names: impl IntoIterator<Item = &'a str>,
     ) {
-        use std::collections::btree_map::Entry;
-        match edges.entry(key) {
-            Entry::Vacant(entry) => {
-                entry.insert(IndexedRetypeEdge::Target(target));
-            }
-            Entry::Occupied(mut entry) => {
-                entry.insert(IndexedRetypeEdge::Ambiguous);
-            }
-        }
-    }
-
-    fn next(&mut self, module: &[String], name: &str) -> IndexedRetypeNext {
         #[cfg(test)]
         {
-            self.edge_lookups += 1;
+            self.declaration_visits += 1;
         }
-        let exact = self.type_edges.get(&(module.to_vec(), name.to_owned()));
-        let module_default = self.module_edges.get(module);
-        match (exact, module_default) {
-            (None, None) => IndexedRetypeNext::End,
-            (Some(IndexedRetypeEdge::Target(target)), None)
-            | (None, Some(IndexedRetypeEdge::Target(target))) => {
-                IndexedRetypeNext::Target(target.clone())
-            }
-            _ => IndexedRetypeNext::Invalid,
+        let module = module_path_surface(from);
+        for name in names {
+            self.edges
+                .insert((module.clone(), name.to_owned()), to.clone());
         }
     }
 
-    /// Follow one exact counterpart to the module that ultimately declares
-    /// the remapped newtype. Cycles and ambiguous raw edges fail closed to the
-    /// written starting module; the materialization/congruence preflight owns
-    /// their user-facing diagnostic.
+    /// A retained module can already forward directly to a shared type.
+    /// The installed alias tells us where. Only use it as a shortcut if
+    /// the saved declaration confirms that this was a nominal, rather
+    /// than an ordinary re-export. Otherwise keep the written import.
+    fn add_installed_forwards(
+        &mut self,
+        root: &Path,
+        parsed: &ParsedPackage,
+        selected: &BTreeSet<String>,
+    ) {
+        let remapped = root.join(crate::file_kind::REMAPPED);
+        let originals = root.join(crate::file_kind::ORIGINALS);
+        let retained = parsed
+            .modules
+            .iter()
+            .filter_map(|(path, module)| {
+                let relative = path.strip_prefix(&remapped).ok()?;
+                (!selected.contains(&module.path.segments.first()?.name)).then(|| {
+                    (
+                        module_path_surface(&module.path),
+                        (originals.join(relative), module),
+                    )
+                })
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut pending = self
+            .edges
+            .iter()
+            .map(|((_, name), target)| (module_path_surface(target), name.clone()))
+            .collect::<Vec<_>>();
+        let mut visited = BTreeSet::new();
+        let mut listings = BTreeMap::new();
+        let mut saved = BTreeMap::new();
+        while let Some((path, name)) = pending.pop() {
+            let Some((original, module)) = retained.get(&path) else {
+                continue;
+            };
+            if !visited.insert((path.clone(), name.clone())) {
+                continue;
+            }
+            let Ok((to, _)) = identity_reexport_origin(module, &name) else {
+                continue;
+            };
+            let declared = saved.entry(path.clone()).or_insert_with(|| {
+                Self::saved_nominal_names(root, original, module, &mut listings).unwrap_or_default()
+            });
+            if declared.contains(&name) {
+                pending.push((module_path_surface(to), name.clone()));
+                self.edges.insert((path, name), to.clone());
+            }
+        }
+    }
+
+    // An unselected original is optional evidence. Never follow links,
+    // cross a nested package, or consult the upstream source to recover it.
+    fn saved_nominal_names(
+        root: &Path,
+        path: &Path,
+        installed: &Module<Surface>,
+        listings: &mut BTreeMap<PathBuf, BTreeSet<std::ffi::OsString>>,
+    ) -> Option<BTreeSet<String>> {
+        crate::path_comparison::check_output_entry(root, path, listings).ok()?;
+        if !fs::symlink_metadata(path).ok()?.is_file() {
+            return None;
+        }
+        for parent in path.ancestors().skip(1).take_while(|p| *p != root) {
+            for name in listings.get(parent)? {
+                if name.to_str().is_some_and(crate::file_kind::is_package_file)
+                    && !fs::symlink_metadata(parent.join(name)).ok()?.is_dir()
+                {
+                    return None;
+                }
+            }
+        }
+        let text = fs::read_to_string(path).ok()?;
+        let header = crate::pass::parser::parse_module_file_lazy(&text).ok()?;
+        if header.module.path.segments != installed.path.segments[1..] {
+            return None;
+        }
+        Some(
+            declared_retype_nominals(&header.module)
+                .into_iter()
+                .map(|item| item.name().to_owned())
+                .collect(),
+        )
+    }
+
+    /// Selector overlap was checked against the actual declarations.
+    /// Keep a cyclic chain's written imports so the cycle check can
+    /// identify the offending rule in the resulting module graph.
     fn resolve_terminal(
         &mut self,
         start: &crate::ast::ModulePath,
         name: &str,
     ) -> crate::ast::ModulePath {
-        let mut current = start.clone();
-        let mut walked = Vec::new();
+        let mut current = start;
         let mut seen = BTreeSet::new();
         let terminal = loop {
-            let key = (
-                current
-                    .segments
-                    .iter()
-                    .map(|segment| segment.name.clone())
-                    .collect::<Vec<_>>(),
-                name.to_owned(),
-            );
+            let key = (module_path_surface(current), name.to_owned());
             if let Some(cached) = self.terminals.get(&key) {
                 break cached.clone();
             }
-            if !seen.insert(key.clone()) {
-                break CachedRetypeTerminal::Invalid;
+            #[cfg(test)]
+            {
+                self.edge_lookups += 1;
             }
-            walked.push(key.clone());
-            match self.next(&key.0, name) {
-                IndexedRetypeNext::Target(next) => current = next,
-                IndexedRetypeNext::End => {
-                    break CachedRetypeTerminal::Target(current);
-                }
-                IndexedRetypeNext::Invalid => break CachedRetypeTerminal::Invalid,
+            let next = self.edges.get(&key);
+            if !seen.insert(key) {
+                break None;
+            }
+            match next {
+                Some(target) => current = target,
+                None => break Some(current.clone()),
             }
         };
-        for key in walked {
+        for key in seen {
             self.terminals.insert(key, terminal.clone());
         }
-        match terminal {
-            CachedRetypeTerminal::Target(target) => target,
-            CachedRetypeTerminal::Invalid => start.clone(),
-        }
+        terminal.unwrap_or_else(|| start.clone())
     }
 
     #[cfg(test)]
@@ -2643,6 +3000,7 @@ fn retype_chain_targets(
 /// two binder lists seed the `Forall` alpha-equivalence so a polymorphic
 /// dictionary payload `[A] A -> A` is not span-rejected).
 #[cfg(feature = "cli")]
+#[derive(Clone)]
 struct RetypedNewtypeSnapshot {
     declaration: crate::ast::Newtype<Surface>,
 }
@@ -2664,11 +3022,81 @@ struct DeferredRetypeCheck {
     from_newtypes: Vec<RetypedNewtypeSnapshot>,
 }
 
+/// Check only cycles containing an import produced by a selected rewrite.
+/// Ordinary import errors elsewhere still belong to the package checker.
+#[cfg(feature = "cli")]
+#[derive(Default)]
+struct RemapImports {
+    origins: BTreeMap<(String, String), (PathBuf, Span)>,
+}
+
+#[cfg(feature = "cli")]
+impl RemapImports {
+    fn record(
+        &mut self,
+        from: &crate::ast::ModulePath,
+        to: &crate::ast::ModulePath,
+        file: &Path,
+        span: Span,
+    ) {
+        self.origins
+            .entry((module_path_surface(from), module_path_surface(to)))
+            .or_insert_with(|| (file.to_owned(), span));
+    }
+
+    fn check_cycles(&self, modules: &[(PathBuf, Module<Surface>)]) -> Result<(), LocatedError> {
+        if self.origins.is_empty() {
+            return Ok(());
+        }
+        let index = modules
+            .iter()
+            .enumerate()
+            .map(|(i, (_, module))| (module_path_surface(&module.path), i))
+            .collect::<BTreeMap<_, _>>();
+        let edges = modules
+            .iter()
+            .map(|(_, module)| {
+                module
+                    .imports
+                    .iter()
+                    .filter_map(crate::ast::Import::target_module)
+                    .filter_map(|target| index.get(&target).copied())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let mut component = vec![0; edges.len()];
+        for (id, members) in crate::pass::resolve::strongly_connected_components(&edges, |_| true)
+            .into_iter()
+            .enumerate()
+        {
+            for member in members {
+                component[member] = id;
+            }
+        }
+
+        for ((from, to), (file, span)) in &self.origins {
+            let (Some(&a), Some(&b)) = (index.get(from), index.get(to)) else {
+                continue;
+            };
+            if component[a] == component[b] && edges[a].contains(&b) {
+                return Err(LocatedError {
+                    file_path: file.clone(),
+                    error: Error::dep(*span, format!(
+                        "making `{from}` import `{to}` creates an import cycle"
+                    )).with_help("choose a provider that does not depend on the importing module, or move the shared declaration to a module both can import"),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Type-only validation uses the complete dependency overlay because a
 /// replacement provider may be materialized later in the same operation.
 #[cfg(feature = "cli")]
 #[derive(Default)]
 struct DependencyValidationState {
+    remap_imports: RemapImports,
     retype_checks: Vec<DeferredRetypeCheck>,
     rehost_roles: Vec<RehostRoleCheck>,
     has_selected_rehost: bool,
@@ -2748,6 +3176,8 @@ fn validate_rehost_roles(
 }
 
 #[cfg(feature = "cli")]
+/// An access check for a written target or a generated import. Only
+/// actual imports contribute edges to the module graph.
 #[derive(Debug)]
 struct RetypeImport {
     from: crate::ast::ModulePath,
@@ -2768,9 +3198,10 @@ enum DependencyPublicationGate {
 struct PendingDependencyMaterialization {
     gate: DependencyPublicationGate,
     dep_dir: PathBuf,
+    original_dir: PathBuf,
     local_name: String,
     source_span: Span,
-    desired: BTreeMap<PathBuf, String>,
+    writes: BTreeMap<PathBuf, String>,
     removals: Vec<PathBuf>,
 }
 
@@ -3241,23 +3672,9 @@ impl RetypeSemanticPackage {
 
             for snapshot in &check.from_newtypes {
                 let name = &snapshot.declaration.name;
-                let Some((counterpart, counterpart_module)) =
+                let (counterpart, counterpart_module) =
                     resolve_retyped_counterpart(to_module, name, materialized)
-                else {
-                    return Err(LocatedError {
-                        file_path: check.dep_file_path.clone(),
-                        error: Error::dep(
-                            check.span,
-                            format!(
-                                "`retype` target module `{}` has no `nominal type {name}` to match \
-                                 `{}`'s — every retyped newtype needs a same-named counterpart",
-                                module_path_surface(&check.to),
-                                module_path_surface(&check.from),
-                            ),
-                        ),
-                    });
-                };
-
+                        .map_err(|error| error.diagnostic(check, name))?;
                 let counterpart = counterpart.declaration();
                 let index = descriptors.len();
                 let from_alias = format!("__Retype_source{index}__");
@@ -3626,6 +4043,7 @@ fn retype_alias_scheme(
     params: &[TypeParam],
 ) -> Type<DependencySemanticPhase> {
     let span = module.span;
+    let params = forwarding_type_params(params);
     let args = params
         .iter()
         .map(|param| Type::synth_path(vec![param.name.clone()], Vec::new(), param.span))
@@ -3637,9 +4055,9 @@ fn retype_alias_scheme(
         .collect::<Vec<_>>();
     segments.push(alias.to_owned());
     let mut scheme = Type::synth_path(segments, args, span);
-    for param in params.iter().rev() {
+    for param in params.into_iter().rev() {
         scheme = Type::Forall {
-            param: param.clone(),
+            param,
             body: Box::new(scheme),
             meta: crate::ast::Meta::new(span),
         };
@@ -3840,9 +4258,6 @@ fn canonical_retype_payloads_congruent(
     go(from, to, package, &mut Vec::new())
 }
 
-/// Resolve and re-root a single dependency, writing each re-rooted module
-/// to `<consumer_root>/<local>/<mod>.kio` (canonical, committed).
-///
 #[cfg(feature = "cli")]
 fn dependency_error_with_context(
     local_name: &str,
@@ -3857,16 +4272,90 @@ fn dependency_error_with_context(
     }
 }
 
+/// A manifest here would hide every module below it. A dangling link
+/// could become a manifest as soon as a write supplies its target.
 #[cfg(feature = "cli")]
-fn materialize_one_dependency(
+fn dependency_entries(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(crate::file_kind::is_package_file)
+            && !entry.file_type()?.is_dir()
+        {
+            return Err(io::Error::other(format!(
+                "package file or link `{}` inside dependency storage. Move it outside deps/ before retrying",
+                DisplayPath(&entry.path())
+            )));
+        }
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
+/// Inspect one stored dependency without following directory links.
+#[cfg(feature = "cli")]
+fn visit_dependency_files(
+    directory: &Path,
+    visit: &mut impl FnMut(fs::DirEntry) -> io::Result<()>,
+) -> io::Result<()> {
+    for entry in dependency_entries(directory)? {
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            visit_dependency_files(&entry.path(), visit)?;
+        } else if (kind.is_file() || kind.is_symlink())
+            && entry
+                .file_name()
+                .to_str()
+                .is_some_and(crate::file_kind::is_module_file)
+        {
+            visit(entry)?;
+        }
+    }
+    Ok(())
+}
+
+/// Read only the retained module closure, without treating the snapshot
+/// as a project or following links out of it.
+#[cfg(feature = "cli")]
+fn original_module_paths(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    // An empty directory can disappear in a fresh checkout. Errors during
+    // the walk must never turn unreadable inputs into proposed removals.
+    if crate::path_comparison::check_destination_directory(root)? {
+        visit_dependency_files(root, &mut |entry| {
+            if !entry.file_type()?.is_file() {
+                return Err(io::Error::other(format!(
+                    "expected a regular module file at `{}`",
+                    DisplayPath(&entry.path())
+                )));
+            }
+            files.push(entry.path());
+            Ok(())
+        })?;
+    }
+    files.sort();
+    Ok(files)
+}
+
+#[cfg(feature = "cli")]
+struct DependencyInput {
+    source_span: Span,
+    dep_pkg: ParsedPackage,
+    git: Option<DependencyGitSource>,
+    initial_lock: Option<crate::git_dep::StagedLock>,
+    checks: Vec<DeferredRetypeCheck>,
+}
+
+#[cfg(feature = "cli")]
+fn read_dependency(
     consumer_root: &Path,
     dep_file_path: &Path,
     dependency: &crate::ast::DependencyFile<Surface>,
-    local_modules: &[(String, PathBuf)],
-    retype_graph: &mut RetypeGraph,
-    validation: &mut DependencyValidationState,
     mode: MaterializationMode<'_>,
-) -> Result<DependencyMaterialization, LocatedError> {
+) -> Result<Option<DependencyInput>, LocatedError> {
     validate_rehost_selectors(&dependency.rehost).map_err(|error| LocatedError {
         file_path: dep_file_path.to_path_buf(),
         error,
@@ -3879,45 +4368,36 @@ fn materialize_one_dependency(
         crate::ast::SourceOrigin::Git(source) => source.url_span,
     };
 
-    // The directory this dependency's re-rooted modules are written to.
-    let dep_dir = consumer_root.join(&local_name);
-
-    // Open-world collision: the local name must not shadow a local root
-    // module, so `import <local>/…` resolves unambiguously to the dependency.
-    // A module whose first segment is the local name but whose file lives
-    // *under* this dependency's own materialization directory is this
-    // dependency's own re-rooted output (present on a re-run), not a
-    // collision; a hand-written root module `<root>/<local>.kio` sits
-    // beside that directory and is the genuine clash this rejects.
-    let collides = local_modules.iter().any(|(first_segment, file_path)| {
-        first_segment == &local_name && !file_path.starts_with(&dep_dir)
-    });
-    if collides {
-        return Err(LocatedError {
-            file_path: dep_file_path.to_path_buf(),
-            error: Error::dep(
-                source_span,
-                format!(
-                    "dependency `{local_name}` collides with the local module root `{local_name}`: a dependency's local name must not match the first path segment of any of this package's own modules, so that `import {local_name}/… {{fn name}}` resolves unambiguously to the dependency. Rename the dependency (the `.dep.kio` stem and its `dep` header) or the local module."
-                ),
-            ),
-        });
-    }
-
-    // Resolve the dependency's package-file location. The local `path`
-    // origin names it directly; the remote `git` origin fetches a clone
-    // into the per-user cache, checks out the locked / resolved commit,
-    // and names the `*.pkg.kio` in the checked-out tree. Either way the
-    // result is a `*.pkg.kio` on disk whose parent is the dependency
-    // root the existing re-root logic consumes unchanged.
-    let (pkg_file, git, initial_lock) = match &dependency.source.origin {
-        crate::ast::SourceOrigin::Path {
-            path, path_span, ..
-        } => {
-            // `path` is relative to the consumer package root and names
-            // the dependency's `*.pkg.kio` file.
-            let pkg_file = consumer_root.join(path);
-            let pkg_file = canonicalize(&pkg_file).map_err(|source| LocatedError {
+    let original_dir = consumer_root
+        .join(crate::file_kind::ORIGINALS)
+        .join(&local_name);
+    let (dep_pkg, git, initial_lock) = if let MaterializationMode::Remap { plan, .. } = mode {
+        let saved = &plan.modules[&local_name];
+        if saved.files.is_empty() && saved.removals.is_empty() {
+            return Ok(None);
+        }
+        let files = &saved.files;
+        let snapshot = parse_package_file_list(&original_dir, &SourceOverlay::empty(), files, None)
+            .map_err(|error| {
+                let located = error.into_located();
+                dependency_error_with_context(&local_name, located.file_path, located.error)
+            })?;
+        (snapshot, None, None)
+    } else {
+        // Resolve the dependency's package-file location. The local `path`
+        // origin names it directly; the remote `git` origin fetches a clone
+        // into the per-user cache, checks out the locked / resolved commit,
+        // and names the `*.pkg.kio` in the checked-out tree. Either way the
+        // result is a `*.pkg.kio` on disk whose parent is the dependency
+        // root the existing re-root logic consumes unchanged.
+        let (pkg_file, git, initial_lock) = match &dependency.source.origin {
+            crate::ast::SourceOrigin::Path {
+                path, path_span, ..
+            } => {
+                // `path` is relative to the consumer package root and names
+                // the dependency's `*.pkg.kio` file.
+                let pkg_file = consumer_root.join(path);
+                let pkg_file = canonicalize(&pkg_file).map_err(|source| LocatedError {
                 file_path: dep_file_path.to_path_buf(),
                 error: Error::dep(
                     *path_span,
@@ -3927,79 +4407,156 @@ fn materialize_one_dependency(
                     ),
                 ),
             })?;
-            let is_pkg_file = pkg_file
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(crate::file_kind::is_package_file);
-            if !is_pkg_file || !pkg_file.is_file() {
-                return Err(LocatedError {
-                    file_path: dep_file_path.to_path_buf(),
-                    error: Error::dep(
-                        *path_span,
-                        format!(
-                            "dependency `{local_name}`: `{path}` must name the dependency's `*.pkg.kio` package file (resolved to `{}`)",
-                            DisplayPath(&pkg_file)
+                let is_pkg_file = pkg_file
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(crate::file_kind::is_package_file);
+                if !is_pkg_file || !pkg_file.is_file() {
+                    return Err(LocatedError {
+                        file_path: dep_file_path.to_path_buf(),
+                        error: Error::dep(
+                            *path_span,
+                            format!(
+                                "dependency `{local_name}`: `{path}` must name the dependency's `*.pkg.kio` package file (resolved to `{}`)",
+                                DisplayPath(&pkg_file)
+                            ),
                         ),
-                    ),
-                });
+                    });
+                }
+                (pkg_file, None, None)
             }
-            (pkg_file, None, None)
-        }
-        crate::ast::SourceOrigin::Git(source) => {
-            let resolved = match mode {
-                MaterializationMode::Fetch(Some(home)) => {
-                    crate::git_dep::prepare_git_dependency_in(
+            crate::ast::SourceOrigin::Git(source) => {
+                let resolved = match mode {
+                    MaterializationMode::Fetch(Some(home)) => {
+                        crate::git_dep::prepare_git_dependency_in(
+                            consumer_root,
+                            dep_file_path,
+                            &local_name,
+                            source,
+                            home,
+                        )
+                    }
+                    _ => crate::git_dep::prepare_git_dependency(
                         consumer_root,
                         dep_file_path,
                         &local_name,
                         source,
-                        home,
-                    )
-                }
-                _ => crate::git_dep::prepare_git_dependency(
-                    consumer_root,
-                    dep_file_path,
-                    &local_name,
-                    source,
-                ),
-            }?;
-            (
-                resolved.package_file,
-                Some(DependencyGitSource {
-                    commit: resolved.commit,
-                    acquisition: resolved.acquisition,
-                    lock_path: resolved
-                        .lock
-                        .as_ref()
-                        .map(|lock| project_path(lock.path(), consumer_root)),
-                }),
-                resolved.lock,
-            )
-        }
-    };
-    let dep_root = pkg_file
-        .parent()
-        .expect("a canonical package file always has a parent directory")
-        .to_path_buf();
+                    ),
+                }?;
+                (
+                    resolved.package_file,
+                    Some(DependencyGitSource {
+                        commit: resolved.commit,
+                        acquisition: resolved.acquisition,
+                        lock_path: resolved
+                            .lock
+                            .as_ref()
+                            .map(|lock| project_path(lock.path(), consumer_root)),
+                    }),
+                    resolved.lock,
+                )
+            }
+        };
+        let dep_root = pkg_file
+            .parent()
+            .expect("a canonical package file always has a parent directory")
+            .to_path_buf();
 
-    // The dependency is an ordinary package: parse it with the same
-    // per-package walk the consumer used. A parse / collection failure
-    // in the dependency keeps the failing file's own span and path (so
-    // the diagnostic renders source context against the dependency
-    // file), retagged into the dependency-error tier and prefixed with
-    // the local name so it is clear the failure is in a dependency.
-    let dep_pkg = match &validation.preview {
-        Some(preview) if git.is_none() => preview.parse_package_files(&dep_root),
-        _ => parse_package_files(&dep_root, &SourceOverlay::empty()),
-    }
-    .map_err(|walk_err| {
-        let located = walk_err.into_located();
+        // The dependency is an ordinary package: parse it with the same
+        // per-package walk the consumer used. A parse / collection failure
+        // in the dependency keeps the failing file's own span and path (so
+        // the diagnostic renders source context against the dependency
+        // file), retagged into the dependency-error tier and prefixed with
+        // the local name so it is clear the failure is in a dependency.
+        // The preview overlays writes in the consumer. An independently
+        // declared provider always contributes its own saved modules.
+        let dep_pkg =
+            parse_package_files(&dep_root, &SourceOverlay::empty()).map_err(|walk_err| {
+                let located = walk_err.into_located();
+                dependency_error_with_context(&local_name, located.file_path, located.error)
+            })?;
+        if dep_pkg.package_file.is_none() {
+            return Err(LocatedError {
+                file_path: dep_file_path.to_owned(),
+                error: Error::dep(
+                    source_span,
+                    format!(
+                        "dependency `{local_name}`: no .pkg.kio file found in `{}`",
+                        DisplayPath(&dep_root)
+                    ),
+                ),
+            });
+        }
+        (dep_pkg, git, initial_lock)
+    };
+    crate::pass::surface_registry::validate_sources(
+        &dep_pkg.root_dir,
+        &dep_pkg.modules,
+        crate::file_kind::ModuleLayout::from_manifest(dep_pkg.package_file.is_some()),
+    )
+    .map_err(|located| {
         dependency_error_with_context(&local_name, located.file_path, located.error)
     })?;
-    crate::pass::surface_registry::validate_package(&dep_pkg.root_dir, &dep_pkg.modules).map_err(
-        |located| dependency_error_with_context(&local_name, located.file_path, located.error),
-    )?;
 
+    let mut checks = Vec::new();
+    if !dependency.retype.is_empty() {
+        let retype_selections =
+            resolve_retype_selections(&local_name, &dependency.retype, &dep_pkg.modules).map_err(
+                |error| LocatedError {
+                    file_path: dep_file_path.to_path_buf(),
+                    error,
+                },
+            )?;
+        for selection in retype_selections {
+            let decl = selection.declaration;
+            let mut snapshot = Vec::new();
+            for from_nt in selection.newtypes {
+                let mut selected = from_nt.snapshot();
+                reroot_newtype_visibilities(&mut selected.declaration, &local_name);
+                snapshot.push(selected);
+            }
+            checks.push(DeferredRetypeCheck {
+                dep_file_path: dep_file_path.to_path_buf(),
+                span: decl.span,
+                from: decl.from.clone(),
+                to: decl.to.clone(),
+                from_newtypes: snapshot,
+            });
+        }
+    }
+    Ok(Some(DependencyInput {
+        source_span,
+        dep_pkg,
+        git,
+        initial_lock,
+        checks,
+    }))
+}
+
+#[cfg(feature = "cli")]
+fn materialize_one_dependency(
+    consumer_root: &Path,
+    dep_file_path: &Path,
+    dependency: &crate::ast::DependencyFile<Surface>,
+    input: DependencyInput,
+    retype_graph: &mut RetypeGraph,
+    validation: &mut DependencyValidationState,
+    mode: MaterializationMode<'_>,
+) -> Result<DependencyMaterialization, LocatedError> {
+    let DependencyInput {
+        source_span,
+        dep_pkg,
+        git,
+        initial_lock,
+        checks,
+    } = input;
+    let local_name = dependency.name.clone();
+    let dep_dir = consumer_root
+        .join(crate::file_kind::REMAPPED)
+        .join(&local_name);
+    let original_dir = consumer_root
+        .join(crate::file_kind::ORIGINALS)
+        .join(&local_name);
     // A dependency's own dependencies, if it declares any, are
     // materialized within its tree (each package materializes its own) and
     // re-root along with it as part of the self-contained tree below; an
@@ -4025,67 +4582,63 @@ fn materialize_one_dependency(
         })
         .collect();
 
-    // Resolve each `retype` statement to the newtype names its `from`
-    // module declares (filtered to the per-type name when given), so
-    // `apply_retype` can drop those declarations and redirect their
-    // imports to the counterpart module. The `from`-side payloads are
-    // snapshotted into `retype_checks` for the congruence obligation,
-    // discharged after every dependency is materialized: the `to`
-    // counterpart may be another dependency's module materialized later in
-    // this same run (the diamond), so it is not necessarily on disk yet.
-    let retype_selections =
-        resolve_retype_selections(&local_name, &dependency.retype, &dep_pkg.modules).map_err(
-            |error| LocatedError {
-                file_path: dep_file_path.to_path_buf(),
-                error,
-            },
-        )?;
-    let mut retype_targets: Vec<RetypeTarget> = Vec::new();
-    for selection in retype_selections {
-        let decl = selection.declaration;
-        let from_newtypes = selection.newtypes;
-
-        let mut newtype_names = std::collections::BTreeSet::new();
-        let mut snapshot = Vec::new();
-        for from_nt in from_newtypes {
-            newtype_names.insert(from_nt.name().to_owned());
-            let mut selected = from_nt.snapshot();
-            reroot_newtype_visibilities(&mut selected.declaration, &local_name);
-            snapshot.push(selected);
+    let mut retype_targets = Vec::new();
+    for check in checks {
+        let names = check
+            .from_newtypes
+            .iter()
+            .map(|snapshot| snapshot.declaration.name.clone())
+            .collect();
+        let targets = retype_chain_targets(&check.to, &names, retype_graph);
+        // Check the written counterpart and the precise target used in
+        // the generated alias when the chain takes another step.
+        let by_name = targets
+            .iter()
+            .any(|(to, _)| to.segments != check.to.segments)
+            .then(|| {
+                check
+                    .from_newtypes
+                    .iter()
+                    .map(|s| (&s.declaration.name, s))
+                    .collect::<BTreeMap<_, _>>()
+            });
+        for (to, newtype_names) in targets {
+            if to.segments != check.to.segments {
+                let index = by_name.as_ref().expect("indexed indirect type targets");
+                // Flattening changes the generated import. The written target
+                // must still be accessible from the original declaration site.
+                validation
+                    .imports
+                    .extend(newtype_names.iter().map(|name| RetypeImport {
+                        from: check.from.clone(),
+                        importer: check.from.clone(),
+                        to: check.to.clone(),
+                        name: name.clone(),
+                        span: check.span,
+                    }));
+                validation.retype_checks.push(DeferredRetypeCheck {
+                    dep_file_path: check.dep_file_path.clone(),
+                    span: check.span,
+                    from: check.from.clone(),
+                    to: to.clone(),
+                    from_newtypes: newtype_names
+                        .iter()
+                        .map(|name| index[name].clone())
+                        .collect(),
+                });
+            }
+            retype_targets.push(RetypeTarget {
+                from: check.from.clone(),
+                newtype_names,
+                to,
+                span: check.span,
+            });
         }
-        // Flatten a chained remap to its ultimate origin: when this
-        // `retype`'s counterpart module is itself a `retype` source, the
-        // counterpart's own `newtype` is replaced by a re-import during its
-        // materialization. Identity aliases retain the terminal member
-        // namespace, but writing the terminal import here keeps the one exact
-        // nominal origin explicit in both materialized source and Kio'.
-        // The congruence obligation keeps the written `to`
-        // (it is discharged after the whole tree is on disk and follows the
-        // re-import chain itself).
-        let resolved_targets = retype_chain_targets(&decl.to, &newtype_names, retype_graph);
-
-        validation.retype_checks.push(DeferredRetypeCheck {
-            dep_file_path: dep_file_path.to_path_buf(),
-            span: decl.span,
-            from: decl.from.clone(),
-            to: decl.to.clone(),
-            from_newtypes: snapshot,
-        });
-
-        retype_targets.extend(
-            resolved_targets
-                .into_iter()
-                .map(|(resolved_to, resolved_names)| RetypeTarget {
-                    from: decl.from.clone(),
-                    newtype_names: resolved_names,
-                    to: resolved_to,
-                    span: decl.span,
-                }),
-        );
+        validation.retype_checks.push(check);
     }
 
     // Build the whole desired output up front — every re-rooted module
-    // keyed by the `<consumer_root>/<local>/<mod-path>.kio` path it writes
+    // keyed by the `deps/remapped/<local>/<mod-path>.kio` path it writes
     // to — so the skip-if-already-materialized check (below) can compare it
     // against disk before any write, and so the prune knows which paths to
     // keep.
@@ -4096,6 +4649,21 @@ fn materialize_one_dependency(
         modules.retain(|(path, _)| !path.starts_with(&dep_dir));
     }
     for (file_path, module) in &dep_pkg.modules {
+        // Snapshot the provider's actual module text before any rewrite,
+        // including its already-remapped transitive modules. Its own orig/
+        // trees, manifest and package configuration are not module inputs.
+        if !mode.remaps() {
+            let relative = file_path
+                .strip_prefix(&dep_pkg.root_dir)
+                .expect("provider module");
+            let relative = crate::file_kind::ModuleLayout::Package
+                .module_path(relative)
+                .expect("declared provider module belongs to src or deps/remapped");
+            desired.insert(
+                original_dir.join(relative),
+                dep_pkg.sources[file_path].clone(),
+            );
+        }
         let mut module = match dep_pkg.lazy_modules.get(file_path) {
             // Forcing a deferred body parses it for the first time, so a
             // body syntax error in the dependency surfaces here rather
@@ -4176,7 +4744,11 @@ fn materialize_one_dependency(
         // redirect its imports of other modules' rehosted host items to
         // their providers. Done after re-rooting so the injected /
         // redirected imports' `from` (consumer modules) stay un-rerooted.
-        apply_rehost(&mut module, &rehost_targets);
+        if let Some(target) = apply_rehost(&mut module, &rehost_targets) {
+            validation
+                .remap_imports
+                .record(&module.path, &target.to, dep_file_path, target.span);
+        }
 
         // Preserve the exact pre-`retype` declaration order and recursive
         // group ownership for the shared resolver pass run after all
@@ -4205,6 +4777,14 @@ fn materialize_one_dependency(
             file_path: dep_file_path.to_path_buf(),
             error,
         })?;
+        for import in &rewrite.imports {
+            validation.remap_imports.record(
+                &import.importer,
+                &import.to,
+                dep_file_path,
+                import.span,
+            );
+        }
         validation.imports.extend(rewrite.imports);
 
         // The re-rooted module path is the file's location relative to the
@@ -4217,7 +4797,10 @@ fn materialize_one_dependency(
             .iter()
             .map(|s| s.name.as_str())
             .collect::<PathBuf>();
-        let out_path = consumer_root.join(&rel).with_extension("kio");
+        let out_path = consumer_root
+            .join(crate::file_kind::REMAPPED)
+            .join(&rel)
+            .with_extension("kio");
         let canonical_source = crate::pretty::pretty_module(&module);
         if let Some(modules) = &mut validation.visibility_modules {
             modules.push((out_path.clone(), dependency_type_projection(module)));
@@ -4225,33 +4808,37 @@ fn materialize_one_dependency(
         desired.insert(out_path, canonical_source);
     }
 
-    let updating = mode == MaterializationMode::Update;
-    let (writes, removals) = if updating {
-        // Update uses the existing unconditional publication path.
-        (Vec::new(), Vec::new())
+    let mut writes = BTreeMap::new();
+    let mut listings = BTreeMap::new();
+    let removals = if let MaterializationMode::Remap { plan, .. } = mode {
+        plan.modules[&local_name].removals.clone()
     } else {
-        let mut modules_on_disk = Vec::new();
-        collect_materialized_modules(&dep_dir, &mut modules_on_disk).map_err(|source| {
-            materialization_prune_error(&dep_dir, &local_name, source_span, source)
-        })?;
-        let mut removals: Vec<_> = modules_on_disk
-            .into_iter()
-            .filter(|path| !desired.contains_key(path))
-            .collect();
-        removals.sort();
-        let mut writes = Vec::new();
-        for (path, contents) in &desired {
-            match fs::read_to_string(path) {
-                Ok(existing) if existing == *contents => continue,
-                Ok(_) => {}
-                Err(_) => validate_materialized_destination(path).map_err(|source| {
-                    materialization_write_error(path, &local_name, source_span, source)
-                })?,
-            }
-            writes.push(project_path(path, consumer_root));
+        let mut removals = Vec::new();
+        for directory in [&dep_dir, &original_dir] {
+            collect_stale_modules(directory, |path| desired.contains_key(path), &mut removals)
+                .map_err(|source| {
+                    materialization_prune_error(directory, &local_name, source_span, source)
+                })?;
         }
-        (writes, removals)
+        removals.sort();
+        removals
     };
+    for (path, contents) in desired {
+        let directory = if path.starts_with(&dep_dir) {
+            &dep_dir
+        } else {
+            &original_dir
+        };
+        let current = crate::path_comparison::check_output_entry(directory, &path, &mut listings)
+            .and_then(|()| materialized_file_is_current(&path, &contents))
+            .map_err(|source| {
+                materialization_write_error(&path, &local_name, source_span, source)
+            })?;
+        if !current {
+            writes.insert(path, contents);
+        }
+    }
+    let updating = mode == MaterializationMode::Update;
     let outcome = if !updating && writes.is_empty() && removals.is_empty() {
         MaterializeOutcome::UpToDate
     } else {
@@ -4259,14 +4846,18 @@ fn materialize_one_dependency(
     };
     let report = DependencyMaterialization {
         outcome,
-        writes,
+        source_modules: dep_pkg.modules.len(),
+        writes: writes
+            .keys()
+            .map(|path| project_path(path, consumer_root))
+            .collect(),
         removals: removals
             .iter()
             .map(|path| project_path(path, consumer_root))
             .collect(),
         git,
     };
-    if mode != MaterializationMode::Preview
+    if !mode.previews()
         && let Some(lock) = initial_lock
     {
         lock.commit()?;
@@ -4285,9 +4876,10 @@ fn materialize_one_dependency(
             DependencyPublicationGate::RehostRoles
         },
         dep_dir,
+        original_dir,
         local_name,
         source_span,
-        desired,
+        writes,
         removals,
     };
     if retype_interface || validation.has_selected_rehost {
@@ -4314,32 +4906,16 @@ struct MaterializationPreview {
 impl MaterializationPreview {
     fn parse_package_files(&self, root: &Path) -> Result<ParsedPackage, WalkError> {
         let mut files = Vec::new();
-        collect_current_kio_files(root, root, &mut files, &self.removals, |_| true)?;
-        files.extend(
-            self.writes
-                .files
-                .keys()
-                .filter(|path| {
-                    path.starts_with(root)
-                        && path
-                            .ancestors()
-                            .skip(1)
-                            .take_while(|dir| *dir != root)
-                            .all(|dir| {
-                                !dir.is_symlink()
-                                    && !fs::read_dir(dir).is_ok_and(|entries| {
-                                        entries.flatten().any(|entry| {
-                                            entry
-                                                .file_name()
-                                                .to_str()
-                                                .is_some_and(crate::file_kind::is_package_file)
-                                                && !self.removals.contains(&entry.path())
-                                        })
-                                    })
-                            })
-                })
-                .cloned(),
-        );
+        let replaced = self
+            .removals
+            .iter()
+            .chain(self.writes.files.keys())
+            .cloned()
+            .collect();
+        collect_current_kio_files(root, root, &mut files, &replaced, |_| true, &mut Vec::new())?;
+        // Every planned write is in a checked, real directory of this
+        // dependency. Stale manifests below it are in the removal plan.
+        files.extend(self.writes.files.keys().cloned());
         files.sort();
         files.dedup();
         parse_package_file_list(root, &self.writes, &files, None)
@@ -4353,51 +4929,61 @@ fn publish_materialized_dependency(
 ) -> Result<(), LocatedError> {
     let PendingDependencyMaterialization {
         dep_dir,
+        original_dir,
         local_name,
         source_span,
-        desired,
+        writes,
         removals,
         ..
     } = pending;
     if let Some(preview) = preview {
-        preview.writes.files.extend(desired);
+        preview.writes.files.extend(
+            writes
+                .into_iter()
+                .filter(|(path, _)| path.starts_with(&dep_dir)),
+        );
         preview.removals.extend(removals);
         return Ok(());
     }
 
-    for (out_path, canonical_source) in &desired {
+    for (out_path, canonical_source) in &writes {
         write_materialized_file(out_path, canonical_source).map_err(|source| {
             materialization_write_error(out_path, &local_name, source_span, source)
         })?;
     }
-
-    prune_stale_modules(&dep_dir, &desired)
-        .map_err(|source| materialization_prune_error(&dep_dir, &local_name, source_span, source))
-}
-
-/// Check the destination shape without testing writability by writing.
-#[cfg(feature = "cli")]
-fn validate_materialized_destination(path: &Path) -> io::Result<()> {
-    match fs::metadata(path) {
-        Ok(metadata) if metadata.is_file() => return Ok(()),
-        Ok(_) => return Err(io::Error::other("expected a regular file")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    for parent in path.ancestors().skip(1) {
-        match fs::metadata(parent) {
-            Ok(metadata) if metadata.is_dir() => return Ok(()),
-            Ok(_) => {
-                return Err(io::Error::other(format!(
-                    "expected `{}` to be a directory",
-                    DisplayPath(parent)
-                )));
+    for stale in removals {
+        fs::remove_file(&stale).map_err(|source| {
+            materialization_prune_error(&dep_dir, &local_name, source_span, source)
+        })?;
+        // Only directories that lost a module can become empty. Stop at
+        // the first retained sibling and never remove the dependency root.
+        let base = if stale.starts_with(&dep_dir) {
+            &dep_dir
+        } else {
+            &original_dir
+        };
+        for parent in stale.ancestors().skip(1).take_while(|dir| *dir != base) {
+            if fs::remove_dir(parent).is_err() {
+                break;
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
         }
     }
     Ok(())
+}
+
+/// Replacing a link is a write even if its current target has the right
+/// bytes. Pruning a stale module can break the path to that target.
+#[cfg(feature = "cli")]
+fn materialized_file_is_current(path: &Path, contents: &str) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_symlink() => Ok(false),
+        Ok(metadata) if metadata.is_file() => {
+            Ok(fs::read(path).is_ok_and(|bytes| bytes == contents.as_bytes()))
+        }
+        Ok(_) => Err(io::Error::other("expected a regular file")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(feature = "cli")]
@@ -4438,73 +5024,40 @@ fn materialization_prune_error(
     }
 }
 
-/// Remove every `.kio` module file under a materialized dependency
-/// directory that is **not** in `keep` — a module that existed in a
-/// previous materialization but was removed upstream — leaving the
-/// directory and the still-current modules in place. Now-empty
-/// subdirectories are dropped. A non-existent directory is not an error
-/// (first run).
+/// The same stale entries drive preview and publication. Leave directory
+/// links alone, including links to another package's entire source tree.
 #[cfg(feature = "cli")]
-fn prune_stale_modules(dep_dir: &Path, keep: &BTreeMap<PathBuf, String>) -> io::Result<()> {
-    if !dep_dir.exists() {
+fn collect_stale_modules(
+    directory: &Path,
+    desired: impl Fn(&Path) -> bool,
+    removals: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    if !crate::path_comparison::check_destination_directory(directory)? {
         return Ok(());
     }
-    for entry in fs::read_dir(dep_dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            prune_stale_modules(&path, keep)?;
-            // Drop the subdirectory if it is now empty; a write that still
-            // needs it recreated it above, so a surviving module keeps its
-            // directory. A directory still holding a kept module or a
-            // stray non-`.kio` file is left alone (`remove_dir` errors on
-            // non-empty and the error is ignored).
-            let _ = fs::remove_dir(&path);
-        } else if !keep.contains_key(&path)
-            && path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(crate::file_kind::has_kio_extension)
-        {
-            fs::remove_file(&path)?;
+    visit_dependency_files(directory, &mut |entry| {
+        let path = entry.path();
+        if desired(&path) {
+            return Ok(());
         }
-    }
-    Ok(())
+        let kind = entry.file_type()?;
+        // A dangling .kio link can become a live module as soon as
+        // another planned write supplies its target. List the link itself.
+        if kind.is_symlink() {
+            match fs::metadata(&path) {
+                Ok(target) if !target.is_file() => return Ok(()),
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        removals.push(path);
+        Ok(())
+    })
 }
 
-/// Collect every `.kio` module file under a materialized dependency
-/// directory (recursively). A non-existent directory yields the empty set
-/// (nothing materialized yet). Mirrors [`prune_stale_modules`]'s notion of
-/// which files are managed modules — non-`.kio` strays are excluded.
-#[cfg(feature = "cli")]
-fn collect_materialized_modules(dep_dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-    if !dep_dir.exists() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(dep_dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            collect_materialized_modules(&path, out)?;
-        } else if path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .is_some_and(crate::file_kind::has_kio_extension)
-        {
-            out.push(path);
-        }
-    }
-    Ok(())
-}
-
-/// Write `contents` to `path`, creating parent directories, but skip the
-/// write when `path` already holds exactly `contents` — so repeated
-/// materialization does not churn file timestamps when nothing changed.
 #[cfg(feature = "cli")]
 fn write_materialized_file(path: &Path, contents: &str) -> io::Result<()> {
-    if let Ok(existing) = fs::read_to_string(path)
-        && existing == contents
-    {
-        return Ok(());
-    }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -4513,23 +5066,53 @@ fn write_materialized_file(path: &Path, contents: &str) -> io::Result<()> {
 
 #[cfg(feature = "cli")]
 fn collect_kio_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), WalkError> {
-    collect_current_kio_files(root, dir, out, &BTreeSet::new(), |_| true)
+    collect_current_kio_files(root, dir, out, &BTreeSet::new(), |_| true, &mut Vec::new())
 }
 
 /// Follow the compiler's package boundaries, pruning directories before
 /// reading them when a tool only consumes a subset of the package.
-#[cfg(all(feature = "cli", feature = "surface"))]
-pub(crate) fn package_sources_in(
+/// Include linked boundary manifests so writers protect their targets.
+#[cfg(feature = "cli")]
+pub(crate) fn package_input_paths_in(
     root: &Path,
     descend: fn(&Path) -> bool,
 ) -> io::Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    collect_current_kio_files(root, root, &mut files, &BTreeSet::new(), descend).map_err(
-        |error| match error {
-            WalkError::Io { source, .. } => source,
-            _ => unreachable!("file discovery performs only directory and metadata reads"),
-        },
+    let mut boundary_links = Vec::new();
+    let mut files = selected_sources(root, descend, &mut boundary_links)?;
+    files.extend(boundary_links);
+    Ok(files)
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn package_source_paths_in(root: &Path, selected: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut files = selected_sources(
+        root,
+        |dir| dir.starts_with(selected) || selected.starts_with(dir),
+        &mut Vec::new(),
     )?;
+    files.retain(|path| path.starts_with(selected));
+    Ok(files)
+}
+
+#[cfg(feature = "cli")]
+fn selected_sources(
+    root: &Path,
+    descend: impl Fn(&Path) -> bool + Copy,
+    boundary_links: &mut Vec<PathBuf>,
+) -> io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    collect_current_kio_files(
+        root,
+        root,
+        &mut files,
+        &BTreeSet::new(),
+        descend,
+        boundary_links,
+    )
+    .map_err(|error| match error {
+        WalkError::Io { source, .. } => source,
+        _ => unreachable!("file discovery performs only directory and metadata reads"),
+    })?;
     Ok(files)
 }
 
@@ -4539,7 +5122,8 @@ fn collect_current_kio_files(
     dir: &Path,
     out: &mut Vec<PathBuf>,
     removed: &BTreeSet<PathBuf>,
-    descend: fn(&Path) -> bool,
+    descend: impl Fn(&Path) -> bool + Copy,
+    boundary_links: &mut Vec<PathBuf>,
 ) -> Result<(), WalkError> {
     #[cfg(test)]
     if dir == root {
@@ -4549,6 +5133,19 @@ fn collect_current_kio_files(
             }
         });
     }
+    visit(root, dir, out, removed, descend, boundary_links, None)
+}
+
+#[cfg(feature = "cli")]
+fn visit(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    removed: &BTreeSet<PathBuf>,
+    descend: impl Fn(&Path) -> bool + Copy,
+    boundary_links: &mut Vec<PathBuf>,
+    sources: Option<&crate::file_kind::PackageSources>,
+) -> Result<(), WalkError> {
     let mut entries = fs::read_dir(dir)
         .map_err(|source| WalkError::Io {
             path: dir.to_path_buf(),
@@ -4561,17 +5158,43 @@ fn collect_current_kio_files(
         })?;
     entries.sort_by_key(|entry| entry.path());
 
-    let nested_package_root = dir != root
-        && entries.iter().any(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(crate::file_kind::is_package_file)
+    let root_sources;
+    let sources = if let Some(sources) = sources {
+        for entry in &entries {
+            if !removed.contains(&entry.path())
+                && is_package_entry(entry).map_err(|source| WalkError::Io {
+                    path: entry.path(),
+                    source,
+                })?
+            {
+                if entry.path().is_symlink() {
+                    boundary_links.push(entry.path());
+                }
+                return Ok(());
+            }
+        }
+        sources
+    } else {
+        // Only metadata at this root defines the selection. In particular a
+        // stale remapped tree cannot provide modules after its declaration goes.
+        let mut names = Vec::new();
+        for entry in &entries {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if (crate::file_kind::is_package_file(name) || crate::file_kind::is_dep_file(name))
                 && !removed.contains(&entry.path())
-        });
-    if nested_package_root {
-        return Ok(());
-    }
+                && is_file_entry(entry).map_err(|source| WalkError::Io {
+                    path: entry.path(),
+                    source,
+                })?
+            {
+                names.push(name.to_owned());
+            }
+        }
+        root_sources =
+            crate::file_kind::PackageSources::from_root_files(names.iter().map(String::as_str));
+        &root_sources
+    };
 
     for entry in entries {
         let path = entry.path();
@@ -4582,19 +5205,26 @@ fn collect_current_kio_files(
             path: path.clone(),
             source,
         })?;
+        let relative = path
+            .strip_prefix(root)
+            .expect("a listed entry is below its root");
         if file_type.is_dir() {
-            if descend(&path) {
-                collect_current_kio_files(root, &path, out, removed, descend)?;
+            if sources.visits(relative) && descend(&path) {
+                visit(
+                    root,
+                    &path,
+                    out,
+                    removed,
+                    descend,
+                    boundary_links,
+                    Some(sources),
+                )?;
             }
-        } else if (file_type.is_file()
-            || (file_type.is_symlink()
-                && fs::metadata(&path)
-                    .map(|metadata| metadata.is_file())
-                    .unwrap_or(false)))
-            && path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(crate::file_kind::has_kio_extension)
+        } else if sources.includes(relative)
+            && is_file_entry(&entry).map_err(|source| WalkError::Io {
+                path: path.clone(),
+                source,
+            })?
         {
             out.push(path);
         }
@@ -4726,16 +5356,10 @@ fn collect_package_roots(
                 continue;
             }
             subdirs.push(path);
-        } else if (file_type.is_file()
-            || (file_type.is_symlink()
-                && fs::metadata(&path)
-                    .map(|metadata| metadata.is_file())
-                    .unwrap_or(false)))
-            && path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(crate::file_kind::is_package_file)
-        {
+        } else if is_package_entry(&entry).map_err(|source| WalkError::Io {
+            path: path.clone(),
+            source,
+        })? {
             package_files.push(path);
         }
     }
@@ -4743,6 +5367,7 @@ fn collect_package_roots(
     match package_files.len() {
         0 => {}
         1 => {
+            subdirs.retain(|path| path.file_name().is_none_or(|name| name != "deps"));
             let package_file = package_files.into_iter().next().unwrap();
             let name = package_file
                 .file_name()
@@ -5067,11 +5692,11 @@ mod tests {
         };
         write("consumer/app.pkg.kio", "pkg app;");
         write(
-            "consumer/provider.kio",
+            "consumer/src/provider.kio",
             "mod provider; pub fn ping() -> . { () }",
         );
         write("library/widget.pkg.kio", "pkg widget; bridge { api; }");
-        write("library/api.kio", "mod api; host fn ping() -> .;");
+        write("library/src/api.kio", "mod api; host fn ping() -> .;");
         let source = "dep widget; source { path \"../library/widget.pkg.kio\"; } ";
         write(
             "consumer/widget.dep.kio",
@@ -5080,25 +5705,32 @@ mod tests {
         let root = dir.path().join("consumer");
         let mut before = BTreeMap::new();
         if existing {
-            write("library/old.kio", "mod old;");
+            write("library/src/old.kio", "mod old;");
             materialize_dependencies_filtered(&root, None, false).expect("valid first fetch");
             for name in ["api.kio", "old.kio"] {
-                before.insert(name, fs::read(root.join("widget").join(name)).unwrap());
+                before.insert(
+                    name,
+                    fs::read(root.join("deps/remapped/widget").join(name)).unwrap(),
+                );
             }
-            fs::remove_file(dir.path().join("library/old.kio")).unwrap();
+            fs::remove_file(dir.path().join("library/src/old.kio")).unwrap();
         }
         write(
-            "library/api.kio",
+            "library/src/api.kio",
             "mod api; host fn ping() -> .; pub fn added() -> . { () }",
         );
-        write("library/added.kio", "mod added;");
+        write("library/src/added.kio", "mod added;");
         write(
             "consumer/widget.dep.kio",
             &format!("{source} rehost widget/api to provider; rehost widget/api to provider;"),
         );
         let result = materialize_dependencies_filtered(&root, None, force);
-        let observed = ["api.kio", "old.kio", "added.kio"]
-            .map(|name| (name, fs::read(root.join("widget").join(name)).ok()));
+        let observed = ["api.kio", "old.kio", "added.kio"].map(|name| {
+            (
+                name,
+                fs::read(root.join("deps/remapped/widget").join(name)).ok(),
+            )
+        });
         let expected =
             ["api.kio", "old.kio", "added.kio"].map(|name| (name, before.get(name).cloned()));
         assert_eq!(
@@ -5106,7 +5738,7 @@ mod tests {
             "duplicate rehost must not create, replace or prune output"
         );
         if !existing {
-            assert!(!root.join("widget").exists());
+            assert!(!root.join("deps/remapped/widget").exists());
         }
         let error = result.expect_err("duplicate selector is rejected before publication");
         let canonical_root = root.canonicalize().expect("canonical fixture root");
@@ -5138,9 +5770,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for (path, source) in [
             ("consumer/app.pkg.kio", "pkg app;"),
-            ("consumer/provider.kio", provider),
+            ("consumer/src/provider.kio", provider),
             ("library/widget.pkg.kio", "pkg widget;"),
-            ("library/api.kio", "mod api; host type Value role(bool);"),
+            (
+                "library/src/api.kio",
+                "mod api; host type Value role(bool);",
+            ),
             (
                 "consumer/widget.dep.kio",
                 "dep widget; source { path \"../library/widget.pkg.kio\"; } rehost widget/api to provider;",
@@ -5165,13 +5800,13 @@ mod tests {
             let outcomes = materialize_dependencies_filtered(&root, None, force).unwrap();
             assert_eq!(outcomes["widget"], expected);
         }
-        let before = fs::read(root.join("widget/api.kio")).unwrap();
+        let before = fs::read(root.join("deps/remapped/widget/api.kio")).unwrap();
         for replacement in [
             "mod provider; pub host type Value;",
             "mod provider; pub host type Value role(str);",
             "mod provider; pub type Value = .;",
         ] {
-            write_retype_fixture(dir.path(), "consumer/provider.kio", replacement);
+            write_retype_fixture(dir.path(), "consumer/src/provider.kio", replacement);
             for force in [false, true] {
                 let error = materialize_dependencies_filtered(&root, None, force).unwrap_err();
                 assert!(error.error.diag().1.contains("requires role(bool)"));
@@ -5179,7 +5814,10 @@ mod tests {
                     error.file_path,
                     root.canonicalize().unwrap().join("widget.dep.kio")
                 );
-                assert_eq!(fs::read(root.join("widget/api.kio")).unwrap(), before);
+                assert_eq!(
+                    fs::read(root.join("deps/remapped/widget/api.kio")).unwrap(),
+                    before
+                );
             }
         }
     }
@@ -5191,23 +5829,26 @@ mod tests {
             let root = dir.path().join("consumer");
             let before = if existing {
                 materialize_dependencies_filtered(&root, None, false).unwrap();
-                Some(fs::read(root.join("widget/api.kio")).unwrap())
+                Some(fs::read(root.join("deps/remapped/widget/api.kio")).unwrap())
             } else {
                 None
             };
             write_retype_fixture(
                 dir.path(),
-                "consumer/provider.kio",
+                "consumer/src/provider.kio",
                 "mod provider; pub host type Value role(i32);",
             );
-            write_retype_fixture(dir.path(), "library/added.kio", "mod added;");
+            write_retype_fixture(dir.path(), "library/src/added.kio", "mod added;");
             for force in [false, true] {
                 let error = materialize_dependencies_filtered(&root, None, force).unwrap_err();
                 assert!(error.error.diag().1.contains("replacement has role(i32)"));
-                assert_eq!(fs::read(root.join("widget/api.kio")).ok(), before);
-                assert!(!root.join("widget/added.kio").exists());
+                assert_eq!(
+                    fs::read(root.join("deps/remapped/widget/api.kio")).ok(),
+                    before
+                );
+                assert!(!root.join("deps/remapped/widget/added.kio").exists());
                 if !existing {
-                    assert!(!root.join("widget").exists());
+                    assert!(!root.join("deps/remapped/widget").exists());
                 }
             }
         }
@@ -5229,7 +5870,7 @@ mod tests {
                 .1
                 .contains("replacement has no literal role")
         );
-        assert!(!root.join("widget").exists());
+        assert!(!root.join("deps/remapped/widget").exists());
     }
 
     #[test]
@@ -5239,7 +5880,10 @@ mod tests {
         );
         for (path, source) in [
             ("flags/flags.pkg.kio", "pkg flags;"),
-            ("flags/api.kio", "mod api; pub host type Flag role(bool);"),
+            (
+                "flags/src/api.kio",
+                "mod api; pub host type Flag role(bool);",
+            ),
             (
                 "consumer/zeta.dep.kio",
                 "dep zeta; source { path \"../flags/flags.pkg.kio\"; }",
@@ -5252,24 +5896,27 @@ mod tests {
         let only = BTreeSet::from(["widget".to_owned()]);
         let outcomes = materialize_dependencies_filtered(&root, Some(&only), false).unwrap();
         assert_eq!(outcomes["widget"], MaterializeOutcome::UpToDate);
-        let widget_before = fs::read(root.join("widget/api.kio")).unwrap();
-        let zeta_before = fs::read(root.join("zeta/api.kio")).unwrap();
+        let widget_before = fs::read(root.join("deps/remapped/widget/api.kio")).unwrap();
+        let zeta_before = fs::read(root.join("deps/remapped/zeta/api.kio")).unwrap();
         write_retype_fixture(
             dir.path(),
-            "flags/api.kio",
+            "flags/src/api.kio",
             "mod api; pub host type Flag role(str);",
         );
         assert!(materialize_dependencies_filtered(&root, None, true).is_err());
         assert_eq!(
-            fs::read(root.join("widget/api.kio")).unwrap(),
+            fs::read(root.join("deps/remapped/widget/api.kio")).unwrap(),
             widget_before
         );
-        assert_eq!(fs::read(root.join("zeta/api.kio")).unwrap(), zeta_before);
-        fs::remove_dir_all(root.join("widget")).unwrap();
-        fs::remove_dir_all(root.join("zeta")).unwrap();
+        assert_eq!(
+            fs::read(root.join("deps/remapped/zeta/api.kio")).unwrap(),
+            zeta_before
+        );
+        fs::remove_dir_all(root.join("deps/remapped/widget")).unwrap();
+        fs::remove_dir_all(root.join("deps/remapped/zeta")).unwrap();
         assert!(materialize_dependencies_filtered(&root, None, false).is_err());
-        assert!(!root.join("widget").exists());
-        assert!(!root.join("zeta").exists());
+        assert!(!root.join("deps/remapped/widget").exists());
+        assert!(!root.join("deps/remapped/zeta").exists());
     }
 
     #[test]
@@ -5458,7 +6105,7 @@ mod tests {
             counterpart.declaration(),
             std::borrow::Cow::Owned(_)
         ));
-        assert!(resolve_retyped_counterpart(&forward, "Foo", &modules).is_none());
+        assert!(resolve_retyped_counterpart(&forward, "Foo", &modules).is_err());
         let (counterpart, _) = resolve_retyped_counterpart(&ordinary, "Foo", &modules)
             .expect("an explicit singleton has the same nominal counterpart shape");
         assert_eq!(counterpart.name(), "Foo");
@@ -5657,11 +6304,27 @@ mod tests {
         );
     }
 
+    fn test_retype_graph(
+        declarations: &[crate::ast::RetypeDecl],
+        names: &BTreeSet<String>,
+    ) -> RetypeGraph {
+        let mut graph = RetypeGraph::default();
+        for decl in declarations {
+            let selected = names.iter().map(String::as_str).filter(|name| {
+                decl.type_name
+                    .as_deref()
+                    .is_none_or(|wanted| wanted == *name)
+            });
+            graph.insert(&decl.from, &decl.to, selected);
+        }
+        graph
+    }
+
     #[test]
     fn retype_chain_preserves_each_newtypes_terminal_module() {
         let names = ["A".to_owned(), "B".to_owned()].into_iter().collect();
         let later = retype_decl("w2/store", "core/store", Some("A"));
-        let mut graph = RetypeGraph::build(&[later]);
+        let mut graph = test_retype_graph(&[later], &names);
         let targets = retype_chain_targets(&module_path("w2/store"), &names, &mut graph);
 
         assert_eq!(target_names(&targets, "core/store"), ["A"]);
@@ -5675,13 +6338,13 @@ mod tests {
             retype_decl("w2/store", "core/b", Some("B")),
             retype_decl("w2/store", "core/a", Some("A")),
         ];
-        let mut graph = RetypeGraph::build(&per_type);
+        let mut graph = test_retype_graph(&per_type, &names);
         let targets = retype_chain_targets(&module_path("w2/store"), &names, &mut graph);
         assert_eq!(target_names(&targets, "core/a"), ["A"]);
         assert_eq!(target_names(&targets, "core/b"), ["B"]);
         let mut reversed = per_type.to_vec();
         reversed.reverse();
-        let mut graph = RetypeGraph::build(&reversed);
+        let mut graph = test_retype_graph(&reversed, &names);
         let reversed_targets = retype_chain_targets(&module_path("w2/store"), &names, &mut graph);
         assert_eq!(target_names(&reversed_targets, "core/a"), ["A"]);
         assert_eq!(target_names(&reversed_targets, "core/b"), ["B"]);
@@ -5690,7 +6353,7 @@ mod tests {
             retype_decl("w2/store", "core/store", None),
             retype_decl("core/store", "origin/store", None),
         ];
-        let mut graph = RetypeGraph::build(&module_chain);
+        let mut graph = test_retype_graph(&module_chain, &names);
         let targets = retype_chain_targets(&module_path("w2/store"), &names, &mut graph);
         assert_eq!(target_names(&targets, "origin/store"), ["A", "B"]);
 
@@ -5698,7 +6361,7 @@ mod tests {
             retype_decl("w2/store", "w3/store", None),
             retype_decl("w3/store", "w2/store", None),
         ];
-        let mut graph = RetypeGraph::build(&cycle);
+        let mut graph = test_retype_graph(&cycle, &names);
         let targets = retype_chain_targets(&module_path("w2/store"), &names, &mut graph);
         assert_eq!(target_names(&targets, "w2/store"), ["A", "B"]);
     }
@@ -5719,7 +6382,7 @@ mod tests {
         let names = (0..NAME_COUNT)
             .map(|index| format!("T{index}"))
             .collect::<BTreeSet<_>>();
-        let mut graph = RetypeGraph::build(&declarations);
+        let mut graph = test_retype_graph(&declarations, &names);
         assert_eq!(graph.work(), (CHAIN_LEN, 0));
 
         let targets = retype_chain_targets(&module_path("dep/m0"), &names, &mut graph);
@@ -6461,11 +7124,11 @@ import widget/store {{
             ("consumer/app.pkg.kio", "pkg app;"),
             ("library/widget.pkg.kio", "pkg widget;"),
             (
-                "library/store.kio",
+                "library/src/store.kio",
                 "mod store; pub type { Token: . { pub mk; pub get; }; };",
             ),
             (
-                "consumer/core/store.kio",
+                "consumer/src/core/store.kio",
                 "mod core/store; pub type { Token: . { pub mk; pub get; }; };",
             ),
             (
@@ -6514,15 +7177,15 @@ import widget/store {{
         let dir = retype_materialization_fixture();
         for (path, source) in [
             (
-                "library/store.kio",
+                "library/src/store.kio",
                 "mod store; pub type { Token: .; }; pub type Later = Token;",
             ),
             (
-                "consumer/core/store.kio",
+                "consumer/src/core/store.kio",
                 "mod core/store; pub type { Token: .; };",
             ),
             (
-                "consumer/core/relay.kio",
+                "consumer/src/core/relay.kio",
                 "mod core/relay; import core/store as origin; pub type Token = origin.Token;",
             ),
             (
@@ -6550,7 +7213,7 @@ import widget/store {{
             let outcomes = materialize_dependencies_filtered(&root, None, force)
                 .expect("compact nominal fetch");
             assert_eq!(outcomes["widget"], expected);
-            let source = fs::read_to_string(root.join("widget/store.kio")).unwrap();
+            let source = fs::read_to_string(root.join("deps/remapped/widget/store.kio")).unwrap();
             assert_retyped_nominal_alias(&source, "core/relay");
             if let Some(first) = &first {
                 assert_eq!(&source, first);
@@ -6569,12 +7232,12 @@ import widget/store {{
             write_retype_fixture(dir.path(), "target/target.pkg.kio", "pkg target;");
             write_retype_fixture(
                 dir.path(),
-                "target/store.kio",
+                "target/src/store.kio",
                 "mod store; pub type { Token: .; };",
             );
             write_retype_fixture(
                 dir.path(),
-                "target/relay.kio",
+                "target/src/relay.kio",
                 "mod relay; import store as origin; pub type Token = origin.Token;",
             );
             write_retype_fixture(
@@ -6592,7 +7255,7 @@ import widget/store {{
             let outcomes = materialize_dependencies_filtered(&root, None, false)
                 .expect("complete provider overlay");
             assert_eq!(outcomes["widget"], MaterializeOutcome::Fetched);
-            let source = fs::read_to_string(root.join("widget/store.kio")).unwrap();
+            let source = fs::read_to_string(root.join("deps/remapped/widget/store.kio")).unwrap();
             assert_retyped_nominal_alias(&source, &format!("{provider}/relay"));
             assert_eq!(
                 materialize_dependencies_filtered(&root, None, false).unwrap()["widget"],
@@ -6608,7 +7271,7 @@ import widget/store {{
         let root = dir.path().join("consumer");
         for (path, source) in [
             ("target/target.pkg.kio", "pkg target;"),
-            ("target/store.kio", "mod store; pub type { Token: .; };"),
+            ("target/src/store.kio", "mod store; pub type { Token: .; };"),
             (
                 "consumer/zcore.dep.kio",
                 "dep zcore; source { path \"../target/target.pkg.kio\"; }",
@@ -6626,14 +7289,26 @@ import widget/store {{
             .expect("compatible planned provider");
         assert_eq!(
             preview["widget"].writes,
-            [PathBuf::from("widget/store.kio")]
+            [
+                PathBuf::from("deps/orig/widget/store.kio"),
+                PathBuf::from("deps/remapped/widget/store.kio")
+            ]
         );
-        assert_eq!(preview["zcore"].writes, [PathBuf::from("zcore/store.kio")]);
-        assert!(!root.join("widget").exists() && !root.join("zcore").exists());
+        assert_eq!(
+            preview["zcore"].writes,
+            [
+                PathBuf::from("deps/orig/zcore/store.kio"),
+                PathBuf::from("deps/remapped/zcore/store.kio")
+            ]
+        );
+        assert!(
+            !root.join("deps/remapped/widget").exists()
+                && !root.join("deps/remapped/zcore").exists()
+        );
 
         write_retype_fixture(
             dir.path(),
-            "target/store.kio",
+            "target/src/store.kio",
             "mod store; pub type { Token: . -> .; };",
         );
         let preview = PreparedFetch::new(&root, None)
@@ -6648,7 +7323,10 @@ import widget/store {{
                 .1
                 .contains("not structurally congruent")
         );
-        assert!(!root.join("widget").exists() && !root.join("zcore").exists());
+        assert!(
+            !root.join("deps/remapped/widget").exists()
+                && !root.join("deps/remapped/zcore").exists()
+        );
     }
 
     #[cfg(feature = "surface")]
@@ -6660,14 +7338,14 @@ import widget/store {{
         ] {
             let dir = compact_nominal_retype_materialization_fixture();
             let root = dir.path().join("consumer");
-            write_retype_fixture(dir.path(), "consumer/core/relay.kio", target);
+            write_retype_fixture(dir.path(), "consumer/src/core/relay.kio", target);
             write_retype_fixture(
                 dir.path(),
-                "consumer/core/cycle.kio",
+                "consumer/src/core/cycle.kio",
                 "mod core/cycle; import core/relay as other; pub type Token = other.Token;",
             );
             assert!(materialize_dependencies_filtered(&root, None, false).is_err());
-            let source = fs::read_to_string(root.join("widget/store.kio"))
+            let source = fs::read_to_string(root.join("deps/remapped/widget/store.kio"))
                 .expect("missing/cyclic counterpart failure remains after publication");
             assert_retyped_nominal_alias(&source, "core/relay");
         }
@@ -6679,21 +7357,24 @@ import widget/store {{
         let dir = compact_nominal_retype_materialization_fixture();
         let root = dir.path().join("consumer");
         materialize_dependencies_filtered(&root, None, false).expect("compatible first fetch");
-        let before = fs::read(root.join("widget/store.kio")).unwrap();
+        let before = fs::read(root.join("deps/remapped/widget/store.kio")).unwrap();
         write_retype_fixture(
             dir.path(),
-            "library/store.kio",
+            "library/src/store.kio",
             "mod store; pub type { Token: .; }; pub fn added() -> . { () }",
         );
         write_retype_fixture(
             dir.path(),
-            "consumer/core/relay.kio",
+            "consumer/src/core/relay.kio",
             "mod core/relay; import core/store as origin; pub(core) type Token = origin.Token;",
         );
         for force in [false, true] {
             let error = materialize_dependencies_filtered(&root, None, force).unwrap_err();
             assert!(error.error.diag().1.contains("not importable"));
-            assert_eq!(fs::read(root.join("widget/store.kio")).unwrap(), before);
+            assert_eq!(
+                fs::read(root.join("deps/remapped/widget/store.kio")).unwrap(),
+                before
+            );
         }
     }
 
@@ -6702,27 +7383,34 @@ import widget/store {{
         let root = dir.path().join("consumer");
         let mut before = BTreeMap::new();
         if existing {
-            write_retype_fixture(dir.path(), "library/old.kio", "mod old;");
+            write_retype_fixture(dir.path(), "library/src/old.kio", "mod old;");
             materialize_dependencies_filtered(&root, None, false).expect("compatible first fetch");
             for name in ["store.kio", "old.kio"] {
-                before.insert(name, fs::read(root.join("widget").join(name)).unwrap());
+                before.insert(
+                    name,
+                    fs::read(root.join("deps/remapped/widget").join(name)).unwrap(),
+                );
             }
-            fs::remove_file(dir.path().join("library/old.kio")).unwrap();
+            fs::remove_file(dir.path().join("library/src/old.kio")).unwrap();
         }
         write_retype_fixture(
             dir.path(),
-            "library/store.kio",
+            "library/src/store.kio",
             "mod store; pub type { Token: . { pub mk; pub get; }; }; pub fn added() -> . { () }",
         );
-        write_retype_fixture(dir.path(), "library/added.kio", "mod added;");
+        write_retype_fixture(dir.path(), "library/src/added.kio", "mod added;");
         write_retype_fixture(
             dir.path(),
-            "consumer/core/store.kio",
+            "consumer/src/core/store.kio",
             "mod core/store; pub type { Token: . { mk; pub get; }; };",
         );
         let result = materialize_dependencies_filtered(&root, None, force);
-        let observed = ["store.kio", "old.kio", "added.kio"]
-            .map(|name| (name, fs::read(root.join("widget").join(name)).ok()));
+        let observed = ["store.kio", "old.kio", "added.kio"].map(|name| {
+            (
+                name,
+                fs::read(root.join("deps/remapped/widget").join(name)).ok(),
+            )
+        });
         let expected =
             ["store.kio", "old.kio", "added.kio"].map(|name| (name, before.get(name).cloned()));
         assert_eq!(
@@ -6735,7 +7423,7 @@ import widget/store {{
             "target constructor `core/store.Token.mk` is not visible everywhere source \
              constructor `widget/store.Token.mk` is visible"
         ));
-        assert_eq!(root.join("widget").exists(), existing);
+        assert_eq!(root.join("deps/remapped/widget").exists(), existing);
     }
 
     #[test]
@@ -6770,16 +7458,19 @@ import widget/store {{
             let outcomes = materialize_dependencies_filtered(&root, None, force).unwrap();
             assert_eq!(outcomes["widget"], expected);
         }
-        let before = fs::read(root.join("widget/store.kio")).unwrap();
+        let before = fs::read(root.join("deps/remapped/widget/store.kio")).unwrap();
         write_retype_fixture(
             dir.path(),
-            "consumer/core/store.kio",
+            "consumer/src/core/store.kio",
             "mod core/store; pub type { Token: . { pub mk; get; }; };",
         );
         for force in [false, true] {
             let error = materialize_dependencies_filtered(&root, None, force).unwrap_err();
             assert!(error.error.diag().1.contains("target projector"));
-            assert_eq!(fs::read(root.join("widget/store.kio")).unwrap(), before);
+            assert_eq!(
+                fs::read(root.join("deps/remapped/widget/store.kio")).unwrap(),
+                before
+            );
         }
     }
 
@@ -6788,30 +7479,37 @@ import widget/store {{
         let root = dir.path().join("consumer");
         let mut before = BTreeMap::new();
         if existing {
-            write_retype_fixture(dir.path(), "library/old.kio", "mod old;");
+            write_retype_fixture(dir.path(), "library/src/old.kio", "mod old;");
             materialize_dependencies_filtered(&root, None, false).expect("valid first fetch");
             for name in ["store.kio", "old.kio"] {
-                before.insert(name, fs::read(root.join("widget").join(name)).unwrap());
+                before.insert(
+                    name,
+                    fs::read(root.join("deps/remapped/widget").join(name)).unwrap(),
+                );
             }
-            fs::remove_file(dir.path().join("library/old.kio")).unwrap();
+            fs::remove_file(dir.path().join("library/src/old.kio")).unwrap();
         }
         write_retype_fixture(
             dir.path(),
-            "library/store.kio",
+            "library/src/store.kio",
             "mod store; pub type { Token: . { pub mk; pub get; }; }; pub fn added() -> . { () }",
         );
-        write_retype_fixture(dir.path(), "library/added.kio", "mod added;");
+        write_retype_fixture(dir.path(), "library/src/added.kio", "mod added;");
         write_retype_fixture(
             dir.path(),
-            "consumer/core/store.kio",
+            "consumer/src/core/store.kio",
             "mod core/store; type { Token: . { pub mk; pub get; }; };",
         );
         let error =
             materialize_dependencies_filtered(&root, None, force).expect_err("invisible target");
         assert!(matches!(error.error, Error::Dep(_)));
         assert!(error.error.diag().1.contains("is not visible everywhere"));
-        let observed = ["store.kio", "old.kio", "added.kio"]
-            .map(|name| (name, fs::read(root.join("widget").join(name)).ok()));
+        let observed = ["store.kio", "old.kio", "added.kio"].map(|name| {
+            (
+                name,
+                fs::read(root.join("deps/remapped/widget").join(name)).ok(),
+            )
+        });
         let expected =
             ["store.kio", "old.kio", "added.kio"].map(|name| (name, before.get(name).cloned()));
         assert_eq!(
@@ -6819,10 +7517,10 @@ import widget/store {{
             "visibility failure must neither replace, create, nor prune modules; force={force}",
         );
         if existing {
-            assert!(root.join("widget").is_dir());
+            assert!(root.join("deps/remapped/widget").is_dir());
         } else {
             assert!(
-                !root.join("widget").exists(),
+                !root.join("deps/remapped/widget").exists(),
                 "no first materialization on error"
             );
         }
@@ -6862,7 +7560,7 @@ import widget/store {{
         }
         write_retype_fixture(
             dir.path(),
-            "consumer/core/store.kio",
+            "consumer/src/core/store.kio",
             "mod core/store; type { Token: . { pub mk; pub get; }; };",
         );
         for force in [false, true] {
@@ -6883,7 +7581,7 @@ import widget/store {{
             let root = dir.path().join("consumer");
             write_retype_fixture(
                 dir.path(),
-                "consumer/core/route.kio",
+                "consumer/src/core/route.kio",
                 &format!(
                     "mod core/route; import core/store {{type Token}} import core/store as origin; {head}"
                 ),
@@ -6896,7 +7594,7 @@ import widget/store {{
             let result = materialize_dependencies_filtered(&root, None, false);
             if importable {
                 result.expect("public target alias preserves importability");
-                assert!(root.join("widget/store.kio").is_file());
+                assert!(root.join("deps/remapped/widget/store.kio").is_file());
                 continue;
             }
             let error = result.unwrap_err();
@@ -6906,7 +7604,7 @@ import widget/store {{
                 "{}",
                 error.error.diag().1
             );
-            assert!(!root.join("widget").exists());
+            assert!(!root.join("deps/remapped/widget").exists());
         }
     }
 
@@ -6918,7 +7616,7 @@ import widget/store {{
             write_retype_fixture(dir.path(), "target/target.pkg.kio", "pkg target;");
             write_retype_fixture(
                 dir.path(),
-                "target/store.kio",
+                "target/src/store.kio",
                 "mod store; pub type { Token: . { pub mk; pub get; }; };",
             );
             write_retype_fixture(
@@ -6934,12 +7632,12 @@ import widget/store {{
             if with_rehost {
                 write_retype_fixture(
                     dir.path(),
-                    "library/strings.kio",
+                    "library/src/strings.kio",
                     "mod strings; host type Str role(str);",
                 );
                 write_retype_fixture(
                     dir.path(),
-                    "consumer/provider.kio",
+                    "consumer/src/provider.kio",
                     "mod provider; host type Str role(str);",
                 );
                 let path = root.join("widget.dep.kio");
@@ -6953,26 +7651,28 @@ import widget/store {{
             materialize_dependencies_filtered(&root, Some(&only), true)
                 .expect("unselected on-disk counterpart");
 
-            let previous_widget = fs::read_to_string(root.join("widget/store.kio")).unwrap();
+            let previous_widget =
+                fs::read_to_string(root.join("deps/remapped/widget/store.kio")).unwrap();
             write_retype_fixture(
                 dir.path(),
-                "library/store.kio",
+                "library/src/store.kio",
                 "mod store; pub type { Token: . { pub mk; pub get; }; }; pub fn added() { () }",
             );
             write_retype_fixture(
                 dir.path(),
-                "target/store.kio",
+                "target/src/store.kio",
                 "mod store; type { Token: . { pub mk; pub get; }; };",
             );
             let error = materialize_dependencies_filtered(&root, None, false).unwrap_err();
             assert!(error.error.diag().1.contains("is not visible everywhere"));
             assert_eq!(
-                fs::read_to_string(root.join("widget/store.kio")).unwrap(),
+                fs::read_to_string(root.join("deps/remapped/widget/store.kio")).unwrap(),
                 previous_widget,
             );
             // Rejection of a retyped interface does not roll back its provider.
-            let published =
-                parsed_module(&fs::read_to_string(root.join("zcore/store.kio")).unwrap());
+            let published = parsed_module(
+                &fs::read_to_string(root.join("deps/remapped/zcore/store.kio")).unwrap(),
+            );
             let nominal =
                 declared_newtype(&published, "Token").expect("the target nominal is published");
             assert!(matches!(nominal.vis, crate::ast::Visibility::Private));
@@ -6987,12 +7687,12 @@ import widget/store {{
         let root = dir.path().join("consumer");
         write_retype_fixture(
             dir.path(),
-            "consumer/core/store.kio",
+            "consumer/src/core/store.kio",
             "mod core/store; pub type { Token: . -> . { pub mk; pub get; }; };",
         );
         let error = materialize_dependencies_filtered(&root, None, false).unwrap_err();
         assert!(error.error.diag().1.contains("not structurally congruent"));
-        assert!(root.join("widget/store.kio").is_file());
+        assert!(root.join("deps/remapped/widget/store.kio").is_file());
     }
 
     #[test]
@@ -7007,7 +7707,7 @@ import widget/store {{
         );
         write_retype_fixture(
             dir.path(),
-            "consumer/zcore/store.kio",
+            "consumer/deps/remapped/zcore/store.kio",
             "mod zcore/store; type { Token: . { pub mk; pub get; }; };",
         );
         write_retype_fixture(
@@ -7021,8 +7721,8 @@ import widget/store {{
         assert!(!error.error.diag().1.contains("importable"));
         // An absent counterpart keeps its existing post-publication error.
         // The removed private declaration cannot invent a visibility failure.
-        assert!(root.join("widget/store.kio").is_file());
-        assert!(!root.join("zcore/store.kio").exists());
+        assert!(root.join("deps/remapped/widget/store.kio").is_file());
+        assert!(!root.join("deps/remapped/zcore/store.kio").exists());
     }
 
     #[cfg(feature = "surface")]
@@ -7337,6 +8037,47 @@ fn combine(a: ., b: .) -> . { a }
     }
 
     #[test]
+    fn manifest_named_directories_neither_select_nor_hide_a_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = root.join("app.pkg.kio");
+        fs::write(&manifest, "pkg app;").unwrap();
+        fs::create_dir(root.join("other.pkg.kio")).unwrap();
+        let nested = root.join("src/nested");
+        fs::create_dir_all(nested.join("decoy.pkg.kio")).unwrap();
+        let module = nested.join("entry.kio");
+        fs::write(&module, "mod nested/entry;").unwrap();
+        assert_eq!(find_package_file(root).unwrap(), manifest);
+        assert!(package_source_paths(root).unwrap().contains(&module));
+        assert_eq!(discover_package_roots(root).unwrap().len(), 1);
+        #[cfg(all(feature = "surface", feature = "lsp"))]
+        assert_eq!(find_package_root(&module).as_deref(), Some(root));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("../../app.pkg.kio", nested.join("valid.pkg.kio")).unwrap();
+            assert!(!package_source_paths(root).unwrap().contains(&module));
+            assert_eq!(discover_package_roots(root).unwrap().len(), 2);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_manifest_preserves_discovered_package_boundaries() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let manifest = root.join("bad.pkg.kio");
+        std::fs::write(&manifest, "pkg bad; build {").unwrap();
+        std::fs::create_dir_all(root.join("src/sub")).unwrap();
+        std::fs::write(root.join("body"), "pkg sub;").unwrap();
+        let boundary = root.join("src/sub/sub.pkg.kio");
+        std::os::unix::fs::symlink("../../body", &boundary).unwrap();
+        let mut known = Vec::new();
+        assert!(super::prepare_build_inputs(&root, &manifest, &mut known).is_err());
+        assert!(known.contains(&manifest));
+        assert!(known.contains(&boundary));
+    }
+
+    #[test]
     fn walk_rejects_multiple_root_package_files() {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(dir.path().join("app.pkg.kio"), "pkg app;\n").expect("write app");
@@ -7366,14 +8107,15 @@ fn combine(a: ., b: .) -> . { a }
     #[test]
     fn walk_keeps_consumer_grammar_for_deferred_bodies() {
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::write(dir.path().join("app.pkg.kio"), "pkg app;\n").expect("write package");
         std::fs::write(
-            dir.path().join("syntax.kio"),
+            dir.path().join("src/syntax.kio"),
             "mod syntax;\npub op ? _ : _ { impl choose; };\n",
         )
         .expect("write provider");
         std::fs::write(
-            dir.path().join("main.kio"),
+            dir.path().join("src/main.kio"),
             "mod main;\nimport syntax {op ? _ : _}\nfn choose(a: A, b: A) -> A { ? a : b }\n",
         )
         .expect("write consumer");
@@ -7382,7 +8124,7 @@ fn combine(a: ., b: .) -> . { a }
         let package = parsed.packages.get(&parsed.root).expect("root package");
         let module = package
             .lazy_modules
-            .get(&package.root_dir.join("main.kio"))
+            .get(&package.root_dir.join("src/main.kio"))
             .expect("consumer lazy module")
             .force_all()
             .expect("force consumer-declared body");
@@ -7403,13 +8145,14 @@ fn combine(a: ., b: .) -> . { a }
     #[test]
     fn walk_keeps_variadic_declaration_complete_in_lazy_summary() {
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::write(dir.path().join("app.pkg.kio"), "pkg app;\n").expect("write package");
         let source = "mod syntax;
 pub op_var [% %] {
 foldl push empty;
 };
 ";
-        std::fs::write(dir.path().join("syntax.kio"), source).expect("write provider");
+        std::fs::write(dir.path().join("src/syntax.kio"), source).expect("write provider");
 
         let parsed = walk(dir.path()).expect("walk package");
         let package = parsed.packages.get(&parsed.root).expect("root package");
@@ -7423,7 +8166,7 @@ foldl push empty;
         assert_eq!(summary, &eager);
         let forced = package
             .lazy_modules
-            .get(&package.root_dir.join("syntax.kio"))
+            .get(&package.root_dir.join("src/syntax.kio"))
             .expect("variadic provider lazy module")
             .force_all()
             .expect("force deferred function bodies");

@@ -41,9 +41,9 @@ impl Command {
                 "Usage: kio init [<package-name>] [options]
 
 Create a package in the current directory. The directory name supplies
-the default package name. Kio creates <package-name>.pkg.kio and main.kio.
+the default package name. Kio creates <package-name>.pkg.kio and src/main.kio.
 Kio adds README.md unless the directory already has a README.
-An existing package or main.kio is left untouched.
+An existing package or src/main.kio is left untouched.
 
 Examples:
   kio init                          Start with JavaScript in out/js/

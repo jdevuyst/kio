@@ -2,8 +2,8 @@
   "typecheck_defn_unit_return_elided": {
     "reason": "The private declarations are the compiler acceptance examples for explicit and elided unit return types.",
     "source": [
-      ["main.kio", "UnusedPrivateDeclaration", 181, 187, "elided"],
-      ["main.kio", "UnusedPrivateDeclaration", 201, 209, "explicit"]
+      ["src/main.kio", "UnusedPrivateDeclaration", 181, 187, "elided"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 201, 209, "explicit"]
     ]
   }
 }

@@ -14,24 +14,48 @@ fn entries(dir: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
+fn has_package(files: &[PathBuf]) -> bool {
+    files
+        .iter()
+        .any(|path| path.as_os_str().as_encoded_bytes().ends_with(b".pkg.kio") && path.is_file())
+}
+
+// Count only files authored by this package. A nested package under
+// src/ owns its entire subtree, including its own dependency copies.
 fn sources(dir: &Path, result: &mut Vec<PathBuf>) -> io::Result<()> {
-    for path in entries(dir)? {
+    let files = entries(dir)?;
+    if has_package(&files) {
+        return Ok(());
+    }
+    for path in files {
         let name = path.file_name().unwrap().to_string_lossy();
-        if path.is_dir() {
-            let mut dep = path.as_os_str().to_os_string();
-            dep.push(".dep.kio");
-            if !path.is_symlink() && !Path::new(&dep).try_exists()? {
-                sources(&path, result)?;
-            }
+        if path.is_dir() && !path.is_symlink() {
+            sources(&path, result)?;
         } else if name.ends_with(".kio")
-            && ![".dep.kio", ".pkg.kio", ".sig.kio"]
+            && ![".dep.kio", ".pkg.kio", ".sig.kio", ".lock.kio"]
                 .iter()
                 .any(|s| name.ends_with(s))
+            && path.is_file()
         {
             result.push(path);
         }
     }
     Ok(())
+}
+
+fn own_modules(package: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let src = package.join("src");
+    if has_package(&entries(package)?) && !src.is_symlink() {
+        sources(&src, &mut files)?;
+    }
+    if files.is_empty() {
+        return Err(io::Error::other(format!(
+            "no package modules under {}",
+            package.display()
+        )));
+    }
+    Ok(files)
 }
 
 fn declaration(line: &str) -> Option<(&str, &str)> {
@@ -83,10 +107,6 @@ fn scaffold(relative: &Path) -> bool {
     relative.file_name().unwrap() == "testapi.kio" || relative.iter().any(|p| p == "testapi")
 }
 
-fn demo(relative: &Path) -> bool {
-    relative.iter().any(|p| p == "demo")
-}
-
 fn corpus() -> io::Result<bool> {
     let mut ok = true;
     let mut seen = BTreeSet::new();
@@ -97,27 +117,31 @@ fn corpus() -> io::Result<bool> {
         }
         let targets = rehost_targets(&root)?;
         let library = !case.join("WORKED_EXAMPLE").try_exists()?;
-        let mut files = vec![];
-        sources(&root, &mut files)?;
+        let src = root.join("src");
+        let demo = root.join("demo");
+        let mut files = own_modules(&root)?;
+        if demo.is_dir() && !demo.is_symlink() {
+            files.extend(own_modules(&demo)?);
+        }
         let (mut ops, mut functions, mut laws) = (0, 0, 0);
         for path in files {
-            let relative = path.strip_prefix(&root).unwrap();
-            let src = fs::read_to_string(&path)?;
-            let lines: Vec<_> = src.lines().collect();
+            let text = fs::read_to_string(&path)?;
+            let lines: Vec<_> = text.lines().collect();
             let mut report = |line: usize, msg: &str| {
                 eprintln!("{}:{line}: {msg}", path.display());
                 ok = false;
             };
-            if library && !scaffold(relative) {
+            if library && !scaffold(path.strip_prefix(&root).unwrap()) {
                 for (i, line) in lines.iter().enumerate() {
                     if line.trim() == "import __intrinsics__;" {
                         report(i + 1, "imports __intrinsics__");
                     }
                 }
             }
-            if demo(relative) {
+            let Ok(relative) = path.strip_prefix(&src) else {
+                // Demo-owned modules only participate in the import check.
                 continue;
-            }
+            };
             println!("{} {} lines", path.display(), lines.len());
             for line in &lines {
                 ops += usize::from(line.starts_with("pub op "));
@@ -193,12 +217,9 @@ fn docs() -> io::Result<bool> {
             ok = false;
             continue;
         }
-        let mut files = vec![];
-        sources(&root, &mut files)?;
-        for src in files {
+        for src in own_modules(&root)? {
             let relative = src.strip_prefix(&root).unwrap();
             if scaffold(relative)
-                || demo(relative)
                 || src
                     .file_name()
                     .unwrap()

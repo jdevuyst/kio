@@ -68,6 +68,9 @@ discharged. With one or more <module> selectors, only the matching
 modules' equivs run. A selector is either a module path
 (`pkg/utils/string`) or a filename path (`src/utils.kio`).
 
+Without a package file, give all module filenames explicitly. Include
+any modules they import. Kio reads only the named files.
+
 `equiv` blocks in modules materialized from a dependency (declared in
 a `<local>.dep.kio` file) are skipped by default — `kio test` tests
 the current package, not its dependencies' internals. Pass
@@ -155,7 +158,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             selector_args.push(a);
         }
     }
-    let cwd = match std::env::current_dir() {
+    let cwd = match std::env::current_dir().and_then(std::fs::canonicalize) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("error: cannot read current directory: {e}");
@@ -166,17 +169,6 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         .iter()
         .map(|a| crate::cmd::module_selector::parse(a, &cwd))
         .collect();
-    // With no positional selector, a directory containing zero `.kio`
-    // files is a usage error. This is distinct from a directory that
-    // has `.kio` source but declares no `equiv` blocks — that case
-    // still prints "no equiv blocks found" and exits 0 (see
-    // `discharge_equivs`). With explicit selectors a missing file is
-    // the separate unknown-selector path.
-    if selectors.is_empty()
-        && let Err(code) = crate::cmd::check::error_if_no_kio_files(&cwd)
-    {
-        return code;
-    }
     match run_inner(&selectors, include_deps, &cwd, &policy) {
         Ok(()) => ExitCode::Success,
         Err(code) => code,
@@ -189,31 +181,23 @@ fn run_inner(
     cwd: &std::path::Path,
     policy: &WarningPolicy,
 ) -> Result<(), ExitCode> {
-    // Dependencies are materialized at `kio dep fetch`/`update` and committed;
-    // the prep walk consumes their re-rooted modules as ordinary source.
-    // `kio test` does not re-materialize.
-
-    // The dependency local names are the leading path segments under
-    // which `materialize_dependencies` re-rooted each dependency's
-    // modules. A module whose first path segment is one of these belongs
-    // to a dependency, not to the consumer's own source. `kio test`
-    // discharges only the consumer's equiv blocks by default — testing
-    // the dependencies' internals is the dependency authors' job, not the
-    // consumer's — so this is the one extra command-level dependency read
-    // the runner needs. The compiler proper stays dependency-agnostic.
-    let dep_prefixes = if include_deps {
-        std::collections::BTreeSet::new()
-    } else {
-        crate::cmd::check::dependency_local_names_or_report(cwd)?
-    };
-
+    let inputs = super::module_selector::inputs(cwd, selectors)?;
     // Walk and parse the source tree once. The equiv census below reads
     // item kinds straight from the lazily-parsed modules (`equiv` bodies
     // stay deferred — see `LazyModule::module`), so a package declaring
     // no in-scope equiv blocks skips the lower / typecheck / discharge-
     // table build it would otherwise do and throw away.
     let walk_start = crate::timing::frontend_enabled().then(std::time::Instant::now);
-    let parsed_ws = walk_or_report(cwd)?;
+    let parsed_ws = walk_or_report(cwd, &inputs.overlay)?;
+    let dep_prefixes = if include_deps {
+        std::collections::BTreeSet::new()
+    } else {
+        parsed_ws.packages[&parsed_ws.root]
+            .dep_files
+            .iter()
+            .map(|(_, dependency)| dependency.name.clone())
+            .collect()
+    };
     let walk_elapsed = walk_start
         .map(|start| start.elapsed())
         .unwrap_or(std::time::Duration::ZERO);

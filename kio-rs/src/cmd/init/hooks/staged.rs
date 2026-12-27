@@ -65,7 +65,9 @@ fn changed_kio(prefix: &Path) -> Result<Changed> {
     ])?;
     let mut paths = Changed::new();
     for name in changes.split(|b| *b == 0).filter(|n| n.ends_with(b".kio")) {
-        let path = relative(name)?;
+        // Select by directory before validating the exact bytes. An
+        // unrelated file outside this package need not have a UTF-8 name.
+        let path = PathBuf::from(String::from_utf8_lossy(name).as_ref());
         if path.starts_with(prefix) {
             paths.insert(name.to_vec(), path);
         }
@@ -73,8 +75,109 @@ fn changed_kio(prefix: &Path) -> Result<Changed> {
     Ok(paths)
 }
 
-fn copy_blobs(index: &Index, only: Option<&Changed>) -> Result<()> {
+// Membership comes from staged names, including unchanged declarations.
+// A partial commit can add or remove a dependency independently of the
+// working tree. No provider contents are needed to select the files.
+fn select_members(prefix: &Path, changed: &mut Changed, records: &[u8]) -> Result<()> {
+    use crate::file_kind::{self, ModuleLayout, PackageSources};
+    let mut metadata: BTreeMap<&Path, Vec<&str>> = BTreeMap::new();
+    let mut linked_metadata = Vec::new();
+    for record in records.split(|b| *b == 0) {
+        let Some(tab) = record.iter().position(|b| *b == b'\t') else {
+            continue;
+        };
+        // A gitlink named like a manifest is a directory on disk.
+        if record.starts_with(b"160000 ") {
+            continue;
+        }
+        let Ok(raw) = std::str::from_utf8(&record[tab + 1..]) else {
+            continue;
+        };
+        let path = Path::new(raw);
+        if let (Some(parent), Some(name)) =
+            (path.parent(), path.file_name().and_then(|s| s.to_str()))
+            && (file_kind::is_package_file(name) || file_kind::is_dep_file(name))
+        {
+            // A linked manifest must not establish a boundary. A linked
+            // declaration may select remapped modules. Defer rejecting
+            // either link until we know it matters to a selected file.
+            if record.starts_with(b"120000 ") {
+                linked_metadata.push((path, parent, file_kind::dep_stem(name)));
+                if file_kind::is_package_file(name) {
+                    continue;
+                }
+            }
+            metadata.entry(parent).or_default().push(name);
+        }
+    }
+    let packages: BTreeMap<_, _> = metadata
+        .into_iter()
+        .filter_map(|(root, names)| {
+            let sources = PackageSources::from_root_files(names);
+            (sources.layout == ModuleLayout::Package).then_some((root, sources))
+        })
+        .collect();
+    changed.retain(|_, path| {
+        let mut owner = None;
+        for dir in path
+            .ancestors()
+            .skip(1)
+            .take_while(|p| p.starts_with(prefix))
+        {
+            if let Some(sources) = packages.get(dir) {
+                if owner.is_some() {
+                    // The outer package's walk stops at the inner manifest.
+                    return false;
+                }
+                owner = Some((dir, sources));
+            }
+        }
+        let loose = match owner {
+            Some((root, sources)) => {
+                if !sources.includes(path.strip_prefix(root).expect("ancestor")) {
+                    return false;
+                }
+                root
+            }
+            None => path.parent().expect("staged file"),
+        };
+        !loose
+            .strip_prefix(prefix)
+            .expect("hook scope")
+            .iter()
+            .any(crate::cmd::fmt::skip_loose_directory)
+    });
+    for (link, parent, dependency) in linked_metadata {
+        if !parent.starts_with(prefix) {
+            continue;
+        }
+        let scope = dependency.map(|dep| parent.join(file_kind::REMAPPED).join(dep));
+        if changed
+            .values()
+            .any(|file| file == link || file.starts_with(scope.as_deref().unwrap_or(parent)))
+        {
+            return Err(unsupported(link));
+        }
+    }
+    for (raw, path) in changed {
+        *path = relative(raw)?;
+    }
+    Ok(())
+}
+
+fn unsupported(path: &Path) -> Error {
+    Error::usage(format!(
+        "cannot verify staged link or submodule {}",
+        crate::path_display::report_path(path)
+    ))
+}
+
+fn copy_blobs(index: &Index, prefix: &Path, changed: &mut Changed, fmt_only: bool) -> Result<()> {
     let records = read_git(&["ls-files", "--stage", "--full-name", "-z"])?;
+    if !changed.is_empty() {
+        select_members(prefix, changed, &records)?;
+    }
+    let only = fmt_only.then_some(&*changed);
     let mut process = git()
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
@@ -102,10 +205,7 @@ fn copy_blobs(index: &Index, only: Option<&Changed>) -> Result<()> {
                 ));
             };
             if !matches!(*mode, "100644" | "100755") {
-                return Err(Error::usage(format!(
-                    "cannot verify staged link or submodule {}",
-                    crate::path_display::report_path(&name)
-                )));
+                return Err(unsupported(&name));
             }
             if !oid.bytes().all(|c| c.is_ascii_hexdigit()) {
                 return Err(invalid());
@@ -170,7 +270,7 @@ pub(super) fn run(checks: Checks, prefix: &str) -> Result<ExitCode> {
             "run the Kio hook from the Git working tree root",
         ));
     }
-    let changed = if checks.has(Fmt) {
+    let mut changed = if checks.has(Fmt) {
         changed_kio(&prefix)?
     } else {
         Changed::new()
@@ -190,7 +290,7 @@ pub(super) fn run(checks: Checks, prefix: &str) -> Result<ExitCode> {
     let package = index.root.join(&prefix);
     fs::create_dir_all(&package)?;
     cmd::progress::during("Reading staged files", || {
-        copy_blobs(&index, fmt_only.then_some(&changed))
+        copy_blobs(&index, &prefix, &mut changed, fmt_only)
     })?;
     if checks.has(Fmt) {
         if changed.is_empty() {

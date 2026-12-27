@@ -59,7 +59,7 @@ to find how to unpack the result.
 
 The [Java client](../test-data/emissions/java/native_packages/host/Main.java)
 checks the parameter names in the built JAR and calls `echoed` with two
-values of the same type. The [original declaration](../test-data/emissions/java/native_packages/workdir/api.kio)
+values of the same type. The [original declaration](../test-data/emissions/java/native_packages/workdir/src/api.kio)
 names the arguments `packet` and `record`. Reflection shows `packet` and
 `record`. The same client checks a harder collision. The parameter
 `protected_` keeps its name, so `protected` becomes `protected__`. A

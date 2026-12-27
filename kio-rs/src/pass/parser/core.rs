@@ -2685,7 +2685,7 @@ impl<'a> Parser<'a> {
                             let mut error = self.err(
                                 Span::new(path.span.start, end),
                                 "`mod` must be followed by one module path, not adjacent names",
-                            ).with_help("write `mod <path>;` with `/`-separated segments relative to the package root, removing `.kio`, with no package-name prefix");
+                            ).with_help("write `mod <path>;` with `/`-separated segments and no `.kio` extension or package-name prefix. In a package, omit `src/` or `deps/remapped/`. For loose files, start at the current directory");
                             if path.segments[0].as_str() == "pkg" {
                                 error = error
                                     .with_note("package declarations belong in `*.pkg.kio` files");
@@ -5272,7 +5272,11 @@ impl<'a> Parser<'a> {
                 Some(TokenKind::Ident(name)) => {
                     let name = name.clone();
                     let span = self.peek_span();
-                    Self::validate_value_name(&name, span)?;
+                    crate::naming::validate_source_name(
+                        &name,
+                        crate::naming::NameRole::Module,
+                        span,
+                    )?;
                     self.advance();
                     segments.push(BridgeGlobSegment::Literal(name));
                 }

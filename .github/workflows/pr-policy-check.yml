@@ -470,12 +470,17 @@ jobs:
                         failures.push(`Only \`.kio\` files are allowed under \`workdir/\`: ${code('workdir/' + b.path)}.`);
                       }
                     }
-                    // One pass over the .kio sources: does the program read
-                    // stdin (input.stdin required then), and does it declare
-                    // an equiv law (required for a run.test-only library)?
+                    // Only modules belonging to workdir's package count for
+                    // these two checks. Match ci/src/corpus/contrib.rs.
+                    const nested = blobs
+                      .filter(b => b.path.includes('/') && b.path.endsWith('.pkg.kio'))
+                      .map(b => b.path.slice(0, b.path.lastIndexOf('/') + 1));
                     let readsStdin = false;
                     let hasEquiv = false;
-                    for (const b of blobs.filter(b => b.mode !== '120000' && b.path.endsWith('.kio'))) {
+                    for (const b of blobs) {
+                      if (b.mode === '120000' || !b.path.startsWith('src/') || !b.path.endsWith('.kio')) continue;
+                      if (/\.(pkg|dep|lock|sig)\.kio$/.test(b.path)) continue;
+                      if (nested.some(dir => b.path.startsWith(dir))) continue;
                       const blob = await github.rest.git.getBlob({ owner, repo, file_sha: b.sha });
                       const text = Buffer.from(blob.data.content, blob.data.encoding).toString('utf8');
                       if (/read_ascii_line\s*\(/.test(text)) readsStdin = true;

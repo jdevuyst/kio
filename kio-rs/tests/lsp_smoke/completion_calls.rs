@@ -15,7 +15,7 @@ fn lsp_protocol_completion_argument_slot_follows_its_delimiter() {
             "mod pkg/main; type Item = .; {declaration} pub fn run(value: .) -> . {{ {callee}(value) }}"
         )
     };
-    let path = dir.write("pkg/main.kio", &source(sources[0].0, sources[0].1));
+    let path = dir.write("src/pkg/main.kio", &source(sources[0].0, sources[0].1));
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -70,8 +70,8 @@ fn lsp_protocol_selected_completion_requires_the_written_import_kind() {
     let provider = "mod pkg/api;\n/// Selected function.\npub fn selected() -> . { () }";
     let source =
         "mod pkg/main; import pkg/api {fn selected as chosen} pub fn run() -> . { chosen() }";
-    let api = path_to_file_uri(&dir.write("pkg/api.kio", provider));
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let api = path_to_file_uri(&dir.write("src/pkg/api.kio", provider));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut lsp, &uri, source);
@@ -122,8 +122,8 @@ fn lsp_protocol_selected_completion_checks_import_kind_before_argument_filtering
         "mod pkg/main; import pkg/api {macro selected as chosen} ",
         "pub fn run(pick_unit: ., pick_pair: . & .) -> . { chosen(pick_unit) }",
     );
-    let api = path_to_file_uri(&dir.write("pkg/api.kio", provider));
-    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let api = path_to_file_uri(&dir.write("src/pkg/api.kio", provider));
+    let uri = path_to_file_uri(&dir.write("src/pkg/main.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut lsp, &uri, source);
@@ -167,7 +167,7 @@ fn lsp_protocol_completion_filters_values_by_the_current_checking_position() {
     let dir = TempDir::new("completion-expected-value");
     dir.write_pkg_root_package();
     let provider = "mod pkg/api; host type A; host type B; host fn accept(x: A) -> A;";
-    let api = dir.write("pkg/api.kio", provider);
+    let api = dir.write("src/pkg/api.kio", provider);
     let header = "mod pkg/main; import pkg/api as api; import pkg/api {type A; type B}
         pure fn identity[T](x: T) -> T { x }
         host fn accept(x: A) -> A;
@@ -180,7 +180,7 @@ fn lsp_protocol_completion_filters_values_by_the_current_checking_position() {
         pub fn run(pick_a: A, pick_b: B, pick_aa: A -> A, pick_bb: B -> B,
                    pick_unit: ., pick_ba: B & A) -> A { ";
     let initial = format!("{header}pick_a }}");
-    let path = dir.write("pkg/main.kio", &initial);
+    let path = dir.write("src/pkg/main.kio", &initial);
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -375,7 +375,7 @@ fn lsp_protocol_completion_keeps_macro_invocations_and_existing_arguments() {
         host fn wants_callback(f: A -> A) -> A;
         pub fn run(a: A, b: B) -> A { ";
     let initial = format!("{header}a }}");
-    let file = dir.write("pkg/main.kio", &initial);
+    let file = dir.write("src/pkg/main.kio", &initial);
     let uri = path_to_file_uri(&file);
     for snippets in [false, true] {
         let mut lsp = LspProcess::spawn();
@@ -470,7 +470,7 @@ fn lsp_protocol_completion_projects_trailing_block_arguments() {
         format!("{header} fn run(pick_a:A, pick_b:B, pick_unit:.) -> {ret} {{ {body} }}")
     };
     let initial = source("pick_a", "A");
-    let file = dir.write("pkg/main.kio", &initial);
+    let file = dir.write("src/pkg/main.kio", &initial);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -526,9 +526,9 @@ fn lsp_protocol_completion_projects_trailing_block_arguments() {
 fn lsp_protocol_sequence_binding_completion_uses_the_continuation() {
     let dir = TempDir::new("completion-sequence-source");
     dir.write_pkg_root_package();
-    let sequence = include_str!("../../../test-data/poc/macros/workdir/sequence.kio");
+    let sequence = include_str!("../../../test-data/poc/macros/workdir/src/sequence.kio");
     dir.write(
-        "pkg/sequence.kio",
+        "src/pkg/sequence.kio",
         &sequence.replace("mod sequence;", "mod pkg/sequence;"),
     );
     let source = |body: &str| {
@@ -545,7 +545,7 @@ fn lsp_protocol_sequence_binding_completion_uses_the_continuation() {
         )
     };
     let initial = source("pack(a)");
-    let file = dir.write("pkg/main.kio", &initial);
+    let file = dir.write("src/pkg/main.kio", &initial);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));

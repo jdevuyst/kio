@@ -15,7 +15,7 @@ fn build_inventory_reuses_one_walk_manifest_and_exact_input_set() {
         "app.pkg.kio",
         "pkg app; build { target js { out \"out/js\"; } }",
     );
-    write(&root, "main.kio", "mod main; pub fn main() -> . { () }");
+    write(&root, "src/main.kio", "mod main; pub fn main() -> . { () }");
     write(
         &root,
         "dep.dep.kio",
@@ -31,12 +31,15 @@ fn build_inventory_reuses_one_walk_manifest_and_exact_input_set() {
         "app.sig.kio",
         "signature bytes are read, not parsed by the source walk",
     );
-    write(&root, "out/generated.kio", "mod out/generated;");
-    write(&root, ".hidden/private.kio", "mod hidden/private;");
-    write(&root, "nested/inner.pkg.kio", "pkg inner;");
+    write(&root, "main.kio", "ignored file outside src/");
+    write(&root, "deps/orig/dep/a.kio", "unmodified source");
+    write(&root, "deps/remapped/dep/a.kio", "mod dep/a;");
+    write(&root, "src/out/generated.kio", "mod out/generated;");
+    write(&root, "src/.hidden/private.kio", "mod hidden/private;");
+    write(&root, "src/nested/inner.pkg.kio", "pkg inner;");
     write(
         &root,
-        "nested/ignored.kio",
+        "src/nested/ignored.kio",
         "deliberately invalid nested-package module",
     );
     BUILD_INPUT_WORK.with_borrow_mut(|slot| *slot = Some(BuildInputWork::default()));
@@ -55,7 +58,10 @@ fn build_inventory_reuses_one_walk_manifest_and_exact_input_set() {
     assert_eq!(reads, inputs.files, "each input is read exactly once");
     let ordinary = walk(&root).unwrap();
     assert_eq!(collect_sources(&prepared), collect_sources(&ordinary));
-    assert_eq!(inputs.files.len(), 7);
+    assert_eq!(inputs.files.len(), 8);
+    assert!(inputs.files.contains(&root.join("deps/remapped/dep/a.kio")));
+    assert!(!inputs.files.contains(&root.join("deps/orig/dep/a.kio")));
+    assert!(!inputs.files.contains(&root.join("main.kio")));
     assert!(known.is_empty(), "ready plan owns its inventory");
 }
 
@@ -71,7 +77,7 @@ fn build_inventory_storage_does_not_scale_with_module_body_bytes() {
     let mut snapshots = Vec::new();
     for size in [32, 2_000_000] {
         // Invalid source is intentional: preflight has no reason to lex or force it.
-        write(&root, "main.kio", &"?".repeat(size));
+        write(&root, "src/main.kio", &"?".repeat(size));
         BUILD_INPUT_WORK.with_borrow_mut(|slot| *slot = Some(BuildInputWork::default()));
         let inputs =
             prepare_build_inputs(&root, &root.join("app.pkg.kio"), &mut Vec::new()).unwrap();
@@ -94,16 +100,21 @@ fn build_inventory_keeps_file_symlinks_but_does_not_follow_directory_symlinks() 
     let root = fs::canonicalize(dir.path()).unwrap().join("app");
     write(&root, "app.pkg.kio", "pkg app;");
     write(dir.path(), "outside/main.kio", "mod main;");
-    symlink(dir.path().join("outside/main.kio"), root.join("main.kio")).unwrap();
-    symlink(dir.path().join("outside"), root.join("linked")).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    symlink(
+        dir.path().join("outside/main.kio"),
+        root.join("src/main.kio"),
+    )
+    .unwrap();
+    symlink(dir.path().join("outside"), root.join("src/linked")).unwrap();
     let inputs = prepare_build_inputs(&root, &root.join("app.pkg.kio"), &mut Vec::new()).unwrap();
     assert_eq!(inputs.files.len(), 2);
-    assert!(inputs.files.contains(&root.join("main.kio")));
+    assert!(inputs.files.contains(&root.join("src/main.kio")));
     assert!(
         !inputs
             .files
             .iter()
-            .any(|path| path.starts_with(root.join("linked")))
+            .any(|path| path.starts_with(root.join("src/linked")))
     );
 }
 

@@ -203,7 +203,7 @@ fn check_replays_and_reports_warnings_from_a_non_unicode_package_root() {
         Err(error) => panic!("cannot create the non-Unicode package directory: {error}"),
     }
     pkg.write("pkg.pkg.kio", &package_file("pkg", "bridge { pkg }\n"));
-    pkg.write("pkg.kio", "mod pkg;\npub fn run() -> . { () }\n");
+    pkg.write("src/pkg.kio", "mod pkg;\npub fn run() -> . { () }\n");
 
     let check = |args: &[&str], report: Option<&Path>| {
         let mut command = Command::new(test_binary!("kio"));
@@ -232,7 +232,7 @@ fn check_replays_and_reports_warnings_from_a_non_unicode_package_root() {
     assert!(stderr.contains("package-check-cache hit: pkg"), "{stderr}");
 
     pkg.write(
-        "pkg.kio",
+        "src/pkg.kio",
         "mod pkg;\npub fn run() -> . { let unused = (); () }\n",
     );
     let (cold_status, cold) = check(&strict, None);
@@ -266,7 +266,7 @@ fn check_replays_and_reports_warnings_from_a_non_unicode_package_root() {
         record["root"],
         serde_json::json!({ "Unix": root.as_os_str().as_bytes() })
     );
-    assert_eq!(record["warnings"][0]["path"], "pkg.kio");
+    assert_eq!(record["warnings"][0]["path"], "src/pkg.kio");
     assert_eq!(record["warnings"][0]["kind"], "LocalBinding");
     assert_eq!(record["operational"]["cache_write"], serde_json::json!([]));
 
@@ -341,13 +341,13 @@ fn cache_writes_stop_at_the_first_failing_import_level() {
         "app.pkg.kio",
         &package_file("app", "bridge {\n  a;\n  b;\n  c;\n}\n"),
     );
-    pkg.write("a.kio", "mod a;\npub fn keep() -> . { () }\n");
+    pkg.write("src/a.kio", "mod a;\npub fn keep() -> . { () }\n");
     pkg.write(
-        "b.kio",
+        "src/b.kio",
         "mod b;\npub fn keep() -> . { () }\npub fn bad() -> . { keep }\n",
     );
     pkg.write(
-        "c.kio",
+        "src/c.kio",
         "mod c;\nimport a as provider;\npub fn last() -> . { provider.keep() }\n",
     );
     let check = || check_with_typed_cache_trace(pkg.path());
@@ -361,7 +361,7 @@ fn cache_writes_stop_at_the_first_failing_import_level() {
     assert!(warm.contains("typed-cache: hit app a "), "{warm}");
     assert!(warm.contains("typed-cache: miss app c "), "{warm}");
 
-    pkg.write("b.kio", "mod b;\npub fn keep() -> . { () }\n");
+    pkg.write("src/b.kio", "mod b;\npub fn keep() -> . { () }\n");
     let (status, fixed) = check();
     assert_eq!(status, 0, "{fixed}");
     assert!(fixed.contains("typed-cache: write app c "), "{fixed}");
@@ -376,9 +376,9 @@ fn unchanged_package_skips_on_second_check() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_module());
+    pkg.write("src/pkg.kio", pkg_root_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { () }\n",
     );
 
@@ -427,8 +427,8 @@ fn typed_modules_reuse_one_semantic_entry_across_package_names() {
             "bridge {\n  consumer;\n  shared;\n}\n",
         ),
     );
-    root.write("a/shared.kio", provider);
-    root.write("a/consumer.kio", consumer);
+    root.write("a/src/shared.kio", provider);
+    root.write("a/src/consumer.kio", consumer);
     root.write(
         "b/package_b.pkg.kio",
         &package_file_with_cache_and_target(
@@ -439,10 +439,10 @@ fn typed_modules_reuse_one_semantic_entry_across_package_names() {
             "bridge {\n  unrelated;\n  shared;\n  consumer;\n}\n",
         ),
     );
-    root.write("b/shared.kio", provider);
-    root.write("b/consumer.kio", consumer);
+    root.write("b/src/shared.kio", provider);
+    root.write("b/src/consumer.kio", consumer);
     root.write(
-        "b/unrelated.kio",
+        "b/src/unrelated.kio",
         "mod unrelated;\n\npub fn extra() -> . { () }\n",
     );
 
@@ -470,7 +470,7 @@ fn typed_modules_reuse_one_semantic_entry_across_package_names() {
     );
 
     let provider_with_addition = format!("{provider}\npub fn unrelated() -> . {{ () }}\n");
-    root.write("b/shared.kio", &provider_with_addition);
+    root.write("b/src/shared.kio", &provider_with_addition);
     let (edited_code, edited_log) =
         kio_check_with_extra_env(&root.path().join("b"), false, &debug_typed_cache);
     assert_eq!(
@@ -491,9 +491,9 @@ fn typed_modules_reuse_one_semantic_entry_across_package_names() {
             "bridge {\n  shared;\n  consumer;\n}\n",
         ),
     );
-    root.write("visibility/shared.kio", &provider_with_addition);
+    root.write("visibility/src/shared.kio", &provider_with_addition);
     root.write(
-        "visibility/consumer.kio",
+        "visibility/src/consumer.kio",
         "mod consumer;\n\n\
          import shared as s;\n\n\
          pub fn expose_secret() -> . { s.secret() }\n",
@@ -522,8 +522,8 @@ fn typed_modules_reuse_one_semantic_entry_across_package_names() {
             "bridge {\n  absent;\n}\n",
         ),
     );
-    root.write("invalid/shared.kio", provider);
-    root.write("invalid/consumer.kio", consumer);
+    root.write("invalid/src/shared.kio", provider);
+    root.write("invalid/src/consumer.kio", consumer);
     let (invalid_code, invalid_log) =
         kio_check_with_extra_env(&root.path().join("invalid"), false, &debug_typed_cache);
     assert_eq!(invalid_code, 20, "unexpected package error: {invalid_log}");
@@ -551,7 +551,7 @@ fn typed_cache_debug_root_shares_only_explicitly_enabled_package_entries() {
             None => package_file_no_cache(name, "bridge {\n  shared;\n}\n"),
         };
         root.write(&format!("{dir}/{name}.pkg.kio"), &package);
-        root.write(&format!("{dir}/shared.kio"), source);
+        root.write(&format!("{dir}/src/shared.kio"), source);
     }
 
     let shared_root = root.path().join("run-shared-typed-cache");
@@ -605,7 +605,10 @@ fn typed_cache_debug_root_ignores_relative_paths() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  shared;\n}\n"),
     );
-    root.write("shared.kio", "mod shared;\n\npub fn run() -> . { () }\n");
+    root.write(
+        "src/shared.kio",
+        "mod shared;\n\npub fn run() -> . { () }\n",
+    );
 
     let relative_root = "relative-typed-cache-root";
     let relative_path = root.path().join(relative_root);
@@ -635,15 +638,15 @@ fn imported_operator_callable_edit_invalidates_an_importing_consumer() {
         &package_file("pkg", "bridge {\n  consumer;\n  owner;\n  provider;\n}\n"),
     );
     root.write(
-        "provider.kio",
+        "src/provider.kio",
         "mod provider;\n\npub fn step(left: ., right: .) -> . { left }\n",
     );
     root.write(
-        "owner.kio",
+        "src/owner.kio",
         "mod owner;\n\nimport provider as provider;\n\npub op _ + _ { impl provider.step; };\n",
     );
     root.write(
-        "consumer.kio",
+        "src/consumer.kio",
         "mod consumer;\n\nimport owner { op _ + _ }\n\npub fn run() -> . { () + () }\n",
     );
     let env = [
@@ -659,7 +662,7 @@ fn imported_operator_callable_edit_invalidates_an_importing_consumer() {
     );
 
     root.write(
-        "provider.kio",
+        "src/provider.kio",
         "mod provider;\n\npub fn step(left: ., right: .) -> . & . { (left, right) }\n",
     );
     let (edited_code, edited_log) = kio_check_with_extra_env(root.path(), false, &env);
@@ -717,7 +720,7 @@ fn qualified_import_reuses_only_unchanged_normalized_signatures() {
                 ),
             );
             pkg.write(
-                "client.kio",
+                "src/client.kio",
                 &format!(
                     "mod client;\nimport provider as p;\n\
                      fn discard(_x: [A] A -> A) {{ () }}\n\
@@ -726,7 +729,7 @@ fn qualified_import_reuses_only_unchanged_normalized_signatures() {
             );
             let provider = |poly: &str, other: &str| {
                 pkg.write(
-                    "provider.kio",
+                    "src/provider.kio",
                     &format!("mod provider;\npub fn other() {{ {other} }}\n{poly}\n"),
                 );
             };
@@ -746,7 +749,8 @@ fn qualified_import_reuses_only_unchanged_normalized_signatures() {
                 );
                 log
             };
-            let client = || fs::read_to_string(pkg.path().join("out/prime/client.kio")).unwrap();
+            let client =
+                || fs::read_to_string(pkg.path().join("out/prime/src/client.kio")).unwrap();
             provider(definition, "()");
             build(&[]);
             let before = client();
@@ -799,7 +803,7 @@ fn recursive_client_signatures_follow_occupied_names_outside_the_group() {
             ),
         );
         pkg.write(
-            "client.kio",
+            "src/client.kio",
             &format!(
                 "mod client;\nimport client/provider as p;\n\
                  fn discard(_x: {expected}) {{ () }}\n\
@@ -808,7 +812,7 @@ fn recursive_client_signatures_follow_occupied_names_outside_the_group() {
         );
         let provider = |name: &str| {
             pkg.write(
-                "client/provider.kio",
+                "src/client/provider.kio",
                 &format!(
                     "{prefix}{group}\nfn other() {{ let _f = .[{name}](v: {name}) {{ v }}; () }}\n"
                 ),
@@ -823,7 +827,7 @@ fn recursive_client_signatures_follow_occupied_names_outside_the_group() {
                 .expect("build recursive provider");
             assert!(output.status.success(), "{output:?}");
         };
-        let client = || fs::read_to_string(pkg.path().join("out/prime/client.kio")).unwrap();
+        let client = || fs::read_to_string(pkg.path().join("out/prime/src/client.kio")).unwrap();
         provider("B");
         build(&[]);
         let before = client();
@@ -850,18 +854,18 @@ fn removing_the_last_caller_updates_warnings_in_a_cached_module() {
         &package_file("demo", "bridge { app; app/detail; }\n"),
     );
     pkg.write(
-        "app/detail.kio",
+        "src/app/detail.kio",
         "mod app/detail;\npub(app) fn helper() -> . { () }\n/// See [`helper`].\npub fn guide() -> . { () }\n",
     );
     pkg.write(
-        "app.kio",
+        "src/app.kio",
         "mod app;\nimport app/detail as detail;\npub fn run() -> . { detail.helper() }\n",
     );
     let (status, before) = kio_check(pkg.path());
     assert_eq!(status, 0, "{before}");
     assert!(!before.contains("warning["), "{before}");
 
-    pkg.write("app.kio", "mod app;\npub fn run() -> . { () }\n");
+    pkg.write("src/app.kio", "mod app;\npub fn run() -> . { () }\n");
     let (status, after) =
         kio_check_with_extra_env(pkg.path(), true, &[("KIO_DEBUG_TYPED_CACHE", "1")]);
     assert_eq!(status, 0, "{after}");
@@ -875,7 +879,9 @@ fn removing_the_last_caller_updates_warnings_in_a_cached_module() {
         "{after}"
     );
     assert!(
-        after.contains("note: documentation links here at app/detail.kio:3:11"),
+        after
+            .replace('\\', "/")
+            .contains("note: documentation links here at src/app/detail.kio:3:11"),
         "{after}"
     );
 }
@@ -887,9 +893,9 @@ fn root_cache_hit_skips_post_parse_frontend_work() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_module());
+    pkg.write("src/pkg.kio", pkg_root_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { () }\n",
     );
 
@@ -921,9 +927,9 @@ fn frontend_scheduler_reports_independent_modules_ready_together() {
         "pkg.pkg.kio",
         &package_file_no_cache("pkg", "bridge {\n  pkg;\n  pkg/**;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_module());
-    pkg.write("pkg/a.kio", "mod pkg/a;\n\npub fn a() -> . { () }\n");
-    pkg.write("pkg/b.kio", "mod pkg/b;\n\npub fn b() -> . { () }\n");
+    pkg.write("src/pkg.kio", pkg_root_module());
+    pkg.write("src/pkg/a.kio", "mod pkg/a;\n\npub fn a() -> . { () }\n");
+    pkg.write("src/pkg/b.kio", "mod pkg/b;\n\npub fn b() -> . { () }\n");
 
     let (code, log) = kio_check_with_frontend_timing(pkg.path(), true);
     assert_eq!(code, 0, "check should succeed: {log}");
@@ -946,17 +952,17 @@ fn frontend_scheduler_keeps_independent_user_macro_consumers_parallel() {
         "pkg.pkg.kio",
         &package_file_no_cache("pkg", "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_string_env_module());
-    pkg.write("elaborators.kio", identity_user_macro_module());
+    pkg.write("src/pkg.kio", pkg_root_string_env_module());
+    pkg.write("src/elaborators.kio", identity_user_macro_module());
     pkg.write(
-        "pkg/a.kio",
+        "src/pkg/a.kio",
         "mod pkg/a;\n\n\
          import pkg { type String }\n\n\
          import elaborators { macro id_user }\n\n\
          pub fn a(s: String) -> String { id_user(s)[String] }\n",
     );
     pkg.write(
-        "pkg/b.kio",
+        "src/pkg/b.kio",
         "mod pkg/b;\n\n\
          import pkg { type String }\n\n\
          import elaborators { macro id_user }\n\n\
@@ -989,10 +995,10 @@ fn user_macro_batch_timing_reports_unique_template_keys() {
         "pkg.pkg.kio",
         &package_file_no_cache("pkg", "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_string_env_module());
-    pkg.write("elaborators.kio", identity_user_macro_module());
+    pkg.write("src/pkg.kio", pkg_root_string_env_module());
+    pkg.write("src/elaborators.kio", identity_user_macro_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\n\
          import pkg { type String }\n\n\
          import elaborators { macro id_user }\n\n\
@@ -1023,14 +1029,14 @@ fn typed_cache_misses_when_transitive_same_package_surface_moves() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_module());
-    pkg.write("pkg/c.kio", "mod pkg/c;\n\npub type Shared = .;\n");
+    pkg.write("src/pkg.kio", pkg_root_module());
+    pkg.write("src/pkg/c.kio", "mod pkg/c;\n\npub type Shared = .;\n");
     pkg.write(
-        "pkg/b.kio",
+        "src/pkg/b.kio",
         "mod pkg/b;\n\nimport pkg/c { type Shared }\n\npub fn id_shared(x: Shared) -> Shared { x }\n",
     );
     pkg.write(
-        "pkg/a.kio",
+        "src/pkg/a.kio",
         "mod pkg/a;\n\n\
          import pkg/c { type Shared }\n\n\
          import pkg/b { fn id_shared }\n\n\
@@ -1047,7 +1053,7 @@ fn typed_cache_misses_when_transitive_same_package_surface_moves() {
     );
 
     pkg.write(
-        "pkg/c.kio",
+        "src/pkg/c.kio",
         "mod pkg/c;\n\n\
          pub type { Box: . { pub mk; pub get; }; };\n\n\
          pub type Shared = Box;\n",
@@ -1066,8 +1072,8 @@ fn timed_checks_preserve_diagnostics_and_measure_nested_calls_at_source_columns(
         "pkg.pkg.kio",
         &package_file("pkg", "bridge { pkg; pkg/**; elaborators; }\n"),
     );
-    pkg.write("pkg.kio", pkg_root_string_env_module());
-    pkg.write("elaborators.kio", identity_user_macro_module());
+    pkg.write("src/pkg.kio", pkg_root_string_env_module());
+    pkg.write("src/elaborators.kio", identity_user_macro_module());
     let run = |flags: &[&str]| {
         Command::new(test_binary!("kio"))
             .current_dir(pkg.path())
@@ -1085,7 +1091,7 @@ fn timed_checks_preserve_diagnostics_and_measure_nested_calls_at_source_columns(
         ("id_user(s)[.]", 14),
     ] {
         let line = format!("pub fn run(s: String) -> String {{ {expr} }}");
-        pkg.write("pkg/main.kio",&format!(
+        pkg.write("src/pkg/main.kio",&format!(
             "mod pkg/main;\nimport pkg {{ type String }}\nimport elaborators {{ macro id_user }}\n{line}\n"));
         let reference = run(&[]);
         assert_eq!(reference.status.code(), Some(status), "{reference:?}");
@@ -1125,9 +1131,9 @@ fn timed_checks_preserve_diagnostics_and_measure_nested_calls_at_source_columns(
 fn timings_track_reused_imports_and_failed_phases() {
     let pkg = TempPkg::new();
     pkg.write("pkg.pkg.kio", &package_file("pkg", "bridge { a; b; }\n"));
-    pkg.write("a.kio", "mod a;\npub fn identity(x: .) -> . { x }\n");
+    pkg.write("src/a.kio", "mod a;\npub fn identity(x: .) -> . { x }\n");
     let run = |body: &str, success| {
-        pkg.write("b.kio", body);
+        pkg.write("src/b.kio", body);
         let out = Command::new(test_binary!("kio"))
             .current_dir(pkg.path())
             .env_remove("KIO_DEBUG_TYPED_CACHE_ROOT")
@@ -1145,7 +1151,8 @@ fn timings_track_reused_imports_and_failed_phases() {
     assert!(cold.contains("until a finished"), "{cold}");
     let edited = run(&format!("{body}pub fn more() {{ () }}\n"), true);
     assert!(
-        edited.contains("typed cache  a.kio") && edited.contains("until a finished"),
+        edited.replace('\\', "/").contains("typed cache  src/a.kio")
+            && edited.contains("until a finished"),
         "{edited}"
     );
     let missing = run("mod b;\nimport missing { fn identity; }\n", false);
@@ -1168,10 +1175,10 @@ fn timings_count_calls_before_batch_reuse_and_never_replay_them_on_a_hit() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_string_env_module());
-    pkg.write("elaborators.kio", identity_user_macro_module());
+    pkg.write("src/pkg.kio", pkg_root_string_env_module());
+    pkg.write("src/elaborators.kio", identity_user_macro_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\
          import pkg { type String }\n\
          import elaborators { macro id_user }\n\
@@ -1211,7 +1218,7 @@ fn timings_count_calls_before_batch_reuse_and_never_replay_them_on_a_hit() {
         "{warm}"
     );
     let inventory = run("--timings=modules");
-    for module in ["pkg.kio", "pkg/main.kio", "elaborators.kio"] {
+    for module in ["src/pkg.kio", "src/pkg/main.kio", "src/elaborators.kio"] {
         assert!(
             inventory.contains(&format!("package cache  {module}")),
             "{inventory}"
@@ -1226,10 +1233,10 @@ fn user_macro_template_batch_dedupes_repeated_shape_before_memo_lookup() {
         "pkg.pkg.kio",
         &package_file_no_cache("pkg", "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_string_env_module());
-    pkg.write("elaborators.kio", identity_user_macro_module());
+    pkg.write("src/pkg.kio", pkg_root_string_env_module());
+    pkg.write("src/elaborators.kio", identity_user_macro_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\n\
          import pkg { type String }\n\n\
          import elaborators { macro id_user }\n\n\
@@ -1268,17 +1275,17 @@ fn user_macro_template_memo_replays_across_forced_modules() {
             "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n",
         ),
     );
-    pkg.write("pkg.kio", pkg_root_string_env_module());
-    pkg.write("elaborators.kio", second_value_user_macro_module());
+    pkg.write("src/pkg.kio", pkg_root_string_env_module());
+    pkg.write("src/elaborators.kio", second_value_user_macro_module());
     pkg.write(
-        "pkg/a.kio",
+        "src/pkg/a.kio",
         "mod pkg/a;\n\n\
          import pkg { type String }\n\n\
          import elaborators { macro second_value }\n\n\
          pub fn a(left: String, from_a: String) -> String { second_value(left)(from_a)[String] }\n",
     );
     pkg.write(
-        "pkg/b.kio",
+        "src/pkg/b.kio",
         "mod pkg/b;\n\n\
          import pkg { type String }\n\n\
          import elaborators { macro second_value }\n\n\
@@ -1306,7 +1313,7 @@ fn user_macro_template_memo_replays_across_forced_modules() {
             && user_macro_line.contains("first-writes=1"),
         "same macro shape should replay from the in-process package memo in a dependent forced module: {user_macro_line}"
     );
-    let emitted_b = fs::read_to_string(pkg.path().join("out/kio-prime/pkg/b.kio"))
+    let emitted_b = fs::read_to_string(pkg.path().join("out/kio-prime/src/pkg/b.kio"))
         .expect("read emitted pkg/b Kio'");
     assert!(
         emitted_b.contains("pub fn b(left: String, from_b: String) -> String { from_b }"),
@@ -1330,10 +1337,10 @@ fn user_macro_template_memo_preserves_free_binders_in_both_forced_orders() {
                 "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n",
             ),
         );
-        pkg.write("pkg.kio", pkg_root_module());
-        pkg.write("elaborators.kio", second_value_user_macro_module());
+        pkg.write("src/pkg.kio", pkg_root_module());
+        pkg.write("src/elaborators.kio", second_value_user_macro_module());
         pkg.write(
-            &format!("pkg/{first}.kio"),
+            &format!("src/pkg/{first}.kio"),
             &format!(
                 "mod pkg/{first};\n\
                  import elaborators {{ macro second_value }}\n\
@@ -1343,7 +1350,7 @@ fn user_macro_template_memo_preserves_free_binders_in_both_forced_orders() {
             ),
         );
         pkg.write(
-            &format!("pkg/{second}.kio"),
+            &format!("src/pkg/{second}.kio"),
             &format!(
                 "mod pkg/{second};\n\
                  import elaborators {{ macro second_value }}\n\
@@ -1381,9 +1388,11 @@ fn user_macro_template_memo_preserves_free_binders_in_both_forced_orders() {
             "distinct caller binders must be evaluated separately within one semantic key: {log}"
         );
         for owner in [first, second] {
-            let emitted =
-                fs::read_to_string(pkg.path().join(format!("out/kio-prime/pkg/{owner}.kio")))
-                    .expect("read emitted polymorphic caller");
+            let emitted = fs::read_to_string(
+                pkg.path()
+                    .join(format!("out/kio-prime/src/pkg/{owner}.kio")),
+            )
+            .expect("read emitted polymorphic caller");
             assert!(
                 emitted.contains(&format!(
                     "pub fn {owner}{binders}(left: A, from_{owner}: B) -> B {{ from_{owner} }}"
@@ -1415,10 +1424,10 @@ fn user_macro_template_batch_reuses_the_same_caller_binders() {
             "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n",
         ),
     );
-    pkg.write("pkg.kio", pkg_root_module());
-    pkg.write("elaborators.kio", second_value_user_macro_module());
+    pkg.write("src/pkg.kio", pkg_root_module());
+    pkg.write("src/elaborators.kio", second_value_user_macro_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\
          import elaborators { macro second_value }\n\
          pub fn run[A][B](left: A, first: B, second: B) -> B {\n\
@@ -1452,7 +1461,7 @@ fn user_macro_template_batch_reuses_the_same_caller_binders() {
         .filter(|counts| *counts != "hits=0 misses=0 first-writes=0")
         .collect::<Vec<_>>();
     assert_eq!(stats, ["hits=0 misses=1 first-writes=1"], "{log}");
-    let emitted = fs::read_to_string(pkg.path().join("out/kio-prime/pkg/main.kio"))
+    let emitted = fs::read_to_string(pkg.path().join("out/kio-prime/src/pkg/main.kio"))
         .expect("read emitted same-caller required-target calls");
     assert!(
         emitted.contains(
@@ -1472,10 +1481,10 @@ fn user_macro_natural_result_memo_reuses_the_same_caller_binder() {
             "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n",
         ),
     );
-    pkg.write("pkg.kio", pkg_root_module());
-    pkg.write("elaborators.kio", natural_identity_user_macro_module());
+    pkg.write("src/pkg.kio", pkg_root_module());
+    pkg.write("src/elaborators.kio", natural_identity_user_macro_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\
          import elaborators { macro id_default }\n\
          pub fn run[A](first: A, second: A) -> A {\n\
@@ -1496,7 +1505,7 @@ fn user_macro_natural_result_memo_reuses_the_same_caller_binder() {
         .filter(|counts| *counts != "hits=0 misses=0 first-writes=0")
         .collect::<Vec<_>>();
     assert_eq!(stats, ["hits=1 misses=1 first-writes=1"], "{log}");
-    let emitted = fs::read_to_string(pkg.path().join("out/kio-prime/pkg/main.kio"))
+    let emitted = fs::read_to_string(pkg.path().join("out/kio-prime/src/pkg/main.kio"))
         .expect("read emitted same-caller natural-result calls");
     assert!(
         emitted.contains(
@@ -1513,10 +1522,10 @@ fn user_macro_natural_result_memo_hits_repeated_shape() {
         "pkg.pkg.kio",
         &package_file_no_cache("pkg", "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_string_env_module());
-    pkg.write("elaborators.kio", natural_identity_user_macro_module());
+    pkg.write("src/pkg.kio", pkg_root_string_env_module());
+    pkg.write("src/elaborators.kio", natural_identity_user_macro_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\n\
          import pkg { type String }\n\n\
          import elaborators { macro id_default }\n\n\
@@ -1553,10 +1562,10 @@ fn user_macro_rechecks_do_not_write_persistent_template_cache() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_string_env_module());
-    pkg.write("elaborators.kio", natural_identity_user_macro_module());
+    pkg.write("src/pkg.kio", pkg_root_string_env_module());
+    pkg.write("src/elaborators.kio", natural_identity_user_macro_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\n\
          import pkg { type String }\n\n\
          import elaborators { macro id_default }\n\n\
@@ -1566,7 +1575,7 @@ fn user_macro_rechecks_do_not_write_persistent_template_cache() {
     let (code1, log1) = kio_check(pkg.path());
     assert_eq!(code1, 0, "first check should succeed: {log1}");
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\n\
          import pkg { type String }\n\n\
          import elaborators { macro id_default }\n\n\
@@ -1595,12 +1604,12 @@ fn typed_cache_rechecks_inferred_types_when_an_import_alias_moves() {
     );
     for name in ["alpha", "beta"] {
         pkg.write(
-            &format!("{name}.kio"),
+            &format!("src/{name}.kio"),
             &format!("mod {name}; host type Token; host fn supply() -> Token;\n"),
         );
     }
     pkg.write(
-        "client.kio",
+        "src/client.kio",
         "mod client;\n\
          import relay as r;\n\
          fn drop[A](_x: A) { () }\n\
@@ -1616,14 +1625,14 @@ fn typed_cache_rechecks_inferred_types_when_an_import_alias_moves() {
         )
     };
     let check = || check_with_typed_cache_trace(pkg.path());
-    pkg.write("relay.kio", &relay("alpha", "beta"));
+    pkg.write("src/relay.kio", &relay("alpha", "beta"));
     let (code, log) = check();
     assert_eq!(code, 0, "{log}");
     assert!(log.contains("typed-cache: write pkg client "), "{log}");
 
     // The reachable paths and both signature spellings stay the same.
     // The implicit type argument of drop must change with the alias.
-    pkg.write("relay.kio", &relay("beta", "alpha"));
+    pkg.write("src/relay.kio", &relay("beta", "alpha"));
     let (code, log) = check();
     let (fresh_code, fresh) = kio_check_no_cache_with_extra_env(pkg.path(), &[]);
     assert_eq!(fresh_code, 0, "{fresh}");
@@ -1641,20 +1650,20 @@ fn typed_cache_follows_qualified_helpers_through_macro_implementations() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge { pkg; pkg/**; elaborators; proxy; leaf; }\n"),
     );
-    pkg.write("pkg.kio", pkg_root_string_env_module());
+    pkg.write("src/pkg.kio", pkg_root_string_env_module());
     let call = "mod pkg/main;\n\
                 import pkg { type String }\n\
                 import elaborators { macro id_user }\n\
                 pub fn run(s: String) -> String { id_user(s)[String] }\n";
-    pkg.write("pkg/main.kio", call);
+    pkg.write("src/pkg/main.kio", call);
     pkg.write(
-        "elaborators.kio",
+        "src/elaborators.kio",
         "mod elaborators;\n\
          import proxy as p;\n\
          pub macro id_user : [Source] Source -> [Target] Target { impl p.id_impl; };\n",
     );
     pkg.write(
-        "proxy.kio",
+        "src/proxy.kio",
         "mod proxy;\n\
          import __comptime__;\n\
          import leaf as l;\n\
@@ -1669,7 +1678,7 @@ fn typed_cache_follows_qualified_helpers_through_macro_implementations() {
                                  -> __Checked_term__ {{ {body} }}\n"
         )
     };
-    pkg.write("leaf.kio", &leaf("_value"));
+    pkg.write("src/leaf.kio", &leaf("_value"));
     let check = || check_with_typed_cache_trace(pkg.path());
     let (status, log) = check();
     assert_eq!(status, 0, "{log}");
@@ -1679,7 +1688,7 @@ fn typed_cache_follows_qualified_helpers_through_macro_implementations() {
 
     // Changing only the caller forces it to run the real bodies of
     // three cache hits. Neither helper is imported by the caller.
-    pkg.write("pkg/main.kio", &format!("{call}\n"));
+    pkg.write("src/pkg/main.kio", &format!("{call}\n"));
     let (status, log) = check();
     assert_eq!(status, 0, "{log}");
     assert!(log.contains("typed-cache: miss pkg pkg/main "), "{log}");
@@ -1691,7 +1700,7 @@ fn typed_cache_follows_qualified_helpers_through_macro_implementations() {
     }
 
     // The deepest body changes but all three signatures remain identical.
-    pkg.write("leaf.kio", &leaf("__term_unit__(_ct)"));
+    pkg.write("src/leaf.kio", &leaf("__term_unit__(_ct)"));
     let (status, log) = check();
     let (fresh_status, fresh) = kio_check_no_cache_with_extra_env(pkg.path(), &[]);
     assert_eq!(fresh_status, 15, "{fresh}");
@@ -1712,10 +1721,10 @@ fn typed_cache_misses_when_imported_user_macro_impl_changes() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_string_env_module());
-    pkg.write("elaborators.kio", identity_user_macro_module());
+    pkg.write("src/pkg.kio", pkg_root_string_env_module());
+    pkg.write("src/elaborators.kio", identity_user_macro_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\n\
          import pkg { type String }\n\n\
          import elaborators { macro id_user }\n\n\
@@ -1731,7 +1740,7 @@ fn typed_cache_misses_when_imported_user_macro_impl_changes() {
         "second check should establish the warm cache path: {log2}"
     );
 
-    pkg.write("elaborators.kio", unit_identity_user_macro_module());
+    pkg.write("src/elaborators.kio", unit_identity_user_macro_module());
     let (code3, log3) = kio_check(pkg.path());
     assert_ne!(
         code3, 0,
@@ -1751,10 +1760,10 @@ fn typed_cache_misses_when_imported_user_macro_natural_result_changes() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n  elaborators;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_string_env_module());
-    pkg.write("elaborators.kio", natural_identity_user_macro_module());
+    pkg.write("src/pkg.kio", pkg_root_string_env_module());
+    pkg.write("src/elaborators.kio", natural_identity_user_macro_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\n\
          import pkg { type String }\n\n\
          import elaborators { macro id_default }\n\n\
@@ -1773,7 +1782,7 @@ fn typed_cache_misses_when_imported_user_macro_natural_result_changes() {
         "second check should establish the warm cache path: {log2}"
     );
 
-    pkg.write("elaborators.kio", natural_unit_user_macro_module());
+    pkg.write("src/elaborators.kio", natural_unit_user_macro_module());
     let (code3, log3) = kio_check(pkg.path());
     assert_ne!(
         code3, 0,
@@ -1792,9 +1801,9 @@ fn disabled_cache_rechecks_without_writing() {
         "pkg.pkg.kio",
         &package_file_no_cache("pkg", "bridge {\n  pkg;\n  pkg/**;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_module());
+    pkg.write("src/pkg.kio", pkg_root_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { () }\n",
     );
 
@@ -1826,15 +1835,15 @@ fn source_edit_re_typechecks_the_package() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_module());
+    pkg.write("src/pkg.kio", pkg_root_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { () }\n",
     );
     assert_eq!(kio_check(pkg.path()).0, 0);
 
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { let x = (); x }\n",
     );
     let (code, log) = kio_check(pkg.path());
@@ -1868,15 +1877,15 @@ fn cache_hit_never_masks_a_fresh_error() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_module());
+    pkg.write("src/pkg.kio", pkg_root_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { () }\n",
     );
     assert_eq!(kio_check(pkg.path()).0, 0);
 
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { undefined_name }\n",
     );
     let (code, log) = kio_check(pkg.path());
@@ -1898,9 +1907,9 @@ fn no_equiv_test_reuses_package_check_cache_when_warm() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_module());
+    pkg.write("src/pkg.kio", pkg_root_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { () }\n",
     );
 
@@ -1933,9 +1942,9 @@ fn no_equiv_test_reuses_cache_warmed_by_check() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_module());
+    pkg.write("src/pkg.kio", pkg_root_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { () }\n",
     );
 
@@ -1965,15 +1974,15 @@ fn no_equiv_test_surfaces_fresh_error_not_no_equiv_line() {
         "pkg.pkg.kio",
         &package_file("pkg", "bridge {\n  pkg;\n  pkg/**;\n}\n"),
     );
-    pkg.write("pkg.kio", pkg_root_module());
+    pkg.write("src/pkg.kio", pkg_root_module());
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { () }\n",
     );
     assert_eq!(kio_test(pkg.path()).0, 0);
 
     pkg.write(
-        "pkg/main.kio",
+        "src/pkg/main.kio",
         "mod pkg/main;\n\npub fn run() -> . { undefined_name }\n",
     );
     let (code, log) = kio_test(pkg.path());
@@ -2004,13 +2013,13 @@ fn no_equiv_test_fast_path_still_reports_skipped_dependency_equivs() {
         "dep libdep;\n\nsource {\n  path \"../libdep/libdep.pkg.kio\";\n}\n",
     );
     pkg.write(
-        "libdep/lib.kio",
+        "deps/remapped/libdep/lib.kio",
         "mod libdep/lib;\n\n\
          pub fn unit() -> . { () }\n\n\
          equiv lib_unit_law() {\n  unit();\n  ()\n}\n",
     );
     pkg.write(
-        "main.kio",
+        "src/main.kio",
         "mod main;\n\nimport libdep/lib as lib;\n\npub fn run() -> . { lib.unit() }\n",
     );
 
@@ -2044,7 +2053,7 @@ fn many_equiv_groups_report_the_same_partition_cold_and_warm() {
         source.push_str(&format!("  a{i}();\n"));
     }
     source.push_str("  a0();\n}\n");
-    dir.write("main.kio", &source);
+    dir.write("src/main.kio", &source);
     let run = || {
         let (code, output) = kio_test(dir.path());
         assert_eq!(code, 50, "{output}");
@@ -2077,16 +2086,16 @@ fn equiv_hosts_use_declaration_identity_through_aliases_and_wrappers() {
     pkg.write("demo.pkg.kio", &package_file("demo", ""));
     for owner in ["left", "right"] {
         pkg.write(
-            &format!("{owner}.kio"),
+            &format!("src/{owner}.kio"),
             &format!(
                 "mod {owner};\npub host fn report();\npub host fn hold[A](a: A) -> A;\n\
                  pub fn run() {{ report() }}\npub fn keep() {{ hold[.](()) }}\n"
             ),
         );
     }
-    pkg.write("shadow.kio", "mod shadow; pub fn report() { () }");
+    pkg.write("src/shadow.kio", "mod shadow; pub fn report() { () }");
     pkg.write(
-        "relay.kio",
+        "src/relay.kio",
         r#"mod relay;
 import left as shared;
 pub fn direct() { shared.report() }
@@ -2114,7 +2123,7 @@ fn hold[A](a:A) -> A { a }
 fn invoke"#,
     );
     for source in [client, &expanded] {
-        pkg.write("client.kio", source);
+        pkg.write("src/client.kio", source);
         for _ in 0..2 {
             let (status, output) = kio_test(pkg.path());
             assert_eq!(status, 50, "{output}");

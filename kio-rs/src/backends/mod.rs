@@ -311,7 +311,7 @@ mod tests {
                 r#"pkg probe; build {{ cache (); target {id} {{ out "out/" }} }} bridge {{ api }}"#
             );
             let sources = Sources::from_files([
-                ("api.kio", "mod api; pub fn ping() { () }".to_owned()),
+                ("src/api.kio", "mod api; pub fn ping() { () }".to_owned()),
                 ("probe.pkg.kio", manifest),
             ])
             .unwrap();
@@ -365,7 +365,7 @@ mod tests {
                      }}"
                 );
                 let sources =
-                    Sources::from_files([("api.kio", source), ("probe.pkg.kio", manifest)])
+                    Sources::from_files([("src/api.kio", source), ("probe.pkg.kio", manifest)])
                         .unwrap();
                 compile(&sources, Path::new("probe.pkg.kio"), id)
                     .unwrap_or_else(|err| panic!("{id}: {err:?}"))
@@ -429,7 +429,7 @@ mod tests {
                                  _make: Text -> (Text -> Text)) -> Text {{ {body} }}"
                 );
                 let sources =
-                    Sources::from_files([("api.kio", source), ("probe.pkg.kio", manifest)])
+                    Sources::from_files([("src/api.kio", source), ("probe.pkg.kio", manifest)])
                         .unwrap();
                 compile(&sources, Path::new("probe.pkg.kio"), id)
                     .unwrap_or_else(|err| panic!("{id}: {err:?}"))

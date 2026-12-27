@@ -915,7 +915,7 @@ mod tests {
                         root.join("probe.pkg.kio"),
                         "pkg probe; bridge { main; }".into(),
                     ),
-                    (root.join("main.kio"), source.clone()),
+                    (root.join("src/main.kio"), source.clone()),
                 ]),
             );
             let call_start = source.find("pair((), ())").unwrap() as u32;
@@ -964,7 +964,7 @@ mod tests {
                     let position = LineIndex::new(&source).to_position(span.end - 2);
                     let params = TextDocumentPositionParams {
                         text_document: lsp_types::TextDocumentIdentifier {
-                            uri: crate::lsp::util::test_file_uri(root.join("main.kio")),
+                            uri: crate::lsp::util::test_file_uri(root.join("src/main.kio")),
                         },
                         position: lsp_types::Position::new(position.line, position.character),
                     };
@@ -1043,7 +1043,7 @@ mod tests {
                 .join("..")
                 .join("signature-pattern-fixture"),
         );
-        let file = root.join("main.kio");
+        let file = root.join("src/main.kio");
         let source = "mod main; import records as r;
 fn pick((left: ., right: .), more: .) { left }
 host fn loop[S][R](step: S -> (S | R), state: S) -> R;
@@ -1070,7 +1070,7 @@ pub fn pick(entry: (a: ., b: .), more: .) { b }";
                     "pkg probe; bridge { main; }".into(),
                 ),
                 (file.clone(), source.into()),
-                (root.join("records.kio"), provider.into()),
+                (root.join("src/records.kio"), provider.into()),
             ]),
         );
         let module = parse_lazy(source).unwrap().force_all().unwrap();
@@ -1145,7 +1145,7 @@ pub fn receivers() { ().>pair(()); ().>>pair(()); pair(()).<(); pair(()).<<() }
                     root.join("probe.pkg.kio"),
                     "pkg probe; bridge { main; }".into(),
                 ),
-                (root.join("main.kio"), source.to_owned()),
+                (root.join("src/main.kio"), source.to_owned()),
             ]),
         );
         let analysis = analyze_workspace_at_with_overlay_lsp_cancellable_with_memos(
@@ -1160,7 +1160,7 @@ pub fn receivers() { ().>pair(()); ().>>pair(()); pair(()).<(); pair(()).<<() }
         let call_offset = source.find("pair[.]((), ())").unwrap() as u32;
         let position = LineIndex::new(source).to_position(call_offset);
         let hover = crate::lsp::hover::handle_hover(
-            &crate::lsp::util::test_file_uri(root.join("main.kio")),
+            &crate::lsp::util::test_file_uri(root.join("src/main.kio")),
             &lsp_types::Position::new(position.line, position.character),
             &analysis,
             None,
@@ -1196,7 +1196,7 @@ pub fn receivers() { ().>pair(()); ().>>pair(()); pair(()).<(); pair(()).<<() }
             let position = LineIndex::new(source).to_position(offset as u32);
             let params = TextDocumentPositionParams {
                 text_document: lsp_types::TextDocumentIdentifier {
-                    uri: crate::lsp::util::test_file_uri(root.join("main.kio")),
+                    uri: crate::lsp::util::test_file_uri(root.join("src/main.kio")),
                 },
                 position: lsp_types::Position::new(position.line, position.character),
             };

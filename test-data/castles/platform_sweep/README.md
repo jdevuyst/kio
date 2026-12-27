@@ -4,7 +4,7 @@ Three trains arrive at 08:20, just as Cove and North are due to leave.
 The dispatcher needs four platforms for the morning timetable. Holding
 North for five more minutes forces Opal onto a fifth platform.
 
-The fifteen stops in [the timetable](workdir/station/timetable.kio) are in
+The fifteen stops in [the timetable](workdir/src/station/timetable.kio) are in
 booking order. There is no stdin. The program copies the timetable, changes
 North's departure and allocates platforms from scratch for both schedules.
 

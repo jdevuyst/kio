@@ -24,7 +24,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
             }
             let package = w.build.join(name);
             super::super::copy_tree(source, &package)?;
-            let client = package.join("client.kio");
+            let client = package.join("src/client.kio");
             let input = read(&client)?;
             let original = input.clone() + &read(source.join("expected.equiv"))?;
             fs::write(&client, &original)?;
@@ -49,7 +49,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
                     redirect(&client, &original, "nested(f)))(x)", "nested(f)))(y)")?;
                 }
                 "forward" => {
-                    let provider = package.join("provider.kio");
+                    let provider = package.join("src/provider.kio");
                     let text = read(&provider)?;
                     let extra = "import extra { fn intercept }\n";
                     let pair = (
@@ -84,8 +84,11 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
                         ("f", "m.choose")
                     };
                     let added = "import further { fn more }\n";
-                    let mut siblings = BTreeMap::new();
-                    for file in fs::read_dir(source)? {
+                    let mut siblings = BTreeMap::from([(
+                        "probe.pkg.kio".to_owned(),
+                        read(source.join("probe.pkg.kio"))?,
+                    )]);
+                    for file in fs::read_dir(source.join("src"))? {
                         let path = file?.path();
                         if path.extension().is_some_and(|ext| ext == "kio")
                             && path.file_name() != client.file_name()

@@ -46,25 +46,27 @@ The dependency package's original name does not have to match it. The Git
 Git sources without an explicit `path` use package discovery. `path ()` means
 the same thing; neither spelling pins a discovered path.
 
-From the consumer's package root, where `macros.dep.kio` lives, materialize the
-source:
+Run the following command from the consumer's package root, where
+`macros.dep.kio` lives.
 
 ```sh
 kio dep fetch
 ```
 
-For a Git source, the first fetch also writes `macros.lock.kio` with the resolved
-commit, selected path, and contract digest. An existing lock is honored;
-run `kio dep update` to move the pin. Commit the dependency declaration,
-the Git lock when present, and the materialized `macros/` module tree. The whole
-materialized closure is source, not a disposable build cache, so a fresh
-checkout can build without network access.
+Kio saves the original modules in `deps/orig/macros/`. It then **remaps**
+them for your package in `deps/remapped/macros/`, adding the local name
+to module paths and applying any `rehost` and `retype` rules.
+
+For a Git source, the first fetch also writes `macros.lock.kio` with the
+commit, selected path and contract digest. Later fetches use that commit.
+Commit the declaration, both directories and the lock when present. A fresh
+checkout can then build offline.
 
 ## Re-rooted imports
 
-Materialization places the dependency's module tree below the consumer-chosen
-local name. If the dependency declares `mod match;`, a consumer that names
-it `macros` imports it as `macros/match`:
+The library's `src/match.kio` declares `mod match;`. Your package uses
+`deps/remapped/macros/match.kio`, which declares `mod macros/match;`.
+Use that module name in your imports.
 
 <!--kio {harness=imports_check placeholder="__INSERT_CODE_HERE__"}
 bridge { kiodoc; }
@@ -154,9 +156,8 @@ with the path from its row. Keep the same Git URL and ref.
 | `result` | `test-data/poc/result/workdir/result.pkg.kio` | `import result/result {type Result; fn ok; fn err}` |
 | `vec` | `test-data/poc/vec/workdir/vec.pkg.kio` | `import vec/vec {type Vec; fn empty; fn push_back}` |
 
-Run `kio dep fetch` in the same directory. For `list`, that gives you
-`list.lock.kio` and the modules under `list/`. Commit both along with
-`list.dep.kio`.
+Run `kio dep fetch` in the same directory. For `list`, commit
+`list.dep.kio`, `list.lock.kio`, `deps/orig/list/` and `deps/remapped/list/`.
 
 ### Import the names you need
 
@@ -240,7 +241,7 @@ bridge {
 }
 ```
 
-Then create `invoice.kio`:
+Then create `src/invoice.kio`:
 
 ```kio {placeholder={"list/core":"core","list/list":"list"}}
 mod invoice;
@@ -345,9 +346,9 @@ and delayed right operands for `&&` and `||`. Use that same
 imported type for conditions and Boolean-producing host functions. If your
 package already declares `Bool`, add `rehost macros/types to app/types;`
 to `macros.dep.kio`, where `app/types` is the provider module for that type,
-and fetch again. The generated alias keeps both sides at one exact identity;
-matching `role(bool)` alone does not unify distinct host types. Include the
-chosen provider in the package bridge. See
+and run `kio dep remap macros`. The generated alias keeps both sides at one
+exact identity. Matching `role(bool)` alone does not unify distinct host types.
+Include the chosen provider in the package bridge. See
 [rehosting](pkg.md#rehosting-a-dependencys-host-items-with-rehost).
 
 [Defining macros](macros.md) explains the reflection ABI behind
@@ -400,6 +401,9 @@ kio test
 
 `kio test` skips dependency-owned `equiv` declarations by default. Add
 `--include-deps` when you intentionally want to discharge the full adopted
-closure as well. The materialized tree should stay canonical: if the declared
-source changes, regenerate it with `kio dep fetch` (or deliberately re-pin a
-Git dependency with `kio dep update`) and commit the resulting source changes.
+closure as well.
+
+After a rule change, use [`kio dep remap`](pkg.md#remapping-offline) to
+reuse the saved sources offline. Use `kio dep fetch` to refresh a local
+dependency or restore a pinned Git dependency. To move the Git pin, run
+`kio dep update`. Check and commit the resulting changes.

@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 use std::io::{self, IsTerminal, Write};
 
-const INDEX: &str = include_str!(concat!(env!("OUT_DIR"), "/index.tsv"));
-const PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.tar.gz-concat"));
+// Constants can embed the entire manual in more than one codegen unit.
+static INDEX: &str = include_str!(concat!(env!("OUT_DIR"), "/index.tsv"));
+static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.tar.gz-concat"));
 
 const KIO_SKILL: &str = include_str!("kio-skill.md");
 

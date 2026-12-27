@@ -134,6 +134,7 @@ fn wrappers(source: &str, expected: &Sites) -> Result {
 pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
     let dir = w.build.join("boundary-sites");
     fs::create_dir(&dir)?;
+    fs::create_dir(dir.join("src"))?;
     fs::write(
         dir.join("probe.pkg.kio"),
         r#"pkg probe;
@@ -161,7 +162,7 @@ bridge { api; peer; }
             owners.push(vec!["constructor", name, "mk"]);
             owners.push(vec!["projector", name, "get"]);
         }
-        fs::write(dir.join(format!("{module}.kio")), source)?;
+        fs::write(dir.join(format!("src/{module}.kio")), source)?;
         for owner in owners {
             sites.insert(
                 json!([[module], owner]).to_string(),

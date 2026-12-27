@@ -5,7 +5,8 @@ use std::{fs, io, path::Path};
 const READER: &str = "host fn read_ascii_line() -> ();\n";
 
 fn fixture(dir: &Path) -> io::Result<()> {
-    fs::create_dir_all(dir.join("workdir/library"))?;
+    fs::create_dir_all(dir.join("workdir/src"))?;
+    fs::create_dir_all(dir.join("workdir/deps/remapped/library"))?;
     for name in [
         "README.md",
         "run.args",
@@ -20,8 +21,8 @@ fn fixture(dir: &Path) -> io::Result<()> {
         dir.join("workdir/example.pkg.kio"),
         "pkg example;\n\nbuild {\n  target js {\n    out \"out/js/\";\n    baseline es2020;\n  };\n}\n",
     )?;
-    fs::write(dir.join("workdir/main.kio"), "")?;
-    fs::write(dir.join("workdir/library/main.kio"), READER)
+    fs::write(dir.join("workdir/src/main.kio"), "")?;
+    fs::write(dir.join("workdir/deps/remapped/library/main.kio"), READER)
 }
 
 pub(in crate::checks) fn check(root: &Path) -> Verdict {
@@ -44,7 +45,7 @@ pub(in crate::checks) fn check(root: &Path) -> Verdict {
     };
 
     validate().map_err(|e| format!("unused dependency reader: {e}"))?;
-    fs::write(example.join("workdir/main.kio"), READER).map_err(|e| e.to_string())?;
+    fs::write(example.join("workdir/src/main.kio"), READER).map_err(|e| e.to_string())?;
     match validate() {
         Err(e) if e.contains("example") && e.contains("input.stdin") => (),
         Err(e) => return Err(format!("expected a missing input diagnostic, got {e}")),

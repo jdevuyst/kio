@@ -37,8 +37,11 @@ or export the tree for browsing and searching with local tools. Run
   if needed. Import the macros you use, for example `import macros/match { macro match }`.
 - Learn the package layout from [the package guide](docs/guides/pkg.md), and
   use [the tooling tutorial](docs/tutorials/tooling.md) for the development loop.
-  Check saved files with `kio check`, format with `kio fmt`, and verify laws
-  with `kio test` as appropriate to the project.
+  Write the package's modules in `src/`. Run `kio check`, `kio fmt` and
+  `kio test` from the directory containing the package file. Without a
+  package file, pass every input filename to `check` or `test`.
+  After changing a dependency's `rehost` or `retype` rules, run
+  `kio dep remap` to apply them to the saved originals offline.
 - If the project commits generated files, consider `kio build --check` and
   `kio doc build --check` with the project's targets and site formats.
   Status `41` means the generated files differ. Review extra files before
@@ -99,13 +102,13 @@ or export the tree for browsing and searching with local tools. Run
 
 For a one-off question about saved files, run
 [`kio query`](specs/cli.md#kio-query). For example,
-`kio query definition orders.kio 12:8` prints the declaration for the name
+`kio query definition src/orders.kio 12:8` prints the declaration for the name
 at line 12, column 8. Both numbers start at 1. Use `references` to find
 callers, `hover` for types and documentation, `completion` for candidates,
 and `signature-help` inside an argument. Add `--linger` to reuse analysis
 across commands.
 
-For a short saved file, [`kio view -P orders.kio`](specs/cli.md#kio-view)
+For a short saved file, [`kio view -P src/orders.kio`](specs/cli.md#kio-view)
 prints numbered source with inline diagnostics and exits. Use `-P` to
 avoid waiting for terminal input. For a large file, prefer a focused
 query to printing the entire file.

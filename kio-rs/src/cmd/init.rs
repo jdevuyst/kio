@@ -7,7 +7,7 @@ pub(super) mod options;
 pub(crate) mod project;
 mod starter;
 
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, Write};
 use std::path::Path;
 
 use crate::diagnostic::{ColorMode, style_inline_code};
@@ -85,8 +85,7 @@ fn execute(command: Command, args: &[String]) -> Result<()> {
         return Ok(());
     }
     if options.interactive {
-        if !io::stdin().is_terminal() || !io::stdout().is_terminal() || !io::stderr().is_terminal()
-        {
+        if !super::prompt::interactive() {
             return Err(Error::usage(
                 "interactive setup needs a terminal. Use explicit options in a script.",
             ));
@@ -162,30 +161,15 @@ fn row(label: &str, name: &str) {
 }
 
 fn ask(label: &str, default: &str) -> Result<String> {
-    if default.is_empty() {
-        eprint!("{label}> ");
-    } else {
-        eprint!("{label} [{}] ", default.escape_debug());
-    }
-    io::stderr().flush()?;
-    let mut text = String::new();
-    if io::stdin().read_line(&mut text)? == 0 {
-        return Err(Error::usage("input closed. No project files changed."));
-    }
-    let answer = text.trim();
-    Ok(if answer.is_empty() { default } else { answer }.to_owned())
+    super::prompt::ask(label, default)?.ok_or_else(input_closed)
 }
 
 fn confirm(label: &str, default: bool) -> Result<bool> {
-    loop {
-        let answer = ask(label, if default { "Y/n" } else { "y/N" })?;
-        match answer.to_ascii_lowercase().as_str() {
-            "yes" | "y" => return Ok(true),
-            "no" | "n" => return Ok(false),
-            "y/n" => return Ok(default),
-            _ => eprintln!("Please enter y or n."),
-        }
-    }
+    super::prompt::confirm(label, default)?.ok_or_else(input_closed)
+}
+
+fn input_closed() -> Error {
+    Error::usage("input closed. No project files changed.")
 }
 
 fn default_name(root: &Path) -> Result<&str> {

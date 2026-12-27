@@ -172,12 +172,12 @@ theorem returnsUnit :
 
 def probe (root : System.FilePath) (skip : Bool) : IO Unit := do
   let dir := root / (if skip then "components-missing" else "components-wrapped")
-  IO.FS.createDirAll dir
+  IO.FS.createDirAll (dir / "src")
   let identity := ".(x: .) -> . { x }"
   let arg := if skip then identity else "Inner.mk(" ++ identity ++ ")"
   let term := if skip then Term.app (.var 0) (.lam .unit (.var 0)) else program
   let accepted := infer atom [] (types ctx) term == some (.atom 1)
-  IO.FS.writeFile (dir / "client.kio")
+  IO.FS.writeFile (dir / "src" / "client.kio")
     ("mod client;\npub type { Inner: . -> . { pub mk; pub get } }\n" ++
      "pub type { Outer: Inner { pub mk; pub get } }\n" ++
      "pub fn nested() -> Outer { Outer.mk(" ++ arg ++ ") }\n")
@@ -191,8 +191,8 @@ def probe (root : System.FilePath) (skip : Bool) : IO Unit := do
 
 def forwarded (root : System.FilePath) : IO Unit := do
   let dir := root / "components-forwarded"
-  IO.FS.createDirAll dir
-  IO.FS.writeFile (dir / "client.kio")
+  IO.FS.createDirAll (dir / "src")
+  IO.FS.writeFile (dir / "src" / "client.kio")
     ("mod client;\nhost type T;\n" ++
      "pub type { Inner: T -> T { pub mk; pub get } }\n" ++
      "pub type { Outer: Inner { pub mk; pub get } }\n" ++
@@ -247,7 +247,7 @@ private def consumer (old inputs : Layout) (slot : Nat) (widen : Bool) : UnitPla
 
 private def cases (root : System.FilePath) (grow reverse widen : Bool) (slot : Nat) : IO Unit := do
   let dir := root / s!"modules-{grow}-{reverse}-{widen}-{slot}"
-  IO.FS.createDirAll dir
+  IO.FS.createDirAll (dir / "src")
   let keys := if reverse then [1,0] else [0,1]
   let some wanted := keys[slot]? | throw (IO.userError "unknown selector")
   let rows := providers grow wanted
@@ -274,14 +274,14 @@ private def cases (root : System.FilePath) (grow reverse widen : Bool) (slot : N
     let (x, y, returned) := if first then ("x","_y","x") else ("_x","y","y")
     let member := if name == "further" then "more" else "choose"
     let extra := if grow && name != "further" then "pub fn pick(x: .) -> . { x }\n" else ""
-    IO.FS.writeFile (dir / (name ++ ".kio")) ("mod " ++ name ++ ";\npub fn " ++ member ++ "[A](" ++
+    IO.FS.writeFile (dir / "src" / (name ++ ".kio")) ("mod " ++ name ++ ";\npub fn " ++ member ++ "[A](" ++
       x ++ ": A) -> A -> A { .(" ++ y ++ ": A) -> A { " ++ returned ++ " } }\n" ++ extra)
   let added := if widen then "import further { fn more }\n" else ""
   let imports := names.zipIdx.map fun (name, j) =>
     if j == 0 then "import " ++ name ++ " as m;\n" else
       "import " ++ name ++ " { fn choose as f }\n"
   let fnName := if slot == 0 then "m.choose" else "f"
-  IO.FS.writeFile (dir / "client.kio") ("mod client;\n" ++ added ++ String.join imports ++
+  IO.FS.writeFile (dir / "src" / "client.kio") ("mod client;\n" ++ added ++ String.join imports ++
     "pub fn pick[A](x: A) -> A -> A { let g = " ++ fnName ++
     "[A](x); .(y: A) -> A { g(y) } }\n")
   IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { client }\nbuild { cache (); }\n"

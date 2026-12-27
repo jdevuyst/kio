@@ -323,7 +323,7 @@ pure fn main() -> . {
         let root = PathBuf::from("eval-source-repl-parity");
         let mut files = std::collections::BTreeMap::new();
         files.insert(root.join("evalsrc.pkg.kio"), package.to_owned());
-        files.insert(root.join("main.kio"), module.to_owned());
+        files.insert(root.join("src/main.kio"), module.to_owned());
         let mut session = crate::repl_core::session::Session::new_in_memory(root, files);
 
         let loaded = crate::repl_core::commands::Command::Enter("main".to_owned()).run(

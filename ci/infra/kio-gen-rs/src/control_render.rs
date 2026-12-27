@@ -118,7 +118,7 @@ pub fn files(probe: &ControlProbe) -> Vec<(String, String)> {
         let mut files = files(control);
         let runtime = &mut files
             .iter_mut()
-            .find(|(path, _)| path == "workdir/kio_gen_control.kio")
+            .find(|(path, _)| path == "workdir/src/kio_gen_control.kio")
             .unwrap()
             .1;
         if matches!(control.as_ref(), ControlProbe::Sequence(_)) {
@@ -153,23 +153,23 @@ pub fn files(probe: &ControlProbe) -> Vec<(String, String)> {
                 "import testapi { type String }\nimport kio_gen_types as type_probe;"
             },
         );
-        files.push(("workdir/kio_gen_types.kio".into(), type_probe(types)));
+        files.push(("workdir/src/kio_gen_types.kio".into(), type_probe(types)));
         if let Some(probe) = rows {
             let runtime = &mut files
                 .iter_mut()
-                .find(|(path, _)| path == "workdir/kio_gen_control.kio")
+                .find(|(path, _)| path == "workdir/src/kio_gen_control.kio")
                 .unwrap()
                 .1;
             *runtime = runtime.replace(
                 "import testapi { type String }",
                 "import testapi { type String }\nimport kio_gen_rows as row_probe;",
             );
-            files.push(("workdir/kio_gen_rows.kio".into(), row_probe(probe)));
+            files.push(("workdir/src/kio_gen_rows.kio".into(), row_probe(probe)));
         }
         if let Some(probe) = recursion {
             let runtime = &mut files
                 .iter_mut()
-                .find(|(path, _)| path == "workdir/kio_gen_control.kio")
+                .find(|(path, _)| path == "workdir/src/kio_gen_control.kio")
                 .unwrap()
                 .1;
             *runtime = runtime.replace(
@@ -177,10 +177,10 @@ pub fn files(probe: &ControlProbe) -> Vec<(String, String)> {
                 "import testapi { type String }\nimport kio_gen_recursion as recursion_probe;",
             );
             files.push((
-                "workdir/kio_gen_recursion.kio".into(),
+                "workdir/src/kio_gen_recursion.kio".into(),
                 recursion_probe(probe),
             ));
-            files.push(("workdir/testapi/iter.kio".into(), "mod testapi/iter;\nhost fn loop[S][R](step: S -> (S | R), state: S) -> R;\nhost fn loop_reentry[S][R](step: ((S -> R) & S) -> (S | R), state: S) -> R;\n".into()));
+            files.push(("workdir/src/testapi/iter.kio".into(), "mod testapi/iter;\nhost fn loop[S][R](step: S -> (S | R), state: S) -> R;\nhost fn loop_reentry[S][R](step: ((S -> R) & S) -> (S | R), state: S) -> R;\n".into()));
         }
         return files;
     }
@@ -281,10 +281,13 @@ fn nested_consumer(first: . -> String)(second: . -> String) { io.print("consumer
         }
     }
     vec![
-        ("workdir/kio_gen_control.kio".into(), runtime),
-        ("workdir/kio_gen_control_blocks.kio".into(), declarations),
+        ("workdir/src/kio_gen_control.kio".into(), runtime),
         (
-            "workdir/testapi/io.kio".into(),
+            "workdir/src/kio_gen_control_blocks.kio".into(),
+            declarations,
+        ),
+        (
+            "workdir/src/testapi/io.kio".into(),
             "mod testapi/io;\nimport testapi { type String }\nhost fn print(s: String) -> .;\n"
                 .into(),
         ),

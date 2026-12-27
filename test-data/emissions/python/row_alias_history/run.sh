@@ -18,7 +18,7 @@ cd "$scratch/workdir"
 check_host before.py
 
 cp "$scratch/host/removed.sig" row_history.sig.kio
-printf 'mod api/child;\n' > api/child.kio
+printf 'mod api/child;\n' > src/api/child.kio
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 check_host after.py

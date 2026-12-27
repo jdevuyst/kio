@@ -38,13 +38,13 @@ build {
 }
 ```
 
-Create the root module, `author.kio`:
+Create the root module, `src/author.kio`:
 
 ```kio {file}
 mod author;
 ```
 
-The following sections give complete files under `author/`. Calls and laws
+The following sections give complete files under `src/author/`. Calls and laws
 live in separate consumer files. You can add them as you reach each section;
 the package needs no host implementation for checking or testing these laws.
 Run commands from the directory containing `author.pkg.kio`:
@@ -66,7 +66,7 @@ Our first transformation turns one value into two copies. Its generated
 program binds the source once, constructs a function that repeats its
 parameter, and calls that function with the saved source.
 
-Create `author/duplicate.kio`:
+Create `src/author/duplicate.kio`:
 
 ```kio {file}
 mod author/duplicate;
@@ -113,7 +113,7 @@ This is hygiene: generated bindings keep their own identities.
 complete domain packet. A function with two value parameters and a function
 with one product parameter have the same reflected domain and result.
 
-Create `author/duplicate_checks.kio`:
+Create `src/author/duplicate_checks.kio`:
 
 ```kio {file}
 mod author/duplicate_checks;
@@ -149,7 +149,7 @@ the intended evaluation count independently of what that source does.
 ## Reuse an ordinary polymorphic function as a template
 
 For a fixed runtime skeleton, write the skeleton in ordinary Kio and capture
-its checked reference. Create `author/template.kio`:
+its checked reference. Create `src/author/template.kio`:
 
 ```kio {file}
 mod author/template;
@@ -189,7 +189,7 @@ Expose a helper only when it has an independent reusable API. An implementation
 selected from another module must be ordinarily importable there; captures
 retain their separate visibility requirement.
 
-Create `author/template_checks.kio`:
+Create `src/author/template_checks.kio`:
 
 ```kio {file}
 mod author/template_checks;
@@ -251,7 +251,7 @@ Matching only their payload types would confuse these alternatives. The helper
 below removes the first two alternatives, selects the third, and treats the
 remaining five as non-products.
 
-Create `author/mirror.kio`:
+Create `src/author/mirror.kio`:
 
 ```kio {file}
 mod author/mirror;
@@ -347,7 +347,7 @@ viewed; distinct nominal identities remain distinct.
 Returning a checked term lets the ordinary implementation infer `Target` from
 that term's type. This is different from the marked fill protocol below.
 
-Create `author/mirror_checks.kio`:
+Create `src/author/mirror_checks.kio`:
 
 ```kio {file}
 mod author/mirror_checks;
@@ -417,7 +417,7 @@ operand's body. The implementation receives a call-local `__Fill_ctx__` and
 returns both generated code and the final context.
 
 Our `first_result` takes two zero-argument functions, requires their results
-to agree, and constructs a call to the first. Create `author/fills.kio`:
+to agree, and constructs a call to the first. Create `src/author/fills.kio`:
 
 ```kio {file}
 mod author/fills;
@@ -456,7 +456,7 @@ candidate type; only `first_result` enters the generated program. The compiler
 still checks both input bodies after adopting the fills, including the body
 whose code is discarded.
 
-Create `author/fill_checks.kio`:
+Create `src/author/fill_checks.kio`:
 
 ```kio {file}
 mod author/fill_checks;
@@ -540,7 +540,7 @@ inputs, polymorphic headers, and results dependent on a lambda's own binder.
 zero-argument function; a sequence block supplies a function parameterized by
 the caller's bind operation. Their implementations construct ordinary calls.
 
-Create `author/blocks.kio`:
+Create `src/author/blocks.kio`:
 
 ```kio {file}
 mod author/blocks;
@@ -586,7 +586,7 @@ sequence function, applies the latter to the receiver, and threads its result
 fill.
 Neither implementation evaluates a source block during construction.
 
-Create `author/block_checks.kio`:
+Create `src/author/block_checks.kio`:
 
 ```kio {file}
 mod author/block_checks;
@@ -773,8 +773,8 @@ behavior with exit `50`. Keep this rejected claim outside the successful
 package. A passing type check is not a behavior test.
 
 Finally, run `kio build kio-prime` and open the generated consumer modules
-under `out/kio-prime/`. In the duplication consumer, find the generated let,
-lambda, and pair. In the template consumer, find the specialized `repeat`
+under `out/kio-prime/src/author/`. In the duplication consumer, find the
+generated let, lambda, and pair. In the template consumer, find the specialized `repeat`
 reference. In the mirror consumer, find projections and reversed pairs. In
 the block consumer, find the thunk or nested bind calls. Macro calls and
 reflection values have disappeared; the generated program has also passed

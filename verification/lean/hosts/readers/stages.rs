@@ -103,6 +103,7 @@ pub(in super::super) fn check_java_stages(w: &Workspace<'_>, bin: &Path) -> Resu
     // Cross a 128-entry registration block and exercise shared factories.
     let dir = w.build.join("java-stages");
     fs::create_dir(&dir)?;
+    fs::create_dir(dir.join("src"))?;
     let mut program = "mod api;\npub fn alias[A0](x: A0) -> A0 { x }\n".to_owned();
     let mut signatures = BTreeMap::from([("alias".to_owned(), 1)]);
     for i in 0..132 {
@@ -113,7 +114,7 @@ pub(in super::super) fn check_java_stages(w: &Workspace<'_>, bin: &Path) -> Resu
             signatures.insert(format!("other{i}"), 2);
         }
     }
-    fs::write(dir.join("api.kio"), program)?;
+    fs::write(dir.join("src/api.kio"), program)?;
     fs::write(
         dir.join("probe.pkg.kio"),
         "pkg probe; build { target java { out \"out/\"; }; } bridge { api; }\n",

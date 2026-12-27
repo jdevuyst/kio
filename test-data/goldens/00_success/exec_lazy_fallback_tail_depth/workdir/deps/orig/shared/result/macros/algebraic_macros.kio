@@ -1,0 +1,1081 @@
+/// Algebraic coercion macros for DNF-level product and sum reshaping in the macro POC.
+mod result/macros/algebraic_macros;
+
+import __intrinsics__;
+
+import __comptime__;
+import result/macros/macro_util {
+  type Dnf_branch;
+  type Macro_result;
+  type Slot;
+  type Slot_list;
+  type Type_list;
+  type Type_pair;
+  type Type_take;
+  fn build_product_from_slots;
+  fn build_widen_product_from_slots;
+  fn dnf_branch_slots;
+  fn dnf_branches;
+  fn err;
+  fn finish_macro_result;
+  fn right_fold_product;
+  fn single_dnf_branch;
+  fn slot_cons;
+  fn slot_nil;
+  fn slot_term;
+  fn take_first_type_matching;
+  fn type_append;
+  fn type_cons;
+  fn type_multiset_contains_all;
+  fn type_multiset_equal;
+  fn type_nil;
+}
+
+type Branch_build_flags = Comptime_bool & Comptime_bool;
+
+type Function_view = __Type__ & __Type__;
+
+type Forall_view = __Type_var__ & __Type_arity__ & __Type__;
+
+type Type_view_tail7 = __Type_name__;
+
+type Type_view_tail6 = __Type_var__ | Type_view_tail7;
+
+type Type_view_tail5 = Forall_view | Type_view_tail6;
+
+type Type_view_tail4 = Function_view | Type_view_tail5;
+
+type Type_view_tail3 = Type_pair | Type_view_tail4;
+
+type Type_view_tail2 = Type_pair | Type_view_tail3;
+
+type Type_view_tail1 = . | Type_view_tail2;
+
+type Maybe_function_view = Function_view | .;
+
+type Used_term = Comptime_bool & __Checked_term__;
+
+type Mapper = __Checked_term__ -> Used_term;
+
+type Adapter_result = Mapper | __Diagnostic_text__;
+
+// A path records the ordered sum decisions, including decisions inside products.
+// Equal factor lists can have different paths.
+rec type { Path: . | (Comptime_bool & Path) { mk; get } }
+
+pure fn end() -> Path { Path.mk(__left__[.][Comptime_bool & Path](())) }
+
+pure fn choice(left: Comptime_bool, rest: Path) -> Path {
+  Path.mk(__right__[.][Comptime_bool & Path](left, rest));
+}
+
+pure fn append_path(ct: __Comptime__, xs: Path, ys: Path) -> Path {
+  __structural_recur__(ct)[Path][.][Path] (
+    , xs
+    , ()
+    , .(again: (Path & .) -> Path, more: Path, _: .) {
+        __either__ (
+          , Path.get(more)
+          , .() { ys }
+          , .(left: Comptime_bool, rest: Path) { choice(left, again(rest, ())) }
+          );
+      }
+    );
+}
+
+pure fn same_path(ct: __Comptime__, xs: Path, ys: Path) -> Comptime_bool {
+  __structural_recur__(ct)[Path][Path][Comptime_bool] (
+    , xs
+    , ys
+    , .(again: (Path & Path) -> Comptime_bool, a: Path, b: Path) {
+        __either__ (
+          , Path.get(a)
+          , .() {
+              __either__(Path.get(b), .() { __.t__(ct) }, .(_: Comptime_bool & Path) { __.f__(ct) });
+            }
+          , .(x: Comptime_bool, xt: Path) {
+              __either__ (
+                , Path.get(b)
+                , .() { __.f__(ct) }
+                , .(y: Comptime_bool, yt: Path) {
+                    let equal =
+                      __comptime_if_then_else__(ct) (
+                        , x
+                        , .() { y }
+                        , .() {
+                            __comptime_if_then_else__(ct)(y, .() { __.f__(ct) }, .() { __.t__(ct) });
+                          }
+                        );
+                    __comptime_if_then_else__(ct)(equal, .() { again(xt, yt) }, .() { __.f__(ct) });
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+type Arm = Path & Type_list;
+
+rec type { Arms: . | (Arm & Arms) { mk; get } }
+
+pure fn empty() -> Arms { Arms.mk(__left__[.][Arm & Arms](())) }
+
+pure fn cons(arm: Arm, tail: Arms) -> Arms { Arms.mk(__right__[.][Arm & Arms](arm, tail)) }
+
+pure fn fold_arms[R](ct: __Comptime__, items: Arms, initial: R, step: (Arm & R) -> R) -> R {
+  __structural_recur__(ct)[Arms][.][R] (
+    , items
+    , ()
+    , .(again: (Arms & .) -> R, more: Arms, _: .) {
+        __either__ (
+          , Arms.get(more)
+          , .() { initial }
+          , .(head: Arm, tail: Arms) { step(head, again(tail, ())) }
+          );
+      }
+    );
+}
+
+pure fn reverse(ct: __Comptime__, items: Arms) -> Arms {
+  __structural_recur__(ct)[Arms][Arms][Arms] (
+    , items
+    , empty()
+    , .(again: (Arms & Arms) -> Arms, more: Arms, acc: Arms) {
+        __either__ (
+          , Arms.get(more)
+          , .() { acc }
+          , .(head: Arm, tail: Arms) { again(tail, cons(head, acc)) }
+          );
+      }
+    );
+}
+
+pure fn prepend_arms(ct: __Comptime__, left: Comptime_bool, items: Arms, tail: Arms) -> Arms {
+  fold_arms[Arms] (
+    , ct
+    , items
+    , tail
+    , .((path: Path, factors: Type_list), rest: Arms) { cons((choice(left, path), factors), rest) }
+    );
+}
+
+pure fn join_arms(ct: __Comptime__, (p: Path, xs: Type_list), (q: Path, ys: Type_list)) -> Arm {
+  (append_path(ct, p, q), type_append(ct, xs, ys));
+}
+
+pure fn product_arms(ct: __Comptime__, left: Arms, right: Arms) -> Arms {
+  fold_arms[Arms] (
+    , ct
+    , left
+    , empty()
+    , .(a: Arm, rest: Arms) {
+        fold_arms[Arms](ct, right, rest, .(b: Arm, more: Arms) { cons(join_arms(ct, a, b), more) });
+      }
+    );
+}
+
+type Gather = Slot_list -> Slot_list;
+
+type Leaf = (Arm & Gather) -> Used_term;
+
+type Emit = (__Checked_term__ & Leaf) -> Used_term;
+
+type Input = Path & Slot_list;
+
+type Built = __Checked_term__ & Input;
+
+type Build = Input -> Built;
+
+type Shape = Arms & Emit & Build;
+
+pure fn failed(ct: __Comptime__, input: Input) -> Built {
+  (__macro_error__(ct, __"inconsistent algebraic branch plan"__(ct)), input);
+}
+
+pure fn bottom_shape(ct: __Comptime__, target: __Type__) -> Shape {
+  (
+    , empty()
+    , .(value: __Checked_term__, _: Leaf) { (__.t__(ct), __intrinsic_absurd__(ct, value, target)) }
+    , .(input: Input) { failed(ct, input) }
+    );
+}
+
+pure fn unit_shape(ct: __Comptime__) -> Shape {
+  let arm = (end(), type_nil());
+  (
+    , cons(arm, empty())
+    , .(_: __Checked_term__, leaf: Leaf) {
+        leaf(arm, .(tail: Slot_list) { tail });
+      }
+    , .(input: Input) { (__term_unit__(ct), input) }
+    );
+}
+
+pure fn atom_shape(ct: __Comptime__, typ: __Type__) -> Shape {
+  let arm = (end(), type_cons(ct, typ, type_nil()));
+  (
+    , cons(arm, empty())
+    , .(value: __Checked_term__, leaf: Leaf) {
+        leaf(arm, .(tail: Slot_list) { slot_cons(ct, (typ, value), tail) });
+      }
+    , .(path: Path, slots: Slot_list) {
+        __either__ (
+          , Slot_list.get(slots)
+          , .() { failed(ct, (path, slots)) }
+          , .(slot: Slot, rest: Slot_list) { (slot_term(ct, slot), path, rest) }
+          );
+      }
+    );
+}
+
+pure fn product_shape (
+  , ct: __Comptime__
+  , typ: __Type__
+  , (xs: Arms, emit_x: Emit, build_x: Build)
+  , (ys: Arms, emit_y: Emit, build_y: Build)
+  ) -> Shape {
+  (
+    , product_arms(ct, xs, ys)
+    , .(value: __Checked_term__, leaf: Leaf) {
+        emit_x (
+          , __intrinsic_fst__(ct, typ, value)
+          , .(x: Arm, first: Gather) {
+              emit_y (
+                , __intrinsic_snd__(ct, typ, value)
+                , .(y: Arm, second: Gather) {
+                    leaf(join_arms(ct, x, y), .(tail: Slot_list) { first(second(tail)) });
+                  }
+                );
+            }
+          );
+      }
+    , .(input: Input) {
+        let .(x, rest) = build_x(input);
+        let .(y, tail) = build_y(rest);
+        (__intrinsic_pair__(ct, x, y), tail);
+      }
+    );
+}
+
+pure fn at_choice(left: Comptime_bool, leaf: Leaf) -> Leaf {
+  .((path: Path, factors: Type_list), gather: Gather) {
+    leaf((choice(left, path), factors), gather);
+  };
+}
+
+pure fn sum_shape (
+  , ct: __Comptime__
+  , typ: __Type__
+  , target: __Type__
+  , (xs: Arms, emit_x: Emit, build_x: Build)
+  , (ys: Arms, emit_y: Emit, build_y: Build)
+  ) -> Shape {
+  (
+    , prepend_arms(ct, __.t__(ct), xs, prepend_arms(ct, __.f__(ct), ys, empty()))
+    , .(value: __Checked_term__, leaf: Leaf) {
+        (
+          , __.t__(ct)
+          , __intrinsic_either__ (
+              , ct
+              , typ
+              , target
+              , value
+              , .(x: __Checked_term__) { __snd__(emit_x(x, at_choice(__.t__(ct), leaf))) }
+              , .(y: __Checked_term__) { __snd__(emit_y(y, at_choice(__.f__(ct), leaf))) }
+              )
+          );
+      }
+    , .(path: Path, slots: Slot_list) {
+        __either__ (
+          , Path.get(path)
+          , .() { failed(ct, (path, slots)) }
+          , .(left: Comptime_bool, tail: Path) {
+              __comptime_if_then_else__(ct) (
+                , left
+                , .() {
+                    let .(x, rest) = build_x(tail, slots);
+                    (__intrinsic_left__(ct, typ, x), rest);
+                  }
+                , .() {
+                    let .(y, rest) = build_y(tail, slots);
+                    (__intrinsic_right__(ct, typ, y), rest);
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn shape(ct: __Comptime__, typ: __Type__, target: __Type__) -> Shape {
+  __structural_recur__(ct)[__Type__][.][Shape] (
+    , typ
+    , ()
+    , .(again: (__Type__ & .) -> Shape, head: __Type__, _: .) {
+        __either__ (
+          , __type_view__(ct, head)
+          , .() { unit_shape(ct) }
+          , .(a: Type_view_tail1) {
+              __either__ (
+                , a
+                , .() { bottom_shape(ct, target) }
+                , .(b: Type_view_tail2) {
+                    __either__ (
+                      , b
+                      , .(x: __Type__, y: __Type__) {
+                          product_shape(ct, head, again(x, ()), again(y, ()));
+                        }
+                      , .(c: Type_view_tail3) {
+                          __either__ (
+                            , c
+                            , .(x: __Type__, y: __Type__) {
+                                sum_shape(ct, head, target, again(x, ()), again(y, ()));
+                              }
+                            , .(_: Type_view_tail4) { atom_shape(ct, head) }
+                            );
+                        }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn flags_allow_drop(_ct: __Comptime__, flags: Branch_build_flags) -> Comptime_bool {
+  __fst__[Comptime_bool](flags);
+}
+
+pure fn flags_allow_dup(_ct: __Comptime__, flags: Branch_build_flags) -> Comptime_bool {
+  __snd__[Comptime_bool](flags);
+}
+
+pure fn adapter_ok(_ct: __Comptime__, mapper: Mapper) -> Adapter_result {
+  __left__[Mapper][__Diagnostic_text__](mapper);
+}
+
+pure fn adapter_err(_ct: __Comptime__, message: __Diagnostic_text__) -> Adapter_result {
+  __right__[Mapper][__Diagnostic_text__](message);
+}
+
+pure fn some_function_view(_ct: __Comptime__, view: Function_view) -> Maybe_function_view {
+  __left__[Function_view][.](view);
+}
+
+pure fn no_function_view(_ct: __Comptime__) -> Maybe_function_view {
+  __right__[Function_view][.](());
+}
+
+pure fn function_view(ct: __Comptime__, typ: __Type__) -> Maybe_function_view {
+  __either__[.][Type_view_tail1][Maybe_function_view] (
+    , __type_view__(ct, typ)
+    , .(_unit: .) -> Maybe_function_view { no_function_view(ct) }
+    , .(tail1: Type_view_tail1) -> Maybe_function_view {
+        __either__[.][Type_view_tail2][Maybe_function_view] (
+          , tail1
+          , .(_bottom: .) -> Maybe_function_view { no_function_view(ct) }
+          , .(tail2: Type_view_tail2) -> Maybe_function_view {
+              __either__[Type_pair][Type_view_tail3][Maybe_function_view] (
+                , tail2
+                , .(_product: Type_pair) -> Maybe_function_view { no_function_view(ct) }
+                , .(tail3: Type_view_tail3) -> Maybe_function_view {
+                    __either__[Type_pair][Type_view_tail4][Maybe_function_view] (
+                      , tail3
+                      , .(_sum: Type_pair) -> Maybe_function_view { no_function_view(ct) }
+                      , .(tail4: Type_view_tail4) -> Maybe_function_view {
+                          __either__[Function_view][Type_view_tail5][Maybe_function_view] (
+                            , tail4
+                            , .(view: Function_view) -> Maybe_function_view {
+                                some_function_view(ct, view);
+                              }
+                            , .(_tail5: Type_view_tail5) -> Maybe_function_view {
+                                no_function_view(ct);
+                              }
+                            );
+                        }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn function_param(_ct: __Comptime__, view: Function_view) -> __Type__ {
+  __fst__[__Type__][__Type__](view);
+}
+
+pure fn function_result(_ct: __Comptime__, view: Function_view) -> __Type__ {
+  __snd__[__Type__][__Type__](view);
+}
+
+pure fn identity_mapper(ct: __Comptime__, _source: __Type__) -> Mapper {
+  .(value: __Checked_term__) -> Used_term { (__.t__(ct), value) };
+}
+
+pure fn branch_can_land_from_factors (
+  , ct: __Comptime__
+  , source_factors: Type_list
+  , target_factors: Type_list
+  , flags: Branch_build_flags
+  ) -> Comptime_bool {
+  __comptime_if_then_else__(ct) (
+    , flags_allow_dup(ct, flags)
+    , .() -> Comptime_bool { type_multiset_contains_all(ct, source_factors, target_factors) }
+    , .() -> Comptime_bool {
+        __comptime_if_then_else__(ct) (
+          , flags_allow_drop(ct, flags)
+          , .() -> Comptime_bool { type_multiset_contains_all(ct, target_factors, source_factors) }
+          , .() -> Comptime_bool { type_multiset_equal(ct, source_factors, target_factors) }
+          );
+      }
+    );
+}
+
+pure fn build_branch_value_from_parts (
+  , ct: __Comptime__
+  , source_factors: Type_list
+  , target_factors: Type_list
+  , source_slots: Slot_list
+  , flags: Branch_build_flags
+  ) -> Macro_result {
+  __comptime_if_then_else__(ct) (
+    , flags_allow_dup(ct, flags)
+    , .() -> Macro_result {
+        __comptime_if_then_else__(ct) (
+          , type_multiset_contains_all(ct, source_factors, target_factors)
+          , .() -> Macro_result {
+              build_widen_product_from_slots(ct, target_factors, source_factors, source_slots);
+            }
+          , .() -> Macro_result { err(ct, __"source DNF branch would be dropped"__(ct)) }
+          );
+      }
+    , .() -> Macro_result {
+        __comptime_if_then_else__(ct) (
+          , flags_allow_drop(ct, flags)
+          , .() -> Macro_result {
+              build_product_from_slots(ct, target_factors, source_factors, source_slots, __.f__(ct));
+            }
+          , .() -> Macro_result {
+              build_product_from_slots(ct, target_factors, source_factors, source_slots, __.t__(ct));
+            }
+          );
+      }
+    );
+}
+
+type Maybe_arm = Arm | .;
+
+type Lookup = Path -> Maybe_arm;
+
+type Match = Lookup & Lookup;
+
+type Maybe_match = Match | .;
+
+type Seen = Path -> Comptime_bool;
+
+type Search = Match | Seen;
+
+type Fits = (Arm & Arm) -> Comptime_bool;
+
+pure fn vacant(_: Path) -> Maybe_arm { __right__[Arm][.](()) }
+
+pure fn record(ct: __Comptime__, lookup: Lookup, key: Path, arm: Arm) -> Lookup {
+  .(path: Path) {
+    __comptime_if_then_else__(ct) (
+      , same_path(ct, key, path)
+      , .() { __left__[Arm][.](arm) }
+      , .() { lookup(path) }
+      );
+  };
+}
+
+pure fn mark(ct: __Comptime__, seen: Seen, key: Path) -> Seen {
+  .(path: Path) {
+    __comptime_if_then_else__(ct)(same_path(ct, key, path), .() { __.t__(ct) }, .() { seen(path) });
+  };
+}
+
+pure fn pair_up(ct: __Comptime__, (forward: Lookup, backward: Lookup), x: Arm, y: Arm) -> Search {
+  __left__[Match][Seen](record(ct, forward, __fst__(x), y), record(ct, backward, __fst__(y), x));
+}
+
+type Try_again = (Arms & Arm & Seen) -> Search;
+
+// Every descent displaces one distinct occupied candidate. The next caller
+// keeps the visited set even when a displacement fails.
+pure fn try_arm (
+  , ct: __Comptime__
+  , current: Match
+  , fits: Fits
+  , again: Try_again
+  , tail: Arms
+  , x: Arm
+  , y: Arm
+  , seen: Seen
+  ) -> Search {
+  let path = __fst__(y);
+  let skip = __right__[Match][Seen](seen);
+  __comptime_if_then_else__(ct) (
+    , seen(path)
+    , .() { skip }
+    , .() {
+        __comptime_if_then_else__(ct) (
+          , fits(x, y)
+          , .() {
+              let owner = __snd__(current);
+              __either__ (
+                , owner(path)
+                , .(prior: Arm) {
+                    __either__ (
+                      , again(tail, prior, mark(ct, seen, path))
+                      , .(updated: Match) { pair_up(ct, updated, x, y) }
+                      , .(now: Seen) { __right__[Match][Seen](now) }
+                      );
+                  }
+                , .() { pair_up(ct, current, x, y) }
+                );
+            }
+          , .() { skip }
+          );
+      }
+    );
+}
+
+pure fn augment(ct: __Comptime__, current: Match, fits: Fits, x: Arm, backwards: Arms) -> Maybe_match {
+  let answer =
+    __structural_recur__(ct)[Arms][Arm & Seen][Search] (
+      , backwards
+      , (x, .(_: Path) { __.f__(ct) })
+      , .(again: Try_again, fuel: Arms, (required: Arm, seen: Seen)) {
+          let initial = __right__[Match][Seen](seen);
+          __either__ (
+            , Arms.get(fuel)
+            , .() { initial }
+            , .(_: Arm, tail: Arms) {
+                fold_arms[Search] (
+                  , ct
+                  , backwards
+                  , initial
+                  , .(candidate: Arm, state: Search) {
+                      __either__ (
+                        , state
+                        , .(_: Match) { state }
+                        , .(visited: Seen) {
+                            try_arm(ct, current, fits, again, tail, required, candidate, visited);
+                          }
+                        );
+                    }
+                  );
+              }
+            );
+        }
+      );
+  __either__ (
+    , answer
+    , .(updated: Match) { __left__[Match][.](updated) }
+    , .(_: Seen) { __right__[Match][.](()) }
+    );
+}
+
+// Reserving an identical arm cannot rule out a solution. If its partner
+// already serves a different arm, that arm can use the first one's former
+// partner by transitivity of the factor rule.
+pure fn reserve(ct: __Comptime__, x: Arm, current: Match, backwards: Arms) -> Match {
+  let .(forward, backward) = current;
+  let source = right_fold_product(ct, __snd__(x));
+  fold_arms[Match] (
+    , ct
+    , backwards
+    , current
+    , .(y: Arm, acc: Match) {
+        let lookup = __fst__(acc);
+        __either__ (
+          , lookup(__fst__(x))
+          , .(_: Arm) { acc }
+          , .() {
+              __either__ (
+                , backward(__fst__(y))
+                , .(_: Arm) { acc }
+                , .() {
+                    __comptime_if_then_else__(ct) (
+                      , __type_equal__(ct, source, right_fold_product(ct, __snd__(y)))
+                      , .() {
+                          (record(ct, forward, __fst__(x), y), record(ct, backward, __fst__(y), x));
+                        }
+                      , .() { acc }
+                      );
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn distinct_partners(ct: __Comptime__, required: Arms, candidates: Arms, fits: Fits) -> Maybe_match {
+  let backwards = reverse(ct, candidates);
+  let fixed =
+    fold_arms[Match] (
+      , ct
+      , reverse(ct, required)
+      , (vacant, vacant)
+      , .(x: Arm, current: Match) { reserve(ct, x, current, backwards) }
+      );
+  let .(forward, backward) = fixed;
+  let available =
+    .(x: Arm, y: Arm) {
+      __either__(backward(__fst__(y)), .(_: Arm) { __.f__(ct) }, .() { fits(x, y) });
+    };
+  fold_arms[Maybe_match] (
+    , ct
+    , required
+    , __left__[Match][.](fixed)
+    , .(x: Arm, result: Maybe_match) {
+        __either__ (
+          , forward(__fst__(x))
+          , .(_: Arm) { result }
+          , .() {
+              __either__ (
+                , result
+                , .(current: Match) { augment(ct, current, available, x, backwards) }
+                , .() { result }
+                );
+            }
+          );
+      }
+    );
+}
+
+type Plan = Lookup | .;
+
+pure fn no_plan() -> Plan { __right__[Lookup][.](()) }
+
+pure fn complete (
+  , ct: __Comptime__
+  , sources: Arms
+  , targets: Arms
+  , reserved: Lookup
+  , allow_collapse: Comptime_bool
+  , fits: Fits
+  ) -> Plan {
+  fold_arms[Plan] (
+    , ct
+    , sources
+    , __left__[Lookup][.](reserved)
+    , .(x: Arm, state: Plan) {
+        __either__ (
+          , state
+          , .(lookup: Lookup) {
+              let path = __fst__(x);
+              __either__ (
+                , lookup(path)
+                , .(_: Arm) { state }
+                , .() {
+                    __comptime_if_then_else__(ct) (
+                      , allow_collapse
+                      , .() {
+                          fold_arms[Plan] (
+                            , ct
+                            , targets
+                            , no_plan()
+                            , .(y: Arm, later: Plan) {
+                                __comptime_if_then_else__(ct) (
+                                  , fits(x, y)
+                                  , .() { __left__[Lookup][.](record(ct, lookup, path, y)) }
+                                  , .() { later }
+                                  );
+                              }
+                            );
+                        }
+                      , .() { no_plan() }
+                      );
+                  }
+                );
+            }
+          , .() { no_plan() }
+          );
+      }
+    );
+}
+
+pure fn can_duplicate(ct: __Comptime__, source: Type_list, target: Type_list) -> Comptime_bool {
+  __structural_recur__(ct)[Type_list][.][Comptime_bool] (
+    , target
+    , ()
+    , .(again: (Type_list & .) -> Comptime_bool, more: Type_list, _: .) {
+        __either__ (
+          , Type_list.get(more)
+          , .() { __.t__(ct) }
+          , .(typ: __Type__, tail: Type_list) {
+              __either__ (
+                , take_first_type_matching(ct, typ, source)
+                , .(_: Type_take) { again(tail, ()) }
+                , .() { __.f__(ct) }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn plan (
+  , ct: __Comptime__
+  , sources: Arms
+  , targets: Arms
+  , flags: Branch_build_flags
+  , require_all_targets: Comptime_bool
+  ) -> Plan {
+  let fits = .(x: Arm, y: Arm) { branch_can_land_from_factors(ct, __snd__(x), __snd__(y), flags) };
+  __comptime_if_then_else__(ct) (
+    , require_all_targets
+    , .() {
+        let matching = distinct_partners(ct, targets, sources, .(y: Arm, x: Arm) { fits(x, y) });
+        __either__ (
+          , matching
+          , .((_: Lookup, reserved: Lookup)) {
+              complete(ct, sources, targets, reserved, flags_allow_drop(ct, flags), fits);
+            }
+          , .() { no_plan() }
+          );
+      }
+    , .() {
+        __comptime_if_then_else__(ct) (
+          , flags_allow_dup(ct, flags)
+          , .() {
+              let matching =
+                distinct_partners (
+                  , ct
+                  , sources
+                  , targets
+                  , .(x: Arm, y: Arm) {
+                      __comptime_if_then_else__(ct) (
+                        , fits(x, y)
+                        , .() { can_duplicate(ct, __snd__(x), __snd__(y)) }
+                        , .() { __.f__(ct) }
+                        );
+                    }
+                  );
+              __either__ (
+                , matching
+                , .((forward: Lookup, _: Lookup)) { __left__[Lookup][.](forward) }
+                , .() { no_plan() }
+                );
+            }
+          , .() { complete(ct, sources, targets, vacant, __.t__(ct), fits) }
+          );
+      }
+    );
+}
+
+pure fn send (
+  , ct: __Comptime__
+  , lookup: Lookup
+  , build: Build
+  , flags: Branch_build_flags
+  , (path: Path, factors: Type_list)
+  , gather: Gather
+  ) -> Used_term {
+  __either__ (
+    , lookup(path)
+    , .(choices: Path, desired: Type_list) {
+        let packet =
+          finish_macro_result (
+            , ct
+            , build_branch_value_from_parts(ct, factors, desired, gather(slot_nil()), flags)
+            );
+        let slots = dnf_branch_slots(ct, right_fold_product(ct, desired), packet);
+        let used =
+          __either__ (
+            , Type_list.get(desired)
+            , .() { __.f__(ct) }
+            , .(_: __Type__ & Type_list) { __.t__(ct) }
+            );
+        (used, __fst__(build(choices, slots)));
+      }
+    , .() { (__.f__(ct), __macro_error__(ct, __"missing algebraic branch"__(ct))) }
+    );
+}
+
+pure fn algebraic_mapper (
+  , ct: __Comptime__
+  , source: __Type__
+  , target: __Type__
+  , flags: Branch_build_flags
+  , require_all_targets: Comptime_bool
+  , failure: __Diagnostic_text__
+  ) -> Adapter_result {
+  let .(sources, emit, _) = shape(ct, source, target);
+  let .(targets, _, build) = shape(ct, target, target);
+  __either__ (
+    , plan(ct, sources, targets, flags, require_all_targets)
+    , .(lookup: Lookup) {
+        adapter_ok (
+          , ct
+          , .(value: __Checked_term__) {
+              emit (
+                , value
+                , .(arm: Arm, gather: Gather) { send(ct, lookup, build, flags, arm, gather) }
+                );
+            }
+          );
+      }
+    , .() { adapter_err(ct, failure) }
+    );
+}
+
+type Ease_recur = (__Type__ & Type_pair) -> Adapter_result;
+
+pure fn ease_leaf_mapper (
+  , ct: __Comptime__
+  , source: __Type__
+  , target: __Type__
+  , flags: Branch_build_flags
+  ) -> Adapter_result {
+  algebraic_mapper(ct, source, target, flags, __.f__(ct), __"ease POC found no DNF easing"__(ct));
+}
+
+pure fn apply_mapper(ct: __Comptime__, source: __Type__, value: __Checked_term__, mapper: Mapper) -> __Checked_term__ {
+  let .(used, result) = mapper(value);
+  __comptime_if_then_else__(ct) (
+    , used
+    , .() {
+        __term_let__(ct, source, value, .(saved: __Checked_term__) { __snd__(mapper(saved)) });
+      }
+    , .() { result }
+    );
+}
+
+pure fn ease_function_mapper (
+  , ct: __Comptime__
+  , recur: Ease_recur
+  , source: __Type__
+  , target: __Type__
+  , source_view: Function_view
+  , target_view: Function_view
+  ) -> Adapter_result {
+  let source_param = function_param(ct, source_view);
+  let source_ret = function_result(ct, source_view);
+  let target_param = function_param(ct, target_view);
+  let target_ret = function_result(ct, target_view);
+  __either__[Mapper][__Diagnostic_text__][Adapter_result] (
+    , recur(__type_product__(ct, target_param, source_param), (target_param, source_param))
+    , .(param_mapper: Mapper) -> Adapter_result {
+        __either__[Mapper][__Diagnostic_text__][Adapter_result] (
+          , recur(__type_product__(ct, source_ret, target_ret), (source_ret, target_ret))
+          , .(ret_mapper: Mapper) -> Adapter_result {
+              adapter_ok (
+                , ct
+                , .(value: __Checked_term__) -> Used_term {
+                    (
+                      , __.t__(ct)
+                      , __term_let__ (
+                          , ct
+                          , source
+                          , value
+                          , .(fn_value: __Checked_term__) -> __Checked_term__ {
+                              __term_fn__ (
+                                , ct
+                                , target
+                                , .(arg_packet: __Checked_term__) -> __Checked_term__ {
+                                    let returned =
+                                      __term_call__ (
+                                        , ct
+                                        , source
+                                        , fn_value
+                                        , __snd__(param_mapper(arg_packet))
+                                        );
+                                    __comptime_if_then_else__(ct) (
+                                      , __type_is_product_root__(ct, source_ret)
+                                      , .() { apply_mapper(ct, source_ret, returned, ret_mapper) }
+                                      , .() { __snd__(ret_mapper(returned)) }
+                                      );
+                                  }
+                                );
+                            }
+                          )
+                      );
+                  }
+                );
+            }
+          , .(message: __Diagnostic_text__) -> Adapter_result { adapter_err(ct, message) }
+          );
+      }
+    , .(message: __Diagnostic_text__) -> Adapter_result { adapter_err(ct, message) }
+    );
+}
+
+pure fn ease_recur_step(ct: __Comptime__, recur: Ease_recur, pair: Type_pair) -> Adapter_result {
+  let source = __fst__[__Type__][__Type__](pair);
+  let target = __snd__[__Type__][__Type__](pair);
+  __comptime_if_then_else__(ct) (
+    , __type_equal__(ct, source, target)
+    , .() -> Adapter_result { adapter_ok(ct, identity_mapper(ct, source)) }
+    , .() -> Adapter_result {
+        __comptime_if_then_else__(ct) (
+          , __type_equal__(ct, source, __type_bottom__(ct))
+          , .() -> Adapter_result {
+              adapter_ok (
+                , ct
+                , .(value: __Checked_term__) -> Used_term {
+                    (__.t__(ct), __intrinsic_absurd__(ct, value, target));
+                  }
+                );
+            }
+          , .() -> Adapter_result {
+              __either__[Function_view][.][Adapter_result] (
+                , function_view(ct, source)
+                , .(source_view: Function_view) -> Adapter_result {
+                    __either__[Function_view][.][Adapter_result] (
+                      , function_view(ct, target)
+                      , .(target_view: Function_view) -> Adapter_result {
+                          ease_function_mapper(ct, recur, source, target, source_view, target_view);
+                        }
+                      , .(_target_not_function: .) -> Adapter_result {
+                          ease_leaf_mapper(ct, source, target, (__.t__(ct), __.f__(ct)));
+                        }
+                      );
+                  }
+                , .(_source_not_function: .) -> Adapter_result {
+                    ease_leaf_mapper(ct, source, target, (__.t__(ct), __.f__(ct)));
+                  }
+                );
+            }
+          );
+      }
+    );
+}
+
+pure fn ease_mapper_result(ct: __Comptime__, source: __Type__, target: __Type__) -> Adapter_result {
+  __structural_recur__(ct)[__Type__][Type_pair][Adapter_result] (
+    , __type_product__(ct, source, target)
+    , (source, target)
+    , .(recur: Ease_recur, _fuel: __Type__, state: Type_pair) -> Adapter_result {
+        ease_recur_step(ct, recur, state);
+      }
+    );
+}
+
+pure fn finish_route (
+  , ct: __Comptime__
+  , source: __Type__
+  , value: __Checked_term__
+  , route: Adapter_result
+  ) -> __Checked_term__ {
+  __either__ (
+    , route
+    , .(mapper: Mapper) { apply_mapper(ct, source, value, mapper) }
+    , .(message: __Diagnostic_text__) { __macro_error__(ct, message) }
+    );
+}
+
+pure fn iso_checked(ct: __Comptime__, source: __Type__, value: __Checked_term__, target: __Type__) -> __Checked_term__ {
+  finish_route (
+    , ct
+    , source
+    , value
+    , algebraic_mapper (
+        , ct
+        , source
+        , target
+        , (__.f__(ct), __.f__(ct))
+        , __.t__(ct)
+        , __"iso POC found no DNF bijection"__(ct)
+        )
+    );
+}
+
+/// Rearranges products and sums when the source and target have a DNF bijection.
+pub macro iso : [Source] Source -> [Target] Target { impl iso_checked }
+
+pure fn into_checked(ct: __Comptime__, source: __Type__, value: __Checked_term__, target: __Type__) -> __Checked_term__ {
+  finish_route (
+    , ct
+    , source
+    , value
+    , algebraic_mapper (
+        , ct
+        , source
+        , target
+        , (__.f__(ct), __.t__(ct))
+        , __.f__(ct)
+        , __"into POC found no DNF injection"__(ct)
+        )
+    );
+}
+
+/// Injects a source shape into a larger compatible DNF target.
+pub macro into : [Source] Source -> [Target] Target { impl into_checked }
+
+pure fn onto_checked(ct: __Comptime__, source: __Type__, value: __Checked_term__, target: __Type__) -> __Checked_term__ {
+  finish_route (
+    , ct
+    , source
+    , value
+    , algebraic_mapper (
+        , ct
+        , source
+        , target
+        , (__.t__(ct), __.f__(ct))
+        , __.t__(ct)
+        , __"onto POC found no DNF surjection"__(ct)
+        )
+    );
+}
+
+/// Projects a source shape onto a smaller compatible DNF target.
+pub macro onto : [Source] Source -> [Target] Target { impl onto_checked }
+
+pure fn align_checked(ct: __Comptime__, source: __Type__, value: __Checked_term__, target: __Type__) -> __Checked_term__ {
+  finish_route (
+    , ct
+    , source
+    , value
+    , algebraic_mapper (
+        , ct
+        , source
+        , target
+        , (__.f__(ct), __.f__(ct))
+        , __.f__(ct)
+        , __"align POC found no DNF alignment"__(ct)
+        )
+    );
+}
+
+/// Reorders compatible DNF branches without allowing injection or projection.
+pub macro align : [Source] Source -> [Target] Target { impl align_checked }
+
+pure fn ease_checked(ct: __Comptime__, source: __Type__, value: __Checked_term__, target: __Type__) -> __Checked_term__ {
+  finish_route(ct, source, value, ease_mapper_result(ct, source, target));
+}
+
+/// Performs recursive structural adaptation across products, sums, and functions.
+pub macro ease : [Source] Source -> [Target] Target { impl ease_checked }
+
+pure fn atom_checked(ct: __Comptime__, source: __Type__, value: __Checked_term__, target: __Type__) -> __Checked_term__ {
+  finish_route (
+    , ct
+    , source
+    , value
+    , __either__ (
+        , single_dnf_branch(ct, dnf_branches(ct, target))
+        , .(_: Dnf_branch) {
+            algebraic_mapper (
+              , ct
+              , source
+              , target
+              , (__.t__(ct), __.f__(ct))
+              , __.t__(ct)
+              , __"atom POC found no single-branch target"__(ct)
+              );
+          }
+        , .() { adapter_err(ct, __"atom POC found no single-branch target"__(ct)) }
+        )
+    );
+}
+
+/// Extracts a single target atom or product branch from a larger source shape.
+pub macro atom : [Source] Source -> [Target] Target { impl atom_checked }

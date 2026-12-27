@@ -1,4 +1,4 @@
 `secret`
 `helper`
---> helper.kio:
+--> src/helper.kio:
 fn secret\(

@@ -13,14 +13,9 @@
 //!   form to stdout. With `--check`, report a difference as `<stdin>`
 //!   and return the same status as for a file.
 //!
-//! Path arguments select what to visit:
-//!
-//! - **No paths.** Walk the current directory recursively, formatting
-//!   every Kio-family source file.
-//! - **One or more files** — format each file independently.
-//! - **One or more directories** — recursively format every Kio-family
-//!   source file under each.
-//! - **Mixed** — each arg processed independently in argv order.
+//! A named file is always selected. Directory walks use package membership
+//! when they reach a package and skip nested packages. With no arguments,
+//! the walk starts in the current directory.
 //!
 //! Modules are formatted from their written import grammars without reading
 //! provider declarations. Selected file paths retain their declared module
@@ -77,13 +72,12 @@ Usage: kio fmt [--check] [-] [<path>...]
 
 Format Kio-family source files in place to the canonical style.
 
-With no arguments, walks the current directory and formats every
-Kio-family source file. Each file rewritten is listed on stdout, one
-path per line. Idempotent: running twice
-produces no further changes.
+With no arguments, walk the current directory. In a package, format
+its metadata, modules in src/ and declared dependencies in deps/remapped/.
+Skip saved originals and unrelated files. Outside packages, walk recursively.
 
-Path arguments may be files or directories; directories are walked
-recursively. Mixed args are processed independently in argv order.
+Name a file to format it directly. Directory arguments follow the same
+rules as the current directory. List each rewritten file on stdout.
 
 Modes:
   --check       Don't write. List paths whose canonical form
@@ -472,21 +466,53 @@ fn format_one_with_context(
     }
 }
 
-/// Walk `dir` recursively and append every Kio-family source file under
-/// it to `out`. Skips build-artifact (`out`, `target`) and hidden
-/// (`.*`) directories so a regular `kio fmt` in a Kio package doesn't
-/// reach into emitted JS, Cargo build output, or the `.git` tree.
-fn collect_kio_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+/// A directory selects package members. A filename selects that file
+/// directly. Outside packages the walk can encounter several packages
+/// as well as loose files.
+fn collect_kio_files(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+    let physical = fs::canonicalize(dir)?;
+    if let Some(package) = crate::package_collection::enclosing_package(&physical)? {
+        return collect_package_files(&package, &physical, dir, out);
+    }
+    collect_loose_files(dir, out)
+}
+
+fn collect_package_files(
+    root: &Path,
+    selected: &Path,
+    display: &Path,
+    out: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    let files = crate::package_collection::package_source_paths_in(root, selected)?;
+    for file in files {
+        if let Ok(relative) = file.strip_prefix(selected) {
+            out.push(display.join(relative));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn skip_loose_directory(name: &OsStr) -> bool {
+    name == "target" || name == "out" || name.as_encoded_bytes().starts_with(b".")
+}
+
+fn collect_loose_files(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if path.is_dir() {
-            if name == "target" || name == "out" || name.starts_with('.') {
+        if entry.file_type()?.is_dir() {
+            if skip_loose_directory(&entry.file_name()) {
                 continue;
             }
-            collect_kio_files(&path, out)?;
-        } else if has_kio_extension(&path) {
+            use crate::package_collection::{PackageFileError, find_package_file};
+            match find_package_file(&path) {
+                Ok(_) | Err(PackageFileError::Multiple(_)) => {
+                    collect_package_files(&path, &path, &path, out)?
+                }
+                Err(PackageFileError::Missing) => collect_loose_files(&path, out)?,
+                Err(PackageFileError::Io(error)) => return Err(error),
+            }
+        } else if has_kio_extension(&path) && crate::package_collection::is_file_entry(&entry)? {
             out.push(path);
         }
     }
@@ -536,6 +562,24 @@ fn eprint_parse_error(path: &Path, source: &str, err: &Error) {
 
 #[cfg(test)]
 mod tests {
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_directories_require_explicit_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("app");
+        let other = dir.path().join("other");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("model.kio"), "mod model;").unwrap();
+        let link = root.join("linked");
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        let mut targets = Vec::new();
+        collect_kio_files(&root, &mut targets).unwrap();
+        assert!(targets.is_empty());
+        collect_kio_files(&link, &mut targets).unwrap();
+        assert_eq!(targets, [link.join("model.kio")]);
+    }
 
     #[test]
     fn import_grammar_provider_denied_all_contexts() {

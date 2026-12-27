@@ -132,9 +132,15 @@ mod tests {
         let dir = case.join("workdir");
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("example.kio"), "mod example;\n").unwrap();
+        fs::write(dir.join("example.pkg.kio"), "pkg example;").unwrap();
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::rename(dir.join("example.kio"), dir.join("src/example.kio")).unwrap();
+        fs::create_dir_all(dir.join("deps/orig/lib")).unwrap();
+        fs::write(dir.join("deps/orig/lib/raw.kio"), "mod raw; !!!!").unwrap();
         let marker = case.join("IS_KIO_PRIME");
         let run = |mode| verify(&dir, mode, |_| Ok(true));
         run(Mode::Update).unwrap();
+        assert!(marker.is_file());
         run(Mode::Check).unwrap();
         fs::write(&marker, "\n").unwrap();
         let rejects_marker = || {

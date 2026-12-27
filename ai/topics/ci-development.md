@@ -938,10 +938,11 @@ its dependencies before checking formatting, then regenerate declared
 trees in dependency order and compare them with Git. A failed initial
 fetch prevents dependent builds. A failed assertion fails the run even
 when all programs pass. Check the working tree for changes to regenerated
-files. Check `IS_KIO_PRIME` against the original regular modules with
-the independent parser in `ci/infra/kio-prime-check-rs`. Include tracked
-dependencies, exclude package files and the top-level output tree, and
-check all sources in drafts with no tracked files.
+files. Check `IS_KIO_PRIME` with the independent parser in
+`ci/infra/kio-prime-check-rs`. Require at least one regular module and
+acceptance of every selected module. Include tracked remapped dependencies.
+Exclude saved originals, package metadata and the top-level output tree.
+In drafts with no tracked files, check all candidate modules.
 Exercise both acceptance and rejection after a syntax change. Compare
 local binding restrictions with both compilers, including the scope of a
 parameter group and the positions where discards are allowed.

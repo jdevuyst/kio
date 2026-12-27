@@ -2,7 +2,7 @@
 set -u
 
 scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-cp workdir/app.pkg.kio workdir/api.kio workdir/core.kio "$scratch/" || exit 1
+cp -R workdir/app.pkg.kio workdir/src "$scratch/" || exit 1
 cd "$scratch" || exit 1
 
 expect_exit() {
@@ -23,8 +23,8 @@ expect_exit 0 "$KIO_BIN" sig commit
 expect_exit 0 "$KIO_BIN" sig status
 
 # Break: remove `alpha` (api) AND `gamma` (core) — two sibling sections.
-printf 'mod api;\n\npub fn beta() -> . { () }\n' > api.kio
-printf 'mod core;\n\npub fn delta() -> . { () }\n' > core.kio
+printf 'mod api;\n\npub fn beta() -> . { () }\n' > src/api.kio
+printf 'mod core;\n\npub fn delta() -> . { () }\n' > src/core.kio
 
 # Hand-write a recorded break draft in NON-CANONICAL order: the v(2)
 # remove block lists `core` before `api`. A semantic (order-insensitive)
@@ -67,14 +67,14 @@ expect_exit 0 "$KIO_BIN" sig status
 # compatible export WITHOUT recording it. The recorded break outranks the
 # unrecorded compatible drift -> 82, not 80.
 rm -f app.sig.kio
-printf 'mod api;\n\npub fn alpha() -> . { () }\n\npub fn beta() -> . { () }\n' > api.kio
-printf 'mod core;\n\npub fn gamma() -> . { () }\n\npub fn delta() -> . { () }\n' > core.kio
+printf 'mod api;\n\npub fn alpha() -> . { () }\n\npub fn beta() -> . { () }\n' > src/api.kio
+printf 'mod core;\n\npub fn gamma() -> . { () }\n\npub fn delta() -> . { () }\n' > src/core.kio
 expect_exit 0 "$KIO_BIN" sig stage --force
 expect_exit 0 "$KIO_BIN" sig commit
 # Break: drop `alpha`; force-record it.
-printf 'mod api;\n\npub fn beta() -> . { () }\n' > api.kio
+printf 'mod api;\n\npub fn beta() -> . { () }\n' > src/api.kio
 expect_exit 0 "$KIO_BIN" sig stage --force
 expect_exit 82 "$KIO_BIN" sig status
 # Now ALSO add a compatible export, unrecorded.
-printf 'mod api;\n\npub fn beta() -> . { () }\n\npub fn extra() -> . { () }\n' > api.kio
+printf 'mod api;\n\npub fn beta() -> . { () }\n\npub fn extra() -> . { () }\n' > src/api.kio
 expect_exit 82 "$KIO_BIN" sig status

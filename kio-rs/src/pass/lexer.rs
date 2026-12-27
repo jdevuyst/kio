@@ -187,6 +187,22 @@ pub(crate) struct LexPrefix {
     pub(crate) frontier: u32,
 }
 
+/// Read the first clause without lexing the example body. Its body may
+/// deliberately contain a lexical error that the example tests.
+#[cfg(all(feature = "surface", feature = "cli"))]
+pub(crate) fn lex_header(source: &str) -> Result<Vec<Token>, Error> {
+    let mut lexer = Lexer::new(source);
+    let mut tokens = Vec::new();
+    while let Some(token) = lexer.next_token()? {
+        let end = matches!(token.kind, TokenKind::Semicolon);
+        tokens.push(token);
+        if end {
+            break;
+        }
+    }
+    Ok(tokens)
+}
+
 pub(crate) fn lex_prefix(source: &str) -> LexPrefix {
     let mut lexer = Lexer::new(source);
     let mut tokens = Vec::new();

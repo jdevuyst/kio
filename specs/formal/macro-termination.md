@@ -260,7 +260,8 @@ The [continuation check](../../verification/verus/structural-fuel/branches.rs)
 extracts `Finish` and the match in `Finish::resume`. Its
 [Verus condition](../../verification/verus/structural-fuel/branches.rs.in)
 uses distinct identities for operands, names and types when they differ.
-A checked-term query and a type comparison give arbitrary success bits.
+The proof treats the checked-term test, type comparison and authentication
+of a projected callback result as independent Boolean inputs.
 The final observation is the ordered packet supplied to a constructor.
 The proof stops before that constructor checks or builds the term.
 
@@ -276,7 +277,9 @@ after the packet-length check.
   A failed check ends the attempt. On success the first return saves the
   body and a fresh right binder together. The right handler receives the
   corresponding payload. The second return uses that binder and retains
-  both bodies in left-to-right order.
+  both bodies in left-to-right order. Either handler can return a term
+  captured from the macro invocation. Its type is checked when the
+  completed term is checked against the resolved arguments.
 - A projected sum builder starts with a prepared right payload and no
   left body. The first return exchanges the payload for the body and
   passes the payload to the right handler. Exactly one slot is occupied
@@ -288,7 +291,7 @@ the early exits. The frame check follows the use of handler zero at
 entry and handler one on resumption. While evaluating a handler, nested
 calls push their own frames above this one. By the arrow premise they
 finish or report a fault. Returning therefore consumes precisely the
-saved frame. Seven negative controls change a check, a saved slot or
+saved frame. Eight negative controls change a check, a saved slot or
 the argument to the next handler. Each must fail a postcondition.
 
 There are two further steps to account for in the
@@ -302,23 +305,23 @@ There are two further steps to account for in the
    to be obvious values. In particular, evaluating a function literal
    here constructs a closure without entering its body. With a value
    packet the evaluator already has the operands.
-2. `ProofedReflection` saves one `Proofed` frame and evaluates its direct
-   child. On return, that frame has already been popped. Only a residual
-   headed by the same primitive can trigger a retry, and only for
-   `TermTypeFn` or a projected operand. The replacement `ProofRetry`
-   frame evaluates the proof child, fills the reserved slot and calls
-   `reflect` on values. That call has no compiled child or retry frame of
-   its own. Thus there are at most two attempts at this occurrence, even
-   if the second also leaves a residual. Both children are proper
-   subexpressions. Nested proof operations use their own induction
-   hypotheses.
+2. A handler can capture a projected term even when the header contains
+   only ordinary values. A compiled binder or branch with a marked proof
+   therefore evaluates the proof, the header operands and the handler
+   expressions in order and calls `reflect` once. An ordinary callback
+   uses its direct form once. Neither route retries the handler. A
+   two-branch builder applies at most two handlers.
 
-In particular the bound on direct handler applications for a proof-wrapped
-two-branch builder is at most four, including a possible retry. This upper
-bound does not assert that every combination of outcomes is realizable.
-The ordinary direct success and projected retry paths are exercised by
-`proofed_reflection_keeps_the_ordinary_direct_fast_path` and
-`proofed_compiled_term_type_fn_retries_a_projected_callback`.
+For other operations `ProofedReflection` saves one `Proofed` frame.
+After the direct child returns, only a residual headed by the same
+primitive with a projected operand can trigger `ProofRetry`. The frame
+has already been popped. Its replacement evaluates the proof child
+and calls `reflect` on values, without installing a new retry frame.
+
+`proofed_reflection_keeps_the_ordinary_direct_fast_path` checks the
+ordinary path. `proofed_compiled_term_type_fn_accepts_a_projected_callback`
+checks a capture, and `nested_proofed_binders_run_each_handler_once`
+counts the work for nested callbacks.
 
 ### Fold inputs and callbacks
 

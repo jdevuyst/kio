@@ -61,7 +61,7 @@ $(cat "$lock")"
 sig_a=$(grep 'sig ' "$lock") || fail "lockfile recorded no sig at A"
 
 # --- Commit B: live surface drops `second` (breaking, unsealed). ---
-cp "$scratch/library/commitB/greet.kio" "$src/greet.kio" || fail "cannot apply B greet"
+cp "$scratch/library/commitB/greet.kio" "$src/src/greet.kio" || fail "cannot apply B greet"
 (
   cd "$src" || exit 1
   git add -A || exit 1
@@ -96,6 +96,9 @@ grep -q "commit \"$sha_b\";" "$lock" || fail "lockfile not re-pinned to B; lockf
 $(cat "$lock")"
 [ "$sig_a" != "$(grep 'sig ' "$lock")" ] \
   || fail "recorded sig digest did not change across the unsealed re-pin"
+
+git diff --no-index --ignore-cr-at-eol -- "$scratch/library/commitB/greet.kio" deps/orig/greetlib/greet.kio >&2 \
+  || fail "did not materialize greetlib at commit B"
 
 # --- Build + run the consumer against the re-pinned dependency, to
 # confirm commit B materializes and the consumer links against it (it

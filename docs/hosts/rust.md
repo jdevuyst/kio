@@ -119,7 +119,7 @@ call `create(())`.
 For example, `print` in module `greeter` belongs to `host::greeter::Host`.
 
 ```kio {variant=module}
-// greeter.kio
+// src/greeter.kio
 mod greeter;
 
 host type String role(str);
@@ -238,7 +238,7 @@ their fixed role and index suffixes; semantic nominal identity is unchanged.
 This package accepts a contact ID and returns either a contact or
 `Not_found`.
 
-In a separate directory, save the module below as `contacts.kio`.
+In a separate directory, save the module below as `src/contacts.kio`.
 For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
 change `pkg greeter;` to `pkg contacts;` and replace the bridge with
 `bridge { contacts }`.
@@ -314,7 +314,7 @@ Contact not found
 
 ## Products, generic values and functions
 
-For the examples in this section, add `greeter/api.kio` to the package:
+For the examples in this section, add `src/greeter/api.kio` to the package:
 
 ```kio {file}
 mod greeter/api;
@@ -644,7 +644,7 @@ bridge {
 }
 ```
 
-`greeter.kio` declares the host capability:
+`src/greeter.kio` declares the host capability:
 
 ```kio {file}
 mod greeter;
@@ -653,7 +653,7 @@ host type String role(str);
 host fn print(p0: String);
 ```
 
-`greeter/main.kio` imports it and exports `main`:
+`src/greeter/main.kio` imports it and exports `main`:
 
 <!--kio {file}
 pkg greeter;

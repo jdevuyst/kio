@@ -2,12 +2,12 @@
   "derive_memo_deep_stack": {
     "reason": "The private candidate functions and derivation requests are inputs to the compile-time search through a deep chain. The case measures the checks during elaboration.",
     "source": [
-      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 287, 291, "Deep"],
-      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 432, 450, "render_cell_string"],
-      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 520, 531, "render_pair"],
-      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 671, 679, "derived0"],
-      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 762, 770, "derived1"],
-      ["derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 853, 861, "derived2"]
+      ["src/derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 287, 291, "Deep"],
+      ["src/derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 432, 450, "render_cell_string"],
+      ["src/derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 520, 531, "render_pair"],
+      ["src/derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 671, 679, "derived0"],
+      ["src/derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 762, 770, "derived1"],
+      ["src/derive_memo_deep_stack/main.kio", "UnusedPrivateDeclaration", 853, 861, "derived2"]
     ]
   }
 }

@@ -25,6 +25,20 @@ destination. Global errors stop publication. An individual failed claim
 blocks [dispatch](../../../kio-rs/src/cmd/build/output_guard/destinations.rs)
 at its index.
 
+The driver must also preserve the paths used to reach those identities.
+[Path resolution](../../../kio-rs/src/path_comparison.rs) records the
+resolved destination, any terminal link and the links traversed on the
+way. It keeps directories needed by `..` in an input or a link target.
+The writer resolves `..` in its own output path before replacement.
+`Layout::validate` checks each output against itself and its peers.
+Replacing a directory can remove a required path component. Replacing
+a terminal link can remove an entry another path traverses, even if
+the two destinations are disjoint. Siblings can share a parent link
+when neither replaces it. The same checks protect known input links
+and other protected paths in `protect_destinations`. Admission repeats
+these comparisons after preparing directories. The Lean model takes
+the resulting identities and protected ancestors as inputs.
+
 In [Admission.lean](Admission.lean), nodes are identities resolved by
 the filesystem. Aliases therefore have the same claim. A successful
 placement supplies the claim at the root and the ancestor checks supply

@@ -211,6 +211,10 @@ fn fixture_cleanup_discovers_an_existing_compiler_and_honors_explicit_selection(
 #[test]
 fn empty_fixture_cleanup_does_not_need_a_compiler() {
     let p = checkout();
+    let work = "test-data/goldens/a/workdir";
+    p.put(&format!("{work}/a.pkg.kio"), "pkg a;");
+    p.put(&format!("{work}/src/out/sub.pkg.kio"), "pkg sub;");
+    p.put(&format!("{work}/src/out/out/data"), "keep");
     for args in [
         ["clean", "cases"].as_slice(),
         &["cache", "clear", "cases", "--dry-run"],
@@ -222,6 +226,7 @@ fn empty_fixture_cleanup_does_not_need_a_compiler() {
             .unwrap();
         assert!(result.status.success(), "{result:?}");
         assert!(!p.0.join("kio-rs/target").exists());
+        assert!(p.0.join(work).join("src/out/out/data").is_file());
     }
 }
 

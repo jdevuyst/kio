@@ -9,6 +9,10 @@ use std::{
     process::Command,
 };
 
+pub(in crate::checks) fn dependency_trees(package: &Path, name: &str) -> [PathBuf; 2] {
+    ["deps/orig", "deps/remapped"].map(|root| package.join(root).join(name))
+}
+
 pub(super) struct Trees {
     roots: BTreeSet<PathBuf>,
     pub(super) packages: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
@@ -40,7 +44,7 @@ impl Trees {
                         format!("invalid dependency name {name:?}"),
                     ));
                 }
-                roots.insert(dir.join(local));
+                roots.extend(dependency_trees(&dir, local));
                 include(&mut packages, &item.path())?;
             }
         }
@@ -137,6 +141,29 @@ pub(super) fn check(work: &Work, compiler: &Path, dir: &Path) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn both_dependency_trees_are_compared_even_if_one_disappears() {
+        let directory = crate::checks::artifact::Stage(
+            crate::scratch::new_directory(&std::env::temp_dir(), "kio-deps-").unwrap(),
+        );
+        let root = &directory.0;
+        fs::write(root.join("shop.pkg.kio"), "pkg shop;\n").unwrap();
+        fs::write(
+            root.join("money.dep.kio"),
+            "dep money;\nsource { path \"../money.pkg.kio\"; }\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("deps/orig/money")).unwrap();
+        let trees = Trees::discover(root).unwrap();
+        assert_eq!(
+            trees.roots,
+            BTreeSet::from([
+                root.join("deps/orig/money"),
+                root.join("deps/remapped/money")
+            ])
+        );
+    }
+
     #[test]
     fn dependencies_before_consumers_and_cycles_before_writes() {
         assert_eq!(

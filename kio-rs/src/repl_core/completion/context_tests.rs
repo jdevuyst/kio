@@ -132,7 +132,7 @@ fn ufcs_uses_prompt_values_without_their_initializer_functions() {
             root.join("demo.pkg.kio"),
             "pkg demo; bridge { demo/**; }".to_owned(),
         ),
-        (root.join("demo/main.kio"), "mod demo/main;".to_owned()),
+        (root.join("src/demo/main.kio"), "mod demo/main;".to_owned()),
     ]);
     let mut session = Session::new_in_memory(root, files);
     session
@@ -473,15 +473,15 @@ fn parser_context_repl_argument_uses_the_written_delimiter() {
             "pkg app; bridge { app/**; }".to_owned(),
         ),
         (
-            root.join("app/main.kio"),
+            root.join("src/app/main.kio"),
             "mod app/main; import app/provider {fn remote} import app/provider as api; type Item = .; type { Box: . { mk; get; }; }; type Alias = Box; fn identity(x: .) -> . { x } fn choose[A](x: A) -> A { x } fn staged(value: .)[A](x: A) -> A { x }".to_owned(),
         ),
         (
-            root.join("app/provider.kio"),
+            root.join("src/app/provider.kio"),
             "mod app/provider; pub fn remote(x: .) -> . { x } pub type { Box: . { pub mk; get; }; }; pub type Alias = Box; pub type { Poly[A]: A { pub mk; get; }; }; type { Secret: . { pub mk; get; }; };".to_owned(),
         ),
         (
-            root.join("app/poly.kio"),
+            root.join("src/app/poly.kio"),
             "mod app/poly; type Item = .; fn identity[A](x: A) -> A { x }".to_owned(),
         ),
     ]);

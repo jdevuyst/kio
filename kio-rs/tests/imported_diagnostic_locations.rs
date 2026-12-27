@@ -10,13 +10,14 @@ use tempfile::TempDir;
 
 fn check_control(binary: &Path, source: &str) -> String {
     let fixture = TempDir::new().unwrap();
+    fs::create_dir(fixture.path().join("src")).unwrap();
     fs::write(
         fixture.path().join("probe.pkg.kio"),
         "pkg probe;\nbridge { main; }\n",
     )
     .unwrap();
     fs::write(
-        fixture.path().join("provider.kio"),
+        fixture.path().join("src/provider.kio"),
         concat!(
             "mod provider;\n",
             "pub type { W: . { pub mk; pub get; }; };\n",
@@ -27,13 +28,13 @@ fn check_control(binary: &Path, source: &str) -> String {
         ),
     )
     .unwrap();
-    fs::write(fixture.path().join("main.kio"), source).unwrap();
+    fs::write(fixture.path().join("src/main.kio"), source).unwrap();
     let output = Command::new(binary)
         .args(["check", "--no-cache"])
         .current_dir(fixture.path())
         .output()
         .unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap().replace('\\', "/");
     assert_eq!(output.status.code(), Some(14), "{stderr}");
     stderr
 }
@@ -47,32 +48,33 @@ fn imported_parameter_mismatch_names_the_signature_file_not_the_type_definition(
             ("import provider { fn take }", "let f = take; f(())"),
         ] {
             let fixture = TempDir::new().unwrap();
+            fs::create_dir(fixture.path().join("src")).unwrap();
             fs::write(
                 fixture.path().join("probe.pkg.kio"),
                 "pkg probe;\nbridge { main; }\n",
             )
             .unwrap();
             fs::write(
-                fixture.path().join("origin.kio"),
+                fixture.path().join("src/origin.kio"),
                 "mod origin;\npub type { W: . { pub mk; pub get; }; };\n",
             )
             .unwrap();
             let provider = "mod provider;\nimport origin as o;\npub type W = o.W;\n\npub fn take(value: W) -> . { () }\n";
-            fs::write(fixture.path().join("provider.kio"), provider).unwrap();
-            fs::write(fixture.path().join("main.kio"), format!("mod main;\n{import}\n// Caller-only padding makes a foreign annotation offset land on unrelated source text instead of the declaration.\nfn caller() -> . {{ {body} }}\n")).unwrap();
+            fs::write(fixture.path().join("src/provider.kio"), provider).unwrap();
+            fs::write(fixture.path().join("src/main.kio"), format!("mod main;\n{import}\n// Caller-only padding makes a foreign annotation offset land on unrelated source text instead of the declaration.\nfn caller() -> . {{ {body} }}\n")).unwrap();
             let output = Command::new(&binary)
                 .args(["check", "--no-cache"])
                 .current_dir(fixture.path())
                 .output()
                 .unwrap();
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap().replace('\\', "/");
             assert_eq!(output.status.code(), Some(14), "{stderr}");
             assert!(output.stdout.is_empty());
-            assert!(stderr.contains("--> provider.kio:5:20"), "{stderr}");
+            assert!(stderr.contains("--> src/provider.kio:5:20"), "{stderr}");
             assert!(stderr.contains("pub fn take(value: W)"), "{stderr}");
             assert!(!stderr.contains("Caller-only padding"), "{stderr}");
             assert!(
-                !stderr.contains("--> origin.kio:"),
+                !stderr.contains("--> src/origin.kio:"),
                 "the nominal definition did not establish this requirement: {stderr}"
             );
         }
@@ -99,7 +101,7 @@ fn imported_requirement_sites_do_not_replace_local_or_argument_internal_constrai
         );
         let stderr = check_control(&binary, &source);
         assert!(
-            !stderr.contains("--> provider.kio:"),
+            !stderr.contains("--> src/provider.kio:"),
             "a local constraint must not be attributed to the imported callee: {stderr}"
         );
         assert!(
@@ -116,7 +118,7 @@ fn imported_requirement_site_survives_a_written_residual_function_layer() {
             &binary,
             "mod main;\nimport provider as p;\n// Caller padding makes a foreign source span visibly unrelated to its annotation.\nfn caller() -> . { let f = p.later(()); f(()) }\n",
         );
-        assert!(stderr.contains("--> provider.kio:"), "{stderr}");
+        assert!(stderr.contains("--> src/provider.kio:"), "{stderr}");
         assert!(
             stderr.contains("pub fn later"),
             "the written residual signature establishes this requirement: {stderr}"
@@ -132,7 +134,7 @@ fn imported_requirement_site_survives_explicit_universal_arguments() {
             "mod main;\nimport provider as p;\n// Caller padding makes a foreign source span visibly unrelated to its annotation.\nfn caller() -> . { let f = p.poly; f[.](()) }\n",
         );
         assert!(
-            stderr.contains("--> provider.kio:"),
+            stderr.contains("--> src/provider.kio:"),
             "{}: {stderr}",
             binary.display()
         );
@@ -142,24 +144,25 @@ fn imported_requirement_site_survives_explicit_universal_arguments() {
 
 fn check_host_control(binary: &Path, provider: &str, source: &str, expected_exit: i32) -> String {
     let fixture = TempDir::new().unwrap();
+    fs::create_dir(fixture.path().join("src")).unwrap();
     fs::write(
         fixture.path().join("probe.pkg.kio"),
         "pkg probe;\nbridge { main; provider; origin; }\n",
     )
     .unwrap();
     fs::write(
-        fixture.path().join("origin.kio"),
+        fixture.path().join("src/origin.kio"),
         "mod origin;\npub host type W;\n",
     )
     .unwrap();
-    fs::write(fixture.path().join("provider.kio"), provider).unwrap();
-    fs::write(fixture.path().join("main.kio"), source).unwrap();
+    fs::write(fixture.path().join("src/provider.kio"), provider).unwrap();
+    fs::write(fixture.path().join("src/main.kio"), source).unwrap();
     let output = Command::new(binary)
         .args(["check", "--no-cache"])
         .current_dir(fixture.path())
         .output()
         .unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap().replace('\\', "/");
     assert_eq!(output.status.code(), Some(expected_exit), "{stderr}");
     assert!(output.stdout.is_empty());
     stderr
@@ -177,7 +180,7 @@ fn inferred_callable_keeps_the_parameter_location_in_the_declaring_file() {
             "mod main;\nimport provider as p;\nfn identity[T](x: T) -> T {{ x }}\nfn apply[T][U](x: T, f: T -> U) -> U {{ f(x) }}\nfn bad() -> p.Box[.] {{ {call} }}\n"
         );
         let stderr = check_host_control(&test_binary!("kio"), provider, &source, 14);
-        assert!(stderr.contains("--> provider.kio:3:23"), "{stderr}");
+        assert!(stderr.contains("--> src/provider.kio:3:23"), "{stderr}");
         assert!(
             stderr.contains(&format!(
                 "  | {}------ expected `p.Box[.]` because of this",
@@ -246,7 +249,7 @@ fn inferred_lambda_calls_keep_type_arguments_in_the_callers_file() {
                 " ".repeat(line.rfind(alias).unwrap()),
                 "-".repeat(alias.len())
             );
-            if !stderr.contains(&expected) || stderr.contains("--> provider.kio:") {
+            if !stderr.contains(&expected) || stderr.contains("--> src/provider.kio:") {
                 failures.push(format!("{}: {call}\n{stderr}", binary.display()));
             }
         }
@@ -279,7 +282,7 @@ fn prime_lambda_requirements_use_the_written_result_and_parameter_types() {
             "-".repeat(alias.len())
         );
         assert!(
-            stderr.contains(&expected) && !stderr.contains("--> provider.kio:"),
+            stderr.contains(&expected) && !stderr.contains("--> src/provider.kio:"),
             "{stderr}"
         );
     }
@@ -296,7 +299,7 @@ fn a_lambda_with_inferred_parameters_retains_the_later_type_argument() {
         " ".repeat(line.rfind("p.Callback").unwrap())
     );
     assert!(
-        stderr.contains(&expected) && !stderr.contains("--> provider.kio:"),
+        stderr.contains(&expected) && !stderr.contains("--> src/provider.kio:"),
         "{stderr}"
     );
 }
@@ -318,7 +321,7 @@ fn checked_lambda_mismatches_point_to_the_written_callback_alias() {
             let stderr = check_host_control(&binary, provider, &source, 14);
             assert!(stderr.contains("type mismatch"), "{stderr}");
             assert!(stderr.contains("p.Callback"), "{stderr}");
-            assert!(!stderr.contains("--> provider.kio:"), "{stderr}");
+            assert!(!stderr.contains("--> src/provider.kio:"), "{stderr}");
         }
     }
 }
@@ -334,7 +337,7 @@ fn retained_call_requirement_in_a_polymorphic_callback() {
             );
             let stderr = check_host_control(&binary, &provider, &source, 14);
             assert!(stderr.contains("type mismatch"), "{stderr}");
-            assert!(stderr.contains("--> provider.kio:2:23"), "{stderr}");
+            assert!(stderr.contains("--> src/provider.kio:2:23"), "{stderr}");
             assert!(stderr.contains("pub fn consume"), "{stderr}");
         }
     }
@@ -353,9 +356,9 @@ fn host_parameter_requirements_name_the_written_signature_through_aliases() {
                 "mod main;\n{import}\n// Caller-only padding places its call beyond the short provider's declaration.\nfn caller() -> . {{ {body} }}\n"
             );
             let stderr = check_host_control(&binary, provider, &source, 14);
-            assert!(stderr.contains("--> provider.kio:5:25"), "{stderr}");
+            assert!(stderr.contains("--> src/provider.kio:5:25"), "{stderr}");
             assert!(stderr.contains("pub host fn take(value: W)"), "{stderr}");
-            assert!(!stderr.contains("--> origin.kio:"), "{stderr}");
+            assert!(!stderr.contains("--> src/origin.kio:"), "{stderr}");
             assert!(!stderr.contains("Caller-only padding"), "{stderr}");
         }
     }
@@ -367,7 +370,7 @@ fn host_nullary_requirement_uses_the_provider_header_not_foreign_call_offsets() 
     for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
         let source = "mod main;\nimport provider as p;\n// Caller-only padding is deliberately much longer than the entire provider file.\nfn caller() -> . { p.tick(p.tick) }\n";
         let stderr = check_host_control(&binary, provider, source, 14);
-        assert!(stderr.contains("--> provider.kio:2:10"), "{stderr}");
+        assert!(stderr.contains("--> src/provider.kio:2:10"), "{stderr}");
         assert!(stderr.contains("pub host fn tick() -> .;"), "{stderr}");
         assert!(!stderr.contains("Caller-only padding"), "{stderr}");
         check_host_control(
@@ -385,7 +388,7 @@ fn ordinary_nullary_requirement_uses_the_available_provider_header() {
     for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
         let source = "mod main;\nimport provider as p;\n// Caller-only padding is deliberately much longer than the entire provider file.\nfn caller() -> . { p.tick(p.tick) }\n";
         let stderr = check_host_control(&binary, provider, source, 14);
-        assert!(stderr.contains("--> provider.kio:2:"), "{stderr}");
+        assert!(stderr.contains("--> src/provider.kio:2:"), "{stderr}");
         assert!(stderr.contains("pub fn tick() -> . { () }"), "{stderr}");
         assert!(!stderr.contains("source unavailable"), "{stderr}");
         check_host_control(
@@ -413,7 +416,7 @@ fn host_requirement_context_survives_generic_and_returned_function_layers() {
                 "mod main;\nimport provider as p;\n// Caller padding keeps call offsets distinct from every provider annotation.\nfn caller() -> . {{ {body} }}\n"
             );
             let stderr = check_host_control(&binary, provider, &source, 14);
-            assert!(stderr.contains("--> provider.kio:"), "{stderr}");
+            assert!(stderr.contains("--> src/provider.kio:"), "{stderr}");
             assert!(stderr.contains(declaration), "{stderr}");
         }
     }
@@ -437,13 +440,13 @@ fn host_requirements_do_not_override_local_or_argument_internal_constraints() {
                 "mod main;\nimport provider as p;\nfn local(value: . -> .) -> p.W {{ p.make(()) }}\nfn wrapper(value: .) -> p.W -> . {{ p.take }}\nfn caller() -> . {{ {body} }}\n"
             );
             let stderr = check_host_control(&binary, provider, &source, 14);
-            assert!(!stderr.contains("--> provider.kio:"), "{stderr}");
+            assert!(!stderr.contains("--> src/provider.kio:"), "{stderr}");
             assert!(stderr.contains("because of this"), "{stderr}");
         }
     }
     let source = "mod main;\nimport provider as p;\nfn caller() -> . { let .(f: p.W -> .) = p.take; f(()) }\n";
     let stderr = check_host_control(&test_binary!("kio"), provider, source, 14);
-    assert!(!stderr.contains("--> provider.kio:"), "{stderr}");
+    assert!(!stderr.contains("--> src/provider.kio:"), "{stderr}");
 }
 
 #[test]
@@ -452,6 +455,6 @@ fn same_module_host_requirement_retains_its_written_annotation() {
         let source = "mod main;\nhost type W;\nhost fn take(value: W) -> .;\n\nfn caller() -> . { take(()) }\n";
         let stderr = check_host_control(&binary, "mod provider;\n", source, 14);
         assert!(stderr.contains("host fn take(value: W)"), "{stderr}");
-        assert!(!stderr.contains("--> provider.kio:"), "{stderr}");
+        assert!(!stderr.contains("--> src/provider.kio:"), "{stderr}");
     }
 }

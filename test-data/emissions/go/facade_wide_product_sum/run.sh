@@ -37,7 +37,7 @@ emit_api() {
     printf 'pub fn product() -> Product%s { supply_product() }\n\n' "$ea_product_arity"
     printf 'pub fn sum(value: Sum%s) -> Sum%s { value }\n' \
       "$ea_sum_arity" "$ea_sum_arity"
-  } >"$scratch/workdir/api.kio"
+  } >"$scratch/workdir/src/api.kio"
 }
 
 package_dir=$scratch/workdir

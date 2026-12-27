@@ -4,7 +4,9 @@ The strict source check in `ServerState::entry_sources_are_current` rejects
 both an analyzed overlay that is no longer the same open URI, package path,
 resolved target, version and bytes, and a newly opened analyzed file that was previously read
 from disk. Its scheduled-root check also rejects an analysis superseded by a
-newer request affecting one of its recorded source paths. Completion metadata,
+newer request affecting one of its recorded source paths. An enclosing package
+cannot supersede a separately declared package. A loose tree has no such
+boundary. Completion metadata,
 rename, and block-label authority use this check; ordinary navigation has a
 separate, intentionally weaker stale-good route.
 
@@ -35,10 +37,12 @@ monotonic snapshot IDs and lifecycle ownership remain premises.
 
 `controls.rs` extracts the production bidirectional source predicate,
 its helpers, and snapshot implementation into an ordinary Rust control. The
-control enumerates 1,600 two-document scenarios against an independent case
+control enumerates 4,000 two-document scenarios against an independent case
 table, including dependency-only edits, same-version different text,
-retargeted links, closed/reopened buffers, irrelevant buffers and root watermarks. Two controls
-remove one direction each and must fail. This native finite check exercises
+retargeted links, closed/reopened buffers, irrelevant buffers and root watermarks.
+The native harness supplies a package with or without a manifest. It uses
+the production code to derive its root. Removing either direction of the
+source check or ignoring the manifest boundary must fail the control. This native finite check exercises
 real standard maps but is not a proof over all source sets; the Verus overlay
 proof is an abstract model, not verification of the production iterators.
 `check.rs` fences the exact production methods on which this argument
@@ -73,6 +77,11 @@ also rechecks closed edit targets before returning them.
 The source guard follows `walk_with_overlay` through `walk_inputs` to
 `parse_package_sources`. A complete editor overlay supplies the file list.
 Otherwise the walk sorts the disk inventory before reading the files.
+For a declared package both walks take module names from `src/` and the
+declared dependencies in `deps/remapped/`. They retain root metadata
+and stop at nested packages. Neither the original copies nor modules
+outside those trees belong to the checked set. The disk walk also supplies
+the inventory for rename.
 The editor passes no saved-file session. The choice of parser for other
 callers comes after this inventory decision.
 

@@ -35,7 +35,7 @@ loader split across focused modules:
   `python`, `java`, `rust`, `go`, `swift`, and `haskell`, and a
   `bridge { ... }` block exposing the loader's modules plus the `testapi`
   host surface.
-- [`testapi/main.kio`](../../test-data/poc/dyn_load_prime/workdir/testapi/main.kio)
+- [`src/testapi/main.kio`](../../test-data/poc/dyn_load_prime/workdir/src/testapi/main.kio)
   — the worked example: it builds the image of a guest package with
   thirteen fn exports and one public nominal type with exported members (guest
   module, host module, and manifest), loads it with `load_package`,
@@ -55,20 +55,17 @@ loader split across focused modules:
   `load_package` entry point for named sources), `defaults` (the
   standard-capability entry points), and `imageio` (reading one ASCII text stream
   from the host's input channel).
-- `testapi.kio` and `testapi/{arith,fmt,io,iter,scalar,text}.kio` —
+- `src/testapi.kio` and `src/testapi/{arith,fmt,io,iter,scalar,text}.kio` —
   host-boundary scaffolding (`host type` / `host fn` declarations) standing
   in for the capabilities a real host supplies. A user replaces this
   scaffolding with their own host.
-- Two package [dependencies](../guides/pkg.md#dependency-files),
-  brought in the standard way any package reuses another: `macros.dep.kio`
-  vendors the [`macros` POC](../guides/using-libraries.md) (the
-  `match` / spine-macro machinery the loader's own sources use,
-  re-rooted under `macros/`), and `list.dep.kio` vendors the `list` POC
-  (the generic list library the loader's internals are built on, under
-  `list/`). Each dependency's host requirements are rehosted onto the
-  package's own capability modules through the small `list_host.kio`
-  adapter, and each materialized tree is committed and held
-  live-equivalent to regeneration by the `dep-canonical` check.
+- Two package [dependencies](../guides/pkg.md#dependency-files).
+  `macros.dep.kio` brings in [`match` and the spine macros](../guides/using-libraries.md).
+  `list.dep.kio` supplies the generic list library. Both have saved sources
+  in `deps/orig/`. The loader imports the copies in `deps/remapped/macros/`
+  and `deps/remapped/list/` under the names `macros` and `list`.
+  `src/list_host.kio` helps adapt the dependencies' host requirements to
+  the package's own capabilities.
 
 Running the package checks its public signature, then chains `kio check`,
 `kio test`, the per-backend build, and the runner; `main` prints the report
@@ -106,7 +103,7 @@ assembled exactly as the emitter writes it.
 
 `loader/scan.load_package` is the public source-list entry point. It turns
 the named source units into module records, then calls the resolver scoped to
-`loader.kio`; hosts do not receive either intermediate surface.
+`src/loader.kio`; hosts do not receive either intermediate surface.
 The loading pipeline lexes the text, scans each module's headers and
 declarations, topologically sorts the modules, builds each module's visibility
 (imports, aliases, and its table of visible newtypes and fns), resolves every
@@ -364,15 +361,15 @@ capability implements them at runtime.
 
 Three modules describe an evaluation.
 
-- **Values.** In `value.kio`, `Value` wraps the sum `Value_shape`. It can
+- **Values.** In `src/value.kio`, `Value` wraps the sum `Value_shape`. It can
   hold a closure (`vclosure`), a product (`vproduct`), a tagged sum
   (`vsum`, `vleft`, `vright`), unit (`vunit`), an opaque host scalar
   (`vhost`) or a partially applied host function (`vhostfn`). Use
   `value_to_scalar` to recover a scalar.
-- **Results.** In `result.kio`, `Eval_result` is either `Ev_done` or
+- **Results.** In `src/result.kio`, `Eval_result` is either `Ev_done` or
   `Ev_stuck`. The latter carries a reason as text. A host capability can
   return a wider `Call_result` to ask the evaluator to do more work.
-- **Evaluation.** In `eval.kio`, the CEK machine runs `prime_eval` on a
+- **Evaluation.** In `src/eval.kio`, the CEK machine runs `prime_eval` on a
   closed Kio' term. Ordinary evaluation and application run to completion.
   The bounded entry points charge one step per machine transition.
 
@@ -389,11 +386,11 @@ budget supplied for that call. Work inside a host callback can take any
 amount of time.
 
 A guest's host effects flow through three capabilities implemented in
-`hostrec.kio`: `serve_default` is the `call` capability and dispatches a host-fn
+`src/hostrec.kio`: `serve_default` is the `call` capability and dispatches a host-fn
 call by exact identity, `make_lit_default` builds a host scalar from literal
 text plus an explicit exact-type mapping, and `test_bool_default` decides a
 conditional. Each is backed by the package's own `testapi/*` host fns, which a
-real host replaces. `defaults.kio`'s `eval_default` / `apply_default` run a term
+real host replaces. `src/defaults.kio`'s `eval_default` / `apply_default` run a term
 or an application with those standard capabilities.
 
 ## Typed contracts: the runtime bridge
@@ -468,7 +465,7 @@ swap the marshalling pair per export shape (`i32_in` / `i32_out`,
 
 The interpreter's data types are `newtype`-wrapped sums, and the package
 pins their **constructor / destructor round-trips** with `equiv` blocks
-that `kio test` discharges on every CI run. `value.kio` carries the
+that `kio test` discharges on every CI run. `src/value.kio` carries the
 runtime-value laws — every `un_value . v<arm>` recovers the arm it built:
 
 ```text
@@ -492,9 +489,9 @@ equiv side_left[A](l: A, r: A) {
 }
 ```
 
-`prime.kio` discharges the same shape for the Kio' term representation,
-`token.kio` for the token shapes, `parse.kio` for the scope and
-visibility-table shapes, and `result.kio` for the evaluator outcomes. Each
+`src/prime.kio` discharges the same shape for the Kio' term representation,
+`src/token.kio` for the token shapes, `src/parse.kio` for the scope and
+visibility-table shapes, and `src/result.kio` for the evaluator outcomes. Each
 law is a destructor inverting its constructor — the algebraic backbone the
 loader's correctness rests on, discharged alongside the differential
 runner that holds the whole interpreter to compile-and-run's behavior.

@@ -9,14 +9,14 @@ cd "$scratch/pkg" || exit
 
 KIO_DEBUG_ENRICHED_CACHE=1 "$KIO_BIN" build "$KIO_TARGET" 2>cold.err
 
-perl -0pi -e 's/pub fn wrap\(n: I32\) -> Wrap \{ Wrap\.mk\(n\) \}/pub fn wrap(n: I32) -> Wrap { let m = n; Wrap.mk(m) }/ == 1 or die "expected one wrap body edit\n"' a.kio
+perl -0pi -e 's/pub fn wrap\(n: I32\) -> Wrap \{ Wrap\.mk\(n\) \}/pub fn wrap(n: I32) -> Wrap { let m = n; Wrap.mk(m) }/ == 1 or die "expected one wrap body edit\n"' src/a.kio
 KIO_DEBUG_ENRICHED_CACHE=1 "$KIO_BIN" build "$KIO_TARGET" 2>body.err
 
-cat >>a.kio <<'KIO'
+cat >>src/a.kio <<'KIO'
 
 pub type { Extra: . { pub mk; pub get; }; }
 KIO
-[ "$(grep -Fxc 'pub type { Extra: . { pub mk; pub get; }; }' a.kio)" -eq 1 ]
+[ "$(grep -Fxc 'pub type { Extra: . { pub mk; pub get; }; }' src/a.kio)" -eq 1 ]
 KIO_DEBUG_ENRICHED_CACHE=1 "$KIO_BIN" build "$KIO_TARGET" 2>nominal.err
 
 printf 'cold cache log:\n'

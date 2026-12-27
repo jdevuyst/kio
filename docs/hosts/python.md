@@ -143,7 +143,7 @@ leaves the others' typing support intact.
 The package asks the host to look up a contact ID. A successful lookup returns a
 row-typed record with a name and email address. The other result is `Not_found`.
 
-In a separate directory, save the module below as `contacts.kio`.
+In a separate directory, save the module below as `src/contacts.kio`.
 For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
 change `pkg greeter;` to `pkg contacts;` and replace the bridge with
 `bridge { contacts }`.
@@ -313,7 +313,7 @@ bridge {
 }
 ```
 
-`greeter.kio` declares the host capability:
+`src/greeter.kio` declares the host capability:
 
 ```kio {file}
 mod greeter;
@@ -322,7 +322,7 @@ host type String role(str);
 host fn print(p0: String);
 ```
 
-`greeter/main.kio` imports it and exports `main`:
+`src/greeter/main.kio` imports it and exports `main`:
 
 <!--kio {file}
 pkg greeter;
@@ -561,7 +561,7 @@ and wraps its instance with `kio_lift_stage`; no generated superclass is needed.
 A public alias gives a callback stage an importable name. The module below
 exports `Identity` for type annotations and `IdentitySource` for subclassing.
 
-Save it as `api.kio` in a new directory. For `callback_probe.pkg.kio`,
+Save it as `src/api.kio` in a new directory. For `callback_probe.pkg.kio`,
 copy the [build target example](#the-build-target), change `pkg greeter;`
 to `pkg callback_probe;` and replace the bridge with `bridge { api }`.
 Run `kio build python` and then `python -m pip install ./out/python`.

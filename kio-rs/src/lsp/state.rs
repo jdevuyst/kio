@@ -364,6 +364,14 @@ impl StoredAnalysis {
         &self.analysis
     }
 
+    fn declared_root(&self) -> Option<&Path> {
+        self.manifest_path()?.parent()
+    }
+
+    fn manifest_path(&self) -> Option<&Path> {
+        Some(&self.analysis.root_package_lowered.package_file()?.file_path)
+    }
+
     pub(crate) fn source_matches_disk(&self, path: &Path) -> bool {
         self.analysis.sources.get(path).is_some_and(|source| {
             std::fs::read(path).is_ok_and(|bytes| bytes.as_slice() == source.as_bytes())
@@ -687,6 +695,112 @@ impl ServerState {
         })
     }
 
+    /// A settled result can outlive a package boundary. A new nested
+    /// manifest can exclude files from both packages, so comparing only
+    /// the two sets of newly discovered files would miss the old owner.
+    pub(super) fn reconcile_membership(
+        &mut self,
+        root: &Path,
+        workspace_root: Option<&Path>,
+        id: SnapshotId,
+        declarations: Option<&BTreeMap<PathBuf, String>>,
+    ) -> Option<PathBuf> {
+        let retired: Vec<_> = self
+            .latest_scheduled
+            .iter()
+            .filter(|(other, latest)| {
+                **latest < id
+                    && other.as_path() != root
+                    && other.starts_with(root)
+                    && !self
+                        .analyses
+                        .get(*other)
+                        .and_then(StoredAnalysis::manifest_path)
+                        .is_some_and(Path::is_file)
+                    && super::analysis_package_root_for(other, workspace_root) == root
+            })
+            .map(|(other, _)| other.clone())
+            .collect();
+        for other in retired {
+            self.forget_membership(&other, id);
+            self.latest_scheduled.remove(&other);
+            // The enclosing package now retracts the old publications,
+            // including files no longer in any source directory.
+            for owner in self.published_with_diagnostics.values_mut() {
+                if *owner == other {
+                    root.clone_into(owner);
+                }
+            }
+        }
+
+        if let Some(current) = declarations
+            && self.known_modules(root).is_some_and(|previous| {
+                match previous.len().cmp(&current.len()) {
+                    std::cmp::Ordering::Greater => true,
+                    std::cmp::Ordering::Equal => previous.keys().ne(current.keys()),
+                    std::cmp::Ordering::Less => {
+                        previous.keys().any(|path| !current.contains_key(path))
+                    }
+                }
+            })
+        {
+            self.forget_membership(root, id);
+        }
+
+        let previous = root
+            .ancestors()
+            .skip(1)
+            .filter(|owner| self.latest_scheduled.contains_key(*owner))
+            .find(|owner| {
+                self.known_modules(owner)
+                    .is_some_and(|files| files.keys().any(|path| path.starts_with(root)))
+                    || self
+                        .published_with_diagnostics
+                        .iter()
+                        .any(|(uri, package)| {
+                            package == owner
+                                && super::util::uri_to_source_path(uri)
+                                    .is_some_and(|path| path.starts_with(root))
+                        })
+            })?;
+        self.forget_membership(previous, id);
+        Some(previous.to_owned())
+    }
+
+    fn known_modules(&self, root: &Path) -> Option<&BTreeMap<PathBuf, String>> {
+        if let Some(files) = self.declarations.get(root) {
+            return Some(files);
+        }
+        // A header error clears the live catalog. The last successful
+        // analysis, even a focused one, still records the source set.
+        let previous = self.analyses.get(root).or_else(|| {
+            self.focused_by_uri
+                .values()
+                .filter_map(|focus| focus.analysis.as_ref())
+                .find(|entry| entry.declared_root() == Some(root))
+        })?;
+        Some(&previous.analysis.file_to_module)
+    }
+
+    fn forget_membership(&mut self, root: &Path, id: SnapshotId) {
+        let full = self.analyses.remove(root);
+        let files = self
+            .declarations
+            .remove(root)
+            .or_else(|| full.map(|entry| entry.analysis.file_to_module));
+        self.focused_by_uri.retain(|_, focus| {
+            let owner = focus
+                .analysis
+                .as_ref()
+                .and_then(StoredAnalysis::declared_root);
+            let owned = owner == Some(root)
+                || files
+                    .as_ref()
+                    .is_some_and(|map| map.contains_key(&focus.file_path));
+            !owned || focus.freshness_watermark > id
+        });
+    }
+
     /// Whether a focused worker result is older than the newest
     /// focused request for the same file, no longer covers the
     /// editor's current document version, or arrived after close.
@@ -800,12 +914,22 @@ impl ServerState {
         path: Option<&Path>,
         workspace_root: Option<&Path>,
     ) -> Option<&BTreeMap<PathBuf, String>> {
-        path.and_then(|path| {
-            self.declarations
+        if let Some(path) = path {
+            if let Some(catalog) = self
+                .declarations
                 .values()
-                .find(|catalog| catalog.contains_key(path))
-        })
-        .or_else(|| workspace_root.and_then(|root| self.declarations.get(root)))
+                .find(|map| map.contains_key(path))
+            {
+                return Some(catalog);
+            }
+            // An unsaved consumer has no entry in the disk inventory.
+            if !self.snapshot_providers
+                && let Some(root) = crate::package_collection::find_package_root(path)
+            {
+                return self.declarations.get(&root);
+            }
+        }
+        workspace_root.and_then(|root| self.declarations.get(root))
     }
 
     /// Declaration-catalog lookup for a new or untitled consumer. Callers
@@ -972,6 +1096,9 @@ impl ServerState {
         self.entry_covers_uri(entry, uri)
             && !self.latest_scheduled.iter().any(|(root, latest)| {
                 entry.snapshot.id() < *latest
+                    && entry
+                        .declared_root()
+                        .is_none_or(|owner| root.starts_with(owner))
                     && entry
                         .analysis
                         .sources
@@ -1189,7 +1316,7 @@ mod tests {
             crate::cmd::check::analyze_module_at_with_overlay_lsp(
                 &root,
                 &overlay,
-                &root.join("app/main.kio"),
+                &root.join("src/app/main.kio"),
             )
         } else {
             crate::cmd::check::analyze_workspace_at_with_overlay_lsp(&root, &overlay)
@@ -1201,8 +1328,8 @@ mod tests {
         use crate::package_collection::import_grammar_with_denied_reads;
         for file in [false, true] {
             let mut state = ServerState::new();
-            let consumer = uri("file:///workspace/app/main.kio");
-            let provider = uri("file:///workspace/syntax.kio");
+            let consumer = uri("file:///workspace/src/app/main.kio");
+            let provider = uri("file:///workspace/src/syntax.kio");
             state.open(consumer.clone(), IMPORT_GRAMMAR_LSP_CONSUMER.into(), 1);
             let sources = [
                 (import_grammar_provider("foldl step base;", "%", ""), None),
@@ -1227,7 +1354,7 @@ mod tests {
             for (event, (source, error_kind)) in sources.iter().enumerate() {
                 state.open(provider.clone(), source.clone(), event as i32 + 1);
                 let (_, attempts) = import_grammar_with_denied_reads(
-                    [absolute_test_path("/workspace/syntax.kio")],
+                    [absolute_test_path("/workspace/src/syntax.kio")],
                     || {
                         import_grammar_request_syntax(&mut state, &consumer, file, "+");
                         import_grammar_request_syntax(&mut state, &consumer, file, "+");
@@ -1241,24 +1368,22 @@ mod tests {
                         assert_eq!(
                             analysis
                                 .sources
-                                .get(&absolute_test_path("/workspace/syntax.kio")),
+                                .get(&absolute_test_path("/workspace/src/syntax.kio")),
                             Some(source)
                         );
                     }
                     Some("provider parse") => {
                         let failure = semantic
                             .expect_err("broken provider must refresh semantic diagnostics");
-                        assert!(
-                            failure.errors.iter().any(|error| error.file_path
-                                == absolute_test_path("/workspace/syntax.kio"))
-                        );
+                        assert!(failure.errors.iter().any(|error| error.file_path
+                            == absolute_test_path("/workspace/src/syntax.kio")));
                     }
                     Some(message) => {
                         let failure = semantic
                             .expect_err("grammar mismatch must refresh semantic diagnostics");
                         assert!(
                             failure.errors.iter().any(|error| error.file_path
-                                == absolute_test_path("/workspace/app/main.kio")
+                                == absolute_test_path("/workspace/src/app/main.kio")
                                 && error.error.diag().1.contains(*message)),
                             "{:?}",
                             failure.errors
@@ -1281,7 +1406,7 @@ mod tests {
     fn import_grammar_consumer_edits_refresh_syntax() {
         for file in [false, true] {
             let mut state = ServerState::new();
-            let consumer = uri("file:///workspace/app/main.kio");
+            let consumer = uri("file:///workspace/src/app/main.kio");
             state.open(consumer.clone(), IMPORT_GRAMMAR_LSP_CONSUMER.into(), 1);
             import_grammar_request_syntax(&mut state, &consumer, file, "+");
             let changed = IMPORT_GRAMMAR_LSP_CONSUMER
@@ -1308,8 +1433,8 @@ mod tests {
         use crate::package_collection::import_grammar_with_denied_reads;
         for file in [false, true] {
             let mut state = ServerState::new();
-            let consumer = uri("file:///workspace/app/main.kio");
-            let provider = uri("file:///workspace/syntax.kio");
+            let consumer = uri("file:///workspace/src/app/main.kio");
+            let provider = uri("file:///workspace/src/syntax.kio");
             state.open(consumer.clone(), IMPORT_GRAMMAR_LSP_CONSUMER.into(), 1);
             for present in [false, true, false] {
                 if present {
@@ -1322,7 +1447,7 @@ mod tests {
                     state.close(&provider);
                 }
                 let (_, attempts) = import_grammar_with_denied_reads(
-                    [absolute_test_path("/workspace/syntax.kio")],
+                    [absolute_test_path("/workspace/src/syntax.kio")],
                     || import_grammar_request_syntax(&mut state, &consumer, file, "+"),
                 );
                 assert!(attempts.is_empty());
@@ -1601,8 +1726,9 @@ mod tests {
     fn reopened_continuation_label_uses_the_live_cursor() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let app = root.join("app.kio");
-        let provider = root.join("provider.kio");
+        std::fs::create_dir(root.join("src")).unwrap();
+        let app = root.join("src/app.kio");
+        let provider = root.join("src/provider.kio");
         let u = crate::lsp::diagnostics::path_to_uri(&app, &root).unwrap();
         let source = include_str!("../../tests/fixtures/trailing-blocks/provider.kio");
         std::fs::write(
@@ -2195,10 +2321,10 @@ mod tests {
     fn semantic_duplicate_import_errors_do_not_change_cached_syntax() {
         for second_provider in ["binary", "other"] {
             let mut state = ServerState::new();
-            let consumer = uri("file:///workspace/app/main.kio");
+            let consumer = uri("file:///workspace/src/app/main.kio");
             for provider in ["binary", "other"] {
                 state.open(
-                    uri(&format!("file:///workspace/{provider}.kio")),
+                    uri(&format!("file:///workspace/src/{provider}.kio")),
                     format!("mod {provider}; pub fn choose(a: ., b: .) -> . {{ a }} pub op _ ? _ {{ impl choose; }};"),
                     1,
                 );

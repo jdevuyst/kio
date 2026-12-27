@@ -115,9 +115,11 @@ pub use types::{
     scheme_in_mono_position, subst_type, tp, ty_func, ty_nominal_segments, ty_path, ty_product,
     ty_sum, type_contains_infer, vp, write_type,
 };
-pub(crate) use types::{append_type_args, collect_free_type_vars, fresh_type_var};
 #[cfg(feature = "surface")]
-pub(crate) use types::{assert_goal_free, check_callable_spine_kinds};
+pub(crate) use types::{
+    ReflectedInstantiationError, assert_goal_free, check_callable_spine_kinds, reflected_binder,
+};
+pub(crate) use types::{append_type_args, collect_free_type_vars, fresh_type_var};
 #[cfg(feature = "surface")]
 pub(crate) use types::{display_reflected_type, display_reflected_type_name};
 
@@ -149,7 +151,7 @@ pub use intern::{InternedType, PackageTypecheckScope, TypeInterner};
 #[cfg(feature = "surface")]
 pub(crate) use intern::{PresentedTypeMemoKey, TypeMemoKey};
 
-mod kind_scheme;
+pub(crate) mod kind_scheme;
 
 mod requalify;
 pub(crate) use requalify::{

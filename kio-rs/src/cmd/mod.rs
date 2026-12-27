@@ -23,6 +23,7 @@ pub mod module_selector;
 pub(crate) mod output_check;
 pub mod package_fanout;
 pub(crate) mod progress;
+mod prompt;
 #[cfg(feature = "lsp")]
 pub(crate) mod query;
 #[cfg(feature = "repl")]

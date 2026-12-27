@@ -139,6 +139,14 @@ cache hits. Compare typechecking and single-target compilation through
 targets. A complete source map must work without a directory on disk.
 Keep package formatting usable. Check that failed writes leave
 inputs and existing outputs intact and that the shared probe leaves no files.
+Trace the entries each operation replaces and the paths needed to reach
+other trees. Include a terminal symlink, an intermediate link, a link in
+a chain and a directory traversed before `..`. Repeat from a missing
+destination through publication, rebuild and cleanup. Check that a sibling
+using the same parent link still works. Compare portability warnings
+before and after replacing a link. Trace documentation inputs through
+linked pages, the nearest package for references, support modules and
+asset directories, including a dangling asset root activated by publication.
 For each kind, find both the early registration and the writer's call to
 shared admission. Exercise the reduced Kio′ CLI independently when package
 settings are shared across feature sets.

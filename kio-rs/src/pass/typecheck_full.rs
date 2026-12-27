@@ -4122,7 +4122,7 @@ fn evaluate_user_macro_packet<'m>(
     )?;
     let eval_metrics = crate::timing::user_macro_frontend_enabled()
         .then(crate::normalization::EvalMetrics::collect);
-    let mut ctx = user_macro_eval_ctx_from_artifact(&artifact_pair)
+    let mut ctx = crate::normalization::AuthenticatedEvalCtx::for_macro(&artifact_pair)
         .with_fn_closure_cache(prepared.fn_closure_cache.clone())
         .with_eval_function_cache(prepared.eval_function_cache.clone())
         .with_type_view_cache(prepared.type_view_cache.clone())
@@ -6429,72 +6429,7 @@ pub(crate) fn deferred_rec_tail_error(
 }
 
 fn comptime_literal_reserved_names(module: &Module, include_references: bool) -> HashSet<String> {
-    comptime_literal_reserved_names_in(&mut module.clone(), include_references)
-}
-
-fn comptime_literal_reserved_names_in(
-    module: &mut Module,
-    include_references: bool,
-) -> HashSet<String> {
-    use crate::pass::visit_mut::{TypecheckVisitMut, walk_expr, walk_type};
-    struct Names(HashSet<String>, bool);
-    impl TypecheckVisitMut<Lowered> for Names {
-        fn enter_value_binder(&mut self, name: &mut String, _: Span, _: Span) {
-            self.0.insert(name.clone());
-        }
-        fn enter_type_binder(&mut self, param: &mut TypeParam, _: Span) {
-            self.0.insert(param.name.clone());
-        }
-        fn visit_expr(&mut self, expr: &mut Expr) {
-            if self.1
-                && let Expr::Path { segments, .. } = expr
-            {
-                self.0
-                    .extend(segments.iter().map(|segment| segment.name.clone()));
-            }
-            walk_expr(self, expr);
-        }
-        fn visit_type(&mut self, ty: &mut Type) {
-            if self.1
-                && let Type::Path { segments, .. } = ty
-            {
-                self.0
-                    .extend(segments.iter().map(|segment| segment.name.clone()));
-            }
-            walk_type(self, ty);
-        }
-    }
-    let mut names = Names(HashSet::new(), include_references);
-    for item in &module.items {
-        crate::pass::resolve::for_each_item_declaration(item, |declaration| {
-            let name = declaration
-                .fn_def()
-                .map(|def| def.name.as_str())
-                .or_else(|| declaration.host_fn().map(|def| def.name.as_str()))
-                .or_else(|| declaration.host_type().map(|def| def.name.as_str()))
-                .or_else(|| declaration.type_alias().map(|def| def.name.as_str()))
-                .or_else(|| declaration.newtype().map(|def| def.name.as_str()));
-            if let Some(name) = name {
-                names.0.insert(name.to_owned());
-            }
-        });
-    }
-    for import in &module.imports {
-        match &import.kind {
-            ImportKind::Qualified { alias, .. } => {
-                names.0.insert(alias.clone());
-            }
-            ImportKind::Selective { items, .. } => names.0.extend(
-                items
-                    .iter()
-                    .filter_map(crate::ast::ImportItem::as_local_name)
-                    .map(str::to_owned),
-            ),
-            _ => {}
-        }
-    }
-    names.visit_module(module);
-    names.0
+    crate::pass::visit_mut::reserved_module_names(&mut module.clone(), include_references)
 }
 
 fn check_comptime_literal<'m>(
@@ -7624,7 +7559,14 @@ fn staged_user_macro_artifact(
     env: &ModuleEnv<'_>,
     macro_name: &str,
     macro_module: Option<&Module>,
-) -> Result<(crate::normalization::EvalArtifactInput, UncheckedPrimeExpr), Error> {
+) -> Result<
+    (
+        crate::normalization::EvalArtifactInput,
+        UncheckedPrimeExpr,
+        usize,
+    ),
+    Error,
+> {
     let root_module = macro_module.unwrap_or(env.module);
     let package = env.package;
     let root_env = eval_module_env(root_module, package, env.typecheck_scope.clone())?;
@@ -7744,7 +7686,7 @@ fn staged_user_macro_artifact(
             })?;
         let artifact = substitute::substitute_package_for_eval(&filtered, &staged)
             .map_err(LocatedError::into_error)?;
-        Ok((artifact, root_expr))
+        Ok((artifact, root_expr, root_item_cutoff + 1))
     } else {
         let module = filtered_eval_module(
             root_module,
@@ -7769,6 +7711,7 @@ fn staged_user_macro_artifact(
         Ok((
             crate::normalization::EvalArtifactInput::new(package, primitives),
             root_expr,
+            root_item_cutoff + 1,
         ))
     }
 }
@@ -7782,7 +7725,8 @@ fn user_macro_eval_artifact(
 ) -> Result<UserMacroEvalArtifactPair, Error> {
     #[cfg(test)]
     record_user_macro_artifact_build(macro_name, &env.module_path);
-    let (mut artifact, implementation) = staged_user_macro_artifact(env, macro_name, macro_module)?;
+    let (mut artifact, implementation, first_later_item) =
+        staged_user_macro_artifact(env, macro_name, macro_module)?;
     if !dependencies.is_empty() {
         let (package, primitives) = artifact.into_parts();
         let (mut modules, package_file) = package.into_parts();
@@ -7855,6 +7799,7 @@ fn user_macro_eval_artifact(
         artifact,
         implementation,
         implementation_module_path,
+        &macro_module.unwrap_or(env.module).items[first_later_item..],
     )
     .map_err(|error| {
         let context = format!(
@@ -7886,6 +7831,11 @@ fn verify_user_macro_artifact_memo(
         cached.implementation_module_path(),
         fresh.implementation_module_path(),
         "KIO_DEBUG_MEMO_VERIFY=1: user macro artifact memo returned a different implementation owner"
+    );
+    assert_eq!(
+        cached.later_constructors(),
+        fresh.later_constructors(),
+        "KIO_DEBUG_MEMO_VERIFY=1: user macro artifact changed a type constructor signature"
     );
     assert_eq!(
         cached.implementation(),
@@ -8123,7 +8073,7 @@ pub(crate) fn validate_user_macro_eval_artifact(
         {
             reserved_names.insert(
                 owner.clone(),
-                comptime_literal_reserved_names_in(&mut entry.module, false),
+                crate::pass::visit_mut::reserved_module_names(&mut entry.module, false),
             );
         }
     }
@@ -8239,16 +8189,6 @@ pub(crate) fn validate_user_macro_eval_artifact(
         }
     }
     synth_expr(&implementation, &mut tcx).map(|_| ())
-}
-
-fn user_macro_eval_ctx_from_artifact<'m>(
-    prepared: &'m UserMacroEvalArtifactPair,
-) -> crate::normalization::AuthenticatedEvalCtx<'m> {
-    let module = prepared
-        .artifact()
-        .prepare_module(prepared.implementation_module_path())
-        .unwrap_or_else(|error| panic!("invalid evaluator artifact context: {error:?}"));
-    crate::normalization::AuthenticatedEvalCtx::for_module(module)
 }
 
 fn user_macro_reflectable_type(ty: Type) -> Result<ReflectableType, Error> {
@@ -8576,7 +8516,7 @@ fn prepare_user_macro_value<'m>(
         let _preparation = memo.macro_observer().map(|o| o.preparing());
         let caches = memo.user_macro_prepared_caches_for_module(&module_path);
         let eval_metrics = record_timing.then(crate::normalization::EvalMetrics::collect);
-        let mut ctx = user_macro_eval_ctx_from_artifact(artifact_pair)
+        let mut ctx = crate::normalization::AuthenticatedEvalCtx::for_macro(artifact_pair)
             .with_fn_closure_cache(caches.fn_closure_cache.clone())
             .with_eval_function_cache(caches.eval_function_cache.clone())
             .with_type_view_cache(caches.type_view_cache.clone())
@@ -8679,7 +8619,7 @@ fn compute_user_macro_template<'m>(
         record_timing,
     )?;
     let eval_metrics = record_timing.then(crate::normalization::EvalMetrics::collect);
-    let mut ctx = user_macro_eval_ctx_from_artifact(&artifact_pair);
+    let mut ctx = crate::normalization::AuthenticatedEvalCtx::for_macro(&artifact_pair);
     ctx = ctx
         .with_fn_closure_cache(prepared.fn_closure_cache.clone())
         .with_eval_function_cache(prepared.eval_function_cache.clone())
@@ -9193,7 +9133,7 @@ fn verify_user_macro_template_memo<'m>(
                     error.diagnostic().message
                 )
             });
-            let ctx = user_macro_eval_ctx_from_artifact(&artifact);
+            let ctx = crate::normalization::AuthenticatedEvalCtx::for_macro(&artifact);
             let cached_expr = user_macro_template_verification_expr(cached);
             let fresh_expr = user_macro_template_verification_expr(fresh);
             let cached_value = crate::normalization::eval_authenticated(
@@ -10762,31 +10702,31 @@ import match {macro match}";
     const MACRO_SUPPORT_SOURCES: &[(&str, &str)] = &[
         (
             "testapi.kio",
-            include_str!("../../../test-data/poc/macros/workdir/testapi.kio"),
+            include_str!("../../../test-data/poc/macros/workdir/src/testapi.kio"),
         ),
         (
             "macro_util.kio",
-            include_str!("../../../test-data/poc/macros/workdir/macro_util.kio"),
+            include_str!("../../../test-data/poc/macros/workdir/src/macro_util.kio"),
         ),
         (
             "spine_macros.kio",
-            include_str!("../../../test-data/poc/macros/workdir/spine_macros.kio"),
+            include_str!("../../../test-data/poc/macros/workdir/src/spine_macros.kio"),
         ),
         (
             "match.kio",
-            include_str!("../../../test-data/poc/macros/workdir/match.kio"),
+            include_str!("../../../test-data/poc/macros/workdir/src/match.kio"),
         ),
         (
             "control.kio",
-            include_str!("../../../test-data/poc/macros/workdir/control.kio"),
+            include_str!("../../../test-data/poc/macros/workdir/src/control.kio"),
         ),
         (
             "types.kio",
-            include_str!("../../../test-data/poc/macros/workdir/types.kio"),
+            include_str!("../../../test-data/poc/macros/workdir/src/types.kio"),
         ),
         (
             "sequence.kio",
-            include_str!("../../../test-data/poc/macros/workdir/sequence.kio"),
+            include_str!("../../../test-data/poc/macros/workdir/src/sequence.kio"),
         ),
     ];
 
@@ -10892,7 +10832,7 @@ pub macro common3 : [First] First -> [Second] Second -> [Third] Third -> [Target
     #[test]
     fn opened_fill_validates_before_publication_without_replaying_macros() {
         let golden = include_str!(
-            "../../../test-data/goldens/00_success/typecheck_fills_opened_constructor/workdir/main.kio"
+            "../../../test-data/goldens/00_success/typecheck_fills_opened_constructor/workdir/src/main.kio"
         );
         let (library, _) = golden.split_once("pub fn sample()").unwrap();
         let program = format!(
@@ -11624,7 +11564,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
         let package = lowered_control_package(&[
             (
                 "row_macros.kio",
-                include_str!("../../../test-data/poc/macros/workdir/row_macros.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/row_macros.kio"),
             ),
             (
                 "main.kio",
@@ -12542,7 +12482,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
             let package = lowered_control_package(&[
                 (
                     "row_macros.kio",
-                    include_str!("../../../test-data/poc/macros/workdir/row_macros.kio"),
+                    include_str!("../../../test-data/poc/macros/workdir/src/row_macros.kio"),
                 ),
                 ("main.kio", &source),
             ]);
@@ -12934,7 +12874,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
 
     #[test]
     fn fills_nested_recursive_branches_use_the_lexical_continuation_result() {
-        let provider = include_str!("../../../test-data/poc/macros/workdir/control.kio")
+        let provider = include_str!("../../../test-data/poc/macros/workdir/src/control.kio")
             .replace("mod control;", "mod alternate;")
             .replace("pub macro if :", "pub macro choose :")
             .replace("if(value)", "choose(value)")
@@ -15370,7 +15310,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             let package = lowered_control_package(&[
                 (
                     "row_macros.kio",
-                    include_str!("../../../test-data/poc/macros/workdir/row_macros.kio"),
+                    include_str!("../../../test-data/poc/macros/workdir/src/row_macros.kio"),
                 ),
                 ("main.kio", &source),
             ]);
@@ -15570,7 +15510,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             ("macros.kio", FINAL_SUCCESSOR_MACROS),
             (
                 "row_macros.kio",
-                include_str!("../../../test-data/poc/macros/workdir/row_macros.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/row_macros.kio"),
             ),
             ("main.kio", &main),
         ]);
@@ -15687,7 +15627,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
             let package = lowered_control_package(&[
                 (
                     "row_macros.kio",
-                    include_str!("../../../test-data/poc/macros/workdir/row_macros.kio"),
+                    include_str!("../../../test-data/poc/macros/workdir/src/row_macros.kio"),
                 ),
                 ("main.kio", &source),
             ]);
@@ -15986,7 +15926,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
         check_package(&lowered_control_package(&[
             (
                 "row_macros.kio",
-                include_str!("../../../test-data/poc/macros/workdir/row_macros.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/row_macros.kio"),
             ),
             ("main.kio", source),
         ]))
@@ -15997,7 +15937,7 @@ fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
         let error = check_package(&lowered_control_package(&[
             (
                 "row_macros.kio",
-                include_str!("../../../test-data/poc/macros/workdir/row_macros.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/row_macros.kio"),
             ),
             ("main.kio", source),
         ]))
@@ -18620,6 +18560,7 @@ fn generic_last() -> . {
                     ext: (),
                 },
                 owner.to_owned(),
+                &[],
             )
             .expect("validate owner")
         };
@@ -24936,7 +24877,7 @@ fn generic_last() -> . {
         let error = check_package(&lowered_control_package(&[
             (
                 "row_macros.kio",
-                include_str!("../../../test-data/poc/macros/workdir/row_macros.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/row_macros.kio"),
             ),
             (
                 "x.kio",
@@ -28820,6 +28761,600 @@ fn generic_last() -> . {
             .expect("the successful root completes its retained module deferral");
         assert_retained_call_unpublished(&elaborations, "main", &bad_call);
         assert_retained_call_published(&elaborations, "main", &good_call);
+    }
+
+    fn reflected_application_package(
+        fills: bool,
+        scheme: &str,
+        argument: &str,
+        result: &str,
+        constructor: Option<&str>,
+    ) -> Package {
+        let (binder, parameter, supplied) = match constructor {
+            None => ("", "", String::new()),
+            Some(head) => ("[*C]", "constructor: __Type__,", format!("[{head}]")),
+        };
+        let apply = format!("__term_type_app__(ct, f, {argument})");
+        let (context, returns, body, implementation) = if fills {
+            (
+                "fills: __Fill_ctx__,",
+                "(__Checked_term__ & __Fill_ctx__)",
+                format!("({apply}, fills)"),
+                "impl(fills) apply_impl;",
+            )
+        } else {
+            ("", "__Checked_term__", apply, "impl apply_impl")
+        };
+        let source = format!(
+            "mod main;
+             import __comptime__;
+             pub host type Pair[A][B];
+             pub type Alias = .;
+             pure fn apply_impl(ct: __Comptime__, {context} {parameter} f: __Checked_term__, _result: .)
+               -> {returns} {{ {body} }}
+             pub type Poly = {scheme};
+             macro apply : {binder} Poly -> [T] T {{ {implementation} }}
+             pub fn run(f: Poly) -> {result} {{ apply{supplied}(f) }}"
+        );
+        lowered_package(&[("main.kio", &source)])
+    }
+
+    #[test]
+    fn reflected_application_keeps_valid_arguments_and_constructor_prefixes() {
+        for fills in [false, true] {
+            for (scheme, argument, result, constructor) in [
+                ("[F] F -> F", "__type_unit__(ct)", ". -> .", None),
+                (
+                    "[*F] F[.] -> F[.]",
+                    "constructor",
+                    "Pair[.][.] -> Pair[.][.]",
+                    Some("Pair[.]"),
+                ),
+            ] {
+                let package =
+                    reflected_application_package(fills, scheme, argument, result, constructor);
+                let (checked, _) = check_retained_success(&package);
+                validate_substituted_package(checked.substituted()).unwrap();
+            }
+        }
+    }
+
+    fn reject_reflected_non_constructor(fills: bool, argument: &str) {
+        for scheme in ["[*F] . -> .", "[*F] F[.] -> F[.]"] {
+            let package = reflected_application_package(fills, scheme, argument, ". -> .", None);
+            let (error, _) = check_retained_error_with_scope(&package);
+            assert!(
+                matches!(error, Error::Macro(_)),
+                "{scheme}, {argument}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reflected_unit_application_respects_the_binder_kind() {
+        reject_reflected_non_constructor(false, "__type_unit__(ct)");
+    }
+
+    #[test]
+    fn projected_unit_application_respects_the_binder_kind() {
+        reject_reflected_non_constructor(true, "__type_unit__(ct)");
+    }
+
+    #[test]
+    fn reflected_application_rejects_saturated_paths() {
+        for argument in [
+            "__reflect_type__(ct)[Pair[.][.]]",
+            "__reflect_type__(ct)[Alias]",
+        ] {
+            reject_reflected_non_constructor(false, argument);
+            reject_reflected_non_constructor(true, argument);
+        }
+    }
+
+    #[test]
+    fn reflected_application_checks_the_constructor_before_its_result_is_observed() {
+        // Observe the *type* of the constructed term, then discard the term.
+        // If the only check is at final publication, every case wrongly passes.
+        for fills in [false, true] {
+            let (context, returns, finish, implementation) = if fills {
+                (
+                    "fills: __Fill_ctx__,",
+                    "(__Checked_term__ & __Fill_ctx__)",
+                    "(observed, fills)",
+                    "impl(fills) inspect_impl;",
+                )
+            } else {
+                ("", "__Checked_term__", "observed", "impl inspect_impl")
+            };
+            for (declaration, binder, supplied, argument, param, valid) in [
+                ("Later", "[C]", "Later", "constructor", "*F", false),
+                (
+                    "Later",
+                    "[C]",
+                    "Later",
+                    "__type_apply__(ct, __reflect_type__(ct)[Alias], __type_unit__(ct))",
+                    "*F",
+                    false,
+                ),
+                ("Later[A]", "[*C]", "Later", "constructor", "*F", true),
+                (
+                    "Later",
+                    "[C]",
+                    "Later",
+                    "__type_forall__(ct, __type_arity_succ__(ct, __type_arity_zero__(ct)), .(_x: __Type_var__) -> __Type__ { __type_unit__(ct) })",
+                    "F",
+                    false,
+                ),
+                (
+                    "Later",
+                    "[C]",
+                    "Later",
+                    "__type_forall__(ct, __type_arity_zero__(ct), .(_x: __Type_var__) -> __Type__ { __type_unit__(ct) })",
+                    "F",
+                    true,
+                ),
+                (
+                    "Later",
+                    "[C]",
+                    "Later",
+                    "__type_forall__(ct, __type_arity_succ__(ct, __type_arity_zero__(ct)), .(_x: __Type_var__) -> __Type__ { __type_arrow__(ct, __type_unit__(ct), __type_unit__(ct)) })",
+                    "F",
+                    true,
+                ),
+                ("Later[A][B]", "[*C]", "Later[.]", "constructor", "*F", true),
+                (
+                    "Later[A]",
+                    "[*C]",
+                    "Later",
+                    "__type_product__(ct, constructor, __type_unit__(ct))",
+                    "F",
+                    false,
+                ),
+                (
+                    "Later[A]",
+                    "[*C]",
+                    "Later",
+                    "__type_product__(ct, __type_apply__(ct, constructor, __type_unit__(ct)), __type_unit__(ct))",
+                    "F",
+                    true,
+                ),
+                (
+                    "Later[A]",
+                    "[*C]",
+                    "Later",
+                    "__reflect_type__(ct)[[*X] X[.] -> X[.]]",
+                    "F",
+                    true,
+                ),
+                (
+                    "Later[A]",
+                    "[*C]",
+                    "Later",
+                    "__reflect_type__(ct)[__Type__]",
+                    "*F",
+                    false,
+                ),
+            ] {
+                let source = format!(
+                    "mod main;
+                     import __comptime__;
+                     pub type Alias = .;
+                     pure fn inspect_impl(ct: __Comptime__, {context} constructor: __Type__,
+                                          f: __Checked_term__, _result: .) -> {returns} {{
+                       let t = __term_type__(ct, __term_type_app__(ct, f, {argument}));
+                       let observed = __comptime_if_then_else__(ct)[__Checked_term__](
+                         __type_is_product_root__(ct, t),
+                         .() -> __Checked_term__ {{ __macro_error__(ct, __\"unexpected product\"__(ct)) }},
+                         .() -> __Checked_term__ {{ __term_unit__(ct) }}
+                       );
+                       {finish}
+                     }}
+                     pub type Poly = [{param}] . -> .;
+                     macro inspect : {binder} Poly -> [T] T {{ {implementation} }}
+                     pub host type {declaration};
+                     pub fn run(f: Poly) {{ inspect[{supplied}](f) }}"
+                );
+                let package = lowered_package(&[("main.kio", &source)]);
+                if valid {
+                    let (checked, _) = check_retained_success(&package);
+                    validate_substituted_package(checked.substituted()).unwrap();
+                } else {
+                    let (error, _) = check_retained_error_with_scope(&package);
+                    assert!(matches!(error, Error::Macro(_)), "{source}: {error:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reflected_host_observations_use_the_callers_resolved_type() {
+        for (before, after) in [("pub host type Later;", ""), ("", "pub host type Later;")] {
+            for (setup, output, result, implement) in [
+                ("", "__Checked_term__", "term", "impl inspect"),
+                (
+                    "fills: __Fill_ctx__,",
+                    "(__Checked_term__ & __Fill_ctx__)",
+                    "(term, fills)",
+                    "impl(fills) inspect;",
+                ),
+            ] {
+                let source = format!(
+                    r#"mod main;
+                    import __comptime__;
+                    {before}
+                    pure fn inspect(ct: __Comptime__, {setup} t: __Type__,
+                                    _value: __Checked_term__, _result: .) -> {output} {{
+                      let converters = __type_host_converters__(ct, __type_unit__(ct), t);
+                      let term = __comptime_if_then_else__(ct)[__Checked_term__](
+                        __type_is_host__(ct, t),
+                        .() -> __Checked_term__ {{
+                          __comptime_if_then_else__(ct)[__Checked_term__](
+                            __type_equal__(ct, converters, __type_arrow__(ct, t, __type_unit__(ct))),
+                            .() -> __Checked_term__ {{ __term_unit__(ct) }},
+                            .() -> __Checked_term__ {{ __macro_error__(ct, __"wrong converters"__(ct)) }}
+                          )
+                        }},
+                        .() -> __Checked_term__ {{ __macro_error__(ct, __"missing host"__(ct)) }}
+                      );
+                      {result}
+                    }}
+                    macro probe : [C] C -> [T] T {{ {implement} }}
+                    {after}
+                    pub fn run(x: Later) {{ probe[Later](x) }}"#
+                );
+                let package = lowered_package(&[("main.kio", &source)]);
+                let (checked, _) = check_retained_success(&package);
+                validate_substituted_package(checked.substituted()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn host_conversion_accepts_determined_term_types_in_fills() {
+        for (setup, output, result, implement) in [
+            ("", "__Checked_term__", "term", "impl convert"),
+            (
+                "fills: __Fill_ctx__,",
+                "(__Checked_term__ & __Fill_ctx__)",
+                "(term, fills)",
+                "impl(fills) convert;",
+            ),
+        ] {
+            for (first, valid) in [("Zebra", true), (".", false)] {
+                let source = format!(
+                    "mod main;
+                     import __comptime__;
+                     pure fn convert(ct: __Comptime__, {setup} source: __Type__, _c: __Type__, _v: __Type__,
+                                     converters: __Checked_term__, value: __Checked_term__, _result: .) -> {output} {{
+                       let term = __term_host_convert__(ct, __type_unit__(ct), source, converters, value);
+                       {result}
+                     }}
+                     macro render : [S][C][V] C -> V -> [T] T {{ {implement} }}
+                     pub host type Zebra;
+                     pub host type Box[A];
+                     pub type Converters = ({first} -> .) & ([A] Box[A] -> .);
+                     pub fn run(fs: Converters, x: Box[.]) {{
+                       render[Zebra & Box[.]][Converters][Box[.]](fs)(x)
+                     }}"
+                );
+                let package = lowered_package(&[("main.kio", &source)]);
+                if valid {
+                    let (checked, _) = check_retained_success(&package);
+                    validate_substituted_package(checked.substituted()).unwrap();
+                } else {
+                    let (error, _) = check_retained_error_with_scope(&package);
+                    assert!(matches!(error, Error::Macro(_)), "{error:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn either_callbacks_can_capture_a_checked_term_from_the_same_invocation() {
+        for (input, left, right, valid) in [
+            (".", "x", "r", true),
+            (".", "l", "x", true),
+            (".", "x", "x", true),
+            (".", "l", "r", true),
+            (
+                "(. -> .)",
+                "l",
+                "__term_call__(ct, __term_type__(ct, x), x, r)",
+                true,
+            ),
+            ("(. -> .)", "l", "x", false),
+        ] {
+            let source = format!(
+                "mod main;
+                 import __comptime__;
+                 pure fn expand(ct: __Comptime__, fills: __Fill_ctx__, x: __Checked_term__, _result: .)
+                    -> (__Checked_term__ & __Fill_ctx__) {{
+                    let t = __reflect_type__(ct)[. | .];
+                    let v = __intrinsic_left__(ct, t, __term_unit__(ct));
+                    (__intrinsic_either__(ct, t, __type_unit__(ct), v,
+                        .(l: __Checked_term__) {{ {left} }},
+                        .(r: __Checked_term__) {{ {right} }}), fills)
+                 }}
+                 macro choose : {input} -> [T] T {{ impl(fills) expand; }}
+                 pub fn run(x: {input}) {{ choose(x) }}"
+            );
+            let package = lowered_package(&[("main.kio", &source)]);
+            if !valid {
+                // Even with a known left injection the right branch must return Unit.
+                let error = check_retained_error(&package);
+                assert!(matches!(error, Error::Macro(_)), "{error:?}");
+                assert_eq!(
+                    error.diagnostic().message,
+                    "__intrinsic_either__ branch did not have the supplied result type"
+                );
+                continue;
+            }
+            let (checked, _) = check_retained_success(&package);
+            validate_substituted_package(checked.substituted()).unwrap();
+        }
+    }
+
+    #[test]
+    fn projected_constructors_inspect_the_structure_of_closed_aliases() {
+        for (shape, expression, expected) in [
+            (". -> .", "__term_call__(ct, t, g, __term_unit__(ct))", "."),
+            (
+                ". -> .",
+                "__term_fn__(ct, __term_type__(ct, g), .(arg: __Checked_term__) { arg })",
+                ". -> .",
+            ),
+            (". & .", "__intrinsic_fst__(ct, t, g)", "."),
+            (
+                ". & .",
+                "__intrinsic_snd__(ct, __term_type__(ct, g), g)",
+                ".",
+            ),
+            (
+                ". | .",
+                "__intrinsic_left__(ct, __term_type__(ct, g), __term_unit__(ct))",
+                ". | .",
+            ),
+            (
+                ". | .",
+                "__intrinsic_right__(ct, __term_type__(ct, g), __term_unit__(ct))",
+                ". | .",
+            ),
+            (
+                ". | .",
+                "__intrinsic_either__(ct, t, __type_unit__(ct), g, .(a: __Checked_term__) { a }, .(b: __Checked_term__) { b })",
+                ".",
+            ),
+            ("!", "__intrinsic_absurd__(ct, g, __type_unit__(ct))", "."),
+        ] {
+            let source = format!(
+                "mod main;
+                 import __comptime__;
+                 pub type Alias = {shape};
+                 pub type Poly = [X] X;
+                 pure fn expand(ct: __Comptime__, fills: __Fill_ctx__, f: __Checked_term__, _result: .)
+                   -> (__Checked_term__ & __Fill_ctx__) {{
+                     let t = __reflect_type__(ct)[Alias];
+                     let g = __term_type_app__(ct, f, t);
+                     ({expression}, fills)
+                 }}
+                 macro same : Poly -> [T] T {{ impl(fills) expand; }}
+                 pub fn run(id: Poly) -> ({expected}) {{ same(id) }}"
+            );
+            let package = lowered_package(&[("main.kio", &source)]);
+            let (checked, _) = check_retained_success(&package);
+            validate_substituted_package(checked.substituted()).unwrap();
+        }
+    }
+
+    #[test]
+    fn type_application_exposes_the_same_scheme_through_a_transparent_alias() {
+        let instantiated = "__either__[__Type__][__Diagnostic_text__][__Type__](
+            __type_instantiate__(ct, __term_type__(ct, f), t),
+            .(ty: __Type__) { ty },
+            .(_err: __Diagnostic_text__) -> __Type__ { __type_unit__(ct) }
+        )";
+        for (scheme, pattern_source) in [
+            ("[Y] Y -> Y", "t"),
+            ("Alias", "t"),
+            ("Alias", "__term_type__(ct, g)"),
+            ("Alias", instantiated),
+        ] {
+            for (setup, output, result, implement) in [
+                ("", "__Checked_term__", "term", "impl check_impl"),
+                (
+                    "fills: __Fill_ctx__,",
+                    "(__Checked_term__ & __Fill_ctx__)",
+                    "(term, fills)",
+                    "impl(fills) check_impl;",
+                ),
+            ] {
+                for (expected, expression) in [
+                    (". -> .", "__term_type_app__(ct, g, __type_unit__(ct))"),
+                    (".", "__either__[__Type__][__Diagnostic_text__][__Checked_term__](
+                        __type_instantiate__(ct, __term_type__(ct, g), __type_unit__(ct)),
+                        .(_ty: __Type__) { __term_unit__(ct) },
+                        .(err: __Diagnostic_text__) -> __Checked_term__ { __macro_error__(ct, err) }
+                    )"),
+                    (". -> .", "__either__[__Checked_term__][. | __Diagnostic_text__][__Checked_term__](
+                        __term_specialize__(ct, g, pattern, __type_arrow__(ct, __type_unit__(ct), __type_unit__(ct))),
+                        .(ok: __Checked_term__) { ok },
+                        .(_err: . | __Diagnostic_text__) -> __Checked_term__ {
+                            __macro_error__(ct, __\"specialization failed\"__(ct))
+                        }
+                    )"),
+                ] {
+                    let source = format!(
+                        "mod main;
+                         import __comptime__;
+                         import __intrinsics__;
+                         pub type Alias = [Y] Y -> Y;
+                         pure fn check_impl(ct: __Comptime__, {setup} f: __Checked_term__, _result: .) -> {output} {{
+                           let t = __reflect_type__(ct)[{scheme}];
+                           let g = __term_type_app__(ct, f, t);
+                           let pattern = __snd__[.][__Type__](__type_forall_prefix_fold__(ct)[.](
+                               {pattern_source}, (), .(_state: ., _binder: __Type_var__) {{ () }}
+                           ));
+                           let term = {expression};
+                           {result}
+                         }}
+                         pub type Poly = [X] X;
+                         macro same : Poly -> [T] T {{ {implement} }}
+                         pub fn run(id: Poly) -> ({expected}) {{ same(id) }}"
+                    );
+                    let package = lowered_package(&[("main.kio", &source)]);
+                    let (checked, _) = check_retained_success(&package);
+                    validate_substituted_package(checked.substituted()).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn term_specialize_recognizes_complete_types_independently_of_declaration_order() {
+        for (before, after, operand, argument) in [
+            ("pub host type Later;", "", "constructor", "Later"),
+            ("", "pub host type Later;", "constructor", "Later"),
+            ("", "", "__reflect_type__(ct)[__Type__]", "."),
+            (
+                "pub host type Later;",
+                "",
+                "__reflect_type__(ct)[Later]",
+                ".",
+            ),
+        ] {
+            for (setup, output, result, implement) in [
+                ("", "__Checked_term__", "term", "impl check_impl"),
+                (
+                    "fills: __Fill_ctx__,",
+                    "(__Checked_term__ & __Fill_ctx__)",
+                    "(term, fills)",
+                    "impl(fills) check_impl;",
+                ),
+            ] {
+                let source = format!(
+                "mod main;
+                 import __comptime__;
+                 import __intrinsics__;
+                 {before}
+                 pure fn check_impl(ct: __Comptime__, {setup} constructor: __Type__,
+                                    f: __Checked_term__, _result: .) -> {output} {{
+                   let t = {operand};
+                   let pattern = __snd__[.][__Type__](__type_forall_prefix_fold__(ct)[.](
+                       __term_type__(ct, f), (), .(_state: ., _binder: __Type_var__) {{ () }}
+                   ));
+                   let term = __either__[__Checked_term__][. | __Diagnostic_text__][__Checked_term__](
+                     __term_specialize__(ct, f, pattern, __type_arrow__(ct, t, t)),
+                     .(_ok: __Checked_term__) -> __Checked_term__ {{ __term_unit__(ct) }},
+                     .(_err: . | __Diagnostic_text__) -> __Checked_term__ {{
+                         __macro_error__(ct, __\"identical types did not match\"__(ct))
+                     }}
+                   );
+                   {result}
+                 }}
+                 pub type Poly = [X] X -> X;
+                 macro same : [C] Poly -> [T] T {{ {implement} }}
+                 {after}
+                 pub fn run(id: Poly) {{ same[{argument}](id) }}"
+            );
+                let package = lowered_package(&[("main.kio", &source)]);
+                let (checked, _) = check_retained_success(&package);
+                validate_substituted_package(checked.substituted()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn projected_application_checks_known_heads_without_forcing_opaque_children() {
+        let apply = "__type_apply__(ct, constructor, target)";
+        for (binder, constructor, argument, valid) in [
+            ("[*F]", "Box", apply, false),
+            ("[F]", "Box", apply, true),
+            ("[*F]", "Pair", apply, true),
+            (
+                "[F]",
+                "Box",
+                "__type_apply__(ct, __reflect_type__(ct)[Alias], target)",
+                false,
+            ),
+            (
+                "[F]",
+                "Pair",
+                "__type_apply__(ct, __type_apply__(ct, constructor, __reflect_type__(ct)[Cross[Unary[.]]]), target)",
+                true,
+            ),
+            (
+                "[F]",
+                "Box",
+                "__term_type__(ct, __term_type_app__(ct, __term_type_app__(ct, g, __reflect_type__(ct)[Cross[Unary[.]]]), target))",
+                true,
+            ),
+            (
+                "[F]",
+                "Box",
+                "__term_type__(ct, __term_type_app__(ct, _clause, __reflect_type__(ct)[Cross[Unary[.]]]))",
+                true,
+            ),
+            (
+                "[F]",
+                "Box",
+                "__type_product__(ct, __reflect_type__(ct)[Cross[Unary[.]]], target)",
+                true,
+            ),
+            (
+                "[F]",
+                "Box",
+                "__type_product__(ct, __reflect_type__(ct)[Cross[Pair[.]]], target)",
+                true,
+            ),
+            (
+                "[F]",
+                "Box",
+                "__type_product__(ct, __reflect_type__(ct)[[*X] Callable], target)",
+                true,
+            ),
+        ] {
+            let head = if constructor == "Box" {
+                "[*C]"
+            } else {
+                "[**C]"
+            };
+            let source = format!(
+                "mod main;
+                 import __comptime__;
+                 pub host type Box[A];
+                 pub host type Pair[A][B];
+                 pub type Unary[E] = Pair[E];
+                 pub type Alias = .;
+                 pub type Callable = . -> .;
+                 pub type {{ Cross[*F]: [A] F[A] -> F[A] {{ pub mk; pub get }} }}
+                 pub type Poly = {binder} . -> .;
+                 pub type Other = [X][Y] X -> Y;
+                 pure fn probe_impl(ct: __Comptime__, fills: __Fill_ctx__,
+                                    constructor: __Type__, target: __Type__,
+                                    f: __Checked_term__, g: __Checked_term__,
+                                    _clause: __Checked_term__)
+                   -> __Checked_term__ & __Fill_ctx__ {{
+                   let t = {argument};
+                   let observed = __comptime_if_then_else__(ct)[__Checked_term__](
+                     __type_is_product_root__(ct, __term_type__(ct, __term_type_app__(ct, f, t))),
+                     .() -> __Checked_term__ {{ __macro_error__(ct, __\"unexpected product\"__(ct)) }},
+                     .() -> __Checked_term__ {{ __term_unit__(ct) }}
+                   );
+                   (observed, __fill__(ct, fills, target, __type_unit__(ct)))
+                 }}
+                 macro probe : {head}[T] Poly -> Other -> ([X] X -> T) -> T {{ impl(fills) probe_impl; }}
+                 host fn unknown[T]() -> T;
+                 pub fn run(f: Poly, g: Other) {{ let _inspected = probe[{constructor}](f)(g)(.[Y](_v: Y) {{ unknown() }}); (); }}"
+            );
+            let package = lowered_package(&[("main.kio", &source)]);
+            if valid {
+                let (checked, _) = check_retained_success(&package);
+                validate_substituted_package(checked.substituted()).unwrap();
+            } else {
+                let (error, _) = check_retained_error_with_scope(&package);
+                assert!(matches!(error, Error::Macro(_)), "{error:?}");
+            }
+        }
     }
 
     #[test]

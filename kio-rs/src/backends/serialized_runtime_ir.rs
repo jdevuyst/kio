@@ -2880,11 +2880,11 @@ mod tests {
         full_prime_modules(&[
             (
                 "macro_util.kio",
-                include_str!("../../../test-data/poc/macros/workdir/macro_util.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/macro_util.kio"),
             ),
             (
                 "row_macros.kio",
-                include_str!("../../../test-data/poc/macros/workdir/row_macros.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/row_macros.kio"),
             ),
             ("x/main.kio", src),
         ])

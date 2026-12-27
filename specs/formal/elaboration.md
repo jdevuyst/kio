@@ -1269,6 +1269,29 @@ produces ordinary value operands for § 7.4 and is fully consumed with that
 call. Each purely syntactic form has a desugar rule before typing. The set of
 surface-only forms is finite and enumerated; the rules cover every one.
 
+**Preserving exported parameter names.** A macro expansion or an operator
+can refer to a function in the same module whose name is also a parameter
+of the caller. Renaming that parameter keeps the reference unambiguous.
+When the rename would change the public signature, the
+[compiler](../../kio-rs/src/pass/substitute/exports.rs) puts the renamed
+body in a private function immediately before the public one. The two
+functions have the same purity. The private name is fresh for the module,
+including the parameters of the public function, so the new call cannot
+capture a reference or be captured by a parameter.
+
+The public function gives distinct names to binders that share a spelling
+across groups. This lets the body refer to every position, even if a later
+parameter hid an earlier one in the original body. It applies each
+group of type arguments and values to the private function in order.
+Inductively, after each application, every bound parameter denotes the
+value or type supplied at its position. An empty group consumes Unit.
+A wildcard binds nothing, so the private function can take Unit in that
+position even when the public argument has another type. The caller still
+evaluates that argument once in its original position. After the final
+group the private body therefore runs with the same bindings and makes
+the same host calls. This argument concerns binding and evaluation order.
+It makes no claim about execution cost or a fixed fuel budget.
+
 **Corollary (Core guarantees for a validated result).** The standalone
 Prime checker validates the assembled package, including its type derivations
 and the declaration restrictions on recursive definitions. For an accepted

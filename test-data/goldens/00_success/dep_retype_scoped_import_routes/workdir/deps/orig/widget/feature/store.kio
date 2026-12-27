@@ -1,0 +1,5 @@
+mod feature/store;
+
+pub(feature) type { Token: . { pub mk; pub get } }
+
+pub(feature) fn identity(value: Token) -> Token { value }

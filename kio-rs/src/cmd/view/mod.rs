@@ -421,8 +421,8 @@ mod tests {
     fn adding_a_package_above_a_standalone_module_changes_its_expected_name() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let items = root.join("items");
-        fs::create_dir(&items).unwrap();
+        let items = root.join("src/items");
+        fs::create_dir_all(&items).unwrap();
         let file = items.join("line.kio");
         fs::write(&file, "mod line;\n\npub pure fn amount() -> . { () }\n").unwrap();
         let mut reading = Reading::open(&file, None, true).unwrap();
@@ -484,8 +484,9 @@ mod tests {
     #[test]
     fn restored_import_refreshes_even_when_its_text_matches_the_previous_scan() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("main.kio");
-        let imported = dir.path().join("rates.kio");
+        fs::create_dir(dir.path().join("src")).unwrap();
+        let path = dir.path().join("src/main.kio");
+        let imported = dir.path().join("src/rates.kio");
         let rates = "mod rates; pub pure fn currency() -> . { () }";
         fs::write(dir.path().join("shop.pkg.kio"), "pkg shop; bridge { main }").unwrap();
         fs::write(
@@ -510,10 +511,11 @@ mod tests {
     #[test]
     fn an_earlier_error_restored_before_the_next_poll_is_seen_again() {
         let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("src")).unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let path = root.join("main.kio");
-        let first = root.join("aaa.kio");
-        let later = root.join("bbb.kio");
+        let path = root.join("src/main.kio");
+        let first = root.join("src/aaa.kio");
+        let later = root.join("src/bbb.kio");
         fs::write(root.join("shop.pkg.kio"), "pkg shop;").unwrap();
         fs::write(&path, "mod main;").unwrap();
         fs::write(&first, "mod ;").unwrap();
@@ -650,25 +652,28 @@ build {
     #[cfg(unix)]
     #[test]
     fn only_reached_manifests_can_change_the_first_error() {
-        for (module, reached) in [("aaa", false), ("zzz", true)] {
+        for (pkg, reached) in [("zzz", false), ("aaa", true)] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
-            let manifest = root.join("pkg.pkg.kio");
+            let manifest = root.join(format!("{pkg}.pkg.kio"));
             fs::write(
                 &manifest,
-                r#"pkg pkg;
-build { target js { out "out/js/"; }; target rust { out "out/rs/"; } }
-"#,
+                format!(
+                    r#"pkg {pkg};
+build {{ target js {{ out "out/js/"; }}; target rust {{ out "out/rs/"; }} }}
+"#
+                ),
             )
             .unwrap();
-            let broken = root.join(format!("{module}.kio"));
-            fs::write(&broken, format!("mod {module}; fn bad( {{")).unwrap();
+            fs::create_dir(root.join("src")).unwrap();
+            let broken = root.join("src/broken.kio");
+            fs::write(&broken, "mod broken; fn bad( {").unwrap();
             fs::create_dir_all(root.join("out/js")).unwrap();
             let mut reading = Reading::open(&manifest, None, true).unwrap();
             assert!(reading.doc.failure.is_some());
             assert!(!reading.refresh().unwrap());
             std::os::unix::fs::symlink("js", root.join("out/rs")).unwrap();
-            assert_eq!(reading.refresh().unwrap(), reached, "{module}");
+            assert_eq!(reading.refresh().unwrap(), reached, "{pkg}");
             assert_eq!(
                 reading
                     .page
@@ -684,9 +689,10 @@ build { target js { out "out/js/"; }; target rust { out "out/rs/"; } }
     #[test]
     fn macro_details_show_the_result_and_documentation_once() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("main.kio");
+        fs::create_dir(dir.path().join("src")).unwrap();
+        let path = dir.path().join("src/main.kio");
         fs::write(dir.path().join("shop.pkg.kio"), "pkg shop; bridge { main }").unwrap();
-        fs::write(dir.path().join("helpers.kio"), concat!(
+        fs::write(dir.path().join("src/helpers.kio"), concat!(
             "mod helpers;\nimport __comptime__;\n",
             "pure fn expand(_ct: __Comptime__, _ty: __Type__, x: __Checked_term__) -> __Checked_term__ { x }\n",
             "/// Return the input.\n",
@@ -713,14 +719,15 @@ build { target js { out "out/js/"; }; target rust { out "out/rs/"; } }
     #[test]
     fn nominal_hover_keeps_the_definition_and_its_documentation() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("main.kio");
+        fs::create_dir(dir.path().join("src")).unwrap();
+        let path = dir.path().join("src/main.kio");
         fs::write(
             dir.path().join("shop.pkg.kio"),
             "pkg shop; bridge { main; helpers }",
         )
         .unwrap();
         fs::write(
-            dir.path().join("helpers.kio"),
+            dir.path().join("src/helpers.kio"),
             "mod helpers;\n/// A pair of units.\npub type Pair = . & .;\n",
         )
         .unwrap();
@@ -746,8 +753,9 @@ build { target js { out "out/js/"; }; target rust { out "out/rs/"; } }
     #[test]
     fn replacing_files_and_editing_imports_refresh_the_whole_page() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("main.kio");
-        let imported = dir.path().join("rates.kio");
+        fs::create_dir(dir.path().join("src")).unwrap();
+        let path = dir.path().join("src/main.kio");
+        let imported = dir.path().join("src/rates.kio");
         fs::write(dir.path().join("shop.pkg.kio"), "pkg shop; bridge { main }").unwrap();
         let rate = |name: &str| {
             fs::write(

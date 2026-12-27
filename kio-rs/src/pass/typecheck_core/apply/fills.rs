@@ -8694,6 +8694,103 @@ impl ProjectedType {
         self.closed.as_deref()
     }
 
+    // A mixed type may contain opaque goals, so it cannot be unfolded as
+    // a whole. Expand aliases in the closed member before composing the
+    // structural view. Leave the exact recipe and its application head alone.
+    fn specialization_member<'a>(
+        &'a self,
+        peer: &Self,
+        ctx: &crate::normalization::EvalCtx<'_>,
+    ) -> std::borrow::Cow<'a, crate::pass::typecheck_core::ScopedType> {
+        use std::borrow::Cow;
+        if peer.closed_reflected().is_some() {
+            return Cow::Borrowed(&self.specialization);
+        }
+        self.unfolded_specialization(ctx)
+    }
+
+    fn expanded_carrier(
+        &self,
+        ctx: &crate::normalization::EvalCtx<'_>,
+    ) -> Option<(
+        crate::pass::typecheck_core::ScopedType,
+        crate::normalization::ReflectedType,
+    )> {
+        let closed = self.closed_reflected()?;
+        let expanded = crate::normalization::unfold_reflected_carrier(closed, ctx);
+        if std::ptr::eq(expanded.as_type(), closed.as_type()) {
+            return None;
+        }
+        let ty = crate::ast::convert_type::<crate::ast::UncheckedPrime, crate::ast::Lowered>(
+            expanded.as_type(),
+        );
+        let scoped = self.specialization.projected_closed_peer(
+            crate::pass::typecheck_core::InternedType::fresh_canonical(ty),
+        );
+        Some((scoped, expanded))
+    }
+
+    fn unfolded_specialization(
+        &self,
+        ctx: &crate::normalization::EvalCtx<'_>,
+    ) -> std::borrow::Cow<'_, crate::pass::typecheck_core::ScopedType> {
+        use std::borrow::Cow;
+        match self.expanded_carrier(ctx) {
+            Some((scoped, _)) => Cow::Owned(scoped),
+            None => Cow::Borrowed(&self.specialization),
+        }
+    }
+
+    // Substitution can expose an alias for a new forall. Open its binders
+    // on the same carrier as reflection, keeping the original recipe for
+    // the independent check after all fills have been resolved.
+    fn structural_view(
+        &self,
+        ctx: &crate::normalization::EvalCtx<'_>,
+    ) -> std::borrow::Cow<'_, Self> {
+        use std::borrow::Cow;
+        let Some((specialization, expanded)) = self.expanded_carrier(ctx) else {
+            return Cow::Borrowed(self);
+        };
+        Cow::Owned(Self {
+            specialization,
+            closed: crate::normalization::ProjectedReflection::closed(Some(expanded))
+                .with_original_from(&self.closed),
+            ..self.clone()
+        })
+    }
+
+    fn instantiation_scheme(&self) -> &crate::pass::typecheck_core::ScopedType {
+        if matches!(self.ty.ty().as_type(), crate::ast::Type::Path { .. }) {
+            &self.specialization
+        } else {
+            &self.ty
+        }
+    }
+
+    // A partially applied path can already contain aliases. Only unfold
+    // its arguments here. Changing the constructor itself could turn an
+    // invalid extra application into a valid one.
+    fn specialization_path_head<'a>(
+        &'a self,
+        peer: &Self,
+        ctx: &crate::normalization::EvalCtx<'_>,
+    ) -> std::borrow::Cow<'a, crate::pass::typecheck_core::ScopedType> {
+        use crate::ast::Type;
+        let original = self.specialization.ty().as_type();
+        if let Type::Path { segments, args, .. } = original
+            && !args.is_empty()
+        {
+            let member = self.specialization_member(peer, ctx);
+            if let Type::Path { segments: head, .. } = member.ty().as_type()
+                && head == segments
+            {
+                return member;
+            }
+        }
+        std::borrow::Cow::Borrowed(&self.specialization)
+    }
+
     fn specialization_root_is_unresolved(&self) -> bool {
         matches!(
             self.specialization.ty().as_type(),
@@ -8803,6 +8900,26 @@ impl ProjectedValue {
             ProjectedValueKind::CheckedRecipe(recipe) => &recipe.ty,
         };
         ty.matches_proof(proof).then_some(ty)
+    }
+
+    // A reflected type can name an alias until an operation inspects its
+    // structure. Keep the unapplied path for construction and arity checks.
+    pub(crate) fn for_type_observation(
+        &self,
+        proof: &MarkedComptimeProof,
+        ctx: &crate::normalization::EvalCtx<'_>,
+    ) -> Option<std::borrow::Cow<'_, Self>> {
+        use std::borrow::Cow;
+        let ProjectedValueKind::Type(ty) = &self.0 else {
+            return None;
+        };
+        if !ty.matches_proof(proof) {
+            return None;
+        }
+        Some(match ty.structural_view(ctx) {
+            Cow::Borrowed(_) => Cow::Borrowed(self),
+            Cow::Owned(ty) => Cow::Owned(Self(ProjectedValueKind::Type(ty))),
+        })
     }
 
     pub(crate) fn observation_is_known(
@@ -10260,6 +10377,19 @@ fn merged_projected_reflection(
     )
 }
 
+// Term constructors inspect an outer shape. Resolve aliases only after
+// authentication and retain the exact operand for checking the finished term.
+fn authenticated_structural_type(
+    ctx: &crate::normalization::EvalCtx<'_>,
+    proof: &MarkedComptimeProof,
+    value: &Value,
+    peer: &ProjectedType,
+    helper: &str,
+) -> Result<ProjectedType, crate::error::Error> {
+    let ty = authenticated_projected_type_operand(proof, value, peer, helper)?;
+    Ok(ty.structural_view(ctx).into_owned())
+}
+
 fn authenticated_projected_type_operand(
     proof: &MarkedComptimeProof,
     value: &Value,
@@ -10379,6 +10509,7 @@ fn first_projected_type<'a>(
 }
 
 fn projected_binary_type(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     left: &Value,
     right: &Value,
@@ -10408,8 +10539,8 @@ fn projected_binary_type(
             )
         })?;
     let specialization = left
-        .specialization
-        .projected_binary_peer(&right.specialization, kind, span)
+        .specialization_member(&right, ctx)
+        .projected_binary_peer(&right.specialization_member(&left, ctx), kind, span)
         .ok_or_else(|| {
             crate::error::Error::macro_error(
                 span,
@@ -10430,31 +10561,34 @@ fn projected_binary_type(
 }
 
 pub(crate) fn projected_type_product(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     left: &Value,
     right: &Value,
 ) -> Result<ProjectedValue, crate::error::Error> {
-    projected_binary_type(proof, left, right, "__type_product__", |_| {
+    projected_binary_type(ctx, proof, left, right, "__type_product__", |_| {
         crate::pass::typecheck_core::ScopedTypeBinaryKind::Product
     })
 }
 
 pub(crate) fn projected_type_sum(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     left: &Value,
     right: &Value,
 ) -> Result<ProjectedValue, crate::error::Error> {
-    projected_binary_type(proof, left, right, "__type_sum__", |_| {
+    projected_binary_type(ctx, proof, left, right, "__type_sum__", |_| {
         crate::pass::typecheck_core::ScopedTypeBinaryKind::Sum
     })
 }
 
 pub(crate) fn projected_type_arrow(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     params: &Value,
     result: &Value,
 ) -> Result<ProjectedValue, crate::error::Error> {
-    projected_binary_type(proof, params, result, "__type_arrow__", |domain| {
+    projected_binary_type(ctx, proof, params, result, "__type_arrow__", |domain| {
         crate::pass::typecheck_core::ScopedTypeBinaryKind::Function {
             abi_arity: usize::from(!matches!(
                 domain.specialization.ty().as_type(),
@@ -10465,6 +10599,7 @@ pub(crate) fn projected_type_arrow(
 }
 
 pub(crate) fn projected_type_apply(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     head: &Value,
     argument: &Value,
@@ -10497,8 +10632,8 @@ pub(crate) fn projected_type_apply(
         )
     })?;
     let specialization = head
-        .specialization
-        .projected_path_apply(&argument.specialization)
+        .specialization_path_head(&argument, ctx)
+        .projected_path_apply(&argument.specialization_member(&head, ctx))
         .ok_or_else(|| {
             crate::error::Error::macro_error(
                 span,
@@ -10521,6 +10656,7 @@ pub(crate) fn projected_type_apply(
 }
 
 pub(crate) fn projected_type_instantiate(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     scheme: &Value,
     argument: &Value,
@@ -10537,38 +10673,31 @@ pub(crate) fn projected_type_instantiate(
     let mut operands = [scheme, argument];
     align_projected_type_operands(&mut operands)?;
     let [scheme, argument] = operands;
-    let crate::ast::Type::Forall { param, .. } = scheme.specialization.ty().as_type() else {
-        return Ok(ProjectedTypeInstantiationOutcome::Diagnostic(format!(
-            "__type_instantiate__ expected a forall type, got `{}`",
-            crate::pass::typecheck_core::display_type(scheme.specialization.ty().as_type())
-        )));
-    };
-    if param.effective_kind().arity() > 0
-        && !matches!(
-            argument.specialization.ty().as_type(),
-            crate::ast::Type::Path { .. }
-        )
-    {
-        return Ok(ProjectedTypeInstantiationOutcome::Diagnostic(format!(
-            "__type_instantiate__ cannot substitute structural type `{}` for higher-kinded binder `{}`",
-            crate::pass::typecheck_core::display_type(argument.specialization.ty().as_type()),
-            param.name
-        )));
-    }
+    let scheme = scheme.structural_view(ctx).into_owned();
     let span = scheme.ty.ty().span();
-    let Some(ty) = scheme.ty.projected_instantiate_forall(&argument.ty) else {
-        return Err(crate::error::Error::macro_error(
-            span,
-            "__type_instantiate__ could not preserve the exact projected scope",
-        ));
-    };
     let Some(specialization) = scheme
         .specialization
         .projected_instantiate_forall(&argument.specialization)
     else {
+        let ty = scheme.specialization.ty().as_type();
+        let arg = argument.specialization.ty().as_type();
+        if let Err(reason) = crate::pass::typecheck_core::reflected_binder(ty, arg) {
+            return Ok(ProjectedTypeInstantiationOutcome::Diagnostic(
+                reason.diagnostic(ty, arg),
+            ));
+        }
         return Err(crate::error::Error::macro_error(
             span,
             "__type_instantiate__ could not preserve its specialization snapshot",
+        ));
+    };
+    let Some(ty) = scheme
+        .instantiation_scheme()
+        .projected_instantiate_forall(&argument.ty)
+    else {
+        return Err(crate::error::Error::macro_error(
+            span,
+            "__type_instantiate__ could not preserve the exact projected scope",
         ));
     };
     let closed = merged_projected_reflection(&scheme, &argument, &specialization)?;
@@ -10728,6 +10857,7 @@ pub(crate) fn projected_type_forall_finish(
 }
 
 pub(crate) fn projected_term_type_app(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     term: &Value,
     argument: &Value,
@@ -10747,9 +10877,27 @@ pub(crate) fn projected_term_type_app(
     let [term] = recipes;
     let [argument] = types;
     let span = term.ty.ty.ty().span();
-    let ty = term
-        .ty
-        .ty
+    let scheme = term.ty.structural_view(ctx);
+    if let crate::ast::Type::Forall { param, .. } = scheme.specialization.ty().as_type() {
+        let matches = if let Some(closed) = argument.closed_reflected() {
+            crate::normalization::reflected_argument_fits(param, closed, ctx)
+        } else {
+            crate::normalization::reflected_kinds_fit(
+                param,
+                argument.specialization.ty().as_type(),
+                &argument.closed.environment(),
+                ctx,
+            )
+        };
+        if !matches {
+            return Err(crate::error::Error::macro_error(
+                span,
+                "__term_type_app__ received a type argument of the wrong kind",
+            ));
+        }
+    }
+    let ty = scheme
+        .instantiation_scheme()
         .projected_instantiate_forall(&argument.ty)
         .ok_or_else(|| {
             crate::error::Error::macro_error(
@@ -10757,17 +10905,16 @@ pub(crate) fn projected_term_type_app(
                 "__term_type_app__ expected a forall term and a compatible type argument",
             )
         })?;
-    let specialization = term
-        .ty
+    let specialization = scheme
         .specialization
-        .projected_instantiate_forall(&argument.specialization)
+        .projected_instantiate_forall(&argument.specialization_member(&scheme, ctx))
         .ok_or_else(|| {
             crate::error::Error::macro_error(
                 span,
                 "__term_type_app__ could not preserve its specialization scope",
             )
         })?;
-    let closed = merged_projected_reflection(&term.ty, &argument, &specialization)?;
+    let closed = merged_projected_reflection(&scheme, &argument, &specialization)?;
     let producers = term.ty.producers.union(&argument.producers);
     let result = ProjectedType {
         seal: term.ty.seal.clone(),
@@ -10790,6 +10937,7 @@ pub(crate) fn projected_term_type_app(
 }
 
 pub(crate) fn projected_intrinsic_injection(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     sum_type: &Value,
     value: &Value,
@@ -10802,7 +10950,7 @@ pub(crate) fn projected_intrinsic_injection(
         )
     })?;
     let sum_type =
-        authenticated_projected_type_operand(proof, sum_type, peer, "projected sum injection")?;
+        authenticated_structural_type(ctx, proof, sum_type, peer, "projected sum injection")?;
     let payload_type = sum_type
         .structural_child(if left {
             ProjectedTypeEdge::SumLeft
@@ -11038,6 +11186,7 @@ fn projected_function_parameter_types(
 }
 
 pub(crate) fn projected_term_fn_parameter_types(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     function_type: &Value,
 ) -> Result<Vec<ProjectedValue>, crate::error::Error> {
@@ -11048,7 +11197,7 @@ pub(crate) fn projected_term_fn_parameter_types(
         )
     })?;
     let function_type =
-        authenticated_projected_type_operand(proof, function_type, peer, "__term_fn__")?;
+        authenticated_structural_type(ctx, proof, function_type, peer, "__term_fn__")?;
     projected_function_parameter_types(&function_type).map(|params| {
         params
             .into_iter()
@@ -11058,6 +11207,7 @@ pub(crate) fn projected_term_fn_parameter_types(
 }
 
 pub(crate) fn projected_term_fn(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     function_type: &Value,
     names: Vec<String>,
@@ -11070,7 +11220,7 @@ pub(crate) fn projected_term_fn(
         )
     })?;
     let function_type =
-        authenticated_projected_type_operand(proof, function_type, peer, "__term_fn__")?;
+        authenticated_structural_type(ctx, proof, function_type, peer, "__term_fn__")?;
     let params = projected_function_parameter_types(&function_type)?;
     if names.len() != params.len() {
         return Err(crate::error::Error::macro_error(
@@ -11210,6 +11360,7 @@ pub(crate) fn projected_intrinsic_pair(
 }
 
 pub(crate) fn projected_intrinsic_product_projection(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     product_type: &Value,
     value: &Value,
@@ -11221,7 +11372,8 @@ pub(crate) fn projected_intrinsic_product_projection(
             "projected product projection had no projected operand",
         )
     })?;
-    let product_type = authenticated_projected_type_operand(
+    let product_type = authenticated_structural_type(
+        ctx,
         proof,
         product_type,
         peer,
@@ -11266,6 +11418,7 @@ pub(crate) fn projected_intrinsic_product_projection(
 }
 
 pub(crate) fn projected_term_call(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     function_type: &Value,
     function: &Value,
@@ -11278,7 +11431,7 @@ pub(crate) fn projected_term_call(
         )
     })?;
     let function_type =
-        authenticated_projected_type_operand(proof, function_type, peer, "__term_call__")?;
+        authenticated_structural_type(ctx, proof, function_type, peer, "__term_call__")?;
     let function =
         authenticated_projected_recipe_operand(proof, function, &function_type, "__term_call__")?;
     let parameter = function_type
@@ -11316,6 +11469,7 @@ pub(crate) fn projected_term_call(
 }
 
 pub(crate) fn projected_intrinsic_absurd(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     bottom: &Value,
     result_type: &Value,
@@ -11336,7 +11490,7 @@ pub(crate) fn projected_intrinsic_absurd(
     let [bottom] = recipes;
     let [result] = types;
     if !matches!(
-        bottom.ty.specialization.ty().as_type(),
+        bottom.ty.structural_view(ctx).specialization.ty().as_type(),
         crate::ast::Type::Bottom { .. }
     ) {
         return Err(crate::error::Error::macro_error(
@@ -11364,7 +11518,48 @@ pub(crate) struct ProjectedEitherPrepared {
     right_name: String,
 }
 
+fn projected_either_header(
+    ctx: &crate::normalization::EvalCtx<'_>,
+    proof: &MarkedComptimeProof,
+    [sum_type, result_type, value]: [&Value; 3],
+    peer: &ProjectedType,
+    [left_name, right_name]: [String; 2],
+) -> Result<ProjectedEitherPrepared, crate::error::Error> {
+    let sum_type =
+        authenticated_structural_type(ctx, proof, sum_type, peer, "__intrinsic_either__")?;
+    let result_type = authenticated_projected_type_operand(
+        proof,
+        result_type,
+        &sum_type,
+        "__intrinsic_either__",
+    )?;
+    let value =
+        authenticated_projected_recipe_operand(proof, value, &sum_type, "__intrinsic_either__")?;
+    Ok(ProjectedEitherPrepared {
+        sum_type,
+        result_type,
+        value,
+        left_name,
+        right_name,
+    })
+}
+
+// A callback can be the first place a recipe from the caller appears.
+// Use the names already bound in the two bodies. Neither callback runs again.
+pub(crate) fn projected_either_from_callbacks(
+    ctx: &crate::normalization::EvalCtx<'_>,
+    proof: &MarkedComptimeProof,
+    header: [&Value; 3],
+    names: [String; 2],
+    [left, right]: [&Value; 2],
+) -> Result<ProjectedValue, crate::error::Error> {
+    let peer = first_projected_type([left, right]).expect("one callback returned a projected term");
+    let prepared = projected_either_header(ctx, proof, header, peer, names)?;
+    projected_intrinsic_either_finish(proof, prepared, left, right)
+}
+
 pub(crate) fn projected_intrinsic_either_prepare(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
     sum_type: &Value,
     result_type: &Value,
@@ -11378,16 +11573,19 @@ pub(crate) fn projected_intrinsic_either_prepare(
             "__intrinsic_either__ projected dispatch had no projected operand",
         )
     })?;
-    let sum_type =
-        authenticated_projected_type_operand(proof, sum_type, peer, "__intrinsic_either__")?;
-    let result_type = authenticated_projected_type_operand(
-        proof,
+    let ProjectedEitherPrepared {
+        sum_type,
         result_type,
-        &sum_type,
-        "__intrinsic_either__",
+        value,
+        left_name,
+        right_name,
+    } = projected_either_header(
+        ctx,
+        proof,
+        [sum_type, result_type, value],
+        peer,
+        [left_name, right_name],
     )?;
-    let value =
-        authenticated_projected_recipe_operand(proof, value, &sum_type, "__intrinsic_either__")?;
     let mut recipes = [value];
     let mut types = [sum_type, result_type];
     align_projected_recipe_operands(&mut recipes, &mut types)?;
@@ -11474,25 +11672,24 @@ pub(crate) fn projected_intrinsic_either_finish(
 }
 
 pub(crate) fn specialize_projected_term(
+    ctx: &crate::normalization::EvalCtx<'_>,
     proof: &MarkedComptimeProof,
-    term: &ProjectedValue,
+    term: &Value,
     pattern: &Value,
     target: &Value,
     on_undetermined: impl Fn(),
 ) -> Result<ProjectedSpecializationOutcome, crate::error::Error> {
-    let ProjectedValueKind::CheckedRecipe(recipe) = &term.0 else {
-        return Err(crate::error::Error::macro_error(
+    let peer = first_projected_type([term, pattern, target]).ok_or_else(|| {
+        crate::error::Error::macro_error(
             crate::span::Span::new(0, 0),
-            "__term_specialize__ expected a projected checked term",
-        ));
-    };
+            "__term_specialize__ projected dispatch had no projected operand",
+        )
+    })?;
+    let mut recipe =
+        authenticated_projected_recipe_operand(proof, term, peer, "__term_specialize__")?;
+    recipe.ty = recipe.ty.structural_view(ctx).into_owned();
+    let recipe = &recipe;
     let span = recipe.ty.ty.ty().span();
-    if !recipe.matches_proof(proof) {
-        return Err(crate::error::Error::macro_error(
-            span,
-            "__term_specialize__ received a checked term from another invocation",
-        ));
-    }
     let mut cursor = recipe.ty.clone();
     let mut binders = Vec::new();
     let mut params = Vec::new();
@@ -11558,15 +11755,30 @@ pub(crate) fn specialize_projected_term(
         .map(|param| (param.name.clone(), param.effective_kind(), None))
         .collect::<Vec<_>>();
     let pattern_scope = pattern
-        .specialization
+        .unfolded_specialization(ctx)
         .projected_reflection_rebind(&std::collections::HashMap::new(), &solver_bindings)
         .expect("authenticated specialization aliases preserve original lexical permissions");
+    let target_scope = target.unfolded_specialization(ctx);
+    // Lexical variables are handled by each aligned scope, never by
+    // looking up a similarly spelled declaration in the evaluator.
+    let environment = Default::default();
+    let heads = crate::normalization::ReflectedHeads::new(ctx, &environment);
+    let context = match context.with_reflected_heads([&pattern_scope, &target_scope], |segments| {
+        heads.kind(segments)
+    }) {
+        Ok(context) => context,
+        Err(error) => {
+            return Ok(ProjectedSpecializationOutcome::Diagnostic(
+                error.diagnostic().message.clone(),
+            ));
+        }
+    };
     let arguments = match crate::pass::typecheck_core::solve_scoped_specialization_by_name(
         &params,
         &pattern_scope,
-        &target.specialization,
+        &target_scope,
         span,
-        context,
+        &context,
         Some(&mismatch),
     ) {
         Ok(crate::pass::typecheck_core::IsolatedSpecialization::Matched(arguments)) => arguments,
@@ -11597,13 +11809,16 @@ pub(crate) fn specialize_projected_term(
             contains_focus: false,
             producers: all_producers.clone(),
         };
-        let Some(exact) = specialized.ty.ty.projected_instantiate_forall(&argument.ty) else {
+        let scheme = &specialized.ty;
+        let Some(exact) = scheme
+            .instantiation_scheme()
+            .projected_instantiate_forall(&argument.ty)
+        else {
             return Ok(ProjectedSpecializationOutcome::Diagnostic(
                 "__term_specialize__ produced an inapplicable type argument".to_owned(),
             ));
         };
-        let Some(canonical) = specialized
-            .ty
+        let Some(canonical) = scheme
             .specialization
             .projected_instantiate_forall(&argument.specialization)
         else {
@@ -11611,7 +11826,7 @@ pub(crate) fn specialize_projected_term(
                 "__term_specialize__ produced an inapplicable canonical type argument".to_owned(),
             ));
         };
-        let closed = merged_projected_reflection(&specialized.ty, &argument, &canonical)?;
+        let closed = merged_projected_reflection(scheme, &argument, &canonical)?;
         specialized = ProjectedCheckedRecipe {
             ty: ProjectedType {
                 seal: specialized.ty.seal.clone(),
@@ -14940,6 +15155,7 @@ mod tests {
             }),
         };
         let call = projected_term_call(
+            &crate::normalization::EvalCtx::new(),
             &proof,
             &crate::normalization::projected_value(ProjectedValue(ProjectedValueKind::Type(
                 function_type.clone(),
@@ -14985,6 +15201,7 @@ mod tests {
         };
         assert!(
             projected_term_call(
+                &crate::normalization::EvalCtx::new(),
                 &proof,
                 &crate::normalization::projected_value(ProjectedValue(ProjectedValueKind::Type(
                     function_type.clone(),
@@ -15013,6 +15230,7 @@ mod tests {
         };
         assert!(
             projected_term_call(
+                &crate::normalization::EvalCtx::new(),
                 &proof,
                 &crate::normalization::projected_value(ProjectedValue(ProjectedValueKind::Type(
                     function_type.clone(),
@@ -15044,6 +15262,7 @@ mod tests {
         );
         assert!(
             projected_type_product(
+                &crate::normalization::EvalCtx::new(),
                 &proof,
                 &crate::normalization::projected_value(ProjectedValue(ProjectedValueKind::Type(
                     projected_type(seal.clone(), left_scope),
@@ -15252,6 +15471,7 @@ mod tests {
         let (proof, sum_type, result_type, scrutinee, left_body, right_body) =
             open_either_reflection_for_test();
         let (prepared, _left_payload, _right_payload) = projected_intrinsic_either_prepare(
+            &crate::normalization::EvalCtx::new(),
             &proof,
             &crate::normalization::projected_value(sum_type),
             &crate::normalization::projected_value(result_type),
@@ -16955,10 +17175,16 @@ mod tests {
                     },
                 ),
             ));
-            let checked = projected_term_call(&proof, &function_type, &function, &argument)
-                .expect("compose the evaluator's projected call recipe")
-                .authenticated_checked_recipe(&proof)
-                .expect("the projected call recipe must keep its invocation proof");
+            let checked = projected_term_call(
+                &crate::normalization::EvalCtx::new(),
+                &proof,
+                &function_type,
+                &function,
+                &argument,
+            )
+            .expect("compose the evaluator's projected call recipe")
+            .authenticated_checked_recipe(&proof)
+            .expect("the projected call recipe must keep its invocation proof");
             let mut checked = ProjectedCheckedResult::Recipe(checked);
             let mut projection = MarkedProjection {
                 seal,

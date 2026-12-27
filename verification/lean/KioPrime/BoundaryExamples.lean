@@ -78,7 +78,7 @@ private def forwarding (ports : Layout) (entries : Code) : IO String := do
 def cases (root : System.FilePath) : IO Unit := do
   for grow in [false, true] do
     let dir := root / s!"forward-{grow}"
-    IO.FS.createDirAll dir
+    IO.FS.createDirAll (dir / "src")
     let extra := if grow then "import extra { fn intercept }\n" else ""
     let plan := if grow then afterAdd else before
     let deps := if grow then both else client
@@ -88,14 +88,14 @@ def cases (root : System.FilePath) : IO Unit := do
     let target ← portName old slot
     let relay ← forwarding uses proxy
     let intercepted ← forwarding old added.code
-    IO.FS.writeFile (dir / "ports.kio") ("mod ports;\n" ++
+    IO.FS.writeFile (dir / "src" / "ports.kio") ("mod ports;\n" ++
       "pub host fn first(x: .) -> .;\npub host fn second(x: .) -> .;\n")
     if grow then
-      IO.FS.writeFile (dir / "extra.kio") ("mod extra;\nimport ports as ops;\n" ++
+      IO.FS.writeFile (dir / "src" / "extra.kio") ("mod extra;\nimport ports as ops;\n" ++
         "pub fn intercept(x: .) -> . { ops." ++ intercepted ++ "(x) }\n")
-    IO.FS.writeFile (dir / "provider.kio") ("mod provider;\n" ++ extra ++
+    IO.FS.writeFile (dir / "src" / "provider.kio") ("mod provider;\n" ++ extra ++
       "import ports as ops;\npub fn send(x: .) -> . { ops." ++ relay ++ "(x) }\n")
-    IO.FS.writeFile (dir / "client.kio") ("mod client;\n" ++ extra ++
+    IO.FS.writeFile (dir / "src" / "client.kio") ("mod client;\n" ++ extra ++
       "import provider { fn send }\nimport ports { fn " ++ target ++ " as expected }\n" ++
       "pub fn probe() -> . { send(()) }\n")
     IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { ports; client }\nbuild { cache (); }\n"

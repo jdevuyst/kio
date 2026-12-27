@@ -228,6 +228,9 @@ more <module> selectors, the package is still checked but the selectors
 are validated against its module set. A selector is either a module
 path (`pkg/utils/string`) or a filename path (`src/utils.kio`).
 
+Without a package file, give all module filenames explicitly. Include
+any modules they import. Kio reads only the named files.
+
 Exit codes (per {base}/specs/exit-codes.md): 0 on success, or 90 if
 --deny-warnings is set and the check reports warnings. Source errors
 return 11–16 and bridge errors return 20. Invalid arguments, unknown
@@ -273,7 +276,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
             return ExitCode::Usage;
         }
     }
-    let cwd = match std::env::current_dir() {
+    let cwd = match std::env::current_dir().and_then(std::fs::canonicalize) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("error: cannot read current directory: {e}");
@@ -309,14 +312,10 @@ fn run_check(
         .filter(|a| a.as_str() != "--deny-warnings")
         .map(|a| crate::cmd::module_selector::parse(a, cwd))
         .collect();
-    // With no positional selector, a directory containing zero `.kio`
-    // files is a usage error — there is nothing to check. With explicit
-    // selectors a missing file is the separate unknown-selector path.
-    if selectors.is_empty()
-        && let Err(code) = error_if_no_kio_files(cwd)
-    {
-        return code;
-    }
+    let inputs = match super::module_selector::inputs(cwd, &selectors) {
+        Ok(inputs) => inputs,
+        Err(code) => return code,
+    };
     // `kio check` only needs the exit code — it discards the typed
     // workspace. `skip_ok = true` lets the orchestrator skip
     // re-typechecking packages whose package-check cache is
@@ -332,7 +331,7 @@ fn run_check(
     // root materialized to compare the live surface against the sealed
     // contract. A package with no sig keeps the cache fast path
     // (open-world: it builds / checks identically).
-    let has_sig = selectors.is_empty() && cwd_has_sig_file(cwd);
+    let has_sig = inputs.has_signature;
     let skip_ok = selectors.is_empty() && crate::cache::policy::caches_enabled() && !has_sig;
     // Dependencies are materialized at `kio dep fetch`/`update` and committed;
     // analysis walks their re-rooted modules as ordinary source. `check` does
@@ -360,6 +359,7 @@ fn run_check(
                 policy.source_selection(),
                 request.as_ref(),
                 timings,
+                inputs.overlay,
             )
         },
     ) {
@@ -405,35 +405,6 @@ fn run_check(
         deny_warnings,
         &policy,
     )
-}
-
-/// Whether the cwd subtree holds any `*.sig.kio` changelog. Used to opt
-/// the `kio check` no-selector path out of the package-check cache so
-/// the contract-staleness advisory has the typed root to compare. A
-/// discovery hiccup degrades to `false` (keep the cache fast path) — the
-/// advisory compares the contract only when its history can be read.
-fn cwd_has_sig_file(cwd: &Path) -> bool {
-    let Ok(roots) = package_collection::discover_package_roots(cwd) else {
-        return false;
-    };
-    roots
-        .iter()
-        .any(|r| r.dir.join(format!("{}.sig.kio", r.name)).is_file())
-}
-
-/// Error when `cwd` holds zero `.kio` files. Both `kio check` and
-/// `kio test` call this on their no-selector path so a truly-empty
-/// directory exits at the CLI-usage tier (code 2) with a clear
-/// message, distinct from the "source present but no modules / no
-/// equivs" path. A directory-scan I/O error is not treated as empty —
-/// the caller proceeds and the real walk surfaces the genuine
-/// diagnostic.
-pub(crate) fn error_if_no_kio_files(cwd: &Path) -> Result<(), ExitCode> {
-    if let Ok(false) = package_collection::has_kio_files(cwd) {
-        eprintln!("error: no .kio files found in the current directory");
-        return Err(ExitCode::Usage);
-    }
-    Ok(())
 }
 
 /// Run the full check pipeline (parse → package build → use resolution
@@ -506,7 +477,15 @@ pub(crate) fn analyze_workspace_in_mode(
     skip_ok: bool,
     selection: SourceWarningSelection,
 ) -> Result<TypedPackageCollection, AnalysisFailure> {
-    analyze_in_session(root, prime_only, skip_ok, selection, None, None)
+    analyze_in_session(
+        root,
+        prime_only,
+        skip_ok,
+        selection,
+        None,
+        None,
+        package_collection::SourceOverlay::empty(),
+    )
 }
 
 /// Reuse a completed source walk only when the on-disk package-check
@@ -580,9 +559,9 @@ fn analyze_in_session(
     selection: SourceWarningSelection,
     request: Option<&super::linger::Request>,
     timings: Option<&Recorder>,
+    mut overlay: package_collection::SourceOverlay,
 ) -> Result<TypedPackageCollection, AnalysisFailure> {
     let discovery = timings.map(|_| Instant::now());
-    let mut overlay = package_collection::SourceOverlay::empty();
     let caches_enabled = crate::cache::policy::caches_enabled();
     if skip_ok
         && caches_enabled
@@ -2299,7 +2278,11 @@ pub(crate) fn analyze_workspace_at_with_overlay_lsp_with_declarations(
                     let name = module_path_key(&module.path);
                     // Discovery precedes Package::build's path validation.
                     // A provider edge is usable only under its owning root.
-                    (package.root_dir.join(format!("{name}.kio")) == *path)
+                    let layout = crate::file_kind::ModuleLayout::from_manifest(
+                        package.package_file.is_some(),
+                    );
+                    let relative = path.strip_prefix(&package.root_dir).ok()?;
+                    (layout.module_path(relative)? == Path::new(&format!("{name}.kio")))
                         .then(|| (path.clone(), name))
                 })
             })
@@ -2917,7 +2900,10 @@ fn lsp_missing_materialized_dependencies(parsed: &ParsedPackage) -> Vec<LocatedE
         .dep_files
         .iter()
         .filter_map(|(dep_file_path, dependency)| {
-            let dep_dir = parsed.root_dir.join(&dependency.name);
+            let dep_dir = parsed
+                .root_dir
+                .join(crate::file_kind::REMAPPED)
+                .join(&dependency.name);
             let has_materialized_module = parsed.modules.iter().any(|(file_path, module)| {
                 module
                     .path
@@ -3707,10 +3693,10 @@ mod tests {
     fn lsp_declaration_catalog_authenticates_paths_against_owning_package_root() {
         let directory = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(directory.path()).unwrap();
-        std::fs::create_dir(root.join("nested")).unwrap();
+        std::fs::create_dir_all(root.join("src/nested")).unwrap();
         std::fs::write(root.join("probe.pkg.kio"), "pkg probe;").unwrap();
-        std::fs::write(root.join("main.kio"), "mod main;").unwrap();
-        let provider = root.join("nested/provider.kio");
+        std::fs::write(root.join("src/main.kio"), "mod main;").unwrap();
+        let provider = root.join("src/nested/provider.kio");
         for (declared, expected) in [
             ("provider", None),
             ("nested/provider", Some("nested/provider")),
@@ -3732,7 +3718,7 @@ mod tests {
             assert!(result.is_err());
             let catalog = declarations.unwrap();
             assert_eq!(
-                catalog.get(&root.join("main.kio")).map(String::as_str),
+                catalog.get(&root.join("src/main.kio")).map(String::as_str),
                 Some("main")
             );
             assert_eq!(catalog.get(&provider).map(String::as_str), expected);
@@ -3888,14 +3874,14 @@ mod tests {
     fn scheduled_package_assembly_indexes_generated_prime_imports() {
         let temp = tempfile::tempdir().expect("temporary package");
         std::fs::write(temp.path().join("root.pkg.kio"), "pkg root;").expect("write package file");
-        std::fs::create_dir(temp.path().join("pkg")).expect("create module directory");
+        std::fs::create_dir_all(temp.path().join("src/pkg")).expect("create module directory");
         std::fs::write(
-            temp.path().join("pkg/refl.kio"),
+            temp.path().join("src/pkg/refl.kio"),
             "mod pkg/refl; import __comptime__; pub pure fn make_rep_impl(ct: __Comptime__, _rep_type: __Type__, ctor: __Checked_term__, _source: __Type__, _unit: __Checked_term__) -> __Checked_term__ { __term_call__(ct, __term_type__(ct, ctor), ctor, __term_unit__(ct)) } pub type Rep_payload = .; pub type { Rep: Rep_payload { pub mk; pub get; }; }; pub macro make_rep : [T] . -> Rep { captures (Rep, Rep.mk); impl make_rep_impl; }; fn keep() -> . { () }",
         )
         .expect("write macro module");
         std::fs::write(
-            temp.path().join("pkg/main.kio"),
+            temp.path().join("src/pkg/main.kio"),
             "mod pkg/main; import pkg/refl {type Rep} import pkg/refl {macro make_rep} fn main() -> Rep { make_rep[.](()) }",
         )
         .expect("write consumer module");
@@ -3958,19 +3944,6 @@ mod tests {
         assert_eq!(run(&["--help".to_owned()], false), ExitCode::Success);
     }
 
-    /// A directory with zero `.kio` files is a usage error on the
-    /// no-selector path; a directory with at least one `.kio` file is
-    /// not flagged here.
-    #[test]
-    fn error_if_no_kio_files_flags_only_the_empty_directory() {
-        let empty = tempfile::tempdir().expect("tempdir");
-        assert_eq!(error_if_no_kio_files(empty.path()), Err(ExitCode::Usage));
-
-        let nonempty = tempfile::tempdir().expect("tempdir");
-        std::fs::write(nonempty.path().join("a.kio"), "mod a;\n").expect("write module");
-        assert_eq!(error_if_no_kio_files(nonempty.path()), Ok(()));
-    }
-
     #[cfg(all(feature = "surface", feature = "lsp"))]
     fn parsed_package_with_dependency(materialized: bool) -> ParsedPackage {
         let root_dir = PathBuf::from("/pkg");
@@ -3992,7 +3965,7 @@ mod tests {
         };
         let modules = if materialized {
             vec![(
-                root_dir.join("foo/lib.kio"),
+                root_dir.join("deps/remapped/foo/lib.kio"),
                 crate::pass::parser::parse("mod foo/lib;\n").expect("parse module"),
             )]
         } else {
@@ -4042,8 +4015,8 @@ mod tests {
     #[cfg(all(feature = "surface", feature = "lsp"))]
     pub(super) fn analyze_lsp_fixture(source: &str) -> (tempfile::TempDir, LspAnalysis, PathBuf) {
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("pkg")).expect("create package dir");
-        std::fs::write(dir.path().join("pkg.kio"), "mod pkg;\n").expect("write root module");
+        std::fs::create_dir_all(dir.path().join("src/pkg")).expect("create package dir");
+        std::fs::write(dir.path().join("src/pkg.kio"), "mod pkg;\n").expect("write root module");
         std::fs::write(
             dir.path().join("pkg.pkg.kio"),
             "pkg pkg;\n\nbridge {\n  pkg;\n  pkg/**;\n}\n",
@@ -4051,12 +4024,12 @@ mod tests {
         .expect("write package file");
         if source.contains("import sequence {macro do}") {
             std::fs::write(
-                dir.path().join("sequence.kio"),
-                include_str!("../../../test-data/poc/macros/workdir/sequence.kio"),
+                dir.path().join("src/sequence.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/sequence.kio"),
             )
             .expect("write sequence provider");
         }
-        let source_path = dir.path().join("pkg/main.kio");
+        let source_path = dir.path().join("src/pkg/main.kio");
         std::fs::write(&source_path, source).expect("write source");
         let analysis = analyze_workspace_at_with_overlay_lsp(
             dir.path(),
@@ -4288,15 +4261,15 @@ mod tests {
 
         lsp_callable_target_work_counters::reset();
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("pkg")).expect("create package dir");
+        std::fs::create_dir_all(dir.path().join("src/pkg")).expect("create package dir");
         std::fs::write(
             dir.path().join("pkg.pkg.kio"),
             "pkg pkg;\n\nbridge {\n  pkg;\n  pkg/**;\n}\n",
         )
         .expect("write package file");
-        std::fs::write(dir.path().join("pkg.kio"), "mod pkg;\n").expect("write root module");
+        std::fs::write(dir.path().join("src/pkg.kio"), "mod pkg;\n").expect("write root module");
         std::fs::write(
-            dir.path().join("pkg/provider.kio"),
+            dir.path().join("src/pkg/provider.kio"),
             concat!(
                 "mod pkg/provider;\n",
                 "\n",
@@ -4323,7 +4296,7 @@ mod tests {
             "host type Later_bool role(bool);\n",
             "op _ ** _ { impl __pair__; };\n",
         );
-        std::fs::write(dir.path().join("pkg/roles.kio"), role_source)
+        std::fs::write(dir.path().join("src/pkg/roles.kio"), role_source)
             .expect("write role-order module");
         let source = concat!(
             "mod pkg/main;\n",
@@ -4347,7 +4320,7 @@ mod tests {
             "\n",
             "pub fn run() -> . { let _combined = () + (); [* (), () *] }\n",
         );
-        let source_path = dir.path().join("pkg/main.kio");
+        let source_path = dir.path().join("src/pkg/main.kio");
         std::fs::write(&source_path, source).expect("write consumer module");
 
         let analysis = analyze_workspace_at_with_overlay_lsp(
@@ -4541,12 +4514,13 @@ mod tests {
     fn lsp_macro_operator_target_retains_public_type_and_exact_macro_identity() {
         use crate::pass::typecheck_full::ResolvedBinder;
         let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::write(dir.path().join("example.pkg.kio"), "pkg example;\n").unwrap();
         let provider = "mod provider; import __comptime__;
             pure fn keep(_ct: __Comptime__, _type: __Type__, value: __Checked_term__) -> __Checked_term__ { value }
             pub macro echo : [A] A -> A { impl keep; }";
-        std::fs::write(dir.path().join("provider.kio"), provider).unwrap();
-        let path = dir.path().join("main.kio");
+        std::fs::write(dir.path().join("src/provider.kio"), provider).unwrap();
+        let path = dir.path().join("src/main.kio");
         for invocation in ["", " fn run() { (# ())() }"] {
             let source = format!(
                 "mod main; import provider {{ macro echo }} op_macro # ._ {{ impl echo; }}{invocation}"
@@ -4614,13 +4588,13 @@ mod tests {
         use lsp_types::{GotoDefinitionResponse, Position, Range};
 
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("pkg")).expect("create package dir");
+        std::fs::create_dir_all(dir.path().join("src/pkg")).expect("create package dir");
         std::fs::write(
             dir.path().join("pkg.pkg.kio"),
             "pkg pkg;\n\nbridge { pkg; pkg/**; }\n",
         )
         .expect("write package file");
-        std::fs::write(dir.path().join("pkg.kio"), "mod pkg;\n").expect("write root module");
+        std::fs::write(dir.path().join("src/pkg.kio"), "mod pkg;\n").expect("write root module");
         let provider = concat!(
             "mod pkg/provider;\n",
             "rec {\n",
@@ -4628,7 +4602,7 @@ mod tests {
             "  pub type { Peer: . | Tag { pub mk; pub get; }; };\n",
             "}\n",
         );
-        let provider_path = dir.path().join("pkg/provider.kio");
+        let provider_path = dir.path().join("src/pkg/provider.kio");
         std::fs::write(&provider_path, provider).expect("write provider");
         let source = concat!(
             "mod pkg/main;\n",
@@ -4637,7 +4611,7 @@ mod tests {
             "op _ + _ { impl Tag.mk; };\n",
             "op_var [* *] { foldr Tag.get Tag.mk; };\n",
         );
-        let source_path = dir.path().join("pkg/main.kio");
+        let source_path = dir.path().join("src/pkg/main.kio");
         std::fs::write(&source_path, source).expect("write source");
 
         let analysis = analyze_workspace_at_with_overlay_lsp(
@@ -4825,6 +4799,7 @@ mod tests {
         use lsp_types::{Position, Range};
 
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::write(
             dir.path().join("pkg.pkg.kio"),
             "pkg pkg;\n\nbridge { provider; consumer; }\n",
@@ -4851,7 +4826,7 @@ mod tests {
             "  Mk.mk(mk)\n",
             "}\n",
         );
-        let provider_path = dir.path().join("provider.kio");
+        let provider_path = dir.path().join("src/provider.kio");
         std::fs::write(&provider_path, provider).expect("write provider");
         let consumer = concat!(
             "mod consumer;\n",
@@ -4861,12 +4836,12 @@ mod tests {
             "\n",
             "pub fn call() -> . { combine((), ()) }\n",
         );
-        let consumer_path = dir.path().join("consumer.kio");
+        let consumer_path = dir.path().join("src/consumer.kio");
         std::fs::write(&consumer_path, consumer).expect("write consumer");
         for index in 0..32 {
             let module = format!("noise{index:02}");
             std::fs::write(
-                dir.path().join(format!("{module}.kio")),
+                dir.path().join(format!("src/{module}.kio")),
                 format!("mod {module};\n\nfn keep() -> . {{ () }}\n"),
             )
             .expect("write unrelated provider-index control");
@@ -5366,6 +5341,7 @@ mod tests {
         use lsp_types::{Position, Range};
 
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::write(
             dir.path().join("pkg.pkg.kio"),
             "pkg pkg;\n\nbridge { provider; consumer; }\n",
@@ -5379,7 +5355,7 @@ mod tests {
             "type { Mark: .; };\n",
             "fn mark_value(mark: .) -> Mark { Mark.mk(mark) }\n",
         );
-        let provider_path = dir.path().join("provider.kio");
+        let provider_path = dir.path().join("src/provider.kio");
         std::fs::write(&provider_path, provider).expect("write provider");
         let consumer = concat!(
             "mod consumer;\n",
@@ -5390,7 +5366,7 @@ mod tests {
             "pub fn make_wrap() -> Wrap { Wrap.mk(()) }\n",
             "pub fn make_wrap_again() -> Wrap { Wrap.mk(()) }\n",
         );
-        let consumer_path = dir.path().join("consumer.kio");
+        let consumer_path = dir.path().join("src/consumer.kio");
         std::fs::write(&consumer_path, consumer).expect("write consumer");
 
         let analysis = analyze_workspace_at_with_overlay_lsp(
@@ -5506,13 +5482,14 @@ mod tests {
         use lsp_types::{Position, Range};
 
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::write(
             dir.path().join("pkg.pkg.kio"),
             "pkg pkg;\n\nbridge { as; first; second; }\n",
         )
         .expect("write package file");
         std::fs::write(
-            dir.path().join("as.kio"),
+            dir.path().join("src/as.kio"),
             "mod as;\n\npub fn keep(value: .) -> . { value }\n",
         )
         .expect("write provider");
@@ -5523,7 +5500,7 @@ mod tests {
             "fn one() -> . { as.keep(()) }\n",
             "fn two() -> . { as.keep(()) }\n",
         );
-        let first_path = dir.path().join("first.kio");
+        let first_path = dir.path().join("src/first.kio");
         std::fs::write(&first_path, first).expect("write first consumer");
         let second = concat!(
             "mod second;\n",
@@ -5531,7 +5508,7 @@ mod tests {
             "import as as model;\n",
             "fn unrelated() -> . { model.keep(()) }\n",
         );
-        let second_path = dir.path().join("second.kio");
+        let second_path = dir.path().join("src/second.kio");
         std::fs::write(&second_path, second).expect("write second consumer");
 
         let analysis = analyze_workspace_at_with_overlay_lsp(
@@ -5673,13 +5650,14 @@ mod tests {
         use lsp_types::{GotoDefinitionResponse, Position, Range};
 
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::write(
             dir.path().join("pkg.pkg.kio"),
             "pkg pkg;\n\nbridge { provider; consumer; }\n",
         )
         .expect("write package file");
         let provider = "mod provider;\n\npub type { Item: .; };\n";
-        let provider_path = dir.path().join("provider.kio");
+        let provider_path = dir.path().join("src/provider.kio");
         std::fs::write(&provider_path, provider).expect("write provider");
         let consumer = concat!(
             "mod consumer;\n",
@@ -5689,7 +5667,7 @@ mod tests {
             "op + _ { impl p.Item.mk; };\n",
             "op - _ { impl Item.get; };\n",
         );
-        let consumer_path = dir.path().join("consumer.kio");
+        let consumer_path = dir.path().join("src/consumer.kio");
         std::fs::write(&consumer_path, consumer).expect("write consumer");
 
         let full = analyze_workspace_at_with_overlay_lsp(
@@ -6638,7 +6616,7 @@ mod tests {
             "pkg demo;\n\nbridge { main; }\n".to_owned(),
         );
         files.insert(
-            root.join("main.kio"),
+            root.join("src/main.kio"),
             "mod main;\n\npub fn run() -> . { () }\n".to_owned(),
         );
         let overlay = package_collection::SourceOverlay::complete(root.clone(), files);
@@ -6647,7 +6625,7 @@ mod tests {
             analyze_workspace_at_with_overlay_lsp(&root, &overlay).expect("analysis succeeds");
 
         assert_eq!(
-            analysis.file_to_module.get(&root.join("main.kio")),
+            analysis.file_to_module.get(&root.join("src/main.kio")),
             Some(&"main".to_owned())
         );
     }
@@ -6660,13 +6638,14 @@ mod tests {
         use lsp_types::Position;
 
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::write(
             dir.path().join("pkg.pkg.kio"),
             "pkg pkg;\n\nbridge { origin; consumer; }\n",
         )
         .expect("write package file");
         let origin = "mod origin;\n\npub type { Item: .; };\n";
-        let origin_file = dir.path().join("origin.kio");
+        let origin_file = dir.path().join("src/origin.kio");
         std::fs::write(&origin_file, origin).expect("write origin");
         let consumer = concat!(
             "mod consumer;\n\n",
@@ -6674,7 +6653,7 @@ mod tests {
             "pub fn make() -> Item { Item.mk(()) }\n",
             "pub fn unwrap(value: Item) -> . { Item.get(value) }\n",
         );
-        std::fs::write(dir.path().join("consumer.kio"), consumer).expect("write consumer");
+        std::fs::write(dir.path().join("src/consumer.kio"), consumer).expect("write consumer");
 
         let analysis = analyze_workspace_at_with_overlay_lsp(
             dir.path(),
@@ -6714,7 +6693,7 @@ mod tests {
                 }),
             "ordinary nominal uses keep the selected provider identity"
         );
-        let consumer_file = std::fs::canonicalize(dir.path().join("consumer.kio"))
+        let consumer_file = std::fs::canonicalize(dir.path().join("src/consumer.kio"))
             .expect("canonical consumer path");
         let origin_file = std::fs::canonicalize(origin_file).expect("canonical origin path");
         let consumer_uri =
@@ -6803,18 +6782,19 @@ mod tests {
         use crate::pass::typecheck_full::ResolvedBinder;
 
         let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
         std::fs::write(
             dir.path().join("pkg.pkg.kio"),
             "pkg pkg;\n\nbridge { imported; qualified; consumer; }\n",
         )
         .expect("write package file");
         std::fs::write(
-            dir.path().join("imported.kio"),
+            dir.path().join("src/imported.kio"),
             "mod imported;\n\npub type { Item: .; };\n",
         )
         .expect("write imported provider");
         std::fs::write(
-            dir.path().join("qualified.kio"),
+            dir.path().join("src/qualified.kio"),
             "mod qualified;\n\npub type { Item: .; };\n",
         )
         .expect("write qualified provider");
@@ -6827,7 +6807,7 @@ mod tests {
             "pub fn make() -> item.Item { item. // keep qualification through trivia\n",
             "Item.mk(()) }\n",
         );
-        std::fs::write(dir.path().join("consumer.kio"), consumer).expect("write consumer");
+        std::fs::write(dir.path().join("src/consumer.kio"), consumer).expect("write consumer");
 
         let parsed_consumer = crate::pass::parser::parse(consumer).expect("parse consumer");
         let qualified_leaf = consumer.rfind("mk(").expect("qualified nominal member") as u32;
@@ -7031,13 +7011,14 @@ pub fn other(value: .) { () }";
     #[test]
     fn resolution_error_skips_unused_code_analysis() {
         let root = tempfile::tempdir().expect("temporary package");
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
         std::fs::write(root.path().join("app.pkg.kio"), "pkg app; bridge { main }")
             .expect("write package");
         for (body, expected_error, expected_walks) in
             [("()", None, 1), ("missing()", Some(ExitCode::NameRes), 0)]
         {
             std::fs::write(
-                root.path().join("main.kio"),
+                root.path().join("src/main.kio"),
                 format!("mod main; pub fn run() -> . {{ {body} }}"),
             )
             .expect("write module");
@@ -7059,9 +7040,10 @@ pub fn other(value: .) { () }";
     #[test]
     fn suppressing_all_source_warnings_skips_the_module_walk() {
         let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
         std::fs::write(root.path().join("app.pkg.kio"), "pkg app; bridge { main }").unwrap();
         std::fs::write(
-            root.path().join("main.kio"),
+            root.path().join("src/main.kio"),
             "mod main; pub fn run(unused: .) -> . { () }",
         )
         .unwrap();
@@ -7086,14 +7068,14 @@ pub fn other(value: .) { () }";
     #[test]
     fn analysis_collects_independent_fn_body_errors_in_one_module() {
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("pkg")).expect("create module dir");
+        std::fs::create_dir_all(dir.path().join("src/pkg")).expect("create module dir");
         std::fs::write(
             dir.path().join("pkg.pkg.kio"),
             "pkg pkg;\n\nbridge { main; }\n",
         )
         .expect("write package file");
         std::fs::write(
-            dir.path().join("main.kio"),
+            dir.path().join("src/main.kio"),
             "mod main;\n\npub fn a() -> . { 1 }\n\npub fn b() -> . { 2 }\n",
         )
         .expect("write module");
@@ -7116,14 +7098,14 @@ pub fn other(value: .) { () }";
     #[test]
     fn lsp_analysis_collects_independent_fn_body_errors_in_one_module() {
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("pkg")).expect("create module dir");
+        std::fs::create_dir_all(dir.path().join("src/pkg")).expect("create module dir");
         std::fs::write(
             dir.path().join("pkg.pkg.kio"),
             "pkg pkg;\n\nbridge { main; }\n",
         )
         .expect("write package file");
         std::fs::write(
-            dir.path().join("main.kio"),
+            dir.path().join("src/main.kio"),
             "mod main;\n\npub fn a() -> . { 1 }\n\npub fn b() -> . { 2 }\n",
         )
         .expect("write module");
@@ -7147,7 +7129,7 @@ pub fn other(value: .) { () }";
 
     #[cfg(all(feature = "surface", feature = "lsp"))]
     fn write_lsp_user_macro_package(dir: &Path) -> PathBuf {
-        std::fs::create_dir_all(dir.join("pkg")).expect("create module dir");
+        std::fs::create_dir_all(dir.join("src/pkg")).expect("create module dir");
         std::fs::write(
             dir.join("pkg.pkg.kio"),
             "pkg pkg;
@@ -7157,7 +7139,7 @@ bridge { main; bad; macros; }
         )
         .expect("write package file");
         std::fs::write(
-            dir.join("macros.kio"),
+            dir.join("src/macros.kio"),
             "mod macros;
 
 import __comptime__;
@@ -7176,7 +7158,7 @@ pub macro fail_user : [Source] Source -> [Target] Target { impl fail_impl; };
 ",
         )
         .expect("write macro package");
-        let main_path = dir.join("main.kio");
+        let main_path = dir.join("src/main.kio");
         std::fs::write(
             &main_path,
             "mod main;
@@ -7188,7 +7170,7 @@ pub fn run() -> . { id_user[.](()) }
         )
         .expect("write main");
         std::fs::write(
-            dir.join("bad.kio"),
+            dir.join("src/bad.kio"),
             "mod bad;
 
 import macros {macro fail_user}
@@ -7356,23 +7338,23 @@ pub fn bad() -> . { fail_user[.](()) }
     #[test]
     fn lsp_focused_force_reports_the_same_first_module_error() {
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(dir.path().join("pkg")).expect("create module dir");
+        std::fs::create_dir_all(dir.path().join("src/pkg")).expect("create module dir");
         std::fs::write(
             dir.path().join("pkg.pkg.kio"),
             "pkg pkg;\n\nbridge { main; alpha; beta; }\n",
         )
         .expect("write package file");
         std::fs::write(
-            dir.path().join("alpha.kio"),
+            dir.path().join("src/alpha.kio"),
             "mod alpha;\n\npub fn alpha_value() -> . { missing_alpha }\n",
         )
         .expect("write alpha module");
         std::fs::write(
-            dir.path().join("beta.kio"),
+            dir.path().join("src/beta.kio"),
             "mod beta;\n\npub fn beta_value() -> . { missing_beta }\n",
         )
         .expect("write beta module");
-        let main_path = dir.path().join("main.kio");
+        let main_path = dir.path().join("src/main.kio");
         std::fs::write(
             &main_path,
             "mod main;
@@ -7398,7 +7380,7 @@ pub fn run() -> . { alpha_value() }
         assert_eq!(failure.errors.len(), 1);
         let first = failure.primary_error();
         let canonical_root = dir.path().canonicalize().expect("canonical fixture root");
-        assert_eq!(first.file_path, canonical_root.join("alpha.kio"));
+        assert_eq!(first.file_path, canonical_root.join("src/alpha.kio"));
         let (_, message) = first.error.diag();
         assert!(
             message.contains("missing_alpha"),
@@ -7411,9 +7393,10 @@ pub fn run() -> . { alpha_value() }
     fn lsp_repeated_alpha_equal_macro_callers_keep_written_names() {
         for reverse in [false, true] {
             let dir = tempfile::tempdir().expect("tempdir");
+            std::fs::create_dir_all(dir.path().join("src")).unwrap();
             std::fs::write(dir.path().join("pkg.pkg.kio"), "pkg pkg;\n").expect("write package");
             std::fs::write(
-                dir.path().join("macros.kio"),
+                dir.path().join("src/macros.kio"),
                 "mod macros; import __comptime__;
 pure fn keep(_ct: __Comptime__, _type: __Type__, value: __Checked_term__) -> __Checked_term__ { value }
 pub macro echo : [T] T -> T { impl keep; };
@@ -7435,7 +7418,7 @@ pub macro echo : [T] T -> T { impl keep; };
                 source.push_str(&format!("let result{index} = echo(make{number}(()));\n"));
             }
             source.push_str("() }\n");
-            let main_path = dir.path().join("main.kio");
+            let main_path = dir.path().join("src/main.kio");
             std::fs::write(&main_path, &source).expect("write main");
             let overlay = package_collection::SourceOverlay::empty();
             let cancel = crate::lsp::cancel::CancellationToken::new();
@@ -7531,11 +7514,11 @@ pub macro echo : [T] T -> T { impl keep; };
         let dir = tempfile::tempdir().expect("tempdir");
         write_lsp_user_macro_package(dir.path());
         std::fs::write(
-            dir.path().join("bad.kio"),
+            dir.path().join("src/bad.kio"),
             "mod bad;\n\npub fn bad() -> . { () }\n",
         )
         .expect("replace failing sibling");
-        let missing_focus = dir.path().join("missing.kio");
+        let missing_focus = dir.path().join("src/missing.kio");
         let overlay = package_collection::SourceOverlay::empty();
         let cancel = crate::lsp::cancel::CancellationToken::new();
         let memos = LspUserMacroMemos::default();
@@ -7583,7 +7566,7 @@ pub macro echo : [T] T -> T { impl keep; };
         .expect("focused analysis should not be cancelled");
         assert!(first.is_ok(), "baseline analysis should succeed: {first:?}");
 
-        let provider_path = dir.path().join("macros.kio");
+        let provider_path = dir.path().join("src/macros.kio");
         let provider = std::fs::read_to_string(&provider_path).expect("read macro provider");
         let edited = provider.replace(
             "\nvalue\n",
@@ -8468,7 +8451,11 @@ struct PackageCheckStoreResult {
 }
 
 fn validate_source_package<P: Pipeline>(parsed_pkg: &ParsedPackage) -> Result<(), LocatedError> {
-    P::validate_source_package(&parsed_pkg.root_dir, &parsed_pkg.modules)
+    P::validate_source_package(
+        &parsed_pkg.root_dir,
+        parsed_pkg.package_file.is_some(),
+        &parsed_pkg.modules,
+    )
 }
 
 fn build_package_summary<P: Pipeline>(
@@ -8529,7 +8516,7 @@ where
         }),
         _ => None,
     };
-    let package = Package::<P::LoweredPhase>::build(
+    let package = Package::<P::LoweredPhase>::build_collected(
         &parsed_pkg.root_dir,
         lowered_modules,
         package_file_entry,
@@ -9217,7 +9204,7 @@ mod typed_cache_dependency_fingerprint_tests {
         PathBuf,
     ) {
         let package_path = root.join("pkg.pkg.kio");
-        let module_path = root.join("main.kio");
+        let module_path = root.join("src/main.kio");
         let cache = if package_cache_enabled {
             "cache \"out/cache/\";"
         } else {
@@ -10513,7 +10500,8 @@ where
         }),
         _ => None,
     };
-    let package = Package::<P>::build(&parsed.root_dir, lowered_modules, package_file_entry)?;
+    let package =
+        Package::<P>::build_collected(&parsed.root_dir, lowered_modules, package_file_entry)?;
     package.resolve_imports()?;
     package.check_no_value_cycles()?;
     package.check_in_body_resolution()?;
@@ -10549,7 +10537,11 @@ pub(crate) fn contract_snapshot_via_lower<P: Pipeline>(
             .cmp(right.path.segments.iter().map(|segment| segment.as_str()))
             .then_with(|| left_file.cmp(right_file))
     });
-    crate::pass::surface_registry::validate_package(&parsed.root_dir, &modules)?;
+    crate::pass::surface_registry::validate_sources(
+        &parsed.root_dir,
+        &modules,
+        crate::file_kind::ModuleLayout::from_manifest(parsed.package_file.is_some()),
+    )?;
     for (_, module) in &mut modules {
         normalize_projected_parameter_patterns(module);
     }
@@ -10799,8 +10791,9 @@ pub(crate) struct PreparedTestPackage<P: crate::pass::visit_mut::TypecheckVisitP
 #[cfg(feature = "surface")]
 pub(crate) fn walk_or_report(
     cwd: &Path,
+    overlay: &package_collection::SourceOverlay,
 ) -> Result<package_collection::ParsedPackageCollection, ExitCode> {
-    match package_collection::walk(cwd) {
+    match package_collection::walk_with_overlay(cwd, overlay) {
         Ok(workspace) => Ok(workspace),
         Err((walk_err, partial_sources)) => {
             let mut sources: HashMap<PathBuf, String> = HashMap::new();
@@ -11000,24 +10993,6 @@ pub(crate) fn render_error(path: &Path, source: &str, err: &Error, buf: &mut Str
     buf.push('\n');
 }
 
-/// The local name of every dependency declared at the package rooted at
-/// `root` (the leading segment under which each dependency's modules are
-/// re-rooted), printing any diagnostic to stderr and returning the
-/// matching exit code on failure. `kio test` uses this to recognize which
-/// of the package's modules came from a dependency, so it can scope its
-/// equiv run to the consumer's own modules. Reading the dependency
-/// declarations is a command-level step; the analysis pipeline never does.
-#[cfg(feature = "surface")]
-pub(crate) fn dependency_local_names_or_report(
-    root: &Path,
-) -> Result<std::collections::BTreeSet<String>, ExitCode> {
-    package_collection::dependency_local_names(root).map_err(|diag| {
-        let source = std::fs::read_to_string(&diag.file_path).unwrap_or_default();
-        eprint_error(&diag.file_path, &source, &diag.error);
-        diag.error.exit_code()
-    })
-}
-
 fn diagnostic_display_root() -> Option<PathBuf> {
     std::env::current_dir()
         .ok()
@@ -11106,8 +11081,9 @@ mod prime_only_contract_surface_tests {
 
     fn prime_contract(source: &str) -> Result<crate::sig::ContractSnapshot, LocatedError> {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         std::fs::write(tmp.path().join("dep.pkg.kio"), "pkg dep; bridge { **; }").unwrap();
-        std::fs::write(tmp.path().join("api.kio"), format!("mod api; {source}")).unwrap();
+        std::fs::write(tmp.path().join("src/api.kio"), format!("mod api; {source}")).unwrap();
         let parsed = crate::package_collection::walk(tmp.path()).expect("parse dependency");
         let dep = parsed.packages.get(&parsed.root).unwrap();
         contract_snapshot_via_lower::<crate::prime::pipeline::PrimePipeline>(dep)
@@ -11225,9 +11201,10 @@ mod contract_surface_tests {
             "pub rec type { Token: . { mk; get; }; }",
         ] {
             let tmp = tempfile::tempdir().unwrap();
+            std::fs::create_dir(tmp.path().join("src")).unwrap();
             std::fs::write(tmp.path().join("dep.pkg.kio"), "pkg dep; bridge { **; }").unwrap();
             std::fs::write(
-                tmp.path().join("api.kio"),
+                tmp.path().join("src/api.kio"),
                 format!("mod api; {declaration}"),
             )
             .unwrap();
@@ -11254,9 +11231,10 @@ mod contract_surface_tests {
     #[test]
     fn public_nominal_contract_checks_exposed_payload_names() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         std::fs::write(tmp.path().join("dep.pkg.kio"), "pkg dep; bridge { **; }").unwrap();
         std::fs::write(
-            tmp.path().join("api.kio"),
+            tmp.path().join("src/api.kio"),
             "mod api; pub type { Token: Missing { pub mk; pub get; }; }",
         )
         .unwrap();
@@ -11312,14 +11290,15 @@ mod contract_surface_tests {
     fn compact_nominal_unsealed_contract_matches_explicit_public_roles() {
         let snapshot = |declaration: &str| {
             let tmp = tempfile::tempdir().unwrap();
+            std::fs::create_dir(tmp.path().join("src")).unwrap();
             std::fs::write(tmp.path().join("dep.pkg.kio"), "pkg dep; bridge { **; }").unwrap();
             std::fs::write(
-                tmp.path().join("fields.kio"),
+                tmp.path().join("src/fields.kio"),
                 format!("mod fields; {declaration}"),
             )
             .unwrap();
             std::fs::write(
-                tmp.path().join("api.kio"),
+                tmp.path().join("src/api.kio"),
                 "mod api; import fields {type Field} pub type Export = Field[.]; pub fn roundtrip(value: Export) -> Export { discarded_body }",
             )
             .unwrap();
@@ -11469,10 +11448,11 @@ mod contract_surface_tests {
     fn projected_precheck_errors_are_stable_under_module_permutations() {
         fn check<P: Pipeline>(declarations: &str) {
             let tmp = tempfile::tempdir().unwrap();
+            std::fs::create_dir(tmp.path().join("src")).unwrap();
             std::fs::write(tmp.path().join("dep.pkg.kio"), "pkg dep; bridge { **; }").unwrap();
             for name in ["a", "z"] {
                 std::fs::write(
-                    tmp.path().join(format!("{name}.kio")),
+                    tmp.path().join(format!("src/{name}.kio")),
                     format!("mod {name}; {declarations}"),
                 )
                 .unwrap();
@@ -11498,12 +11478,13 @@ mod contract_surface_tests {
 
     fn projected_contract_located_error(module_src: &str) -> LocatedError {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         std::fs::write(
             tmp.path().join("dep.pkg.kio"),
             "pkg dep;\n\nbridge {\n  api;\n}\n",
         )
         .unwrap();
-        std::fs::write(tmp.path().join("api.kio"), module_src).unwrap();
+        std::fs::write(tmp.path().join("src/api.kio"), module_src).unwrap();
         let parsed = crate::package_collection::walk(tmp.path()).expect("walk dep package");
         let dep = parsed.packages.get(&parsed.root).expect("root package");
         contract_snapshot_via_lower::<FullPipeline>(dep)
@@ -11516,13 +11497,14 @@ mod contract_surface_tests {
 
     fn projected_errors_for_modules(bridge: &str, modules: &[(&str, &str)]) -> [LocatedError; 2] {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         std::fs::write(
             tmp.path().join("dep.pkg.kio"),
             format!("pkg dep;\n\nbridge {{\n{bridge}\n}}\n"),
         )
         .unwrap();
         for (file, source) in modules {
-            std::fs::write(tmp.path().join(file), source).unwrap();
+            std::fs::write(tmp.path().join("src").join(file), source).unwrap();
         }
         let parsed = crate::package_collection::walk(tmp.path()).expect("walk dep package");
         let dep = parsed.packages.get(&parsed.root).expect("root package");
@@ -11538,13 +11520,14 @@ mod contract_surface_tests {
         modules: &[(&str, &str)],
     ) -> [Result<crate::sig::ContractSnapshot, LocatedError>; 2] {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         std::fs::write(
             tmp.path().join("dep.pkg.kio"),
             "pkg dep;\n\nbridge {\n  **;\n}\n",
         )
         .unwrap();
         for (file, source) in modules {
-            std::fs::write(tmp.path().join(file), source).unwrap();
+            std::fs::write(tmp.path().join("src").join(file), source).unwrap();
         }
         let parsed = crate::package_collection::walk(tmp.path()).expect("walk dep package");
         let dep = parsed.packages.get(&parsed.root).expect("root package");
@@ -11571,13 +11554,14 @@ mod contract_surface_tests {
     #[test]
     fn projected_contract_accepts_host_types_in_pure_function_signatures() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         std::fs::write(
             tmp.path().join("dep.pkg.kio"),
             "pkg dep;\n\nbridge {\n  api;\n}\n",
         )
         .unwrap();
         std::fs::write(
-            tmp.path().join("api.kio"),
+            tmp.path().join("src/api.kio"),
             "mod api;
 host type String role(str);
 pub pure fn identity(value: String) -> String { value }
@@ -11905,13 +11889,14 @@ pub fn expose() { () }
     #[test]
     fn projected_contract_rejects_import_cycle() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         std::fs::write(
             tmp.path().join("dep.pkg.kio"),
             "pkg dep;\n\nbridge {\n  a;\n}\n",
         )
         .unwrap();
         std::fs::write(
-            tmp.path().join("a.kio"),
+            tmp.path().join("src/a.kio"),
             "mod a;
 import b as b;
 pub fn expose() { () }
@@ -11919,7 +11904,7 @@ pub fn expose() { () }
         )
         .unwrap();
         std::fs::write(
-            tmp.path().join("b.kio"),
+            tmp.path().join("src/b.kio"),
             "mod b;
 import a as a;
 pub type Present = .;
@@ -11940,13 +11925,14 @@ pub type Present = .;
     #[test]
     fn projected_patterns_accept_host_types_in_pure_function_signatures() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         std::fs::write(
             tmp.path().join("dep.pkg.kio"),
             "pkg dep;\n\nbridge {\n  api;\n}\n",
         )
         .unwrap();
         std::fs::write(
-            tmp.path().join("api.kio"),
+            tmp.path().join("src/api.kio"),
             "mod api;
 host type String role(str);
 pub pure fn bad((text: String, _: .)) -> . { () }
@@ -11969,13 +11955,14 @@ pub pure fn bad((text: String, _: .)) -> . { () }
     #[test]
     fn projected_rec_pattern_headers_match_full_and_prime_pipelines() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         std::fs::write(
             tmp.path().join("dep.pkg.kio"),
             "pkg dep;\n\nbridge {\n  api;\n}\n",
         )
         .unwrap();
         std::fs::write(
-            tmp.path().join("api.kio"),
+            tmp.path().join("src/api.kio"),
             "mod api;
 rec(loop) { pub fn first[A]((value: A, _: A)) -> A { value } }
 ",
@@ -12044,12 +12031,13 @@ pub fn expose(value: Hidden) -> Hidden { value }
     fn projected_contract_binders_ignore_same_named_private_nominal() {
         let snapshot = |module_src: &str| {
             let tmp = tempfile::tempdir().unwrap();
+            std::fs::create_dir(tmp.path().join("src")).unwrap();
             std::fs::write(
                 tmp.path().join("dep.pkg.kio"),
                 "pkg dep;\n\nbridge {\n  api;\n}\n",
             )
             .unwrap();
-            std::fs::write(tmp.path().join("api.kio"), module_src).unwrap();
+            std::fs::write(tmp.path().join("src/api.kio"), module_src).unwrap();
             let parsed = crate::package_collection::walk(tmp.path()).expect("walk dep package");
             let dep = parsed.packages.get(&parsed.root).expect("root package");
             contract_snapshot_via_lower::<FullPipeline>(dep).expect("valid projected contract")
@@ -12077,6 +12065,7 @@ type A = .;
     #[test]
     fn unbridged_type_closure_points_to_referring_signature() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         std::fs::write(
             tmp.path().join("dep.pkg.kio"),
             "pkg dep;\n\nbridge {\n  api;\n}\n",
@@ -12086,9 +12075,9 @@ type A = .;
 import types {type Hidden}
 pub fn expose(value: Hidden) -> Hidden { value }
 ";
-        std::fs::write(tmp.path().join("api.kio"), api_source).unwrap();
+        std::fs::write(tmp.path().join("src/api.kio"), api_source).unwrap();
         std::fs::write(
-            tmp.path().join("types.kio"),
+            tmp.path().join("src/types.kio"),
             "mod types;
 pub type Hidden = .;
 ",
@@ -12115,6 +12104,7 @@ pub type Hidden = .;
     #[test]
     fn surface_fn_dep_contract_is_identical_across_pipelines() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         let root = tmp.path();
         std::fs::write(
             root.join("dep.pkg.kio"),
@@ -12124,7 +12114,7 @@ pub type Hidden = .;
         // `api` exports a `pub fn` whose body is a surface `if`/`else` — the
         // exact shape `kio-prime`'s lowering rejects in a full compile.
         std::fs::write(
-            root.join("api.kio"),
+            root.join("src/api.kio"),
             "mod api;
 host type Bool role(bool);
 host type I32 role(i32);
@@ -12171,16 +12161,17 @@ pub fn first[A][B]((value: A, _: B)) -> A { value }
     #[test]
     fn contract_snapshot_rejects_distinct_origins_for_one_signature_name() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         let root = tmp.path();
         std::fs::write(
             root.join("dep.pkg.kio"),
             "pkg dep;\n\nbridge {\n  first;\n  second;\n  api;\n}\n",
         )
         .unwrap();
-        std::fs::write(root.join("first.kio"), "mod first; pub type T = .;\n").unwrap();
-        std::fs::write(root.join("second.kio"), "mod second; pub type T = .;\n").unwrap();
+        std::fs::write(root.join("src/first.kio"), "mod first; pub type T = .;\n").unwrap();
+        std::fs::write(root.join("src/second.kio"), "mod second; pub type T = .;\n").unwrap();
         std::fs::write(
-            root.join("api.kio"),
+            root.join("src/api.kio"),
             "mod api;\nimport first {type T}\nimport second {type T}\npub fn expose(value: T) -> T { value }\n",
         )
         .unwrap();
@@ -12203,16 +12194,21 @@ pub fn first[A][B]((value: A, _: B)) -> A { value }
     #[test]
     fn contract_snapshot_validates_consumed_surface_registry_origins() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         let root = tmp.path();
         std::fs::write(
             root.join("dep.pkg.kio"),
             "pkg dep;\n\nbridge {\n  first;\n  second;\n  api;\n}\n",
         )
         .unwrap();
-        std::fs::write(root.join("first.kio"), "mod first; pub lit pick = 1;\n").unwrap();
-        std::fs::write(root.join("second.kio"), "mod second; pub lit pick = 2;\n").unwrap();
+        std::fs::write(root.join("src/first.kio"), "mod first; pub lit pick = 1;\n").unwrap();
         std::fs::write(
-            root.join("api.kio"),
+            root.join("src/second.kio"),
+            "mod second; pub lit pick = 2;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("src/api.kio"),
             "mod api;\nimport first {lit pick}\nimport second {lit pick}\npub fn expose() -> . { () }\n",
         )
         .unwrap();
@@ -12364,6 +12360,7 @@ pub fn first[A][B]((value: A, _: B)) -> A { value }
     #[test]
     fn rec_group_members_reach_contract_identically() {
         let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
         let root = tmp.path();
         std::fs::write(
             root.join("dep.pkg.kio"),
@@ -12371,7 +12368,7 @@ pub fn first[A][B]((value: A, _: B)) -> A { value }
         )
         .unwrap();
         std::fs::write(
-            root.join("api.kio"),
+            root.join("src/api.kio"),
             "mod api;
 host type I32 role(i32);
 rec(loop) {

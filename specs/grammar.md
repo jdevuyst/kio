@@ -11,9 +11,10 @@ It is organized in three layers; the Kio' grammar is syntactically nested inside
 The first declaration in every `.kio` file identifies that file within its package.
 Its keyword gives the file kind, and its name gives the module path (`mod`),
 package name (`pkg` or `sig`), or local dependency name (`dep` or `lock`).
-Together they determine the file's path relative to the package root. For example,
-`mod api/users;` belongs in `api/users.kio`, and `sig app v(2);` belongs in
-`app.sig.kio`. The latter also gives the open changelog generation.
+For example, a local module declaring `mod api/users;` belongs in
+`src/api/users.kio`. The declaration `sig app v(2);` belongs in
+`app.sig.kio` at the package root and gives the open changelog generation.
+See [module paths](package.md#module-name-rules) for dependencies.
 
 A program that parses against the Kio' productions is *syntactically* Kio'. A program that parses against Kio' ∪ Kio surface extensions is *syntactically* Kio. Neither claim implies well-typedness or well-resolvedness — those are separate properties checked by later compiler phases.
 
@@ -699,10 +700,10 @@ At statement start, `let` is structural before a name/wildcard binder, before `.
 
 ## Package files
 
-Several Kio file shapes live at the package root alongside any root `.kio` modules:
+The following files live at the package root. The package's own modules
+live under `src/`.
 
 - `<name>.pkg.kio` — the package boundary file. Exactly one per package; stem = package name. It may carry an optional `build` block and a single `bridge { … }` block of module-path globs that selects which modules form the package's host boundary.
-- `<name>.kio` — a root module. Multiple permitted; stem = root module name. A root module is an ordinary single-segment module file: it begins with `mod <name>;`.
 - `<local>.dep.kio` — a dependency-declaration file. One per direct dependency; stem = the dependency's **local name**. It begins with `dep <local>;` and declares one `source { … }` block naming a local package file (`path`) or a remote git repository (`git` + `ref`). Like `<pkg>.sig.kio`, it is not a module and is kept out of module discovery (see [`package.md` § Dependency files](package.md#dependency-files)).
 - `<local>.lock.kio` — a dependency lock file. One per remote `git` dependency, beside its `<local>.dep.kio`; stem = the dependency's **local name**. It begins with `lock <local>;` and declares one `resolved { … }` block pinning the `(git, ref, commit, sig)` the dependency's `ref` resolved to (`sig` is the dependency's contract-surface digest at the commit). Committed to version control; like the others it is not a module and is kept out of module discovery (see [`package.md` § Dependency files](package.md#dependency-files)).
 - `<pkg>.sig.kio` — a signature changelog. At most one per package; stem = package name. It begins with `sig <pkg> v(N);` and records the package's versioned host/export contract-surface history. Generated and gated by `kio sig`; like the dependency files it is not a module and is kept out of module discovery (see [§ Signature file](#signature-file-sigkio) below and [`versioning.md`](versioning.md)).

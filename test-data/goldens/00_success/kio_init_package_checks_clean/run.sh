@@ -9,14 +9,14 @@ fail() {
 pkgname=demo
 tmpdir=$(mktemp -d "${TMPDIR:?}/tmpdir.XXXXXXXX") || fail "mktemp -d failed"
 
-# `kio init` scaffolds <name>.pkg.kio + main.kio in cwd.
+# `kio init` scaffolds <name>.pkg.kio + src/main.kio in cwd.
 ( cd "$tmpdir" && "$KIO_BIN" init "$pkgname" ) >/dev/null \
   || fail "kio init $pkgname: non-zero exit"
 
 [ -f "$tmpdir/$pkgname.pkg.kio" ] \
   || fail "kio init: expected $pkgname.pkg.kio to be written"
-[ -f "$tmpdir/main.kio" ] \
-  || fail "kio init: expected main.kio to be written"
+[ -f "$tmpdir/src/main.kio" ] \
+  || fail "kio init: expected src/main.kio to be written"
 
 # The generated package must check clean under the current language.
 ( cd "$tmpdir" && "$KIO_BIN" check ) \

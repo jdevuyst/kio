@@ -216,10 +216,10 @@ With no selector, `kio test` considers every module in the current package:
 kio test
 ```
 
-Pass module names or `.kio` paths to narrow the run. Equivs in dependency
-modules are skipped by default, even though the dependency source is
-materialized in the package tree. Include them explicitly when auditing the
-whole closure:
+From the package root, `kio test tax/rates` and `kio test src/tax/rates.kio`
+both run the claims in just that module. Kio still typechecks the whole
+package. It skips claims in remapped dependency modules by default.
+Use `--include-deps` to run those too.
 
 ```sh
 kio test --include-deps
@@ -228,6 +228,11 @@ kio test --include-deps
 The default keeps a consumer responsible for its own laws while leaving each
 dependency's internal suite to that dependency. The command reports when it
 skips dependency claims.
+
+Without a package file, pass the filenames of all the modules you need,
+including imports. For example, `kio test rates.kio rates_checks.kio`
+reads only those two files under the current directory. Module names and
+the no-argument form require a package file.
 
 ## What a passing claim proves
 

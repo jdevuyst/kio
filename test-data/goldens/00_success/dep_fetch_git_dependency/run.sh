@@ -18,7 +18,7 @@ unset XDG_CACHE_HOME
 
 # Copy the consumer package and the dependency-library fixture into the
 # scratch tree (the commands mutate both: `dep fetch` materializes the
-# dependency under `greetlib/` and writes the lockfile; the build writes
+# dependency under `deps/` and writes the lockfile; the build writes
 # `out/`).
 cp -R workdir "$scratch/consumer" || fail "cannot copy consumer"
 cp -R library "$scratch/library" || fail "cannot copy library fixture"
@@ -83,8 +83,8 @@ grep -q 'ref "main";' "$lock" || fail "lockfile did not record ref \"main\""
 
 # The re-rooted dependency module must be on disk — `dep fetch`
 # materialized it under the `greetlib/` prefix, before any build.
-[ -f "greetlib/greet.kio" ] \
-  || fail "dep fetch did not materialize the re-rooted module greetlib/greet.kio"
+[ -f "deps/remapped/greetlib/greet.kio" ] \
+  || fail "dep fetch did not materialize the re-rooted module deps/remapped/greetlib/greet.kio"
 
 # --- Build + run, confirming the fetched-and-re-rooted modules are
 # consumable by the consumer. The build reuses the already-materialized

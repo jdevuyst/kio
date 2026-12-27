@@ -303,9 +303,14 @@ impl Pipeline for FullPipeline {
 
     fn validate_source_package(
         package_root: &std::path::Path,
+        has_manifest: bool,
         modules: &[(PathBuf, Module<Surface>)],
     ) -> Result<(), LocatedError> {
-        crate::pass::surface_registry::validate_package(package_root, modules)
+        crate::pass::surface_registry::validate_sources(
+            package_root,
+            modules,
+            crate::file_kind::ModuleLayout::from_manifest(has_manifest),
+        )
     }
 
     /// Lower a parsed Surface package to the Lowered phase that
@@ -568,11 +573,11 @@ impl Pipeline for FullPipeline {
             );
             return Err(error);
         }
-        let mut typed = crate::pass::substitute::substitute_module_with_path_in_package(
+        let mut typed = crate::pass::substitute::substitute_normalized_module(
             module.module(),
             &elaborations,
             &module_path,
-            Some(package.package()),
+            module.presentation(),
         );
         crate::prime::canonical::canonicalize_module(&mut typed);
         crate::pass::alpha_normalize::erase_module_occurrences(&mut typed);
@@ -644,11 +649,11 @@ pub(crate) fn typecheck_module_collect_elaborations_with_typecheck_scope(
         return Err(errors);
     }
     elaborations.present_binder_names(typecheck_scope.alpha_presentation().clone());
-    let mut module = crate::pass::substitute::substitute_module_with_path_in_package(
+    let mut module = crate::pass::substitute::substitute_normalized_module(
         &entry.module,
         &elaborations,
         module_path,
-        Some(package),
+        typecheck_scope.alpha_presentation(),
     );
     crate::prime::canonical::canonicalize_module(&mut module);
     crate::pass::alpha_normalize::erase_module_occurrences(&mut module);
@@ -740,6 +745,125 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn protected_call_heads_do_not_rename_public_parameters() {
+        let source = r#"mod main;
+import __comptime__;
+pub fn target() { () }
+pure fn expand(ct: __Comptime__, f: __Checked_term__, _input: __Checked_term__) -> __Checked_term__ {
+  __term_call__(ct, __term_type__(ct, f), f, __term_unit__(ct))
+}
+macro selected : . -> . { captures target; impl expand }
+pub fn replay(target: . -> .) { target(); selected() }
+pure fn apply(_left: ., _right: .) { () }
+op _ + _ { impl apply; };
+fn invoke_body() { () }
+/// Call the argument before adding.
+pub fn invoke(apply: . -> .) { apply(); () + () }
+pub fn unaffected(apply_n2: . -> .) { apply_n2() }
+pub fn last[A][B](x: A)(x: B) -> B { x }
+pub pure fn protect[A][B](apply: (first: A, _: B))(apply: (_: B, last: B)) -> A & B {
+  () + ();
+  (first, last)
+}
+pub fn staged[A](apply: A, _: A)()[B](final_value: B) -> A & B {
+  () + ();
+  (apply, final_value)
+}
+"#;
+        let modules = vec![(PathBuf::from("main.kio"), parse(source).unwrap())];
+        let (lowered, _) = FullPipeline::lower_package(modules, None).unwrap();
+        let package = Package::build(Path::new(""), lowered, None).unwrap();
+        let entry = package.module("main").unwrap();
+        let single = FullPipeline::typecheck_module("main", entry, &package).unwrap();
+        let whole = FullPipeline::typecheck(&package).unwrap();
+        for module in [&single, whole.module("main").unwrap().module()] {
+            let function = |name: &str| {
+                module
+                    .items
+                    .iter()
+                    .find_map(|item| match item {
+                        Item::FnDef(def) if def.name == name => Some(def),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            for name in ["invoke", "replay", "protect", "staged"] {
+                let public = function(name);
+                assert!(public.vis.is_exported());
+                assert_eq!(public.doc.is_some(), name == "invoke");
+                assert_eq!(public.purity.is_pure(), name == "protect");
+                let mut head = &public.body;
+                while let Expr::Call { callee, .. } = head {
+                    head = callee;
+                }
+                let Expr::Path { segments, .. } = head else {
+                    panic!("{name} should call its private implementation");
+                };
+                let [path] = segments.as_slice() else {
+                    panic!("expected a local function")
+                };
+                let private = function(&path.name);
+                assert_eq!(private.vis, crate::ast::Visibility::Private);
+                assert!(private.doc.is_none());
+                assert_eq!(private.purity, public.purity);
+                assert_ne!(private.name, "invoke_body");
+                assert_eq!(public.sig.groups, private.sig.groups);
+                if name == "staged" {
+                    use crate::ast::{
+                        SignatureGroupKind::{Type, Value},
+                        Type as Ty,
+                    };
+                    assert_eq!(
+                        public.sig.groups,
+                        [
+                            Type { len: 1 },
+                            Value { len: 2 },
+                            Value { len: 0 },
+                            Type { len: 1 },
+                            Value { len: 1 },
+                        ]
+                    );
+                    let wildcard = public.sig.value_params().nth(1).unwrap();
+                    assert_eq!(wildcard.name, "_");
+                    assert!(
+                        matches!(wildcard.ty.as_ref(), Some(Ty::Path { segments, .. })
+                        if matches!(segments.as_slice(), [p] if p.as_str() == "A"))
+                    );
+                    let discarded = private.sig.value_params().nth(1).unwrap();
+                    assert!(matches!(discarded.ty, Some(Ty::Unit { .. })));
+                }
+            }
+            let parameter = |name: &str| {
+                function(name)
+                    .sig
+                    .value_params()
+                    .next()
+                    .unwrap()
+                    .name
+                    .as_str()
+            };
+            assert_eq!(parameter("replay"), "target");
+            assert_eq!(parameter("invoke"), "apply");
+            assert_eq!(parameter("unaffected"), "apply_n2");
+            assert_eq!(parameter("last"), "x");
+            assert_eq!(parameter("protect"), "apply");
+            assert_eq!(parameter("staged"), "apply");
+            for item in &module.items {
+                if let Item::FnDef(def) = item {
+                    let mut seen = std::collections::HashSet::new();
+                    for param in def.sig.value_params() {
+                        assert!(
+                            param.name == "_" || seen.insert(&param.name),
+                            "duplicate parameter in {}",
+                            def.name
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

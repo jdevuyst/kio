@@ -2,7 +2,7 @@
 set -u
 
 scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
+cp -R workdir/app.pkg.kio workdir/src "$scratch/" || exit 1
 cd "$scratch" || exit 1
 
 expect_exit() {
@@ -24,7 +24,7 @@ expect_exit 0 "$KIO_BIN" sig status
 
 # Break: drop `serve`; force-record it into the OPEN v(2) draft (do NOT
 # seal). Status is 82 (recorded break, pending).
-printf 'mod api;\n\npub fn other() -> . { () }\n' > api.kio
+printf 'mod api;\n\npub fn other() -> . { () }\n' > src/api.kio
 expect_exit 0 "$KIO_BIN" sig stage --force
 expect_exit 82 "$KIO_BIN" sig status
 grep -Eq 'v\(2\) \{' app.sig.kio || {
@@ -35,7 +35,7 @@ grep -Eq 'v\(2\) \{' app.sig.kio || {
 
 # RESTORE the sealed v(1) shape: re-add `pub fn serve`, drop `other`. The
 # break no longer exists vs the sealed contract.
-printf 'mod api;\n\npub fn serve() -> . { () }\n' > api.kio
+printf 'mod api;\n\npub fn serve() -> . { () }\n' > src/api.kio
 
 # Re-stage reconciles the stale draft. The recompute (diff(v(1), live))
 # is empty, so the forced break self-retracts.

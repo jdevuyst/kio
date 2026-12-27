@@ -43,7 +43,7 @@ pub fn seal[Tag][First][Second](payload: {payload}) -> Box[Tag] {{
             observe(bin, &case, BUILD, 0, "", &[])?;
             let emitted = case.join("out/prime");
             observe(bins.prime, &emitted, CHECK, 0, "", &[])?;
-            let text = read(emitted.join("api.kio"))?
+            let text = read(emitted.join("src/api.kio"))?
                 .split_whitespace()
                 .collect::<String>();
             let call = unique(&text, r"Box\.mk((?:\[\w+\])*)\(payload\)")?;
@@ -60,12 +60,16 @@ pub fn seal[Tag][First][Second](payload: {payload}) -> Box[Tag] {{
 fn forwarding(case: &Path, bin: &Path, args: &[[String; 4]]) -> Result {
     let decl = "pub type { Box[A][B]: . { pub mk; pub get } }";
     fs::create_dir(case)?;
-    fs::write(case.join("origin.kio"), format!("mod origin;\n{decl}\n"))?;
+    fs::create_dir(case.join("src"))?;
+    fs::write(
+        case.join("src/origin.kio"),
+        format!("mod origin;\n{decl}\n"),
+    )?;
     fs::write(
         case.join("probe.pkg.kio"),
         PACKAGE.replace("bridge { api }", "bridge { api; origin; }"),
     )?;
-    let file = case.join("api.kio");
+    let file = case.join("src/api.kio");
     for [route, a, b, outcome] in args {
         let (imports, head) = match route.as_str() {
             "local" => ("", "Box"),
@@ -101,6 +105,7 @@ fn forwarding(case: &Path, bin: &Path, args: &[[String; 4]]) -> Result {
 
 fn aliases(dir: &Path, bin: &Path, bins: &Compilers<'_>) -> Result {
     fs::create_dir(dir)?;
+    fs::create_dir(dir.join("src"))?;
     let box_type = "pub type { Box[A][B] <X> <Y>: A & Y & B & X & Y { pub mk; pub get } }";
     let api = "import facade { type Wrap as Alias }
 import origin as source;
@@ -115,7 +120,7 @@ pub fn open[A][B](box: source.Box[A][B]) -> B {
     let facade = "import middle { type Wrap as Root } pub type Wrap[P][Q] = Root[P][Q];";
     let write = |owner: &str, body: &str| {
         fs::write(
-            dir.join(format!("{owner}.kio")),
+            dir.join(format!("src/{owner}.kio")),
             format!("mod {owner};\n{body}\n"),
         )
     };
@@ -139,7 +144,7 @@ pub fn open[A][B](box: source.Box[A][B]) -> B {
         let out = dir.join("out/prime");
         observe(bins.prime, &out, CHECK, 0, "", &[])?;
         split(
-            &read(out.join("api.kio"))?
+            &read(out.join("src/api.kio"))?
                 .split_whitespace()
                 .collect::<String>(),
             "Alias.mk[A][B][L][R](p)",

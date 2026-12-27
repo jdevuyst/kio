@@ -49,7 +49,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: Option<&Compilers<'_>>) -> Result {
     let (mut accepted, mut rejected) = (0, 0);
     for dir in fs::read_dir(&cases)? {
         let case = dir?.path();
-        let source = read(case.join("api.kio"))?;
+        let source = read(case.join("src/api.kio"))?;
         let key = decode(&source)?;
         if !case.ends_with(&key)
             || !seen.insert(key)
@@ -99,7 +99,7 @@ pub(super) fn check(w: &Workspace<'_>, bins: Option<&Compilers<'_>>) -> Result {
     if seen.len() != 3 * 3 * 2 * 2 {
         return Err("incomplete product-let examples".into());
     }
-    let source = read(cases.join("concrete-hole-bare-typed/api.kio"))?;
+    let source = read(cases.join("concrete-hole-bare-typed/src/api.kio"))?;
     if decode(&once(&source, "g: _)", "g)")?)? != "concrete-omitted-bare-typed" {
         return Err("failed to detect erased hole".into());
     }
@@ -109,10 +109,11 @@ pub(super) fn check(w: &Workspace<'_>, bins: Option<&Compilers<'_>>) -> Result {
         }
         let control = work.join("WrongResult");
         fs::create_dir(&control)?;
+        fs::create_dir(control.join("src"))?;
         fs::write(control.join("probe.pkg.kio"), MANIFEST)?;
-        let source = read(cases.join("concrete-concrete-bare-bare/api.kio"))?;
+        let source = read(cases.join("concrete-concrete-bare-bare/src/api.kio"))?;
         fs::write(
-            control.join("api.kio"),
+            control.join("src/api.kio"),
             once(&source, "  (a, b)\n}", "  (_other, b)\n}")?,
         )?;
         for (verb, expected) in [("check", 0), ("test", 50)] {

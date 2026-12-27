@@ -1324,6 +1324,7 @@ impl ScopedType {
         let Type::Forall { param, body, .. } = self.ty.as_type() else {
             return None;
         };
+        super::reflected_binder(self.ty.as_type(), argument.ty.as_type()).ok()?;
         let argument_is_used = self.scope.shares_history_with(&argument.scope) || {
             let mut free = HashSet::new();
             collect_free_type_vars(body, &mut free);
@@ -2510,10 +2511,9 @@ impl<C: GoalTypeContext> GoalTypeContext for RigidEquationContext<'_, C> {
 }
 
 /// Immutable environment for one stack-confined specialization relation.
-/// Every operand's structural carrier is deeply alias-canonicalized while the
-/// producing `TypeCtx` is still available, so evaluator-time solving needs
-/// only exact nominal head kinds and performs no alias lookup.
-#[derive(Debug)]
+/// The caller and the macro each supply alias-canonicalized operands with
+/// exact nominal head kinds. The solver itself performs no alias lookup.
+#[derive(Clone, Debug)]
 pub(crate) struct IsolatedSpecializationContext {
     nominal_head_kinds: HashMap<Vec<String>, Kind>,
 }
@@ -2576,22 +2576,45 @@ impl IsolatedSpecializationContextBuilder {
         scope: &RigidScope,
         tcx: &TypeCtx<'_, '_, Lowered>,
     ) -> Result<(), Error> {
+        Self::visit_nominal_heads(ty, scope, &mut |segments, supplied, span, scope| {
+            let kind = tcx.nominal_head_kind(segments, supplied, span, scope, true)?;
+            let key = segments
+                .iter()
+                .map(|segment| segment.name.clone())
+                .collect::<Vec<_>>();
+            match self.nominal_head_kinds.entry(key) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(kind);
+                }
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    assert_eq!(
+                        entry.get(),
+                        &kind,
+                        "one canonical nominal head acquired conflicting kinds"
+                    );
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn visit_nominal_heads(
+        ty: &Type<Lowered>,
+        scope: &RigidScope,
+        visit: &mut impl FnMut(&[PathSegment], usize, Span, &RigidScope) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         match ty {
             Type::Unit { .. } | Type::Bottom { .. } => {}
             Type::Function { param, ret, .. } => {
-                self.record_nominal_head_kinds(param, scope, tcx)?;
-                self.record_nominal_head_kinds(ret, scope, tcx)?;
+                Self::visit_nominal_heads(param, scope, visit)?;
+                Self::visit_nominal_heads(ret, scope, visit)?;
             }
             Type::Product { left, right, .. } | Type::Sum { left, right, .. } => {
-                self.record_nominal_head_kinds(left, scope, tcx)?;
-                self.record_nominal_head_kinds(right, scope, tcx)?;
+                Self::visit_nominal_heads(left, scope, visit)?;
+                Self::visit_nominal_heads(right, scope, visit)?;
             }
             Type::Forall { param, body, .. } => {
-                self.record_nominal_head_kinds(
-                    body,
-                    &scope.clone().with_lexical_forall(param),
-                    tcx,
-                )?;
+                Self::visit_nominal_heads(body, &scope.clone().with_lexical_forall(param), visit)?;
             }
             Type::Path {
                 segments,
@@ -2599,28 +2622,12 @@ impl IsolatedSpecializationContextBuilder {
                 meta,
             } => {
                 for arg in args {
-                    self.record_nominal_head_kinds(arg, scope, tcx)?;
+                    Self::visit_nominal_heads(arg, scope, visit)?;
                 }
                 if segments.len() == 1 && scope.binding(segments[0].as_str()).is_some() {
                     return Ok(());
                 }
-                let kind = tcx.nominal_head_kind(segments, args.len(), meta.span, scope, true)?;
-                let key = segments
-                    .iter()
-                    .map(|segment| segment.name.clone())
-                    .collect::<Vec<_>>();
-                match self.nominal_head_kinds.entry(key) {
-                    std::collections::hash_map::Entry::Vacant(entry) => {
-                        entry.insert(kind);
-                    }
-                    std::collections::hash_map::Entry::Occupied(entry) => {
-                        assert_eq!(
-                            entry.get(),
-                            &kind,
-                            "one canonical nominal head acquired conflicting kinds"
-                        );
-                    }
-                }
+                visit(segments, args.len(), meta.span, scope)?;
             }
             Type::Infer { meta, .. } => {
                 return Err(Error::type_(
@@ -2630,7 +2637,7 @@ impl IsolatedSpecializationContextBuilder {
             }
             Type::Goal { args, .. } => {
                 for arg in args {
-                    self.record_nominal_head_kinds(arg, scope, tcx)?;
+                    Self::visit_nominal_heads(arg, scope, visit)?;
                 }
             }
         }
@@ -2643,6 +2650,37 @@ impl IsolatedSpecializationContext {
         nominal_head_kinds: HashMap<Vec<String>, Kind>,
     ) -> Arc<Self> {
         Arc::new(Self { nominal_head_kinds })
+    }
+
+    // Types reflected inside the implementation need not occur in the
+    // original invocation. Supplement only this relation's copy of the
+    // evidence and preserve every caller binding and previously sealed kind.
+    pub(crate) fn with_reflected_heads(
+        self: &Arc<Self>,
+        inputs: [&ScopedType; 2],
+        resolve: impl Fn(&[PathSegment]) -> Option<Kind>,
+    ) -> Result<Arc<Self>, Error> {
+        let mut context = Arc::clone(self);
+        for input in inputs {
+            IsolatedSpecializationContextBuilder::visit_nominal_heads(
+                input.ty.as_type(),
+                &input.scope,
+                &mut |segments, _, span, _| {
+                    let key = segments.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+                    if !context.nominal_head_kinds.contains_key(&key) {
+                        let kind = resolve(segments).ok_or_else(|| Error::type_(
+                            span,
+                            format!("__term_specialize__ could not resolve canonical type head `{}`", key.join(".")),
+                        ))?;
+                        Arc::make_mut(&mut context)
+                            .nominal_head_kinds
+                            .insert(key, kind);
+                    }
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(context)
     }
 
     fn validate_input(&self, input: &ScopedType) -> Result<(), Error> {

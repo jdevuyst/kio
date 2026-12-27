@@ -58,7 +58,7 @@ impl TempPackage {
 
     fn write_demo_package(&self) {
         self.write(
-            "demo.kio",
+            "src/demo.kio",
             "mod demo;\n\n\
              host type Str role(str);\n\n\
              host fn print(p0: Str) -> .;\n",
@@ -89,12 +89,12 @@ fn repl_literal_inference_keeps_categories_and_ordinary_default_names() {
             include_str!("fixtures/literal-inference/app.pkg.kio"),
         ),
         (
-            "app.kio",
-            include_str!("fixtures/literal-inference/app.kio"),
+            "src/app.kio",
+            include_str!("fixtures/literal-inference/src/app.kio"),
         ),
         (
-            "provider.kio",
-            include_str!("fixtures/literal-inference/provider.kio"),
+            "src/provider.kio",
+            include_str!("fixtures/literal-inference/src/provider.kio"),
         ),
     ] {
         package.write(path, source);
@@ -196,7 +196,10 @@ fn repl_literal_inference_keeps_categories_and_ordinary_default_names() {
 fn repl_numbered_bindings_normalize_through_ordinary_patterns() {
     let pkg = TempPackage::new("numbered-bindings");
     pkg.write_demo_package();
-    pkg.write("demo/main.kio", "mod demo/main;\npub fn unit() { () }\n");
+    pkg.write(
+        "src/demo/main.kio",
+        "mod demo/main;\npub fn unit() { () }\n",
+    );
     let out = run_repl(
         pkg.path(),
         &[
@@ -374,13 +377,13 @@ fn repl_block_ufcs_types_and_normalizes_all_four_directions() {
     let package = TempPackage::new("block-ufcs");
     package.write("app.pkg.kio", "pkg app; bridge { app; provider; }");
     package.write(
-        "provider.kio",
+        "src/provider.kio",
         &format!(
             "{}\npub macro prefixed : ((. & .) & . & .) -> . {{ block product; block product fallback; impl first_checked }}",
             include_str!("fixtures/trailing-blocks/provider.kio")
         ),
     );
-    package.write("app.kio", "mod app; import provider {macro prefixed}\n");
+    package.write("src/app.kio", "mod app; import provider {macro prefixed}\n");
     let calls = [
         "().>prefixed(()) { () } fallback { () }",
         "().>>prefixed(()) { () } fallback { () }",
@@ -413,10 +416,13 @@ fn repl_types_and_normalizes_all_three_trailing_block_exposures() {
     let package = TempPackage::new("trailing-blocks");
     package.write("app.pkg.kio", "pkg app; bridge { app; provider; }");
     package.write(
-        "provider.kio",
+        "src/provider.kio",
         include_str!("fixtures/trailing-blocks/provider.kio"),
     );
-    package.write("app.kio", include_str!("fixtures/trailing-blocks/app.kio"));
+    package.write(
+        "src/app.kio",
+        include_str!("fixtures/trailing-blocks/app.kio"),
+    );
     let output = run_repl(
         package.path(),
         &[
@@ -521,7 +527,7 @@ fn minimal_package(tag: &str) -> TempPackage {
     let pkg = TempPackage::new(tag);
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\n\
          /// The package entry point.\n\
          pub fn run() -> . { () }\n",
@@ -828,8 +834,8 @@ fn repl_startup_is_blank_slate_with_no_selectors() {
     // A fresh prompt starts in scratch, even when the package has modules.
     let pkg = TempPackage::new("startupblank");
     pkg.write_demo_package();
-    pkg.write("demo/a.kio", "mod demo/a;\npub fn fa() -> . { () }\n");
-    pkg.write("demo/b.kio", "mod demo/b;\npub fn fb() -> . { () }\n");
+    pkg.write("src/demo/a.kio", "mod demo/a;\npub fn fa() -> . { () }\n");
+    pkg.write("src/demo/b.kio", "mod demo/b;\npub fn fb() -> . { () }\n");
     let out = run_repl(pkg.path(), &[":mods", ":quit"]);
     let banner = out.split_once("no modules loaded").unwrap().0;
     assert!(
@@ -860,8 +866,8 @@ fn repl_startup_selector_filters_to_a_subset() {
     // filename, or stem.
     let pkg = TempPackage::new("startupsel");
     pkg.write_demo_package();
-    pkg.write("demo/a.kio", "mod demo/a;\npub fn fa() -> . { () }\n");
-    pkg.write("demo/b.kio", "mod demo/b;\npub fn fb() -> . { () }\n");
+    pkg.write("src/demo/a.kio", "mod demo/a;\npub fn fa() -> . { () }\n");
+    pkg.write("src/demo/b.kio", "mod demo/b;\npub fn fb() -> . { () }\n");
     // Selector by module path: only `demo/a` should be loaded.
     let out = run_repl_with_args(pkg.path(), &["demo/a"], &[":mods", ":quit"]);
     assert!(
@@ -883,11 +889,11 @@ fn repl_startup_selector_by_filename() {
     let pkg = TempPackage::new("startupfile");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\npub fn run() -> . { () }\n",
     );
     pkg.write(
-        "demo/util.kio",
+        "src/demo/util.kio",
         "mod demo/util;\npub fn helper() -> . { () }\n",
     );
     // `main.kio` (with extension) selects `demo/main`.
@@ -919,7 +925,7 @@ fn repl_startup_selector_mismatch_exits_usage() {
 fn repl_startup_selector_dotted_module_path_does_not_match_slash_module() {
     let pkg = TempPackage::new("startupdottedsel");
     pkg.write_demo_package();
-    pkg.write("demo/a.kio", "mod demo/a;\npub fn fa() -> . { () }\n");
+    pkg.write("src/demo/a.kio", "mod demo/a;\npub fn fa() -> . { () }\n");
 
     let (code, combined) = run_repl_expect_failure(pkg.path(), &["demo.a"]);
     assert_ne!(code, 0, "dotted selector should exit non-zero");
@@ -951,7 +957,7 @@ fn repl_doc_renders_doc_comment() {
 fn repl_recursive_group_doc_preserves_context_and_selected_prose() {
     let pkg = TempPackage::new("recursive-group-doc");
     pkg.write("demo.pkg.kio", "pkg demo; bridge { demo/**; }\n");
-    pkg.write("demo/main.kio", "mod demo/main;\n\n/// Group prose.\nrec {\n  /// Alias prose.\n  type Chain = Node;\n  /// Nominal prose.\n  type { Node: . | Chain { mk; get; }; };\n}\n");
+    pkg.write("src/demo/main.kio", "mod demo/main;\n\n/// Group prose.\nrec {\n  /// Alias prose.\n  type Chain = Node;\n  /// Nominal prose.\n  type { Node: . | Chain { mk; get; }; };\n}\n");
     for command in [
         ":doc Node",
         ":doc demo/main.Node",
@@ -974,7 +980,7 @@ fn repl_recursive_group_doc_preserves_context_and_selected_prose() {
 fn repl_recursive_nominal_docs_show_their_source_owner() {
     let pkg = TempPackage::new("recursive-label-doc");
     pkg.write("demo.pkg.kio", "pkg demo; bridge { demo/**; }\n");
-    pkg.write("demo/main.kio", "mod demo/main;\nrec {\n  type Tree = Twig;\n  /// Twig prose.\n  type { Twig: . | Tree; };\n}\n/// List prose.\nrec type { List: . | List; };\n");
+    pkg.write("src/demo/main.kio", "mod demo/main;\nrec {\n  type Tree = Twig;\n  /// Twig prose.\n  type { Twig: . | Tree; };\n}\n/// List prose.\nrec type { List: . | List; };\n");
     for (name, context, prose) in [
         ("Twig", "rec {", "Twig prose."),
         ("List", "rec type", "List prose."),
@@ -994,7 +1000,7 @@ fn repl_intrinsic_in_scope_resolves_via_which_doc_and_bare_input() {
     let pkg = TempPackage::new("intrinsicresolve");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\nimport __intrinsics__;\n\
          pub fn run() -> . { () }\n",
     );
@@ -1044,7 +1050,7 @@ fn repl_comptime_in_scope_resolves_via_which_doc_and_bare_input() {
     let pkg = TempPackage::new("comptimeresolve");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\nimport __comptime__;\n\
          pub fn run() -> . { () }\n",
     );
@@ -1087,7 +1093,7 @@ fn repl_doc_on_a_module_renders_summary() {
     let pkg = TempPackage::new("docmodule");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "/// The main module of the demo package.\nmod demo/main;\n\n\
          pub fn run() -> . { () }\n\
          fn helper() -> . { () }\n",
@@ -1108,7 +1114,7 @@ fn repl_bare_module_name_routes_through_doc() {
     let pkg = TempPackage::new("docmodulebare");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "/// Greeting module.\nmod demo/main;\n\
          pub fn run() -> . { () }\n",
     );
@@ -1122,11 +1128,11 @@ fn repl_implicit_loading_pulls_in_import_deps() {
     let pkg = TempPackage::new("implicit");
     pkg.write_demo_package();
     pkg.write(
-        "demo/util.kio",
+        "src/demo/util.kio",
         "mod demo/util;\npub fn helper() -> . { () }\n",
     );
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\nimport demo/util {fn helper}\n\n\
          pub fn run() -> . { helper() }\n",
     );
@@ -1147,11 +1153,11 @@ fn repl_leave_restores_scratch_without_visit_imports() {
     let pkg = TempPackage::new("unload");
     pkg.write_demo_package();
     pkg.write(
-        "demo/util.kio",
+        "src/demo/util.kio",
         "mod demo/util;\npub fn helper() -> . { () }\n",
     );
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\nimport demo/util {fn helper}\n\n\
          pub fn run() -> . { helper() }\n",
     );
@@ -1241,7 +1247,7 @@ fn repl_which_and_refs() {
     let pkg = TempPackage::new("whichrefs");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\n\
          pub fn helper() -> . { () }\n\
          pub fn run() -> . { helper() }\n",
@@ -1299,11 +1305,11 @@ fn repl_scope_lists_each_section() {
     let pkg = TempPackage::new("scopecmd");
     pkg.write_demo_package();
     pkg.write(
-        "demo/util.kio",
+        "src/demo/util.kio",
         "mod demo/util;\npub fn helper() -> . { () }\n",
     );
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\n\
          import __intrinsics__;\n\
          import __comptime__;\n\
@@ -1348,7 +1354,7 @@ fn repl_refs_labels_with_enclosing_function() {
     let pkg = TempPackage::new("refslabel");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\n\
          pub fn callee() -> . { () }\n\
          pub fn caller() -> . { callee() }\n",
@@ -1371,11 +1377,11 @@ fn repl_refs_labels_import_clause_as_module() {
     let pkg = TempPackage::new("refsuseclause");
     pkg.write_demo_package();
     pkg.write(
-        "demo/util.kio",
+        "src/demo/util.kio",
         "mod demo/util;\npub fn callee() -> . { () }\n",
     );
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\nimport demo/util {fn callee}\n\n\
          pub fn run() -> . { callee() }\n",
     );
@@ -1395,7 +1401,7 @@ fn repl_which_finds_private_item() {
     let pkg = TempPackage::new("whichprivate");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\n\
          fn priv_helper() -> . { () }\n\
          pub fn run() -> . { () }\n",
@@ -1428,7 +1434,7 @@ fn repl_ls_does_not_leak_internal_nominal_braces() {
     let pkg = TempPackage::new("lsanonlabels");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\
          pub fn run() -> . { () }\n\
          type { Red: .; Green: .; };\n",
@@ -1678,7 +1684,7 @@ fn repl_source_includes_preceding_doc_comment() {
     let pkg = TempPackage::new("sourcedoc");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\n\
          /// First line of the doc.\n\
          /// Second line of the doc.\n\
@@ -1706,7 +1712,7 @@ fn repl_source_includes_mixed_line_and_doc_comments() {
     let pkg = TempPackage::new("sourcemixed");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\n\
          // implementation note (not Kiodoc)\n\
          /// public-facing doc\n\
@@ -1730,7 +1736,7 @@ fn repl_source_skips_comment_separated_by_blank_line() {
     let pkg = TempPackage::new("sourceblank");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\n\
          // detached commentary — blank line below\n\
          \n\
@@ -1765,7 +1771,7 @@ fn repl_type_on_type_level_name_is_kind_aware_error() {
     let pkg = TempPackage::new("typelevelt");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\ntype Same[A] = A;\n\n\
          pub fn run() -> . { () }\n",
     );
@@ -1789,7 +1795,10 @@ fn repl_compound_expression_normalizes() {
 fn repl_type_only_named_and_anonymous_types() {
     let pkg = TempPackage::new("type-only-types");
     pkg.write_demo_package();
-    pkg.write("demo/main.kio", "mod demo/main;\npub fn mark[A] { () }\n");
+    pkg.write(
+        "src/demo/main.kio",
+        "mod demo/main;\npub fn mark[A] { () }\n",
+    );
     let out = run_repl(
         pkg.path(),
         &[
@@ -1820,7 +1829,7 @@ fn repl_type_only_normalization_preserves_written_applications() {
     let pkg = TempPackage::new("type-only-normalization");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\
          pub fn mark[A] { () }\n\
          pub fn nested[A] -> [B] . { .[B] { () } }\n",
@@ -1859,7 +1868,7 @@ fn repl_type_only_explicit_unit_residual_query() {
     let pkg = TempPackage::new("type-only-unit-residual");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\npub fn delayed[A]() { () }\n",
     );
     let out = run_repl(
@@ -1901,7 +1910,7 @@ fn repl_normalize_and_t_expression_commands() {
     let pkg = TempPackage::new("normt");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\n\
          pub fn greeting() -> . & . { ((), ()) }\n",
     );
@@ -1931,7 +1940,7 @@ fn repl_pure_uses_declaration_contracts_and_pure_context_typechecking() {
     let pkg = TempPackage::new("pure-query");
     pkg.write("demo.pkg.kio", "pkg demo;\n\nbridge { demo/main; }\n");
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\n\
          host type Text role(str);\n\
          host fn emit(value: Text) -> .;\n\n\
@@ -1991,7 +2000,7 @@ fn repl_pure_uses_declaration_contracts_and_pure_context_typechecking() {
 fn repl_query_wrapper_does_not_capture_unresolved_spelling() {
     let pkg = TempPackage::new("query-wrapper-capture");
     pkg.write("demo.pkg.kio", "pkg demo;\n\nbridge { demo/main; }\n");
-    pkg.write("demo/main.kio", "mod demo/main;\n");
+    pkg.write("src/demo/main.kio", "mod demo/main;\n");
 
     let out = run_repl(
         pkg.path(),
@@ -2011,7 +2020,7 @@ fn repl_query_wrapper_avoids_existing_name_for_type_query() {
     let pkg = TempPackage::new("type-query-wrapper-collision");
     pkg.write("demo.pkg.kio", "pkg demo;\n\nbridge { demo/main; }\n");
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\npure fn _expr0(x: .) -> . { x }\n",
     );
 
@@ -2031,7 +2040,7 @@ fn repl_query_wrapper_stays_distinct_from_macro_capture() {
         "pkg demo;\n\nbridge { demo/main; demo/macros; }\n",
     );
     pkg.write(
-        "demo/macros.kio",
+        "src/demo/macros.kio",
         "mod demo/macros;\n\n\
          import __comptime__;\n\n\
          pub pure fn _expr0() -> . { () }\n\n\
@@ -2043,7 +2052,7 @@ fn repl_query_wrapper_stays_distinct_from_macro_capture() {
          pub macro captured_call : . -> . { captures _expr0; impl captured_call_impl; };\n",
     );
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\nimport demo/macros {macro captured_call}\n",
     );
 
@@ -2080,7 +2089,7 @@ fn repl_multiline_normalize_match_block() {
     let pkg = TempPackage::new("multilinenorm");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\n\
          pub fn greeting() -> . & . { ((), ()) }\n",
     );
@@ -2120,7 +2129,7 @@ fn repl_product_literal_normalizes() {
     let pkg = TempPackage::new("strlit");
     pkg.write_demo_package();
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\n\
          pub fn run() -> . { () }\n",
     );
@@ -2141,12 +2150,12 @@ fn repl_normalize_reduces_compound_expression() {
     let pkg = TempPackage::new("normnf");
     pkg.write_demo_package();
     pkg.write(
-        "demo/util.kio",
+        "src/demo/util.kio",
         "mod demo/util;\n\n\
          pub fn shout() -> . & . { ((), ()) }\n",
     );
     pkg.write(
-        "demo/main.kio",
+        "src/demo/main.kio",
         "mod demo/main;\n\nimport demo/util {fn shout}\n\n\
          pub fn pick() -> . & . { shout() }\n\
          pub fn run() -> . { () }\n",
@@ -3794,7 +3803,7 @@ fn repl_auto_reload_picks_up_a_file_edit() {
 
     // Edit the file on disk — add a second function.
     rewrite_with_distinct_mtime(
-        &pkg.path().join("demo/main.kio"),
+        &pkg.path().join("src/demo/main.kio"),
         "mod demo/main;\n\n\
          /// The package entry point.\n\
          pub fn run() -> . { () }\n\
@@ -3815,14 +3824,14 @@ fn repl_auto_reload_picks_up_a_file_edit() {
 #[test]
 fn repl_auto_reload_skips_content_unchanged_overwrite() {
     let pkg = minimal_package("noopreload");
-    pkg.write("demo/barrier.kio", "mod demo/barrier;\n");
-    let main_path = pkg.path().join("demo/main.kio");
+    pkg.write("src/demo/barrier.kio", "mod demo/barrier;\n");
+    let main_path = pkg.path().join("src/demo/main.kio");
     let main_contents = fs::read_to_string(&main_path).expect("read main.kio");
     let mut repl = AutoReloadRepl::start(pkg.path());
     rewrite_with_distinct_mtime(&main_path, &main_contents);
     // A change in the second file proves the prompt examined the new snapshot.
     rewrite_with_distinct_mtime(
-        &pkg.path().join("demo/barrier.kio"),
+        &pkg.path().join("src/demo/barrier.kio"),
         "mod demo/barrier;\npub fn added() -> . { () }\n",
     );
     repl.wait_for("reloaded demo/barrier", true);
@@ -3849,7 +3858,7 @@ fn repl_auto_reload_fires_on_content_change() {
 
     // A genuine content change — body added.
     rewrite_with_distinct_mtime(
-        &pkg.path().join("demo/main.kio"),
+        &pkg.path().join("src/demo/main.kio"),
         "mod demo/main;\n\n\
          /// The package entry point.\n\
          pub fn run() -> . { () }\n\
@@ -3878,7 +3887,7 @@ fn rewrite_with_distinct_mtime(path: &Path, content: &str) {
 #[test]
 fn sharing_saved_sources_keeps_each_prompts_current_module_private() {
     let pkg = minimal_package("prompt-isolation");
-    pkg.write("other.kio", "mod other; pub fn other() -> . { () }");
+    pkg.write("src/other.kio", "mod other; pub fn other() -> . { () }");
     let start = || AutoReloadRepl::with_flags(pkg.path(), &["--linger=30s"]);
     let mut first = start();
     let mut second = start();

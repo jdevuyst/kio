@@ -1,8 +1,8 @@
-main.kio:7:6: warning[unused-private-declaration]: private type `Start` is unused by package code
-main.kio:9:6: warning[unused-private-declaration]: private type `Next` is unused by package code
-main.kio:11:6: warning[unused-private-declaration]: private type `Fuel` is unused by package code
-main.kio:13:9: warning[unused-private-declaration]: private function `retain_impl` is unused by package code
-main.kio:40:4: warning[unused-private-declaration]: private function `inferred` is unused by package code
+src/main.kio:7:6: warning[unused-private-declaration]: private type `Start` is unused by package code
+src/main.kio:9:6: warning[unused-private-declaration]: private type `Next` is unused by package code
+src/main.kio:11:6: warning[unused-private-declaration]: private type `Fuel` is unused by package code
+src/main.kio:13:9: warning[unused-private-declaration]: private function `retain_impl` is unused by package code
+src/main.kio:40:4: warning[unused-private-declaration]: private function `inferred` is unused by package code
   help: If you remove this declaration, update any documentation that uses it
-main.kio:46:4: warning[unused-private-declaration]: private function `explicit` is unused by package code
+src/main.kio:46:4: warning[unused-private-declaration]: private function `explicit` is unused by package code
   help: If you remove this declaration, update any documentation that uses it

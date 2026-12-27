@@ -18,6 +18,7 @@ FINISH
 
 struct Facts {
     checked: bool,
+    projected: bool,
     agrees: bool,
     compiled: bool,
     name: usize,
@@ -45,7 +46,7 @@ spec fn response(f: Finish, b: Value, x: Facts) -> Step {
     match f {
         Finish::Boolean => Step::Done(Some(Built::Boolean(b))),
         Finish::Either { left_ty, right_ty, result_ty, value, left_name, left_body, right_name } =>
-            if !(x.checked && x.agrees) {
+            if (x.checked && !x.agrees) || (!x.checked && !x.projected) {
                 Step::Done(None)
             } else if left_body.is_some() {
                 Step::Done(Some(Built::Either(left_ty, right_ty, result_ty, value, left_name,

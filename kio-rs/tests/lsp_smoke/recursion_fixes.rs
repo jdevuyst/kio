@@ -4,14 +4,14 @@ fn assert_recursion_repair(body: &str, repaired_body: &str) {
     let dir = TempDir::new("recursion-call-fix");
     dir.write_pkg_root_package();
     dir.write(
-        "pkg.kio",
+        "src/pkg.kio",
         "mod pkg; host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
     );
     let source = format!(
         "mod pkg/main;\nimport pkg as host;\npub rec(host.drive) fn again[A](x: A) -> . {{ {body} }}\n"
     );
     let repaired = source.replace(body, repaired_body);
-    let file = dir.write("pkg/main.kio", &source);
+    let file = dir.write("src/pkg/main.kio", &source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -61,12 +61,12 @@ fn removing_escape_retains_required_continuation_through_native_action() {
     let dir = TempDir::new("recursion-escape-cont-fix");
     dir.write_pkg_root_package();
     dir.write(
-        "pkg.kio",
+        "src/pkg.kio",
         "mod pkg; host fn drive[S][R](step: ((S -> R) & S) -> (S | R), state: S) -> R; host fn after(value: .) -> .; host fn retain(callback: . -> .) -> .;\n",
     );
     let source = "mod pkg/main; import pkg as host; rec(host.drive) { pub fn spin(value: .) -> . { host.after(recur(escape) spin(value)) }; fn saved(value: .) -> . { host.retain(.() { recur(escape) saved(value) }) } }\n";
     let repaired = source.replace("host.after(recur(escape)", "host.after(recur(cont)");
-    let file = dir.write("pkg/main.kio", source);
+    let file = dir.write("src/pkg/main.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -241,10 +241,10 @@ fn recursion_actions(source: &str, inspect: impl FnOnce(&Value, &Value)) {
     let dir = TempDir::new("recursion-fix-refusal");
     dir.write_pkg_root_package();
     dir.write(
-        "pkg.kio",
+        "src/pkg.kio",
         "mod pkg; host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
     );
-    let file = dir.write("pkg/main.kio", source);
+    let file = dir.write("src/pkg/main.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -330,11 +330,11 @@ fn shadowed_member_names_do_not_get_recursion_repairs() {
     let dir = TempDir::new("recursion-fix-shadowing");
     dir.write_pkg_root_package();
     dir.write(
-        "pkg.kio",
+        "src/pkg.kio",
         "mod pkg; host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
     );
     let source = "mod pkg/main; import pkg as host; pub rec(host.drive) fn again[A](x: A) -> A { let again = .(value: A) { value }; again(x) }";
-    let file = dir.write("pkg/main.kio", source);
+    let file = dir.write("src/pkg/main.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -369,10 +369,10 @@ fn assert_parameter_repair(source: &str, repaired: &str) {
     let dir = TempDir::new("recursion-parameter-fix");
     dir.write_pkg_root_package();
     dir.write(
-        "pkg.kio",
+        "src/pkg.kio",
         "mod pkg; host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
     );
-    let file = dir.write("pkg/main.kio", source);
+    let file = dir.write("src/pkg/main.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -417,10 +417,10 @@ rec(host.drive) {
     let dir = TempDir::new("recursive-parameter-member-owner");
     dir.write_pkg_root_package();
     dir.write(
-        "pkg.kio",
+        "src/pkg.kio",
         "mod pkg; host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
     );
-    let file = dir.write("pkg/main.kio", source);
+    let file = dir.write("src/pkg/main.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));

@@ -197,18 +197,29 @@ impl Document {
             .and_then(|parsed| {
                 analyze_saved_session(parsed, &crate::cmd::check::LspUserMacroMemos::for_editor())
             });
+        let outside = || {
+            usage(format!(
+                "{} is outside the sources of {}",
+                report_path(file),
+                report_path(&root)
+            ))
+        };
         let text = match &result {
-            Ok(analysis) => analysis.sources.get(&path).cloned().ok_or_else(|| {
-                usage(format!(
-                    "{} is outside the sources of {}",
-                    report_path(file),
-                    report_path(&root)
-                ))
-            })?,
+            Ok(analysis) => analysis.sources.get(&path).cloned().ok_or_else(outside)?,
             Err(failure) => match failure.sources.get(&path) {
                 Some(source) => source.clone(),
-                None => std::fs::read_to_string(&path)
-                    .map_err(|e| usage(format!("cannot read {}: {e}", report_path(file))))?,
+                None => {
+                    // A parse error can leave a prefix of the inventory.
+                    // A fallback read may display a later member, but must
+                    // never admit an unrelated file or a saved original.
+                    if package_collection::package_source_paths(&root)
+                        .is_ok_and(|files| !files.contains(&path))
+                    {
+                        return Err(outside());
+                    }
+                    std::fs::read_to_string(&path)
+                        .map_err(|e| usage(format!("cannot read {}: {e}", report_path(file))))?
+                }
             },
         };
         // An atomic save between the header read and the walk can change
@@ -305,14 +316,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         std::fs::write(root.join("pkg.pkg.kio"), "pkg pkg;\n").unwrap();
-        let provider = root.join("provider.kio");
+        std::fs::create_dir(root.join("src")).unwrap();
+        let provider = root.join("src/provider.kio");
         let declarations = concat!(
             "mod provider; import __comptime__;\n",
             "pure fn build(ct: __Comptime__, _input: __Checked_term__) -> __Checked_term__ { __term_unit__(ct) }\n",
             "pub macro choose : (. -> .) -> . { block thunk; impl build }\n",
         );
         std::fs::write(&provider, declarations).unwrap();
-        let path = root.join("pkg.kio");
+        let path = root.join("src/pkg.kio");
         let source = "mod pkg; import provider { macro choose; } fn run() { choose { () } } fn bare(chosen: .) -> . { chosen }";
         std::fs::write(&path, source).unwrap();
         let mut document = Document::read(&path, None).unwrap();

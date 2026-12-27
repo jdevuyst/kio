@@ -166,6 +166,7 @@ usage, 40 for a selection, ownership or output error and 1 for an internal error
 See {base}/specs/cli.md#kio-clean-build for full command behavior.";
 
 use crate::output_layout::Operation;
+use crate::package_collection::{PackageFileError, find_package_file};
 
 #[derive(Default)]
 struct BuildOptions {
@@ -340,7 +341,7 @@ fn run_packages(
     }
     let output_guard = match output_guard::validate(&plans).and_then(|mut guard| {
         if options.operation != Operation::Compare {
-            output_guard::protect_others(&mut guard, others)?;
+            output_guard::protect_for_write(&mut guard, &plans, others)?;
         }
         if options.operation == Operation::Build {
             guard = guard.admit()?;
@@ -816,40 +817,6 @@ fn build_one_package(
         );
     }
     status
-}
-
-// =========================================================================
-// Package-marker discovery
-// =========================================================================
-
-enum PackageFileError {
-    Missing,
-    Multiple(Vec<PathBuf>),
-    Io(std::io::Error),
-}
-
-/// Find the package's `<name>.pkg.kio` at the cwd root — the
-/// package marker `kio build` checks before walking the source tree.
-/// Subdirectories are not searched — the package file lives at the
-/// package root per spec.
-fn find_package_file(cwd: &Path) -> Result<PathBuf, PackageFileError> {
-    let mut hits = Vec::new();
-    for entry in fs::read_dir(cwd).map_err(PackageFileError::Io)? {
-        let entry = entry.map_err(PackageFileError::Io)?;
-        let path = entry.path();
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if crate::file_kind::is_package_file(name) {
-            hits.push(path);
-        }
-    }
-    match hits.len() {
-        0 => Err(PackageFileError::Missing),
-        1 => Ok(hits.into_iter().next().unwrap()),
-        _ => {
-            hits.sort();
-            Err(PackageFileError::Multiple(hits))
-        }
-    }
 }
 
 fn check_unique_ids(bf: &BuildBlock) -> Result<(), String> {
@@ -3309,7 +3276,9 @@ fn kio_prime_backend(
     crate::maybe_into_par_iter!(package.modules().collect::<Vec<_>>())
         .map(|(_, entry)| {
             let source = emit_kio_prime_module_cached(entry, emit_cache)?;
-            let out_file = target_dir.join(module_file_relpath(&entry.module().path));
+            let out_file = target_dir
+                .join(crate::file_kind::SRC)
+                .join(module_file_relpath(&entry.module().path));
             if let Some(parent) = out_file.parent() {
                 io.create_dir(parent)?;
             }
@@ -3705,9 +3674,10 @@ mod tests {
     #[test]
     fn selected_output_plan_rejects_conflicts_and_invalid_typed_names() {
         let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("src")).unwrap();
         let manifest = dir.path().join("app.pkg.kio");
         for source in [
-            r#"pkg app; build { target ts { out "api.kio" } }"#,
+            r#"pkg app; build { target ts { out "src/api.kio" } }"#,
             r#"pkg app; build { target ts { out "out"; namespace "old" } }"#,
             r#"pkg app; build { target ts { out "out"; naming { package "@bad" } } }"#,
             r#"pkg app; build { target ts { out "out"; naming { package "a"; package "b" } } }"#,
@@ -3715,7 +3685,7 @@ mod tests {
             r#"pkg app; build { target ts { out "out"; out "other" } }"#,
         ] {
             fs::write(&manifest, source).unwrap();
-            fs::write(dir.path().join("api.kio"), "mod api;").unwrap();
+            fs::write(dir.path().join("src/api.kio"), "mod api;").unwrap();
             assert!(selected_output_plan(dir.path(), "ts").is_err());
             assert_eq!(fs::read_to_string(&manifest).unwrap(), source);
         }
@@ -3830,18 +3800,6 @@ mod tests {
             other => panic!("expected Multiple, got {other:?}"),
         }
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    // `PackageFileError` doesn't derive `Debug`; provide a manual one
-    // for the tests above.
-    impl std::fmt::Debug for PackageFileError {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            match self {
-                PackageFileError::Missing => write!(f, "Missing"),
-                PackageFileError::Multiple(p) => write!(f, "Multiple({p:?})"),
-                PackageFileError::Io(e) => write!(f, "Io({e})"),
-            }
-        }
     }
 
     // ---- check_unique_ids --------------------------------------------
@@ -3982,6 +3940,7 @@ v(2) {
 
     #[cfg(feature = "surface")]
     fn typed_go_workspace(dir: &Path) -> (check::TypedPackageCollection, TargetBlock) {
+        fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(
             dir.join("app.pkg.kio"),
             "pkg app;
@@ -3996,7 +3955,7 @@ bridge { api; }
         )
         .expect("write package file");
         fs::write(
-            dir.join("api.kio"),
+            dir.join("src/api.kio"),
             "mod api;
 pub fn unit() -> . { () }
 ",
@@ -4022,6 +3981,7 @@ pub fn unit() -> . { () }
 
     #[cfg(feature = "surface")]
     fn typed_python_workspace(dir: &Path) -> (check::TypedPackageCollection, TargetBlock) {
+        fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(
             dir.join("app.pkg.kio"),
             "pkg app;
@@ -4036,7 +3996,7 @@ bridge { api; }
         )
         .expect("write package file");
         fs::write(
-            dir.join("api.kio"),
+            dir.join("src/api.kio"),
             "mod api;
 pub fn unit() -> . { () }
 ",
@@ -4072,6 +4032,7 @@ pub fn unit() -> . { () }
         dir: &Path,
         backend: &str,
     ) -> (check::TypedPackageCollection, TargetBlock) {
+        fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(
             dir.join("app.pkg.kio"),
             format!(
@@ -4088,7 +4049,7 @@ bridge {{ api; }}
         )
         .expect("write retained-carrier package file");
         fs::write(
-            dir.join("api.kio"),
+            dir.join("src/api.kio"),
             "mod api;
 pub fn unit() -> . { () }
 ",
@@ -4950,7 +4911,8 @@ v(1) {
             .expect("open artifact cache");
         let enriched = crate::cache::enriched::EnrichedCache::disabled();
         let build = |source: &str, cache: &crate::cache::artifact::ArtifactCache| {
-            fs::write(dir.join("api.kio"), source).expect("write source module");
+            fs::create_dir_all(dir.join("src")).unwrap();
+            fs::write(dir.join("src/api.kio"), source).expect("write source module");
             let mut diagnostics = String::new();
             let workspace =
                 check::compile_workspace_at_buffered(&dir, false, false, &mut diagnostics)

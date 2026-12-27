@@ -2544,6 +2544,35 @@ impl<P: Phase> TypeAlias<P> {
     pub fn type_body(&self) -> &Type<P> {
         &self.body
     }
+
+    /// Return the target path only if each parameter reaches its own slot.
+    /// Callers check the target's identity, visibility and kinds in context.
+    pub(crate) fn positional_target(&self) -> Option<&[PathSegment]> {
+        let Type::Path { segments, args, .. } = self.type_body() else {
+            return None;
+        };
+        let names = args.iter().map(|arg| match arg {
+            Type::Path { segments, args, .. } if args.is_empty() => match segments.as_slice() {
+                [name] => Some(name.as_str()),
+                _ => None,
+            },
+            _ => None,
+        });
+        forwards_each_parameter(&self.type_params, names).then_some(segments)
+    }
+}
+
+// In Pair[A][A] = Other[A][A], both occurrences refer to the inner A.
+// This test also runs on source syntax, before alpha normalization.
+fn forwards_each_parameter<'a>(
+    params: &[TypeParam],
+    args: impl ExactSizeIterator<Item = Option<&'a str>>,
+) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    params.len() == args.len()
+        && params.iter().zip(args).all(|(p, arg)| {
+            arg == Some(p.name.as_str()) && (params.len() == 1 || seen.insert(&p.name))
+        })
 }
 
 /// `pub? lit name = <literal>;` — a surface-only alias for a
@@ -3356,6 +3385,53 @@ impl<P: Phase> Signature<P> {
         self.canonical_group_refs().collect()
     }
 
+    /// Forward all binders from a signature with distinct parameter names.
+    /// Each group applies the result of the preceding group, including
+    /// empty value groups. A core forwarder passes Unit for an empty group
+    /// and for a wildcard whose private slot has been reduced to Unit.
+    /// A surface forwarder names every slot and writes empty groups as ().
+    #[cfg(any(feature = "surface", feature = "cli"))]
+    pub(crate) fn forward_call(
+        &self,
+        mut callee: Expr<P>,
+        span: Span,
+        unit: impl Fn() -> Option<Expr<P>>,
+    ) -> Expr<P>
+    where
+        P: Phase<ExprResolved = ()>,
+    {
+        for group in self.canonical_group_refs() {
+            let params = match group {
+                SignatureGroupRef::Type(params) | SignatureGroupRef::Value(params) => params,
+            };
+            let args = if params.is_empty() {
+                unit().into_iter().map(CallArg::Value).collect()
+            } else {
+                params
+                    .iter()
+                    .map(|p| match p {
+                        SignatureParam::Type(t) => CallArg::Type(Type::synth_path(
+                            vec![t.name.clone()],
+                            Vec::new(),
+                            t.span,
+                        )),
+                        SignatureParam::Value(v) if v.binding_name().is_none() => CallArg::Value(
+                            unit().expect("surface forwarding parameters have names"),
+                        ),
+                        SignatureParam::Value(v) => CallArg::Value(Expr::Path {
+                            occurrence: Default::default(),
+                            segments: vec![PathSegment::synth(v.name.clone(), v.meta.span)],
+                            meta: Meta::new(v.meta.span),
+                            ext: (),
+                        }),
+                    })
+                    .collect()
+            };
+            callee = Expr::synth_call(callee, args, span);
+        }
+        callee
+    }
+
     /// Build the full System-F type for this signature against a
     /// supplied return type and span: applies the same right-fold
     /// rule as [`Type::synth_scheme_from_signature_params`].
@@ -4086,12 +4162,10 @@ pub(crate) fn named_labels_identity_alias_entry<P: Phase>(
     let [entry] = arm.entries.as_slice() else {
         return None;
     };
-    (entry.type_params.len() == labels.type_alias_params.len()
-        && entry
-            .type_params
-            .iter()
-            .zip(&labels.type_alias_params)
-            .all(|(entry, alias)| entry.name == alias.name))
+    forwards_each_parameter(
+        &labels.type_alias_params,
+        entry.type_params.iter().map(|p| Some(p.name.as_str())),
+    )
     .then_some(entry)
 }
 

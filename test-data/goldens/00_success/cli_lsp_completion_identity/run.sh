@@ -10,8 +10,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const source = readFileSync('pkg/main.kio', 'utf8');
-const uri = pathToFileURL(resolve('pkg/main.kio')).href;
+const source = readFileSync('src/pkg/main.kio', 'utf8');
+const uri = pathToFileURL(resolve('src/pkg/main.kio')).href;
 const lines = source.split('\n');
 const line = lines.findIndex(text => text.startsWith('fn consumer('));
 assert.ok(line >= 0, 'completion site');

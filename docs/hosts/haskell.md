@@ -111,7 +111,7 @@ This package accepts a contact ID and returns either a contact or
 `Not_found`. The row crosses the Haskell boundary as a pair. The source owner
 exports the `Contact` record pattern and its `name` and `email` selectors.
 
-In a separate directory, save the module below as `contacts.kio`.
+In a separate directory, save the module below as `src/contacts.kio`.
 For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
 change `pkg greeter;` to `pkg contacts;` and replace the bridge with
 `bridge { contacts }`.
@@ -506,7 +506,7 @@ bridge {
 }
 ```
 
-`greeter.kio`:
+`src/greeter.kio`:
 
 ```kio {file}
 mod greeter;
@@ -517,7 +517,7 @@ host fn stdout() -> Output;
 host fn print(output: Output, s: Str);
 ```
 
-`greeter/main.kio`:
+`src/greeter/main.kio`:
 
 <!--kio {file}
 pkg greeter;

@@ -1598,7 +1598,7 @@ pure fn main(ct: __Comptime__) -> . {
     fn expression_check_keeps_transitive_imports_without_rechecking_other_modules() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().to_path_buf();
-        let main = root.join("main.kio");
+        let main = root.join("src/main.kio");
         let mut session = Session::new_in_memory(
             root.clone(),
             [
@@ -1607,11 +1607,11 @@ pure fn main(ct: __Comptime__) -> . {
                     "pkg demo; bridge { unrelated; }".to_owned(),
                 ),
                 (
-                    root.join("base.kio"),
+                    root.join("src/base.kio"),
                     "mod base; pub pure fn make() -> . { () }".to_owned(),
                 ),
                 (
-                    root.join("middle.kio"),
+                    root.join("src/middle.kio"),
                     "mod middle; import base as b; pub pure fn value() -> . { b.make() }"
                         .to_owned(),
                 ),
@@ -1620,7 +1620,7 @@ pure fn main(ct: __Comptime__) -> . {
                     "mod main; import middle { fn value; }".to_owned(),
                 ),
                 (
-                    root.join("unrelated.kio"),
+                    root.join("src/unrelated.kio"),
                     "mod unrelated; pub fn other() { () }".to_owned(),
                 ),
             ]

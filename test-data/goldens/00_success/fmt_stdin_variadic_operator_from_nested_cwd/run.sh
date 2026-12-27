@@ -1,4 +1,4 @@
 #!/bin/sh
 set -u
-cd workdir/nested || exit
+cd workdir/src/nested || exit
 "$KIO_BIN" fmt --check - < input.txt

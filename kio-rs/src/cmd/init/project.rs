@@ -239,10 +239,16 @@ fn inspect_destinations(root: &Path) -> Result<bool> {
         if path
             .file_name()
             .and_then(|s| s.to_str())
-            .is_some_and(|name| name == "main.kio" || crate::file_kind::is_package_file(name))
+            .is_some_and(crate::file_kind::is_package_file)
         {
             conflicts.push(path);
         }
+    }
+    let entry = root.join("src/main.kio");
+    crate::path_comparison::check_output_entry(root, &entry, &mut Default::default())
+        .map_err(|e| Error::usage(e.to_string()))?;
+    if entry.is_symlink() || entry.try_exists()? {
+        conflicts.push(entry);
     }
     conflicts.sort();
     if let Some(path) = conflicts.first() {
@@ -320,13 +326,13 @@ impl Project {
         let mut plan = Plan::default();
         if let Some(package) = request.package {
             let path = format!("{}.pkg.kio", package.name);
-            for name in [path.as_str(), "main.kio"] {
+            for name in [path.as_str(), "src/main.kio"] {
                 if files::read(root, Path::new(name))?.is_some() {
                     return Err(Error::usage(format!("{name} already exists")));
                 }
             }
             plan.edits.push(Edit::new(path, package_source(&package)));
-            plan.edits.push(Edit::new("main.kio", main_source()));
+            plan.edits.push(Edit::new("src/main.kio", main_source()));
             if package.readme {
                 if self.readme_present {
                     plan.notes.push(("Keep", "Existing README".into()));
@@ -598,7 +604,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         assert_eq!(init_at(dir.path(), "hello"), ExitCode::Success);
         assert!(dir.path().join("hello.pkg.kio").is_file());
-        assert!(dir.path().join("main.kio").is_file());
+        assert!(dir.path().join("src/main.kio").is_file());
     }
 
     #[test]

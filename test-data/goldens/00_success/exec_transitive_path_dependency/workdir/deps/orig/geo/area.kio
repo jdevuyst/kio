@@ -1,0 +1,9 @@
+mod area;
+
+import units/scalar { type Scaled; fn scale; fn unscale }
+
+pub type Boxed[A] = Scaled[A];
+
+pub fn box[A](x: A) -> Boxed[A] { scale(x) }
+
+pub fn unbox[A](b: Boxed[A]) -> A { unscale(b) }

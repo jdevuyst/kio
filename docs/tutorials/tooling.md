@@ -44,7 +44,7 @@ In a new directory with Git available, the result looks like this.
 Package created  greeter
   Targets  js
   Added    greeter.pkg.kio
-  Added    main.kio
+  Added    src/main.kio
   Added    README.md
   Added    .agents/skills/kio/SKILL.md
   Added    Git repository
@@ -57,7 +57,7 @@ The two Kio files are the package. The README introduces the package to new cont
 
 For a guided start, use `kio init -i`. You can also choose targets directly. For example, `kio init --target js --target rust` configures both. Use `--no-targets` to defer that choice and keep the build cache. Add `--dry-run` to preview any of these commands.
 
-If a package file or `main.kio` already exists, `init` stops before making changes. Use `kio setup` in an existing project. It shows which integrations are installed and what the defaults would add. Try `kio setup --defaults --dry-run` to preview them. The [agent guide instructions](../guides/manual.md#giving-a-coding-agent-the-kio-guide) explain how to add and remove the skill or the Kio section of `AGENTS.md`.
+If a package file or `src/main.kio` already exists, `init` stops before making changes. Use `kio setup` in an existing project. It shows which integrations are installed and what the defaults would add. Try `kio setup --defaults --dry-run` to preview them. The [agent guide instructions](../guides/manual.md#giving-a-coding-agent-the-kio-guide) explain how to add and remove the skill or the Kio section of `AGENTS.md`.
 
 ### Starting with a library
 
@@ -119,7 +119,10 @@ the compiler's newest supported baseline, even after formatting. See
 
 ### The starting module
 
-`main.kio` is the package's **root module** — just a `mod <name>;` file at the package root. The generated one declares a string type and a print capability it asks the host to supply, then exports a `main` that prints a greeting:
+Open `src/main.kio`. The package's own modules live under `src/`.
+The path inside that directory gives the module its name, here `main`.
+This module asks the host for a string type and a print function, then
+exports a `main` that prints a greeting.
 
 ```kio {variant=module}
 mod main;
@@ -142,7 +145,7 @@ A `host type` / `host fn` is a capability the **host** provides: the package dec
 
 Let's greet someone by name. The host already supplies `print`. We also
 need a way to join two strings, so add this declaration just below
-`print` in `main.kio`.
+`print` in `src/main.kio`.
 
 <!--kio {harness=concat_declaration placeholder="__INSERT_CODE_HERE__"}
 mod guide/concat;
@@ -179,10 +182,10 @@ kio fmt
 The formatter lists the files it changed. You should see one name.
 
 ```text
-main.kio
+src/main.kio
 ```
 
-Open `main.kio` again. Notice the spaces inside the braces and after the comma.
+Open `src/main.kio` again. Notice the spaces inside the braces and after the comma.
 
 ```kio {@loop}
 fn greeting(name: String) -> String { string_concat("hello, "[String], name) }
@@ -198,6 +201,10 @@ kio fmt --check
 
 This time the command should print nothing and exit with status `0`. In CI, a list of files and status `60` tell you which files need formatting.
 
+At the package root, `kio fmt` selects the [package files and modules](../guides/pkg.md#where-modules-live).
+For example, it leaves a sample program in `examples/` alone. You can
+still format that file directly with `kio fmt examples/demo.kio`.
+
 ## Chapter 4 — Typecheck with `kio check`
 
 Run `kio check` after an edit to catch syntax and type errors. It can update the compiler cache, but it works offline and leaves generated code alone.
@@ -205,6 +212,13 @@ Run `kio check` after an edit to catch syntax and type errors. It can update the
 ```sh
 kio check
 ```
+
+Run this from the directory containing `greeter.pkg.kio`. Even
+`kio check src/main.kio` checks the whole package.
+
+In a directory without a package file, give `kio check` or `kio test`
+every module filename, including imports. For example, `kio check hello.kio
+helpers.kio` reads just those two modules.
 
 A clean run is **silent and exits `0`**. If you have a type error, `kio check` prints it and exits with a code identifying the *category* of error (parse, type, name resolution, …) so scripts can branch on the kind of failure without scraping messages; the table is in [`specs/exit-codes.md`](../../specs/exit-codes.md).
 
@@ -243,9 +257,11 @@ the cost at each call site. Several calls can share one evaluation.
 
 ## Chapter 5 — Test with `kio test`
 
-Kio's built-in testing primitive is the `equiv` declaration: a claim that two or more expressions reduce to the same value. `kio test` runs the same front end as `kio check`, then evaluates every `equiv` in the package and reports which ones hold.
+An `equiv` declaration claims that two or more expressions reduce to the
+same value. `kio test` typechecks the whole package, then tests your own
+modules' claims. Use `--include-deps` to test dependency claims too.
 
-Add a claim to `main.kio` that pins down `greeting`'s behavior:
+Add a claim to `src/main.kio` that pins down `greeting`'s behavior:
 
 ```kio {@loop}
 equiv greeting_kio() {
@@ -263,7 +279,7 @@ kio test
 Each `equiv` prints a `pass` or `fail` line, and the run ends with a summary:
 
 ```text
-  pass equiv `greeting_kio` in greeter/main
+  pass equiv `greeting_kio` in main
 
 result: 1/1 equiv block passed
 ```

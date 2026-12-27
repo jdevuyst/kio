@@ -3,7 +3,7 @@
 A keeper must park two crates on two goals. The keeper can walk one square
 at a time and push one crate into an empty square. Each push costs one.
 Walking is free. The five starting positions are fixed in
-[`layouts.kio`](workdir/layouts.kio) and take no input.
+[`layouts.kio`](workdir/src/layouts.kio) and take no input.
 
 The program prints each board with `#` for a wall, `@` for the keeper,
 `$` for a crate, `.` for a goal and `*` for a crate already on a goal.

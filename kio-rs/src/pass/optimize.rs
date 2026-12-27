@@ -3273,27 +3273,27 @@ mod tests {
         [
             (
                 "testapi.kio",
-                include_str!("../../../test-data/poc/macros/workdir/testapi.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/testapi.kio"),
             ),
             (
                 "macro_util.kio",
-                include_str!("../../../test-data/poc/macros/workdir/macro_util.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/macro_util.kio"),
             ),
             (
                 "spine_macros.kio",
-                include_str!("../../../test-data/poc/macros/workdir/spine_macros.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/spine_macros.kio"),
             ),
             (
                 "match.kio",
-                include_str!("../../../test-data/poc/macros/workdir/match.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/match.kio"),
             ),
             (
                 "control.kio",
-                include_str!("../../../test-data/poc/macros/workdir/control.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/control.kio"),
             ),
             (
                 "types.kio",
-                include_str!("../../../test-data/poc/macros/workdir/types.kio"),
+                include_str!("../../../test-data/poc/macros/workdir/src/types.kio"),
             ),
         ]
         .into_iter()

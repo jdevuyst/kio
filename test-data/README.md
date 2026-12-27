@@ -164,17 +164,15 @@ Each case is a directory containing:
 
   and selects macros from the re-rooted modules
   (`import macros/derive {macro derive}`,
-  `import macros/match {macro match}`). Depending on macros materializes its
-  modules under a `macros/` tree at the case package root, and that **re-rooted tree is
-  committed** — the case ships its dependency's materialized closure, so a
-  fresh checkout runs without a fetch step. The committed modules are
-  re-rooted derivatives (`mod derive;` → `mod macros/derive;`), not
-  copies of the canonical source. Symlinking or byte-copying a *canonical*
-  macro-library module into a case is still forbidden (it predates dependencies);
-  CI rejects both via
-  `repo-lint/golden-reference-deps`,
-  while `repo-lint/dep-materialization`
-  asserts the committed materialized tree is present and canonical.
+  `import macros/match {macro match}`). Run `kio dep fetch macros` and
+  commit both trees. The originals in `deps/orig/macros/` retain the
+  provider's declarations such as `mod derive;`. The files in
+  `deps/remapped/macros/` use the case's module paths, such as
+  `mod macros/derive;`. The case's own modules belong under `src/`.
+
+  `repo-lint/golden-reference-deps` checks that cases use the shared
+  library instead of placing copies or symlinks in their own sources.
+  `repo-lint/dep-materialization` checks the committed dependencies.
 - Exactly one of:
   - `run.args` — standard harness-owned execution. The launcher
     runs in `workdir/`, discharges `equiv` blocks with `"$KIO_BIN" test`
@@ -269,7 +267,7 @@ Each case is a directory containing:
 - `ffi_*` cases *(convention)* — FFI-protocol goldens. They keep `workdir/`
   as the Kio package only and carry `run.args`; protocol runner code owns
   the host-language-native host and bridge driving.
-- `IS_KIO_PRIME` *(optional)* — a zero-byte regular file (no trailing newline) asserting that every regular-module `*.kio` source under `workdir/` parses against the formal Kio' grammar in [`specs/prime.md`](../specs/prime.md). The contract is **biconditional**: the marker exists iff every regular-module file parses as Kio'. Verified by the [source check](../ci/src/checks/source/prime.rs), which uses the standalone parser at [`ci/infra/kio-prime-check-rs/`](../ci/infra/kio-prime-check-rs/) as an oracle. Use `kio-ci test update-sources SUITE/CASE` to bring markers into agreement after a parser change. This also formats sources and refreshes applicable dependency trees.
+- `IS_KIO_PRIME` *(optional)* — a zero-byte regular file (no trailing newline) asserting that every regular-module `*.kio` source under `workdir/` parses against the formal Kio' grammar in [`specs/prime.md`](../specs/prime.md). The contract is **biconditional**: the marker exists iff there is at least one regular module and every selected module parses as Kio'. Count tracked modules, including remapped dependencies. Skip the saved originals in each package's `deps/orig/`. For a draft with no tracked files, check all candidate modules. Verified by the [source check](../ci/src/checks/source/prime.rs), which uses the standalone parser at [`ci/infra/kio-prime-check-rs/`](../ci/infra/kio-prime-check-rs/) as an oracle. Use `kio-ci test update-sources SUITE/CASE` to bring markers into agreement after a parser change. This also formats sources and refreshes applicable dependency trees.
 - `SKIP_KIO_PRIME_RUN` *(optional)* — the file's presence excludes a case
   from the `kio-prime` execution group. The `IS_KIO_PRIME` source check still
   applies. Explain in the marker or `case.txt` which step needs the full

@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) const RETENTION_SECS: u64 = 3 * 24 * 60 * 60;
 const AUTO_GC_INTERVAL_SECS: u64 = 24 * 60 * 60;
 pub(crate) const TEMP_ENTRY_GRACE_SECS: u64 = 24 * 60 * 60;
-const GC_DIR: &str = ".gc";
+pub(crate) const GC_DIR: &str = ".gc";
 const ACCESS_DIR: &str = "access";
 const STATE_FILE: &str = "state.json";
 pub(crate) const RETIRED_CACHE_FAMILIES: &[&str] = &["user-macro"];
@@ -180,12 +180,44 @@ pub fn run_explicit(cache_root: &Path) -> Result<GcSummary, String> {
     run_gc_with_state(cache_root, &mut state, now, MissingLastUse::UseNow)
 }
 
+/// Preserve the links and directory components needed to reach the
+/// configured store, even when a path traverses a family and then `..`.
+pub(crate) fn protect_store_access(
+    root: &Path,
+    families: impl IntoIterator<Item = PathBuf>,
+) -> std::io::Result<()> {
+    use crate::path_comparison::{PathUse, normalize_with_links, tree_contains};
+    let (_, access) = normalize_with_links(&std::path::absolute(root)?, PathUse::Input)?;
+    for family in families {
+        if access
+            .required_directories()
+            .any(|dir| tree_contains(&family, dir))
+        {
+            return Err(std::io::Error::other(format!(
+                "cannot remove {} because it is needed to reach the cache at {}",
+                crate::path_display::DisplayPath(&family),
+                crate::path_display::DisplayPath(root)
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn run_gc_with_state(
     cache_root: &Path,
     state: &mut GcState,
     now: u64,
     missing_last_use: MissingLastUse,
 ) -> Result<GcSummary, String> {
+    protect_store_access(
+        cache_root,
+        CacheFamily::all()
+            .iter()
+            .map(|family| family.name())
+            .chain(RETIRED_CACHE_FAMILIES.iter().copied())
+            .map(|name| cache_root.join(name)),
+    )
+    .map_err(|e| e.to_string())?;
     state.last_gc_attempt = Some(now);
     let mut summary = GcSummary::default();
     for family in RETIRED_CACHE_FAMILIES {
@@ -373,13 +405,15 @@ fn sweep_file_dir(
             continue;
         }
         if !file_type.is_file()
-            || (dir == family_root && entry.file_name() == super::metadata::FILE)
+            || (dir == family_root
+                && super::metadata::listed_as(&path, super::metadata::FILE)
+                    .map_err(|e| e.to_string())?)
             || (!marked && !super::metadata::legacy(&path, family).map_err(|e| e.to_string())?)
         {
             continue;
         }
         if is_temp_path(&path) {
-            if is_older_than(&path, now, TEMP_ENTRY_GRACE_SECS) {
+            if modified_secs(&path).is_some_and(|modified| temp_expired(modified, now)) {
                 fs::remove_file(&path).map_err(|e| {
                     format!("remove {}: {e}", crate::path_display::DisplayPath(&path))
                 })?;
@@ -463,7 +497,7 @@ fn sweep_artifacts(
                 continue;
             }
             if is_temp_path(&path) {
-                if is_older_than(&path, now, TEMP_ENTRY_GRACE_SECS) {
+                if modified_secs(&path).is_some_and(|modified| temp_expired(modified, now)) {
                     fs::remove_dir_all(&path).map_err(|e| {
                         format!("remove {}: {e}", crate::path_display::DisplayPath(&path))
                     })?;
@@ -699,10 +733,8 @@ pub(crate) fn is_temp_path(path: &Path) -> bool {
         .is_some_and(|name| name.contains(".tmp."))
 }
 
-fn is_older_than(path: &Path, now: u64, age_secs: u64) -> bool {
-    modified_secs(path)
-        .map(|modified| now.saturating_sub(modified) >= age_secs)
-        .unwrap_or(false)
+pub(crate) fn temp_expired(modified: u64, now: u64) -> bool {
+    now.saturating_sub(modified) >= TEMP_ENTRY_GRACE_SECS
 }
 
 pub(crate) fn modified_secs(path: &Path) -> Option<u64> {

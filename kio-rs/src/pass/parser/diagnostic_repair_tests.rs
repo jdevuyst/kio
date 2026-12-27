@@ -251,7 +251,9 @@ fn module_header_extra_names_explain_the_path_without_reserving_keywords() {
         for fact in [
             "mod <path>;",
             "`/`",
-            "package root",
+            "`src/`",
+            "`deps/remapped/`",
+            "current directory",
             "`.kio`",
             "package-name prefix",
         ] {

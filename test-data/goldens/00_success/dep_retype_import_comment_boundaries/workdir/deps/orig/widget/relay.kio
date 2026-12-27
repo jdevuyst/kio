@@ -1,0 +1,13 @@
+mod relay;
+
+// statement
+import store {
+  // selection A
+  type A;
+  // selection B
+  type B;
+  // selection C
+  type C
+
+  // closing boundary
+}

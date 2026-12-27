@@ -58,8 +58,8 @@ pub(in crate::checks) fn compare(
     stdout: &mut Vec<u8>,
 ) -> Result<(), String> {
     let value = split(stdout)?;
-    let module = dir.join("prog.kio");
-    let mut bytes = fs::read(&module).map_err(|e| format!("prog.kio: {e}"))?;
+    let module = dir.join("src/prog.kio");
+    let mut bytes = fs::read(&module).map_err(|e| format!("src/prog.kio: {e}"))?;
     let original = bytes.len();
     bytes.extend_from_slice(
         format!("\nequiv kio_gen_runtime_observation {{ kio_gen_observed(); {value}[I32] }}\n")
@@ -71,7 +71,7 @@ pub(in crate::checks) fn compare(
     let mut test = source::command(compiler, dir);
     test.arg("test");
     let result = work.compiler_output(test);
-    fs::write(&module, &bytes[..original]).map_err(|e| format!("restoring prog.kio: {e}"))?;
+    fs::write(&module, &bytes[..original]).map_err(|e| format!("restoring src/prog.kio: {e}"))?;
     let output = result?;
     if output.status.success() {
         Ok(())

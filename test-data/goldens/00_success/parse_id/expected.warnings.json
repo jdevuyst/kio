@@ -2,7 +2,7 @@
   "parse_id": {
     "reason": "The private declarations are the compiler acceptance examples for the declaration of a polymorphic identity function.",
     "source": [
-      ["main.kio", "UnusedPrivateDeclaration", 14, 16, "id"]
+      ["src/main.kio", "UnusedPrivateDeclaration", 14, 16, "id"]
     ]
   }
 }

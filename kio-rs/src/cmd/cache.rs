@@ -270,7 +270,14 @@ fn execute(cwd: &Path, request: Request) -> ExitCode {
             Err(e) => return e.report_usage(cwd),
             Ok((_, block)) => match block.as_ref().and_then(|b| b.cache.as_ref()) {
                 Some(BuildBlockCache::Path { path, .. }) => {
-                    roots.push(("pkg", absolutize(cwd, path)))
+                    let cache = crate::cache::package_check::resolve_cache_root(cwd, path);
+                    if let Err(message) =
+                        crate::output_layout::Layout::default().validate_cache(cwd, &cache)
+                    {
+                        eprintln!("error: {message}");
+                        return ExitCode::Build;
+                    }
+                    roots.push(("pkg", cache));
                 }
                 _ if request.action == Action::Path => {
                     eprintln!("error: package caching is disabled");
@@ -282,7 +289,16 @@ fn execute(cwd: &Path, request: Request) -> ExitCode {
     }
     if want("dep") {
         match crate::git_dep::store::root() {
-            Ok(root) => roots.push(("dep", root)),
+            Ok(root) => {
+                if request.action.writes()
+                    && let Err(message) =
+                        crate::output_layout::Layout::validate_downloads(None, &root)
+                {
+                    eprintln!("error: {message}");
+                    return ExitCode::Build;
+                }
+                roots.push(("dep", root));
+            }
             Err(_) if request.action == Action::Overview => {
                 notes.push("dep    cache location unavailable")
             }
@@ -562,6 +578,9 @@ fn report(store: &Store, rows: &[&Row], detail: bool, now: u64) {
 }
 
 fn cleanup(request: &Request, stores: &[Store], rows: &[&Row]) -> std::io::Result<bool> {
+    for store in stores {
+        gc::protect_store_access(&store.root, rows.iter().map(|row| row.dir.clone()))?;
+    }
     let clear = request.action == Action::Clear;
     let budget = request.budget.as_ref().map(|limit| limit.value);
     let mut entries = rows
@@ -594,15 +613,25 @@ fn cleanup(request: &Request, stores: &[Store], rows: &[&Row]) -> std::io::Resul
                     if crate::cache::metadata::Marker::read(&row.dir)?.is_none() {
                         return Err(std::io::Error::other("cache marker disappeared"));
                     }
-                    fs::remove_dir_all(&row.dir)?;
+                    if row.clear_whole {
+                        fs::remove_dir_all(&row.dir)?;
+                    }
                 }
             }
             for (row, entry) in &plan {
-                if !(clear && row.marked) {
+                if !(clear && row.clear_whole) {
                     if entry.path.symlink_metadata()?.is_dir() {
                         fs::remove_dir_all(&entry.path)?;
                     } else {
                         fs::remove_file(&entry.path)?;
+                    }
+                    if clear && row.marked && entry.path != row.dir {
+                        // A mixed family keeps its marker and unrelated entries.
+                        for parent in entry.path.ancestors().skip(1) {
+                            if parent == row.dir || fs::remove_dir(parent).is_err() {
+                                break;
+                            }
+                        }
                     }
                 }
                 if let Some(stamp) = &entry.stamp {
@@ -785,23 +814,13 @@ impl LocateError {
 pub(crate) fn load_build_block(
     package_root: &Path,
 ) -> Result<(PathBuf, Option<BuildBlock>), LocateError> {
-    let mut hits = Vec::new();
-    for entry in fs::read_dir(package_root).map_err(LocateError::Io)? {
-        let entry = entry.map_err(LocateError::Io)?;
-        let path = entry.path();
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if crate::file_kind::is_package_file(name) {
-            hits.push(path);
-        }
-    }
-    let path = match hits.len() {
-        0 => return Err(LocateError::Missing),
-        1 => hits.into_iter().next().unwrap(),
-        _ => {
-            hits.sort();
-            return Err(LocateError::Multiple(hits));
-        }
-    };
+    use crate::package_collection::{PackageFileError, find_package_file};
+
+    let path = find_package_file(package_root).map_err(|error| match error {
+        PackageFileError::Missing => LocateError::Missing,
+        PackageFileError::Multiple(paths) => LocateError::Multiple(paths),
+        PackageFileError::Io(error) => LocateError::Io(error),
+    })?;
     let stem = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -811,18 +830,6 @@ pub(crate) fn load_build_block(
     let package = parse_package_file(&source, stem.as_deref())
         .map_err(|error| LocateError::Parse(path.clone(), source, Box::new(error)))?;
     Ok((path, package.build))
-}
-
-/// Resolve a possibly-relative `path` (from the build block's
-/// `cache` field) against `package_root`. Absolute paths pass
-/// through unchanged. Mirrors `enriched_cache::absolutize`.
-fn absolutize(package_root: &Path, path: &str) -> PathBuf {
-    let p = PathBuf::from(path);
-    if p.is_absolute() {
-        p
-    } else {
-        package_root.join(p)
-    }
 }
 
 #[cfg(test)]

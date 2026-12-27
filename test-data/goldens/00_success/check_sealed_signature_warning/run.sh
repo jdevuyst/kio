@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX")
-cp workdir/*.kio "$scratch/"
+cp -R workdir/*.kio workdir/src "$scratch/"
 cd "$scratch"
 "$KIO_BIN" check
 status=0

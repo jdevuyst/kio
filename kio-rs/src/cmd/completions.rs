@@ -135,6 +135,7 @@ fn operation_flags(command: &str, operation: &str) -> &'static [&'static str] {
         ("sig", "status") => &["--ignore-warning"],
         ("clean", "doc") => &["--dry-run", "--format=html", "--format=md"],
         ("clean", "build") => &["--dry-run", "--package", "--pkg"],
+        ("dep", "remap") => &["--dry-run", "--prune", "--ignore-warning"],
         ("dep", "fetch") | ("clean", "dep") => &["--dry-run", "--ignore-warning"],
         ("dep", "update") => &["--allow-breaking", "--ignore-warning"],
         _ => unreachable!("missing flags for {command} {operation}"),
@@ -980,9 +981,10 @@ mod tests {
                 let flags = operation_flags(cmd.name, op);
                 if matches!(
                     (cmd.name, *op),
-                    ("dep", "fetch" | "update") | ("clean", "dep")
+                    ("dep", "fetch" | "remap" | "update") | ("clean", "dep")
                 ) {
                     assert_eq!(flags.contains(&"--dry-run"), *op != "update");
+                    assert_eq!(flags.contains(&"--prune"), *op == "remap");
                     assert_eq!(flags.contains(&"--allow-breaking"), *op == "update");
                     assert!(flags.contains(&"--ignore-warning"));
                 }

@@ -90,6 +90,13 @@ pub(crate) fn prepare_git_dependency(
     )
 }
 
+fn repository_paths(consumer: &Path, home: &Path, url: &str) -> Result<(PathBuf, PathBuf), String> {
+    let root = home.join("git-deps");
+    let paths = store::repository_paths(&root, url).map_err(|e| e.to_string())?;
+    crate::output_layout::Layout::validate_downloads(Some(consumer), &root)?;
+    Ok(paths)
+}
+
 pub(crate) fn prepare_git_dependency_in(
     consumer_root: &Path,
     dep_file_path: &Path,
@@ -102,9 +109,8 @@ pub(crate) fn prepare_git_dependency_in(
     let dep_err = |message| source_error(dep_file_path, source.url_span, message);
     let ref_err = |message| source_error(dep_file_path, source.ref_span, message);
 
-    let git_deps_root = cache_root.join("git-deps");
-    let url_dir = git_deps_root.join(store::key(url));
-    let mirror_dir = url_dir.join("repo.git");
+    let (url_dir, mirror_dir) =
+        repository_paths(consumer_root, cache_root, url).map_err(&dep_err)?;
 
     // The lockfile (`<local>.lock.kio`) is the pin. When present, its
     // recorded commit is used verbatim and the ref is never re-resolved.
@@ -181,7 +187,7 @@ pub(crate) fn prepare_git_dependency_in(
         }
     };
 
-    let checkout_dir = url_dir.join(&commit);
+    let checkout_dir = checked_checkout(&url_dir, &commit).map_err(&dep_err)?;
     let acquisition = if is_complete_checkout(&checkout_dir) {
         acquisition.unwrap_or(GitAcquisition::CachedCheckout)
     } else {
@@ -194,13 +200,7 @@ pub(crate) fn prepare_git_dependency_in(
         acquisition
     };
 
-    let pkg_file = locate_source_package(
-        &checkout_dir,
-        source,
-        local_name,
-        consumer_root,
-        dep_file_path,
-    )?;
+    let pkg_file = locate_source_package(&checkout_dir, source, local_name, dep_file_path)?;
 
     // First resolve only: pin the commit *and* the dependency's
     // contract-surface digest at it. A present lock is honored verbatim
@@ -286,7 +286,7 @@ impl LockUpdate {
 /// through the shared checkout machinery and projecting its surface (the
 /// sealed `<pkg>.sig.kio` interface, or the live bridge-reachable surface
 /// when the dependency ships no sealed changelog). `consumer_root` is the
-/// consuming package's root, needed by [`locate_package_file`].
+/// consuming package’s root, used to keep Git downloads out of its module trees.
 pub fn update_git_lock(
     consumer_root: &Path,
     dep_file_path: &Path,
@@ -305,8 +305,8 @@ pub fn update_git_lock(
              `KIO_CACHE_HOME` to an absolute path"
         ))
     })?;
-    let url_dir = cache_root.join("git-deps").join(store::key(url));
-    let mirror_dir = url_dir.join("repo.git");
+    let (url_dir, mirror_dir) =
+        repository_paths(consumer_root, &cache_root, url).map_err(&dep_err)?;
 
     // The commit the lock pinned before, if any. A lockfile whose source
     // identity no longer matches the `.dep.kio` is stale; `update` is the
@@ -335,7 +335,6 @@ pub fn update_git_lock(
         &new_commit,
         source,
         local_name,
-        consumer_root,
         dep_file_path,
     )?;
     let new_contract = dependency_contract(&new_pkg, local_name, &dep_err)?;
@@ -353,7 +352,6 @@ pub fn update_git_lock(
             old,
             source,
             local_name,
-            consumer_root,
             dep_file_path,
         )?;
         let old_contract = dependency_contract(&old_pkg, local_name, &dep_err)?;
@@ -419,6 +417,13 @@ pub fn update_git_lock(
     })
 }
 
+fn checked_checkout(repo: &Path, commit: &str) -> Result<PathBuf, String> {
+    let dir = repo.join(commit);
+    crate::path_comparison::check_destination_directory(&dir)
+        .map_err(|e| format!("cannot use Git checkout `{}`: {e}", DisplayPath(&dir)))?;
+    Ok(dir)
+}
+
 /// Check out `commit` into its content-addressed worktree (reusing a
 /// populated one) and locate the dependency's `*.pkg.kio` within it.
 /// Shared by the new- and old-commit contract derivations in
@@ -429,11 +434,10 @@ fn checkout_and_locate(
     commit: &str,
     source: &GitSource,
     local_name: &str,
-    consumer_root: &Path,
     dep_file_path: &Path,
 ) -> Result<PathBuf, LocatedError> {
     let dep_err = |message| source_error(dep_file_path, source.url_span, message);
-    let checkout_dir = url_dir.join(commit);
+    let checkout_dir = checked_checkout(url_dir, commit).map_err(&dep_err)?;
     if !is_complete_checkout(&checkout_dir) {
         ensure_mirror(
             mirror_dir,
@@ -443,13 +447,7 @@ fn checkout_and_locate(
         )?;
         checkout_commit(mirror_dir, &checkout_dir, commit, &dep_err)?;
     }
-    let package = locate_source_package(
-        &checkout_dir,
-        source,
-        local_name,
-        consumer_root,
-        dep_file_path,
-    )?;
+    let package = locate_source_package(&checkout_dir, source, local_name, dep_file_path)?;
     store::touch_checkout(mirror_dir, &checkout_dir);
     Ok(package)
 }
@@ -498,7 +496,7 @@ fn url_hash(url: &str) -> String {
 }
 
 /// The `<local>.lock.kio` path beside a `<local>.dep.kio`.
-fn lock_path_for(dep_file_path: &Path) -> PathBuf {
+pub(crate) fn lock_path_for(dep_file_path: &Path) -> PathBuf {
     let stem = dep_file_path
         .file_name()
         .and_then(|s| s.to_str())
@@ -575,7 +573,7 @@ fn write_lock_text(
     {
         return Ok(());
     }
-    std::fs::write(lock_path, text).map_err(|e| {
+    crate::cmd::atomic_write::write_atomic(lock_path, text.as_bytes()).map_err(|e| {
         dep_err(format!(
             "dependency `{local_name}`: cannot write lockfile `{}`: {e}",
             DisplayPath(lock_path)
@@ -822,7 +820,10 @@ fn checkout_commit(
     // A process killed mid-`git checkout` leaves a populated-but-partial
     // tree with no sentinel, which `is_complete_checkout` treats as not
     // usable so it is re-extracted rather than silently reused.
-    std::fs::write(checkout_dir.join(CHECKOUT_COMPLETE_SENTINEL), b"").map_err(|e| {
+    std::fs::File::create_new(checkout_dir.join(CHECKOUT_COMPLETE_SENTINEL)).map_err(|e| {
+        // A collision with an extracted file must not leave what looks
+        // like a reusable checkout on the next attempt.
+        let _ = std::fs::remove_dir_all(checkout_dir);
         dep_err(format!(
             "cannot finalize the git checkout `{}`: {e}",
             DisplayPath(checkout_dir)
@@ -835,7 +836,6 @@ fn locate_source_package(
     checkout_dir: &Path,
     source: &GitSource,
     local_name: &str,
-    consumer_root: &Path,
     dep_file_path: &Path,
 ) -> Result<PathBuf, LocatedError> {
     match &source.manifest_path {
@@ -844,7 +844,7 @@ fn locate_source_package(
                 source_error(dep_file_path, selector.span, message)
             })
         }
-        None => locate_package_file(checkout_dir, local_name, consumer_root, &|message| {
+        None => locate_package_file(checkout_dir, local_name, &|message| {
             source_error(dep_file_path, source.url_span, message)
         }),
     }
@@ -898,16 +898,8 @@ fn locate_selected_package(
 fn locate_package_file(
     checkout_dir: &Path,
     local_name: &str,
-    consumer_root: &Path,
     dep_err: &impl Fn(String) -> LocatedError,
 ) -> Result<PathBuf, LocatedError> {
-    // The checkout lives in the cache, never under the consumer root —
-    // assert it so a future cache-layout change can't silently re-root a
-    // dependency inside the consumer tree.
-    debug_assert!(
-        !checkout_dir.starts_with(consumer_root),
-        "git checkout must live in the cache, outside the consumer root"
-    );
     let mut candidates = Vec::new();
     collect_package_files(checkout_dir, 1, &mut candidates).map_err(|e| {
         dep_err(format!(
@@ -1184,8 +1176,11 @@ pub(crate) const CHECKOUT_COMPLETE_SENTINEL: &str = ".kio-checkout-complete";
 /// not usable so the caller re-extracts it rather than reusing the partial
 /// tree. An empty or absent directory is likewise not a
 /// usable checkout.
-fn is_complete_checkout(checkout_dir: &Path) -> bool {
-    checkout_dir.join(CHECKOUT_COMPLETE_SENTINEL).is_file()
+pub(crate) fn is_complete_checkout(checkout_dir: &Path) -> bool {
+    checkout_dir
+        .join(CHECKOUT_COMPLETE_SENTINEL)
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == 0)
 }
 
 /// `&Path` → `&str` for a git argv slot. A non-UTF-8 path would be a
@@ -1234,6 +1229,22 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updating_a_pin_replaces_only_the_selected_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let neighbor = dir.path().join("neighbor");
+        let pin = dir.path().join("lib.lock.kio");
+        std::fs::write(&neighbor, "old").unwrap();
+        std::fs::hard_link(&neighbor, &pin).unwrap();
+        let fail = |message| panic!("{message}");
+        write_lock_text(&pin, "lib", "old", &fail).unwrap();
+        std::fs::write(&neighbor, "still shared").unwrap();
+        assert_eq!(std::fs::read_to_string(&pin).unwrap(), "still shared");
+        write_lock_text(&pin, "lib", "new", &fail).unwrap();
+        assert_eq!(std::fs::read_to_string(&pin).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&neighbor).unwrap(), "still shared");
+    }
 
     fn source_with_path(path: Option<&str>) -> GitSource {
         GitSource {
@@ -1314,18 +1325,11 @@ mod tests {
         let dep_file = consumer.join("lib.dep.kio");
         let source = source_with_path(Some("packages/nested/lib/lib.pkg.kio"));
         assert_eq!(
-            locate_source_package(&checkout, &source, "lib", &consumer, &dep_file).unwrap(),
+            locate_source_package(&checkout, &source, "lib", &dep_file).unwrap(),
             std::fs::canonicalize(&package).unwrap()
         );
         assert_eq!(
-            locate_source_package(
-                &checkout,
-                &source_with_path(None),
-                "lib",
-                &consumer,
-                &dep_file
-            )
-            .unwrap(),
+            locate_source_package(&checkout, &source_with_path(None), "lib", &dep_file).unwrap(),
             decoy
         );
         for selector in [
@@ -1335,15 +1339,14 @@ mod tests {
         ] {
             std::fs::write(checkout.join("packages/nested/lib/main.kio"), "mod main;").unwrap();
             let source = source_with_path(Some(selector));
-            let error =
-                locate_source_package(&checkout, &source, "lib", &consumer, &dep_file).unwrap_err();
+            let error = locate_source_package(&checkout, &source, "lib", &dep_file).unwrap_err();
             assert_eq!(error.file_path, dep_file);
             assert_eq!(error.error.diag().0, source.manifest_path.unwrap().span);
             assert_eq!(error.error.exit_code(), crate::exit_code::ExitCode::Dep);
         }
         let source = source_with_path(Some("packages/./nested/../nested/lib/lib.pkg.kio"));
         assert_eq!(
-            locate_source_package(&checkout, &source, "lib", &consumer, &dep_file).unwrap(),
+            locate_source_package(&checkout, &source, "lib", &dep_file).unwrap(),
             std::fs::canonicalize(package).unwrap()
         );
     }
@@ -1536,6 +1539,41 @@ v(1) {
             .expect("OfflineReuseOk reuses the cached mirror offline");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn acquisition_rejects_links_inside_the_git_store() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let origin = tmp.path().join("origin");
+        init_source_repo(&origin);
+        let consumer = tmp.path().join("consumer");
+        let target = consumer.join("src");
+        std::fs::create_dir_all(&target).unwrap();
+        let mut source = source_with_path(None);
+        source.url = origin.to_str().unwrap().to_owned();
+        source.git_ref = "HEAD".to_owned();
+        let declaration = consumer.join("lib.dep.kio");
+        let storage = tmp.path().join("storage");
+        let store = storage.join("git-deps");
+        let repo = store.join(store::key(&source.url));
+        let mirror = repo.join("repo.git");
+        let resolve =
+            || prepare_git_dependency_in(&consumer, &declaration, "lib", &source, &storage);
+        for path in [&store, &repo, &mirror] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            symlink(&target, path).unwrap();
+            let err = resolve().err().expect("no linked storage");
+            assert!(err.error.diag().1.contains("link"), "{err:?}");
+            assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+            std::fs::remove_file(path).unwrap();
+        }
+        let ok = resolve().unwrap();
+        let checkout = repo.join(&ok.commit);
+        std::fs::rename(&checkout, target.join("saved")).unwrap();
+        symlink(target.join("saved"), checkout).unwrap();
+        assert!(resolve().err().unwrap().error.diag().1.contains("link"));
+    }
+
     #[test]
     fn git_acquisition_distinguishes_origin_checkout_and_mirror() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1544,10 +1582,19 @@ v(1) {
         let consumer = tmp.path().join("consumer");
         std::fs::create_dir(&consumer).unwrap();
         let declaration = consumer.join("lib.dep.kio");
-        let cache = tmp.path().join("cache");
+        let cache = consumer.join(".downloads");
         let mut source = source_with_path(None);
         source.url = origin.to_str().unwrap().to_owned();
         source.git_ref = "HEAD".to_owned();
+        for inside in ["src/cache", "deps/orig/other"] {
+            let storage = consumer.join(inside);
+            let failure =
+                prepare_git_dependency_in(&consumer, &declaration, "lib", &source, &storage)
+                    .err()
+                    .expect("downloads cannot share a package's module trees");
+            assert!(failure.error.diag().1.contains("git-deps"));
+            assert!(!storage.exists());
+        }
         let resolve = || prepare_git_dependency_in(&consumer, &declaration, "lib", &source, &cache);
         let initial = resolve().expect("resolve from origin");
         let initial_commit = initial.commit.clone();
@@ -1582,6 +1629,46 @@ v(1) {
         );
         assert!(offline.lock.is_some());
         assert!(!lock.path().exists());
+    }
+
+    #[test]
+    fn a_tracked_marker_cannot_certify_a_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        init_source_repo(&src);
+        std::fs::write(src.join(CHECKOUT_COMPLETE_SENTINEL), b"").unwrap();
+        run_setup_git(&src, &["add", "-f", CHECKOUT_COMPLETE_SENTINEL]);
+        run_setup_git(
+            &src,
+            &[
+                "-c",
+                "user.name=Kio Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "tracked marker",
+            ],
+        );
+        let mirror = tmp.path().join("cache/repo.git");
+        let sink = std::cell::RefCell::new(Vec::new());
+        let dep_err = capturing_dep_err(&sink);
+        ensure_mirror(
+            &mirror,
+            src.to_str().unwrap(),
+            FetchPolicy::OfflineReuseOk,
+            &dep_err,
+        )
+        .unwrap();
+        let commit = resolve_ref_to_commit(&mirror, "HEAD", &dep_err).unwrap();
+        let checkout = tmp.path().join("cache").join(&commit);
+        for _ in 0..2 {
+            assert!(checkout_commit(&mirror, &checkout, &commit, &dep_err).is_err());
+            assert!(!is_complete_checkout(&checkout));
+        }
+        assert!(src.join(CHECKOUT_COMPLETE_SENTINEL).is_file());
     }
 
     #[test]
@@ -1634,6 +1721,17 @@ v(1) {
         );
         std::fs::write(dir.join(CHECKOUT_COMPLETE_SENTINEL), b"").unwrap();
         assert!(is_complete_checkout(&dir), "sentinel present = complete");
+        let marker = dir.join(CHECKOUT_COMPLETE_SENTINEL);
+        std::fs::write(&marker, "unexpected contents").unwrap();
+        assert!(!is_complete_checkout(&dir));
+        #[cfg(unix)]
+        {
+            let target = tmp.path().join("empty");
+            std::fs::write(&target, "").unwrap();
+            std::fs::remove_file(&marker).unwrap();
+            std::os::unix::fs::symlink(target, marker).unwrap();
+            assert!(!is_complete_checkout(&dir));
+        }
         assert!(
             !is_complete_checkout(&tmp.path().join("absent")),
             "an absent directory is not a usable checkout"

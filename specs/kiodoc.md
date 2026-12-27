@@ -445,9 +445,10 @@ The site has one page per module, plus standing pages:
   the first paragraph of its module-level `///` doc-comment as a
   summary), links to the package-boundary page, and links to the rendered
   tutorial / guide pages.
-- **Module pages** — one per regular module owned by this package, including
-  those outside its `bridge`. Kio stops at nested package roots and skips
-  `out`, `target`, hidden directories and directory symlinks. The page leads with the
+- **Module pages** — one per [package module](package.md#module-name-rules),
+  including remapped dependencies and modules outside the `bridge`.
+  Kio stops at nested package roots and skips directory symlinks.
+  The page leads with the
   module-level doc-comment (heading and body), then a per-item section
   for each top-level `fn` / `type` / `lit` / `op` declaration, in
   source declaration order. Each section shows the item's signature —
@@ -609,20 +610,21 @@ comment-parser error; that's an acceptable failure mode.
 - **Document-scoped files.** A `kio {file}` fence contributes a
   support file to file-backed snippets in the document. The file path is
   inferred from the body's Kio file header.
-- **Package root module support files.** Markdown module snippets
-  are checked in scratch packages that also include the `*.kio`
-  files directly reached by the assembled program's `import`
-  imports. The candidate set is the package root
-  plus any `docs { support "<dir>"; }` directories declared in the
-  package build block. Support directories are validation-only:
+- **Module support files.** A Markdown snippet can import the package's
+  [own modules and declared dependencies](package.md#module-name-rules).
+  Its scratch package includes the modules reached through imports.
+  Kio also searches each `docs { support "<dir>"; }` directory in the
+  package build block. A support directory with a package file uses
+  that package's module paths. Otherwise paths start at the support
+  directory. Support directories are validation-only:
   their files are available to snippets, but are not rendered as
   documentation content. This lets snippets import same-package or
   shared imported macros exactly as ordinary modules do
   without injecting unrelated root modules into the scratch
   package. Module identities are their full relative slash paths,
-  including subdirectories. Discovery excludes nested packages,
-  hidden directories, `out`, and `target`, and does not follow
-  directory symlinks. The package root precedes the configured support
+  including subdirectories. Discovery stops at nested packages and skips directory
+  symlinks. In a support directory without a package file, it also skips
+  hidden directories, `out`, and `target`. The package root precedes the configured support
   directories in their listed order; the first location providing a
   top-level module namespace owns that namespace and its descendants.
   Document-scoped files and file-backed harness files take precedence

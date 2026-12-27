@@ -585,7 +585,8 @@ fn check_program(
     inputs: &mut Inputs,
 ) -> Result<Session, String> {
     source.insert_str(annotations.insertion, &annotations.text);
-    let path = root.join(format!("{name}.kio"));
+    let path =
+        crate::file_kind::PackageSources::from_paths(&root, files.keys()).prompt_path(&root, name);
     if files.insert(path.clone(), source).is_some() {
         return Err("scratch module would mask an existing file".into());
     }

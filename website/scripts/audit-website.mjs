@@ -294,7 +294,7 @@ function checkDeployWorkflow() {
 
 function checkHelloExample() {
   const packageSource = read('website/examples/hello-world/hello.pkg.kio')
-  const moduleSource = read('website/examples/hello-world/hello.kio')
+  const moduleSource = read('website/examples/hello-world/src/hello.kio')
   const landing = read('website/.vitepress/theme/components/Landing.vue')
   const packageJson = read('website/package.json')
   const checkScript = read('website/scripts/check-examples.sh')
@@ -319,13 +319,13 @@ function checkHelloExample() {
 
   if (exists('website/.vitepress/generated/helloExample.mjs')) {
     const generated = read('website/.vitepress/generated/helloExample.mjs')
-    for (const expected of ['hello.pkg.kio', 'hello.kio', 'highlightedHtml']) {
+    for (const expected of ['hello.pkg.kio', 'src/hello.kio', 'highlightedHtml']) {
       if (!generated.includes(expected)) {
         add(`generated hello example data is missing ${expected}`)
       }
     }
-    if (generated.indexOf('hello.kio') > generated.indexOf('hello.pkg.kio')) {
-      add('homepage hello example should present hello.kio before hello.pkg.kio')
+    if (generated.indexOf('src/hello.kio') > generated.indexOf('hello.pkg.kio')) {
+      add('homepage hello example should present src/hello.kio before hello.pkg.kio')
     }
   }
 }

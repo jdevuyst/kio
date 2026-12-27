@@ -4590,21 +4590,7 @@ pub(crate) fn identity_alias_binding_target_in_scope<P: Phase>(
     IDENTITY_ALIAS_INDEXED_SCOPE_RESOLUTIONS.with(|resolutions| {
         resolutions.set(resolutions.get() + 1);
     });
-    let Type::Path { segments, args, .. } = alias.type_body() else {
-        return None;
-    };
-    if args.len() != alias.type_params.len()
-        || !args.iter().zip(&alias.type_params).all(|(arg, param)| {
-            matches!(arg,
-                Type::Path { segments, args, .. }
-                    if args.is_empty()
-                        && matches!(segments.as_slice(), [segment] if segment.as_str() == param.name)
-            )
-        })
-    {
-        return None;
-    }
-    let (head, tail) = segments.split_first()?;
+    let (head, tail) = alias.positional_target()?.split_first()?;
     let qualified = if tail.is_empty() {
         if let Some(path) = scope.selective_type_path(head.as_str()) {
             path
@@ -4683,6 +4669,8 @@ pub(crate) fn identity_alias_newtype_target<'a, P: Phase>(
 /// surface-only / elaboration variants to be statically uninhabited
 /// (the [`ResolvePhase`] bound).
 impl<P: ResolvePhase> Package<P> {
+    /// Assemble modules already identified by source-relative paths.
+    /// An in-memory manifest supplies a contract independently of storage.
     pub fn build(
         package_root: &Path,
         parsed: Vec<(PathBuf, crate::ast::Module<P>)>,
@@ -4691,7 +4679,28 @@ impl<P: ResolvePhase> Package<P> {
     where
         P: Clone,
     {
-        Self::build_with_validation_mode(package_root, parsed, package_file, true)
+        Self::build_with_validation_mode(
+            package_root,
+            crate::file_kind::ModuleLayout::from_manifest(false),
+            parsed,
+            package_file,
+            true,
+        )
+    }
+
+    /// The collector preserves physical paths for source locations. Only
+    /// at this boundary do they carry the package directory prefixes.
+    #[cfg(feature = "cli")]
+    pub(crate) fn build_collected(
+        package_root: &Path,
+        parsed: Vec<(PathBuf, crate::ast::Module<P>)>,
+        package_file: Option<PackageFileEntry<P>>,
+    ) -> Result<Self, LocatedError>
+    where
+        P: Clone,
+    {
+        let layout = crate::file_kind::ModuleLayout::from_manifest(package_file.is_some());
+        Self::build_with_validation_mode(package_root, layout, parsed, package_file, true)
     }
 
     /// Signature projection validates names and types before traversing the
@@ -4705,7 +4714,8 @@ impl<P: ResolvePhase> Package<P> {
     where
         P: Clone,
     {
-        Self::build_with_validation_mode(package_root, parsed, package_file, false)
+        let layout = crate::file_kind::ModuleLayout::from_manifest(package_file.is_some());
+        Self::build_with_validation_mode(package_root, layout, parsed, package_file, false)
     }
 
     /// Resolve every `import` statement in every module of the package.
@@ -5135,25 +5145,9 @@ impl<P: ResolvePhase> Package<P> {
     }
 }
 
-/// Decompose a module file's path *relative to the package root* into
-/// the segment list its `mod` declaration must carry. The segments
-/// are the relative path's directory components plus the filename stem
-/// (the `.kio` extension stripped). The package name is **not**
-/// prepended — see [`specs/package.md`](../../../specs/package.md)
-/// § Module-name rules.
-///
-/// A regular module at `<root>/util/list.kio` must declare
-/// `mod util/list;` — so this returns `["util", "list"]`. A
-/// regular module at `<root>/main.kio` returns `["main"]`. A
-/// host-using module under `<root>/<pkg>/main.kio` returns
-/// `["<pkg>", "main"]` and must declare `mod <pkg>/main;`.
-///
-/// Returns `None` when `file_path` is not under `package_root`, or
-/// when a path component is not valid UTF-8 — neither of which the
-/// package-file walker should pass for a regular module discovered
-/// under the root.
-fn module_fs_segments(package_root: &Path, file_path: &Path) -> Option<Vec<String>> {
-    let rel = file_path.strip_prefix(package_root).ok()?;
+/// The relative path within a source tree spells the module name.
+/// `util/list.kio` declares `mod util/list;` regardless of package name.
+fn module_fs_segments(rel: &Path) -> Option<Vec<String>> {
     let mut segments: Vec<String> = Vec::new();
     for component in rel.components() {
         match component {
@@ -5176,8 +5170,9 @@ impl<P: ResolvePhase> Package<P> {
     /// require `mod a/b;` in `a/b.kio`, with no implicit package prefix.
     /// Path coherence depends only on the file and its declaration, so
     /// adding declarations in other modules cannot change the result.
-    fn build_with_validation_mode(
+    pub(super) fn build_with_validation_mode(
         package_root: &Path,
+        layout: crate::file_kind::ModuleLayout,
         parsed: Vec<(PathBuf, crate::ast::Module<P>)>,
         package_file: Option<PackageFileEntry<P>>,
         validate_bridge: bool,
@@ -5192,7 +5187,23 @@ impl<P: ResolvePhase> Package<P> {
                 error,
             })?;
             let declared_str = module_path_str(&module.path);
-            if let Some(fs_segments) = module_fs_segments(package_root, &file_path) {
+            if let Ok(relative) = file_path.strip_prefix(package_root) {
+                let Some(module_path) = layout.module_path(relative) else {
+                    return Err(LocatedError {
+                        file_path,
+                        error: Error::parse(
+                            module.path.span,
+                            "a package module belongs in `src/` or `deps/remapped/`".to_owned(),
+                        ),
+                    });
+                };
+                let fs_segments = module_fs_segments(module_path).ok_or_else(|| LocatedError {
+                    file_path: file_path.clone(),
+                    error: Error::parse(
+                        module.path.span,
+                        "expected a UTF-8 module path with extension `.kio`".to_owned(),
+                    ),
+                })?;
                 let declared: Vec<&str> = module
                     .path
                     .segments
@@ -5216,7 +5227,7 @@ impl<P: ResolvePhase> Package<P> {
                     )
                     .to_string();
                     let hint = format!(
-                        "module declaration `{declared_surface}` does not match the file path; expected `mod {expected};` for `{rel}` (the declared name is the file's path relative to the package root, with `.kio` stripped and directory separators written as `/` — the package name is not prepended)"
+                        "module declaration `{declared_surface}` does not match the file path; expected `mod {expected};` for `{rel}` (the declared name is the path relative to the module’s source directory, without `.kio`)"
                     );
                     return Err(LocatedError {
                         file_path,
@@ -5293,32 +5304,12 @@ impl<P: ResolvePhase> Package<P> {
         self.resolve_imports()?;
         self.check_no_value_cycles()?;
         self.check_binding_origins()?;
-        let pkg_path = package_file.file_path.clone();
-        let err = |span: Span, message: String| LocatedError {
-            file_path: pkg_path.clone(),
-            error: Error::bridge(span, message),
-        };
-
         // ---- Glob expansion + dead-glob check (1) -------------------
-        let mut bridged: BTreeSet<&str> = BTreeSet::new();
-        for glob in &bridge.globs {
-            let mut matched = false;
-            for path in self.modules.keys() {
-                if glob_matches(&glob.segments, path) {
-                    bridged.insert(path.as_str());
-                    matched = true;
-                }
-            }
-            if !matched {
-                return Err(err(
-                    glob.span,
-                    format!(
-                        "bridge glob `{}` matches no module in this package",
-                        glob_surface(&glob.segments)
-                    ),
-                ));
-            }
-        }
+        let bridged = expand_bridge_globs(bridge, self.modules.keys().map(String::as_str))
+            .map_err(|error| LocatedError {
+                file_path: package_file.file_path.clone(),
+                error,
+            })?;
 
         // ---- Module completeness (2) --------------------------------
         // Walk the module-import graph from each bridged
@@ -5727,6 +5718,34 @@ pub(crate) fn public_newtype_host_surfaces<P: Phase>(
         }
     }
     surfaces
+}
+
+/// Expand each glob against the package inventory and report the first
+/// empty match, even if another glob already selected every module.
+pub(crate) fn expand_bridge_globs<'a>(
+    bridge: &crate::ast::BridgeBlock,
+    paths: impl Iterator<Item = &'a str> + Clone,
+) -> Result<BTreeSet<&'a str>, Error> {
+    let mut bridged = BTreeSet::new();
+    for glob in &bridge.globs {
+        let mut matched = false;
+        for path in paths.clone() {
+            if glob_matches(&glob.segments, path) {
+                bridged.insert(path);
+                matched = true;
+            }
+        }
+        if !matched {
+            return Err(Error::bridge(
+                glob.span,
+                format!(
+                    "bridge glob `{}` matches no module in this package",
+                    glob_surface(&glob.segments)
+                ),
+            ));
+        }
+    }
+    Ok(bridged)
 }
 
 /// Match a bridge glob's segments against a slash-joined module path,
@@ -8112,7 +8131,7 @@ pub type Tag = .;";
     fn identity_alias_newtype_members_require_full_positional_kind_preservation() {
         let p = pkg(vec![
             "mod origin; pub type { Pair[A][B]: A & B { pub mk; pub get; }; }; pub type { Higher[*F]: . { pub mk; pub get; }; };",
-            "mod relay; import origin as source; pub type Exact[A][B] = source.Pair[A][ B]; pub type Partial[A] = source.Pair[A]; pub type Reordered[A][B] = source.Pair[B][ A]; pub type Wrong_kind[A] = source.Higher[A];",
+            "mod relay; import origin as source; pub type Exact[A][B] = source.Pair[A][ B]; pub type Partial[A] = source.Pair[A]; pub type Reordered[A][B] = source.Pair[B][ A]; pub type Repeated[A][A] = source.Pair[A][ A]; pub type Wrong_kind[A] = source.Higher[A];",
             "mod facade; import relay as source; pub type Exact[X][Y] = source.Exact[X][ Y];",
         ])
         .expect("package");
@@ -8128,7 +8147,7 @@ pub type Tag = .;";
         assert_eq!(chained.module_path, "origin");
         assert_eq!(chained.newtype.name, "Pair");
 
-        for alias in ["Partial", "Reordered", "Wrong_kind"] {
+        for alias in ["Partial", "Reordered", "Repeated", "Wrong_kind"] {
             assert!(
                 identity_alias_newtype_target(&p, "relay", alias).is_none(),
                 "{alias} must not acquire a nominal member namespace"

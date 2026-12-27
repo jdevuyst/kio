@@ -11,11 +11,15 @@ at least one visible advisory.
 
 ## Why a hit may stand in for fresh collection
 
-1. The source walk collects the package's actual files, including its manifest,
-   dependency declarations and materialized dependency modules. A dependency
-   author editing their original checkout has not yet changed this program.
-   The materialized files change the consumer's inputs when `kio dep fetch`
-   refreshes them. The walker fixes the source text before cache lookup.
+1. The [membership rules](../../../kio-rs/src/file_kind/sources.rs) select
+   root metadata, including the manifest and dependency declarations, and
+   modules under `src/` and `deps/remapped/<local>/` for declared dependencies.
+   Editing a provider checkout or its saved copy under `deps/orig/` alone
+   preserves this inventory. Fetching, updating or remapping can change
+   the modules the consumer checks. The native comparison edits the provider
+   and the saved copy in turn, then checks that fetching the changed module
+   invalidates the previous result. The walker fixes the source text before
+   cache lookup.
    `source_hash` frames each path and complete source in sorted order. Module
    body edits, positional edits such as comments, and manifest changes
    therefore change the framed input. The manifest also determines cache

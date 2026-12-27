@@ -643,7 +643,7 @@ mod tests {
             "pkg app;\n\nbridge {\n  app/**;\n}\n".to_owned(),
         );
         files.insert(
-            root.join("app/syntax.kio"),
+            root.join("src/app/syntax.kio"),
             "mod app/syntax;\n\
              import __comptime__;\n\
              pure fn implementation(_ct: __Comptime__, _source: __Type__, value: __Checked_term__) -> __Checked_term__ { value }\n\
@@ -654,7 +654,7 @@ mod tests {
                 .to_owned(),
         );
         files.insert(
-            root.join("app/main.kio"),
+            root.join("src/app/main.kio"),
             "mod app/main;\n\
              import app/syntax {op_var [* *]; macro identity as selected}\n\
              pub fn run() -> . { [* (), () *] }\n"
@@ -1058,11 +1058,11 @@ mod tests {
                 "pkg demo; bridge { demo/**; }".to_owned(),
             ),
             (
-                root.join("demo/helpers.kio"),
+                root.join("src/demo/helpers.kio"),
                 "mod demo/helpers; pub fn pick(first: ., second: .) { first }".to_owned(),
             ),
             (
-                root.join("demo/main.kio"),
+                root.join("src/demo/main.kio"),
                 "mod demo/main; import demo/helpers as h; import demo/helpers { fn pick as select }
               fn pair(left: ., right: .) { left }
               fn triple(first: ., middle: ., last: .) -> . { first }
@@ -1239,10 +1239,10 @@ mod tests {
                 "pkg demo; bridge { demo/**; }".to_owned(),
             ),
             (
-                root.join("demo/helpers.kio"),
+                root.join("src/demo/helpers.kio"),
                 "mod demo/helpers; pub fn pick(first: ., second: .) { first }".to_owned(),
             ),
-            (root.join("demo/main.kio"), "mod demo/main;".to_owned()),
+            (root.join("src/demo/main.kio"), "mod demo/main;".to_owned()),
         ]);
         let mut session = Session::new_in_memory(root, files);
         session

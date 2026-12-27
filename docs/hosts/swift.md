@@ -150,7 +150,7 @@ host functions. For example, `greeter` has the provider protocol
 method:
 
 ```kio {variant=module}
-// greeter.kio
+// src/greeter.kio
 mod greeter;
 
 host type String role(str);
@@ -311,7 +311,7 @@ binary structure in annotations, stored fields, and generic code.
 ## Looking up a contact
 
 This package accepts a contact ID and returns a contact or a
-`Not_found` value. Save the module as `contacts.kio`. For its
+`Not_found` value. Save the module as `src/contacts.kio`. For its
 `contacts.pkg.kio`, use the Swift target above with `pkg contacts`
 and `bridge { contacts }`.
 
@@ -519,7 +519,7 @@ bridge {
 }
 ```
 
-`greeter.kio`:
+`src/greeter.kio`:
 
 ```kio {file}
 mod greeter;
@@ -528,7 +528,7 @@ host type String role(str);
 host fn print(p0: String);
 ```
 
-`greeter/main.kio`:
+`src/greeter/main.kio`:
 
 <!--kio {file}
 pkg greeter;

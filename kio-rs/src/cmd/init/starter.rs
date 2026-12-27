@@ -14,7 +14,16 @@ const DECLARATION: &str = "macros.dep.kio";
 const LOCK: &str = "macros.lock.kio";
 
 pub(super) fn check_destinations(root: &Path) -> Result<()> {
-    for name in [DECLARATION, LOCK, "macros", "macros.kio"] {
+    for name in [
+        DECLARATION,
+        LOCK,
+        "src/macros",
+        "src/macros.kio",
+        "deps/orig/macros",
+        "deps/remapped/macros",
+    ] {
+        crate::path_comparison::check_output_entry(root, &root.join(name), &mut Default::default())
+            .map_err(|e| Error::usage(e.to_string()))?;
         match root.join(name).symlink_metadata() {
             Ok(_) => {
                 return Err(Error::usage(format!(
@@ -42,7 +51,8 @@ pub(super) fn fetch(package: &Package, cache: Cache) -> Result<Vec<Edit>> {
         root.join(format!("{}.pkg.kio", package.name)),
         project::package_source(package),
     )?;
-    fs::write(root.join("main.kio"), project::main_source())?;
+    fs::create_dir(root.join("src"))?;
+    fs::write(root.join("src/main.kio"), project::main_source())?;
     let declaration = format!(
         r#"dep macros;
 
@@ -69,7 +79,7 @@ source {{
         Edit::new(LOCK, fs::read(root.join(LOCK))?),
     ];
     for path in &result.dependencies["macros"].writes {
-        if !path.starts_with("macros")
+        if !(path.starts_with("deps/orig/macros") || path.starts_with("deps/remapped/macros"))
             || path
                 .components()
                 .any(|part| !matches!(part, std::path::Component::Normal(_)))

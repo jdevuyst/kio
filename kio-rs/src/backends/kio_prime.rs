@@ -924,11 +924,11 @@ mod tests {
         let parsed = parse(src).expect("parse");
         let file_path = module_file_path(&parsed);
         let control = parse(include_str!(
-            "../../../test-data/poc/macros/workdir/control.kio"
+            "../../../test-data/poc/macros/workdir/src/control.kio"
         ))
         .expect("parse control provider");
         let types = parse(include_str!(
-            "../../../test-data/poc/macros/workdir/types.kio"
+            "../../../test-data/poc/macros/workdir/src/types.kio"
         ))
         .expect("parse canonical Boolean types");
         let control_path = module_file_path(&control);

@@ -1,12 +1,6 @@
-//! Shared parser for the **optional positional module-selector**
-//! that `kio test` and `kio doc {check,build}` accept
-//! per [`specs/cli.md`](../../../specs/cli.md).
-//!
-//! Each subcommand's CLI takes zero or more positional selectors;
-//! with none, the subcommand operates over its whole natural set
-//! (every equiv-bearing module, every markdown file).
-//! With one or more, the subcommand operates over the subset the
-//! selectors name.
+//! Module selectors for `kio check` and `kio test`. In a package,
+//! selectors narrow the report or the equivs to run. Without a
+//! package the explicitly named files are the entire input.
 //!
 //! A selector is one of:
 //!
@@ -32,20 +26,14 @@ pub fn key_to_surface(key: &str) -> String {
     key.to_owned()
 }
 
-/// One parsed selector. Modules are stored by their textual name
-/// (`/`-separated module path); paths are pre-canonicalised so
-/// per-call comparisons against module file paths are O(1) hash
-/// lookups.
+/// Keep the spelling selected by the user. A file link's own name
+/// determines the module it declares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selector {
     /// `pkg/utils/string` — a module-path selector. Matched
     /// against the package's `Package::modules()` keys.
     Module(String),
-    /// `src/main.kio` (or any other path-shaped argument). Stored
-    /// as the canonicalised absolute path when canonicalisation
-    /// succeeds; otherwise the verbatim path joined to `cwd`.
-    /// Either way the caller compares it against the file paths
-    /// the package's modules carry.
+    /// A path such as `src/main.kio`, resolved against the working directory.
     Path(PathBuf),
 }
 
@@ -71,15 +59,88 @@ pub fn parse(arg: &str, cwd: &std::path::Path) -> Selector {
         } else {
             cwd.join(raw)
         };
-        // Canonicalise when possible so the file path matches the
-        // package's module file paths. A missing file falls back to the
-        // joined path; the caller reports "unknown selector"
-        // against its natural set.
-        let canonical = std::fs::canonicalize(&joined).unwrap_or(joined);
-        Selector::Path(canonical)
+        Selector::Path(joined)
     } else {
         Selector::Module(arg.to_owned())
     }
+}
+
+/// Without a package, the file arguments are the entire input. Use a
+/// complete overlay so the ordinary reader, including a shared session,
+/// cannot discover a sibling or use it to resolve an import.
+pub(crate) struct Inputs {
+    pub overlay: crate::package_collection::SourceOverlay,
+    pub has_signature: bool,
+}
+
+pub(crate) fn inputs(
+    cwd: &std::path::Path,
+    selectors: &[Selector],
+) -> Result<Inputs, crate::exit_code::ExitCode> {
+    use crate::exit_code::ExitCode;
+    use crate::package_collection::{PackageFileError, SourceOverlay, find_package_file};
+    use crate::path_display::DisplayPath;
+
+    match find_package_file(cwd) {
+        Err(PackageFileError::Missing) => {}
+        result => {
+            // Leave malformed or ambiguous manifests to the package reader.
+            // A signature advisory requires the typed root even on a cache hit.
+            let has_signature = selectors.is_empty()
+                && result.ok().is_some_and(|p| {
+                    p.file_name()
+                        .and_then(|name| name.to_str())
+                        .and_then(crate::file_kind::package_stem)
+                        .is_some_and(|name| cwd.join(format!("{name}.sig.kio")).is_file())
+                });
+            return Ok(Inputs {
+                overlay: SourceOverlay::empty(),
+                has_signature,
+            });
+        }
+    }
+    if selectors.is_empty() || selectors.iter().any(|s| matches!(s, Selector::Module(_))) {
+        eprintln!(
+            "error: no .pkg.kio file found in the current directory. Run this command at the package root or give the filenames of all modules to check."
+        );
+        return Err(ExitCode::Usage);
+    }
+    let mut files = std::collections::BTreeMap::new();
+    for selector in selectors {
+        let Selector::Path(path) = selector else {
+            unreachable!("module selectors require a package")
+        };
+        let parent = path.parent().and_then(|p| std::fs::canonicalize(p).ok());
+        if !parent.as_ref().is_some_and(|p| p.starts_with(cwd))
+            || !path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(crate::file_kind::is_module_file)
+            || !path.is_file()
+        {
+            eprintln!(
+                "error: expected a module file under the current directory, found `{}`",
+                DisplayPath(path)
+            );
+            return Err(ExitCode::Usage);
+        }
+        let selected = parent
+            .expect("existing parent")
+            .join(path.file_name().expect("module filename"));
+        if let std::collections::btree_map::Entry::Vacant(entry) = files.entry(selected) {
+            entry.insert(std::fs::read_to_string(path).map_err(|error| {
+                eprintln!(
+                    "error: cannot read module file `{}`: {error}",
+                    DisplayPath(path)
+                );
+                ExitCode::Internal
+            })?);
+        }
+    }
+    Ok(Inputs {
+        overlay: SourceOverlay::complete(cwd.to_owned(), files),
+        has_signature: false,
+    })
 }
 
 /// An unknown selector was named on the CLI. The diagnostic (naming

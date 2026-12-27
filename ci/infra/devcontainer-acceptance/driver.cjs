@@ -60,10 +60,14 @@ function authenticatePulled(info, image, manifest, native) {
   }
 }
 
+function fixtureModule(directory) {
+  return path.join(directory, 'src', 'main.kio');
+}
+
 function fixture(directory) {
-  fs.mkdirSync(directory, { recursive: true });
+  fs.mkdirSync(path.dirname(fixtureModule(directory)), { recursive: true });
   fs.writeFileSync(path.join(directory, 'acceptance.pkg.kio'), 'pkg acceptance;\n\nbridge {\n  main\n}\n');
-  fs.writeFileSync(path.join(directory, 'main.kio'), fixtureSource);
+  fs.writeFileSync(fixtureModule(directory), fixtureSource);
   fs.mkdirSync(path.join(directory, '.vscode'), { recursive: true });
   write(path.join(directory, '.vscode/settings.json'), { 'chat.disableAIFeatures': true });
 }
@@ -276,7 +280,7 @@ function fixtureHover(hover) {
 async function checkFixtureHover(child, directory) {
   const rpc = dependencies(path.resolve(__dirname, '../../..'))('vscode-jsonrpc/node');
   const connection = rpc.createMessageConnection(new rpc.StreamMessageReader(child.stdout), new rpc.StreamMessageWriter(child.stdin));
-  const uri = pathToFileURL(path.join(directory, 'main.kio')).href;
+  const uri = pathToFileURL(fixtureModule(directory)).href;
   const diagnosed = new Promise(resolve => connection.onNotification('textDocument/publishDiagnostics', params => {
     if (params.uri === uri && params.version === 1) resolve(params);
   }));
@@ -399,7 +403,7 @@ exports.run = async function run() {
     assert.equal(hash(fs.readFileSync(path.join(extension.extensionPath, file))), digest, `editor payload: ${file}`);
   }
   assert.equal(vscode.workspace.getConfiguration('kio').get('server.path'), null, 'use lifecycle KIO_BIN selection');
-  const document = await vscode.workspace.openTextDocument(`${control}/fixture/main.kio`);
+  const document = await vscode.workspace.openTextDocument(fixtureModule(`${control}/fixture`));
   assert.equal(document.languageId, 'kio');
   await vscode.window.showTextDocument(document);
   await extension.activate();
@@ -713,11 +717,11 @@ async function selftest(compiler) {
       const directory = path.join(scratch, 'fixture');
       fixture(directory);
       command(compiler, ['check'], { cwd: directory, stdio: 'pipe' });
-      fs.writeFileSync(path.join(directory, 'main.kio'), fixtureSource.replace('identity(())', 'identity(identity)'));
+      fs.writeFileSync(fixtureModule(directory), fixtureSource.replace('identity(())', 'identity(identity)'));
       assert.throws(() => command(compiler, ['check'], { cwd: directory, stdio: 'pipe' }), error => error.status === 14);
       console.log('acceptance editor fixture: clean source accepted; injected type mismatch exits 14');
       if (process.platform === 'linux') {
-        fs.writeFileSync(path.join(directory, 'main.kio'), fixtureSource);
+        fs.writeFileSync(fixtureModule(directory), fixtureSource);
         const child = cp.spawn(compiler, ['lsp'], { cwd: directory, stdio: ['pipe', 'pipe', 'pipe'] });
         const closed = new Promise(resolve => child.once('close', resolve));
         let stderr = '';

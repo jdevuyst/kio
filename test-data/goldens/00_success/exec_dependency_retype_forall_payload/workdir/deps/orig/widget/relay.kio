@@ -1,0 +1,5 @@
+mod relay;
+
+import store { type Dict; fn relay_dict }
+
+pub fn relay_via() -> Dict { relay_dict() }

@@ -39,21 +39,19 @@ POC:
   `kio-prime`, `rust`, `go`, `swift`, and `haskell`, and a `bridge { ... }`
   block exposing the `testapi` host modules
   (`testapi; testapi/**; macros/testapi;`).
-- [`testapi/main.kio`](../../test-data/poc/hkt/workdir/testapi/main.kio) —
+- [`src/testapi/main.kio`](../../test-data/poc/hkt/workdir/src/testapi/main.kio) —
   the program: every type constructor, instance dictionary, brand-generic
   operation, and the demonstrative `main`.
-- `testapi.kio` and `testapi/{io,text,fmt}.kio` — host-boundary scaffolding
+- `src/testapi.kio` and `src/testapi/{io,text,fmt}.kio` — host-boundary scaffolding
   (`host type` / `host fn` declarations) standing in for the capabilities a
   real host supplies. The program uses three of them: `String`, `print`, and
   `string_concat`. A user replaces this scaffolding with their own host.
-- `macros/derive.kio` and `macros/macro_util.kio` — the imported `derive`
-  macro and its shared compile-time utilities, brought in through the
-  `macros` dependency (declared by `macros.dep.kio`, materialized under the
-  `macros/` prefix) and imported with `import macros/derive {macro derive}`. These
-  are the subject of the separate [`macros` POC](../guides/using-libraries.md);
-  here they are imported and used, not explained.
-- `macros/sequence.kio` supplies `do`, which runs a sequence using an explicit
-  bind function. The program imports it with `import macros/sequence {macro do}`.
+- `macros.dep.kio` supplies the [macro library](../guides/using-libraries.md).
+  Its modules in `deps/remapped/macros/` include `derive.kio`, the shared
+  utilities in `macro_util.kio` and `sequence.kio`. The program imports
+  `derive` with `import macros/derive {macro derive}` and `do` with
+  `import macros/sequence {macro do}`. The latter runs a sequence using an
+  explicit bind function.
 
 Running the package chains `kio check`, `kio test`, the per-backend build, and
 the runner; `main` prints five lines:

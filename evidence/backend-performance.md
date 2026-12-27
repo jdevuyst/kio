@@ -266,7 +266,7 @@ still determines when that field is demanded. See the
 [selection argument](../verification/lean/KioSurface/Backend.md#projecting-a-product).
 
 The comparison used the declarations from the
-[wide product example](../test-data/emissions/swift/wide_named_product_row/workdir/api.kio)
+[wide product example](../test-data/emissions/swift/wide_named_product_row/workdir/src/api.kio)
 and an empty `main`. Both versions declared twenty field types. The narrow
 version used only fields 1, 10, 19 and 20 in `Wide[T]`. The wide version
 used all twenty. Both exported the identity function `keep` on that type.

@@ -7,8 +7,8 @@
 set -u
 cd workdir || exit
 
-main_source=testapi/main.kio
-loader_source=loader.kio
+main_source=src/testapi/main.kio
+loader_source=src/loader.kio
 count_occurrences() {
   awk -v needle="$1" '
     {

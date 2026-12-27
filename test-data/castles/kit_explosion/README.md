@@ -3,7 +3,7 @@
 A workshop has eight orders for survey equipment and spare parts. A survey
 set contains a weather station and a field box. Both use probes and panels,
 and both of those need wiring harnesses. The catalog, supplier offers,
-stock counts and order sequence live in [workshop.kio](workdir/workshop.kio).
+stock counts and order sequence live in [workshop.kio](workdir/src/workshop.kio).
 The program reads no stdin.
 
 ## Planning an order

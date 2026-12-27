@@ -216,8 +216,8 @@ def main (args : List String) : IO Unit := do
       if sources.contains input then
         throw (IO.userError s!"duplicate bounded witness source: {c.name}")
       sources := input :: sources
-    IO.FS.createDirAll out
-    IO.FS.writeFile (out / "api.kio") input
+    IO.FS.createDirAll (out / "src")
+    IO.FS.writeFile (out / "src" / "api.kio") input
     IO.FS.writeFile (out / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
     IO.FS.writeFile (out / "expected.exit") (if Witness.agrees c then "0\n" else "14\n")
     if c.name == "incomplete-higher-kinded" then

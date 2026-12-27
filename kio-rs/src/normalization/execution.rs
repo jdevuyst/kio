@@ -1566,13 +1566,7 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
             };
             return Control::Return;
         }
-        if matches!(
-            builtin,
-            ComptimeBuiltin::IntrinsicEither
-                | ComptimeBuiltin::IntrinsicIfThenElse
-                | ComptimeBuiltin::IntrinsicAnd
-                | ComptimeBuiltin::IntrinsicOr
-        ) {
+        if let Some(kind) = callback::kind(builtin) {
             let source = callback::Source {
                 builtin,
                 args,
@@ -1580,23 +1574,10 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
                 started: direct_reflection_start(self.ctx),
                 record: record_reflection,
             };
-            return self.reflected_branch(source, result);
-        }
-        if matches!(
-            builtin,
-            ComptimeBuiltin::TermLet
-                | ComptimeBuiltin::TermFn
-                | ComptimeBuiltin::TermTypeFn
-                | ComptimeBuiltin::TypeForall
-        ) {
-            let source = callback::Source {
-                builtin,
-                args,
-                code: None,
-                started: direct_reflection_start(self.ctx),
-                record: record_reflection,
+            return match kind {
+                callback::Kind::Branch => self.reflected_branch(source, result),
+                callback::Kind::Binder => self.binder_callback(source, result),
             };
-            return self.binder_callback(source, result);
         }
         if matches!(
             builtin,
@@ -1823,10 +1804,7 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
             let Handler::Expr(body) = source.handler(0) else {
                 unreachable!("compiled callback")
             };
-            let right = if matches!(
-                source.builtin,
-                ComptimeBuiltin::IntrinsicEither | ComptimeBuiltin::IntrinsicIfThenElse
-            ) {
+            let right = if callback::handler_count(source.builtin) == 2 {
                 let Handler::Expr(right) = source.handler(1) else {
                     unreachable!("compiled right callback")
                 };
@@ -1924,6 +1902,9 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
             Control::Eval(child)
         } else {
             let args = self.values.take_args(base);
+            if let EvalExpr::ProofedReflection { builtin, .. } = code.expr() {
+                return self.reflect(*builtin, args.into_vec(), true, result);
+            }
             let binder = match code.expr() {
                 EvalExpr::ReflTermLet { .. } => Some(ComptimeBuiltin::TermLet),
                 EvalExpr::ReflTermFn { .. } => Some(ComptimeBuiltin::TermFn),
@@ -2339,14 +2320,37 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
                             metrics.record_expr_visit();
                         }
                         match expr {
-                            EvalExpr::ProofedReflection { .. } => {
+                            EvalExpr::ProofedReflection { builtin, proof, .. } => {
+                                // A handler may capture a projected term even with an
+                                // ordinary header. Choose once, before invoking it.
+                                let callback = callback::kind(*builtin).is_some();
+                                #[cfg(feature = "surface")]
+                                if callback {
+                                    // The compiler and inliner restrict skipped operands
+                                    // to obvious values. Only these can carry a token.
+                                    let token = match proof.as_ref() {
+                                        EvalExpr::Const(value) => Some(value),
+                                        EvalExpr::Local(slot) => self.local(*slot),
+                                        _ => None,
+                                    }
+                                    .and_then(marked_comptime_proof_from_value);
+                                    if token.is_some() {
+                                        control =
+                                            self.direct(code, self.values.len, 0, &mut result);
+                                        continue;
+                                    }
+                                }
+                                #[cfg(not(feature = "surface"))]
+                                let _ = proof;
                                 let direct = code.child(|expr| {
                                     let EvalExpr::ProofedReflection { direct, .. } = expr else {
                                         unreachable!()
                                     };
                                     direct
                                 });
-                                self.push_frame(Frame::Proofed(code));
+                                if !callback {
+                                    self.push_frame(Frame::Proofed(code));
+                                }
                                 Control::Eval(direct)
                             }
                             EvalExpr::FnRef { .. } | EvalExpr::FnExpr { .. } => {
@@ -2500,7 +2504,7 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
                             };
                             let retry = matches!(&result, Value::Stuck(callee, args)
                                 if matches!(callee.as_ref(), Value::Primitive(stuck) if stuck == builtin)
-                                && (*builtin == ComptimeBuiltin::TermTypeFn || args.iter().any(|arg| matches!(arg, Value::Projected(_)))));
+                                && args.iter().any(|arg| matches!(arg, Value::Projected(_))));
                             if retry {
                                 let Value::Stuck(_, args) =
                                     std::mem::replace(&mut result, Value::Unit)

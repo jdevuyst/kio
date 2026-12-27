@@ -55,6 +55,10 @@ pub fn check() {
         assert_eq!(thunk(b), expected == Thunk, "{b:?} conditional");
         assert_eq!(binder_callback(b), expected == Binder, "{b:?} binder");
         assert_eq!(boolean(b), expected == Boolean, "{b:?} Boolean");
+        if matches!(expected, Binder | Boolean | TwoCallbacks) {
+            let count = if expected == TwoCallbacks { 2 } else { 1 };
+            assert_eq!(callback::handler_count(b), count, "{b:?} callbacks");
+        }
         assert_eq!(
             reflected_branch(b),
             matches!(expected, Boolean | TwoCallbacks),

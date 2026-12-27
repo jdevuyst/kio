@@ -11748,7 +11748,7 @@ mod tests {
     fn named_row_library_preserves_the_sealed_view_before_the_colliding_alias() {
         let package = build_package(
             include_str!(
-                "../../../../test-data/emissions/rust/named_row_views/workdir/contacts.kio"
+                "../../../../test-data/emissions/rust/named_row_views/workdir/src/contacts.kio"
             ),
             Some("bridge { contacts; }"),
         );
@@ -14255,8 +14255,8 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let pkg = build_multi_module_package(
             &[
                 "mod main; import types {type Bool} import control {macro if} host type Array[A]; host type I32 role(i32); host fn loop[S][R](step: S -> (S | R), state: S) -> R; type Array_state = { Cells: Array[I32]; }; type Scalar_state = { Done: Bool; }; rec(loop) fn keep_array_once(done: Bool, state: Array_state, scalar: Scalar_state) -> Array_state { if (done) { state } else { recur keep_array_once(.t, state, scalar) } }",
-                include_str!("../../../../test-data/poc/macros/workdir/control.kio"),
-                include_str!("../../../../test-data/poc/macros/workdir/types.kio"),
+                include_str!("../../../../test-data/poc/macros/workdir/src/control.kio"),
+                include_str!("../../../../test-data/poc/macros/workdir/src/types.kio"),
             ],
             Some("bridge { control; main; types; }"),
         );

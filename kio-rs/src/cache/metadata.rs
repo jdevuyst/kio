@@ -8,6 +8,42 @@ use std::path::Path;
 pub(crate) const FILE: &str = ".kio-cache.json";
 const FORMAT: &str = "kio-disposable-cache-v1";
 
+/// A directory listing may spell a reserved cache name differently from
+/// the compiler. Only native lookup can distinguish an alias from a sibling.
+pub(crate) fn listed_as(path: &Path, reserved: &str) -> io::Result<bool> {
+    use crate::path_comparison::{EntryComparison, lookup_normalized_entry};
+    let Some(name) = path.file_name() else {
+        return Ok(false);
+    };
+    if name == reserved {
+        return Ok(true);
+    }
+    if !name.eq_ignore_ascii_case(reserved) {
+        return Ok(false);
+    }
+    let expected = path.with_file_name(reserved);
+    if path.is_symlink() || expected.is_symlink() {
+        return Ok(false);
+    }
+    match lookup_normalized_entry(path, &expected)? {
+        EntryComparison::Same => {
+            // Two distinct hard links may also have the same native ID.
+            // A second listed entry with the exact reserved name wins.
+            for entry in fs::read_dir(path.parent().expect("a listed entry has a parent"))? {
+                if entry?.file_name() == reserved {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        EntryComparison::Distinct => Ok(false),
+        EntryComparison::Undetermined => Err(io::Error::other(format!(
+            "cannot identify cache entry {}",
+            crate::path_display::DisplayPath(path)
+        ))),
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct Marker {
     format: String,

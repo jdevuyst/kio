@@ -61,7 +61,7 @@ $(cat "$lock")"
 sig_a=$(grep 'sig ' "$lock") || fail "lockfile recorded no sig at A"
 
 # --- Commit B: compatible superset (add `third`), sealed v2. ---
-cp "$scratch/library/commitB/greet.kio" "$src/greet.kio" || fail "cannot apply B greet"
+cp "$scratch/library/commitB/greet.kio" "$src/src/greet.kio" || fail "cannot apply B greet"
 cp "$scratch/library/commitB/greetlib.sig.kio" "$src/greetlib.sig.kio" || fail "cannot apply B sig"
 (
   cd "$src" || exit 1
@@ -99,6 +99,9 @@ $(cat "$lock")"
 sig_b=$(grep 'sig ' "$lock")
 [ "$sig_a" != "$sig_b" ] \
   || fail "recorded sig digest did not change across the compatible re-pin ($sig_a)"
+
+git diff --no-index --ignore-cr-at-eol -- "$scratch/library/commitB/greet.kio" deps/orig/greetlib/greet.kio >&2 \
+  || fail "did not materialize greetlib at commit B"
 
 # --- Build + run the consumer against the re-pinned dependency, to
 # confirm the new commit materializes and the consumer links against it.

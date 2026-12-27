@@ -63,12 +63,13 @@ fn claim(name: &str, call: &str, expected: &str) -> Result<String> {
 
 pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
     let case = w.build.join("splice");
+    fs::create_dir(case.join("src"))?;
     fs::write(
         case.join("probe.pkg.kio"),
         "pkg probe; build { cache (); } bridge { main; }\n",
     )?;
     let run = |claims: &str, status, msg: &str| -> Result<String> {
-        fs::write(case.join("main.kio"), MODULE.to_owned() + claims)?;
+        fs::write(case.join("src/main.kio"), MODULE.to_owned() + claims)?;
         observe(bins.full, &case, TEST, status, msg, &[])
     };
     let mut text = String::new();

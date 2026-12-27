@@ -1,13 +1,1 @@
 pkg pkg;
-
-build {
-  cache "out/.kio-cache/";
-
-  target js {
-    out "out/js/";
-  }
-}
-
-bridge {
-  _1;
-}

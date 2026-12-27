@@ -1036,6 +1036,14 @@ pub fn validate_package(
     package_root: &Path,
     modules: &[(PathBuf, Module<Surface>)],
 ) -> Result<(), LocatedError> {
+    validate_sources(package_root, modules, crate::file_kind::ModuleLayout::Loose)
+}
+
+pub(crate) fn validate_sources(
+    package_root: &Path,
+    modules: &[(PathBuf, Module<Surface>)],
+    layout: crate::file_kind::ModuleLayout,
+) -> Result<(), LocatedError> {
     let mut index_modules = BTreeMap::new();
     let mut skeletons = Vec::with_capacity(modules.len());
     for (file_path, module) in modules {
@@ -1047,7 +1055,8 @@ pub fn validate_package(
         modules: index_modules,
     };
 
-    let package = Package::build(package_root, skeletons, None)?;
+    // Projection omits the bridge but keeps the input package's path rules.
+    let package = Package::build_with_validation_mode(package_root, layout, skeletons, None, true)?;
     validate_visibility(&index)?;
     validate_operator_imports(&index)?;
     validate_ordinary_namespace_selection(&index)?;

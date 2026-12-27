@@ -630,14 +630,7 @@ fn fix_rechecks<'s>(
                 return FixCheck::Valid;
             }
             let check = |docs: &mut RemovalDocChecks<'s>| {
-                docs.check(
-                    source,
-                    &repaired_source,
-                    validation,
-                    &overlay,
-                    &byte_edits,
-                    removed,
-                )
+                docs.check(source, &repaired_source, validation, &byte_edits, removed)
             };
             return if targets.len() == 1 {
                 docs.check_single_edit_set(edits, check)
@@ -1639,7 +1632,7 @@ mod tests {
     #[test]
     fn comptime_literal_import_action_rechecks_and_rejects_stale_diagnostics() {
         let root = crate::lsp::util::test_file_path("/workspace/comptime-literal-action");
-        let file = root.join("app/main.kio");
+        let file = root.join("src/app/main.kio");
         let provider = "mod provider; import __comptime__; pub type Proof = __Comptime__; pub type Flag = Comptime_bool;";
         let source = "mod app/main; import provider {type Proof; type Flag} fn run(ct: Proof) -> Flag { __.t__(ct) }";
         let files = BTreeMap::from([
@@ -1647,7 +1640,7 @@ mod tests {
                 root.join("proof.pkg.kio"),
                 "pkg proof; bridge { app/main; }".to_owned(),
             ),
-            (root.join("provider.kio"), provider.to_owned()),
+            (root.join("src/provider.kio"), provider.to_owned()),
             (file.clone(), source.to_owned()),
         ]);
         let overlay = SourceOverlay::complete(root.clone(), files);

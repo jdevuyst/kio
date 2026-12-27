@@ -142,10 +142,10 @@ pub(super) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "dep",
         group: Group::Package,
-        summary: "Fetch or update dependencies",
+        summary: "Fetch, remap or update dependencies",
         prime: true,
         flags: &[],
-        subs: &["fetch", "update"],
+        subs: &["fetch", "remap", "update"],
     },
     Subcommand {
         name: "clean",

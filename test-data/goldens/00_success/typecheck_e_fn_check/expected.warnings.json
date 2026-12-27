@@ -2,12 +2,12 @@
   "tefc": {
     "reason": "The private declarations are the compiler acceptance examples for checking function expressions against an expected type.",
     "source": [
-      ["main.kio", "UnusedPrivateDeclaration", 181, 187, "use_id"],
-      ["main.kio", "UnusedPrivateDeclaration", 410, 421, "call_absent"],
-      ["main.kio", "UnusedPrivateDeclaration", 629, 644, "call_underscore"],
-      ["main.kio", "UnusedPrivateDeclaration", 870, 883, "call_concrete"],
-      ["main.kio", "UnusedPrivateDeclaration", 1135, 1148, "use_const_fst"],
-      ["main.kio", "UnusedPrivateDeclaration", 1197, 1207, "call_mixed"]
+      ["src/main.kio", "UnusedPrivateDeclaration", 181, 187, "use_id"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 410, 421, "call_absent"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 629, 644, "call_underscore"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 870, 883, "call_concrete"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 1135, 1148, "use_const_fst"],
+      ["src/main.kio", "UnusedPrivateDeclaration", 1197, 1207, "call_mixed"]
     ]
   }
 }

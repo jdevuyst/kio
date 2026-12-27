@@ -31,9 +31,11 @@ pub mod site;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::kiodoc::refs::collect_ref_overrides;
+use crate::package_collection::{PackageFileError, find_package_file, parse_package_manifest};
+use crate::path_display::DisplayPath;
 use rewrite::DirectiveScope;
 use site::{ItemSection, Site};
 
@@ -42,7 +44,7 @@ use site::{ItemSection, Site};
 pub enum RenderError {
     /// Building the site model failed.
     Site(site::SiteError),
-    /// Writing an output file failed.
+    /// The renderer could not prepare or write the requested output.
     Io(String),
 }
 
@@ -59,7 +61,8 @@ impl std::fmt::Display for RenderError {
 /// site. `md_dir` is the markdown source tree (the build block's
 /// `docs.md_src`). When `html_out` is `Some`, an HTML site is written
 /// there; when `md_out` is `Some`, a Markdown site is written there.
-/// The CLI skips rendering when both formats are disabled.
+/// A manifest, when present, reserves the package's other destinations
+/// and inputs even for a caller that chooses its own output paths.
 pub fn build(
     package_root: &Path,
     md_dir: &Path,
@@ -73,16 +76,13 @@ pub fn build(
         html_out: html_out.map(absolute).transpose()?,
         md_out: md_out.map(absolute).transpose()?,
     };
-    let mut layout = crate::output_layout::Layout::default();
-    layout
-        .collect_docs(&paths, crate::span::Span::new(0, 0))
-        .and_then(|()| layout.validate())
-        .map_err(|(_, message)| RenderError::Io(message))?;
-    layout
-        .protect_package(&absolute(package_root)?, None)
-        .map_err(RenderError::Io)?;
+    let root = absolute(package_root)?;
+    let manifest = read_manifest(&root)?;
+    let block = manifest.as_ref().and_then(|m| m.package.build.as_ref());
+    let layout =
+        crate::output_layout::Layout::for_render(&root, block, &paths).map_err(RenderError::Io)?;
     let _admission = super::admit_docs(&layout, [&paths]).map_err(RenderError::Io)?;
-    render(package_root, &paths, None)
+    render_manifest(&root, &paths, manifest.as_ref(), None)
 }
 
 pub(super) struct Output<'a> {
@@ -109,14 +109,20 @@ pub(super) fn outputs<'a>(
     })
 }
 
-pub(super) fn render(
+pub(super) fn render_manifest(
     package_root: &Path,
     paths: &crate::output_layout::DocPaths,
+    manifest: Option<&Manifest>,
     expected: Option<&crate::cmd::output_check::Generated>,
 ) -> Result<(), RenderError> {
     let md_dir = &paths.md_src;
-    let site = site::build_site(package_root, md_dir).map_err(RenderError::Site)?;
-    let package_file_source = read_package_file_source(package_root);
+    let site = site::build_with_manifest(
+        package_root,
+        md_dir,
+        manifest.map(|m| m.package.name.as_str()),
+        manifest.map(|m| &m.package),
+    )
+    .map_err(RenderError::Site)?;
     let selected = outputs(&site.package_name, paths).collect::<Vec<_>>();
     if expected.is_none() {
         for output in &selected {
@@ -141,7 +147,7 @@ pub(super) fn render(
         write_site(
             &site,
             md_dir,
-            package_file_source.as_deref(),
+            manifest.map(|m| m.source.as_str()),
             out,
             output.format,
         )?;
@@ -373,13 +379,14 @@ impl SiteOutput<'_> {
 
     fn copy_assets(&self, src: &Path, dst: &Path) -> Result<(), RenderError> {
         let reading = |e| RenderError::Io(format!("reading {}: {e}", src.display()));
-        for entry in fs::read_dir(src).map_err(reading)? {
-            let entry = entry.map_err(reading)?;
-            let path = entry.path();
-            let target = dst.join(entry.file_name());
+        use crate::output_layout::doc_inputs::{AssetWalk, assets};
+        for path in assets(src, AssetWalk::Copy).map_err(reading)? {
+            let relative = path
+                .strip_prefix(src)
+                .expect("asset walk stays below its root");
+            let target = dst.join(relative);
             if path.is_dir() {
                 self.directory(&target)?;
-                self.copy_assets(&path, &target)?;
             } else if self.expected.is_some() {
                 let bytes = fs::read(&path)
                     .map_err(|e| RenderError::Io(format!("reading {}: {e}", path.display())))?;
@@ -393,19 +400,49 @@ impl SiteOutput<'_> {
     }
 }
 
-/// Read the package's `*.pkg.kio` source, if present.
-fn read_package_file_source(package_root: &Path) -> Option<String> {
-    let entries = fs::read_dir(package_root).ok()?;
-    let mut hits: Vec<PathBuf> = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if crate::file_kind::is_package_file(name) {
-            hits.push(path);
+pub(super) struct Manifest {
+    pub(super) path: std::path::PathBuf,
+    pub(super) source: String,
+    pub(super) package: crate::ast::PackageFile,
+}
+
+pub(super) fn read_manifest(root: &Path) -> Result<Option<Manifest>, RenderError> {
+    let path = match find_package_file(root) {
+        Ok(path) => path,
+        Err(PackageFileError::Missing) => return Ok(None),
+        Err(PackageFileError::Multiple(_)) => {
+            return Err(RenderError::Io(format!(
+                "multiple package files at {}",
+                DisplayPath(root)
+            )));
         }
-    }
-    hits.sort();
-    fs::read_to_string(hits.into_iter().next()?).ok()
+        Err(PackageFileError::Io(error)) => {
+            return Err(RenderError::Io(format!(
+                "cannot read {}: {error}",
+                DisplayPath(root)
+            )));
+        }
+    };
+    read_manifest_file(&path).map(Some)
+}
+
+fn read_manifest_file(path: &Path) -> Result<Manifest, RenderError> {
+    let source = fs::read_to_string(path)
+        .map_err(|error| RenderError::Io(format!("cannot read {}: {error}", DisplayPath(path))))?;
+    let package = parse_package_manifest(path, &source)
+        .map_err(|error| {
+            RenderError::Io(format!(
+                "{}: {}",
+                DisplayPath(path),
+                error.into_located().error.diag().1
+            ))
+        })?
+        .package_file;
+    Ok(Manifest {
+        path: path.to_owned(),
+        source,
+        package,
+    })
 }
 
 // =========================================================================
@@ -755,6 +792,30 @@ fn md_skeleton(body: &str, nav: &[NavSection], url_stem: &str) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn direct_render_accepts_its_declared_destination_through_a_package_alias() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("app");
+        fs::create_dir_all(root.join("guide")).unwrap();
+        fs::write(root.join("guide/intro.md"), "# Hello\n").unwrap();
+        fs::write(
+            root.join("app.pkg.kio"),
+            r#"pkg app; build { docs { md_src "guide"; html_out "site" } }"#,
+        )
+        .unwrap();
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink("app", &alias).unwrap();
+        build(
+            &alias,
+            &alias.join("guide"),
+            Some(&alias.join("site")),
+            None,
+        )
+        .unwrap();
+        assert!(root.join("site/intro.html").is_file());
+    }
+
     #[test]
     fn direct_render_protects_the_source_and_other_outputs() {
         let temp = tempfile::tempdir().unwrap();
@@ -774,6 +835,141 @@ mod tests {
         }
         build(root, &source, Some(&html), None).unwrap();
         assert!(html.join("intro.html").is_file());
+    }
+
+    #[test]
+    fn direct_render_protects_declared_trees_before_writing_either_format() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let source = root.join("guide");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("intro.md"), "# Authored\n").unwrap();
+        fs::write(
+            root.join("demo.pkg.kio"),
+            r#"pkg demo;
+build {
+  cache "state";
+  docs { md_src "guide"; support "examples" };
+  target js { out "web/site"; baseline es2020 }
+}
+"#,
+        )
+        .unwrap();
+
+        let html = root.join("web-pages");
+        for conflict in [
+            "web/site",
+            "web/site/book",
+            "web",
+            "out/docs",
+            "examples/book",
+            "state/book",
+        ] {
+            let markdown = root.join(conflict);
+            let result = build(root, &source, Some(&html), Some(&markdown));
+            assert!(
+                matches!(&result, Err(RenderError::Io(message)) if message.contains("overlap")),
+                "{conflict}: {result:?}"
+            );
+            assert!(!html.exists() && !markdown.exists());
+        }
+        assert_eq!(fs::read(source.join("intro.md")).unwrap(), b"# Authored\n");
+
+        let default_html = root.join("out/docs");
+        build(root, &source, Some(&default_html), Some(&html)).unwrap();
+        assert!(default_html.join("intro.html").is_file());
+        assert!(html.join("intro.md").is_file());
+    }
+
+    #[test]
+    fn direct_render_distinguishes_missing_and_invalid_manifests() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let source = root.join("guide");
+        let html = root.join("site");
+        fs::create_dir(&source).unwrap();
+        fs::write(root.join("demo.pkg.kio"), "pkg other;").unwrap();
+        assert!(build(root, &source, Some(&html), None).is_err());
+        assert!(!html.exists());
+
+        fs::write(root.join("demo.pkg.kio"), "pkg demo;").unwrap();
+        fs::write(root.join("other.pkg.kio"), "pkg other;").unwrap();
+        assert!(build(root, &source, Some(&html), None).is_err());
+        assert!(!html.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn direct_render_cannot_reuse_a_destination_through_a_link_in_its_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let source = root.join("guide");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(root.join("site")).unwrap();
+        fs::write(
+            root.join("demo.pkg.kio"),
+            r#"pkg demo; build { docs { md_src "guide"; html_out "site" } }"#,
+        )
+        .unwrap();
+        let link = source.join("preview");
+        std::os::unix::fs::symlink("../site", &link).unwrap();
+        assert!(matches!(build(root, &source, Some(&link), None),
+            Err(RenderError::Io(message)) if message.contains("overlap")));
+        assert_eq!(fs::read_link(link).unwrap(), Path::new("../site"));
+        assert_eq!(fs::read_dir(root.join("site")).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn direct_render_preserves_linked_pages_across_source_overrides() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let source = root.join("guide");
+        let selected = root.join("alternate");
+        let html = root.join("site");
+        fs::write(
+            root.join("demo.pkg.kio"),
+            r#"pkg demo; build { docs { md_src "guide"; html_out "site" } }"#,
+        )
+        .unwrap();
+        for dir in [&source, &selected] {
+            fs::create_dir(dir).unwrap();
+            fs::write(dir.join("intro.md"), "# Intro\n").unwrap();
+        }
+        build(root, &selected, Some(&html), None).unwrap();
+        for dir in [&source, &selected] {
+            let original = dir.join("intro.md");
+            let copy = html.join("input");
+            fs::rename(&original, &copy).unwrap();
+            symlink(&copy, &original).unwrap();
+            assert!(matches!(build(root,&selected,Some(&html), None),
+                Err(RenderError::Io(message)) if message.contains("input")));
+            assert_eq!(fs::read_to_string(&original).unwrap(), "# Intro\n");
+            fs::remove_file(&original).unwrap();
+            fs::rename(&copy, &original).unwrap();
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn direct_render_protects_the_selected_path_to_the_declared_destination() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let source = root.join("guide");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(root.join("outside")).unwrap();
+        fs::create_dir(root.join("book")).unwrap();
+        fs::write(
+            root.join("demo.pkg.kio"),
+            r#"pkg demo; build { docs { md_src "guide"; html_out "outside/site"; md_out "book" } }"#,
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("../outside", root.join("book/link")).unwrap();
+        let html = root.join("book/link/site");
+        assert!(matches!(build(root, &source, Some(&html), None),
+            Err(RenderError::Io(message)) if message.contains("overlap")));
+        assert!(!html.exists() && root.join("book/link").is_symlink());
     }
 
     #[test]

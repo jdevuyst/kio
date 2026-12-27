@@ -2,7 +2,7 @@
 set -u
 
 scratch=$(mktemp -d "${TMPDIR:?}/scratch.XXXXXXXX") || { printf 'cannot make scratch dir\n' >&2; exit 1; }
-cp workdir/app.pkg.kio workdir/api.kio "$scratch/" || exit 1
+cp -R workdir/app.pkg.kio workdir/src "$scratch/" || exit 1
 cd "$scratch" || exit 1
 
 # Seal v(1) recording the export `serve` -> open draft v(2).
@@ -10,7 +10,7 @@ cd "$scratch" || exit 1
 "$KIO_BIN" sig commit >/dev/null 2>&1 || exit 1
 
 # Within the open v(2) draft, add a NEW export `temp` and record it.
-printf 'mod api;\n\npub fn serve() -> . { () }\n\npub fn temp() -> . { () }\n' > api.kio
+printf 'mod api;\n\npub fn serve() -> . { () }\n\npub fn temp() -> . { () }\n' > src/api.kio
 "$KIO_BIN" sig stage >/dev/null 2>&1 || {
   # shellcheck disable=SC2016
   printf 'recording the intra-draft add of `temp` should succeed\n' >&2
@@ -25,7 +25,7 @@ grep -q 'temp' app.sig.kio || {
 # Now remove `temp` from source again (still within the open draft) and
 # re-stage: it nets out. `kio sig stage` warns, naming `temp`, and exits
 # 0.
-printf 'mod api;\n\npub fn serve() -> . { () }\n' > api.kio
+printf 'mod api;\n\npub fn serve() -> . { () }\n' > src/api.kio
 "$KIO_BIN" sig stage 2>stage.err 1>/dev/null
 got=$?
 if [ "$got" -ne 0 ]; then

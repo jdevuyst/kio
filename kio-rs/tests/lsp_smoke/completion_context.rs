@@ -5,11 +5,16 @@ fn open_change_and_complete(kind: &str, marked: &str) -> Value {
     let source = marked.replacen('|', "", 1);
     let dir = TempDir::new("completion-context-protocol");
     dir.write("outer.pkg.kio", "pkg outer;\n");
-    let path = dir.write(&format!("workspace/app{kind}.kio"), &source);
+    let path = if kind.is_empty() {
+        dir.write("workspace/src/app.kio", &source)
+    } else {
+        dir.write(&format!("workspace/app{kind}.kio"), &source)
+    };
     if kind != ".pkg" {
         dir.write("workspace/app.pkg.kio", "pkg app;\n");
     }
-    let workspace = path.parent().expect("workspace");
+    let root = dir.path().join("workspace");
+    let workspace = root.as_path();
     let uri = path_to_file_uri(&path);
     let (line, character) = source_position(&source, cursor);
     let (mut lsp, stderr_rx) =

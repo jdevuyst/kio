@@ -111,7 +111,7 @@ theorem client {Γ : Nat → Candidate} {v : Expr} {a : Candidate}
 private def compare (root : System.FilePath) (label : String) (swap drop : Bool) : IO Unit := do
   let dir := root / ("dictionary-" ++ label)
   if ← dir.pathExists then throw (IO.userError s!"duplicate dictionary case {label}")
-  IO.FS.createDirAll dir
+  IO.FS.createDirAll (dir / "src")
   let bound := ["A"]
   let later := [". & ."]
   let left := if swap then later ++ bound else bound ++ later
@@ -128,7 +128,7 @@ private def compare (root : System.FilePath) (label : String) (swap drop : Bool)
     "pub fn client[A](x: A & (. & .)) -> Pair[A][. & .] | N[Pair[A]] { " ++
       "open[A](step[A](pack[A](x))) }\n"
   IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
-  IO.FS.writeFile (dir / "api.kio") src
+  IO.FS.writeFile (dir / "src" / "api.kio") src
   let ok := acceptsOne body && left == bound ++ later && next == bound
   IO.FS.writeFile (dir / "expected.exit") (if ok then "0\n" else "14\n")
   unless ok do IO.FS.writeFile (dir / "expected.diagnostic") "type mismatch\n"
@@ -180,7 +180,7 @@ theorem captured {Γ : Nat → Candidate} {v : Expr} (ρ : Env)
 private def checkHidden (root : System.FilePath) (label head tail : String) : IO Unit := do
   let dir := root / ("dictionary-hidden-" ++ label)
   if ← dir.pathExists then throw (IO.userError s!"duplicate hidden case {label}")
-  IO.FS.createDirAll dir
+  IO.FS.createDirAll (dir / "src")
   let src := "mod api;\nimport __intrinsics__;\n" ++
     "pub type { Pair[A][B]: A & B { pub mk; pub get } }\n" ++
     "pub rec type { N[*F] <X>: F[X] | N[F] { pub mk; pub get } }\n" ++
@@ -192,7 +192,7 @@ private def checkHidden (root : System.FilePath) (label head tail : String) : IO
       "N.get[Pair[A]](n)[.](.[X](_v: Pair[" ++ head ++ "][X] | N[Pair[" ++ tail ++ "]]) -> . { () }) }\n" ++
     "pub fn client[A](x: A & (. & .)) -> . { open[A](step[A](pack[A](x))) }\n"
   IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
-  IO.FS.writeFile (dir / "api.kio") src
+  IO.FS.writeFile (dir / "src" / "api.kio") src
   let ok := acceptsOne vault && head == "A" && tail == "A"
   IO.FS.writeFile (dir / "expected.exit") (if ok then "0\n" else "14\n")
   unless ok do IO.FS.writeFile (dir / "expected.diagnostic") "type mismatch\n"
@@ -384,7 +384,7 @@ theorem unfoldClient :
 def compare (root : System.FilePath) (label : String) (swapMk swapGet : Bool) : IO Unit := do
   let dir := root / ("linkage-" ++ label)
   if ← dir.pathExists then throw (IO.userError s!"duplicate linkage case {label}")
-  IO.FS.createDirAll dir
+  IO.FS.createDirAll (dir / "src")
   let (x, y) := witness swapMk
   let ts := "[" ++ Source.typeIn [] x ++ "][" ++ Source.typeIn [] y ++ "]"
   let order := if swapGet then "Y & X" else "X & Y"
@@ -395,7 +395,7 @@ def compare (root : System.FilePath) (label : String) (swapMk swapGet : Bool) : 
     "    __pair__[.][. & .]((), __pair__[.][.]((), ())))))[.](.[X][Y](_p: . & " ++
     order ++ ") -> . { x })\n}\n"
   IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
-  IO.FS.writeFile (dir / "api.kio") src
+  IO.FS.writeFile (dir / "src" / "api.kio") src
   let ok := accepts atom context [client swapMk swapGet]
   IO.FS.writeFile (dir / "expected.exit") (if ok then "0\n" else "14\n")
   unless ok do IO.FS.writeFile (dir / "expected.diagnostic") "type mismatch\n"
@@ -422,14 +422,14 @@ private def sample (root : System.FilePath) (label : String) (ds : List Entry)
     (imports : List (String × Ty) := []) : IO Unit := do
   let dir := root / ("declarations-" ++ label)
   if ← dir.pathExists then throw (IO.userError s!"duplicate declaration case {label}")
-  IO.FS.createDirAll dir
+  IO.FS.createDirAll (dir / "src")
   let mut names := imports.map Prod.fst
   let mut text := "mod api;\nimport __intrinsics__;\n"
   for d in ds do
     text := text ++ renderEntry names d ++ "\n"
     names := ("f" ++ toString names.length) :: names
   IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
-  IO.FS.writeFile (dir / "api.kio") text
+  IO.FS.writeFile (dir / "src" / "api.kio") text
   let ok := accepts (fun _ => none) (imports.map Prod.snd) ds
   IO.FS.writeFile (dir / "expected.exit") (if ok then "0\n" else "14\n")
   unless ok do IO.FS.writeFile (dir / "expected.diagnostic") "type mismatch\n"
@@ -437,9 +437,9 @@ private def sample (root : System.FilePath) (label : String) (ds : List Entry)
 private def nominalCase (root : System.FilePath) (label source : String) (ok : Bool) : IO Unit := do
   let dir := root / ("component-" ++ label)
   if ← dir.pathExists then throw (IO.userError s!"duplicate component case {label}")
-  IO.FS.createDirAll dir
+  IO.FS.createDirAll (dir / "src")
   IO.FS.writeFile (dir / "probe.pkg.kio") "pkg probe;\nbridge { api }\n"
-  IO.FS.writeFile (dir / "api.kio") ("mod api;\n" ++ source ++ "\n")
+  IO.FS.writeFile (dir / "src" / "api.kio") ("mod api;\n" ++ source ++ "\n")
   IO.FS.writeFile (dir / "expected.exit") (if ok then "0\n" else "16\n")
   unless ok do IO.FS.writeFile (dir / "expected.diagnostic") "strictly positive position\n"
 

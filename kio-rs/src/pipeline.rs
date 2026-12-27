@@ -114,6 +114,7 @@ pub trait Pipeline {
     /// returning an error from this validation; the successful path stays lazy.
     fn validate_source_package(
         _package_root: &Path,
+        _has_manifest: bool,
         _modules: &[(PathBuf, Module<Surface>)],
     ) -> Result<(), LocatedError> {
         Ok(())

@@ -1,6 +1,8 @@
 use super::*;
 use crate::package_collection::{PreparedBuildInputs, prepare_build_inputs};
+#[cfg(test)]
 use crate::path_comparison::normalize;
+use crate::path_comparison::{PathUse, normalize_with_links};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod destinations;
@@ -13,23 +15,33 @@ pub(super) enum PackagePlan {
     },
     Failed {
         paths: Vec<PathBuf>,
+        block: Option<Box<crate::ast::BuildBlock>>,
         code: ExitCode,
         stderr: String,
     },
 }
 
 impl PackagePlan {
-    fn paths(&self) -> &[PathBuf] {
+    fn block(&self) -> Option<&crate::ast::BuildBlock> {
         match self {
-            Self::Ready { inputs, .. } => &inputs.files,
-            Self::Failed { paths, .. } => paths,
+            Self::Ready { inputs, .. } => inputs.manifest.package_file.build.as_ref(),
+            Self::Failed { block, .. } => block.as_deref(),
         }
+    }
+
+    fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        let (files, links): (&[PathBuf], &[PathBuf]) = match self {
+            Self::Ready { inputs, .. } => (&inputs.files, &inputs.boundary_links),
+            Self::Failed { paths, .. } => (paths, &[]),
+        };
+        files.iter().chain(links)
     }
 }
 
 pub(super) fn prepare(pkg_dir: &Path, target_ids: &[String]) -> PackagePlan {
     let mut cap = CapturedOutput::new();
     let mut paths = Vec::new();
+    let mut block = None;
     let result = (|| {
         let marker = package_marker(pkg_dir, &mut cap)?;
         paths.push(marker.clone());
@@ -37,12 +49,18 @@ pub(super) fn prepare(pkg_dir: &Path, target_ids: &[String]) -> PackagePlan {
             let failure = check::AnalysisFailure::from_walk_error(error, BTreeMap::new());
             check::render_analysis_failure(&failure, &mut cap.stderr)
         })?;
-        let selected = select(&inputs, target_ids).map_err(|message| {
-            cap_errln!(cap, "error: {message}");
-            // A selection error must not discard the package's known inputs.
-            paths = inputs.files.clone();
-            ExitCode::Build
-        })?;
+        let selected = match select(&inputs, target_ids) {
+            Ok(selected) => selected,
+            Err(message) => {
+                cap_errln!(cap, "error: {message}");
+                // Other packages can still publish. Keep the declarations
+                // that protect this package even if no target can run.
+                paths = inputs.files;
+                paths.extend(inputs.boundary_links);
+                block = inputs.manifest.package_file.build.map(Box::new);
+                return Err(ExitCode::Build);
+            }
+        };
         Ok((inputs, selected))
     })();
     match result {
@@ -52,6 +70,7 @@ pub(super) fn prepare(pkg_dir: &Path, target_ids: &[String]) -> PackagePlan {
         },
         Err(code) => PackagePlan::Failed {
             paths,
+            block,
             code,
             stderr: cap.stderr,
         },
@@ -148,13 +167,15 @@ pub(super) fn validate(plans: &BTreeMap<PathBuf, PackagePlan>) -> Result<OutputG
             if entries.next().is_some() || Path::new(entry.string_value()).is_absolute() {
                 continue;
             }
-            let path = normalize(&inputs.root.join(entry.string_value())).map_err(|error| {
-                format!(
-                    "cannot resolve output `{}` for target `{}`: {error}",
-                    entry.string_value(),
-                    target.name().escape_debug()
-                )
-            })?;
+            let (path, links) =
+                normalize_with_links(&inputs.root.join(entry.string_value()), PathUse::Output)
+                    .map_err(|error| {
+                        format!(
+                            "cannot resolve output `{}` for target `{}`: {error}",
+                            entry.string_value(),
+                            target.name().escape_debug()
+                        )
+                    })?;
             outputs.push(destinations::Output {
                 root: inputs.root.clone(),
                 target: target.name().to_owned(),
@@ -165,6 +186,7 @@ pub(super) fn validate(plans: &BTreeMap<PathBuf, PackagePlan>) -> Result<OutputG
                 package: inputs.manifest.package_file.name.clone(),
                 configured: entry.string_value().to_owned(),
                 path,
+                spellings: links.output_spellings,
             });
         }
     }
@@ -184,15 +206,27 @@ pub(super) fn validate(plans: &BTreeMap<PathBuf, PackagePlan>) -> Result<OutputG
     Ok(guard)
 }
 
-pub(super) fn protect_others(guard: &mut OutputGuard, others: &[PathBuf]) -> Result<(), String> {
+pub(super) fn protect_for_write(
+    guard: &mut OutputGuard,
+    plans: &BTreeMap<PathBuf, PackagePlan>,
+    others: &[PathBuf],
+) -> Result<(), String> {
+    for (root, plan) in plans {
+        if matches!(plan, PackagePlan::Failed { .. }) {
+            guard.layout.protect_package(root, plan.block())?;
+        } else if let Some(docs) = plan.block().and_then(|block| block.docs.as_ref()) {
+            guard.layout.protect_declared_docs(root, docs)?;
+        }
+    }
     for root in others {
         let plan = prepare(root, &[]);
-        let block = match &plan {
-            PackagePlan::Ready { inputs, .. } => inputs.manifest.package_file.build.as_ref(),
-            PackagePlan::Failed { .. } => None,
-        };
-        guard.layout.protect_package(root, block)?;
+        guard.layout.protect_package(root, plan.block())?;
         protect_inputs(guard, std::iter::once(&plan))?;
+    }
+    for output in &guard.outputs {
+        guard
+            .layout
+            .protect_enclosing_package(&output.root.join(&output.configured))?;
     }
     Ok(())
 }
@@ -211,9 +245,13 @@ fn protect_inputs<'a>(
                     .map_err(|e| e.to_string())?
                     .join(path)
             };
-            // The collector does not follow directory symlinks. Keep its access
-            // path as well as a file symlink's referent so neither can be erased.
-            for input in std::iter::once(access.clone()).chain(fs::canonicalize(&access).ok()) {
+            // The collector skips directory symlinks, but a file symlink can
+            // itself require other links to reach the known input.
+            let resolved = fs::canonicalize(&access).ok();
+            if resolved.as_ref() != Some(&access) && access.is_symlink() {
+                guard.layout.protect_input_link(&access);
+            }
+            for input in std::iter::once(access).chain(resolved) {
                 if !seen.insert(input.clone()) {
                     continue;
                 }
@@ -349,16 +387,16 @@ mod tests {
     #[test]
     fn every_registered_backend_protects_known_inputs() {
         let dir = tempfile::tempdir().unwrap();
-        fs::create_dir(dir.path().join("input")).unwrap();
-        fs::write(dir.path().join("input/main.kio"), "mod input/main;").unwrap();
+        fs::create_dir(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/main.kio"), "mod main;").unwrap();
         for backend in BuildTarget::ALL {
             for header in [
                 backend.id().to_owned(),
                 format!("({}, \"named\")", backend.id()),
             ] {
-                package(dir.path(), &format!("target {header} {{ out \"input\"; }}"));
+                package(dir.path(), &format!("target {header} {{ out \"src\"; }}"));
                 let error = validate(&plans(&[dir.path()], &[])).unwrap_err();
-                assert!(error.contains("contains input"), "{error}");
+                assert!(error.contains("package sources"), "{error}");
             }
         }
     }
@@ -402,13 +440,8 @@ mod tests {
     fn dependency_lock_and_signature_inputs_are_protected() {
         for name in ["dependency.dep.kio", "dependency.lock.kio", "app.sig.kio"] {
             let dir = tempfile::tempdir().unwrap();
-            package(dir.path(), "target js { out \"input\"; }");
-            fs::create_dir(dir.path().join("input")).unwrap();
-            fs::write(
-                dir.path().join("input").join(name),
-                "read only after preflight",
-            )
-            .unwrap();
+            package(dir.path(), &format!("target js {{ out \"{name}\"; }}"));
+            fs::write(dir.path().join(name), "read only after preflight").unwrap();
             let error = validate(&plans(&[dir.path()], &[])).unwrap_err();
             assert!(error.contains(name), "{error}");
         }
@@ -420,10 +453,10 @@ mod tests {
         let root = fs::canonicalize(dir.path()).unwrap();
         let good = root.join("good");
         let bad = root.join("bad");
-        package(&good, "target js { out \"../bad/retained\"; }");
+        package(&good, "target js { out \"../bad/src/retained\"; }");
         package(&bad, "target js { out \"out\"; }");
-        fs::create_dir(bad.join("retained")).unwrap();
-        let input = bad.join("retained/main.kio");
+        fs::create_dir_all(bad.join("src/retained")).unwrap();
+        let input = bad.join("src/retained/main.kio");
         fs::write(&input, "mod retained/main;").unwrap();
         let marker = bad.join("app.pkg.kio");
         let (failed, attempts) =
@@ -472,7 +505,7 @@ mod tests {
         fs::create_dir_all(outside.join("nested")).unwrap();
         package(&root, "target js { out \"src\"; }");
         fs::create_dir(root.join("src")).unwrap();
-        fs::write(outside.join("main.kio"), "mod src/main;").unwrap();
+        fs::write(outside.join("main.kio"), "mod main;").unwrap();
         symlink(outside.join("main.kio"), root.join("src/main.kio")).unwrap();
         symlink(outside.join("nested"), root.join("link")).unwrap();
         assert_eq!(
@@ -482,7 +515,7 @@ mod tests {
         assert!(
             validate(&plans(&[&root], &[]))
                 .unwrap_err()
-                .contains("contains input")
+                .contains("package sources")
         );
         package(&root, "target js { out \"../outside\"; }");
         assert!(

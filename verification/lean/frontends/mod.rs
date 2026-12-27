@@ -66,8 +66,9 @@ pub(super) fn observe(
 fn program(w: &Workspace<'_>, name: &str, source: &str) -> Result<PathBuf> {
     let case = w.build.join(name);
     fs::create_dir(&case)?;
+    fs::create_dir(case.join("src"))?;
     fs::write(case.join("probe.pkg.kio"), PACKAGE)?;
-    fs::write(case.join("api.kio"), source)?;
+    fs::write(case.join("src/api.kio"), source)?;
     Ok(case)
 }
 
@@ -107,7 +108,7 @@ fn witness(actual: &str) -> Result<String> {
 
 impl Compilers<'_> {
     fn residual(&self, case: &Path, source: &str, status: i32, expected: &str) -> Result {
-        fs::write(case.join("api.kio"), source)?;
+        fs::write(case.join("src/api.kio"), source)?;
         observe(self.full, case, TEST, status, expected, &[])?;
         Ok(())
     }
@@ -120,7 +121,7 @@ impl Compilers<'_> {
         name: &str,
     ) -> Result {
         let predicted = format!("{actual}\nfn predicted() -> {result} {{ {term} }}\n");
-        fs::write(emitted.join("api.kio"), &predicted)?;
+        fs::write(emitted.join("src/api.kio"), &predicted)?;
         observe(self.prime, emitted, CHECK, 0, "", &[])?;
         self.residual(
             emitted,

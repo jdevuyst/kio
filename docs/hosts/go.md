@@ -156,7 +156,7 @@ the earlier sealed signature entry keeps the name. For example, a later
 generated `Host` interface.
 
 ```kio {variant=module}
-// greeter.kio
+// src/greeter.kio
 mod greeter;
 
 host type String role(str);
@@ -289,7 +289,7 @@ lists the operations exposed by that Kio declaration.
 The host supplies a lookup for a contact ID. The result contains either a
 contact with named `Name` and `Email` fields or the `Not_found` case.
 
-In a separate directory, save the module below as `contacts.kio`.
+In a separate directory, save the module below as `src/contacts.kio`.
 For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
 change `pkg greeter;` to `pkg contacts;` and replace the bridge with
 `bridge { contacts }`.
@@ -608,7 +608,7 @@ bridge {
 }
 ```
 
-`greeter.kio`:
+`src/greeter.kio`:
 
 ```kio {file}
 mod greeter;
@@ -617,7 +617,7 @@ host type String role(str);
 host fn print(p0: String);
 ```
 
-`greeter/main.kio`:
+`src/greeter/main.kio`:
 
 <!--kio {file}
 pkg greeter;

@@ -27758,11 +27758,11 @@ mod tests {
         )
         .expect("parse general ordinary-root witness");
         let control = parse(include_str!(
-            "../../../../test-data/poc/macros/workdir/control.kio"
+            "../../../../test-data/poc/macros/workdir/src/control.kio"
         ))
         .expect("parse ordinary conditional provider");
         let types = parse(include_str!(
-            "../../../../test-data/poc/macros/workdir/types.kio"
+            "../../../../test-data/poc/macros/workdir/src/types.kio"
         ))
         .expect("parse canonical Boolean types");
         let (modules, _) = FullPipeline::lower_package(
@@ -30415,14 +30415,14 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
                 sources.push((
                     PathBuf::from("control.kio"),
                     parse(include_str!(
-                        "../../../../test-data/poc/macros/workdir/control.kio"
+                        "../../../../test-data/poc/macros/workdir/src/control.kio"
                     ))
                     .expect("ordinary control provider"),
                 ));
                 sources.push((
                     PathBuf::from("types.kio"),
                     parse(include_str!(
-                        "../../../../test-data/poc/macros/workdir/types.kio"
+                        "../../../../test-data/poc/macros/workdir/src/types.kio"
                     ))
                     .expect("ordinary Boolean types"),
                 ));
@@ -33658,11 +33658,11 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
         )
         .expect("parse if/else rollback witness");
         let control = parse(include_str!(
-            "../../../../test-data/poc/macros/workdir/control.kio"
+            "../../../../test-data/poc/macros/workdir/src/control.kio"
         ))
         .expect("parse ordinary conditional provider");
         let types = parse(include_str!(
-            "../../../../test-data/poc/macros/workdir/types.kio"
+            "../../../../test-data/poc/macros/workdir/src/types.kio"
         ))
         .expect("parse canonical Boolean types");
         let (modules, _) = FullPipeline::lower_package(
@@ -42414,11 +42414,11 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
                 "mod main; import types {{type Bool}} import control {{macro if}} host type String role(str); host type I32 role(i32); host fn loop[S][R](step: S -> (S | R), state: S) -> R; host fn concat(left: String, right: String) -> String; pub rec(loop) fn run(condition: Bool) -> String {{ let children = if (condition) {{ {left} }} else {{ {right} }}; children }}"
             );
             let control = parse(include_str!(
-                "../../../../test-data/poc/macros/workdir/control.kio"
+                "../../../../test-data/poc/macros/workdir/src/control.kio"
             ))
             .unwrap();
             let types = parse(include_str!(
-                "../../../../test-data/poc/macros/workdir/types.kio"
+                "../../../../test-data/poc/macros/workdir/src/types.kio"
             ))
             .expect("parse canonical Boolean types");
             let (modules, _) = FullPipeline::lower_package(

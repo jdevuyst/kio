@@ -174,7 +174,7 @@ The package accepts a contact ID and returns a contact or `Not_found`.
 The contact's name and email cross the Java boundary together as a
 `Product`. Each field retains its own nominal type.
 
-In a separate directory, save the module below as `contacts.kio`.
+In a separate directory, save the module below as `src/contacts.kio`.
 For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
 change `pkg greeter;` to `pkg contacts;` and replace the bridge with
 `bridge { contacts }`.
@@ -267,7 +267,7 @@ bridge {
 }
 ```
 
-`greeter.kio` declares the host capability:
+`src/greeter.kio` declares the host capability:
 
 ```kio {file}
 mod greeter;
@@ -276,7 +276,7 @@ host type String role(str);
 host fn print(p0: String);
 ```
 
-`greeter/main.kio` imports it and exports `main`:
+`src/greeter/main.kio` imports it and exports `main`:
 
 <!--kio {file}
 pkg greeter;

@@ -14,8 +14,8 @@ check_host() (
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 check_host before.py
 cp "$scratch/host/removed.sig" source_history.sig.kio
-sed '/^host fn lookup/,$d' api.kio > api.kept
-mv api.kept api.kio
+sed '/^host fn lookup/,$d' src/api.kio > api.kept
+mv api.kept src/api.kio
 "$KIO_BIN" build "$KIO_TARGET"
 check_host after.py
 

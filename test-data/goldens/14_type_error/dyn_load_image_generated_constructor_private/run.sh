@@ -11,24 +11,18 @@ fi
 
 work=$(mktemp -d "${TMPDIR:?}/work.XXXXXXXX")
 
-for f in "$PKG_SRC"/*.kio; do
-  base=$(basename "$f")
-  case "$base" in
-    dyn_load_prime.pkg.kio) continue ;;
-  esac
-  cp "$f" "$work/$base"
-done
-mkdir -p "$work/testapi"
-cp "$PKG_SRC"/testapi/*.kio "$work/testapi/"
-cp -R "$PKG_SRC/list" "$work/list"
-cp -R "$PKG_SRC/loader" "$work/loader"
-cp -R "$PKG_SRC/macros" "$work/macros"
+mkdir -p "$work/src/testapi"
+cp "$PKG_SRC"/*.dep.kio "$work/"
+cp -R "$PKG_SRC/deps" "$work/"
+cp "$PKG_SRC"/src/*.kio "$work/src/"
+cp -R "$PKG_SRC/src/loader" "$work/src/"
+cp "$PKG_SRC"/src/testapi/*.kio "$work/src/testapi/"
 
 cp "$CASE_DIR/workdir/dyn_load_image_generated_constructor_private.pkg.kio" "$work/"
 
 run_probe() {
   member=$1
-  sed "s/Image\\.mk/Image.$member/g" "$CASE_DIR/workdir/testapi/main.kio" > "$work/testapi/main.kio"
+  sed "s/Image\\.mk/Image.$member/g" "$CASE_DIR/workdir/src/testapi/main.kio" > "$work/src/testapi/main.kio"
   status=0
   (cd "$work" && "$KIO_BIN" check) > "$work/$member.stdout" 2> "$work/$member.stderr" || status=$?
   cat "$work/$member.stdout"

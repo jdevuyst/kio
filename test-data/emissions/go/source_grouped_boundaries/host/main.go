@@ -50,5 +50,17 @@ func main() {
 	if pkg.Api.Pair.Get(pkg.Api.Pair.Mk(pair)) != pair {
 		panic("newtype member grouping")
 	}
+	events = nil
+	var record artifact.InvokeSplit[int32] = func(x int32) int32 {
+		events = append(events, x)
+		return x + 1
+	}
+	if pkg.Api.Invoke(record, 23, 77, 31) != 24 || fmt.Sprint(events) != "[23 31 23]" {
+		panic("operator implementation and callback must stay distinct")
+	}
+	events = nil
+	if pkg.Api.Observe(record) != 2 || fmt.Sprint(events) != "[1 2 3 1 3 1]" {
+		panic("discarded argument must run once between the other two")
+	}
 	fmt.Println("source grouping and package roles ok")
 }

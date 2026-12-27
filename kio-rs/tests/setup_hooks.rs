@@ -37,7 +37,7 @@ fn an_explicit_build_checks_sibling_outputs_and_all_configured_targets() {
     kio(&["build"]);
     repo.git(&[
         "add",
-        "component/main.kio",
+        "component/src/main.kio",
         "component/hello.pkg.kio",
         "sibling/js",
         "component/out/ts",
@@ -65,7 +65,7 @@ fn custom_hook_path_is_preserved_before_installing_anything() {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(2));
-    assert!(!repo.root.join("main.kio").exists() && !repo.hook().exists());
+    assert!(!repo.root.join("src/main.kio").exists() && !repo.hook().exists());
     assert_eq!(
         repo.git(&["config", "--get", "core.hooksPath"]),
         b"custom hooks\n"
@@ -164,23 +164,26 @@ fn format_only_checks_the_index_and_keeps_both_versions() {
     let repo = Repo::new();
     let summary = repo.kio(&["init", "hello", "--git-hooks"]);
     assert!(summary.contains("docs/hosts/js.md") && summary.contains("kio setup"));
-    let source = fs::read(repo.root.join("main.kio")).unwrap();
+    let source = fs::read(repo.root.join("src/main.kio")).unwrap();
     let unformatted = [b"  ".as_slice(), source.as_slice()].concat();
-    repo.git(&["add", "hello.pkg.kio", "main.kio"]);
-    repo.write("main.kio", &unformatted);
+    repo.git(&["add", "hello.pkg.kio", "src/main.kio"]);
+    repo.write("src/main.kio", &unformatted);
     repo.verify(true);
-    assert_eq!(fs::read(repo.root.join("main.kio")).unwrap(), unformatted);
-    assert_eq!(repo.git(&["show", ":main.kio"]), source);
-    repo.git(&["add", "main.kio"]);
-    repo.write("main.kio", &source);
+    assert_eq!(
+        fs::read(repo.root.join("src/main.kio")).unwrap(),
+        unformatted
+    );
+    assert_eq!(repo.git(&["show", ":src/main.kio"]), source);
+    repo.git(&["add", "src/main.kio"]);
+    repo.write("src/main.kio", &source);
     assert!(repo.verify(false).contains("main.kio"));
-    assert_eq!(repo.git(&["show", ":main.kio"]), unformatted);
-    assert_eq!(fs::read(repo.root.join("main.kio")).unwrap(), source);
-    repo.git(&["add", "main.kio"]);
-    repo.write("sub dir/another.kio", b"     mod another;\n");
-    repo.git(&["add", "sub dir"]);
+    assert_eq!(repo.git(&["show", ":src/main.kio"]), unformatted);
+    assert_eq!(fs::read(repo.root.join("src/main.kio")).unwrap(), source);
+    repo.git(&["add", "src/main.kio"]);
+    repo.write("src/sub dir/another.kio", b"     mod another;\n");
+    repo.git(&["add", "src/sub dir"]);
     assert!(repo.verify(false).contains("another.kio"));
-    repo.git(&["rm", "--cached", "sub dir/another.kio"]);
+    repo.git(&["rm", "--cached", "src/sub dir/another.kio"]);
     repo.verify(true);
     assert!(!repo.root.join("out").exists());
 }
@@ -193,8 +196,8 @@ fn staged_fmt_only_decodes_names_of_the_selected_files() {
 
     let repo = Repo::new();
     repo.kio(&["init", "hello", "--git-hooks"]);
-    repo.git(&["add", "main.kio"]);
-    let hash = String::from_utf8(repo.git(&["rev-parse", ":main.kio"])).unwrap();
+    repo.git(&["add", "src/main.kio"]);
+    let hash = String::from_utf8(repo.git(&["rev-parse", ":src/main.kio"])).unwrap();
     let output = repo
         .command("git")
         .args(["update-index", "--add", "--cacheinfo", "100644"])
@@ -204,8 +207,8 @@ fn staged_fmt_only_decodes_names_of_the_selected_files() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     repo.verify(true);
-    repo.write("main.kio", b"    mod main;\n");
-    repo.git(&["add", "main.kio"]);
+    repo.write("src/main.kio", b"    mod main;\n");
+    repo.git(&["add", "src/main.kio"]);
     assert!(repo.verify(false).contains("main.kio"));
 }
 
@@ -220,7 +223,7 @@ fn preserve_custom_content_and_remove_individual_checks() {
     assert_eq!(fs::read(&hook).unwrap(), initial);
     repo.kio(&["setup", "--remove", "--git-hooks=check"]);
     assert!(repo.kio(&["setup"]).contains("Pre-commit checks  fmt"));
-    repo.git(&["add", "main.kio"]);
+    repo.git(&["add", "src/main.kio"]);
     repo.verify(true);
     repo.kio(&["setup", "--remove", "--git-hooks"]);
     assert!(!hook.exists());
@@ -244,7 +247,7 @@ fn preserve_custom_content_and_remove_individual_checks() {
 fn staged_rules_filter_only_missing_artifacts() {
     let repo = Repo::new();
     repo.kio(&["init", "hello", "--git-hooks=git-artifacts"]);
-    repo.git(&["add", "main.kio", "hello.pkg.kio"]);
+    repo.git(&["add", "src/main.kio", "hello.pkg.kio"]);
     repo.write(".git/info/exclude", b"/out/\n");
     repo.write(".gitignore", b"/out/\n");
     assert!(repo.verify(false).contains("missing"));
@@ -288,7 +291,7 @@ fn git_artifacts_skips_disabled_docs_and_named_hooks_require_them() {
         "pkg hello;\nbuild { docs { md_src \"docs\"; html_out (); md_out () } }\n",
     );
     repo.write("docs/intro.md", "# Hello\n");
-    repo.git(&["add", "hello.pkg.kio", "main.kio", "docs"]);
+    repo.git(&["add", "hello.pkg.kio", "src/main.kio", "docs"]);
     repo.verify(true);
     repo.kio(&["setup", "--git-hooks=doc-build-md"]);
     assert!(repo.verify(false).contains("md_out"));
@@ -307,7 +310,7 @@ fn doc_build_compares_only_selected_formats_and_honors_explicit_checks() {
     );
     repo.write("docs/guide.md", "# Hello\n");
     repo.write(".gitignore", "/site/\n/book/\n");
-    repo.git(&["add", "main.kio", "hello.pkg.kio", "docs", ".gitignore"]);
+    repo.git(&["add", "src/main.kio", "hello.pkg.kio", "docs", ".gitignore"]);
     let msg = repo.verify(false);
     assert!(
         msg.contains("index.md") && !msg.contains("index.html"),
@@ -336,10 +339,139 @@ fn check_and_test_use_the_complete_index_in_a_subdirectory() {
         .unwrap();
     assert!(init.status.success(), "{init:?}");
     repo.git(&["add", "."]);
-    repo.write("user's project/main.kio", "broken\n");
+    repo.write("user's project/src/main.kio", "broken\n");
     repo.verify(true);
     repo.git(&["add", "."]);
-    repo.write("user's project/main.kio", "mod main;\n");
+    repo.write("user's project/src/main.kio", "mod main;\n");
     assert!(repo.verify(false).contains("test"));
     assert!(!package.join("out").exists());
+}
+
+#[test]
+fn staged_formatting_uses_the_staged_package_membership() {
+    let repo = Repo::new();
+    repo.kio(&["init", "hello", "--git-hooks"]);
+    repo.write("deps/orig/money/cash.kio", b"    mod cash;\n");
+    repo.write("deps/remapped/money/cash.kio", b"    mod money/cash;\n");
+    repo.write("site/example.kio", b"    mod example;\n");
+    repo.git(&["add", "hello.pkg.kio", "deps", "site"]);
+    repo.write(
+        "money.dep.kio",
+        b"dep money;\n\nsource {\n  path \"../other/other.pkg.kio\";\n}\n",
+    );
+    repo.verify(true);
+    repo.git(&["add", "money.dep.kio"]);
+    fs::remove_file(repo.root.join("money.dep.kio")).unwrap();
+    let text = repo.verify(false).replace('\\', "/");
+    assert!(text.contains("deps/remapped/money/cash.kio"), "{text}");
+    assert!(
+        !text.contains("deps/orig") && !text.contains("site/example.kio"),
+        "{text}"
+    );
+}
+
+#[test]
+fn automatic_formatting_stays_in_the_hooks_package() {
+    let repo = Repo::new();
+    repo.kio(&["init", "hello", "--git-hooks"]);
+    for child in ["site/example", "src/sub"] {
+        repo.write(&format!("{child}/demo.pkg.kio"), "pkg demo;\n");
+        repo.write(&format!("{child}/src/guide.kio"), "  mod guide;\n");
+    }
+    repo.kio(&["fmt", "--check"]);
+    repo.git(&["add", "hello.pkg.kio", "src", "site"]);
+    fs::remove_file(repo.root.join("src/sub/demo.pkg.kio")).unwrap();
+    repo.verify(true);
+    repo.git(&["add", "src/sub/demo.pkg.kio"]);
+    repo.write("src/sub/demo.pkg.kio", "pkg demo;\n");
+    repo.kio(&["fmt", "--check"]);
+    let text = repo.verify(false);
+    assert!(
+        text.contains("guide.kio") && !text.contains("site"),
+        "{text}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn automatic_formatting_ignores_unrelated_non_utf8_names() {
+    use std::os::unix::ffi::OsStrExt;
+    let repo = Repo::new();
+    repo.kio(&["init", "hello", "--git-hooks"]);
+    repo.git(&["add", "hello.pkg.kio"]);
+    let hash = String::from_utf8(repo.git(&["rev-parse", ":hello.pkg.kio"])).unwrap();
+    let output = repo
+        .command("git")
+        .args(["update-index", "--add", "--cacheinfo", "100644"])
+        .arg(hash.trim())
+        .arg(std::ffi::OsStr::from_bytes(b"site/other-\x80.kio"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    repo.verify(true);
+}
+
+#[cfg(unix)]
+#[test]
+fn automatic_formatting_of_a_subtree_does_not_open_its_siblings() {
+    let repo = Repo::new();
+    repo.write("hello.pkg.kio", "pkg hello;\n");
+    repo.write("src/a/file.kio", "    mod a/file;\n");
+    fs::create_dir(repo.root.join("src/b")).unwrap();
+    std::os::unix::fs::symlink("broken.kio", repo.root.join("src/b/broken.kio")).unwrap();
+    repo.kio(&["fmt", "src/a"]);
+    assert_eq!(
+        fs::read_to_string(repo.root.join("src/a/file.kio")).unwrap(),
+        "mod a/file;\n"
+    );
+}
+
+#[test]
+fn a_staged_link_cannot_hide_a_changed_module_as_a_nested_package() {
+    let repo = Repo::new();
+    repo.kio(&["init", "hello", "--git-hooks"]);
+    repo.write("dot", ".");
+    let oid = String::from_utf8(repo.git(&["hash-object", "-w", "dot"])).unwrap();
+    repo.git(&["add", "hello.pkg.kio"]);
+    repo.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        "120000",
+        oid.trim(),
+        "src/sub/fake.pkg.kio",
+    ]);
+    repo.git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "--no-verify",
+        "--no-gpg-sign",
+        "-m",
+        "Add directory link",
+    ]);
+    for dir in ["site", "deps/orig/money"] {
+        let manifest = format!("{dir}/fake.pkg.kio");
+        repo.git(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "120000",
+            oid.trim(),
+            &manifest,
+        ]);
+        let path = format!("{dir}/example.kio");
+        repo.write(&path, "  mod example;\n");
+        repo.git(&["add", &path]);
+        repo.verify(true);
+    }
+    repo.write("src/sub/file.kio", "   mod sub/file;\n");
+    repo.git(&["add", "src/sub/file.kio"]);
+    let text = repo.verify(false);
+    assert!(
+        text.contains("cannot verify staged link") && text.contains("fake.pkg.kio"),
+        "{text}"
+    );
 }

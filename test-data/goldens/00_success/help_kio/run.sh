@@ -59,6 +59,8 @@ check_surface() {
   case "$cs_words" in
     fmt) cs_codes='1 2' ;;
     'doc build') cs_codes='0 2 40 41 70' ;;
+    dep | 'dep fetch' | 'dep remap' | 'dep update') cs_codes='0 1 2 11 12 13 30' ;;
+    'clean dep') cs_codes='0 1 2 11 12 30' ;;
     check) cs_codes='1 2 20 90' ;;
     query | view) cs_codes='0 1 2 11–16 20 30' ;;
     config | 'config '*) cs_codes='0 1 2' ;;
@@ -167,6 +169,7 @@ for container in doc config cache clean dep sig manual; do
     manual) required='ls tree cat skill export' ;;
     config) required='path show' ;;
     clean) required='build doc dep' ;;
+    dep) required='fetch remap update' ;;
     *) required='' ;;
   esac
   for operation in $required; do

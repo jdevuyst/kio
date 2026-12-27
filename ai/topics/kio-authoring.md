@@ -27,7 +27,9 @@ compiler-repository obligations.
   For cases with execution files, create exactly one regular `run.*` file.
   Choose `run.args` for a program, `run.test-only` for a library that needs
   tests and a target build, or empty `run.check-only` for just `kio check`
-  in `workdir/`. Use empty `run.doc-check` for just `kio doc check` at a
+  in `workdir/`. That check needs a package file and looks for the package's
+  modules under `src/`. Use `run.sh` to pass loose files by name.
+  Use empty `run.doc-check` for just `kio doc check` at a
   documentation case root. Reserve `run.observe` for generated programs.
   Use `run.sh` when the case needs its own steps or assertions. Every emission
   requires a script. Follow the contribution template for contributed cases.

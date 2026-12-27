@@ -1,7 +1,7 @@
 Regression guard for a `kio fmt` A1 item-indentation bug.
 
 Shape: a lambda with a block body passed as an item of a broken
-leading-comma argument list (see workdir/main.kio's `keep_matching`).
+leading-comma argument list (see workdir/src/main.kio's `keep_matching`).
 The broken A1 layout used to render a multi-line item's continuation
 lines relative to the comma column rather than the item's own content
 column: the lambda's `if` body sat level with the lambda header and

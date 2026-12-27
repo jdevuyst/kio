@@ -36,11 +36,13 @@ fn retained_sources(subject: &Subject, state: &str, snapshot: &str) -> Result {
     )?;
     let extract = |name: &str| method(state, name, "(?:pub )?");
     let owner = format!(
-        "use super::*;\nimpl OpenDocument {{\n{}\n{}\n}}\nimpl StoredAnalysis {{\n{}\n{}\n}}\nimpl ServerState {{\n{}\n{}\n",
+        "use super::*;\nimpl OpenDocument {{\n{}\n{}\n}}\nimpl StoredAnalysis {{\n{}\n{}\n{}\n{}\n}}\nimpl ServerState {{\n{}\n{}\n",
         extract("version")?,
         extract("text")?,
         extract("snapshot")?,
         extract("analysis")?,
+        extract("declared_root")?,
+        extract("manifest_path")?,
         extract("document")?,
         extract("entry_covers_uri")?
     );
@@ -60,6 +62,10 @@ fn retained_sources(subject: &Subject, state: &str, snapshot: &str) -> Result {
     }
     for (name, entry) in [
         ("original", original.clone()),
+        (
+            "lost_package_boundary",
+            once(&original, "root.starts_with(owner)", "true")?,
+        ),
         ("missing_open_to_saved", format!("{second}    }}")),
         ("missing_saved_to_open", format!("{first}{site}{rest}")),
     ] {

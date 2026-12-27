@@ -1711,6 +1711,88 @@ where
     (new_param, body)
 }
 
+#[cfg(feature = "surface")]
+#[derive(Debug)]
+pub(crate) enum ReflectedInstantiationError<'a> {
+    Monomorphic,
+    StructuralArgument(&'a str),
+    AppliedVariable(&'a str),
+}
+
+#[cfg(feature = "surface")]
+impl ReflectedInstantiationError<'_> {
+    // Only __type_instantiate__ returns a diagnostic. A stuck term construction
+    // need not print either operand, which may contain an opaque child.
+    pub(crate) fn diagnostic<P: crate::ast::Phase>(
+        self,
+        scheme: &crate::ast::Type<P>,
+        argument: &crate::ast::Type<P>,
+    ) -> String {
+        match self {
+            Self::Monomorphic => format!(
+                "__type_instantiate__ expected a forall type, got `{}`",
+                display_type(scheme)
+            ),
+            Self::StructuralArgument(name) => format!(
+                "__type_instantiate__ cannot substitute structural type `{}` for higher-kinded binder `{name}`",
+                display_type(argument)
+            ),
+            Self::AppliedVariable(name) => format!(
+                "__type_instantiate__ cannot apply ordinary type parameter `{name}` as a constructor"
+            ),
+        }
+    }
+}
+
+/// A reflected scheme can be assembled by a macro before its result is
+/// checked. Even an ordinary variable may appear as an applied head in it.
+/// Only path and goal heads can carry those arguments through substitution.
+#[cfg(feature = "surface")]
+pub(crate) fn reflected_binder<'a, P: crate::ast::Phase>(
+    scheme: &'a crate::ast::Type<P>,
+    argument: &crate::ast::Type<P>,
+) -> Result<&'a crate::ast::TypeParam, ReflectedInstantiationError<'a>> {
+    use crate::ast::{Kind, Type};
+
+    let Type::Forall { param, body, .. } = scheme else {
+        return Err(ReflectedInstantiationError::Monomorphic);
+    };
+    if matches!(argument, Type::Path { .. } | Type::Goal { .. }) {
+        return Ok(param);
+    }
+    if matches!(param.kind.as_deref(), Some(Kind::Arrow(..))) {
+        return Err(ReflectedInstantiationError::StructuralArgument(&param.name));
+    }
+    let mut pending = vec![body.as_ref()];
+    while let Some(ty) = pending.pop() {
+        match ty {
+            Type::Path { segments, args, .. } => {
+                if !args.is_empty()
+                    && let [head] = segments.as_slice()
+                    && head.as_str() == param.name
+                {
+                    return Err(ReflectedInstantiationError::AppliedVariable(&param.name));
+                }
+                pending.extend(args);
+            }
+            Type::Goal { args, .. } => pending.extend(args),
+            Type::Function { param, ret, .. } => pending.extend([param.as_ref(), ret.as_ref()]),
+            Type::Product { left, right, .. } | Type::Sum { left, right, .. } => {
+                pending.extend([left.as_ref(), right.as_ref()]);
+            }
+            Type::Forall {
+                param: inner, body, ..
+            } => {
+                if inner.name != param.name {
+                    pending.push(body);
+                }
+            }
+            Type::Unit { .. } | Type::Bottom { .. } | Type::Infer { .. } => {}
+        }
+    }
+    Ok(param)
+}
+
 /// Apply `args` to a path-like type head without losing an already-written
 /// partial application.
 ///
@@ -1929,17 +2011,7 @@ pub(crate) fn fresh_type_var(base: &str, taken: &std::collections::HashSet<Strin
 /// scope with a small operation-local set without first materializing the
 /// complete scope as a `HashSet`.
 pub(crate) fn fresh_type_var_with(base: &str, is_taken: impl Fn(&str) -> bool) -> String {
-    if !is_taken(base) {
-        return base.to_string();
-    }
-    let mut i = 2usize;
-    loop {
-        let candidate = crate::naming::indexed_name(base, i);
-        if !is_taken(&candidate) {
-            return candidate;
-        }
-        i += 1;
-    }
+    crate::naming::fresh_name_with(base, is_taken)
 }
 
 /// Right-fold a list of types into a sum chain. An empty list
@@ -2979,6 +3051,25 @@ mod tests {
         assert_eq!(goal, crate::ast::TypeGoalRef::for_test(1, 2, 3));
         assert_eq!(meta.span, Span::new(4, 5));
         assert!(matches!(&args[..], [Ty::Path { segments, .. }] if segments[0].as_str() == "B"));
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn reflected_binder_only_checks_its_own_applied_occurrences() {
+        let unit = Ty::Unit {
+            meta: Meta::new(sp()),
+        };
+        let use_site = applied("F", vec![unit.clone()]);
+        let qualified = Ty::synth_path(vec!["other".into(), "F".into()], vec![unit.clone()], sp());
+        let shadow = forall("F", use_site.clone(), sp());
+        let valid = forall("F", product(qualified, shadow), sp());
+        assert!(reflected_binder(&valid, &unit).is_ok());
+        let invalid = forall("F", forall("G", goal(vec![use_site]), sp()), sp());
+        assert!(matches!(
+            reflected_binder(&invalid, &unit),
+            Err(ReflectedInstantiationError::AppliedVariable("F"))
+        ));
+        assert!(reflected_binder(&invalid, &goal(vec![])).is_ok());
     }
 
     #[test]

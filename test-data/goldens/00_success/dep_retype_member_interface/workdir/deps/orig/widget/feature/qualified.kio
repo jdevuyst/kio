@@ -1,0 +1,7 @@
+mod feature/qualified;
+
+import feature/store as storage;
+
+fn boxed() { storage.Box.get[.](storage.Box.mk[.](())) }
+
+fn wrapped() { storage.Public.get[.](storage.Public.mk[.](())) }

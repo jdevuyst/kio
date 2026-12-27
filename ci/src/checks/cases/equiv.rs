@@ -1,6 +1,6 @@
 //! A check-only invocation cannot discharge a reachable law. Keep the
 //! search byte-based so unrelated malformed files retain their verdict.
-use crate::corpus::Entry;
+use crate::corpus::{self, Entry, Mode};
 use std::{fs, io, path::PathBuf};
 
 fn declaration(line: &[u8]) -> bool {
@@ -16,25 +16,36 @@ pub(super) fn required(entry: &Entry<'_>) -> io::Result<Vec<PathBuf>> {
     if case.prime || case.known_failing || matches!(case.status, 2 | 10..=16 | 20 | 30) {
         return Ok(Vec::new());
     }
-    let mut pending = vec![entry.dir.to_path_buf()];
+    // A script may stage templates from anywhere in the case. A plain
+    // check can see only the package rooted in its working directory.
+    let work = entry.dir.join("workdir");
+    let package = case.mode == Mode::CheckOnly && corpus::has_package(&work)?;
+    let mut pending = vec![if package {
+        work.clone()
+    } else {
+        entry.dir.to_path_buf()
+    }];
     let mut laws = Vec::new();
     while let Some(dir) = pending.pop() {
         for file in fs::read_dir(dir)? {
             let file = file?;
             let name = file.file_name();
-            if name == "out" || name == ".kio-cache" {
-                continue;
-            }
             let ty = file.file_type()?;
+            let path = file.path();
             if ty.is_dir() {
-                pending.push(file.path());
+                if (name == "out" || name == ".kio-cache") && corpus::module_path(&path)?.is_none()
+                {
+                    continue;
+                }
+                if !corpus::is_dependency_archive(&path)? {
+                    pending.push(path);
+                }
             } else if ty.is_file()
-                && name.as_encoded_bytes().ends_with(b".kio")
-                && fs::read(file.path())?
-                    .split(|&c| c == b'\n')
-                    .any(declaration)
+                && corpus::is_module_file(&path)
+                && fs::read(&path)?.split(|&c| c == b'\n').any(declaration)
+                && (!package || corpus::module_path(&path)?.is_some_and(|(owner, _)| owner == work))
             {
-                laws.push(file.path());
+                laws.push(path);
             }
         }
     }

@@ -1,0 +1,9 @@
+mod feature/target;
+
+pub(feature) type { Box[B]: B { pub(feature) mk; pub(feature) get } }
+
+pub type { Public[B]: B { pub mk; pub get } }
+
+pub type { Hidden: . { mk; get } }
+
+pub type { Opaque: . { mk; get } }

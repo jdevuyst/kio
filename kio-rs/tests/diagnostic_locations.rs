@@ -31,15 +31,16 @@ fn an_unavailable_package_root_reports_the_internal_error_code() {
 #[test]
 fn operator_links_and_builtin_links_identify_their_enabling_declarations_and_imports() {
     let fixture = TempDir::new().unwrap();
+    fs::create_dir(fixture.path().join("src")).unwrap();
     let root = fixture.path();
-    fs::create_dir(root.join("main")).unwrap();
+    fs::create_dir(root.join("src/main")).unwrap();
     fs::write(
         root.join("sample.pkg.kio"),
         "pkg sample;\nbridge { main; }\n",
     )
     .unwrap();
     fs::write(
-        root.join("main/ops.kio"),
+        root.join("src/main/ops.kio"),
         r#"mod main/ops;
 pub fn combine(left: ., _right: .) { left }
 pub(main) op _ ++ _ { impl combine }
@@ -47,7 +48,7 @@ pub(main) op _ ++ _ { impl combine }
     )
     .unwrap();
     fs::write(
-        root.join("main.kio"),
+        root.join("src/main.kio"),
         r#"mod main;
 import __intrinsics__;
 import __intrinsics__;
@@ -70,7 +71,7 @@ pub fn run() { () }
         .current_dir(root)
         .output()
         .unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap().replace('\\', "/");
     assert!(output.status.success(), "{stderr}");
     fn file_line(location: &str) -> &str {
         location.rsplit_once(':').unwrap().0
@@ -88,12 +89,12 @@ pub fn run() { () }
     assert_eq!(
         notes,
         [
-            ("main.kio:2", "main.kio:12"),
-            ("main.kio:3", "main.kio:12"),
-            ("main.kio:4", "main.kio:13"),
-            ("main.kio:5", "main.kio:11"),
-            ("main.kio:9", "main.kio:10"),
-            ("main/ops.kio:3", "main.kio:11"),
+            ("src/main.kio:2", "src/main.kio:12"),
+            ("src/main.kio:3", "src/main.kio:12"),
+            ("src/main.kio:4", "src/main.kio:13"),
+            ("src/main.kio:5", "src/main.kio:11"),
+            ("src/main.kio:9", "src/main.kio:10"),
+            ("src/main/ops.kio:3", "src/main.kio:11"),
         ],
         "{stderr}"
     );
@@ -102,6 +103,7 @@ pub fn run() { () }
 #[test]
 fn mismatches_distinguish_an_import_alias_from_another_types_owner() {
     let fixture = TempDir::new().unwrap();
+    fs::create_dir(fixture.path().join("src")).unwrap();
     let root = fixture.path();
     fs::write(
         root.join("demo.pkg.kio"),
@@ -109,16 +111,20 @@ fn mismatches_distinguish_an_import_alias_from_another_types_owner() {
     )
     .unwrap();
     fs::write(
-        root.join("sample.kio"),
+        root.join("src/sample.kio"),
         "mod sample; pub host type Text; pub host fn greet() -> Text; pub host fn pair() -> Text & Text; pub host fn triple() -> Text & Text & Text; pub fn require(x: Text) { () }\n",
     )
     .unwrap();
     fs::write(
-        root.join("other.kio"),
+        root.join("src/other.kio"),
         "mod other; pub host type Text; pub host type Code; pub host fn greet() -> Text; pub host fn pair() -> Text & Text;\n",
     )
     .unwrap();
-    fs::write(root.join("third.kio"), "mod third; pub host type Text;\n").unwrap();
+    fs::write(
+        root.join("src/third.kio"),
+        "mod third; pub host type Text;\n",
+    )
+    .unwrap();
     let selected = "import sample {fn greet; fn require; fn pair}";
     for (import, declaration, expected, found) in [
         (
@@ -171,7 +177,7 @@ fn mismatches_distinguish_an_import_alias_from_another_types_owner() {
         ),
     ] {
         fs::write(
-            root.join("main.kio"),
+            root.join("src/main.kio"),
             format!("mod main;\n{import}\nimport other as sample;\n{declaration}\n"),
         )
         .unwrap();
@@ -181,7 +187,7 @@ fn mismatches_distinguish_an_import_alias_from_another_types_owner() {
                 .current_dir(root)
                 .output()
                 .unwrap();
-            let stderr = String::from_utf8(output.stderr).unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap().replace('\\', "/");
             assert_eq!(output.status.code(), Some(14), "{stderr}");
             assert!(
                 stderr.contains(&format!("expected `{expected}`, found `{found}`")),
@@ -200,13 +206,14 @@ fn tabbed_type_mismatch_excerpts_align_without_changing_source_columns() {
     for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
         for (annotation, body, expected_column) in [("W", "\t()", 2), ("\tW", " \t\t()", 4)] {
             let fixture = TempDir::new().expect("create diagnostic fixture");
+            fs::create_dir(fixture.path().join("src")).unwrap();
             fs::write(
                 fixture.path().join("probe.pkg.kio"),
                 "pkg probe;\nbridge { main; }\n",
             )
             .unwrap();
             fs::write(
-                fixture.path().join("main.kio"),
+                fixture.path().join("src/main.kio"),
                 format!(
                     "mod main;\ntype {{ W: . {{ mk; get; }} }};\nfn caller() -> {annotation} {{\n{body}\n}}\n"
                 ),
@@ -216,7 +223,9 @@ fn tabbed_type_mismatch_excerpts_align_without_changing_source_columns() {
                 .current_dir(fixture.path())
                 .output()
                 .expect("run compiler");
-            let stderr = String::from_utf8(output.stderr).expect("UTF-8 diagnostic");
+            let stderr = String::from_utf8(output.stderr)
+                .expect("UTF-8 diagnostic")
+                .replace('\\', "/");
             assert_eq!(output.status.code(), Some(14), "{stderr}");
             assert!(output.stdout.is_empty(), "diagnostics belong on stderr");
             assert!(!stderr.contains('\x1b'), "captured output must be plain");
@@ -225,7 +234,9 @@ fn tabbed_type_mismatch_excerpts_align_without_changing_source_columns() {
                 "tabs must not depend on the terminal: {stderr}"
             );
             assert!(
-                stderr.contains(&format!("main.kio:4:{expected_column}: error[type-error]:")),
+                stderr.contains(&format!(
+                    "src/main.kio:4:{expected_column}: error[type-error]:"
+                )),
                 "{stderr}"
             );
             let lines = stderr.lines().collect::<Vec<_>>();
@@ -254,20 +265,21 @@ fn tabbed_type_mismatch_excerpts_align_without_changing_source_columns() {
 #[test]
 fn scoped_nominal_payload_uses_belong_to_the_nested_declarations() {
     let fixture = TempDir::new().unwrap();
+    fs::create_dir(fixture.path().join("src")).unwrap();
     let root = fixture.path();
-    fs::create_dir(root.join("app")).unwrap();
+    fs::create_dir(root.join("src/app")).unwrap();
     fs::write(
         root.join("probe.pkg.kio"),
         "pkg probe;\nbuild { target kio-prime { out \"out/prime/\"; } }\nbridge { app; }\n",
     )
     .unwrap();
     fs::write(
-        root.join("app.kio"),
+        root.join("src/app.kio"),
         "mod app;\nimport app/detail as detail;\npub fn run() -> . { let _ = detail.Live.mk(()); () }\n",
     )
     .unwrap();
     fs::write(
-        root.join("app/detail.kio"),
+        root.join("src/app/detail.kio"),
         concat!(
             "mod app/detail;\n",
             "pub(app) type Live_payload = .;\n",
@@ -283,7 +295,7 @@ fn scoped_nominal_payload_uses_belong_to_the_nested_declarations() {
             .current_dir(dir)
             .output()
             .expect("check scoped nominal declarations");
-        let stderr = String::from_utf8(output.stderr).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap().replace('\\', "/");
         assert_eq!(output.status.code(), Some(90), "{stderr}");
         assert!(output.stdout.is_empty());
         stderr
@@ -296,12 +308,12 @@ fn scoped_nominal_payload_uses_belong_to_the_nested_declarations() {
             .filter(|line| line.contains(": warning["))
             .collect::<Vec<_>>(),
         [
-            "app/detail.kio:3:15: warning[unused-scoped-declaration]: scoped-public type `Dead_payload` is unused by package code",
-            "app/detail.kio:4:15: warning[unused-scoped-declaration]: scoped-public type `Choice` is unused by package code",
-            "app/detail.kio:4:26: warning[unused-scoped-declaration]: scoped-public projector `Live.get` is unused by package code",
-            "app/detail.kio:4:51: warning[unused-scoped-declaration]: scoped-public type `Dead` is unused by package code",
-            "app/detail.kio:4:51: warning[unused-scoped-declaration]: scoped-public constructor `Dead.mk` is unused by package code",
-            "app/detail.kio:4:51: warning[unused-scoped-declaration]: scoped-public projector `Dead.get` is unused by package code",
+            "src/app/detail.kio:3:15: warning[unused-scoped-declaration]: scoped-public type `Dead_payload` is unused by package code",
+            "src/app/detail.kio:4:15: warning[unused-scoped-declaration]: scoped-public type `Choice` is unused by package code",
+            "src/app/detail.kio:4:26: warning[unused-scoped-declaration]: scoped-public projector `Live.get` is unused by package code",
+            "src/app/detail.kio:4:51: warning[unused-scoped-declaration]: scoped-public type `Dead` is unused by package code",
+            "src/app/detail.kio:4:51: warning[unused-scoped-declaration]: scoped-public constructor `Dead.mk` is unused by package code",
+            "src/app/detail.kio:4:51: warning[unused-scoped-declaration]: scoped-public projector `Dead.get` is unused by package code",
         ]
     );
 

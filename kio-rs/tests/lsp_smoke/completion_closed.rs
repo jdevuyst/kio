@@ -4,7 +4,7 @@ use super::*;
 fn configuration_fields_publish_shared_value_descriptions() {
     let dir = TempDir::new("configuration-field-details");
     dir.write("app.pkg.kio", "pkg app;\n");
-    dir.write("app.kio", "mod app;\n");
+    dir.write("src/app.kio", "mod app;\n");
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     let mut cases = vec![
@@ -157,7 +157,7 @@ fn configuration_fields_publish_shared_value_descriptions() {
 #[test]
 fn configuration_field_hover_tracks_owner_overlay_and_parse_validity() {
     let dir = TempDir::new("configuration-field-hover");
-    dir.write("app.kio", "mod app;\nfn naming() { () }\n");
+    dir.write("src/app.kio", "mod app;\nfn naming() { () }\n");
     let disk = "pkg app; build { target kio-prime { out \"out\" } }";
     let uri = path_to_file_uri(&dir.write("app.pkg.kio", disk));
     let mut lsp = LspProcess::spawn();
@@ -297,7 +297,7 @@ fn configuration_field_hover_tracks_owner_overlay_and_parse_validity() {
 fn configuration_value_choices_insert_defaults_and_named_modes() {
     let dir = TempDir::new("configuration-value-choices");
     dir.write("app.pkg.kio", "pkg app;\n");
-    dir.write("app.kio", "mod app;\n");
+    dir.write("src/app.kio", "mod app;\n");
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     let cases = vec![
@@ -377,11 +377,11 @@ fn capture_completion_offers_bare_types_and_values_but_value_only_members() {
     let dir = TempDir::new("capture-role-completion");
     dir.write("app.pkg.kio", "pkg app;\n");
     dir.write(
-        "other.kio",
+        "src/other.kio",
         "mod other; pub type Foo = .; pub pure fn helper() { () }\n",
     );
     let initial = "mod app; import other as m;\n";
-    let uri = path_to_file_uri(&dir.write("app.kio", initial));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", initial));
     let head = "mod app; import other as m; type Foo = .; type _Foo = .; pure fn helper() { () } macro form: . -> . { ";
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -1218,10 +1218,10 @@ fn lsp_recursive_annotations_replace_canonically_on_current_overlays() {
     let dir = TempDir::new("completion-recursive-annotations");
     dir.write_pkg_root_package();
     dir.write(
-        "pkg.kio",
+        "src/pkg.kio",
         "mod pkg; host fn drive[S][R](step: ((S -> R) & S) -> (S | R), state: S) -> R; host fn retain(callback: . -> .) -> .;\n",
     );
-    let path = dir.write("pkg/main.kio", "");
+    let path = dir.write("src/pkg/main.kio", "");
     let uri = path_to_file_uri(&path);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));

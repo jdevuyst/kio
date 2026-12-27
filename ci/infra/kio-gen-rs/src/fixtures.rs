@@ -26,7 +26,7 @@ impl MacroSources {
             "control.kio",
             "sequence.kio",
         ] {
-            common.push((format!("workdir/{name}"), load(name)?));
+            common.push((format!("workdir/src/{name}"), load(name)?));
         }
         Ok(Self { common })
     }
@@ -41,7 +41,7 @@ pub fn macro_sources() -> Result<&'static MacroSources, &'static str> {
             .nth(3)
             .ok_or("cannot locate the checkout containing ci/infra/kio-gen-rs")?;
         let libraries = poc::Libraries::read(root)?;
-        MacroSources::read(&root.join(libraries.macros).join("workdir"))
+        MacroSources::read(&root.join(libraries.macros).join("workdir/src"))
     });
     SOURCES.as_ref().map_err(String::as_str)
 }

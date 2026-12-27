@@ -1,0 +1,7 @@
+mod store;
+
+host type I32 role(i32);
+
+pub type { Tag: I32 { pub mk; pub get } }
+
+pub fn make2(n: I32) -> Tag { Tag.mk(n) }

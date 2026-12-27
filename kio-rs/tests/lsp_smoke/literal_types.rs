@@ -51,7 +51,7 @@ fn lsp_missing_dot_fixes_preserve_literal_spelling_and_refuse_stale_edits() {
         format!("mod app; host type Float role(f64); pub fn run() -> Float {{ {literal} }}")
     };
     let initial = source_for("-4_2E-0[Float]");
-    let file = dir.write("app.kio", &initial);
+    let file = dir.write("src/app.kio", &initial);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -117,7 +117,7 @@ fn lsp_expected_types_select_literal_carriers_without_an_ambient_choice() {
         dir.write("app.pkg.kio", "pkg app; bridge { app; }");
         let source =
             format!("mod app; host type Known role({role}); pub fn run() -> Known {{ {literal} }}");
-        let uri = path_to_file_uri(&dir.write("app.kio", &source));
+        let uri = path_to_file_uri(&dir.write("src/app.kio", &source));
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
         lsp.send_notification(
@@ -148,7 +148,7 @@ fn lsp_explicit_literal_annotations_are_checked_against_expected_types() {
         let source = format!(
             "mod app; host type Known role({role}); host type Other role({role}); pub fn run() -> Known {{ {literal}[Other] }}"
         );
-        let uri = path_to_file_uri(&dir.write("app.kio", &source));
+        let uri = path_to_file_uri(&dir.write("src/app.kio", &source));
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
         lsp.send_notification(
@@ -187,7 +187,7 @@ fn lsp_unanchored_exponent_keeps_its_literal_annotation_requirement() {
     let dir = TempDir::new("integer-exponent-fix");
     dir.write("app.pkg.kio", "pkg app; bridge { app; }");
     let source = "mod app; host type Float role(f64); pub fn run() -> . { let _value = 1e12; () }";
-    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     lsp.send_notification(
@@ -248,7 +248,7 @@ fn lsp_literal_annotation_choices_are_explicit_and_source_current() {
         "host type Narrow role(i32);\n",
         "pub fn run() -> . { let _value = 42; () }\n",
     );
-    let file = dir.write("app.kio", source);
+    let file = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize_with_capabilities(
@@ -349,7 +349,7 @@ fn lsp_shadowed_literal_type_omits_invalid_annotation_fixes() {
         )
     };
     let initial = source_for("42");
-    let uri = path_to_file_uri(&dir.write("app.kio", &initial));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", &initial));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     lsp.send_notification(
@@ -381,15 +381,15 @@ fn lsp_literal_annotation_fix_uses_an_existing_qualified_import_past_a_type_bind
     let dir = TempDir::new("qualified-literal-only-type-fix");
     dir.write("app.pkg.kio", "pkg app; bridge { app; provider; other; }");
     let provider = "mod provider; host type Int role(i64);";
-    let provider_uri = path_to_file_uri(&dir.write("provider.kio", provider));
-    dir.write("other.kio", "mod other; host type Int role(i32);");
+    let provider_uri = path_to_file_uri(&dir.write("src/provider.kio", provider));
+    dir.write("src/other.kio", "mod other; host type Int role(i32);");
     let source_for = |literal: &str| {
         format!(
             "mod app; import provider {{type Int}} import other as provider; import provider as numbers; pub fn identity(value: Int) -> Int {{ value }} pub fn other_identity(value: provider.Int) -> provider.Int {{ value }} pub fn run[Int](value: Int) -> . {{ let literal = {literal}; let _pair = (value, literal); () }}"
         )
     };
     let initial = source_for("42");
-    let uri = path_to_file_uri(&dir.write("app.kio", &initial));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", &initial));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut lsp, &provider_uri, provider);
@@ -451,7 +451,7 @@ fn lsp_annotation_fixes_cover_each_noninteger_literal_category() {
         let source = format!(
             "mod app; host type {name} role({role}); pub fn run() -> . {{ let _value = {literal}; () }}"
         );
-        let uri = path_to_file_uri(&dir.write("app.kio", &source));
+        let uri = path_to_file_uri(&dir.write("src/app.kio", &source));
         let mut lsp = LspProcess::spawn();
         lsp.initialize(&path_to_file_uri(dir.path()));
         lsp.send_notification(
@@ -489,13 +489,13 @@ fn lsp_annotation_fix_preserves_import_aliases_and_rechecks_changed_providers() 
     let dir = TempDir::new("literal-type-import");
     dir.write("app.pkg.kio", "pkg app; bridge { app; provider; }");
     let provider = "mod provider; host type Int role(i64); host type Alternate role(i32);";
-    let provider_file = dir.write("provider.kio", provider);
+    let provider_file = dir.write("src/provider.kio", provider);
     let provider_uri = path_to_file_uri(&provider_file);
     let source = concat!(
         "mod app; import provider { // import policy\n",
         " type Int as Local; type Alternate} pub fn identity(value: Alternate) -> Alternate { value } pub fn run() -> . { let _value = 42; () }",
     );
-    let file = dir.write("app.kio", source);
+    let file = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -546,7 +546,7 @@ fn lsp_alias_missing_dot_fix_expands_only_the_selected_use() {
     let dir = TempDir::new("literal-alias-dot-fix");
     dir.write("app.pkg.kio", "pkg app; bridge { app; }");
     let provider = "mod provider; pub lit whole = 4_2;";
-    let provider_file = dir.write("provider.kio", provider);
+    let provider_file = dir.write("src/provider.kio", provider);
     let provider_uri = path_to_file_uri(&provider_file);
     let source = concat!(
         "mod app; import provider {lit whole}\n",
@@ -554,7 +554,7 @@ fn lsp_alias_missing_dot_fix_expands_only_the_selected_use() {
         "pub fn integer() -> Int { whole }\n",
         "pub fn floating() -> Float { // use policy\n whole[Float] }\n",
     );
-    let file = dir.write("app.kio", source);
+    let file = dir.write("src/app.kio", source);
     let uri = path_to_file_uri(&file);
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
@@ -610,7 +610,7 @@ fn lsp_unconstrained_integer_does_not_select_an_available_float() {
     let dir = TempDir::new("literal-category-control");
     dir.write("app.pkg.kio", "pkg app; bridge { app; }");
     let source = "mod app; host type Float role(f64); pub fn run() -> . { let _value = 42; () }";
-    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     lsp.send_notification(
@@ -633,7 +633,7 @@ fn lsp_boolean_intrinsic_uses_its_checked_concrete_type_argument() {
         "mod app; import __intrinsics__; host type Bool role(bool); host type Other role(bool);\n",
         "pub fn run(flag: Bool) -> . { __if_then_else__[Bool][.](flag, .() { () }, .() { () }) }",
     );
-    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     lsp.send_notification(
@@ -649,14 +649,14 @@ fn lsp_annotation_fix_uses_an_applied_local_alias() {
     let dir = TempDir::new("applied-alias-literal-fix");
     dir.write("app.pkg.kio", "pkg app; bridge { app; provider; }");
     let provider = "mod provider; host type Int role(i64);";
-    let provider_file = dir.write("provider.kio", provider);
+    let provider_file = dir.write("src/provider.kio", provider);
     let source = concat!(
         "mod app; import provider as numbers;\n",
         "pub type Identity[A] = A;\n",
         "pub type Selected = Identity[numbers.Int];\n",
         "pub fn run() -> . { let _value = 42; () }\n",
     );
-    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", source));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut lsp, &path_to_file_uri(&provider_file), provider);
@@ -688,9 +688,9 @@ fn lsp_ordinary_import_completion_applies_without_a_default_modifier() {
         "mod provider; host type Int role(i64); host type Float role(f64);\n",
         "pub type Alias = Int; pub fn default() -> . { () }\n",
     );
-    let provider_file = dir.write("provider.kio", provider);
+    let provider_file = dir.write("src/provider.kio", provider);
     let valid = "mod app; pub fn run() { () }";
-    let uri = path_to_file_uri(&dir.write("app.kio", valid));
+    let uri = path_to_file_uri(&dir.write("src/app.kio", valid));
     let mut lsp = LspProcess::spawn();
     lsp.initialize(&path_to_file_uri(dir.path()));
     open_and_wait_for_analysis(&mut lsp, &path_to_file_uri(&provider_file), provider);
