@@ -5569,7 +5569,8 @@ fn function_abi_param_slot_types(param: &Type<Routed>, abi_arity: usize) -> Vec<
 /// Compare only callable ABI grouping. Nominal paths are all one
 /// runtime slot; name identity has already been checked by the typer
 /// and must not manufacture an eta adapter from bare versus qualified
-/// spellings of the same type.
+/// spellings of the same type. A fresh name for a quantified parameter
+/// when printing Kio′ likewise leaves every call slot unchanged.
 fn abi_type_shape_eq(a: &Type<Routed>, b: &Type<Routed>) -> bool {
     match (a, b) {
         (Type::Path { .. }, Type::Path { .. }) => true,
@@ -5632,11 +5633,7 @@ fn abi_type_shape_eq(a: &Type<Routed>, b: &Type<Routed>) -> bool {
                 body: b_body,
                 ..
             },
-        ) => {
-            a_param.name == b_param.name
-                && a_param.kind == b_param.kind
-                && abi_type_shape_eq(a_body, b_body)
-        }
+        ) => a_param.kind == b_param.kind && abi_type_shape_eq(a_body, b_body),
         _ => false,
     }
 }
@@ -7438,35 +7435,49 @@ fn collect_type_arg_bindings(
     }
 }
 
+// A type argument can itself supply the function or another binder run.
+// Parameter adaptation and result recovery must use the same specialization.
+fn instantiated_callee_type(
+    callee_ty: &Type<Routed>,
+    mut type_args: &[Type<Routed>],
+) -> Option<Type<Routed>> {
+    let mut current = callee_ty.clone();
+    while matches!(current, Type::Forall { .. }) {
+        let mut subst = HashMap::new();
+        while let Type::Forall { param, body, .. } = current {
+            // A continuation can retain its abstract type parameters.
+            // Its function layer still determines the runtime calling convention.
+            if let Some((arg, rest)) = type_args.split_first() {
+                subst.insert(param.name, arg.clone());
+                type_args = rest;
+            }
+            current = *body;
+        }
+        if !subst.is_empty() {
+            current = crate::pass::typecheck_core::subst_type(&current, &subst);
+        }
+    }
+    if !type_args.is_empty() {
+        return None;
+    }
+    Some(current)
+}
+
 fn function_param_abi_from_callee_ty(
     callee_ty: &Type<Routed>,
     type_args: &[Type<Routed>],
 ) -> Option<CalleeParamAbi> {
-    let mut cur = callee_ty.clone();
-    let mut subst: HashMap<String, Type<Routed>> = HashMap::new();
-    let mut next_type_arg = 0usize;
-    loop {
-        match cur {
-            Type::Forall { param, body, .. } => {
-                if let Some(arg) = type_args.get(next_type_arg) {
-                    subst.insert(param.name.clone(), arg.clone());
-                    next_type_arg += 1;
-                }
-                cur = *body;
-            }
-            Type::Function {
-                param, abi_arity, ..
-            } => {
-                let param_ty = crate::package_collection::substitute_type(&param, &subst);
-                let target_slots = function_abi_param_slot_types(&param_ty, abi_arity);
-                return Some(CalleeParamAbi {
-                    param_ty,
-                    target_slots,
-                });
-            }
-            _ => return None,
-        }
-    }
+    let Type::Function {
+        param, abi_arity, ..
+    } = instantiated_callee_type(callee_ty, type_args)?
+    else {
+        return None;
+    };
+    let target_slots = function_abi_param_slot_types(&param, abi_arity);
+    Some(CalleeParamAbi {
+        param_ty: *param,
+        target_slots,
+    })
 }
 
 fn peel_function_foralls(ty: &Type<Routed>) -> (Vec<crate::ast::TypeParam>, Type<Routed>) {
@@ -7516,24 +7527,10 @@ fn function_return_after_call(
     callee_ty: &Type<Routed>,
     type_args: &[Type<Routed>],
 ) -> Option<Type<Routed>> {
-    let mut cur = callee_ty.clone();
-    let mut subst: HashMap<String, Type<Routed>> = HashMap::new();
-    let mut next_type_arg = 0usize;
-    loop {
-        match cur {
-            Type::Forall { param, body, .. } => {
-                if let Some(arg) = type_args.get(next_type_arg) {
-                    subst.insert(param.name.clone(), arg.clone());
-                    next_type_arg += 1;
-                }
-                cur = *body;
-            }
-            Type::Function { ret, .. } => {
-                return Some(crate::pass::typecheck_core::subst_type(&ret, &subst));
-            }
-            _ => return None,
-        }
-    }
+    let Type::Function { ret, .. } = instantiated_callee_type(callee_ty, type_args)? else {
+        return None;
+    };
+    Some(*ret)
 }
 
 fn type_after_type_application(
@@ -7717,6 +7714,28 @@ mod tests {
         assert_eq!(segments.len(), 1);
         assert_eq!(segments[0].as_str(), "Either");
         assert_eq!(args, vec![path_ty("String"), path_ty("Int")]);
+    }
+
+    #[test]
+    fn substituted_callable_exposes_its_parameter_abi_and_return_type() {
+        let callee = Type::Forall {
+            param: crate::ast::TypeParam {
+                presentation: Default::default(),
+                name: "T".to_owned(),
+                span: Span::new(0, 0),
+                kind: None,
+            },
+            body: Box::new(path_ty("T")),
+            meta: test_meta(),
+        };
+        let args = [fn_ty(path_ty("A"), path_ty("B"), 1)];
+        let abi = function_param_abi_from_callee_ty(&callee, &args)
+            .expect("type application exposes a function");
+        assert_eq!(abi.param_ty, path_ty("A"));
+        assert_eq!(
+            function_return_after_call(&callee, &args),
+            Some(path_ty("B"))
+        );
     }
 
     fn test_meta_enriched() -> Meta<Enriched> {
@@ -11464,6 +11483,27 @@ pub fn keep_right(value: Shared) -> Shared { value }
             ),
             vec![actual_fn]
         );
+    }
+
+    #[test]
+    fn polymorphic_slot_shape_ignores_bound_names_but_preserves_argument_groups() {
+        let slot = |name: &str, arity| Type::Forall {
+            param: crate::ast::TypeParam {
+                presentation: Default::default(),
+                name: name.to_owned(),
+                span: Span::new(0, 0),
+                kind: None,
+            },
+            body: Box::new(fn_ty(
+                product_ty(path_ty(name), path_ty("Tag")),
+                path_ty(name),
+                arity,
+            )),
+            meta: test_meta(),
+        };
+        let original = slot("A", 2);
+        assert!(abi_type_shape_eq(&original, &slot("B", 2)));
+        assert!(!abi_type_shape_eq(&original, &slot("B", 1)));
     }
 
     #[test]

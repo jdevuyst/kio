@@ -296,8 +296,8 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
                     "discarded-identity-fill" => &["cannot infer type argument `T`"],
                     "unanchored-identity" => &["cannot infer type argument `T`"],
                     "ignored-bad-callback" => &[
-                        "lambda expression",
-                        "function type was expected",
+                        "api.kio:9:62: error[type-error]",
+                        "a lambda requires a function type here",
                         "expected type is `.`",
                     ],
                     "wrong-recipe" => &["type mismatch", "`. -> .`", "`.`"],

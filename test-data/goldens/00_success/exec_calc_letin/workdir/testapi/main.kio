@@ -49,8 +49,9 @@ fn lookup_head(name: String, k: String, v: I32, rest: List[String & I32]) -> (St
 // `List(String & I32)` projector — its non-empty arm is the
 // pair `((String & I32) & List(String & I32))`, head and tail.
 fn lookup_dispatch(name: String, cell: . | ((String & I32) & List[String & I32])) ->
-  (String & Env) | I32
-   {
+  | (String & Env)
+  | I32
+  {
   match (cell) {
     (
       , .(head: String & I32, rest: List[String & I32]) {

@@ -9,12 +9,18 @@ pub fn abstract_keep[*F][T](value: F[T]) -> F[T] { value }
 host fn echo[T](value: Box[T]) -> Box[T];
 
 fn product_roundtrip[*F][A][T](pack: (A & T) -> F[A & T], read: F[A & T] -> (A & T), value: A & T) ->
-  A & T
-   { read(pack(value)) }
+  & A
+  & T
+  {
+  read(pack(value));
+}
 
 fn sum_roundtrip[*F][A][T](pack: (A | T) -> F[A | T], read: F[A | T] -> (A | T), value: A | T) ->
-  A | T
-   { read(pack(value)) }
+  | A
+  | T
+  {
+  read(pack(value));
+}
 
 pub fn concrete_product_roundtrip (
   , pack: (I32 & I32 & I32) -> Box[I32 & I32 & I32]

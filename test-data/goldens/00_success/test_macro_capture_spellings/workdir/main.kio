@@ -1,0 +1,34 @@
+mod main;
+
+import __intrinsics__;
+
+import __comptime__;
+import remote as _flat_in_source;
+
+type Bit = . | .;
+
+fn _align_l_s0_n3() -> Bit { __left__[.][.](()) }
+
+fn _spine_one_r_s0_n4() -> Bit { __right__[.][.](()) }
+
+fn _flat_in_natural() -> Bit { __right__[.][.](()) }
+
+pure fn call_impl(ct: __Comptime__, function: __Checked_term__, _unit: __Checked_term__) -> __Checked_term__ {
+  __term_call__(ct, __term_type__(ct, function), function, __term_unit__(ct));
+}
+
+macro left : . -> Bit { captures _align_l_s0_n3; impl call_impl }
+
+macro right : . -> Bit { captures _spine_one_r_s0_n4; impl call_impl }
+
+macro local : . -> Bit { captures _flat_in_natural; impl call_impl }
+
+macro qualified : . -> Bit { captures _flat_in_source.choose; impl call_impl }
+
+fn bits() -> Bit & Bit & Bit & Bit { (left(), right(), local(), qualified()) }
+
+equiv captures() {
+  bits();
+  (left(), right(), local(), qualified());
+  (__left__[.][.](()), __right__[.][.](()), __right__[.][.](()), __left__[.][.](()));
+}

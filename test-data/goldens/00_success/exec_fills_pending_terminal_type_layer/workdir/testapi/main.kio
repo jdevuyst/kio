@@ -5,8 +5,11 @@ import testapi { type String }
 import testapi/io as io;
 
 pure fn retain_impl(_ct: __Comptime__, fills: __Fill_ctx__, value: __Checked_term__) ->
-  __Checked_term__ & __Fill_ctx__
-   { (value, fills) }
+  & __Checked_term__
+  & __Fill_ctx__
+  {
+  (value, fills);
+}
 
 macro retain : String -> String { impl(fills) retain_impl }
 

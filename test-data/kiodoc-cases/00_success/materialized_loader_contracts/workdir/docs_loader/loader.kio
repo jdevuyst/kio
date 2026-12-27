@@ -1194,7 +1194,16 @@ pub fn host_headers_reverse(headers: Host_headers) -> Host_headers {
 /// host declarations.
 pub type {
   Module:
-    String & Imports & Aliases & Ntab & Decls & Pnames & Pnames & Members & Tyaliases & Host_headers
+    & String
+    & Imports
+    & Aliases
+    & Ntab
+    & Decls
+    & Pnames
+    & Pnames
+    & Members
+    & Tyaliases
+    & Host_headers
     ;
 }
 
@@ -1224,8 +1233,19 @@ pub fn mk_module (
 
 /// One-step destructor on a module record.
 pub fn un_module(m: Module) ->
-  String & Imports & Aliases & Ntab & Decls & Pnames & Pnames & Members & Tyaliases & Host_headers
-   { Module.get(m) }
+  & String
+  & Imports
+  & Aliases
+  & Ntab
+  & Decls
+  & Pnames
+  & Pnames
+  & Members
+  & Tyaliases
+  & Host_headers
+  {
+  Module.get(m);
+}
 
 /// The module's name.
 pub fn module_name(m: Module) -> String {
@@ -4238,7 +4258,13 @@ pub type { Export_infos: List[Export_info] { mk; get } }
 /// and the bridge surface.
 pub type {
   Image:
-    Gdecls & Terms_acc & Runtime_hostfns & Host_contract & Omembers & Export_infos & Bridge
+    & Gdecls
+    & Terms_acc
+    & Runtime_hostfns
+    & Host_contract
+    & Omembers
+    & Export_infos
+    & Bridge
     { mk; get };
 }
 
@@ -4253,8 +4279,16 @@ fn mk_image (
   ) -> Image { Image.mk((gs, (terms, (hostfns, (requirements, (ms, (exports, bridge))))))) }
 
 fn un_image(im: Image) ->
-  Gdecls & Terms_acc & Runtime_hostfns & Host_contract & Omembers & Export_infos & Bridge
-   { Image.get(im) }
+  & Gdecls
+  & Terms_acc
+  & Runtime_hostfns
+  & Host_contract
+  & Omembers
+  & Export_infos
+  & Bridge
+  {
+  Image.get(im);
+}
 
 /// The image's module-tagged declarations.
 pub fn image_gdecls(im: Image) -> Gdecls {
@@ -6523,8 +6557,9 @@ fn checked_canonical_arrow(left: Canonical_type, right: Canonical_type) -> Canon
 }
 
 fn validate_application_args(params: Param_kinds, reversed_args: Canonical_types) ->
-  Param_kinds | Diag
-   {
+  | Param_kinds
+  | Diag
+  {
   loop (
     , .(state: Param_kinds & Canonical_types) {
         match (state) {
@@ -6779,8 +6814,9 @@ fn extend_canonical_render_bindings (
 }
 
 fn canonical_binder_group_text(bs: Canonical_binders, bindings: Canonical_render_bindings) ->
-  String | Diag
-   {
+  | String
+  | Diag
+  {
   loop (
     , .(state: Canonical_binders & String & Bool) {
         match (state) {
@@ -6867,8 +6903,9 @@ fn canonical_render_restore(bindings: Canonical_render_bindings) -> Canonical_re
 }
 
 fn un_canonical_render_tasks(tasks: Canonical_render_tasks) ->
-  . | (Canonical_render_task & Canonical_render_tasks)
-   {
+  | .
+  | (Canonical_render_task & Canonical_render_tasks)
+  {
   match (uncons[Canonical_render_task](Canonical_render_tasks.get(tasks))) {
     (
       , .(head: Canonical_render_task, tail: List[Canonical_render_task]) {
@@ -7781,7 +7818,12 @@ fn exact_type_index_qualifiers(index: Exact_type_index, owner: String, name: Str
 // package declarations.
 type {
   Type_context:
-    Modules & Host_types & Module & I32 & (. | Recursive_type_scope) & (. | Exact_type_index)
+    & Modules
+    & Host_types
+    & Module
+    & I32
+    & (. | Recursive_type_scope)
+    & (. | Exact_type_index)
     ;
 }
 
@@ -8919,8 +8961,9 @@ fn identity_alias_args(binders: Binders, ts: Toks) -> . | Toks {
 type { Identity_alias_target_read: String & Toks }
 
 fn identity_alias_target_read_close(target: String, groups: I32, after: Toks) ->
-  . | Identity_alias_target_read
-   {
+  | .
+  | Identity_alias_target_read
+  {
   match (identity_close_groups(groups, after)) {
     (
       , .(remaining: Toks) {
@@ -10188,8 +10231,9 @@ fn mk_ctp_state(task: Ctp_task, cont: Ctp_cont, env: Type_env) -> Ctp_state {
 }
 
 fn ctp_parse_expr_with_chain(ts: Toks, allow_chain: Bool, cont: Ctp_cont, env: Type_env) ->
-  Ctp_state | Canonical_type_result
-   {
+  | Ctp_state
+  | Canonical_type_result
+  {
   widen_sum (
     , mk_ctp_state (
         , Ctp_task.mk(widen_sum(Ctp_expr.mk((ts, allow_chain)))[Ctp_task_shape])
@@ -10225,16 +10269,18 @@ fn ctp_parse_atom(ts: Toks, cont: Ctp_cont, env: Type_env) -> Ctp_state | Canoni
 }
 
 fn ctp_return_type(t: Canonical_type, rest: Toks, cont: Ctp_cont, env: Type_env) ->
-  Ctp_state | Canonical_type_result
-   {
+  | Ctp_state
+  | Canonical_type_result
+  {
   widen_sum (
     , mk_ctp_state(Ctp_task.mk(widen_sum(Ctp_return.mk((t, rest)))[Ctp_task_shape]), cont, env)
     )[Ctp_state | Canonical_type_result];
 }
 
 fn ctp_return_chain(t: Canonical_type, rest: Toks, chain: Bool, cont: Ctp_cont, env: Type_env) ->
-  Ctp_state | Canonical_type_result
-   {
+  | Ctp_state
+  | Canonical_type_result
+  {
   widen_sum (
     , mk_ctp_state (
         , Ctp_task.mk(widen_sum(Ctp_chain_return.mk((t, (rest, chain))))[Ctp_task_shape])
@@ -10614,8 +10660,9 @@ fn finish_head_application (
 }
 
 fn continue_type_head(head: Ctp_head, rest: Toks, parent: Ctp_cont, env: Type_env) ->
-  Ctp_state | Canonical_type_result
-   {
+  | Ctp_state
+  | Canonical_type_result
+  {
   if (sig_head_is(rest, 91[I32])) {
     let args0 = sig_rest(rest);
     if (sig_head_is(args0, 93[I32])) {
@@ -11201,8 +11248,9 @@ fn parse_value_contract_payload(subject: String, tokens: Toks, env: Type_env) ->
 }
 
 fn parse_result_contract_payload(subject: String, tokens: Toks, env: Type_env) ->
-  Canonical_type | Diag
-   {
+  | Canonical_type
+  | Diag
+  {
   match (parse_canonical_type(tokens, env)) {
     (
       , .(ok: Ctp_ok) {
@@ -13355,8 +13403,9 @@ fn select_bridge_module_contract (
 }
 
 fn derive_bridge_contract(modules: Modules, bridge: Bridge, all_types: Host_types) ->
-  Host_contract | Diag
-   {
+  | Host_contract
+  | Diag
+  {
   loop (
     , .(state: Modules & Host_types & Host_fn_bindings) {
         match (state) {
@@ -14426,8 +14475,9 @@ type Fn_export_rows_step = Fn_export_rows_state | Export_infos | Diag;
 // Canonical fn rows, most-recent first. Derivation does not touch the
 // Gdecl/Terms_acc ordering used to execute bodies.
 fn canonical_fn_export_rows(modules: Modules, types: Host_types, bridge: Bridge, gs: Gdecls) ->
-  Export_infos | Diag
-   {
+  | Export_infos
+  | Diag
+  {
   loop (
     , .(state: Fn_export_rows_state) {
         match (Fn_export_rows_state.get(state)) {
@@ -14602,8 +14652,9 @@ fn canonical_member_export_rows (
 }
 
 fn validate_public_aliases(modules: Modules, types: Host_types, bridge: Bridge, module: Module) ->
-  . | Diag
-   {
+  | .
+  | Diag
+  {
   if (bridge_admits(bridge, module_name(module))) {
     loop (
       , .(remaining: Tyaliases) {
@@ -14708,7 +14759,10 @@ fn validate_public_nominal_header(modules: Modules, bridge: Bridge, o: Omember) 
   };
 }
 
-fn validate_public_nominal_surface(modules: Modules, bridge: Bridge, members: Omembers) -> . | Diag {
+fn validate_public_nominal_surface(modules: Modules, bridge: Bridge, members: Omembers) ->
+  | .
+  | Diag
+  {
   loop (
     , .(remaining: Omembers) {
         match (un_omembers(remaining)) {
@@ -14837,8 +14891,11 @@ fn identity_alias_catalog_insert (
   ) -> Identity_alias_catalog { exact_key_catalog_insert(catalog, owner, name, member) }
 
 fn identity_alias_catalog_find(catalog: Identity_alias_catalog, owner: String, name: String) ->
-  . | Identity_alias_member
-   { exact_key_catalog_find(catalog, owner, name) }
+  | .
+  | Identity_alias_member
+  {
+  exact_key_catalog_find(catalog, owner, name);
+}
 
 fn identity_alias_ref_has_exact_kinds (
   , reference: Alias_ref

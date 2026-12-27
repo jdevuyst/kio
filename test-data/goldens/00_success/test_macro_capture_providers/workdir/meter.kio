@@ -1,0 +1,11 @@
+mod meter;
+
+import __intrinsics__;
+
+pub fn choose() -> . | . { __left__[.][.](()) }
+
+pub fn pick() -> . | . { __right__[.][.](()) }
+
+host fn sample();
+
+host fn input();

@@ -23,7 +23,9 @@ pub type { Mirror[*F]: Text }
 pub type Through[*F] = Name & Mirror[F] & ([A] F[A] -> F[A]);
 
 pub type Pair_field =
-  Name & Mirror[Pair[. -> Name]] & ([A] Pair[. -> Name][A] -> Pair[. -> Name][A])
+  & Name
+  & Mirror[Pair[. -> Name]]
+  & ([A] Pair[. -> Name][A] -> Pair[. -> Name][A])
   ;
 
 pub fn through[*F](row: Through[F]) -> Through[F] { row }

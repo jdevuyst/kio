@@ -1294,6 +1294,23 @@ mod tests {
 
     #[test]
     #[cfg(all(feature = "surface", feature = "prime"))]
+    fn package_inputs_exclude_continuation_projectors() {
+        let package = prime_package_many(&[
+            (
+                "provider.kio",
+                "mod provider; pub type { Box <U>: U { pub mk; pub get } }",
+            ),
+            ("main.kio", "mod main; import provider as p;"),
+        ]);
+        let inputs = PackageKeyInputs::from_package(package.package());
+        for key in [nt("provider", "Box"), ntq("main", "p", "Box")] {
+            assert!(!inputs.newtype_fields.contains_key(&key));
+            assert!(!inputs.newtype_members.contains_key(&key));
+        }
+    }
+
+    #[test]
+    #[cfg(all(feature = "surface", feature = "prime"))]
     fn package_inputs_keep_same_named_newtypes_scoped_per_consumer() {
         let package = prime_package_many(&[
             ("a.kio", "mod a; type { Foo: . { mk; get; }; };"),

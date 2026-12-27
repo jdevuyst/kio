@@ -29,8 +29,9 @@ fn push[A](x: A, xs: List[A]) -> List[A] { List.mk(widen_sum((x, xs))[. | (A & L
 // dispatch uses a per-clause coercion; a `.(_: .)` slot is
 // non-consuming and would absorb both arms if first.)
 fn map_step[A][B](f: A -> B, processed: List[B], remaining: List[A]) ->
-  (List[B] & List[A]) | List[B]
-   {
+  | (List[B] & List[A])
+  | List[B]
+  {
   match (remaining.>List.get) {
     (
       , .(x: A, rest: List[A]) {

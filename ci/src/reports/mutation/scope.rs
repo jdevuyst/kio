@@ -53,7 +53,6 @@ const SITES: &[&str] = &[
     "let_bound_tuple_projection",
     "recover_bound_conditional",
     "inject_then_match",
-    "absurd_propagate",
     "match_fusion",
     "let_fuse",
     "beta_reduce_unary_iife",

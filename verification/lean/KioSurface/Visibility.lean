@@ -9,8 +9,8 @@ open Kio.Prime
 def early (written expected : Option Ty) : Option Ty :=
   match written, expected with
   | some t, _ => some t
-  | none, some (.all k b) => some (.all k b)
-  | none, _ => none
+  | none, some t => if mono t then none else some t
+  | none, none => none
 
 /-- Written macro arguments fix the observation even when the surrounding
     call later specializes the returned value. -/
@@ -20,7 +20,7 @@ def header (outer localArg expected independent : Option Ty) : Option Ty :=
 theorem delay (target : Ty) (closed : mono target = true) :
     header none localArg (some target) independent =
     header none localArg none independent := by
-  cases target <;> first | rfl | contradiction
+  simp [header, early, closed]
 
 theorem whole :
     header none none (some (.all k b)) independent = some (.all k b) := rfl
@@ -115,7 +115,7 @@ private theorem must_move (closed : mono target = true)
   | specialize eq _ inst unique => cases eq; exact ⟨_, rfl, inst, unique⟩
 
 private theorem undetermined (closed : mono t = true) :
-    early none (some t) = none := by cases t <;> first | rfl | contradiction
+    early none (some t) = none := by simp [early, closed]
 
 private theorem synth (h : ReturnedPlacement q t none out result) :
     out = q ∧ result = t := by cases h; exact ⟨rfl, rfl⟩

@@ -47,11 +47,28 @@ It still wins exactly when no earlier declaration has that spelling
 `all_bindings`. This includes an untouched use of the proposed name
 that could become captured by the renamed binder.
 
+Members of a mutually recursive group must agree on the names and order
+of their type parameters. For a rename, take the declaration at the same
+type-parameter position in each member. Each retains its own binding
+identity. `group_bindings` proves the same preservation property when
+the edit changes all the selected identities together. The choice of
+identities from the checked headers is a premise. The handler tests
+exercise that choice from both declarations and their uses, with an
+unrelated parameter of the same name.
+
 [Rename](../../../kio-rs/src/lsp/rename.rs) checks conflicts at the
 declaration and use sites. If a nearer `y` hides an outer `x` after
 renaming `x` to `y`, the check at the use refuses it. In the other
 direction an existing outer `y` is visible at the declaration of `x`.
 A nearer `y` that already shadows that declaration keeps precedence.
+The [scope walk](../../../kio-rs/src/scope_walk.rs) includes the
+surrounding let patterns, parameter bindings and type binders. The
+conflict check also visits the parameters of equivalence claims and
+local bindings inside terms and literal proofs. Rename
+also checks numbered lambda families before removing hidden candidates.
+A new reference can change the arity even if every previously used slot
+is shadowed there. The [protocol tests](../../../kio-rs/tests/lsp_smoke/binding_edits.rs)
+exercise these refusals and apply safe edits to the same source.
 Qualified leaves use the owner instead of surrounding value locals.
 Block labels check their siblings. The argument requires these scopes to
 include all competitors, edits to preserve the syntax and roles of the
@@ -73,6 +90,25 @@ of scheme variables are holes.
 both shapes admit a common complete shape. For fully known shapes that
 means equality (`exact_when_known`). With holes a mismatched known head
 or child still excludes the candidate. A hole alone cannot exclude it.
+
+A destructuring let introduces each component at its own declaration.
+The [lowering pass](../../../kio-rs/src/pass/desugar/mod.rs) assigns the
+generated let the span of the pattern. Only the component occupies the
+name span. The checker publishes its bound type there. Completion can
+refine a missing pattern annotation from that exact declaration in a
+current snapshot. With no such evidence the hole stays open. The
+[editor tests](../../../kio-rs/tests/lsp_smoke.rs) compare hover, hints
+and the eligible candidates in both orders of a pair.
+
+A numbered binding has one source stem. Its slots need not have the
+same type, so the editor does not give the stem a slot’s type. For each
+completion, the highest surviving index takes the remaining product
+tail. Replacing the only use of that index can change which slot owns
+the tail. The [completion walk](../../../kio-rs/src/lsp/completion/expected.rs)
+uses the parser’s classification of references, excluding the replaced
+occurrence. When the family or input is unknown it leaves the choice
+open. These checks connect source positions to the shape comparison
+above. They are covered by protocol tests.
 
 - `ordinary_eligible` covers the value stages of
   [an ordinary call](../../../kio-rs/src/lsp/completion/expected.rs)

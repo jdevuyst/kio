@@ -29,12 +29,18 @@ pub fn mixed_visibility(value: Write_only & (Read_only | Atom)) -> Write_only & 
 }
 
 fn product_roundtrip[*F][A][T](pack: (A & T) -> F[A & T], read: F[A & T] -> (A & T), value: A & T) ->
-  A & T
-   { read(pack(value)) }
+  & A
+  & T
+  {
+  read(pack(value));
+}
 
 fn sum_roundtrip[*F][A][T](pack: (A | T) -> F[A | T], read: F[A | T] -> (A | T), value: A | T) ->
-  A | T
-   { read(pack(value)) }
+  | A
+  | T
+  {
+  read(pack(value));
+}
 
 pub fn concrete_product_roundtrip (
   , pack: (Atom & Atom & Atom) -> Box[Atom & Atom & Atom]

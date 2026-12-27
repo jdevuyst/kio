@@ -1,0 +1,88 @@
+mod main;
+
+import __intrinsics__;
+
+import __comptime__;
+
+host type Bool role(bool);
+
+host fn read() -> Bool;
+
+equiv opaque[A](yes: . -> A, no: . -> A) {
+  __if_then_else__[Bool][A](.t[Bool], yes, no);
+  __if_then_else__[Bool][A](.f[Bool], no, yes);
+  yes(());
+}
+
+equiv selected_host() {
+  __if_then_else__[Bool][Bool](.t[Bool], read, .{ .f[Bool] });
+  read();
+}
+
+equiv operands(right: . -> Bool) {
+  __and__[Bool](.t[Bool], right);
+  __or__[Bool](.f[Bool], right);
+  right();
+}
+
+equiv returned[A](get: . -> . -> A) {
+  __if_then_else__[Bool][. -> A](.t[Bool], get, get)();
+  __if_then_else__[Bool][A](.f[Bool], get(), get());
+  get()();
+}
+
+equiv comptime[A](proof: __Comptime__, yes: . -> A, no: . -> A) {
+  __comptime_if_then_else__(proof)[A](__.t__(proof), yes, no);
+  yes();
+}
+
+equiv nested[A](value: A) {
+  __if_then_else__[Bool][. -> A] (
+    , .t[Bool]
+    , .{
+        .{ value };
+      }
+    , .{
+        .{ value };
+      }
+    )();
+  value;
+}
+
+type Token = .;
+
+fn keep(unit: Token) -> Token { unit }
+
+fn staged(unit: Token)(value: Bool) -> Bool { unit; value }
+
+equiv alias() {
+  __if_then_else__[Bool][.](.t[Bool], keep, keep);
+  ();
+}
+
+equiv first_group(value: Bool) {
+  __if_then_else__[Bool][Bool -> Bool](.t[Bool], staged, staged)(value);
+  value;
+}
+
+fn follow()(value: Bool) -> Bool { value }
+
+fn delay(value: Bool)() -> Bool { value }
+
+fn twice()() -> Bool { .t[Bool] }
+
+equiv leading_unit(x: Bool) {
+  __if_then_else__[Bool][Bool -> Bool](.t[Bool], follow, follow)(x);
+  __either__[.][.][Bool -> Bool](__left__[.][.](()), follow, follow)(x);
+  x;
+}
+
+equiv trailing_unit(x: Bool) {
+  __either__[Bool][Bool][. -> Bool](__left__[Bool][Bool](x), delay, delay)();
+  x;
+}
+
+equiv two_units() {
+  __if_then_else__[Bool][. -> Bool](.t[Bool], twice, twice)();
+  .t[Bool];
+}

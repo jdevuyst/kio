@@ -737,7 +737,15 @@ impl<'a> Recoverer<'a> {
         // rest of the chain.
         let call = classify_intrinsic("__pair__", call_args(e)?)?;
         let synth_ty = synth_ty_from_pair(&call, SpineKind::Product, span)?;
-        let slots = self.flatten_mk_pair_chain(e)?;
+        // A computed pair under an identity application supplies one opaque
+        // suffix. Only visible pair boundaries can add individual slots.
+        let mut slots = vec![self.recover_expr(value_arg(call.value_part, 0)?)];
+        let mut tail = value_arg(call.value_part, 1)?;
+        while let Some((head, rest)) = intrinsic_pair_components(tail) {
+            slots.push(self.recover_expr(head));
+            tail = rest;
+        }
+        slots.push(self.recover_expr(tail));
         Some(Expr::EnrichedTuple {
             occurrence: Default::default(),
             items: slots,
@@ -745,49 +753,6 @@ impl<'a> Recoverer<'a> {
             meta: Meta::new(span),
             ext: (),
         })
-    }
-
-    /// Walk a right-leaning `__pair__` chain rooted at `e`,
-    /// returning one recovered value per component in order, retaining
-    /// newtype constructor wrappers. Returns `None` when `e` is not a
-    /// canonical `__pair__` call — the recursive case stops when
-    /// `rest` is anything else (a host call, a value, a `__left__`,
-    /// etc.), and that last component is pushed as a single slot by
-    /// the caller.
-    fn flatten_mk_pair_chain(&mut self, e: &Expr<Prime>) -> Option<Vec<Expr<Enriched>>> {
-        // `classify_intrinsic` matches arg-list shapes only — it
-        // doesn't verify the callee name — so an explicit check is
-        // required here. Otherwise any 2-arg `Call` (e.g.
-        // `mul_i32(acc, base)`) would be mis-classified as a
-        // `__pair__` and flatten through.
-        if single_segment_callee(call_callee(e)?)? != "__pair__" {
-            return None;
-        }
-        // N-ary recovery: walk the full right-leaning `__pair__`
-        // chain, producing one slot per level. A chain
-        // `__pair__(_, _, x, __pair__(_, _, y, z))` recovers as
-        // a flat `[x, y, z]` matching the n-ary `Prod_<3>` shape
-        // minted by `right_spine_walk_product` /
-        // `canonical_walk`. A non-`__pair__` interior breaks the
-        // chain: the broken-off subtree becomes the final slot and
-        // recovers on its own.
-        let mut slots = Vec::new();
-        let mut cur = e;
-        loop {
-            let is_mk_pair = call_callee(cur)
-                .and_then(single_segment_callee)
-                .is_some_and(|n| n == "__pair__");
-            if !is_mk_pair {
-                slots.push(self.recover_expr(cur));
-                break;
-            }
-            let values = classify_intrinsic("__pair__", call_args(cur)?)?.value_part;
-            let a = value_arg(values, 0)?;
-            let rest = value_arg(values, 1)?;
-            slots.push(self.recover_expr(a));
-            cur = rest;
-        }
-        Some(slots)
     }
 
     /// If `e` is a projector application on an ordinary newtype
@@ -963,8 +928,12 @@ impl<'a> Recoverer<'a> {
                     // injection into `R` — then its variant index,
                     // shifted up by one, is ours. A dynamic payload
                     // bails here and falls to `recover_dynamic_right`.
-                    let (payload, inner_variant, _) = self.static_injection_parts(inner)?;
-                    Some((payload, inner_variant + 1, variants))
+                    // An alias may hide a different number of right links in
+                    // the outer type argument. Preserve the inner injection's
+                    // own stopping point, including an intact sum payload.
+                    let (payload, inner_variant, inner_variants) =
+                        self.static_injection_parts(inner)?;
+                    Some((payload, inner_variant + 1, inner_variants + 1))
                 } else {
                     // `R` is atomic / nominal / aliased: `inner` is
                     // the raw payload of the last variant.
@@ -1990,6 +1959,7 @@ fn value_arg(value_part: [Option<&Expr<Prime>>; 3], i: usize) -> Option<&Expr<Pr
 /// parameters — as `(param_name, body)`.
 fn as_unary_fn(e: &Expr<Prime>) -> Option<(&str, &Expr<Prime>)> {
     if let Expr::FnExpr { sig, body, .. } = e
+        && sig.groups.len() == 1
         && sig.params.len() == 1
         && let crate::ast::SignatureParam::Value(p) = &sig.params[0]
     {
@@ -1998,10 +1968,13 @@ fn as_unary_fn(e: &Expr<Prime>) -> Option<(&str, &Expr<Prime>)> {
     None
 }
 
-/// A literal `.() { body }` — no parameters at all — as `body`.
+/// An empty group consumes a Unit argument even though it adds no
+/// parameter. Entering the body requires exactly one such group.
 fn as_nullary_fn(e: &Expr<Prime>) -> Option<&Expr<Prime>> {
     match e {
-        Expr::FnExpr { sig, body, .. } if sig.params.is_empty() => Some(body),
+        Expr::FnExpr { sig, body, .. } if sig.groups.len() == 1 && sig.params.is_empty() => {
+            Some(body)
+        }
         _ => None,
     }
 }
@@ -2660,6 +2633,26 @@ mod tests {
         assert!(is_local_path(&items[1], name));
     }
 
+    #[test]
+    fn computed_pair_identity_keeps_the_outer_tuple() {
+        let m = recover_one(
+            "x/main",
+            "mod x/main; import __intrinsics__;
+             host fn pair() -> . & .;
+             fn t() -> . & . & . {
+               __pair__[.][. & .]((), __pair__[.][.](pair()))
+             }",
+            None,
+        );
+        let body = fn_body(&m, "t");
+        let Expr::EnrichedTuple { items, .. } = body else {
+            panic!("expected the outer tuple, got {body:?}");
+        };
+        assert_eq!(items.len(), 2);
+        assert_eq!(direct_call_name(&items[1]), Some("pair"));
+        assert_eq!(count(body, &|e| direct_call_name(e) == Some("pair")), 1);
+    }
+
     /// A right-leaning `__pair__` chain (a tuple literal) recovers
     /// to one flat n-ary `EnrichedTuple`.
     #[test]
@@ -2730,6 +2723,29 @@ mod tests {
             0,
             "no `__either__` call should survive recovery"
         );
+    }
+
+    #[test]
+    fn dispatch_invokes_only_one_group_of_a_literal_handler() {
+        let m = recover_one(
+            "x/main",
+            "mod x/main; import __intrinsics__;
+             host type Flag role(bool);
+             fn pick[A](s: A | .) -> . -> . {
+               __either__[A][.][. -> .](s, .(_x: A)() { () }, .()() { () })
+             }
+             fn choose(flag: Flag) -> . -> . {
+               __if_then_else__[Flag][. -> .](flag, .()() { () }, .()() { () })
+             }",
+            None,
+        );
+        for name in ["pick", "choose"] {
+            let calls = count(fn_body(&m, name), &|e| {
+                matches!(e, Expr::Call { callee, .. }
+                    if matches!(callee.as_ref(), Expr::FnExpr { sig, .. } if sig.groups.len() == 2))
+            });
+            assert_eq!(calls, 2, "{name} must return a closure from either arm");
+        }
     }
 
     #[test]
@@ -3443,6 +3459,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn nested_right_injection_preserves_the_inner_view_across_aliases() {
+        let m = recover_one(
+            "x/main",
+            "mod x/main; import __intrinsics__;
+             type Tail = . | .;
+             fn shorter(t: Tail) -> . | . | . | . {
+               __right__[.][. | . | .](__right__[.][Tail](t))
+             }
+             fn longer(x: .) -> . | . | . | . {
+               __right__[.][. | Tail](__right__[.][. | .](__right__[.][.](x)))
+             }",
+            None,
+        );
+        for (name, width, value) in [("shorter", 3, "t"), ("longer", 4, "x")] {
+            let Expr::EnrichedInject {
+                variant,
+                variants,
+                payload,
+                ..
+            } = fn_body(&m, name)
+            else {
+                panic!("expected a static injection in {name}");
+            };
+            assert_eq!((*variant, *variants), (width - 1, width), "{name}");
+            assert!(is_local_path(payload, value), "{name}");
+        }
+    }
+
     /// `__right__` whose payload is a *dynamic* sub-sum value (`R`
     /// is structurally a sum, the payload is not a static
     /// `__left__` / `__right__` chain) recovers as an
@@ -3653,6 +3698,25 @@ mod tests {
                 "{module:?}::{function} must recover through its exact lexical provider: {body:?}"
             );
         }
+    }
+
+    #[test]
+    fn existential_projector_on_a_product_keeps_its_continuation() {
+        let m = recover_one(
+            "x/main",
+            "mod x/main; import __intrinsics__;
+             type { Box <U>: U { mk; get } }
+             fn open(pair: Box & .) -> [R] ([U] U -> R) -> R {
+               Box.get(__fst__[Box][.](pair))
+             }",
+            None,
+        );
+        let body = fn_body(&m, "open");
+        assert!(matches!(body, Expr::Call { callee, args, .. }
+            if matches!(callee.as_ref(), Expr::Path { segments, .. }
+                if segments.iter().map(|s| s.as_str()).eq(["Box", "get"]))
+            && matches!(args.as_slice(),
+                [CallArg::Value(Expr::EnrichedProject { index: 0, arity: 2, .. })])));
     }
 
     /// Alias projectors retain their terminal owner through recovery and routing.

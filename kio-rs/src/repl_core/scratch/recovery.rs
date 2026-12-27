@@ -22,12 +22,12 @@ impl Unavailable {
             .iter()
             .chain(draft.items.iter().map(|d| &d.source))
         {
-            let module = crate::pass::parser::parse(&format!("mod scratch;\n{input}\n"))
+            let module = crate::pass::parser::parse_lazy(&format!("mod scratch;\n{input}\n"))
                 .map_err(|e| e.diag().1.to_owned())?;
             if self.inputs.contains(input) {
-                suspended.extend(names_in(&module));
+                suspended.extend(names_in(module.module()));
             } else {
-                active.extend(names_in(&module));
+                active.extend(names_in(module.module()));
             }
         }
         if let Some(name) = active.intersection(&suspended).next() {

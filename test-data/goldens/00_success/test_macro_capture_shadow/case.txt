@@ -1,0 +1,3 @@
+A macro calls the function it captured in its own module. A caller can
+use the same name for a parameter or a local binding. Calls to the local
+function and calls through the macro must still produce different values.

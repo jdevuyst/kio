@@ -1,0 +1,3 @@
+The sum contains a polymorphic function, so it cannot supply an omitted
+result type to a macro that needs that type before it can run. Writing
+(value.>left)[_] explicitly requests inference for the result.

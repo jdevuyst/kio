@@ -1,0 +1,10 @@
+mod main;
+
+pub fn map_pair[A][B][C][D](left: A, right: B, transform_left: A -> C, transform_right: B -> D) ->
+  & C
+  & D
+  {
+  let transformed = transform_left(left);
+  let other = transform_right(right);
+  (transformed, other);
+}

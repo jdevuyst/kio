@@ -343,6 +343,74 @@ fn saved_queries_follow_the_cursor_and_reuse_only_matching_inputs() {
 
 #[cfg(feature = "lsp")]
 #[test]
+fn query_indexes_the_annotations_of_an_immediately_called_lambda() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("book.pkg.kio"), "pkg book; bridge { main }").unwrap();
+    let named = "pure fn a() { .(u:T) -> T { u }(()) }";
+    let generic = "pure fn b[A](x:A) -> A { .(u:A) -> A { u }(x) }";
+    fs::write(
+        root.join("main.kio"),
+        format!("mod main;\ntype T = .;\n{named}\n{generic}\n"),
+    )
+    .unwrap();
+    for (decl, line, src, name) in [("2:6", 3, named, 'T'), ("4:11", 4, generic, 'A')] {
+        let refs = compare(root, &["query", "references", "main.kio", decl], "");
+        assert!(refs.status.success(), "{refs:?}");
+        let expected = src
+            .match_indices(name)
+            .filter(|(i, _)| format!("{line}:{}", i + 1) != decl)
+            .map(|(i, _)| format!("main.kio:{line}:{}  {src}\n", i + 1))
+            .collect::<String>();
+        assert_eq!(String::from_utf8(refs.stdout).unwrap(), expected);
+    }
+}
+
+#[cfg(feature = "lsp")]
+#[test]
+fn query_indexes_explicit_arguments_and_annotations_with_holes() {
+    for (decl, name, lines) in [
+        (
+            "2:11",
+            "T",
+            &["pure fn f[T](x:T, u:[Y] Y -> Y) -> T { u[T](x) }"][..],
+        ),
+        (
+            "2:6",
+            "Pair",
+            &[
+                "type Pair[A][B] = A & B;",
+                "pure fn named() -> (. & .) -> . { .(arg:Pair[.][_]) -> . { () } }",
+                "pure fn pair() -> . -> (. & .) { .() -> Pair[.][_] { ((), ()) } }",
+                "pure fn local() { let .(p: Pair[.][_]) = ((), ()); () }",
+            ][..],
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("book.pkg.kio"), "pkg book; bridge { main }").unwrap();
+        fs::write(
+            root.join("main.kio"),
+            format!("mod main;\n{}\n", lines.join("\n")),
+        )
+        .unwrap();
+        let refs = compare(root, &["query", "references", "main.kio", decl], "");
+        assert!(refs.status.success(), "{refs:?}");
+        let mut expected = String::new();
+        for (row, line) in lines.iter().enumerate() {
+            for (column, _) in line.match_indices(name) {
+                let at = format!("{}:{}", row + 2, column + 1);
+                if at != decl {
+                    expected.push_str(&format!("main.kio:{at}  {line}\n"));
+                }
+            }
+        }
+        assert_eq!(String::from_utf8(refs.stdout).unwrap(), expected);
+    }
+}
+
+#[cfg(feature = "lsp")]
+#[test]
 fn query_uses_character_columns_and_reports_exact_saved_lines() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("book # 🎯 %");

@@ -1,0 +1,3 @@
+Populate two cache entries in a single run. Neither displayed claim should
+depend on how many symbolic splits the other claim created before it.
+Compare each cached failure with a fresh run of that module alone.

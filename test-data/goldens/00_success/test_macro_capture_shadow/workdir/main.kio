@@ -1,0 +1,34 @@
+mod main;
+
+import __intrinsics__;
+
+import __comptime__;
+
+type Bit = . | .;
+
+fn target() -> Bit { __left__[.][.](()) }
+
+fn target_n2() -> Bit { __left__[.][.](()) }
+
+fn other() -> Bit { __right__[.][.](()) }
+
+pure fn invoke(ct: __Comptime__, f: __Checked_term__, _unit: __Checked_term__) -> __Checked_term__ {
+  __term_call__(ct, __term_type__(ct, f), f, __term_unit__(ct));
+}
+
+macro selected : . -> Bit { captures target; impl invoke }
+
+macro second : . -> Bit { captures target_n2; impl invoke }
+
+fn direct(target: . -> Bit) -> Bit & Bit { (target(), selected()) }
+
+fn receiver() -> Bit & Bit { let target = other; (target(), ().>selected) }
+
+fn nested(target: . -> Bit) -> Bit & Bit { let target = target; (target(), second()) }
+
+equiv calls() {
+  direct(other);
+  receiver();
+  nested(other);
+  (__right__[.][.](()), __left__[.][.](()));
+}

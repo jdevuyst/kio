@@ -1,0 +1,3 @@
+A checked-term template may capture functions with a leading underscore.
+The captured function and its module alias keep their ordinary source
+identities when the template is instantiated at different calls.

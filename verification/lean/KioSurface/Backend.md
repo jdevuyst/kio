@@ -663,7 +663,10 @@ once. For a match it binds the result and projects the scrutinee at
 zero. The arms call projections one and two respectively on the bound
 payload. For a conditional those projections are thunks. The pair
 constructor returns the original expression, and the Boolean operations
-use [their own staging](#boolean-control-flow). These cases rely on
+use [their own staging](#boolean-control-flow). When a visible pair
+contains a computed pair under an identity application, the same boundary
+test stops at that suffix. Recovery evaluates the opaque pair once in
+its original position and keeps all preceding components in order. These cases rely on
 the declared product representation and on each projection being local.
 
 The [classifier comparison](../native/solver.rs) runs the production
@@ -683,8 +686,10 @@ may let the compiler combine two matches. Dispatch on `other.rest` cannot.
 Nor is it safe to pull a call that constructs an inner handler across the
 outer choice. The caller might have taken the other branch.
 
-In [Recovery](Recovery.lean), `exactly` characterizes the continuation
-that reaches the capture test. It has one value parameter and calls the
+The literal must have exactly one signature group. An extra empty group
+adds no parameter, but defers entry into the body by one invocation.
+For one group, [Recovery](Recovery.lean) proves that `exactly` characterizes
+the continuation reaching the capture test. It has one value parameter and calls the
 unqualified intrinsic. The three components come from either a direct
 call or the product decomposition above. The first component names the
 parameter, and both handlers must be immediate. Recognition returns those
@@ -711,6 +716,14 @@ the memo between definitions are justified in the
 [traversal argument](../../verus/either-tail-capture/argument.md).
 
 #### Selecting an arm
+
+A recovered injection records its own width. A static left injection
+places the payload under one left tag. A terminal right injection keeps
+the complete right payload, even when a transparent type alias hides
+another sum. Prepending a right tag to a recovered injection increases
+both its index and its width by one. This preserves the final-slot test
+that determines whether to add a left tag. Counting slots from the outer
+type argument could give a different answer across an alias boundary.
 
 The following argument applies to an `EnrichedMatch` that reaches a host
 emitter. Consider a sum with `n + 1` arms and zero-based position `i ≤ n`.
@@ -2436,6 +2449,49 @@ argument for effectful operands. Runtime witnesses include
 [unit instantiation](../../../test-data/goldens/00_success/ffi_host_substituted_unit_callback)
 and [a substituted product](../../../test-data/goldens/00_success/exec_fills_substituted_product_packet).
 
+### Discarded arguments and captured values
+
+Consider `keep(_: A, x: B)(_: C) -> B { x }`. The first call consumes two values
+and returns a function that takes one. That function must retain `x`.
+Each `_` occupies a position in its own group. Neither contributes a
+name that the body can read. Choosing the first group's parameters by
+name would include the last argument as well.
+
+Apply the [slot argument](#how-the-argument-slots-reach-the-body) before
+dropping any bindings. The [Haskell patterns](../../../kio-rs/src/backends/haskell/native.rs)
+put a wildcard at the original position. The [Swift renderer](../../../kio-rs/src/backends/swift/emit.rs)
+counts discarded positions in the product width and reads each slot at
+its original index. Repeated wildcards therefore leave every other
+binding unchanged. The operand staging argument still applies to the
+expressions that produce the ignored values.
+
+The [Rust renderer](../../../kio-rs/src/backends/rust/emit.rs) uses
+the first runtime group for the method and wraps the later ones from
+the inside out. The invariant at each step is that the set of free
+local names identifies the enclosing values the current expression
+needs. Assume the routed references resolve to their intended binders
+and escaping preserves their identities.
+
+- A local read or a call through a local function adds its resolved
+  name. Rebuilding a product from cached slots reads the source once
+  and contributes that name too. Literal text contributes nothing.
+- Combining children takes the union. For a let or match arm, remove
+  the binder from the body's contribution only. A use of that name in
+  the initializer, scrutinee or another arm survives.
+- Wrapping a group removes its own parameters. Each remaining name
+  refers outside the group, so cloning those handles before the move
+  preserves their values and leaves the enclosing function callable.
+  These same names contribute to the surrounding expression. Induction
+  over the groups also covers an anonymous function, which wraps the
+  first group as well.
+
+This is a written argument about the renderers. The
+[match comparison](#checking-the-rendered-branches) exercises the Rust
+scope and reference helpers with symbolic children.
+[Discarded operands](../../../test-data/goldens/00_success/exec_discarded_parameters)
+and [successive calls](../../../test-data/goldens/00_success/exec_discarded_stages)
+exercise effects, arity and captures in generated programs.
+
 ### Projecting a product
 
 Consider a pair `(x, (y, z))`. The second of two slots is `(y, z)`.
@@ -2597,6 +2653,12 @@ receiver and the continuation once, in order. Take a valid packet
 belonging to the projected type. No host operation may observe
 unpacking that packet. The continuation is now a value.
 
+For a receiver selected from a product, field recovery must leave this
+projector intact. The shared nominal catalogue omits declarations with
+hidden binders, so routing still sees the projector and its receiver.
+The selected slot contains the packet. Reading the slot cannot by itself
+supply the continuation that opens it.
+
 In [BackendOpening.lean](BackendOpening.lean), `before` and `after`
 transport a run in either direction across the source's local steps.
 Each such step advances the machine once and cannot itself return,
@@ -2677,6 +2739,23 @@ take the trace produced by the segment as its observation. Compare
 corresponding runs with the same host responses. As for an ordinary
 application, a call that blocks or fails has only its prefix up to that
 point. The transfer argument applies when a segment finishes.
+
+For an ordinary call containing a suspension, the public result type
+of each suspended operand takes its place in the connected call during
+checking. A later value or the enclosing result can therefore constrain
+an earlier application. After the goals close, [source replay](../../../kio-rs/src/pass/typecheck_full/rec_quote_source.rs)
+uses the same substituted application as an uninterrupted call. Consider
+each value application from the innermost callee outwards. Replay binds
+the callee and its entire leading type prefix before entering the first
+value operand. Each completed operand contributes one binding. A suspended
+operand receives the remaining operations as its continuation, including
+the later operands and the invocation. A type stage on the returned value
+belongs to the next application. This gives the same trace prefix up to
+each transfer by induction on the processed operands. A failure in a type
+stage prevents even the first operand from running. For a quoted call the
+argument applies to each execution selected by its checked recipe.
+The [recursive stage example](../../../test-data/goldens/00_success/exec_rec_type_stage_order)
+compares explicit, inferred and partially supplied type prefixes.
 
 [Loop.lean](Loop.lean) describes the remaining operations in source order
 of resumption as a list, with the innermost first. The generated state

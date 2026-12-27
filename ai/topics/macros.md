@@ -19,6 +19,13 @@ implementation and every ordinary helper reachable from it are `pure fn`s.
 Captures are quoted runtime dependencies that the generated term may retain;
 capturing a host value does not execute it during elaboration.
 
+A captured value denotes the declaration selected in the macro's module.
+Carry its declaring module and original name through replay. An import alias
+belongs to the module that wrote it. When a local path must be unqualified,
+reserve its spelling against both caller binders and fresh names. Arguments
+still use the caller's bindings. Check the resulting executable references
+for purity after expansion.
+
 The evaluator reduces a prepared Kio'-shaped term plus an explicit primitive
 environment. It does not read or mutate the live type solver, retained-source
 table, scheduler, module declaration pool, or another ambient compiler state.

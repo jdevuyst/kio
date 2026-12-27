@@ -1,0 +1,15 @@
+mod main;
+
+import meter as building;
+import meter/room as room;
+import meter/room { macro inside; macro outside; macro selected }
+
+equiv chosen_function() {
+  (selected(), building.pick());
+  (building.choose(), building.pick());
+}
+
+equiv host_operations() {
+  (outside(), inside());
+  (building.sample(), room.sample());
+}

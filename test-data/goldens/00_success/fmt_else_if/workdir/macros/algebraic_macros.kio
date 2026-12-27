@@ -887,7 +887,10 @@ pure fn algebraic_eliminate (
     , source
     , target
     , value
-    , .(source_branch: __Type__, source_value: __Checked_term__) -> Comptime_bool & __Checked_term__ {
+    , .(source_branch: __Type__, source_value: __Checked_term__) ->
+        & Comptime_bool
+        & __Checked_term__
+        {
         algebraic_from_branch(ct, target, source_branch, source_value, targets, flags);
       }
     );

@@ -35,15 +35,8 @@
 //!   the body projects its slots into a new tuple or passes them in order.
 //! - [`recover_bound_conditional`] — keep the condition and the bodies
 //!   of the literal thunks when the other slots are safe to discard.
-//! - [`inject_then_match`] — `Match(Inject(p, idx, _), arms)` →
-//!   `let arms[idx].param = p in arms[idx].body`. The dispatch is
-//!   decidable at compile time; the let form preserves the payload-
-//!   binding shape so a later [`let_fuse`] sweep can inline it when
-//!   the param is used at most once.
-//! - [`absurd_propagate`] — `Let|Seq { value: __absurd__(…),
-//!   body: _ }` → `__absurd__(…)`. The body is dead — `!` is
-//!   uninhabited and the call diverges (throws at runtime), so the
-//!   continuation never runs. Drops the body subtree entirely.
+//! - [`inject_then_match`] — bind a statically selected arm's payload
+//!   directly when injection and dispatch stop at the same sum boundary.
 //! - [`match_fusion`] — case-of-case: `Match(Match(s, inner_arms),
 //!   outer_arms)` →
 //!   `Match(s, [arm_i: Match(inner_arms[i].body, outer_arms)])`.
@@ -348,7 +341,6 @@ fn optimize_expr_in_mode(
         e = let_bound_tuple_projection(e, &mut changed);
         e = recover_bound_conditional(e, &mut changed);
         e = inject_then_match(e, &mut changed);
-        e = absurd_propagate(e, &mut changed);
         if mode == CatalogMode::Full {
             e = match_fusion(e, &mut changed);
         }
@@ -1602,12 +1594,9 @@ fn call_projects_bound_tuple_once_in_order(
 /// occurs at most once and `payload` is duplicable (single-use or
 /// pure).
 ///
-/// Conservative on shape mismatches: when `variant >= arms.len()`
-/// the rewrite is skipped — that combination would be a typer / IR-
-/// shape bug; surfacing it later is preferable to silently picking
-/// the wrong arm. The typer's `EnrichedMatch::scrutinee_ty` /
-/// `EnrichedInject::synth_ty` invariant guarantees arity match on
-/// well-typed inputs.
+/// A final slot is the entire remaining tail. At the same index a
+/// nonfinal slot is just the left component of that tail. Binding the
+/// payload directly requires both views to agree on this distinction.
 fn inject_then_match(e: Expr<Enriched>, changed: &mut bool) -> Expr<Enriched> {
     match e {
         Expr::EnrichedMatch {
@@ -1623,11 +1612,13 @@ fn inject_then_match(e: Expr<Enriched>, changed: &mut bool) -> Expr<Enriched> {
                 occurrence: _,
                 payload,
                 variant,
-                variants: _,
+                variants,
                 synth_ty: _,
                 meta: inject_meta,
                 ext: _,
-            } if variant < arms.len() => {
+            } if variant < variants.min(arms.len())
+                && (variant + 1 == variants) == (variant + 1 == arms.len()) =>
+            {
                 *changed = true;
                 let arm = arms
                     .into_iter()
@@ -1655,56 +1646,6 @@ fn inject_then_match(e: Expr<Enriched>, changed: &mut bool) -> Expr<Enriched> {
             },
         },
         e => e,
-    }
-}
-
-// ---- pass: __absurd__ propagation -------------------------------
-
-/// Drop the continuation past a `!`-typed expression.
-///
-/// **Pattern**: a [`Expr::Let`] or [`Expr::Seq`] whose `value` is a
-/// call to `__absurd__` — the Kio' intrinsic that consumes a value
-/// of bottom and produces any type. Per Kio' semantics, a value of
-/// type `!` is uninhabited in well-typed programs; the call either
-/// never executes (the host fn declared `-> !` never returned, so
-/// the path is unreachable) or it throws at runtime (the
-/// belt-and-braces JS lowering — see [`crate::backends::js::emit`]'s
-/// `emit_absurd_call`). Either way the continuation cannot run.
-///
-/// **Rewrite**: drop the `body` subtree; the value becomes the whole
-/// expression. The call itself stays — it carries the host-call /
-/// throw effect that the type-system contract demands.
-///
-/// This is a small but useful rule: cleaner control-flow downstream
-/// (no dangling `let _ = throw(); rest` shapes in emitted code) and
-/// it composes with DCE to clean up any bindings the dropped body
-/// might have introduced.
-fn absurd_propagate(e: Expr<Enriched>, changed: &mut bool) -> Expr<Enriched> {
-    match e {
-        Expr::Let { name: _, value, .. }
-        | Expr::Seq {
-            occurrence: _,
-            value,
-            body: _,
-            meta: _,
-        } if is_absurd_call(&value) => {
-            *changed = true;
-            *value
-        }
-        e => e,
-    }
-}
-
-/// True iff `e` is a syntactic `__absurd__(…)` call: an
-/// [`Expr::Call`] whose callee is the bare path `__absurd__`. Used
-/// by [`absurd_propagate`] to detect a diverging RHS.
-fn is_absurd_call(e: &Expr<Enriched>) -> bool {
-    match e {
-        Expr::Call { callee, .. } => match &**callee {
-            Expr::Path { segments, .. } => segments.len() == 1 && segments[0].name == "__absurd__",
-            _ => false,
-        },
-        _ => false,
     }
 }
 
@@ -5007,11 +4948,10 @@ mod tests {
         );
     }
 
-    /// `let x = __absurd__(A, b) in body` → `__absurd__(A, b)`. The body
-    /// is dead — the call diverges. The optimizer drops the body
-    /// subtree.
+    /// Returning the bound value preserves the result type even when
+    /// evaluating the binding cannot return.
     #[test]
-    fn absurd_propagates_past_let_body() {
+    fn let_fuse_returns_the_same_absurd_instance() {
         let m = optimize_one(
             "x/main",
             "mod x/main; import __intrinsics__; fn t[A](b: !) -> A { let x = __absurd__[A]( b); x }",
@@ -5221,6 +5161,26 @@ mod tests {
         );
         // Note: the let may or may not survive depending on
         // post-substitution shape; either is acceptable behavior.
+    }
+
+    #[test]
+    fn inject_then_match_preserves_a_shorter_dispatch_tail() {
+        let m = recover_one(
+            "x/main",
+            "mod x/main; import __intrinsics__;
+             fn t[A](x: A, tail: (A | A) -> A) -> A {
+               __either__[A][A | A][A](
+                 __right__[A][A | A](__left__[A][A](x)), .(y: A) { y }, tail)
+             }",
+        );
+        let input = fn_body(&m, "t");
+        assert!(matches!(input, Expr::EnrichedMatch { scrutinee, arms, .. }
+            if arms.len() == 2 && matches!(scrutinee.as_ref(),
+                Expr::EnrichedInject { variant: 1, variants: 3, .. })));
+        let mut changed = false;
+        let output = inject_then_match(input.clone(), &mut changed);
+        assert!(!changed);
+        assert_eq!(&output, input);
     }
 
     #[test]

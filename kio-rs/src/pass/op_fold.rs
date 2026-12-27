@@ -25,7 +25,7 @@ use rayon::prelude::*;
 use std::cell::Cell;
 #[cfg(feature = "cli")]
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::ast::{
@@ -1324,6 +1324,8 @@ impl PackageOpScope {
 /// In-scope bindings keyed by the first fixed word and expression position,
 /// or by the complete variadic opening marker.
 struct OpScope {
+    written_intrinsics: bool,
+    routed_comptime: bool,
     normal: HashMap<(Vec<String>, bool), NormalBinding>,
     next_node_id: Cell<u64>,
     variadic: HashMap<Vec<String>, VariadicBinding>,
@@ -1349,14 +1351,32 @@ struct VariadicBinding {
 }
 
 impl OpScope {
-    fn new(#[cfg(feature = "cli")] capture_operator_uses: bool) -> Self {
+    fn new(written_intrinsics: bool, #[cfg(feature = "cli")] capture_operator_uses: bool) -> Self {
         Self {
+            written_intrinsics,
+            routed_comptime: false,
             normal: HashMap::new(),
             next_node_id: Cell::new(0),
             variadic: HashMap::new(),
             #[cfg(feature = "cli")]
             operator_uses: capture_operator_uses.then(|| RefCell::new(Vec::new())),
         }
+    }
+
+    fn check_source_callable(&self, segments: &[PathSegment]) -> Result<(), Error> {
+        use crate::comptime::ComptimeBuiltin;
+        let [head] = segments else { return Ok(()) };
+        let name = head.as_str();
+        let implicit_intrinsic =
+            !self.written_intrinsics && crate::pass::resolve::PRIME_INTRINSICS.contains(&name);
+        let implicit_helper = self.routed_comptime
+            && ComptimeBuiltin::from_public_name(name).is_some_and(ComptimeBuiltin::is_value_name);
+        if implicit_intrinsic || implicit_helper {
+            return Err(Error::name_res(head.span, format!("unbound name `{head}`"))
+                .with_unresolved_name(name)
+                .requiring_current_fixes());
+        }
+        Ok(())
     }
 
     fn insert_local_op(&mut self, d: &Op<Surface>, function: LexicalCallablePath) {
@@ -1496,7 +1516,9 @@ fn build_module_scope(
     package: &PackageOpScope,
     #[cfg(feature = "cli")] capture_operator_uses: bool,
 ) -> Result<(OpScope, Vec<Import>), Error> {
+    let mut builtin_imports = RoutedBuiltinImports::from_module(module);
     let mut scope = OpScope::new(
+        builtin_imports.has_intrinsics,
         #[cfg(feature = "cli")]
         capture_operator_uses,
     );
@@ -1507,7 +1529,6 @@ fn build_module_scope(
             .expect("source NodeId space exhausted"),
     );
     let mut occupied = module_binding_names(module);
-    let mut builtin_imports = RoutedBuiltinImports::from_module(module);
     // Keep one deterministic source-module path to synthetic-alias map for
     // declaration targets and imported operators alike.
     let mut aliases: BTreeMap<String, (String, Span)> = BTreeMap::new();
@@ -1698,6 +1719,8 @@ fn build_module_scope(
     // Builtin imports have a fixed order; qualified imports then follow in
     // module-path order from the BTreeMap.
     let mut synthetic: Vec<Import> = Vec::with_capacity(aliases.len() + 2);
+    scope.routed_comptime =
+        !builtin_imports.has_comptime && builtin_imports.comptime_span.is_some();
     builtin_imports.append_synthetic(&mut synthetic);
     for (from_path, (alias, span)) in &aliases {
         synthetic.push(synthetic_qualified_import(from_path, alias, *span));
@@ -1709,7 +1732,7 @@ fn route_imported_callable(
     callable: &mut CallableSpec,
     target: &ResolvedCallableTarget,
     aliases: &mut BTreeMap<String, (String, Span)>,
-    occupied: &mut BTreeSet<String>,
+    occupied: &mut HashSet<String>,
     builtin_imports: &mut RoutedBuiltinImports,
     import_span: Span,
 ) {
@@ -1721,7 +1744,7 @@ fn route_declaration_callable(
     target: &ResolvedCallableTarget,
     current_module: &ModulePath,
     aliases: &mut BTreeMap<String, (String, Span)>,
-    occupied: &mut BTreeSet<String>,
+    occupied: &mut HashSet<String>,
     builtin_imports: &mut RoutedBuiltinImports,
 ) {
     callable.path = routed_declaration_callable_path(
@@ -1743,7 +1766,7 @@ fn routed_declaration_callable_path(
     target: &ResolvedCallableTarget,
     current_module: &ModulePath,
     aliases: &mut BTreeMap<String, (String, Span)>,
-    occupied: &mut BTreeSet<String>,
+    occupied: &mut HashSet<String>,
     builtin_imports: &mut RoutedBuiltinImports,
     span: Span,
 ) -> LexicalCallablePath {
@@ -1760,7 +1783,7 @@ fn routed_declaration_callable_path(
 fn routed_callable_path(
     target: &ResolvedCallableTarget,
     aliases: &mut BTreeMap<String, (String, Span)>,
-    occupied: &mut BTreeSet<String>,
+    occupied: &mut HashSet<String>,
     builtin_imports: &mut RoutedBuiltinImports,
     import_span: Span,
 ) -> LexicalCallablePath {
@@ -1888,101 +1911,25 @@ impl RoutedBuiltinImports {
     }
 }
 
-fn module_binding_names(module: &Module<Surface>) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    for import_ in &module.imports {
-        match &import_.kind {
-            ImportKind::Qualified { alias, .. } => {
-                names.insert(alias.clone());
-            }
-            ImportKind::Selective { items, .. } => {
-                names.extend(
-                    items
-                        .iter()
-                        .filter_map(ImportItem::as_local_name)
-                        .map(str::to_owned),
-                );
-            }
-            ImportKind::Intrinsics | ImportKind::Comptime => {}
-        }
+fn module_binding_names(module: &Module<Surface>) -> HashSet<String> {
+    let local = module
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Op(..) | Item::VariadicOperator(..)));
+    let imported = module.imports.iter().any(|import| matches!(&import.kind,
+        ImportKind::Selective { items, .. } if items.iter().any(|item| matches!(item, ImportItem::OperatorPattern { .. }))
+    ));
+    if local || imported {
+        crate::pass::desugar::surface_module_names(&module.items, &module.imports)
+    } else {
+        HashSet::new()
     }
-    for item in &module.items {
-        match item {
-            Item::FnDef(def) => {
-                names.insert(def.name.clone());
-            }
-            Item::RecGroup(group, _) => {
-                names.extend(group.members.iter().map(|def| def.name.clone()));
-            }
-            Item::TypeRecGroup(group) => {
-                for member in &group.members {
-                    match member {
-                        crate::ast::TypeRecMember::TypeAlias(alias) => {
-                            names.insert(alias.name.clone());
-                        }
-                        crate::ast::TypeRecMember::Newtype(newtype) => {
-                            names.insert(newtype.name.clone());
-                            names.insert(newtype.constructor.name.clone());
-                            names.insert(newtype.projector.name.clone());
-                        }
-                        crate::ast::TypeRecMember::Labels(labels, _) => {
-                            names.extend(labels.type_alias_name.iter().cloned());
-                            names.extend(labels.entries.iter().map(|entry| entry.name.clone()));
-                            if let Some(arms) = &labels.type_alias_arms {
-                                names.extend(
-                                    arms.iter()
-                                        .flat_map(|arm| arm.entries.iter())
-                                        .map(|entry| entry.name.clone()),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            Item::TypeAlias(alias) => {
-                names.insert(alias.name.clone());
-            }
-            Item::LiteralAlias(alias, _) => {
-                names.insert(alias.name.clone());
-            }
-            Item::Newtype(newtype) => {
-                names.insert(newtype.name.clone());
-                names.insert(newtype.constructor.name.clone());
-                names.insert(newtype.projector.name.clone());
-            }
-            Item::Labels(labels, _) => {
-                names.extend(labels.type_alias_name.iter().cloned());
-                names.extend(labels.entries.iter().map(|entry| entry.name.clone()));
-                if let Some(arms) = &labels.type_alias_arms {
-                    names.extend(
-                        arms.iter()
-                            .flat_map(|arm| arm.entries.iter())
-                            .map(|entry| entry.name.clone()),
-                    );
-                }
-            }
-            Item::Equiv(equiv, _) => {
-                names.insert(equiv.name.clone());
-            }
-            Item::Macro(macro_def, _) => {
-                names.insert(macro_def.name.clone());
-            }
-            Item::HostType(host) => {
-                names.insert(host.name.clone());
-            }
-            Item::HostFn(host) => {
-                names.insert(host.name.clone());
-            }
-            Item::Op(_, _) | Item::VariadicOperator(_, _) => {}
-        }
-    }
-    names
 }
 
 /// Allocate an injective, parser-legal alias for one source module. Letter
 /// encoding distinguishes every path byte, while the deterministic suffix
 /// avoids every consumer-written binding and every alias allocated earlier.
-fn allocate_synthetic_alias(from_path: &str, occupied: &mut BTreeSet<String>) -> String {
+fn allocate_synthetic_alias(from_path: &str, occupied: &mut HashSet<String>) -> String {
     let encoded = crate::naming::encode_name_component(from_path);
     let base = format!("_op_{encoded}");
     for suffix in 1usize.. {
@@ -2041,10 +1988,15 @@ fn fold_item(item: &mut Item<Surface>, scope: &OpScope) -> Result<(), Error> {
         Item::Labels(d, _) => fold_labels(d, scope),
         Item::Equiv(e, _) => fold_equiv(e, scope),
         Item::Macro(s, _) => {
+            scope.check_source_callable(s.implementation.segments())?;
+            for capture in &s.captures {
+                scope.check_source_callable(&capture.segments)?;
+            }
             fold_type(&mut s.call_ty, scope)?;
             Ok(())
         }
         Item::RecGroup(g, _) => {
+            scope.check_source_callable(&g.loop_path)?;
             for member in g.members.iter_mut() {
                 fold_fn_def(member, scope)?;
             }
@@ -2167,8 +2119,11 @@ fn fold_expr(expr: &mut Expr<Surface>, scope: &OpScope) -> Result<(), Error> {
                 }
             }
         }
-        Expr::Path { .. }
-        | Expr::Unit { .. }
+        // This walk visits the written operands before replacing their
+        // enclosing operator. Only generated paths may rely on a later
+        // import introduced by operator or tuple lowering.
+        Expr::Path { segments, .. } => scope.check_source_callable(segments)?,
+        Expr::Unit { .. }
         | Expr::IntLit { .. }
         | Expr::FloatLit { .. }
         | Expr::StrLit { .. }
@@ -2908,7 +2863,7 @@ mod tests {
 
     #[test]
     fn synthetic_alias_is_collision_safe_and_injective() {
-        let mut occupied = BTreeSet::new();
+        let mut occupied = HashSet::new();
         let slash = allocate_synthetic_alias("a/b", &mut occupied);
         let underscore = allocate_synthetic_alias("a_b", &mut occupied);
         assert_eq!(slash, "_op_gbcpgc__");

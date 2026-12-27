@@ -53,5 +53,9 @@ pub fn numbered(x: F1[.] & Rank[.]) -> F1[.] & Rank[.] { x }
 pub fn collision(x: F1[Box[.]] & . & F1_[.]) -> F1[Box[.]] & . & F1_[.] { x }
 
 pub fn qualified(x: Label[.] & Label[Box[.]] & Api_label[.]) ->
-  Label[.] & Label[Box[.]] & Api_label[.]
-   { x }
+  & Label[.]
+  & Label[Box[.]]
+  & Api_label[.]
+  {
+  x;
+}

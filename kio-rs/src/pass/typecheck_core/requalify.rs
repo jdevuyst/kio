@@ -470,7 +470,16 @@ pub(crate) fn source_type_spelling_with_bound<P>(
 where
     P: crate::pass::resolve::ExportContractPhase + Clone,
 {
-    source_type_spelling_with_lookup(ty, module, identity_is_canonical, bound)
+    if !identity_is_canonical {
+        return ty.clone();
+    }
+    source_spelling_from_canonical(
+        ty,
+        module,
+        bound,
+        &mut Vec::new(),
+        &mut QualifiedAliasPolicy::SourceOrder,
+    )
 }
 
 #[cfg(feature = "surface")]
@@ -487,37 +496,87 @@ where
         module,
         bound,
         &mut Vec::new(),
-        QualifiedAliasPolicy::Shortest,
+        &mut QualifiedAliasPolicy::Shortest,
     )
 }
 
-pub(crate) fn source_type_spelling_with_lookup<
+/// If a provider path left in the message also names an unrelated
+/// import, use provider paths throughout. Keep bare local names,
+/// selected imports and lexical binders in their ordinary spelling.
+pub(super) fn diagnostic_spellings<
     P,
     L: crate::pass::resolve::ContractBinderLookup + ?Sized,
+    const N: usize,
 >(
-    ty: &Type<P>,
     module: &Module<P>,
-    identity_is_canonical: bool,
     bound: &L,
-) -> Type<P>
+    types: [(&Type<P>, bool); N],
+) -> ([Type<P>; N], BTreeSet<String>)
 where
     P: crate::pass::resolve::ExportContractPhase + Clone,
 {
-    if !identity_is_canonical {
-        return ty.clone();
+    let render = |allow_aliases| {
+        let mut owners = BTreeSet::new();
+        let display = |(ty, canonical): (&Type<P>, bool)| {
+            if !canonical && allow_aliases {
+                return ty.clone();
+            }
+            let resolved = (!canonical).then(|| {
+                crate::pass::resolve::qualify_contract_type_in_module_with_binder_lookup(
+                    ty, module, bound,
+                )
+            });
+            source_spelling_from_canonical(
+                resolved.as_ref().unwrap_or(ty),
+                module,
+                bound,
+                &mut Vec::new(),
+                &mut QualifiedAliasPolicy::Diagnostic {
+                    allow_aliases,
+                    owners: &mut owners,
+                },
+            )
+        };
+        (types.map(display), owners)
+    };
+    let (shown, owners) = render(true);
+    // A selected function may expose a type without importing its name.
+    // The fallback path might already name a different module here.
+    if !owners.is_empty()
+        && module.imports.iter().any(|import| {
+            matches!(&import.kind, ImportKind::Qualified { path, alias }
+            if owners.contains(alias) && module_path_key(path) != *alias)
+        })
+    {
+        return render(false);
     }
-    source_spelling_from_canonical(
-        ty,
-        module,
-        bound,
-        &mut Vec::new(),
-        QualifiedAliasPolicy::SourceOrder,
-    )
+    (shown, owners)
 }
 
-#[derive(Clone, Copy)]
-enum QualifiedAliasPolicy {
+/// Preserve both the lexical spelling and the identity of any module
+/// that had to be shown by its canonical path.
+pub(super) fn error_with_type<P, L: crate::pass::resolve::ContractBinderLookup + ?Sized>(
+    span: Span,
+    module: &Module<P>,
+    bound: &L,
+    ty: &Type<P>,
+    canonical: bool,
+    message: impl FnOnce(&str) -> String,
+) -> crate::error::Error
+where
+    P: crate::pass::resolve::ExportContractPhase + Clone,
+{
+    let ([shown], owners) = diagnostic_spellings(module, bound, [(ty, canonical)]);
+    crate::error::Error::type_(span, message(&super::display_type(&shown)))
+        .with_displayed_type_owners(owners)
+}
+
+enum QualifiedAliasPolicy<'a> {
     SourceOrder,
+    Diagnostic {
+        allow_aliases: bool,
+        owners: &'a mut BTreeSet<String>,
+    },
     #[cfg(feature = "surface")]
     Shortest,
 }
@@ -527,13 +586,11 @@ fn source_spelling_from_canonical<P, L: crate::pass::resolve::ContractBinderLook
     module: &Module<P>,
     bound: &L,
     nested: &mut Vec<String>,
-    qualified_alias_policy: QualifiedAliasPolicy,
+    qualified_alias_policy: &mut QualifiedAliasPolicy<'_>,
 ) -> Type<P>
 where
     P: crate::pass::resolve::ExportContractPhase + Clone,
 {
-    #[cfg(not(feature = "surface"))]
-    let _ = qualified_alias_policy;
     match ty {
         Type::Path {
             segments,
@@ -622,7 +679,13 @@ where
                                 }
                             }
                             ImportKind::Qualified { path, alias }
-                                if module_path_key(path) == owner
+                                if !matches!(
+                                    qualified_alias_policy,
+                                    QualifiedAliasPolicy::Diagnostic {
+                                        allow_aliases: false,
+                                        ..
+                                    }
+                                ) && module_path_key(path) == owner
                                     && !nested.iter().rev().any(|name| name == alias)
                                     && !bound.contains_contract_binder(alias) =>
                             {
@@ -633,6 +696,10 @@ where
                             }
                             _ => {}
                         }
+                    }
+                    if let QualifiedAliasPolicy::Diagnostic { owners, .. } = qualified_alias_policy
+                    {
+                        owners.insert(owner);
                     }
                     None
                 })

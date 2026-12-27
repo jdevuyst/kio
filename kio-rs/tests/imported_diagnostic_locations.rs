@@ -166,6 +166,181 @@ fn check_host_control(binary: &Path, provider: &str, source: &str, expected_exit
 }
 
 #[test]
+fn inferred_callable_keeps_the_parameter_location_in_the_declaring_file() {
+    let provider = "mod provider;\npub type { Box[A]: A { pub mk; pub get; }; };\npub fn take[A](value: Box[A]) -> Box[A] { value }\n";
+    for call in [
+        "p.take(())",
+        "identity(p.take)(())",
+        "apply(p.take, .(f){ f[.](()) })",
+    ] {
+        let source = format!(
+            "mod main;\nimport provider as p;\nfn identity[T](x: T) -> T {{ x }}\nfn apply[T][U](x: T, f: T -> U) -> U {{ f(x) }}\nfn bad() -> p.Box[.] {{ {call} }}\n"
+        );
+        let stderr = check_host_control(&test_binary!("kio"), provider, &source, 14);
+        assert!(stderr.contains("--> provider.kio:3:23"), "{stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "  | {}------ expected `p.Box[.]` because of this",
+                " ".repeat(22)
+            )),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn existential_getter_distinguishes_the_result_from_a_free_type_parameter() {
+    let provider = "mod provider;\npub type { Hidden[R] <W>: R & W { pub mk; pub get; }; };\n";
+    let source = "mod main;\nimport provider as p;\nfn bad[R](x: p.Hidden[R]) -> [S] . -> S { p.Hidden.get(x) }\n";
+    let stderr = check_host_control(&test_binary!("kio"), provider, source, 14);
+    assert!(
+        stderr.contains("found `[R_n2] ([W] (R & W) -> R_n2) -> R_n2`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn inferred_lambda_calls_keep_type_arguments_in_the_callers_file() {
+    let provider = "mod provider;\npub type Callback = . -> .;\npub type Sink = Callback -> .;\n";
+    for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
+        let mut failures = Vec::new();
+        for (param, call, alias) in [
+            ("", ".(_v:p.Callback){()}(.(_x:. & .){()})", "p.Callback"),
+            (
+                "v:p.Sink",
+                ".(x) -> p.Sink {x}(v)(.(_x:. & .){()})",
+                "p.Sink",
+            ),
+            ("", ".[T](_z,_f:T){()}[p.Callback]((),())", "p.Callback"),
+            (
+                "",
+                ".[T](_z,_f:. -> T){()}[p.Callback]((),.(_x:.){()})",
+                "p.Callback",
+            ),
+            (
+                "",
+                ".[T](_a)(_v:T){()}[p.Callback](())(.(_x:. & .){()})",
+                "p.Callback",
+            ),
+            (
+                "",
+                ".[T](_a)[A](_v:T,_b:A){()}[p.Callback](())[.](.(_x:. & .){()},())",
+                "p.Callback",
+            ),
+            (
+                "v:p.Sink",
+                ".[T](_u,x:T){x}[p.Sink]((),v)(.(_x:. & .){()})",
+                "p.Sink",
+            ),
+            (
+                "v:p.Sink",
+                ".[T](_u,x:T) -> T {x}[p.Sink]((),v)(.(_x:. & .){()})",
+                "p.Sink",
+            ),
+        ] {
+            let line = format!("fn bad({param}) {{ {call} }}");
+            let main = format!("mod main;\nimport provider as p;\n{line}\n");
+            let stderr = check_host_control(&binary, provider, &main, 14);
+            let expected = format!(
+                "  | {}{} expected",
+                " ".repeat(line.rfind(alias).unwrap()),
+                "-".repeat(alias.len())
+            );
+            if !stderr.contains(&expected) || stderr.contains("--> provider.kio:") {
+                failures.push(format!("{}: {call}\n{stderr}", binary.display()));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+}
+
+#[test]
+fn prime_lambda_requirements_use_the_written_result_and_parameter_types() {
+    let provider = "mod provider;\npub type Callback = . -> .;\npub type Poly = [A] A -> A;\n";
+    for (line, alias) in [
+        (
+            "fn bad(v:p.Callback) -> . { .[T](_z,x:T) -> T {x}[p.Callback]((),v) }",
+            "p.Callback",
+        ),
+        (
+            "fn bad(v:p.Callback) -> . { .(_z,x:p.Callback) -> p.Callback {x}((),v) }",
+            "p.Callback",
+        ),
+        (
+            "fn bad(v:[*F] F[.] -> F[.]) { .(_z,_f:p.Poly){()}((),v) }",
+            "p.Poly",
+        ),
+    ] {
+        let main = format!("mod main;\nimport provider as p;\n{line}\n");
+        let stderr = check_host_control(&test_binary!("kio-prime"), provider, &main, 14);
+        let expected = format!(
+            "  | {}{} expected",
+            " ".repeat(line.rfind(alias).unwrap()),
+            "-".repeat(alias.len())
+        );
+        assert!(
+            stderr.contains(&expected) && !stderr.contains("--> provider.kio:"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_lambda_with_inferred_parameters_retains_the_later_type_argument() {
+    let provider = "mod provider;\npub type Callback = . -> .;\npub host type X[A];\npub fn consume[T](_v:X[T],_f:T){()}\n";
+    let line = "fn bad(v:p.X[p.Callback]) { p.consume(.[*F][A](_z,x:F[A]){x}[_][p.Callback]((),v), .(_x:. & .){()}) }";
+    let main = format!("mod main;\nimport provider as p;\n{line}\n");
+    let stderr = check_host_control(&test_binary!("kio"), provider, &main, 14);
+    let expected = format!(
+        "  | {}---------- expected",
+        " ".repeat(line.rfind("p.Callback").unwrap())
+    );
+    assert!(
+        stderr.contains(&expected) && !stderr.contains("--> provider.kio:"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn checked_lambda_mismatches_point_to_the_written_callback_alias() {
+    let provider = "mod provider;\npub type Callback = . -> .;\n";
+    for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
+        for lambda in [
+            ".(_x: . & .) -> . { () }",
+            ".(_x: .) -> (. & .) { x }",
+            ".(_x: .) -> . { x }",
+        ] {
+            // Keep the expected type on its own line so an offset from the
+            // provider cannot accidentally identify the right source line.
+            let source = format!(
+                "mod main;\nimport provider as p;\nfn bad(x: . & .) ->\n    p.Callback {{\n    {lambda}\n}}\n"
+            );
+            let stderr = check_host_control(&binary, provider, &source, 14);
+            assert!(stderr.contains("type mismatch"), "{stderr}");
+            assert!(stderr.contains("p.Callback"), "{stderr}");
+            assert!(!stderr.contains("--> provider.kio:"), "{stderr}");
+        }
+    }
+}
+
+#[test]
+fn retained_call_requirement_in_a_polymorphic_callback() {
+    for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
+        for (callback, body) in [("T -> .", "x"), ("(. -> T) -> .", "f(x)")] {
+            let provider =
+                format!("mod provider;\npub fn consume[T](_f: {callback}) -> . {{ () }}\n");
+            let source = format!(
+                "mod main;\nimport provider as p;\nfn bad(x: . & .) -> . {{ p.consume[.](.(f) {{ {body} }}) }}\n"
+            );
+            let stderr = check_host_control(&binary, &provider, &source, 14);
+            assert!(stderr.contains("type mismatch"), "{stderr}");
+            assert!(stderr.contains("--> provider.kio:2:23"), "{stderr}");
+            assert!(stderr.contains("pub fn consume"), "{stderr}");
+        }
+    }
+}
+
+#[test]
 fn host_parameter_requirements_name_the_written_signature_through_aliases() {
     let provider = "mod provider;\nimport origin as o;\npub type W = o.W;\n\npub host fn take(value: W) -> .;\n";
     for binary in [test_binary!("kio"), test_binary!("kio-prime")] {

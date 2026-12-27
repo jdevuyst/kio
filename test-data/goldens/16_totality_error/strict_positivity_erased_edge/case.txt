@@ -1,0 +1,2 @@
+Drop erases its argument on expansion, but the written group is recursive.
+The use of B in the domain of A's payload is negative within that group.

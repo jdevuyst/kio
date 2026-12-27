@@ -167,9 +167,12 @@ query, so the projection can leave the map unchanged for this step.
 ### From an arm position to its body
 
 Apply the `build_arm` result at each position supplied by the collector.
-Identify a function literal by the parameter list of its checked signature.
-One value parameter supplies the name and body to `as_unary_fn`. An empty
-list supplies the body to `as_nullary_fn`. These cases are disjoint.
+Only a literal with one checked signature group can supply its body
+directly. One value parameter supplies the name and body to `as_unary_fn`.
+An empty list supplies the body to `as_nullary_fn`. These cases are
+disjoint. Each additional empty group requires another invocation even
+though it contributes no parameters. The general call path keeps those
+groups on the literal and consumes only the first group.
 Project the next fresh name at this arm to an arbitrary unused identifier.
 The source generates it from the reserved prefix and the function's
 counter. The argument requires the counter to fit and the name to be

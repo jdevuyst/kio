@@ -99,6 +99,26 @@ recursive group. Edges point to prerequisites. A binding inside a function
 can shadow a declaration. The [lexical walk](../../../kio-rs/src/scope_walk/source_references.rs)
 selects that local before the planner looks for later declarations.
 
+An operator use depends on its grammar declaration, which itself depends
+on the implementation. The planner reads declaration headers before parsing
+bodies, so revising an earlier definition can introduce a use of a later
+operator. The analysis copy puts local grammars first and keeps the written
+imports. The parser rejects conflicting dispatch keys. Thus each parsed
+application can have at most one local owner, even when two operators call
+the same function. The [Surface walk](../../../kio-rs/src/repl_core/operator_refs.rs)
+visits nested applications before folding. It maps local uses and the
+ordinary lexical edges back to the original input indices. Imported operators
+remain part of their explicit imports. The checker then parses the actual
+source in dependency order, with callable declarations preceding their
+operators and operators preceding their uses.
+
+[Terminal tests](../../../kio-rs/tests/repl_smoke.rs) exercise revision,
+recursive removal of fixed and variadic operators, and recovery during
+a valid save. The [browser test](../../../kio-repl-wasm/src/lib.rs) exercises
+a selected operator alias in a declaration and a persistent binding. These
+tests check the graph inputs on examples. Lean's graph theorem assumes
+accurate edges.
+
 For an order that places every prerequisite before its user, Lean's
 `prerequisite` extends the comparison to paths of any length. A closed
 path containing an edge rules out every such order (`cycle`). In Rust
@@ -154,6 +174,41 @@ does not establish parser fidelity, visibility or binding identity.
 The [terminal tests](../../../kio-rs/tests/repl_smoke.rs) exercise a call
 to a private function with a scratch value of a type declared in the
 inspected module, and a saved edit that takes a temporary alias.
+
+### Inferred scratch types
+
+A selected function can return a type whose name the import omitted.
+The [binding check](../../../kio-rs/src/repl_core/scratch/bindings.rs)
+takes its identity from the checked initializer. The generated header
+uses a written spelling when one exists. Otherwise the scratch copy
+imports that exact provider under an alias fresh for the authored
+identifiers. Ordinary checking enforces visibility. Rebuilding the draft
+also rebuilds these aliases, so a later use of the same spelling cannot
+refer to a generated import. Generated imports have no input position.
+
+The checker identifies nominal types by their owner. Before dropping
+a qualifier, the binding check finds the bare names the projection
+introduces under each type parameter. If one would be captured, it
+renames that parameter with capture-avoiding substitution while the
+nominal paths are still qualified. An unrelated binder keeps its name.
+
+For such a draft, the query builder also puts subsequent expressions
+in a fresh child of scratch. It copies the written imports and selects
+the scratch declarations. A private qualifier from a generated header
+is absent from the child's imports and from the prompt's name lookup.
+The same `visit_isolated` argument applies to the child. It assumes the
+checked scratch graph, including the edges to the exact providers.
+[Browser tests](../../../kio-repl-wasm/src/lib.rs) probe the actual private
+qualifier in expressions, completion and a proposed binding. Terminal
+tests check nested providers, alias collisions, source references and
+visits that import scratch.
+
+On failure, the renderer projects private type qualifiers to the module
+names they stand for. Source locations follow the same fragment map as
+references. A span can cross a generated call between two adjacent
+fragments of one input. It cannot run through an unrelated input that
+moved during dependency ordering. Related labels in saved files retain
+their original locations. The terminal tests cover each case.
 
 ## Queries and inspection
 

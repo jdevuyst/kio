@@ -3,8 +3,8 @@
 //! A user macro's Kio' implementation is prepared once per macro,
 //! while each distinct input shape is cached as a typed checked-term template.
 //! Structured checked-term nodes reanchor themselves during replay; raw Kio'
-//! leaves use this walker to rebase internal helper-binding names and source
-//! spans onto the call site.
+//! leaves use this walker to move spans to the call site. The paths already
+//! name resolved captures, including any aliases selected for the caller.
 
 #[cfg(test)]
 use crate::ast::Lowered;
@@ -35,12 +35,7 @@ where
             occurrence: Default::default(),
             segments: segments
                 .iter()
-                .map(|segment| {
-                    crate::ast::PathSegment::new(
-                        rebase_macro_name(&segment.name, node_span),
-                        node_span,
-                    )
-                })
+                .map(|segment| crate::ast::PathSegment::new(segment.name.clone(), node_span))
                 .collect(),
             meta: crate::ast::Meta::new(node_span),
             ext: *ext,
@@ -83,7 +78,7 @@ where
             ..
         } => crate::ast::Expr::Let {
             occurrence: Default::default(),
-            name: rebase_macro_name(name, node_span),
+            name: name.clone(),
             name_span: *name_span,
             ty: ty.clone(),
             pattern: *pattern,
@@ -178,7 +173,7 @@ where
                 }
                 crate::ast::SignatureParam::Value(vp) => {
                     crate::ast::SignatureParam::Value(crate::ast::Param {
-                        name: rebase_macro_name(&vp.name, span),
+                        name: vp.name.clone(),
                         ty: vp.ty.clone(),
                         pattern: (),
                         meta: crate::ast::Meta::new(span),
@@ -188,46 +183,6 @@ where
             .collect(),
         sig.groups.clone(),
     )
-}
-
-fn rebase_macro_name(name: &str, span: Span) -> String {
-    for prefix in ["_align_", "_ease_", "_fit_"] {
-        if let Some(rest) = name.strip_prefix(prefix) {
-            let mut parts = rest.splitn(3, '_');
-            let Some(side) = parts.next() else {
-                return name.to_owned();
-            };
-            let Some(_old_offset) = parts.next() else {
-                return name.to_owned();
-            };
-            let Some(counter) = parts.next() else {
-                return name.to_owned();
-            };
-            return format!(
-                "__macro_{}_{side}_s{}_{counter}__",
-                prefix.trim_matches('_'),
-                span.start
-            );
-        }
-    }
-    for prefix in ["_spine_one_l_", "_spine_one_r_", "_spine_l_", "_spine_r_"] {
-        if let Some(rest) = name.strip_prefix(prefix) {
-            let Some((_old_offset, counter)) = rest.split_once('_') else {
-                return name.to_owned();
-            };
-            return format!(
-                "__macro_{}_s{}_{counter}__",
-                prefix.trim_matches('_'),
-                span.start
-            );
-        }
-    }
-    for prefix in ["_flat_in_", "_flat_l1_", "_flat_l2_", "_flat_r_"] {
-        if name.strip_prefix(prefix).is_some() {
-            return format!("__macro_{}_s{}__", prefix.trim_matches('_'), span.start);
-        }
-    }
-    name.to_owned()
 }
 
 #[cfg(test)]
@@ -261,65 +216,5 @@ mod tests {
             sig.groups,
             vec![crate::ast::SignatureGroupKind::Value { len: 0 }]
         );
-    }
-
-    #[test]
-    fn rebase_macro_name_rewrites_algebraic_and_fit_names() {
-        let span = Span::new(42, 50);
-
-        assert_eq!(
-            rebase_macro_name("_align_l_s0_n3", span),
-            "__macro_align_l_s42_n3__"
-        );
-        assert_eq!(
-            rebase_macro_name("_ease_r_s0_n7", span),
-            "__macro_ease_r_s42_n7__"
-        );
-        assert_eq!(
-            rebase_macro_name("_fit_l_s0_n2", span),
-            "__macro_fit_l_s42_n2__"
-        );
-    }
-
-    #[test]
-    fn rebase_macro_name_rewrites_spine_names() {
-        let span = Span::new(99, 120);
-
-        assert_eq!(
-            rebase_macro_name("_spine_l_s0_n1", span),
-            "__macro_spine_l_s99_n1__"
-        );
-        assert_eq!(
-            rebase_macro_name("_spine_r_s0_n2", span),
-            "__macro_spine_r_s99_n2__"
-        );
-        assert_eq!(
-            rebase_macro_name("_spine_one_l_s0_n3", span),
-            "__macro_spine_one_l_s99_n3__"
-        );
-        assert_eq!(
-            rebase_macro_name("_spine_one_r_s0_n4", span),
-            "__macro_spine_one_r_s99_n4__"
-        );
-    }
-
-    #[test]
-    fn rebase_macro_name_rewrites_flatten_names() {
-        let span = Span::new(7, 8);
-
-        assert_eq!(
-            rebase_macro_name("_flat_in_s0", span),
-            "__macro_flat_in_s7__"
-        );
-        assert_eq!(
-            rebase_macro_name("_flat_l1_s0", span),
-            "__macro_flat_l1_s7__"
-        );
-        assert_eq!(
-            rebase_macro_name("_flat_l2_s0", span),
-            "__macro_flat_l2_s7__"
-        );
-        assert_eq!(rebase_macro_name("_flat_r_s0", span), "__macro_flat_r_s7__");
-        assert_eq!(rebase_macro_name("user_name", span), "user_name");
     }
 }

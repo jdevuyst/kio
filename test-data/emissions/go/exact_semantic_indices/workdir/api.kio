@@ -87,8 +87,11 @@ pub fn nest_quad (
 pub fn read_nest(value: Nest[Number]) -> . | (Number & Nest[Number & Number]) { value.>Nest.get }
 
 pub fn read_nest_pair(value: Nest[Number & Number]) ->
-  . | ((Number & Number) & Nest[(Number & Number) & Number & Number])
-   { value.>Nest.get }
+  | .
+  | ((Number & Number) & Nest[(Number & Number) & Number & Number])
+  {
+  value.>Nest.get;
+}
 
 pub type { Const[A]: Number { pub mk; pub get } }
 

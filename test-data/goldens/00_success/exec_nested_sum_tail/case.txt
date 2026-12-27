@@ -1,0 +1,3 @@
+A two-way match on a three-way injection must receive the inner tag.
+Conversely, a three-way match must unpack the inner tag even when an
+alias hides it at the injection site.

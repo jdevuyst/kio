@@ -1,0 +1,8 @@
+  pass equiv `triple` in host
+  pass equiv `functions` in host
+  pass equiv `reassemble` in host
+  pass equiv `delayed` in host
+  pass equiv `shared` in host
+  pass equiv `sequenced` in host
+
+result: 6/6 equiv blocks passed

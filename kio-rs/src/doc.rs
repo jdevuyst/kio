@@ -505,29 +505,23 @@ fn stays_on_line(doc: &Doc, mode: Mode, remaining: &mut usize) -> bool {
 /// negative answer (the group can't flatten through a hard break). A flat
 /// candidate also rejects executable blocks nested inside executable blocks;
 /// concatenated siblings retain the same depth.
-fn fits(doc: &Doc, remaining: usize) -> bool {
-    let mut budget = remaining as isize;
-    fits_inner(doc, &mut budget, 0)
+fn fits(doc: &Doc, mut remaining: usize) -> bool {
+    fits_inner(doc, &mut remaining, 0)
 }
 
-fn fits_inner(doc: &Doc, budget: &mut isize, block_depth: usize) -> bool {
-    if *budget < 0 {
-        return false;
+fn fits_inner(doc: &Doc, budget: &mut usize, block_depth: usize) -> bool {
+    fn fits_text(text: &str, remaining: &mut usize) -> bool {
+        let Some(rest) = remaining.checked_sub(text.chars().count()) else {
+            return false;
+        };
+        *remaining = rest;
+        true
     }
+
     match doc {
         Doc::Empty => true,
-        Doc::Text(s) => {
-            *budget -= s.chars().count() as isize;
-            *budget >= 0
-        }
-        Doc::Line { flat, hard } => {
-            if *hard {
-                false
-            } else {
-                *budget -= flat.chars().count() as isize;
-                *budget >= 0
-            }
-        }
+        Doc::Text(s) => fits_text(s, budget),
+        Doc::Line { flat, hard } => !hard && fits_text(flat, budget),
         // The fits-check measures the flat (first) sub-doc; the
         // broken alternative is consulted only at render time when
         // the enclosing group has chosen to break.
@@ -572,6 +566,16 @@ mod tests {
             render(&doc, 80),
             format!("λ\t\n\n{}x\nz\u{a0}", " ".repeat(300))
         );
+    }
+
+    #[test]
+    fn maximum_width_keeps_groups_flat_without_ignoring_hard_breaks() {
+        let doc = group(concat_all([text("λ"), line(), text("x")]));
+        assert_eq!(render(&doc, usize::MAX), "λ x");
+        assert_eq!(render(&doc, 3), "λ x");
+        assert_eq!(render(&doc, 2), "λ\nx");
+        let forced = group(concat_all([text("λ"), hardline(), text("x")]));
+        assert_eq!(render(&forced, usize::MAX), "λ\nx");
     }
 
     #[test]

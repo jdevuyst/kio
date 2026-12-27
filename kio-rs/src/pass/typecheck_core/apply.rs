@@ -30,6 +30,8 @@ use crate::error::Error;
 use crate::span::Span;
 
 use super::HeaderRecording;
+use super::aliases::declared_requirement;
+use super::intern::{RequirementSlot, RequirementSource};
 #[cfg(all(test, feature = "surface"))]
 use super::type_contains_infer;
 use super::types::collect_free_type_vars;
@@ -37,8 +39,7 @@ use super::types::collect_free_type_vars;
 use super::types::fresh_type_var;
 use super::{
     AliasCtx, InternedType, PendingRecOrderState, PolymorphicInstantiationKey, Synth, TypeCtx,
-    Typer, TyperPhase, check_well_formed_type, display_type, source_type_spelling_with_bound,
-    subst_type,
+    Typer, TyperPhase, check_well_formed_type, display_type, subst_type,
 };
 #[cfg(feature = "surface")]
 use super::{
@@ -735,17 +736,8 @@ where
     if subst.is_empty() && result_identity == ty.identity_is_canonical() {
         return ty.clone();
     }
-    let rewritten =
-        InternedType::fresh_with_identity(subst_type(ty.as_type(), subst), result_identity);
-    // Replacing the whole type parameter can introduce an independently
-    // supplied callable; it did not acquire the template's written signature.
-    if matches!(ty.as_type(), crate::ast::Type::Path { segments, .. }
-        if segments.len() == 1 && subst.contains_key(segments[0].as_str()))
-    {
-        rewritten
-    } else {
-        rewritten.preserving_requirement_from(ty)
-    }
+    InternedType::fresh_with_identity(subst_type(ty.as_type(), subst), result_identity)
+        .preserving_requirement_from(ty)
 }
 
 impl<P> Clone for SemanticValueDomain<P>
@@ -788,12 +780,37 @@ where
 
     fn with_written(self, written: InternedType<P>) -> Self {
         match self {
-            Self::Known { solver, .. } => Self::Known {
-                solver: solver.preserving_requirement_from(&written),
-                written: Some(written),
-            },
+            Self::Known { solver, .. } => {
+                // A narrower spelling can refine an existing requirement only.
+                let source = written
+                    .requirement_source()
+                    .and_then(|s| s.project(RequirementSlot::Parameter));
+                Self::Known {
+                    solver: solver.with_requirement_source(source.clone()),
+                    written: Some(written.with_requirement_source(source)),
+                }
+            }
             #[cfg(feature = "surface")]
             Self::ParamHole { .. } | Self::DormantParamHole { .. } | Self::Product { .. } => self,
+        }
+    }
+
+    fn project_origins(&mut self, project: &impl Fn(&InternedType<P>) -> Origin) {
+        match self {
+            Self::Known { solver, written } => {
+                let origin = project(solver);
+                *solver = solver.clone().with_requirement_source(origin.clone());
+                if let Some(written) = written {
+                    *written = written.clone().with_requirement_source(origin);
+                }
+            }
+            #[cfg(feature = "surface")]
+            Self::Product { left, right, .. } => {
+                left.project_origins(project);
+                right.project_origins(project);
+            }
+            #[cfg(feature = "surface")]
+            Self::ParamHole { .. } | Self::DormantParamHole { .. } => {}
         }
     }
 
@@ -953,6 +970,12 @@ impl SemanticValueDomain<crate::ast::Lowered> {
             Self::Product { left, right, span } => {
                 let left = left.materialize(replacements, owner, store, identity_canonical)?;
                 let right = right.materialize(replacements, owner, store, identity_canonical)?;
+                let lhs = left.solver.requirement_source();
+                let rhs = right.solver.requirement_source();
+                let origin = lhs.or(rhs).map(|s| {
+                    s.at_written_span(*span)
+                        .split_origin(lhs.cloned(), rhs.cloned())
+                });
                 let solver = InternedType::fresh_with_identity(
                     crate::ast::Type::Product {
                         left: Box::new(left.solver.clone_type()),
@@ -961,6 +984,7 @@ impl SemanticValueDomain<crate::ast::Lowered> {
                     },
                     left.solver.identity_is_canonical() && right.solver.identity_is_canonical(),
                 );
+                let solver = solver.with_requirement_source(origin.clone());
                 let written = match (left.written, right.written) {
                     (None, None) => None,
                     (left_written, right_written) => {
@@ -976,6 +1000,7 @@ impl SemanticValueDomain<crate::ast::Lowered> {
                         ))
                     }
                 };
+                let written = written.map(|ty| ty.with_requirement_source(origin));
                 Ok(ExpectedValuePacket { solver, written })
             }
         }
@@ -1017,14 +1042,14 @@ impl ExpectedValuePacket {
                 right.as_ref().clone(),
                 written.identity_is_canonical(),
             )
-            .preserving_requirement_from(&written),
+            .projecting_requirement_from(&written, RequirementSlot::Right),
         );
         Some(
             InternedType::fresh_with_identity(
                 left.as_ref().clone(),
                 written.identity_is_canonical(),
             )
-            .preserving_requirement_from(&written),
+            .projecting_requirement_from(&written, RequirementSlot::Left),
         )
     }
 
@@ -1037,6 +1062,76 @@ impl ExpectedValuePacket {
         let written = Self::take_written_arg(&mut self.written, is_last);
         Some(Self { solver, written })
     }
+}
+
+type Origin = Option<std::sync::Arc<RequirementSource>>;
+
+// An alias can unfold to a body written in a different file. Anchor the
+// expansion at its use, descending only through syntax written by this caller.
+fn argument_origin<P: TyperPhase + crate::ast::Phase + Clone>(
+    ty: &crate::ast::Type<P>,
+    tcx: &TypeCtx<'_, '_, P>,
+) -> Origin {
+    use crate::ast::Type;
+    let source = || {
+        tcx.written_requirement_source(&tcx.env.module_path, ty.span())
+            .map(std::sync::Arc::new)
+    };
+    match ty {
+        Type::Path { args, .. }
+            if !args.is_empty()
+                && !super::aliases::has_unfoldable_alias_frontier_for_comparison(
+                    ty,
+                    &tcx.env.alias_ctx(),
+                    false,
+                ) =>
+        {
+            let origin = source()?;
+            let children = args
+                .iter()
+                .map(|arg| {
+                    argument_origin(arg, tcx).or_else(|| Some(origin.at_written_span(arg.span())))
+                })
+                .collect::<Vec<_>>();
+            Some(origin.with_components(children))
+        }
+        Type::Path { .. } => source(),
+        Type::Forall { body, .. } => argument_origin(body, tcx),
+        Type::Sum { left, right, .. }
+        | Type::Product { left, right, .. }
+        | Type::Function {
+            param: left,
+            ret: right,
+            ..
+        } => {
+            let left = argument_origin(left, tcx);
+            let right = argument_origin(right, tcx);
+            if left.is_none() && right.is_none() {
+                None
+            } else {
+                Some(source()?.split_origin(left, right))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn argument_origins<'a, P: TyperPhase + crate::ast::Phase + Clone>(
+    binders: &'a [crate::ast::TypeParam],
+    args: &[CallArgRef<'_, P>],
+    tcx: &TypeCtx<'_, '_, P>,
+) -> Vec<(&'a str, Origin)> {
+    binders
+        .iter()
+        .enumerate()
+        .map(|(i, binder)| {
+            let origin = match args.get(i) {
+                Some(CallArgRef::Type(ty)) => argument_origin(ty, tcx),
+                _ => None,
+            };
+            (binder.name.as_str(), origin)
+        })
+        .collect()
 }
 
 struct SemanticCallCursor<P: crate::ast::Phase> {
@@ -1105,7 +1200,7 @@ where
     ) -> Option<Self> {
         let written_param = directly_written_function_param(ty.as_type()).map(|param| {
             InternedType::fresh_with_identity(param.clone(), ty.identity_is_canonical())
-                .projecting_written_requirement_from(ty)
+                .preserving_requirement_from(ty)
         });
         let (unfolded, identity_canonical) = super::aliases::unfold_and_qualify_state(
             ty.as_type(),
@@ -1139,25 +1234,17 @@ where
         protected_binders.extend(binders.iter().map(|binder| binder.name.clone()));
         let body = InternedType::fresh_with_identity(body, identity_canonical)
             .preserving_requirement_from(ty);
+        let requirement = |slot| body.requirement_source()?.project(slot);
         let (param, result) = match body.as_type() {
             crate::ast::Type::Function { param, ret, .. } => (
                 Some(SemanticValueDomain::known(
                     InternedType::fresh_with_identity(param.as_ref().clone(), identity_canonical)
-                        .preserving_requirement_from(&body),
+                        .with_requirement_source(requirement(RequirementSlot::Parameter)),
                 )),
                 InternedType::fresh_with_identity(ret.as_ref().clone(), identity_canonical)
-                    .with_requirement_source(if matches!(ret.as_ref(), crate::ast::Type::Path { segments, .. }
-                        if segments.len() == 1 && binders.iter().any(|binder| binder.name == segments[0]))
-                    {
-                        None
-                    } else {
-                        body.requirement_source().cloned()
-                    }),
+                    .with_requirement_source(requirement(RequirementSlot::Result)),
             ),
-            body if !binders.is_empty() => (
-                None,
-                InternedType::fresh_with_identity(body.clone(), identity_canonical),
-            ),
+            _ if !binders.is_empty() => (None, body.clone()),
             _ => return None,
         };
         Some(Self {
@@ -1168,6 +1255,23 @@ where
             identity_canonical,
             protected_binders,
         })
+    }
+
+    fn result_requirement(
+        &self,
+        residual: bool,
+    ) -> Option<std::sync::Arc<super::intern::RequirementSource>> {
+        let result = self.result.requirement_source();
+        if residual && let Some(param) = self.param.as_ref().and_then(SemanticValueDomain::as_known)
+        {
+            let input = param.requirement_source();
+            return Some(
+                input
+                    .or(result)?
+                    .split_origin(input.cloned(), result.cloned()),
+            );
+        }
+        result.cloned()
     }
 
     #[cfg(feature = "surface")]
@@ -1181,6 +1285,45 @@ where
             crate::ast::Type::Function { abi_arity, .. } => *abi_arity,
             _ => 0,
         }
+    }
+
+    fn select_declared<'m>(
+        mut self,
+        args: &[CallArgRef<'m, P>],
+        inferred_type_arg_suffix: usize,
+        call_span: Span,
+        tcx: &TypeCtx<'m, '_, P>,
+    ) -> Result<(Self, SelectedSemanticCall<P>), Error> {
+        if !self.binders.is_empty()
+            && self
+                .body
+                .as_ref()
+                .is_some_and(|ty| ty.requirement_source().is_some())
+        {
+            let prefix = explicit_type_arg_prefix_len(args, self.binders.len());
+            let consumed = if prefix > 0 && prefix == args.len() {
+                prefix
+            } else {
+                self.binders.len()
+            };
+            let origins = argument_origins(&self.binders[..consumed], args, tcx);
+            let project = |ty: &InternedType<P>| {
+                declared_requirement(
+                    ty.requirement_source()?,
+                    ty.as_type(),
+                    &origins,
+                    &tcx.binder_alias_ctx(&self.protected_binders),
+                    ty.identity_is_canonical(),
+                )
+            };
+            if let Some(domain) = &mut self.param {
+                domain.project_origins(&project);
+            }
+            let origin = project(&self.result);
+            self.result = self.result.with_requirement_source(origin);
+        }
+        let selected = self.select(args, inferred_type_arg_suffix, call_span, tcx)?;
+        Ok((self, selected))
     }
 
     fn select<'m>(
@@ -1512,6 +1655,7 @@ fn try_synth_immediate_fn_call_prime<'m>(
                     break;
                 }
                 let mut expected = Vec::with_capacity(params.len());
+                let origins = argument_origins(&pending_binders, remaining, tcx);
                 for param in params {
                     let crate::ast::SignatureParam::Value(param) = param else {
                         unreachable!("value signature group contains only value parameters")
@@ -1534,8 +1678,23 @@ fn try_synth_immediate_fn_call_prime<'m>(
                                     &tcx.binder_alias_ctx(&protected_binders),
                                     annotation.plan.identity_is_canonical(),
                                 );
+                            let origin = tcx
+                                .written_requirement_source(
+                                    &tcx.env.module_path,
+                                    annotation.written.span(),
+                                )
+                                .and_then(|src| {
+                                    declared_requirement(
+                                        &std::sync::Arc::new(src),
+                                        &canonical,
+                                        &origins,
+                                        &tcx.binder_alias_ctx(&protected_binders),
+                                        identity_canonical,
+                                    )
+                                });
                             PlannedExpectedValue::type_needing_substitution(
-                                InternedType::fresh_with_identity(canonical, identity_canonical),
+                                InternedType::fresh_with_identity(canonical, identity_canonical)
+                                    .with_requirement_source(origin),
                             )
                         }
                     };
@@ -1663,11 +1822,24 @@ fn try_synth_immediate_fn_call_prime<'m>(
         let crate::ast::Type::Function { ret, .. } = layer_body else {
             unreachable!("each planned lambda value group has one function layer")
         };
+        let origins = argument_origins(&plan.binders, &plan.written_type_args, tcx);
+        let source = result
+            .requirement_source()
+            .and_then(|src| src.project(RequirementSlot::Result));
+        let source = source.as_ref().and_then(|src| {
+            declared_requirement(
+                src,
+                ret,
+                &origins,
+                &tcx.binder_alias_ctx(&protected_binders),
+                result.identity_is_canonical(),
+            )
+        });
         if index + 1 == layer_count
             && remaining.is_empty()
             && let Some(expected) = canonical_expected_ret.as_ref()
         {
-            super::synth::unify_pattern_with_holes_state(
+            super::synth::unify_pattern_with_holes_source(
                 ret,
                 expected.as_type(),
                 &layer_names,
@@ -1677,6 +1849,7 @@ fn try_synth_immediate_fn_call_prime<'m>(
                 &tcx.binder_alias_ctx(&protected_binders),
                 result.identity_is_canonical(),
                 expected.identity_is_canonical(),
+                source.as_deref(),
             )?;
         }
         let mut constraint_names = layer_names.clone();
@@ -1716,7 +1889,8 @@ fn try_synth_immediate_fn_call_prime<'m>(
         result = InternedType::fresh_with_identity(
             subst_type(ret, &layer_subst),
             result.identity_is_canonical(),
-        );
+        )
+        .with_requirement_source(source);
         if index + 1 < layer_count || !remaining.is_empty() {
             <crate::prime::typer::PrimeTyper as Typer<crate::ast::Prime>>::record_call_split(
                 call_site, split, tcx,
@@ -2023,9 +2197,9 @@ where
     match unfolded {
         crate::ast::Type::Product { left, right, .. } => {
             let left = InternedType::fresh_with_identity(*left, identity_canonical)
-                .preserving_requirement_from(current_param);
+                .projecting_requirement_from(current_param, RequirementSlot::Left);
             *current_param = InternedType::fresh_with_identity(*right, identity_canonical)
-                .preserving_requirement_from(current_param);
+                .projecting_requirement_from(current_param, RequirementSlot::Right);
             Some(left)
         }
         _ => None,
@@ -2184,17 +2358,18 @@ where
         &tcx.binder_alias_ctx(&scope_binders),
         callee_ty.identity_is_canonical(),
     );
-    Error::type_(
+    super::requalify::error_with_type(
         callee_span,
-        format!(
-            "this is applied like a function, but its type is `{}`",
-            display_type(&source_type_spelling_with_bound(
-                &unfolded,
-                tcx.env.module,
-                identity_canonical,
-                &scope_binders,
-            ))
-        ),
+        tcx.env.module,
+        &scope_binders,
+        &unfolded,
+        identity_canonical,
+        |shown| {
+            format!(
+                "this is applied like a function, but its type is `{}`",
+                shown
+            )
+        },
     )
     .with_help("only values of a function type `(…) -> …` can be called")
 }
@@ -2246,12 +2421,11 @@ where
                         written.clone(),
                         callee_ty.identity_is_canonical(),
                     )
-                    .projecting_written_requirement_from(callee_ty),
+                    .preserving_requirement_from(callee_ty),
                 ),
             );
         }
-        let selected = cursor.select(args, inferred_type_arg_suffix, call_site.span, tcx)?;
-        Some((cursor, selected))
+        Some(cursor.select_declared(args, inferred_type_arg_suffix, call_site.span, tcx)?)
     };
     let (cursor, _) = static_semantic
         .as_ref()
@@ -2271,22 +2445,43 @@ where
             ..
         } = forall_body
         else {
-            return apply_polymorphic_non_function(
+            // Consume a written type prefix first. Its final substitution
+            // may expose a callable type. Only a written value invokes it.
+            let types = args
+                .iter()
+                .take_while(|arg| arg.type_slot_candidate())
+                .count();
+            let reselect = types >= scheme_binders.len() && types < args.len();
+            let ty = apply_polymorphic_non_function(
                 scheme_binders,
                 forall_body,
-                args,
+                if reselect { &args[..types] } else { args },
                 call_site,
                 Some(slot_offset),
                 body_identity_canonical,
                 tcx,
-            )
-            .map(|ty| {
-                ConsumingApplication::Complete(Applied {
-                    ty,
-                    inferred_type_arg_suffix: 0,
-                    consumed_value: false,
-                })
-            });
+            )?;
+            if reselect {
+                return plan_mono_refs_with_context(
+                    &ty,
+                    &args[types..],
+                    ApplyContext {
+                        inferred_type_arg_suffix: 0,
+                        callee_span,
+                        call_site,
+                        slot_offset: slot_offset + types,
+                        expected_ret,
+                        preparation_mode,
+                    },
+                    allow_expected_deferral,
+                    tcx,
+                );
+            }
+            return Ok(ConsumingApplication::Complete(Applied {
+                ty,
+                inferred_type_arg_suffix: 0,
+                consumed_value: false,
+            }));
         };
         return plan_polymorphic_function(
             scheme_binders,
@@ -2368,23 +2563,24 @@ where
     if arg_count == 0
         && !accepts_zero_value_args(&current_param, &tcx.binder_alias_ctx(&scope_binders))
     {
-        return Err(Error::type_(
+        return Err(super::requalify::error_with_type(
             call_site.span,
-            format!(
-                "arity mismatch: callee takes one or more arguments (param type `{}`); none given",
-                display_type(&source_type_spelling_with_bound(
-                    current_param.as_type(),
-                    tcx.env.module,
-                    current_param.identity_is_canonical(),
-                    &scope_binders,
-                ))
-            ),
+            tcx.env.module,
+            &scope_binders,
+            current_param.as_type(),
+            current_param.identity_is_canonical(),
+            |shown| {
+                format!(
+                    "arity mismatch: callee takes one or more arguments (param type `{}`); none given",
+                    shown
+                )
+            },
         ));
     }
     finish_pending_runtime_args(|| param_ty.clone(), args, body_identity_canonical, tcx)?;
     Ok(ConsumingApplication::Complete(Applied {
         ty: InternedType::fresh_with_identity(ret.clone(), body_identity_canonical)
-            .preserving_requirement_from(callee_ty),
+            .projecting_requirement_from(callee_ty, RequirementSlot::Result),
         inferred_type_arg_suffix: 0,
         consumed_value: true,
     }))
@@ -2420,12 +2616,60 @@ where
             identity_canonical,
         ));
     }
-    if args.len() > binders.len() {
-        return Err(Error::type_(
-            call_site.span,
-            "callee is a polymorphic non-function type; only type arguments are accepted here",
-        ));
+    // Adjacent type applications share one argument vector in canonical
+    // Prime. Substituting into [T] T can expose another binder run. Consume
+    // each run in its own scope, without inventing a Unit call between them.
+    let count = args.len().min(binders.len());
+    let mut ty = apply_written_type_layer(
+        binders,
+        body,
+        &args[..count],
+        call_site,
+        publication_slot_offset,
+        identity_canonical,
+        tcx,
+    )?;
+    let mut consumed = count;
+    while consumed < args.len() {
+        let scope = tcx.in_scope_type_param_binders();
+        let (next, body, canonical) = peel_forall_prefix_with_aliases(
+            ty.as_type(),
+            &tcx.binder_alias_ctx(&scope),
+            ty.identity_is_canonical(),
+        );
+        if next.is_empty() || !args[consumed].type_slot_candidate() {
+            return Err(Error::type_(
+                call_site.span,
+                "callee is a polymorphic non-function type; only type arguments are accepted here",
+            ));
+        }
+        let end = (consumed + next.len()).min(args.len());
+        ty = apply_written_type_layer(
+            &next,
+            &body,
+            &args[consumed..end],
+            call_site,
+            publication_slot_offset.map(|offset| offset + consumed),
+            canonical,
+            tcx,
+        )?;
+        consumed = end;
     }
+    Ok(ty)
+}
+
+fn apply_written_type_layer<P>(
+    binders: &[crate::ast::TypeParam],
+    body: &crate::ast::Type<P>,
+    args: &[CallArgRef<'_, P>],
+    call_site: crate::ast::ExpressionSite,
+    publication_slot_offset: Option<usize>,
+    identity_canonical: bool,
+    tcx: &mut TypeCtx<'_, '_, P>,
+) -> Result<InternedType<P>, Error>
+where
+    P: TyperPhase + crate::ast::Phase + Clone,
+{
     if let Some(argument) = args.iter().find(|arg| matches!(arg, CallArgRef::Value(_))) {
         return Err(Error::type_(
             argument.span(),
@@ -2468,10 +2712,19 @@ where
             <P::Typer as Typer<P>>::record_type_resolution(call_site, slot, resolved, tcx);
         }
     }
-    Ok(InternedType::fresh_with_identity(
-        residual,
-        result_canonical,
-    ))
+    let origin = if let crate::ast::Type::Path { segments, .. } = body
+        && segments.len() == 1
+        && let Some(index) = binders.iter().position(|p| p.name == segments[0])
+        && let Some(CallArgRef::Type(written)) = args.get(index)
+    {
+        argument_origin(written, tcx)
+    } else {
+        None
+    };
+    Ok(
+        InternedType::fresh_with_identity(residual, result_canonical)
+            .with_requirement_source(origin),
+    )
 }
 
 fn validate_explicit_call_type_argument<P>(
@@ -2562,30 +2815,60 @@ where
 }
 
 #[cfg(feature = "surface")]
+fn has_written_value_application(mut source: &crate::ast::Expr<crate::ast::Lowered>) -> bool {
+    use crate::ast::{CallArg, Expr};
+
+    // Lowering packs an empty value list into a Unit argument. A bracket
+    // after a value call still belongs to that same application spine.
+    while let Expr::Call { callee, args, .. } = source {
+        if args.iter().any(|arg| matches!(arg, CallArg::Value(_))) {
+            return true;
+        }
+        source = callee;
+    }
+    matches!(source, Expr::UserMacro { stages, .. } if stages.iter().any(|stage|
+        stage.args.iter().any(|arg| matches!(arg, CallArg::Value(_)))))
+}
+
+#[cfg(feature = "surface")]
 fn contains_structural_forall_with_aliases(
     ty: &crate::ast::Type<crate::ast::Lowered>,
     aliases: &AliasCtx<'_, '_, crate::ast::Lowered>,
     identity_canonical: bool,
 ) -> bool {
-    let (unfolded, identity_canonical) =
-        super::aliases::unfold_and_qualify_state(ty, aliases, identity_canonical);
-    match &unfolded {
-        crate::ast::Type::Forall { .. } => true,
-        crate::ast::Type::Function { param, ret, .. } => {
-            contains_structural_forall_with_aliases(param, aliases, identity_canonical)
-                || contains_structural_forall_with_aliases(ret, aliases, identity_canonical)
+    contains_structural_forall(ty, identity_canonical, &|ty, canonical| {
+        super::aliases::unfold_alias_frontier_for_comparison(ty, aliases, canonical)
+    })
+}
+
+#[cfg(feature = "surface")]
+pub(super) fn contains_structural_forall(
+    ty: &crate::ast::Type<crate::ast::Lowered>,
+    identity_canonical: bool,
+    unfold: &impl Fn(
+        &crate::ast::Type<crate::ast::Lowered>,
+        bool,
+    ) -> Option<(crate::ast::Type<crate::ast::Lowered>, bool)>,
+) -> bool {
+    use crate::ast::Type;
+
+    let expansion = if matches!(ty, Type::Path { .. }) {
+        unfold(ty, identity_canonical)
+    } else {
+        None
+    };
+    let (ty, canonical) = expansion
+        .as_ref()
+        .map_or((ty, identity_canonical), |(ty, canonical)| (ty, *canonical));
+    let nested = |child| contains_structural_forall(child, canonical, unfold);
+    match ty {
+        Type::Forall { .. } => true,
+        Type::Function { param, ret, .. } => nested(param) || nested(ret),
+        Type::Product { left, right, .. } | Type::Sum { left, right, .. } => {
+            nested(left) || nested(right)
         }
-        crate::ast::Type::Product { left, right, .. }
-        | crate::ast::Type::Sum { left, right, .. } => {
-            contains_structural_forall_with_aliases(left, aliases, identity_canonical)
-                || contains_structural_forall_with_aliases(right, aliases, identity_canonical)
-        }
-        crate::ast::Type::Path { args, .. } | crate::ast::Type::Goal { args, .. } => args
-            .iter()
-            .any(|arg| contains_structural_forall_with_aliases(arg, aliases, identity_canonical)),
-        crate::ast::Type::Unit { .. }
-        | crate::ast::Type::Bottom { .. }
-        | crate::ast::Type::Infer { .. } => false,
+        Type::Path { args, .. } | Type::Goal { args, .. } => args.iter().any(nested),
+        Type::Unit { .. } | Type::Bottom { .. } | Type::Infer { .. } => false,
     }
 }
 
@@ -2792,6 +3075,7 @@ fn select_path_unit_call_chain<'m>(
 
 #[cfg(feature = "surface")]
 struct GoalCallShape<'m> {
+    binder_source: Option<super::intern::WrittenBinders>,
     specialization: Option<Box<super::IntrinsicSpecialization<crate::ast::Lowered>>>,
     binders: Vec<crate::ast::TypeParam>,
     param: SemanticValueDomain<crate::ast::Lowered>,
@@ -2992,11 +3276,21 @@ struct SelectedOrdinaryCallValue<'m> {
 }
 
 #[cfg(feature = "surface")]
+#[derive(Default)]
+struct PendingMacroResult {
+    split: Option<(crate::ast::ExpressionSite, usize)>,
+    projection: Option<EquationSnapshot>,
+}
+
+#[cfg(feature = "surface")]
 struct UserMacroCallTranscript {
     action: crate::ast::NodeId,
     source_span: Span,
     layers: Vec<UserMacroCallTranscriptLayer>,
     terminal_type_layer: Option<UserMacroTerminalTypeLayerCapability>,
+    // An unsolved whole expectation does not yet tell us which side
+    // contributes the result type. Keep the split until the action is ready.
+    result_context: Option<Box<PendingMacroResult>>,
     public_layers: usize,
     // Once the macro's declaration is complete, the shared call driver can
     // specialize its returned value. Only the original result enters its ABI.
@@ -3004,9 +3298,18 @@ struct UserMacroCallTranscript {
 }
 
 #[cfg(feature = "surface")]
+#[derive(PartialEq, Eq)]
+enum TerminalInference {
+    RequiresType,
+    Natural,
+    Contextual,
+    Synthesize,
+}
+
+#[cfg(feature = "surface")]
 struct UserMacroTerminalTypeLayerCapability {
-    ordinal: usize,
-    params: Vec<crate::ast::TypeParam>,
+    inference: TerminalInference,
+    kinds: Box<[crate::ast::Kind]>,
 }
 
 #[cfg(feature = "surface")]
@@ -3014,32 +3317,94 @@ impl UserMacroCallTranscript {
     fn can_specialize_result(&self) -> bool {
         self.layers.len() == self.public_layers
             && self.layers.iter().any(|layer| layer.value_layer_consumed)
-            && (self.terminal_public_layer_fulfilled()
-                || self
-                    .layers
-                    .last()
-                    .is_some_and(|layer| layer.value_layer_consumed))
+            && self.layers.last().is_some_and(|layer| {
+                layer.value_layer_consumed
+                    || self
+                        .terminal_type_layer
+                        .as_ref()
+                        .is_some_and(|terminal| layer.type_slots.len() == terminal.kinds.len())
+            })
+    }
+
+    fn record_layer(&mut self, layer: UserMacroCallTranscriptLayer) {
+        // Context can complete a partially written returned binder run.
+        // Only a value application advances the macro to another layer.
+        if let Some(prefix) = self
+            .layers
+            .last_mut()
+            .filter(|prior| !prior.value_layer_consumed)
+        {
+            assert!(prefix.sources.is_empty());
+            prefix.type_slots.extend(layer.type_slots);
+            prefix.sources = layer.sources;
+            prefix.value_layer_consumed = layer.value_layer_consumed;
+        } else {
+            self.layers.push(layer);
+        }
+    }
+
+    // A surrounding fill can settle a previously open required slot.
+    // Check it before handing the type to either implementation schedule.
+    fn check_implicit_terminal<'m>(
+        &self,
+        action: &crate::pass::typecheck_full::PreparedUserMacroAction<'m>,
+        frontier: &mut impl OrdinaryFrontierReentry<'m>,
+        tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
+    ) -> Result<(), Error> {
+        if !self.layers.last().is_some_and(|l| l.implicit_terminal) {
+            return Ok(());
+        }
+        let layer = self.public_layers - 1;
+        let (store, _, delta, _) = frontier.parts_mut();
+        for (index, slot) in self.layers[layer].type_slots.iter().enumerate() {
+            if !action.type_slot_is_natural(layer, index) {
+                let ty = store.require_goal_free_after_delta(
+                    delta,
+                    slot.clone().expect("required terminal type"),
+                    tcx,
+                )?;
+                ty.require_monomorphic_target(self.source_span, tcx)?;
+            }
+        }
+        Ok(())
+    }
+
+    // The action has not run yet. A still empty slot supplies no contextual
+    // evidence. Otherwise the target came from constraints and must pass
+    // the same monotype check as a target supplied up front.
+    fn publish_open_split<'m>(
+        &mut self,
+        expected: Option<&OwnerBoundType>,
+        frontier: &mut impl OrdinaryFrontierReentry<'m>,
+        tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
+    ) -> Result<(), Error> {
+        let Some((site, split)) = self.result_context.take().and_then(|context| context.split)
+        else {
+            return Ok(());
+        };
+        let (store, owner, delta, publication) = frontier.parts_mut();
+        let expected = expected
+            .expect("open terminal split lost its context")
+            .clone()
+            .into_scoped(owner, store, site.span)?;
+        let current = store.zonk_for_progress(delta, expected.clone(), tcx)?;
+        let independent = matches!(current.ty().as_type(),
+            crate::ast::Type::Goal { args, .. } if args.is_empty());
+        publication.record_contextual_call_split(site, split, (!independent).then_some(expected));
+        Ok(())
     }
 
     fn terminal_public_layer_ready(&self) -> bool {
-        self.terminal_type_layer.as_ref().is_some_and(|terminal| {
-            assert!(
-                self.layers.len() <= terminal.ordinal + 1,
-                "a macro transcript advanced past its terminal declaration layer"
-            );
-            self.layers.len() == terminal.ordinal
-                && (terminal.ordinal == 0 || self.layers[terminal.ordinal - 1].value_layer_consumed)
-        })
+        self.terminal_type_layer.is_some()
+            && self.layers.len() + 1 == self.public_layers
+            && self
+                .layers
+                .last()
+                .is_none_or(|layer| layer.value_layer_consumed)
     }
 
     fn terminal_public_layer_fulfilled(&self) -> bool {
-        self.terminal_type_layer.as_ref().is_some_and(|terminal| {
-            assert!(
-                self.layers.len() <= terminal.ordinal + 1,
-                "a macro transcript advanced past its terminal declaration layer"
-            );
-            self.layers.len() == terminal.ordinal + 1
-        })
+        self.terminal_type_layer.is_some() && self.layers.len() == self.public_layers
     }
 
     fn terminal_public_layer_in_flight(&self) -> bool {
@@ -3060,8 +3425,15 @@ impl UserMacroCallTranscript {
         );
         assert_eq!(
             self.layers.len(),
-            terminal.ordinal + 1,
+            self.public_layers,
             "a macro terminal layer completed without recording exactly one layer"
+        );
+        self.layers
+            .last_mut()
+            .expect("finished terminal layer")
+            .implicit_terminal = matches!(
+            terminal.inference,
+            TerminalInference::Contextual | TerminalInference::Synthesize
         );
         #[cfg(test)]
         update_terminal_public_layer_work(|work| work.marker_finishes += 1);
@@ -3073,6 +3445,7 @@ struct UserMacroCallTranscriptLayer {
     type_slots: Vec<Option<ScopedType>>,
     sources: Vec<UserMacroCallTranscriptSource>,
     value_layer_consumed: bool,
+    implicit_terminal: bool,
 }
 
 #[cfg(feature = "surface")]
@@ -3473,7 +3846,7 @@ fn preflight_goal_call<'m>(
     let Some(cursor) = SemanticCallCursor::from_type(&callee.ty, tcx) else {
         return Ok(None);
     };
-    let selected = cursor.select(
+    let (cursor, selected) = cursor.select_declared(
         args,
         callee.inferred_type_arg_suffix,
         callee.ty.as_type().span(),
@@ -3537,13 +3910,15 @@ fn preflight_goal_call<'m>(
     });
     let shape_param = param_domain.clone();
     let shape_ret = cursor.result.clone_type();
-    let result_requirement_source = cursor.result.requirement_source().cloned();
+    let result_requirement_source =
+        cursor.result_requirement(value_args.is_empty() && explicit_prefix > 0);
     let abi_arity = cursor.abi_arity();
     let identity_canonical = cursor.identity_canonical;
     let binders = cursor.binders;
     Ok((!require_inferred_slot || has_inferred_slot).then(|| {
         (
             GoalCallShape {
+                binder_source: callee.ty.written_binder_source(),
                 specialization: callee.specialization.clone(),
                 binders,
                 param: shape_param,
@@ -3645,7 +4020,7 @@ fn preflight_general_goal_call_layer<'m>(
     };
     let effective_args = effective_rec_order_args(args, tcx);
     let selection_args = effective_args.as_deref().unwrap_or(args);
-    let selected = cursor.select(
+    let (cursor, selected) = cursor.select_declared(
         selection_args,
         callee.inferred_type_arg_suffix,
         callee.ty.as_type().span(),
@@ -3729,13 +4104,7 @@ fn preflight_general_goal_call_layer<'m>(
         value_slots = 0;
         expanded_value_slots = 0;
         result_is_pre_residual = true;
-    } else if candidates.is_empty()
-        && explicit_prefix > 0
-        && explicit_prefix < binders.len()
-        && !type_args
-            .iter()
-            .any(|arg| matches!(arg, CallArgRef::Type(crate::ast::Type::Infer { .. })))
-    {
+    } else if candidates.is_empty() && explicit_prefix > 0 && explicit_prefix < binders.len() {
         // Retain the untouched binders on a genuinely partial explicit type
         // prefix.  No inference goal is allocated for a binder the source
         // intentionally leaves on the residual value.
@@ -3771,15 +4140,14 @@ fn preflight_general_goal_call_layer<'m>(
             ))
         };
     let mut shape = GoalCallShape {
+        binder_source: callee.ty.written_binder_source(),
         specialization: callee.specialization.clone(),
         binders,
         param: shape_param,
         ret,
-        result_requirement_source: if result_is_pre_residual {
-            callee.ty.requirement_source().cloned()
-        } else {
-            cursor.result.requirement_source().cloned()
-        },
+        result_requirement_source: cursor.result_requirement(
+            result_is_pre_residual || (candidates.is_empty() && explicit_prefix > 0),
+        ),
         abi_arity,
         has_value_layer,
         #[cfg(feature = "lsp")]
@@ -4005,16 +4373,13 @@ fn plan_immediate_lambda_call<'m>(
             crate::ast::SignatureGroupRef::Value(params) => {
                 let binder_slots = pending_binders
                     .iter()
-                    .map(|param| {
+                    .enumerate()
+                    .map(|(index, param)| {
                         store.reserve_goal(
                             owner,
                             param.effective_kind(),
                             GoalSolutionPolicy::PolytypeAllowed,
-                            GoalOrigin::named(
-                                param.span,
-                                GoalRole::TypeArgument,
-                                param.name.clone(),
-                            ),
+                            GoalOrigin::type_argument(param.span, &pending_binders, index, None),
                         )
                     })
                     .collect::<Result<Vec<_>, Error>>()?;
@@ -4093,7 +4458,8 @@ fn plan_immediate_lambda_call<'m>(
             &tcx.binder_alias_ctx(&protected_binders),
             result.identity_is_canonical(),
         );
-        *result = InternedType::fresh_with_identity(canonical, identity_canonical);
+        *result = InternedType::fresh_with_identity(canonical, identity_canonical)
+            .preserving_requirement_from(result);
     }
     let remaining_holes = parameters
         .iter()
@@ -4122,10 +4488,10 @@ fn plan_immediate_lambda_call<'m>(
     let selected = immediate.select_layer(0, selection_args, call_site, owner, tcx)?;
     let activated = immediate.activate_layer(
         0,
-        selection_args,
-        selected.explicit_prefix,
+        &selection_args[..selected.explicit_prefix],
         call_site,
         owner,
+        tcx,
         |reserved, diagnostic_span, occurrence_span| {
             store.activate_reserved_goal_at(
                 owner,
@@ -4140,6 +4506,7 @@ fn plan_immediate_lambda_call<'m>(
     let (_, candidates) = args.split_at(selected.explicit_prefix);
     let layer = &immediate.layers[0];
     let shape = GoalCallShape {
+        binder_source: None,
         specialization: None,
         binders: layer.binders.clone(),
         param: activated.param,
@@ -4308,7 +4675,11 @@ fn reject_invalid_polymorphic_non_function_application<'m>(
     };
     let effective_args = effective_rec_order_args(args, tcx);
     let args = effective_args.as_deref().unwrap_or(args);
-    if args.len() <= head.binders.len() && args.iter().all(|arg| arg.type_slot_candidate()) {
+    if args
+        .iter()
+        .take(head.binders.len())
+        .all(|arg| arg.type_slot_candidate())
+    {
         return Ok(());
     }
 
@@ -4472,6 +4843,7 @@ struct ImmediateLambdaLayer {
 #[cfg(feature = "surface")]
 struct ImmediateLambdaLayerInstantiation {
     ordinal: usize,
+    argument_sources: Vec<Origin>,
     binders: Vec<crate::ast::TypeParam>,
     replacements: BinderReplacements,
     output: ScopedType,
@@ -4598,6 +4970,7 @@ impl ImmediateLambdaCall<'_> {
         &self,
         ordinal: usize,
         owner: crate::ast::TypeGoalOwner,
+        domain: SemanticValueDomain<crate::ast::Lowered>,
     ) -> SemanticValueDomain<crate::ast::Lowered> {
         let layer = self
             .layers
@@ -4610,7 +4983,7 @@ impl ImmediateLambdaCall<'_> {
             .collect::<HashSet<_>>();
         self.selected_layers
             .iter()
-            .fold(self.layer_domain(ordinal), |domain, completed| {
+            .fold(domain, |domain, completed| {
                 completed.replacements.assert_owner(owner);
                 let substitutions = completed
                     .replacements
@@ -4672,7 +5045,7 @@ impl ImmediateLambdaCall<'_> {
             .expect("an immediate lambda selected an undeclared value layer");
         let cursor = SemanticCallCursor::from_planned_layer(
             layer.binders.clone(),
-            self.instantiated_layer_domain(ordinal, owner),
+            self.instantiated_layer_domain(ordinal, owner, self.layer_domain(ordinal)),
             InternedType::fresh_canonical(crate::ast::Type::Unit {
                 meta: crate::ast::Meta::new(call_site.span),
             }),
@@ -4685,9 +5058,9 @@ impl ImmediateLambdaCall<'_> {
         &mut self,
         ordinal: usize,
         args: &[CallArgRef<'_, crate::ast::Lowered>],
-        explicit_prefix: usize,
         call_site: crate::ast::ExpressionSite,
         owner: crate::ast::TypeGoalOwner,
+        tcx: &TypeCtx<'_, '_, crate::ast::Lowered>,
         mut activate: impl FnMut(
             ReservedGoalRef,
             Span,
@@ -4711,7 +5084,7 @@ impl ImmediateLambdaCall<'_> {
         };
         let mut binder_occurrences = Vec::with_capacity(binders.len());
         for (index, (binder, reserved)) in binders.iter().zip(binder_slots).enumerate() {
-            let written = args.get(index).copied().filter(|_| index < explicit_prefix);
+            let written = args.get(index).copied();
             if written.is_some_and(|argument| {
                 !matches!(argument, CallArgRef::Type(crate::ast::Type::Infer { .. }))
             }) {
@@ -4763,13 +5136,56 @@ impl ImmediateLambdaCall<'_> {
                 unreachable!("an immediate lambda activated one result carrier twice")
             }
         };
+        // An argument from an earlier layer can occur in both a later
+        // parameter and the final result. Project before substituting it.
+        let mut param = self.layer_domain(ordinal);
+        let mut result = result;
+        if !args.is_empty()
+            || self
+                .selected_layers
+                .iter()
+                .any(|l| l.argument_sources.iter().any(Option::is_some))
+        {
+            let mut origins = argument_origins(&binders, args, tcx);
+            for previous in self.selected_layers.iter().rev() {
+                origins.extend(
+                    previous
+                        .binders
+                        .iter()
+                        .zip(&previous.argument_sources)
+                        .map(|(name, s)| (name.name.as_str(), s.clone())),
+                );
+            }
+            let mut protected = tcx.in_scope_type_param_binders();
+            protected.extend(origins.iter().map(|(name, _)| name.to_string()));
+            let project = |ty: &InternedType<crate::ast::Lowered>| {
+                let source = ty.requirement_source().cloned().or_else(|| {
+                    tcx.written_requirement_source(&tcx.env.module_path, ty.as_type().span())
+                        .map(std::sync::Arc::new)
+                })?;
+                declared_requirement(
+                    &source,
+                    ty.as_type(),
+                    &origins,
+                    &tcx.binder_alias_ctx(&protected),
+                    ty.identity_is_canonical(),
+                )
+            };
+            param.project_origins(&project);
+            if !result_is_pending {
+                let origin = project(&result);
+                result = result.with_requirement_source(origin);
+            }
+        }
+        let param = self.instantiated_layer_domain(ordinal, owner, param);
         let result = if result_is_pending {
             result
         } else {
             self.instantiated_known_result(ordinal, owner, &result)
+                .preserving_requirement_from(&result)
         };
         Ok(ActivatedImmediateLambdaLayer {
-            param: self.instantiated_layer_domain(ordinal, owner),
+            param,
             result,
             binder_occurrences,
         })
@@ -5133,13 +5549,14 @@ impl<'m> OpenGoalCall<'m> {
             let origin = if shape.result_is_pre_residual && shape.explicit_prefix == 0 {
                 GoalOrigin::contextual_returned_forall(
                     written.map_or(call_site.span, CallArgRef::span),
-                    binder.name.clone(),
+                    binder,
                 )
             } else {
-                GoalOrigin::named(
+                GoalOrigin::type_argument(
                     written.map_or(call_site.span, CallArgRef::span),
-                    GoalRole::TypeArgument,
-                    binder.name.clone(),
+                    &shape.binders,
+                    index,
+                    shape.binder_source.as_ref(),
                 )
             };
             let goal = store.alloc_goal(
@@ -5303,75 +5720,20 @@ impl<'m> OpenGoalCall<'m> {
 
     fn next_expected(
         &mut self,
-        index: usize,
+        is_last: bool,
         tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
     ) -> ExpectedValuePacket {
+        if is_last {
+            return self.remaining_param.clone();
+        }
         // An identity-false local annotation may use a caller binder whose
         // spelling also names a module alias. The callee binders have already
         // been substituted here; only the caller's live lexical binders remain
         // protected while the residual parameter is split.
         let protected_binders = tcx.in_scope_type_param_binders();
         self.remaining_param
-            .take_arg(
-                index + 1 == self.shape.value_args.len(),
-                &tcx.binder_alias_ctx(&protected_binders),
-            )
+            .take_arg(false, &tcx.binder_alias_ctx(&protected_binders))
             .expect("the preflighted goal call admits each value argument")
-    }
-
-    fn select_value_width(
-        &mut self,
-        source: &'m crate::ast::Expr<crate::ast::Lowered>,
-        width: usize,
-        fills_layer: bool,
-        tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
-    ) -> ExpectedValuePacket {
-        assert!(width > 0, "a source value must occupy at least one slot");
-        self.shape.value_args.push(CallArgRef::Value(source));
-        if fills_layer {
-            return self.remaining_param.clone();
-        }
-        let ambient_binders = tcx.in_scope_type_param_binders();
-        let aliases = tcx.binder_alias_ctx(&ambient_binders);
-        let mut parts = Vec::with_capacity(width);
-        let mut written_parts = Vec::with_capacity(width);
-        let mut retained_written = true;
-        let mut identity_canonical = true;
-        for _ in 0..width {
-            let part = self
-                .remaining_param
-                .take_arg(false, &aliases)
-                .expect("selected source width exceeded the current callable layer");
-            identity_canonical &= part.solver.identity_is_canonical();
-            parts.push(part.solver.clone_type());
-            match part.written {
-                Some(written) if retained_written => written_parts.push(written),
-                Some(_) | None => {
-                    retained_written = false;
-                    written_parts.clear();
-                }
-            }
-        }
-        let solver = InternedType::fresh_with_identity(
-            crate::ast::build_product_right_fold(parts, source.span()),
-            identity_canonical,
-        );
-        let written = retained_written.then(|| {
-            let identity_canonical = written_parts
-                .iter()
-                .all(InternedType::identity_is_canonical);
-            InternedType::fresh_with_identity(
-                crate::ast::build_product_right_fold(
-                    written_parts
-                        .into_iter()
-                        .map(|ty| ty.clone_type())
-                        .collect(),
-                    source.span(),
-                ),
-                identity_canonical,
-            )
-        });
-        ExpectedValuePacket { solver, written }
     }
 
     fn result_type(&self, owner: crate::ast::TypeGoalOwner) -> InternedType<crate::ast::Lowered> {
@@ -5380,6 +5742,7 @@ impl<'m> OpenGoalCall<'m> {
             self.result_canonical,
         )
         .with_requirement_source(self.shape.result_requirement_source.clone())
+        .after_application(self.shape.binder_source.as_ref(), self.shape.binders.len())
     }
 
     fn residual_function_type(
@@ -5395,13 +5758,15 @@ impl<'m> OpenGoalCall<'m> {
             ),
             self.result_canonical,
         )
+        .with_requirement_source(self.shape.result_requirement_source.clone())
+        .after_application(self.shape.binder_source.as_ref(), self.shape.binders.len())
     }
 
     fn stage_type_argument_metadata(
         &self,
         goal_owner: crate::ast::TypeGoalOwner,
         publication: &mut PublicationBuilder,
-        tcx: &TypeCtx<'_, '_, crate::ast::Lowered>,
+        tcx: &mut TypeCtx<'_, '_, crate::ast::Lowered>,
     ) -> Result<(), Error> {
         assert_eq!(
             self.owner, goal_owner,
@@ -5467,6 +5832,7 @@ impl<'m> OpenGoalCall<'m> {
                 }
                 Some(CallArgRef::Type(written)) => {
                     super::types::stage_validated_nominal_type_binders(written, tcx, publication);
+                    super::types::stage_validated_type_parameters(written, tcx, publication);
                 }
             }
         }
@@ -5929,9 +6295,14 @@ enum OrdinaryDriverAncestorLocation {
 }
 
 #[cfg(feature = "surface")]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum OrdinaryCompletionDemand {
     GoalFreeValue,
+    /// Collect independent operand evidence before committing a closed
+    /// returned scheme to a still-open slot shared with another operand.
+    PeerEvidence(crate::ast::TypeGoalRef),
+    /// Only a component of the expected result is shared with a sibling.
+    PeerComponents(std::sync::Arc<[(crate::ast::TypeGoalRef, OperandPeer)]>),
     /// Preserve a returned call’s forall until the projected callback can use peer evidence.
     CallbackResult,
     ImmediateCallee,
@@ -6083,6 +6454,25 @@ impl PendingExpectedResult {
 }
 
 #[cfg(feature = "surface")]
+impl<'m> CompletedPathUnitGoalCall<'m> {
+    fn resume_with_expected(
+        self: Box<Self>,
+        destination: crate::ast::TypeGoalOwner,
+        equation: PendingExpectedResult,
+    ) -> Box<AdvancingOrdinaryCall<'m>> {
+        Box::new(AdvancingOrdinaryCall {
+            result_context_available: false,
+            call: self.call,
+            result: self.result,
+            result_inferred_type_arg_suffix: self.result_inferred_type_arg_suffix,
+            destination,
+            pending: Vec::new(),
+            pending_expected_result: Some(equation),
+        })
+    }
+}
+
+#[cfg(feature = "surface")]
 struct AdvancingOrdinaryCall<'m> {
     call: OpenGoalCall<'m>,
     result: ScopedType,
@@ -6192,6 +6582,7 @@ struct AdvancingOrdinaryLayer<'m> {
     advancing: Box<AdvancingOrdinaryCall<'m>>,
     remaining: Vec<CallArgRef<'m, crate::ast::Lowered>>,
     split_after: usize,
+    context_wait: Option<Box<RetainedCompletionWait>>,
 }
 
 #[cfg(feature = "surface")]
@@ -6221,6 +6612,7 @@ enum OrdinaryCallContinuation<'m> {
     AwaitingReturnedForall {
         completed: Box<CompletedPathUnitGoalCall<'m>>,
         split_after: usize,
+        context_wait: Option<Box<RetainedCompletionWait>>,
     },
 }
 
@@ -6336,6 +6728,7 @@ enum OrdinarySuspension {
     #[default]
     Mode,
     Completion,
+    Peer,
 }
 
 #[cfg(feature = "surface")]
@@ -6429,6 +6822,83 @@ impl OrdinaryChildContinuation<'_> {
         matches!(self.suspension, OrdinarySuspension::Completion)
     }
 
+    fn current_expectation(
+        &self,
+        store: &GoalStore,
+        tcx: &TypeCtx<'_, '_, crate::ast::Lowered>,
+    ) -> Result<Option<ScopedType>, Error> {
+        self.cursor
+            .expected
+            .as_ref()
+            .map(|expected| {
+                let ty = expected.clone().into_scoped(
+                    self.child.owner(),
+                    store,
+                    self.cursor.source.span(),
+                )?;
+                store.zonk_for_progress(self.child.completion_delta(), ty, tcx)
+            })
+            .transpose()
+    }
+
+    fn awaits_peer(&self) -> bool {
+        matches!(self.suspension, OrdinarySuspension::Peer)
+    }
+
+    fn may_yield_at_final(&self) -> bool {
+        self.is_completion_wait() || self.awaits_peer()
+    }
+
+    // A rigid result head rules out a leading returned forall even while
+    // its components are open. A wrapper can then pass its expectation
+    // through this slot without first choosing how to specialize a binder.
+    fn fixes_result_head(
+        &self,
+        store: &GoalStore,
+        slot: crate::ast::TypeGoalRef,
+        tcx: &TypeCtx<'_, '_, crate::ast::Lowered>,
+    ) -> Result<bool, Error> {
+        let mut pending = vec![(self, super::goals::ResultHead::new(slot))];
+        while let Some((child, target)) = pending.pop() {
+            let call = match child.cursor.planned.observed() {
+                PlannedOrdinaryValue::Let(LetContinuation::Body { body, .. })
+                | PlannedOrdinaryValue::Sequence(SequenceContinuation::Body(body))
+                | PlannedOrdinaryValue::ComputedCall(ComputedCallContinuation::Application {
+                    application: body,
+                    ..
+                }) => {
+                    pending.push((body, target));
+                    continue;
+                }
+                PlannedOrdinaryValue::Call(OrdinaryCallContinuation::Advancing(call)) => call,
+                PlannedOrdinaryValue::Call(OrdinaryCallContinuation::AdvancingLayer(layer))
+                    if layer.remaining.is_empty() =>
+                {
+                    &layer.advancing
+                }
+                _ => continue,
+            };
+            let Some(expected) = child.current_expectation(store, tcx)? else {
+                continue;
+            };
+            let actual = store.zonk_for_progress(
+                child.child.completion_delta(),
+                call.result.clone(),
+                tcx,
+            )?;
+            let mut inputs = Vec::new();
+            if store.result_head_sources(&target, expected, actual, tcx, &mut inputs) {
+                return Ok(true);
+            }
+            for input in &call.pending {
+                if matches!(input.role, PendingOrdinaryChildRole::Value) {
+                    pending.extend(inputs.iter().cloned().map(|head| (&input.child, head)));
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn requests_result_context(
         &self,
         store: &GoalStore,
@@ -6449,7 +6919,7 @@ impl OrdinaryChildContinuation<'_> {
                 },
             ..
         }) = self.cursor.planned.observed()
-            && body.cursor.can_accept_result_context()
+            && (body.cursor.can_accept_result_context() || body.cursor.awaits_returned_forall())
             && let Some(expected) = &self.cursor.expected
         {
             let expected = expected
@@ -6542,9 +7012,9 @@ enum RecOrderFunctionShellState<'m> {
 }
 
 #[cfg(all(feature = "surface", target_pointer_width = "64", not(test)))]
-const _: () = assert!(std::mem::size_of::<RecOrderContinuation<'static>>() == 376);
+const _: () = assert!(std::mem::size_of::<RecOrderContinuation<'static>>() == 336);
 #[cfg(all(feature = "surface", target_pointer_width = "64", test))]
-const _: () = assert!(std::mem::size_of::<RecOrderContinuation<'static>>() == 392);
+const _: () = assert!(std::mem::size_of::<RecOrderContinuation<'static>>() == 352);
 
 #[cfg(feature = "surface")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -6791,6 +7261,9 @@ enum UserMacroExpectedApplication {
     Absent,
     Applied,
     Deferred,
+    // The omitted terminal slots must come from the expansion. The caller
+    // may compare its result, but cannot seed the fill context with them.
+    AfterExpansion,
 }
 
 #[cfg(feature = "surface")]
@@ -6824,6 +7297,7 @@ enum ResumedUserMacroCall<'m> {
 #[cfg(feature = "surface")]
 struct PlannedOrdinaryLeaf<'m> {
     prepared: PreparedOrdinaryValue<'m>,
+    specialization_wait: Option<Box<RetainedCompletionWait>>,
     equation_progress: EquationProgress,
 }
 
@@ -6950,6 +7424,13 @@ struct OrdinaryValueCursor<'m> {
 }
 
 #[cfg(feature = "surface")]
+enum CompletionOrigin<'a, 'm> {
+    Goal,
+    Call(&'a AdvancingOrdinaryCall<'m>),
+    BooleanCarrier(Span),
+}
+
+#[cfg(feature = "surface")]
 enum CompletionNode<'a, 'm> {
     Value(&'a OrdinaryValueCursor<'m>, &'a GoalDelta),
     Lambda(&'a PlannedOrdinaryLambda<'m>),
@@ -6966,7 +7447,7 @@ impl<'m> OrdinaryValueCursor<'m> {
         mut visit: impl FnMut(
             super::goals::CompletionWait,
             &super::goals::GoalDelta,
-            Option<&AdvancingOrdinaryCall<'m>>,
+            CompletionOrigin<'_, 'm>,
         ) -> Result<bool, Error>,
     ) -> Result<bool, Error> {
         let mut nodes = vec![CompletionNode::Value(self, delta)];
@@ -6997,7 +7478,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                         let origin = lambda_owners.owners.last().expect("retained lambda owner");
                         #[cfg(test)]
                         record_completion_work(|work| work.origin_visits += 1);
-                        if visit(wait.0, origin.completion_delta(), None)? {
+                        if visit(wait.0, origin.completion_delta(), CompletionOrigin::Goal)? {
                             return Ok(true);
                         }
                     }
@@ -7009,6 +7490,18 @@ impl<'m> OrdinaryValueCursor<'m> {
                     | OrdinaryLambdaState::Waiting(_) => {}
                 },
                 CompletionNode::Call(call, delta) => {
+                    if let OrdinaryCallContinuation::AdvancingLayer(AdvancingOrdinaryLayer {
+                        advancing,
+                        context_wait: Some(wait),
+                        ..
+                    }) = call
+                    {
+                        #[cfg(test)]
+                        record_completion_work(|work| work.origin_visits += 1);
+                        if visit(wait.0, delta, CompletionOrigin::Call(advancing))? {
+                            return Ok(true);
+                        }
+                    }
                     let open = match call {
                         OrdinaryCallContinuation::Advancing(advancing)
                         | OrdinaryCallContinuation::AdvancingLayer(AdvancingOrdinaryLayer {
@@ -7019,7 +7512,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                                 .pending_expected_result
                                 .as_ref()
                                 .and_then(|pending| pending.context_wait.as_deref())
-                                && visit(wait.0, delta, Some(advancing))?
+                                && visit(wait.0, delta, CompletionOrigin::Call(advancing))?
                             {
                                 return Ok(true);
                             }
@@ -7055,8 +7548,21 @@ impl<'m> OrdinaryValueCursor<'m> {
                             ));
                             None
                         }
-                        OrdinaryCallContinuation::AwaitingExpected(completed)
-                        | OrdinaryCallContinuation::AwaitingReturnedForall { completed, .. } => {
+                        OrdinaryCallContinuation::AwaitingExpected(completed) => {
+                            Some(&completed.call)
+                        }
+                        OrdinaryCallContinuation::AwaitingReturnedForall {
+                            completed,
+                            context_wait,
+                            ..
+                        } => {
+                            if let Some(wait) = context_wait {
+                                #[cfg(test)]
+                                record_completion_work(|work| work.origin_visits += 1);
+                                if visit(wait.0, delta, CompletionOrigin::Goal)? {
+                                    return Ok(true);
+                                }
+                            }
                             Some(&completed.call)
                         }
                     };
@@ -7083,7 +7589,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                 CompletionNode::Value(cursor, delta) => match cursor.planned.observed() {
                     PlannedOrdinaryValue::Lambda(lambda) => {
                         if let OrdinaryLambdaState::Waiting(wait) = &lambda.state
-                            && visit(wait.0, delta, None)?
+                            && visit(wait.0, delta, CompletionOrigin::Goal)?
                         {
                             return Ok(true);
                         }
@@ -7098,7 +7604,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                         }
                         PlannedUserMacroCallState::Fills(state) => {
                             if let Some(wait) = state.terminal_wait()
-                                && visit(wait, delta, None)?
+                                && visit(wait, delta, CompletionOrigin::Goal)?
                             {
                                 return Ok(true);
                             }
@@ -7110,7 +7616,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                         } => {
                             #[cfg(test)]
                             record_completion_work(|work| work.origin_visits += 1);
-                            if visit(wait.0, delta, None)? {
+                            if visit(wait.0, delta, CompletionOrigin::Goal)? {
                                 return Ok(true);
                             }
                         }
@@ -7177,10 +7683,24 @@ impl<'m> OrdinaryValueCursor<'m> {
                             child.child.completion_delta(),
                         ));
                     }
+                    PlannedOrdinaryValue::Leaf(PlannedOrdinaryLeaf {
+                        specialization_wait: Some(wait),
+                        ..
+                    }) => {
+                        #[cfg(test)]
+                        record_completion_work(|work| work.origin_visits += 1);
+                        if visit(
+                            wait.0,
+                            delta,
+                            CompletionOrigin::BooleanCarrier(cursor.source.span()),
+                        )? {
+                            return Ok(true);
+                        }
+                    }
                     PlannedOrdinaryValue::Literal(Some(wait)) => {
                         #[cfg(test)]
                         record_completion_work(|work| work.origin_visits += 1);
-                        if visit(wait.0, delta, None)? {
+                        if visit(wait.0, delta, CompletionOrigin::Goal)? {
                             return Ok(true);
                         }
                     }
@@ -7226,14 +7746,17 @@ impl<'m> OrdinaryValueCursor<'m> {
         tcx: &TypeCtx<'_, '_, crate::ast::Lowered>,
     ) -> Result<(), Error> {
         let mut relayed = None;
-        self.visit_completion_waits(delta, |wait, delta, call| {
+        self.visit_completion_waits(delta, |wait, delta, origin| {
             store.validate_completion_wait_origin(wait, delta, self.source.span())?;
             assert!(
                 !store.completion_wait_changed(wait, delta, self.source.span())?,
                 "a source barrier tested stale completion evidence"
             );
             if !store.completion_wait_outside_boundary(wait, boundary, self.source.span())? {
-                if let Some(call) = call {
+                if let CompletionOrigin::BooleanCarrier(span) = origin {
+                    return Err(super::synth::unspecialized_intrinsic_error(span));
+                }
+                if let CompletionOrigin::Call(call) = origin {
                     if !call.pending.is_empty() {
                         // This equation relays an operand’s request. Prefer
                         // the originating premise when it is also blocked.
@@ -7721,6 +8244,7 @@ impl<'m> OrdinaryValueCursor<'m> {
         Ok(match seed {
             OrdinaryValueSeed::Leaf(prepared) => PlannedOrdinaryValue::Leaf(PlannedOrdinaryLeaf {
                 prepared,
+                specialization_wait: None,
                 equation_progress: EquationProgress::Initial,
             }),
             OrdinaryValueSeed::PendingRecOrderPath => PlannedOrdinaryValue::PendingRecOrderPath,
@@ -7803,8 +8327,17 @@ impl<'m> OrdinaryValueCursor<'m> {
                 let terminal_type_layer =
                     action.terminal_type_only_layer().map(|(ordinal, params)| {
                         UserMacroTerminalTypeLayerCapability {
-                            ordinal,
-                            params: params.to_vec(),
+                            inference: if (0..params.len())
+                                .any(|slot| action.type_slot_is_natural(ordinal, slot))
+                            {
+                                TerminalInference::Natural
+                            } else {
+                                TerminalInference::RequiresType
+                            },
+                            kinds: params
+                                .iter()
+                                .map(crate::ast::TypeParam::effective_kind)
+                                .collect(),
                         }
                     });
                 let transcript = Some(UserMacroCallTranscript {
@@ -7812,6 +8345,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                     source_span: span,
                     layers: Vec::new(),
                     terminal_type_layer,
+                    result_context: None,
                     public_layers: action.public_layer_count(),
                     immediate_result: None,
                 });
@@ -7914,9 +8448,19 @@ impl<'m> OrdinaryValueCursor<'m> {
                         )),
                     ..
                 }) if result_context => {
-                    return layer.advancing.result_context_available
-                        && (!checked_callable
-                            || layer.advancing.call.shape.specialization.is_none());
+                    let advancing = &layer.advancing;
+                    // A returned forall is not a whole-result equation. Its
+                    // public header can still select the next written call.
+                    return if checked_callable {
+                        advancing.call.shape.specialization.is_none()
+                            && (advancing.result_context_available
+                                || (layer.remaining.is_empty()
+                                    && advancing.call.immediate_lambda.is_none()
+                                    && advancing.call.macro_stages.is_none()
+                                    && advancing.pending_expected_result.is_none()))
+                    } else {
+                        advancing.result_context_available
+                    };
                 }
                 PlannedOrdinaryValue::Call(OrdinaryCallContinuation::Advancing(advancing))
                 | PlannedOrdinaryValue::UserMacro(PlannedUserMacroCall {
@@ -7946,6 +8490,9 @@ impl<'m> OrdinaryValueCursor<'m> {
                     OrdinaryCallContinuation::AwaitingExpected(completed)
                     | OrdinaryCallContinuation::AwaitingReturnedForall { completed, .. },
                 ) if checked_callable => return completed.call.shape.specialization.is_none(),
+                PlannedOrdinaryValue::Leaf(leaf) => {
+                    return !checked_callable && leaf.prepared.synth.specialization.is_some();
+                }
                 PlannedOrdinaryValue::PendingRecOrderPath
                 | PlannedOrdinaryValue::Literal(_)
                 | PlannedOrdinaryValue::Lambda(PlannedOrdinaryLambda {
@@ -8001,13 +8548,16 @@ impl<'m> OrdinaryValueCursor<'m> {
                 PlannedOrdinaryValue::ComputedCall(ComputedCallContinuation::Paired(_)) => {
                     return result_context;
                 }
-                PlannedOrdinaryValue::Leaf(_)
-                | PlannedOrdinaryValue::PendingRecOrderSource(_)
+                // A suspended prefix has no tail cursor yet. The block can
+                // retain its result type until the independent prefix closes.
+                PlannedOrdinaryValue::Let(LetContinuation::Prefix(_))
+                | PlannedOrdinaryValue::Sequence(SequenceContinuation::Prefix(_)) => {
+                    return result_context && !checked_callable;
+                }
+                PlannedOrdinaryValue::PendingRecOrderSource(_)
                 | PlannedOrdinaryValue::ConnectedCall { .. }
                 | PlannedOrdinaryValue::Lambda(_)
                 | PlannedOrdinaryValue::Call(_)
-                | PlannedOrdinaryValue::Let(_)
-                | PlannedOrdinaryValue::Sequence(_)
                 | PlannedOrdinaryValue::ComputedCall(_)
                 | PlannedOrdinaryValue::UserMacro(_)
                 | PlannedOrdinaryValue::RecOrder(_)
@@ -8021,7 +8571,19 @@ impl<'m> OrdinaryValueCursor<'m> {
         let mut cursor = self;
         loop {
             let call = match cursor.planned.observed() {
-                PlannedOrdinaryValue::Let(LetContinuation::Body { body, .. })
+                PlannedOrdinaryValue::Lambda(PlannedOrdinaryLambda {
+                    state:
+                        OrdinaryLambdaState::Body {
+                            body,
+                            selection:
+                                OrdinaryLambdaSelection::Synthesizing {
+                                    annotated_return: None,
+                                },
+                            ..
+                        },
+                    ..
+                })
+                | PlannedOrdinaryValue::Let(LetContinuation::Body { body, .. })
                 | PlannedOrdinaryValue::Sequence(SequenceContinuation::Body(body))
                 | PlannedOrdinaryValue::ComputedCall(ComputedCallContinuation::Application {
                     application: body,
@@ -8044,6 +8606,16 @@ impl<'m> OrdinaryValueCursor<'m> {
             match call {
                 Some(OrdinaryCallContinuation::AwaitingReturnedForall { .. }) => return true,
                 Some(OrdinaryCallContinuation::Successor(child)) => cursor = &child.cursor,
+                Some(OrdinaryCallContinuation::Advancing(call))
+                | Some(OrdinaryCallContinuation::AdvancingLayer(AdvancingOrdinaryLayer {
+                    advancing: call,
+                    ..
+                })) => {
+                    return call
+                        .pending
+                        .iter()
+                        .any(|pending| pending.child.awaits_peer());
+                }
                 _ => return false,
             }
         }
@@ -8261,14 +8833,19 @@ impl<'m> OrdinaryValueCursor<'m> {
                             | OrdinaryCallContinuation::AwaitingReturnedForall { .. },
                         ),
                     ..
-                }) => return,
+                })
+                | PlannedOrdinaryValue::Let(LetContinuation::Prefix(_))
+                | PlannedOrdinaryValue::Sequence(SequenceContinuation::Prefix(_)) => return,
+                PlannedOrdinaryValue::Leaf(leaf)
+                    if leaf.prepared.synth.specialization.is_some() =>
+                {
+                    return;
+                }
                 PlannedOrdinaryValue::Leaf(_)
                 | PlannedOrdinaryValue::PendingRecOrderSource(_)
                 | PlannedOrdinaryValue::ConnectedCall { .. }
                 | PlannedOrdinaryValue::Lambda(_)
                 | PlannedOrdinaryValue::Call(_)
-                | PlannedOrdinaryValue::Let(_)
-                | PlannedOrdinaryValue::Sequence(_)
                 | PlannedOrdinaryValue::ComputedCall(_)
                 | PlannedOrdinaryValue::UserMacro(_)
                 | PlannedOrdinaryValue::RecOrder(_)
@@ -8357,7 +8934,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                 )
             }
             PlannedOrdinaryValue::Lambda(lambda) => {
-                Self::advance_lambda_step(source, expected, lambda, mode, frontier, tcx)
+                Self::advance_lambda_step(source, expected, lambda, mode, demand, frontier, tcx)
             }
             PlannedOrdinaryValue::Let(continuation) => Self::advance_let_step(
                 source,
@@ -9461,6 +10038,9 @@ impl<'m> OrdinaryValueCursor<'m> {
                                 };
                                 let mark = tcx.save();
                                 tcx.push_value_interned(plan.name.clone(), binding.ty().clone());
+                                if let Some(span) = plan.source_binding {
+                                    tcx.attach_decl_span_to_local(&plan.name, span);
+                                }
                                 let body = Self::begin_child(
                                     plan.body.as_ref(),
                                     Some(OwnerBoundType::Plain(tcx.intern_type(&plan.runtime_ty))),
@@ -9489,6 +10069,9 @@ impl<'m> OrdinaryValueCursor<'m> {
             RecOrderContinuation::SynthesizedBody { binding, body } => {
                 let mark = tcx.save();
                 tcx.push_value_interned(plan.name.clone(), binding.ty().clone());
+                if let Some(span) = plan.source_binding {
+                    tcx.attach_decl_span_to_local(&plan.name, span);
+                }
                 Ok(OrdinaryDriverStep::Descend(OrdinaryDriverDescend {
                     child: body,
                     inherited_mode: mode,
@@ -9595,6 +10178,20 @@ impl<'m> OrdinaryValueCursor<'m> {
         };
         {
             let (store, _owner, publication) = frontier.publication_mut();
+            if let Some(span) = plan.source_binding
+                && plan.name != "_"
+            {
+                let binders = tcx.in_scope_type_param_presentation();
+                publication.record_local_decl(
+                    plan.name.clone(),
+                    span,
+                    super::ResolvedBinderKind::Local,
+                );
+                publication.record_position_type(span, binding.clone(), binders.clone());
+                if plan.annotation.is_none() {
+                    publication.record_inlay_let_type(span, binding.clone(), binders);
+                }
+            }
             publication.record_rec_order_binding(
                 store,
                 *ext,
@@ -9712,16 +10309,39 @@ impl<'m> OrdinaryValueCursor<'m> {
         tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
     ) -> Result<OrdinaryValueAdvance<'m>, Error> {
         if leaf.prepared.synth.specialization.is_some() {
-            let concrete = if let Some(expected) = expected.as_ref() {
-                let (store, owner, delta, _publication) = frontier.parts_mut();
-                let scoped = expected.clone().into_scoped(owner, store, source.span())?;
-                store.try_zonk_goal_free(delta, scoped, tcx)?
-            } else {
-                None
+            leaf.specialization_wait = None;
+            let crate::ast::Expr::Path { segments, .. } = source else {
+                unreachable!("a Boolean intrinsic awaiting specialization is a path")
             };
-            let Some(concrete) = concrete else {
+            let name = &segments[0];
+            let span = source.span();
+            let (store, owner, delta, publication) = frontier.parts_mut();
+            let target = expected
+                .as_ref()
+                .map(|target| {
+                    let scoped = target.clone().into_scoped(owner, store, span)?;
+                    store.zonk_for_progress(delta, scoped, tcx)
+                })
+                .transpose()?;
+            let carrier = target
+                .as_ref()
+                .and_then(|ty| super::synth::boolean_carrier_from_slot(name, ty.ty(), tcx));
+            let Some(carrier) = carrier else {
                 if mode.is_final_check() {
-                    return Err(super::synth::unspecialized_intrinsic_error(source.span()));
+                    // The carrier can be a goal inside a function type. Preserve
+                    // the request at its origin as for a literal's carrier.
+                    if let Some(target) = target
+                        && let Some(wait) = store
+                            .prepared_completion_wait(&store.zonk_for_close(delta, target, tcx)?)?
+                    {
+                        RetainedCompletionWait::retain(&mut leaf.specialization_wait, wait);
+                        return Ok(OrdinaryValueAdvance::Waiting(Box::new(Self {
+                            source,
+                            expected,
+                            planned: PlannedOrdinaryValue::Leaf(leaf),
+                        })));
+                    }
+                    return Err(super::synth::unspecialized_intrinsic_error(span));
                 }
                 return Ok(OrdinaryValueAdvance::pending(Self {
                     source,
@@ -9729,14 +10349,12 @@ impl<'m> OrdinaryValueCursor<'m> {
                     planned: PlannedOrdinaryValue::Leaf(leaf),
                 }));
             };
-            let (store, owner, _delta, publication) = frontier.parts_mut();
-            leaf.prepared.specialize_for_expected(
-                Some(concrete.ty()),
-                owner,
-                store,
-                publication,
-                tcx,
-            )?;
+            leaf.prepared.synth = super::synth::specialize_boolean_intrinsic(name, &carrier, span);
+            publication.record_type_resolution(
+                source.site(),
+                0,
+                store.scoped_type(owner, carrier, span)?,
+            );
         }
         leaf.prepared
             .validate_expected(expected.as_ref().map(OwnerBoundType::ty), tcx)?;
@@ -9834,9 +10452,16 @@ impl<'m> OrdinaryValueCursor<'m> {
         tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
     ) -> Result<(OwnerBoundType, usize, usize), Error> {
         let fills_layer = selecting.selected_slots + width >= selecting.value_slots || ends_packet;
-        let expected = selecting
+        assert!(
+            width > 0 && (fills_layer || width == 1),
+            "a non-final argument occupies exactly one slot"
+        );
+        selecting
             .call
-            .select_value_width(source, width, fills_layer, tcx);
+            .shape
+            .value_args
+            .push(CallArgRef::Value(source));
+        let expected = selecting.call.next_expected(fills_layer, tcx);
         #[cfg(feature = "lsp")]
         if tcx.env.typecheck_scope.collects_refactoring_facts() {
             use crate::pass::typecheck_full::{
@@ -10037,8 +10662,13 @@ impl<'m> OrdinaryValueCursor<'m> {
             .expect("a contextual returned-Forall handoff lost its expected type");
         let returned = advancing.result.clone();
         {
-            let (_store, _owner, publication) = frontier.publication_mut();
-            publication.record_call_split(advancing.call.call_site, split_after);
+            let (store, owner, publication) = frontier.publication_mut();
+            let target = expected.clone().into_scoped(owner, store, source.span())?;
+            publication.record_contextual_call_split(
+                advancing.call.call_site,
+                split_after,
+                Some(target),
+            );
         }
         let returned_owner = frontier.owner();
         let successor = Self::begin_selected_successor(
@@ -10092,6 +10722,34 @@ impl<'m> OrdinaryValueCursor<'m> {
             ));
         }
         if mode.is_final_check() {
+            // A written hole can already be linked to the caller's carrier
+            // even when the surrounding function shape is known.
+            if let Some(target) = &expected {
+                let span = source.span();
+                let wait = match boolean.ty().as_type() {
+                    crate::ast::Type::Goal { goal, args, .. } if args.is_empty() => {
+                        let (store, _, delta, _) = frontier.parts_mut();
+                        store.completion_wait_for_goal(delta, *goal, span)?
+                    }
+                    _ => None,
+                };
+                let wait = match wait {
+                    Some(wait) => Some(wait),
+                    None => expectation_wait(target, span, frontier, tcx)?,
+                };
+                if let Some(wait) = wait {
+                    let mut equation = PendingExpectedResult::new(target.clone());
+                    RetainedCompletionWait::retain(&mut equation.context_wait, wait);
+                    let advancing = completed.resume_with_expected(frontier.owner(), equation);
+                    return Ok(OrdinaryValueAdvance::Waiting(Box::new(Self {
+                        source,
+                        expected,
+                        planned: PlannedOrdinaryValue::Call(OrdinaryCallContinuation::Advancing(
+                            advancing,
+                        )),
+                    })));
+                }
+            }
             return Err(super::synth::unspecialized_intrinsic_error(source.span()));
         }
         Ok(OrdinaryValueAdvance::pending(Self {
@@ -10218,6 +10876,10 @@ impl<'m> OrdinaryValueCursor<'m> {
             .selected_layers
             .push(ImmediateLambdaLayerInstantiation {
                 ordinal: immediate.current_layer,
+                argument_sources: argument_origins(&shape.binders, &shape.type_args, tcx)
+                    .into_iter()
+                    .map(|(_, source)| source)
+                    .collect(),
                 binders: shape.binders,
                 replacements,
                 output: previous_result,
@@ -10238,10 +10900,10 @@ impl<'m> OrdinaryValueCursor<'m> {
         );
         let activated = immediate.activate_layer(
             next_ordinal,
-            selection_remaining,
-            selected.explicit_prefix,
+            &selection_remaining[..selected.explicit_prefix],
             call_site,
             owner,
+            tcx,
             |reserved, diagnostic_span, occurrence_span| {
                 frontier.activate_reserved_goal(reserved, diagnostic_span, occurrence_span)
             },
@@ -10250,6 +10912,7 @@ impl<'m> OrdinaryValueCursor<'m> {
         let (_, candidates) = remaining.split_at(selected.explicit_prefix);
         let layer = &immediate.layers[next_ordinal];
         let next_shape = GoalCallShape {
+            binder_source: None,
             specialization: None,
             binders: layer.binders.clone(),
             param: activated.param,
@@ -10315,10 +10978,37 @@ impl<'m> OrdinaryValueCursor<'m> {
         })
     }
 
+    // Let other operands supply a whole expectation before selecting an
+    // implicit type application. When no operand can, the macro may still
+    // supply its own complete result at the normal action frontier.
+    fn await_terminal_context(
+        expected: Option<&OwnerBoundType>,
+        completed: &CompletedPathUnitGoalCall<'m>,
+        mode: frontier::FrontierMode,
+        frontier: &mut impl OrdinaryFrontierReentry<'m>,
+        tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
+    ) -> Result<bool, Error> {
+        let Some(expected) = expected else {
+            return Ok(false);
+        };
+        if mode.is_final_check()
+            || mode.executes_relation_actions()
+            || !completed
+                .call
+                .user_macro_transcript
+                .as_ref()
+                .is_some_and(UserMacroCallTranscript::terminal_public_layer_ready)
+        {
+            return Ok(false);
+        }
+        Ok(expectation_wait(expected, completed.call.call_site.span, frontier, tcx)?.is_some())
+    }
+
     fn begin_ready_user_macro_terminal_public_layer(
         source: &'m crate::ast::Expr<crate::ast::Lowered>,
         expected: Option<OwnerBoundType>,
         completed: &mut CompletedPathUnitGoalCall<'m>,
+        demand: OrdinaryCompletionDemand,
         frontier: &mut impl OrdinaryFrontierReentry<'m>,
         tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
     ) -> Result<Option<OrdinaryChildContinuation<'m>>, Error> {
@@ -10360,30 +11050,31 @@ impl<'m> OrdinaryValueCursor<'m> {
         let (returned_params, _) = peel_forall_prefix(&returned_head);
         assert_eq!(
             returned_params.len(),
-            terminal.params.len(),
+            terminal.kinds.len(),
             "a macro terminal successor changed binder arity"
         );
-        for (returned, declared) in returned_params.iter().zip(&terminal.params) {
+        for (returned, declared) in returned_params.iter().zip(&terminal.kinds) {
             assert_eq!(
                 returned.effective_kind(),
-                declared.effective_kind(),
+                *declared,
                 "a macro terminal successor changed binder kind"
             );
         }
-        let expected_is_forall = if let Some(expected) = expected.as_ref() {
+        let target = if let Some(expected) = expected.as_ref() {
             let (store, owner, delta, _publication) = frontier.parts_mut();
             let expected = expected.clone().into_scoped(owner, store, source.span())?;
-            let expected = store.zonk_for_progress(delta, expected, tcx)?;
-            let (head, _) = super::aliases::unfold_and_qualify_state(
+            Some(store.zonk_for_progress(delta, expected, tcx)?)
+        } else {
+            None
+        };
+        let polymorphic = target.as_ref().is_some_and(|expected| {
+            contains_structural_forall_with_aliases(
                 expected.ty().as_type(),
                 &aliases,
                 expected.ty().identity_is_canonical(),
-            );
-            matches!(head, crate::ast::Type::Forall { .. })
-        } else {
-            false
-        };
-        if expected_is_forall {
+            )
+        });
+        if polymorphic && terminal.inference == TerminalInference::RequiresType {
             // Preserve the public binder run; the unconsumed ABI layer is
             // materialized beneath the existing residual type abstraction.
             completed
@@ -10415,17 +11106,33 @@ impl<'m> OrdinaryValueCursor<'m> {
         );
         assert_eq!(
             preflight.shape.binders.len(),
-            terminal.params.len(),
+            terminal.kinds.len(),
             "a macro terminal preflight changed binder arity"
         );
-        for (selected, declared) in preflight.shape.binders.iter().zip(&terminal.params) {
+        for (selected, declared) in preflight.shape.binders.iter().zip(&terminal.kinds) {
             assert_eq!(
                 selected.effective_kind(),
-                declared.effective_kind(),
+                *declared,
                 "a macro terminal preflight changed binder kind"
             );
         }
 
+        // The expansion can independently determine a result slot. Check
+        // its complete result in the enclosing call, as for a single-use let.
+        // Never let a polymorphic target solve them before expansion.
+        let independent = terminal.inference == TerminalInference::Natural
+            && (polymorphic
+                || target
+                    .as_ref()
+                    .is_some_and(|ty| super::type_contains_goal(ty.ty().as_type())));
+        let whole_open = target.as_ref().is_some_and(
+            |ty| matches!(ty.ty().as_type(), crate::ast::Type::Goal{args,..} if args.is_empty()),
+        );
+        let (expected, target) = if independent {
+            (None, None)
+        } else {
+            (expected, target)
+        };
         let expected = match expected {
             Some(expected) => {
                 let goal_free = {
@@ -10447,7 +11154,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             parent_goals.push(frontier.reserve_goal_in_live_delta(
                 binder.effective_kind(),
                 GoalSolutionPolicy::PolytypeAllowed,
-                GoalOrigin::contextual_returned_forall(source.span(), binder.name.clone()),
+                GoalOrigin::contextual_returned_forall(source.span(), binder),
             )?);
         }
         #[cfg(test)]
@@ -10460,15 +11167,44 @@ impl<'m> OrdinaryValueCursor<'m> {
                 work.parent_goal_growth += parent_goal_count_after - parent_goal_count_before;
             });
         }
-        {
-            let (_store, _owner, publication) = frontier.publication_mut();
-            publication.record_call_split(completed.call.call_site, split_after);
-        }
-        let transcript = completed
+        let mut transcript = completed
             .call
             .user_macro_transcript
             .take()
             .expect("the terminal successor retained its transcript");
+        transcript
+            .terminal_type_layer
+            .as_mut()
+            .expect("ready terminal")
+            .inference = if independent && !whole_open {
+            TerminalInference::Synthesize
+        } else {
+            TerminalInference::Contextual
+        };
+        if target.as_ref().is_some_and(|ty| {
+            matches!(ty.ty().as_type(),
+            crate::ast::Type::Goal { args, .. } if args.is_empty())
+        }) {
+            if let OrdinaryCompletionDemand::PeerEvidence(goal) = demand {
+                let (store, owner, publication) = frontier.publication_mut();
+                let target =
+                    store.scoped_goal_at(goal, Vec::new(), owner, completed.call.call_site.span)?;
+                publication.record_contextual_call_split(
+                    completed.call.call_site,
+                    split_after,
+                    Some(target),
+                );
+            } else {
+                transcript.result_context.get_or_insert_default().split =
+                    Some((completed.call.call_site, split_after));
+            }
+        } else {
+            frontier.publication_mut().2.record_contextual_call_split(
+                completed.call.call_site,
+                split_after,
+                target,
+            );
+        }
         let returned_owner = frontier.owner();
         Self::begin_user_macro_terminal_public_layer(
             source,
@@ -10537,10 +11273,26 @@ impl<'m> OrdinaryValueCursor<'m> {
             return Ok(FinishedSelectedLayer::Selecting(Box::new(selecting)));
         }
         if remaining.is_empty() {
+            if Self::await_terminal_context(expected.as_ref(), &completed, mode, frontier, tcx)? {
+                return Ok(FinishedSelectedLayer::Ready(OrdinaryValueAdvance::pending(
+                    Self {
+                        source,
+                        expected,
+                        planned: PlannedOrdinaryValue::Call(
+                            OrdinaryCallContinuation::AwaitingReturnedForall {
+                                completed,
+                                split_after,
+                                context_wait: None,
+                            },
+                        ),
+                    },
+                )));
+            }
             if let Some(successor) = Self::begin_ready_user_macro_terminal_public_layer(
                 source,
                 expected.clone(),
                 &mut completed,
+                demand.clone(),
                 frontier,
                 tcx,
             )? {
@@ -10570,7 +11322,9 @@ impl<'m> OrdinaryValueCursor<'m> {
             );
             let returned = {
                 let (store, _owner, delta, _publication) = frontier.parts_mut();
-                if post_body_expected.is_some() {
+                if post_body_expected.is_some()
+                    || (completed_immediate.is_none() && expected.is_some())
+                {
                     Some(store.zonk_for_progress(delta, completed.result.clone(), tcx)?)
                 } else {
                     store.try_zonk_goal_free(delta, completed.result.clone(), tcx)?
@@ -10609,15 +11363,41 @@ impl<'m> OrdinaryValueCursor<'m> {
                     expected_head.as_ref(),
                     Some(crate::ast::Type::Goal { args, .. }) if args.is_empty()
                 );
-                let contextual_instantiation = expected_head.as_ref().is_some_and(|expected| {
-                    !matches!(expected, crate::ast::Type::Forall { .. })
-                        && !matches!(expected, crate::ast::Type::Goal { args, .. } if args.is_empty())
-                });
+                let contextual_instantiation =
+                    matches!(returned_head, crate::ast::Type::Forall { .. })
+                        && !expected_is_open_whole_goal
+                        && has_written_value_application(source)
+                        && progressed_expected.as_ref().is_some_and(|expected| {
+                            !contains_structural_forall_with_aliases(
+                                expected.ty().as_type(),
+                                &aliases,
+                                expected.ty().identity_is_canonical(),
+                            )
+                        });
+                // A returned scheme with an open body cannot supply a whole
+                // solution. A sibling can still determine the enclosing
+                // slot, including whether to specialize this value at all.
+                let mut context_wait = None;
+                if mode == frontier::FrontierMode::Final
+                    && matches!(returned_head, crate::ast::Type::Forall { .. })
+                    && super::type_contains_goal(returned.ty().as_type())
+                    && let Some(crate::ast::Type::Goal { goal, args, .. }) = &expected_head
+                    && args.is_empty()
+                {
+                    let (store, _, delta, _) = frontier.parts_mut();
+                    if let Some(wait) =
+                        store.completion_wait_for_goal(delta, *goal, source.span())?
+                    {
+                        RetainedCompletionWait::retain(&mut context_wait, wait);
+                    }
+                }
                 if matches!(returned_head, crate::ast::Type::Forall { .. })
                     && (expected_is_open_whole_goal
                         || (effective_expected.is_none()
                             && demand == OrdinaryCompletionDemand::CallbackResult))
-                    && mode != frontier::FrontierMode::Final
+                    && (mode != frontier::FrontierMode::Final
+                        || context_wait.is_some()
+                        || matches!(demand, OrdinaryCompletionDemand::PeerEvidence(_)))
                 {
                     return Ok(FinishedSelectedLayer::Ready(OrdinaryValueAdvance::pending(
                         Self {
@@ -10627,26 +11407,33 @@ impl<'m> OrdinaryValueCursor<'m> {
                                 OrdinaryCallContinuation::AwaitingReturnedForall {
                                     completed,
                                     split_after,
+                                    context_wait,
                                 },
                             ),
                         },
                     )));
                 }
                 if matches!(returned_head, crate::ast::Type::Forall { .. })
-                    && (matches!(expected_head, Some(crate::ast::Type::Forall { .. }))
-                        || expected_is_open_whole_goal)
+                    && let Some(expected) = effective_expected
+                    && !contextual_instantiation
                 {
-                    if post_body_expected.is_some() {
-                        let expected = completed
-                            .call
-                            .immediate_lambda
-                            .as_mut()
-                            .and_then(|immediate| immediate.outer_expected.take())
-                            .expect("a post-body returned-Forall equation lost its expectation");
+                    if post_body_expected.is_some()
+                        || super::type_contains_goal(returned.ty().as_type())
+                    {
+                        let expected = if post_body_expected.is_some() {
+                            completed
+                                .call
+                                .immediate_lambda
+                                .as_mut()
+                                .and_then(|immediate| immediate.outer_expected.take())
+                                .expect("a post-body returned-Forall equation lost its expectation")
+                        } else {
+                            expected.clone()
+                        };
                         let advancing = Box::new(AdvancingOrdinaryCall {
                             result_context_available: false,
                             call: completed.call,
-                            result: completed.result,
+                            result: returned.clone(),
                             result_inferred_type_arg_suffix: completed
                                 .result_inferred_type_arg_suffix,
                             destination: frontier.owner(),
@@ -10657,10 +11444,9 @@ impl<'m> OrdinaryValueCursor<'m> {
                             advancing,
                             remaining: Vec::new(),
                             split_after,
+                            context_wait: None,
                         }));
                     }
-                    let expected = effective_expected
-                        .expect("a whole returned-Forall equation has an expected type");
                     assert!(
                         try_apply_expected_equation(
                             frontier,
@@ -10672,12 +11458,14 @@ impl<'m> OrdinaryValueCursor<'m> {
                         "a goal-free returned Forall and its ready whole expectation must close"
                     );
                 }
-                if matches!(returned_head, crate::ast::Type::Forall { .. })
-                    && contextual_instantiation
-                {
+                if contextual_instantiation {
                     {
                         let (_store, _owner, publication) = frontier.publication_mut();
-                        publication.record_call_split(completed.call.call_site, split_after);
+                        publication.record_contextual_call_split(
+                            completed.call.call_site,
+                            split_after,
+                            progressed_expected,
+                        );
                     }
                     if post_body_expected.is_some() {
                         let marker = completed
@@ -10888,7 +11676,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             remaining,
             split_after,
             mode,
-            demand,
+            demand.clone(),
             frontier,
             tcx,
         )? {
@@ -10948,6 +11736,64 @@ impl<'m> OrdinaryValueCursor<'m> {
         }
     }
 
+    fn open_connected_layer(
+        advancing: &mut AdvancingOrdinaryCall<'m>,
+        shape: GoalCallShape<'m>,
+        split_after: usize,
+        frontier: &mut impl OrdinaryFrontierReentry<'m>,
+        tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
+    ) -> Result<OpenGoalCall<'m>, Error> {
+        validate_written_call_type_arguments(&shape.binders, &shape.type_args, true, tcx)?;
+        let owner = frontier.goal_owner();
+        assert_eq!(
+            owner, advancing.call.owner,
+            "a connected layer changed its inference owner"
+        );
+        let mut occurrences = Vec::with_capacity(shape.binders.len());
+        for (index, binder) in shape.binders.iter().enumerate() {
+            let written = shape.type_args.get(index).copied();
+            let inferred = matches!(
+                written,
+                Some(CallArgRef::Type(crate::ast::Type::Infer { .. })) | None
+            );
+            if !inferred {
+                occurrences.push(None);
+                continue;
+            }
+            let goal = frontier.reserve_goal_in_live_delta(
+                binder.effective_kind(),
+                GoalSolutionPolicy::PolytypeAllowed,
+                if shape.result_is_pre_residual && shape.explicit_prefix == 0 {
+                    GoalOrigin::contextual_returned_forall(advancing.call.call_site.span, binder)
+                } else {
+                    GoalOrigin::type_argument(
+                        written.map_or(advancing.call.call_site.span, CallArgRef::span),
+                        &shape.binders,
+                        index,
+                        shape.binder_source.as_ref(),
+                    )
+                },
+            )?;
+            occurrences.push(Some(frontier.store().scoped_goal_at(
+                goal,
+                Vec::new(),
+                owner,
+                binder.span,
+            )?));
+        }
+        OpenGoalCall::begin_at_slot_offset_with_activated_binders(
+            shape,
+            owner,
+            advancing.call.callee_span,
+            advancing.call.call_site,
+            split_after,
+            advancing.call.user_macro_transcript.take(),
+            occurrences,
+            frontier.store(),
+            tcx,
+        )
+    }
+
     fn begin_next_macro_stage(
         mut advancing: Box<AdvancingOrdinaryCall<'m>>,
         split_after: usize,
@@ -10970,7 +11816,7 @@ impl<'m> OrdinaryValueCursor<'m> {
         let transcript = advancing
             .call
             .user_macro_transcript
-            .take()
+            .as_ref()
             .expect("a fixed macro stage lost its public transcript");
         assert!(
             transcript.layers.len() < stages.public_layers,
@@ -10979,7 +11825,7 @@ impl<'m> OrdinaryValueCursor<'m> {
         let args = take_macro_stage(&mut stages.remaining);
         let progressed = {
             let (store, _, delta, _) = frontier.parts_mut();
-            store.zonk_for_progress(delta, advancing.result, tcx)?
+            store.zonk_for_progress(delta, advancing.result.clone(), tcx)?
         };
         let callee = Synth::complete_scheme_interned(progressed.ty().clone());
         let Some(preflight) =
@@ -10998,50 +11844,8 @@ impl<'m> OrdinaryValueCursor<'m> {
             candidates,
             result_inferred_type_arg_suffix,
         } = preflight;
-        validate_written_call_type_arguments(&shape.binders, &shape.type_args, true, tcx)?;
-        let owner = frontier.goal_owner();
-        assert_eq!(
-            owner, advancing.call.owner,
-            "a fixed macro stage changed its inference owner"
-        );
-        let mut occurrences = Vec::with_capacity(shape.binders.len());
-        for (index, binder) in shape.binders.iter().enumerate() {
-            let written = shape.type_args.get(index).copied();
-            let inferred = matches!(
-                written,
-                Some(CallArgRef::Type(crate::ast::Type::Infer { .. })) | None
-            );
-            if !inferred {
-                occurrences.push(None);
-                continue;
-            }
-            let goal = frontier.reserve_goal_in_live_delta(
-                binder.effective_kind(),
-                GoalSolutionPolicy::PolytypeAllowed,
-                GoalOrigin::named(
-                    written.map_or(advancing.call.call_site.span, CallArgRef::span),
-                    GoalRole::TypeArgument,
-                    binder.name.clone(),
-                ),
-            )?;
-            occurrences.push(Some(frontier.store().scoped_goal_at(
-                goal,
-                Vec::new(),
-                owner,
-                binder.span,
-            )?));
-        }
-        let mut call = OpenGoalCall::begin_at_slot_offset_with_activated_binders(
-            shape,
-            owner,
-            advancing.call.callee_span,
-            advancing.call.call_site,
-            split_after,
-            Some(transcript),
-            occurrences,
-            frontier.store(),
-            tcx,
-        )?;
+        let mut call =
+            Self::open_connected_layer(&mut advancing, shape, split_after, frontier, tcx)?;
         stages.carried.append(&mut advancing.pending);
         call.macro_stages = Some(stages);
         let (_, _, publication) = frontier.publication_mut();
@@ -11071,6 +11875,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             advancing,
             remaining,
             split_after,
+            context_wait: _,
         } = layer;
         if advancing
             .call
@@ -11087,6 +11892,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                             advancing,
                             remaining,
                             split_after,
+                            context_wait: None,
                         },
                     )),
                 },
@@ -11160,6 +11966,185 @@ impl<'m> OrdinaryValueCursor<'m> {
                 },
             )));
         }
+        let mut context_wait = None;
+        // A whole universal expectation preserves the returned binder run.
+        // It can constrain earlier slots before pending operands finish.
+        // A pending equation installed at completion owns the same final
+        // layer, including when its expectation started as an open goal.
+        if remaining.is_empty()
+            && advancing.call.immediate_lambda.is_none()
+            && advancing.call.shape.specialization.is_none()
+            && let Some(target) = expected.as_ref()
+            && !matches!(
+                advancing.result.ty().as_type(),
+                crate::ast::Type::Goal { .. }
+            )
+            && super::type_contains_goal(advancing.result.ty().as_type())
+            && expected_forall_type(
+                frontier,
+                &OwnerBoundType::Retained {
+                    owner: advancing.destination,
+                    ty: advancing.result.clone(),
+                },
+                source.span(),
+                tcx,
+            )?
+            .is_some()
+        {
+            if advancing.pending_expected_result.is_some()
+                || expected_forall_type(frontier, target, source.span(), tcx)?.is_some()
+            {
+                let mut advancing = advancing;
+                advancing
+                    .pending_expected_result
+                    .get_or_insert_with(|| PendingExpectedResult::new(target.clone()));
+                let (_, _, publication) = frontier.publication_mut();
+                publication.record_position_type(
+                    advancing.call.call_site.span,
+                    advancing.result.clone(),
+                    tcx.in_scope_type_param_presentation(),
+                );
+                return Self::advance_single_layer_advancing_step(
+                    source, expected, advancing, mode, demand, frontier, tcx,
+                );
+            }
+            // A direct lambda can already own its contextual successor.
+            // Only extend a layer that is waiting solely on value operands.
+            if !advancing.pending.is_empty()
+                && advancing
+                    .pending
+                    .iter()
+                    .all(|pending| matches!(pending.role, PendingOrdinaryChildRole::Value))
+                && has_written_value_application(source)
+            {
+                let (store, owner, delta, _) = frontier.parts_mut();
+                let scoped = target.clone().into_scoped(owner, store, source.span())?;
+                let scoped = store.zonk_for_progress(delta, scoped, tcx)?;
+                let binders = tcx.in_scope_type_param_binders();
+                let aliases = tcx.binder_alias_ctx(&binders);
+                let (head, _) = super::aliases::unfold_and_qualify_state(
+                    scoped.ty().as_type(),
+                    &aliases,
+                    scoped.ty().identity_is_canonical(),
+                );
+                if let crate::ast::Type::Goal { goal, args, .. } = &head
+                    && args.is_empty()
+                {
+                    if mode.is_final_check()
+                        && let Some(wait) =
+                            store.completion_wait_for_goal(delta, *goal, source.span())?
+                    {
+                        RetainedCompletionWait::retain(&mut context_wait, wait);
+                    }
+                } else {
+                    let polymorphic = contains_structural_forall_with_aliases(
+                        scoped.ty().as_type(),
+                        &aliases,
+                        scoped.ty().identity_is_canonical(),
+                    );
+                    let projects_inputs = polymorphic
+                        && advancing.call.user_macro_transcript.as_ref().is_some_and(
+                            |transcript| {
+                                transcript.terminal_public_layer_ready()
+                                    && transcript.terminal_type_layer.as_ref().is_some_and(
+                                        |terminal| terminal.inference == TerminalInference::Natural,
+                                    )
+                            },
+                        );
+                    if !polymorphic || projects_inputs {
+                        // Select the type-only successor before trying to close
+                        // any operand whose annotation depends on its result.
+                        let returned =
+                            store.zonk_for_progress(delta, advancing.result.clone(), tcx)?;
+                        let callee = Synth::complete_scheme_interned(returned.ty().clone());
+                        let Some(preflight) = preflight_general_goal_call_layer(
+                            &callee,
+                            &[],
+                            EmptyCallMode::ResidualTypeApplication,
+                            tcx,
+                        )?
+                        else {
+                            return Err(non_function_call_error(&callee.ty, source.span(), tcx));
+                        };
+                        assert!(
+                            preflight.shape.result_is_pre_residual
+                                && !preflight.shape.has_value_layer
+                                && preflight.candidates.is_empty()
+                        );
+                        let mut advancing = advancing;
+                        let call = Self::open_connected_layer(
+                            &mut advancing,
+                            preflight.shape,
+                            split_after,
+                            frontier,
+                            tcx,
+                        )?;
+                        let site = call.call_site;
+                        frontier.publication_mut().2.record_contextual_call_split(
+                            site,
+                            split_after,
+                            (!projects_inputs).then_some(scoped),
+                        );
+                        let mut successor = begin_general_goal_call(
+                            source,
+                            frontier,
+                            call,
+                            Vec::new(),
+                            preflight.result_inferred_type_arg_suffix,
+                            None,
+                            (!projects_inputs).then(|| PendingExpectedResult::new(target.clone())),
+                            tcx,
+                        )?;
+                        if projects_inputs {
+                            // An earlier callback can need a type from the result
+                            // before the macro can run. Keep the terminal binders
+                            // independent until their implementation modes are known.
+                            let transcript = successor
+                                .call
+                                .user_macro_transcript
+                                .as_mut()
+                                .expect("terminal macro successor");
+                            transcript
+                                .terminal_type_layer
+                                .as_mut()
+                                .expect("terminal macro layer")
+                                .inference = TerminalInference::Synthesize;
+                            let terminal =
+                                transcript.layers.last().expect("recorded terminal layer");
+                            let slots = terminal
+                                .type_slots
+                                .iter()
+                                .flatten()
+                                .flat_map(|slot| super::goals::goal_refs(slot.ty().as_type()))
+                                .collect();
+                            Self::project_macro_equations(
+                                target,
+                                &successor.result,
+                                &slots,
+                                source.span(),
+                                frontier,
+                                tcx,
+                            )?;
+                        }
+                        successor.pending.append(&mut advancing.pending);
+                        frontier.publication_mut().2.record_position_type(
+                            site.span,
+                            successor.result.clone(),
+                            tcx.in_scope_type_param_presentation(),
+                        );
+                        return Self::advance_single_layer_advancing_step(
+                            source,
+                            expected,
+                            Box::new(successor),
+                            mode,
+                            demand,
+                            frontier,
+                            tcx,
+                        );
+                    }
+                }
+            }
+        }
         let declared_transition = advancing
             .call
             .immediate_lambda
@@ -11172,6 +12157,11 @@ impl<'m> OrdinaryValueCursor<'m> {
             frontier,
             advancing,
             mode,
+            if remaining.is_empty() {
+                demand.clone()
+            } else {
+                OrdinaryCompletionDemand::GoalFreeValue
+            },
             declared_transition,
             contextual_returned_forall_boundary,
             tcx,
@@ -11185,6 +12175,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                                 advancing,
                                 remaining,
                                 split_after,
+                                context_wait,
                             }),
                         ),
                     }),
@@ -11223,6 +12214,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                                     advancing,
                                     remaining,
                                     split_after,
+                                    context_wait: None,
                                 },
                                 mode,
                                 demand,
@@ -11360,15 +12352,20 @@ impl<'m> OrdinaryValueCursor<'m> {
                 crate::ast::Type::Forall { .. } => false,
                 // A polymorphic expectation preserves the entire result. No
                 // operand can expose a competing implicit type application.
-                crate::ast::Type::Goal { .. } => expected_forall_type(
-                    frontier,
-                    expected_result,
-                    selecting.call.call_site.span,
-                    tcx,
-                )?
-                .is_some_and(|ty| {
-                    !super::type_contains_goal(&ty) && !super::type_contains_infer(&ty)
-                }),
+                crate::ast::Type::Goal { .. } => {
+                    let span = selecting.call.call_site.span;
+                    let (store, owner, delta, _) = frontier.parts_mut();
+                    let ty = expected_result.clone().into_scoped(owner, store, span)?;
+                    let ty = store.zonk_for_progress(delta, ty, tcx)?;
+                    let expected = ty.ty().as_type();
+                    !super::type_contains_goal(expected)
+                        && !super::type_contains_infer(expected)
+                        && contains_structural_forall_with_aliases(
+                            expected,
+                            &tcx.binder_alias_ctx(&ambient_binders),
+                            ty.ty().identity_is_canonical(),
+                        )
+                }
                 _ => true,
             };
             if constrain_before_operands {
@@ -11645,6 +12642,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                     advancing: Box::new(advancing),
                     remaining: Vec::new(),
                     split_after,
+                    context_wait: None,
                 },
             ));
         }
@@ -11716,6 +12714,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                 advancing: Box::new(advancing),
                 remaining,
                 split_after,
+                context_wait: None,
             },
         ))
     }
@@ -12042,6 +13041,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             OrdinaryCallContinuation::AwaitingReturnedForall {
                 completed,
                 split_after,
+                context_wait: _,
             } => {
                 return Self::finish_selected_layer_step(
                     source,
@@ -12069,15 +13069,10 @@ impl<'m> OrdinaryValueCursor<'m> {
                     )
                     .map(OrdinaryDriverStep::Ready);
                 };
-                Box::new(AdvancingOrdinaryCall {
-                    result_context_available: false,
-                    call: completed.call,
-                    result: completed.result,
-                    result_inferred_type_arg_suffix: completed.result_inferred_type_arg_suffix,
-                    destination: frontier.owner(),
-                    pending: Vec::new(),
-                    pending_expected_result: Some(PendingExpectedResult::new(expected_equation)),
-                })
+                completed.resume_with_expected(
+                    frontier.owner(),
+                    PendingExpectedResult::new(expected_equation),
+                )
             }
         };
         Self::advance_single_layer_advancing_step(
@@ -12098,6 +13093,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             frontier,
             advancing,
             mode,
+            demand.clone(),
             None,
             Some(ContextualReturnedForallBoundary),
             tcx,
@@ -12148,6 +13144,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             source,
             None,
             &mut completed,
+            OrdinaryCompletionDemand::GoalFreeValue,
             frontier,
             tcx,
         )? {
@@ -12214,10 +13211,25 @@ impl<'m> OrdinaryValueCursor<'m> {
             )?;
             return Ok(advanced);
         }
+        if Self::await_terminal_context(expected.as_ref(), &completed, mode, frontier, tcx)? {
+            let split_after = completed.call.next_slot_offset();
+            return Ok(OrdinaryValueAdvance::pending(Self {
+                source,
+                expected,
+                planned: PlannedOrdinaryValue::Call(
+                    OrdinaryCallContinuation::AwaitingReturnedForall {
+                        completed,
+                        split_after,
+                        context_wait: None,
+                    },
+                ),
+            }));
+        }
         if let Some(successor) = Self::begin_ready_user_macro_terminal_public_layer(
             source,
             expected.clone(),
             &mut completed,
+            demand.clone(),
             frontier,
             tcx,
         )? {
@@ -12250,6 +13262,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                                 OrdinaryCallContinuation::AwaitingReturnedForall {
                                     completed,
                                     split_after,
+                                    context_wait: None,
                                 },
                             ),
                         }));
@@ -12358,7 +13371,7 @@ impl<'m> OrdinaryValueCursor<'m> {
         let PlannedUserMacroCallState::Completed {
             output,
             inferred_type_arg_suffix,
-            transcript,
+            mut transcript,
             expected_application,
             mut completion_wait,
         } = state
@@ -12374,6 +13387,17 @@ impl<'m> OrdinaryValueCursor<'m> {
             .as_ref()
             .expect("a completed macro call retains its prepared action");
 
+        if expected_application == UserMacroExpectedApplication::AfterExpansion {
+            Self::project_user_macro_inputs(
+                prepared,
+                &mut transcript,
+                expected.as_ref().expect("independent result has a target"),
+                &output,
+                source.span(),
+                frontier,
+                tcx,
+            )?;
+        }
         let expected_application = Self::retry_deferred_user_macro_expected(
             expected.as_ref(),
             &output,
@@ -12410,8 +13434,22 @@ impl<'m> OrdinaryValueCursor<'m> {
 
         let final_mode = mode.is_final_check();
         let proposal_mode = mode == frontier::FrontierMode::RelationProbe;
-        let mut blocking_wait = None;
-        let typed = {
+        let mut blocking_wait =
+            if final_mode && expected_application == UserMacroExpectedApplication::Deferred {
+                Self::deferred_macro_input_wait(
+                    expected.as_ref(),
+                    &output,
+                    prepared,
+                    &transcript,
+                    frontier,
+                    tcx,
+                )?
+            } else {
+                None
+            };
+        let typed = if blocking_wait.is_some() {
+            None
+        } else {
             let (store, _owner, delta, _publication) = frontier.parts_mut();
             let mut layers = Vec::with_capacity(transcript.layers.len());
             let mut pending = false;
@@ -12447,18 +13485,17 @@ impl<'m> OrdinaryValueCursor<'m> {
                         }
                         None if !final_mode => pending = true,
                         None => {
-                            let close = store.zonk_for_close(delta, slot.clone(), tcx).map_err(
-                                |_| {
-                                    let param = prepared.type_slot_param(layer_index, slot_index);
-                                    Error::type_(
-                                        source.span(),
-                                        format!(
-                                            "cannot infer type argument `[{}]` of this macro call",
-                                            param.name
-                                        ),
-                                    )
-                                },
-                            )?;
+                            let close =
+                                store
+                                    .zonk_for_close(delta, slot.clone(), tcx)
+                                    .map_err(|_| {
+                                        prepared.unresolved_type_slot(
+                                            layer_index,
+                                            slot_index,
+                                            source.span(),
+                                            false,
+                                        )
+                                    })?;
                             let wait = store
                                 .prepared_completion_wait(&close)?
                                 .expect("an open required macro input retains an ancestor blocker");
@@ -12554,6 +13591,8 @@ impl<'m> OrdinaryValueCursor<'m> {
             });
         };
 
+        transcript.check_implicit_terminal(prepared, frontier, tcx)?;
+        transcript.publish_open_split(expected.as_ref(), frontier, tcx)?;
         let output_is_closed = {
             let (store, _owner, delta, _publication) = frontier.parts_mut();
             store
@@ -12904,6 +13943,11 @@ impl<'m> OrdinaryValueCursor<'m> {
                 inferred_type_arg_suffix,
                 mut transcript,
             }) => {
+                let independent = transcript
+                    .terminal_type_layer
+                    .as_ref()
+                    .is_some_and(|layer| layer.inference == TerminalInference::Synthesize)
+                    && transcript.terminal_public_layer_fulfilled();
                 if transcript.terminal_public_layer_fulfilled() {
                     let prepared = action
                         .as_ref()
@@ -12912,6 +13956,8 @@ impl<'m> OrdinaryValueCursor<'m> {
                 }
                 let expected_application = if expected.is_none() {
                     UserMacroExpectedApplication::Absent
+                } else if independent {
+                    UserMacroExpectedApplication::AfterExpansion
                 } else if call_expected.is_some() {
                     UserMacroExpectedApplication::Applied
                 } else {
@@ -12947,6 +13993,132 @@ impl<'m> OrdinaryValueCursor<'m> {
             }
         };
         ResumedUserMacroCall::Continue(PlannedUserMacroCall { action, state })
+    }
+
+    // The result equation can be the only source for a required input,
+    // including a type shared with a value parameter. An open natural
+    // result alone never blocks the action that can supply it.
+    fn deferred_macro_input_wait(
+        expected: Option<&OwnerBoundType>,
+        output: &ScopedType,
+        action: &crate::pass::typecheck_full::PreparedUserMacroAction<'m>,
+        transcript: &UserMacroCallTranscript,
+        frontier: &mut impl OrdinaryFrontierReentry<'m>,
+        tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
+    ) -> Result<Option<super::goals::CompletionWait>, Error> {
+        let Some(wait) = expectation_wait(
+            expected.expect("deferred macro expectation"),
+            action.span(),
+            frontier,
+            tcx,
+        )?
+        else {
+            return Ok(None);
+        };
+        let (store, _, delta, _) = frontier.parts_mut();
+        // A fill can connect required inputs to the result even when
+        // their public slots are distinct. Other actions need a shared goal.
+        let direct = if action.schedule() == crate::ast::MacroSchedule::Fills {
+            None
+        } else {
+            let result = store.zonk_for_progress(delta, output.clone(), tcx)?;
+            Some(super::goals::goal_refs(result.ty().as_type()))
+        };
+        Self::required_macro_input_wait(action, transcript, store, delta, tcx, |goal| {
+            Ok(direct
+                .as_ref()
+                .is_none_or(|goals| goals.contains(&goal))
+                .then_some(wait))
+        })
+    }
+
+    fn required_macro_input_wait(
+        action: &crate::pass::typecheck_full::PreparedUserMacroAction<'m>,
+        transcript: &UserMacroCallTranscript,
+        store: &GoalStore,
+        delta: &GoalDelta,
+        tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
+        wait_for: impl Fn(
+            crate::ast::TypeGoalRef,
+        ) -> Result<Option<super::goals::CompletionWait>, Error>,
+    ) -> Result<Option<super::goals::CompletionWait>, Error> {
+        for (i, layer) in transcript.layers.iter().enumerate() {
+            for (j, slot) in layer.type_slots.iter().enumerate() {
+                let Some(slot) = slot else { continue };
+                if action.natural_type_slot_can_be_absent(i, j) {
+                    continue;
+                }
+                let input = store.zonk_for_progress(delta, slot.clone(), tcx)?;
+                for goal in super::goals::goal_refs(input.ty().as_type()) {
+                    if let Some(wait) = wait_for(goal)? {
+                        return Ok(Some(wait));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn project_user_macro_inputs(
+        action: &crate::pass::typecheck_full::PreparedUserMacroAction<'m>,
+        transcript: &mut UserMacroCallTranscript,
+        expected: &OwnerBoundType,
+        output: &ScopedType,
+        span: Span,
+        frontier: &mut impl OrdinaryFrontierReentry<'m>,
+        tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
+    ) -> Result<(), Error> {
+        let snapshot = {
+            let (store, owner, delta, _) = frontier.parts_mut();
+            let expected = expected.clone().into_scoped(owner, store, span)?;
+            EquationSnapshot::zonked(store, delta, output.clone(), expected, tcx)?
+        };
+        let context = transcript.result_context.get_or_insert_default();
+        let repeated = context
+            .projection
+            .as_ref()
+            .is_some_and(|previous| !previous.differs_from(&snapshot));
+        // Switching driver modes does not change the equation.
+        if repeated {
+            return Ok(());
+        }
+        context.projection = Some(snapshot);
+        // Preserve equations into open inputs, including required slots in
+        // the final group. Only an expansion-supplied result must be kept
+        // independent. Required slots are checked before either action runs.
+        let layer = transcript.public_layers - 1;
+        let natural = transcript.layers[layer]
+            .type_slots
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| action.type_slot_is_natural(layer, *index))
+            .filter_map(|(_, slot)| slot.as_ref())
+            .flat_map(|slot| super::goals::goal_refs(slot.ty().as_type()))
+            .collect();
+        Self::project_macro_equations(expected, output, &natural, span, frontier, tcx)
+    }
+
+    fn project_macro_equations(
+        expected: &OwnerBoundType,
+        output: &ScopedType,
+        natural: &std::collections::BTreeSet<crate::ast::TypeGoalRef>,
+        span: Span,
+        frontier: &mut impl OrdinaryFrontierReentry<'m>,
+        tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
+    ) -> Result<(), Error> {
+        let owner = frontier.owner();
+        let mut gather = frontier.begin_gather(span, tcx)?;
+        let store = frontier.store();
+        let actual = OwnerBoundType::Retained {
+            owner,
+            ty: output.clone(),
+        }
+        .into_scoped(gather.owner(), store, span)?;
+        let target = expected.clone().into_scoped(gather.owner(), store, span)?;
+        let target = store.zonk_for_progress(gather.delta_mut(), target, tcx)?;
+        store.constrain_macro_inputs(gather.delta_mut(), actual, target, natural, span, tcx)?;
+        frontier.close_gather(gather, tcx)?;
+        Ok(())
     }
 
     fn retry_deferred_user_macro_expected(
@@ -13079,10 +14251,22 @@ impl<'m> OrdinaryValueCursor<'m> {
                     action,
                     output,
                     inferred_type_arg_suffix,
-                    transcript,
+                    mut transcript,
                     mut expected_application,
                     mut projection,
+                    result_wait: _,
                 } => {
+                    if expected_application == UserMacroExpectedApplication::AfterExpansion {
+                        Self::project_user_macro_inputs(
+                            &action,
+                            &mut transcript,
+                            expected.as_ref().expect("independent result has a target"),
+                            &output,
+                            source.span(),
+                            frontier,
+                            tcx,
+                        )?;
+                    }
                     expected_application = projection.retry_expected_application(
                         expected.as_ref(),
                         &output,
@@ -13091,8 +14275,63 @@ impl<'m> OrdinaryValueCursor<'m> {
                         frontier,
                         tcx,
                     )?;
-                    let header_advance =
-                        projection.advance_declared_headers(action.span(), mode, frontier, tcx)?;
+                    // A written result argument can complete a macro early,
+                    // before its siblings have supplied the callback type.
+                    // Leave open outer inputs alone until the shared goals
+                    // are known. Never delay an expansion for its own result.
+                    let early = !mode.is_final_check() && !mode.executes_relation_actions();
+                    let peer_wait = if matches!(
+                        expected_application,
+                        UserMacroExpectedApplication::AfterExpansion
+                            | UserMacroExpectedApplication::Applied
+                    ) && (early
+                        || matches!(
+                            demand,
+                            OrdinaryCompletionDemand::PeerEvidence(_)
+                                | OrdinaryCompletionDemand::PeerComponents(_)
+                        )) {
+                        let (store, _, delta, _) = frontier.parts_mut();
+                        Self::required_macro_input_wait(
+                            &action,
+                            &transcript,
+                            store,
+                            delta,
+                            tcx,
+                            |goal| {
+                                let shared = match &demand {
+                                    OrdinaryCompletionDemand::PeerEvidence(peer) => *peer == goal,
+                                    OrdinaryCompletionDemand::PeerComponents(peers) => {
+                                        peers.iter().any(|(peer, _)| *peer == goal)
+                                    }
+                                    _ => false,
+                                };
+                                if early || shared {
+                                    store.completion_wait_for_goal(delta, goal, source.span())
+                                } else {
+                                    Ok(None)
+                                }
+                            },
+                        )?
+                    } else {
+                        None
+                    };
+                    // An explicit result hole can connect this callback to a
+                    // surrounding argument before that argument is visited.
+                    // Keep the marked action open until that context arrives.
+                    let pending_context =
+                        if early && expected_application == UserMacroExpectedApplication::Applied {
+                            let (store, _, delta, _) = frontier.parts_mut();
+                            store
+                                .try_zonk_goal_free(delta, output.clone(), tcx)?
+                                .is_none()
+                        } else {
+                            false
+                        };
+                    let header_advance = if peer_wait.is_some() || pending_context {
+                        fills::ProjectedHeaderAdvance::Pending
+                    } else {
+                        projection.advance_declared_headers(action.span(), mode, frontier, tcx)?
+                    };
                     if let fills::ProjectedHeaderAdvance::Callback(callback) = header_advance {
                         let fills::ProjectedCallback {
                             child,
@@ -13193,36 +14432,35 @@ impl<'m> OrdinaryValueCursor<'m> {
                             }),
                         });
                     }
-                    if matches!(header_advance, fills::ProjectedHeaderAdvance::Pending) {
-                        return Ok(OrdinaryDriverStep::Ready(OrdinaryValueAdvance::pending(
-                            Self {
-                                source,
-                                expected,
-                                planned: PlannedOrdinaryValue::UserMacro(PlannedUserMacroCall {
-                                    action: None,
-                                    state: PlannedUserMacroCallState::Fills(Box::new(
-                                        fills::MarkedCallState::completed(
-                                            action,
-                                            output,
-                                            inferred_type_arg_suffix,
-                                            transcript,
-                                            expected_application,
-                                            projection,
-                                        ),
-                                    )),
-                                }),
-                            },
-                        )));
-                    }
-                    if action_policy == OrdinaryActionPolicy::PreInput && mode.is_final_check() {
-                        projection.preflight_required_results(
+                    let mut result_wait = if mode.is_final_check()
+                        && expected_application == UserMacroExpectedApplication::Deferred
+                    {
+                        Self::deferred_macro_input_wait(
+                            expected.as_ref(),
+                            &output,
                             &action,
                             &transcript,
                             frontier,
                             tcx,
-                        )?;
-                    }
-                    match projection.advance_pre_inputs(source.span(), mode, frontier, tcx)? {
+                        )?
+                    } else if early {
+                        None
+                    } else {
+                        peer_wait
+                    };
+                    let input = if matches!(header_advance, fills::ProjectedHeaderAdvance::Pending)
+                    {
+                        fills::PreInputAdvance::Pending
+                    } else {
+                        projection.advance_pre_inputs(
+                            source.span(),
+                            mode,
+                            result_wait.is_some(),
+                            frontier,
+                            tcx,
+                        )?
+                    };
+                    let mut ready = match input {
                         fills::PreInputAdvance::Producer(request) => {
                             return Ok(projection.drive_producer(
                                 request,
@@ -13295,30 +14533,79 @@ impl<'m> OrdinaryValueCursor<'m> {
                                 }),
                             });
                         }
-                        fills::PreInputAdvance::Pending => {
-                            return Ok(OrdinaryDriverStep::Ready(OrdinaryValueAdvance::pending(
-                                Self {
-                                    source,
-                                    expected,
-                                    planned: PlannedOrdinaryValue::UserMacro(
-                                        PlannedUserMacroCall {
-                                            action: None,
-                                            state: PlannedUserMacroCallState::Fills(Box::new(
-                                                fills::MarkedCallState::completed(
-                                                    action,
-                                                    output,
-                                                    inferred_type_arg_suffix,
-                                                    transcript,
-                                                    expected_application,
-                                                    projection,
-                                                ),
-                                            )),
-                                        },
-                                    ),
-                                },
-                            )));
+                        fills::PreInputAdvance::Pending => false,
+                        fills::PreInputAdvance::Complete => true,
+                    };
+                    // A bare outer goal may help finish an input, but a
+                    // direct callback may leave its body result open for
+                    // the fill itself. Wait only for an actual blocker.
+                    let available_context = if ready
+                        && result_wait.is_some()
+                        && expected_application == UserMacroExpectedApplication::Deferred
+                        && projection.blocked_input(frontier, tcx)?.is_none()
+                    {
+                        result_wait.take()
+                    } else {
+                        None
+                    };
+                    if result_wait.is_none()
+                        && (ready || mode.is_final_check())
+                        && action.has_required_result()
+                    {
+                        match projection.preflight_required_results(
+                            mode,
+                            available_context,
+                            &action,
+                            &transcript,
+                            frontier,
+                            tcx,
+                        )? {
+                            fills::RequiredResults::Ready => {}
+                            fills::RequiredResults::Pending => ready = false,
+                            fills::RequiredResults::Waiting(wait) => result_wait = Some(wait),
                         }
-                        fills::PreInputAdvance::Complete => {}
+                    }
+                    if let Some(wait) = result_wait {
+                        let waiting = fills::MarkedCallState::completed(
+                            action,
+                            output,
+                            inferred_type_arg_suffix,
+                            transcript,
+                            expected_application,
+                            projection,
+                        )
+                        .waiting_for_result(wait);
+                        return Ok(OrdinaryDriverStep::Ready(OrdinaryValueAdvance::Waiting(
+                            Box::new(Self {
+                                source,
+                                expected,
+                                planned: PlannedOrdinaryValue::UserMacro(PlannedUserMacroCall {
+                                    action: None,
+                                    state: PlannedUserMacroCallState::Fills(Box::new(waiting)),
+                                }),
+                            }),
+                        )));
+                    }
+                    if !ready {
+                        return Ok(OrdinaryDriverStep::Ready(OrdinaryValueAdvance::pending(
+                            Self {
+                                source,
+                                expected,
+                                planned: PlannedOrdinaryValue::UserMacro(PlannedUserMacroCall {
+                                    action: None,
+                                    state: PlannedUserMacroCallState::Fills(Box::new(
+                                        fills::MarkedCallState::completed(
+                                            action,
+                                            output,
+                                            inferred_type_arg_suffix,
+                                            transcript,
+                                            expected_application,
+                                            projection,
+                                        ),
+                                    )),
+                                }),
+                            },
+                        )));
                     }
                     let open_independent_input = action_policy
                         == OrdinaryActionPolicy::IndependentCallback
@@ -13350,6 +14637,8 @@ impl<'m> OrdinaryValueCursor<'m> {
                             },
                         )));
                     }
+                    transcript.check_implicit_terminal(&action, frontier, tcx)?;
+                    transcript.publish_open_split(expected.as_ref(), frontier, tcx)?;
                     let (declared_inputs, frozen_residual) =
                         projection.declared_inputs(&action, &transcript, frontier, tcx)?;
                     projection.retain_transcript(transcript);
@@ -13412,7 +14701,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                     inferred_type_arg_suffix,
                     mut expected_application,
                 } => {
-                    expected_application = Self::retry_deferred_user_macro_expected(
+                    expected_application = projection.retry_expected_application(
                         expected.as_ref(),
                         &output,
                         expected_application,
@@ -13458,7 +14747,8 @@ impl<'m> OrdinaryValueCursor<'m> {
                             UserMacroExpectedApplication::Applied => {
                                 assert!(expected.is_some())
                             }
-                            UserMacroExpectedApplication::Deferred => {
+                            UserMacroExpectedApplication::Deferred
+                            | UserMacroExpectedApplication::AfterExpansion => {
                                 let expected = expected
                                     .as_ref()
                                     .expect("a deferred fills macro expectation lost its type");
@@ -13484,25 +14774,17 @@ impl<'m> OrdinaryValueCursor<'m> {
                         )));
                     }
                     let wants_parent =
-                        matches!(advance, fills::FillAdoptionAdvance::TerminalContext);
+                        matches!(advance, fills::FillAdoptionAdvance::TerminalContext)
+                            || adoption.terminal_wait.is_some();
                     let request = match advance {
                         fills::FillAdoptionAdvance::TerminalContext => {
                             let span = source.span();
                             let wait = if let Some(expected) = &expected {
-                                let (store, owner, delta, _) = frontier.parts_mut();
-                                let expected = expected.clone().into_scoped(owner, store, span)?;
-                                let expected = store.zonk_for_progress(delta, expected, tcx)?;
-                                match expected.ty().as_type() {
-                                    crate::ast::Type::Goal { goal, args, .. }
-                                        if args.is_empty() =>
-                                    {
-                                        store.completion_wait_for_goal(delta, *goal, span)?
-                                    }
-                                    _ => None,
-                                }
+                                expectation_wait(expected, span, frontier, tcx)?
                             } else {
                                 None
                             };
+
                             let Some(wait) = wait else {
                                 return Self::continue_projected_adoption_after_producer(
                                     source,
@@ -13714,6 +14996,23 @@ impl<'m> OrdinaryValueCursor<'m> {
             {
                 successor.cursor.expected.clone()
             }
+            // A projected header may contain a child-local goal. Keep
+            // its equation with an open caller slot pending until it can
+            // be committed without exporting that goal to a sibling.
+            _ if marked_projection.is_some()
+                && call
+                    .user_macro_transcript()
+                    .is_some_and(|t| t.terminal_type_layer.is_none()) =>
+            {
+                match &expected {
+                    Some(target)
+                        if expectation_wait(target, source.span(), frontier, tcx)?.is_some() =>
+                    {
+                        None
+                    }
+                    _ => expected.clone(),
+                }
+            }
             _ => expected.clone(),
         };
         let step = if marked_projection.is_some() {
@@ -13823,7 +15122,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                         call_expected.clone(),
                         OrdinaryCallContinuation::Successor(successor),
                         mode,
-                        demand,
+                        demand.clone(),
                         frontier,
                         tcx,
                     )?
@@ -13887,7 +15186,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                     call_expected.clone(),
                     call,
                     mode,
-                    demand,
+                    demand.clone(),
                     frontier,
                     tcx,
                 )?,
@@ -13898,7 +15197,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                 call_expected.clone(),
                 call,
                 mode,
-                demand,
+                demand.clone(),
                 frontier,
                 tcx,
             )?
@@ -13982,7 +15281,8 @@ impl<'m> OrdinaryValueCursor<'m> {
                 expected.is_some(),
                 "an applied macro expectation lost its cursor type"
             ),
-            UserMacroExpectedApplication::Deferred => {
+            UserMacroExpectedApplication::Deferred
+            | UserMacroExpectedApplication::AfterExpansion => {
                 let expected = expected.expect("a deferred macro expectation lost its cursor type");
                 assert!(
                     try_apply_expected_equation(
@@ -14226,6 +15526,7 @@ impl<'m> OrdinaryValueCursor<'m> {
         expected: Option<OwnerBoundType>,
         lambda: PlannedOrdinaryLambda<'m>,
         mode: frontier::FrontierMode,
+        demand: OrdinaryCompletionDemand,
         frontier: &mut frontier::ConnectedCallFrontier<'_, 'm>,
         tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
     ) -> Result<OrdinaryDriverStep<'m>, Error> {
@@ -14417,7 +15718,13 @@ impl<'m> OrdinaryValueCursor<'m> {
         Ok(OrdinaryDriverStep::Descend(OrdinaryDriverDescend {
             child: body,
             inherited_mode: mode,
-            demand: OrdinaryCompletionDemand::GoalFreeValue,
+            demand: if synthesized_without_context
+                && (expected.is_some() || demand == OrdinaryCompletionDemand::CallbackResult)
+            {
+                OrdinaryCompletionDemand::CallbackResult
+            } else {
+                OrdinaryCompletionDemand::GoalFreeValue
+            },
             handoff: OrdinaryDriverHandoff::Bridge {
                 bridge,
                 resume: Box::new(move |bridge, result, frontier, tcx| {
@@ -14603,7 +15910,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                     };
                     let value_param_types: Vec<_> =
                         value_param_types.iter().map(|ty| ty.ty().clone()).collect();
-                    let actual = super::synth::build_fn_type_from_body_type(
+                    let ty = super::synth::build_fn_type_from_body_type(
                         sig,
                         body_type,
                         &value_param_types,
@@ -14612,7 +15919,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                     );
                     let actual = lambda_frontier.store().scoped_type(
                         lambda_frontier.owner(),
-                        InternedType::fresh_canonical(actual),
+                        ty,
                         source.span(),
                     )?;
                     {
@@ -15084,6 +16391,7 @@ impl<'m> OrdinaryValueCursor<'m> {
         fn resume_frame<'m>(
             frame: OrdinaryDriverFrame<'m>,
             mut child: OpenOrdinaryChildAdvance<'m>,
+            child_demand: OrdinaryCompletionDemand,
             public_header_only: bool,
             frontier: &mut impl OrdinaryFrontierReentry<'m>,
             tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
@@ -15148,12 +16456,11 @@ impl<'m> OrdinaryValueCursor<'m> {
                             let closed = {
                                 let mut parent_frontier =
                                     frontier.ordinary_child_frontier(&mut parent);
-                                let destination = parent_frontier.owner();
-                                close_completed_ordinary_child(
+                                close_completed_driver_child(
                                     &mut parent_frontier,
                                     child,
                                     completed,
-                                    destination,
+                                    child_demand,
                                     tcx,
                                 )
                             };
@@ -15193,12 +16500,11 @@ impl<'m> OrdinaryValueCursor<'m> {
                             let closed = {
                                 let mut bridge_frontier =
                                     frontier.ordinary_child_frontier(bridge.innermost_mut());
-                                let destination = bridge_frontier.owner();
-                                close_completed_ordinary_child(
+                                close_completed_driver_child(
                                     &mut bridge_frontier,
                                     child,
                                     completed,
-                                    destination,
+                                    child_demand,
                                     tcx,
                                 )
                             };
@@ -15297,12 +16603,15 @@ impl<'m> OrdinaryValueCursor<'m> {
             >,
         >;
 
+        let mut yield_to_peers = false;
         loop {
             if resumed.is_none()
                 && (active.completion_wait
+                    || yield_to_peers
                     || active.next_mode.rank() > active.inherited_mode.rank())
             {
-                if !active.completion_wait {
+                let peer_wait = std::mem::take(&mut yield_to_peers);
+                if !active.completion_wait && !peer_wait {
                     let refreshed = active
                         .cursor
                         .as_mut()
@@ -15447,18 +16756,33 @@ impl<'m> OrdinaryValueCursor<'m> {
                         return Err(error);
                     }
                 }
+                let suspension = if active.completion_wait {
+                    OrdinarySuspension::Completion
+                } else if peer_wait {
+                    OrdinarySuspension::Peer
+                } else {
+                    OrdinarySuspension::Mode
+                };
                 let pending = OrdinaryChildContinuation {
                     child: active.child,
                     cursor: active
                         .cursor
                         .take()
                         .expect("a suspended driver child retains its cursor"),
-                    next_mode: active.next_mode,
-                    suspension: if active.completion_wait {
-                        OrdinarySuspension::Completion
+                    // The callback probe withholds actions with open inputs.
+                    // Once it exhausts its soft turns, resume those same
+                    // cursors under the producer's ordinary action policy
+                    // before deciding whether the caller must supply a type.
+                    next_mode: if matches!(suspension, OrdinarySuspension::Mode)
+                        && policy.actions == OrdinaryActionPolicy::IndependentCallback
+                        && active.inherited_mode == frontier::FrontierMode::RelationProbe
+                        && active.next_mode == frontier::FrontierMode::FinalPreflight
+                    {
+                        frontier::FrontierMode::ExpectedOnly
                     } else {
-                        OrdinarySuspension::Mode
+                        active.next_mode
                     },
+                    suspension,
                 };
                 if frames.is_empty() {
                     return Ok(OpenOrdinaryChildAdvance::Pending(pending));
@@ -15468,6 +16792,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                 let resumed_frame = resume_frame(
                     frame,
                     OpenOrdinaryChildAdvance::Pending(pending),
+                    active.demand,
                     child_policy.public_header_only,
                     frontier,
                     tcx,
@@ -15601,7 +16926,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                             ) {
                             OrdinaryCompletionDemand::PublicHeader
                         } else {
-                            active.demand
+                            active.demand.clone()
                         };
                         (*cursor).advance_step(
                             current,
@@ -15679,8 +17004,12 @@ impl<'m> OrdinaryValueCursor<'m> {
                     active.next_mode = next_mode;
                     active.inherited_mode = inherited_mode;
                     active.demand = if policy.public_header_only
-                        && demand == OrdinaryCompletionDemand::GoalFreeValue
-                    {
+                        && matches!(
+                            demand,
+                            OrdinaryCompletionDemand::GoalFreeValue
+                                | OrdinaryCompletionDemand::PeerEvidence(_)
+                                | OrdinaryCompletionDemand::PeerComponents(_)
+                        ) {
                         OrdinaryCompletionDemand::PublicHeader
                     } else {
                         demand
@@ -15703,7 +17032,19 @@ impl<'m> OrdinaryValueCursor<'m> {
                         active.cursor = Some(cursor);
                         continue;
                     }
+                    yield_to_peers = active.next_mode == frontier::FrontierMode::Final
+                        && matches!(
+                            active.demand,
+                            OrdinaryCompletionDemand::PeerEvidence(_)
+                                | OrdinaryCompletionDemand::PeerComponents(_)
+                        )
+                        && cursor.awaits_returned_forall();
                     active.cursor = Some(cursor);
+                    if yield_to_peers {
+                        // Keep the same result comparison in Final while
+                        // the enclosing call gathers evidence from siblings.
+                        continue;
+                    }
                     #[cfg(test)]
                     record_completion_work(|work| work.mode_advances += 1);
                     active.next_mode = active
@@ -15743,6 +17084,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                     let resumed_frame = resume_frame(
                         frame,
                         completed,
+                        active.demand,
                         child_policy.public_header_only,
                         frontier,
                         tcx,
@@ -16054,6 +17396,11 @@ impl<'m> OrdinaryValueCursor<'m> {
                                             *name_span,
                                             super::ResolvedBinderKind::Local,
                                         );
+                                        publication.record_position_type(
+                                            *name_span,
+                                            completed.scoped().clone(),
+                                            tcx.in_scope_type_param_presentation(),
+                                        );
                                     }
                                     if name != "_"
                                         && ty.as_ref().is_none_or(|annotation| {
@@ -16103,7 +17450,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             handoff: OrdinaryDriverHandoff::Current(Box::new(move |result, frontier, tcx| {
                 match result {
                     OrdinaryChildAdvance::Pending(body) => {
-                        if mode == frontier::FrontierMode::Final && !body.is_completion_wait() {
+                        if mode == frontier::FrontierMode::Final && !body.may_yield_at_final() {
                             unreachable!("a Let continuation remained pending after Final")
                         }
                         Ok(OrdinaryDriverStep::Ready(OrdinaryValueAdvance::pending(
@@ -16216,7 +17563,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             handoff: OrdinaryDriverHandoff::Current(Box::new(move |result, frontier, tcx| {
                 match result {
                     OrdinaryChildAdvance::Pending(body) => {
-                        if mode == frontier::FrontierMode::Final && !body.is_completion_wait() {
+                        if mode == frontier::FrontierMode::Final && !body.may_yield_at_final() {
                             unreachable!("a Sequence body remained pending after Final")
                         }
                         Ok(OrdinaryDriverStep::Ready(OrdinaryValueAdvance::pending(
@@ -16296,30 +17643,52 @@ impl<'m> OrdinaryValueCursor<'m> {
         frontier: &mut frontier::ConnectedCallFrontier<'_, 'm>,
         tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
     ) -> Result<Option<(OrdinaryChildContinuation<'m>, ScopedType)>, Error> {
-        let source = application_source.source;
-        let args = application_source.args();
-        let Some((header, result)) = fills::observed_application_header(
-            callee,
-            &call_arg_refs(args),
-            source.span(),
-            frontier,
-            tcx,
-        )?
-        else {
+        let span = application_source.source.span();
+        let Some(header) = fills::observed_application_header(callee, frontier, tcx)? else {
             return Ok(None);
         };
-        let expected_result = OwnerBoundType::Retained {
-            owner: frontier.owner(),
-            ty: result.clone(),
-        };
-        let application = Self::begin_computed_application(
+        // Select the written application once. Its actual slot occurrences
+        // determine the result even when the returned scheme has omissions.
+        let mut application = Self::begin_computed_application(
             application_source,
             Synth::value_interned(header.ty().clone())
                 .with_inferred_type_arg_suffix(callee.result_inferred_type_arg_suffix()),
-            Some(expected_result),
+            None,
             frontier,
             tcx,
         )?;
+        let PlannedOrdinaryValue::Call(OrdinaryCallContinuation::Selecting(selecting)) =
+            &application.cursor.planned
+        else {
+            unreachable!("a computed application opens on its first selection")
+        };
+        let result = fills::untouched_projected_selecting_result(selecting)
+            .expect("a newly opened application has no selected operands");
+        let result = if super::goals::goal_refs(result.as_type())
+            .iter()
+            .any(|goal| goal.owner() == application.child.owner())
+        {
+            let scoped = {
+                let mut child = frontier.ordinary_child_frontier(&mut application.child);
+                prepare_owner_bound_type(&mut child, result, span, tcx)?.into_scoped(
+                    child.owner(),
+                    child.store(),
+                    span,
+                )?
+            };
+            let export = frontier.reserve_parent_header_export(&application.child, scoped, span)?;
+            frontier.install_parent_header_export(&mut application.child, export, span, tcx)?
+        } else {
+            prepare_owner_bound_type(frontier, result, span, tcx)?.into_scoped(
+                frontier.owner(),
+                frontier.store(),
+                span,
+            )?
+        };
+        application.cursor.expected = Some(OwnerBoundType::Retained {
+            owner: frontier.owner(),
+            ty: result.clone(),
+        });
         Ok(Some((application, result)))
     }
 
@@ -16385,7 +17754,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                 Ok(OrdinaryDriverStep::Descend(OrdinaryDriverDescend {
                     child: application,
                     inherited_mode: mode,
-                    demand,
+                    demand: demand.clone(),
                     handoff: OrdinaryDriverHandoff::Bridge {
                         bridge: OrdinaryDriverBridge::Direct(callee_child),
                         resume: Box::new(move |bridge, application, frontier, tcx| {
@@ -16476,6 +17845,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                     pending_expected_result,
                 },
                 mode,
+                demand,
                 frontier,
                 tcx,
             );
@@ -16506,6 +17876,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                             pending_expected_result,
                         },
                         mode,
+                        demand,
                         frontier,
                         tcx,
                     ),
@@ -16555,6 +17926,7 @@ impl<'m> OrdinaryValueCursor<'m> {
         expected: Option<OwnerBoundType>,
         mut pair: PairedComputedCall<'m>,
         mode: frontier::FrontierMode,
+        demand: OrdinaryCompletionDemand,
         frontier: &mut frontier::ConnectedCallFrontier<'_, 'm>,
         tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
     ) -> Result<OrdinaryDriverStep<'m>, Error> {
@@ -16579,12 +17951,11 @@ impl<'m> OrdinaryValueCursor<'m> {
                 let OrdinaryChildAdvance::Complete(completed) = pair.application else {
                     unreachable!()
                 };
-                let destination = frontier.owner();
-                return close_completed_ordinary_child(
+                return close_completed_driver_child(
                     frontier,
                     pair.callee_child,
                     completed,
-                    destination,
+                    demand,
                     tcx,
                 )
                 .map(OrdinaryValueAdvance::Complete)
@@ -16764,7 +18135,25 @@ impl<'m> OrdinaryValueCursor<'m> {
                                             tcx,
                                         )?
                                     };
-                                    if let Some((application, result)) = paired {
+                                    if let Some((mut application, result)) = paired {
+                                        let mut pending_expected_result =
+                                            expected.clone().map(PendingExpectedResult::new);
+                                        if let Some(target) = &expected {
+                                            let ambient = tcx.in_scope_type_param_binders();
+                                            let (head, _) =
+                                                super::aliases::unfold_and_qualify_state(
+                                                    result.ty().as_type(),
+                                                    &tcx.binder_alias_ctx(&ambient),
+                                                    result.ty().identity_is_canonical(),
+                                                );
+                                            if matches!(head, crate::ast::Type::Forall { .. }) {
+                                                // The application must first check its written
+                                                // operand. It then owns the choice between the
+                                                // entire result and a type-only successor.
+                                                application.cursor.expected = Some(target.clone());
+                                                pending_expected_result = None;
+                                            }
+                                        }
                                         #[cfg(test)]
                                         update_ordinary_planning_work(|work| {
                                             work.paired_computed.created += 1
@@ -16788,8 +18177,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                                                         application,
                                                     ),
                                                     result,
-                                                    pending_expected_result: expected
-                                                        .map(PendingExpectedResult::new),
+                                                    pending_expected_result,
                                                 },
                                             ))),
                                             mode,
@@ -16903,7 +18291,7 @@ impl<'m> OrdinaryValueCursor<'m> {
             } => Ok(OrdinaryDriverStep::Descend(OrdinaryDriverDescend {
                 child: application,
                 inherited_mode: mode,
-                demand,
+                demand: demand.clone(),
                 handoff: OrdinaryDriverHandoff::Bridge {
                     bridge: OrdinaryDriverBridge::Direct(callee_child),
                     resume: Box::new(move |bridge, advance, frontier, tcx| {
@@ -16913,7 +18301,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                         match advance {
                             OrdinaryChildAdvance::Pending(application) => {
                                 if mode == frontier::FrontierMode::Final
-                                    && !application.is_completion_wait()
+                                    && !application.may_yield_at_final()
                                 {
                                     unreachable!(
                                         "a computed application remained pending after Final"
@@ -16935,12 +18323,11 @@ impl<'m> OrdinaryValueCursor<'m> {
                                 )))
                             }
                             OrdinaryChildAdvance::Complete(completed) => {
-                                let destination = frontier.owner();
-                                close_completed_ordinary_child(
+                                close_completed_driver_child(
                                     frontier,
                                     callee_child,
                                     completed,
-                                    destination,
+                                    demand,
                                     tcx,
                                 )
                                 .map(OrdinaryValueAdvance::Complete)
@@ -17050,7 +18437,7 @@ impl<'m> OrdinaryValueCursor<'m> {
                 )?,
             }
         };
-        let (annotation, imports, aliases) =
+        let (prepared_annotation, imports, aliases) =
             crate::pass::typecheck_full::prepare_literal_annotation(
                 self.source.site(),
                 &resolved.ty,
@@ -17064,9 +18451,13 @@ impl<'m> OrdinaryValueCursor<'m> {
         if let Some(plan) = constructor_plan {
             publication.record_comptime_literal(self.source.site(), plan);
         }
+        if let Some(written) = annotation {
+            super::types::stage_validated_nominal_type_binders(written, tcx, publication);
+            super::types::stage_validated_type_parameters(written, tcx, publication);
+        }
         publication.record_literal_resolution(
             self.source.site(),
-            annotation,
+            prepared_annotation,
             resolved.numeric_value,
         );
         publication.record_prime_requalification_bindings(imports, aliases);
@@ -17428,6 +18819,16 @@ fn prepare_ordinary_lambda_header<'m>(
                             expected
                                 .clone()
                                 .into_scoped(owner, store, param.meta.span)?;
+                        // A parameter can be a written let binder after a
+                        // sequence or existential opening lowers to a callback.
+                        #[cfg(feature = "lsp")]
+                        if param.ty.is_none() {
+                            publication.record_position_type(
+                                param.meta.span,
+                                resolved.clone(),
+                                tcx.in_scope_type_param_presentation(),
+                            );
+                        }
                         publication.record_fn_param_type(source.site(), value_index, resolved);
                     }
                 }
@@ -17679,7 +19080,7 @@ fn prepare_owner_bound_type_at_prefix<'m>(
     };
     Ok(OwnerBoundType::Retained {
         owner,
-        ty: retained,
+        ty: retained.preserving_requirement_from(&ty),
     })
 }
 
@@ -18409,13 +19810,14 @@ fn advance_path_unit_goal_call<'m>(
     let owner = frontier.owner();
     let mut prepared_values = Vec::with_capacity(values.len());
     for (index, value) in values.into_iter().enumerate() {
-        let expected = call.next_expected(index, tcx);
+        let is_last = index + 1 == call.shape.value_args.len();
+        let expected = call.next_expected(is_last, tcx);
         #[cfg(feature = "lsp")]
         if tcx.env.typecheck_scope.collects_refactoring_facts() {
             use crate::pass::typecheck_full::{
                 CallArgumentRole, CallPresentationFact, CallValueProjection,
             };
-            let projection = if index + 1 == call.shape.value_args.len() {
+            let projection = if is_last {
                 CallValueProjection::Tail { first: index }
             } else {
                 CallValueProjection::Range {
@@ -18465,7 +19867,8 @@ fn advance_path_unit_goal_call<'m>(
         }
         let value_layer_consumed = call.shape.has_implicit_unit_value();
         if let Some(transcript) = call.user_macro_transcript.as_mut() {
-            transcript.layers.push(UserMacroCallTranscriptLayer {
+            transcript.record_layer(UserMacroCallTranscriptLayer {
+                implicit_terminal: false,
                 type_slots,
                 sources: Vec::new(),
                 value_layer_consumed,
@@ -18675,7 +20078,8 @@ fn begin_general_goal_call<'m>(
             && (!prepared_values.is_empty()
                 || accepts_zero_value_args(&call.remaining_param.solver, &tcx.env.alias_ctx()));
         if let Some(transcript) = call.user_macro_transcript.as_mut() {
-            transcript.layers.push(UserMacroCallTranscriptLayer {
+            transcript.record_layer(UserMacroCallTranscriptLayer {
+                implicit_terminal: false,
                 type_slots,
                 value_layer_consumed,
                 sources,
@@ -18877,6 +20281,7 @@ struct GeneralGoalCallDriverState<'m> {
     remaining: std::collections::VecDeque<PendingOrdinaryCallChild<'m>>,
     deferred_non_evidence: Vec<PendingOrdinaryCallChild<'m>>,
     prioritize_contextual_returned_forall: bool,
+    shared_goals: SharedOperandGoals,
 }
 
 #[cfg(feature = "surface")]
@@ -18967,10 +20372,16 @@ fn try_apply_pending_expected_result<'m>(
             &aliases,
             expected.ty().identity_is_canonical(),
         );
-        if !matches!(
-            want,
-            crate::ast::Type::Forall { .. } | crate::ast::Type::Goal { .. }
-        ) {
+        // An unsolved outer slot can still become a monomorphic use.
+        // Linking it to the immediate result now would let a later
+        // sibling specialize an operand before this call has had a
+        // chance to return the whole scheme.
+        if !contains_structural_forall_with_aliases(
+            expected.ty().as_type(),
+            &aliases,
+            expected.ty().identity_is_canonical(),
+        ) && !matches!(&want, crate::ast::Type::Goal { args, .. } if !args.is_empty())
+        {
             let (head, _) = super::aliases::unfold_and_qualify_state(
                 returned.ty().as_type(),
                 &aliases,
@@ -18985,10 +20396,18 @@ fn try_apply_pending_expected_result<'m>(
                 && let crate::ast::Type::Goal { goal, args, .. } = head
                 && args.is_empty()
             {
+                // An unbound slot gives a blocked child no new evidence.
+                // Let the wrapper relay the wait until the caller can
+                // actually supply a type.
+                if matches!(want, crate::ast::Type::Goal { .. }) {
+                    return Ok(false);
+                }
                 let mut requests = false;
                 for pending in &advancing.pending {
                     let child = &pending.child;
-                    if child.requests_result_context(store, span, tcx, |needed| needed == goal)? {
+                    if child.requests_result_context(store, span, tcx, |needed| needed == goal)?
+                        || child.fixes_result_head(store, goal, tcx)?
+                    {
                         requests = true;
                         break;
                     }
@@ -19100,6 +20519,8 @@ fn instantiated_immediate_lambda_residuals<'m>(
         "an immediate lambda lost one declared-layer instantiation"
     );
     let mut actual_body = actual.ty().clone_type();
+    let mut origin = actual.ty().requirement_source().cloned();
+    let current = argument_origins(&call.shape.binders, &call.shape.type_args, tcx);
     let mut identity_canonical = actual.ty().identity_is_canonical();
     let mut residuals = Vec::with_capacity(immediate.selected_layers.len() + 1);
 
@@ -19134,7 +20555,8 @@ fn instantiated_immediate_lambda_residuals<'m>(
             );
         }
         identity_canonical &= result_canonical;
-        for source_binder in binders {
+        let mut protected = tcx.in_scope_type_param_binders();
+        for (index, source_binder) in binders.iter().enumerate() {
             let crate::ast::Type::Forall { param, body, .. } = actual_body else {
                 unreachable!("an immediate lambda result lost a declared type-binder layer")
             };
@@ -19147,6 +20569,21 @@ fn instantiated_immediate_lambda_residuals<'m>(
                 .get(call.owner, &source_binder.name)
                 .expect("an opened immediate call has one replacement per current binder");
             identity_canonical &= replacement.identity_is_canonical();
+            protected.insert(param.name.clone());
+            let argument = if let Some(completed) = immediate.selected_layers.get(ordinal) {
+                &completed.argument_sources[index]
+            } else {
+                &current[index].1
+            };
+            origin = origin.as_ref().and_then(|src| {
+                declared_requirement(
+                    src,
+                    &body,
+                    &[(&param.name, argument.clone())],
+                    &tcx.binder_alias_ctx(&protected),
+                    identity_canonical,
+                )
+            });
             let mut substitution = HashMap::new();
             substitution.insert(param.name, replacement.clone_type());
             actual_body = subst_type(&body, &substitution);
@@ -19162,9 +20599,11 @@ fn instantiated_immediate_lambda_residuals<'m>(
         };
         actual_body = *ret;
         identity_canonical = head_canonical;
+        origin = origin.and_then(|src| src.project(RequirementSlot::Result));
         let residual = prepare_owner_bound_type(
             frontier,
-            InternedType::fresh_with_identity(actual_body.clone(), identity_canonical),
+            InternedType::fresh_with_identity(actual_body.clone(), identity_canonical)
+                .with_requirement_source(origin.clone()),
             call.call_site.span,
             tcx,
         )?;
@@ -19280,9 +20719,15 @@ fn completed_immediate_contextual_returned_forall<'m>(
         &aliases,
         expected.ty().identity_is_canonical(),
     );
-    Ok((!matches!(expected_head, crate::ast::Type::Forall { .. })
-        && !matches!(expected_head, crate::ast::Type::Goal { args, .. } if args.is_empty()))
-    .then_some(returned))
+    Ok(
+        (!matches!(expected_head, crate::ast::Type::Goal { args, .. } if args.is_empty())
+            && !contains_structural_forall_with_aliases(
+                expected.ty().as_type(),
+                &aliases,
+                expected.ty().identity_is_canonical(),
+            ))
+        .then_some(returned),
+    )
 }
 
 #[cfg(feature = "surface")]
@@ -19537,6 +20982,7 @@ fn advance_immediate_lambda_body_driver<'m>(
         None,
         planned,
         mode,
+        OrdinaryCompletionDemand::GoalFreeValue,
         frontier,
         tcx,
     )?;
@@ -19557,11 +21003,87 @@ fn advance_immediate_lambda_body_driver<'m>(
     )
 }
 
+/// Which open operand slots can receive evidence from a peer and where
+/// the final specialization must be checked. A whole result may itself
+/// specialize after a wrapper consumed an independently supplied scheme.
+/// A component of a structured result must instead await its own type.
 #[cfg(feature = "surface")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OperandPeer {
+    Sibling,
+    WholeResult(crate::ast::TypeGoalRef),
+    ResultComponent,
+}
+
+#[cfg(feature = "surface")]
+type SharedOperandGoals = std::collections::BTreeMap<crate::ast::TypeGoalRef, OperandPeer>;
+
+#[cfg(feature = "surface")]
+fn shared_operand_goals<'m>(
+    call: &AdvancingOrdinaryCall<'m>,
+    demand: OrdinaryCompletionDemand,
+    frontier: &mut frontier::ConnectedCallFrontier<'_, 'm>,
+    tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
+) -> Result<SharedOperandGoals, Error> {
+    let mut shared = SharedOperandGoals::new();
+    if call.pending.is_empty() {
+        return Ok(shared);
+    }
+    let (store, owner, delta, _) = frontier.parts_mut();
+    if let OrdinaryCompletionDemand::PeerComponents(components) = demand {
+        for &(goal, peer) in components.iter() {
+            let slot = store.scoped_goal_at(goal, Vec::new(), owner, call.call.call_site.span)?;
+            let slot = store.zonk_for_progress(delta, slot, tcx)?;
+            // A call's argument group may carry the entire result through
+            // one component. Preserve that target across the group.
+            if let OperandPeer::WholeResult(_) = peer
+                && let crate::ast::Type::Goal { goal, args, .. } = slot.ty().as_type()
+                && args.is_empty()
+            {
+                shared.insert(*goal, peer);
+            } else {
+                for target in super::goals::goal_refs(slot.ty().as_type()) {
+                    shared.insert(target, OperandPeer::ResultComponent);
+                }
+            }
+        }
+    } else if matches!(demand, OrdinaryCompletionDemand::PeerEvidence(_)) {
+        let result = store.zonk_for_progress(delta, call.result.clone(), tcx)?;
+        if let OrdinaryCompletionDemand::PeerEvidence(outer) = demand
+            && let crate::ast::Type::Goal { goal, args, .. } = result.ty().as_type()
+            && args.is_empty()
+        {
+            shared.insert(*goal, OperandPeer::WholeResult(outer));
+        } else {
+            for goal in super::goals::goal_refs(result.ty().as_type()) {
+                shared.insert(goal, OperandPeer::ResultComponent);
+            }
+        }
+    }
+    if call.pending.len() > 1 {
+        let mut seen = std::collections::BTreeSet::new();
+        for pending in &call.pending {
+            if matches!(pending.role, PendingOrdinaryChildRole::Value)
+                && let Some(expected) = pending.child.current_expectation(store, tcx)?
+            {
+                for goal in super::goals::goal_refs(expected.ty().as_type()) {
+                    if !seen.insert(goal) {
+                        shared.entry(goal).or_insert(OperandPeer::Sibling);
+                    }
+                }
+            }
+        }
+    }
+    Ok(shared)
+}
+
+#[cfg(feature = "surface")]
+#[allow(clippy::too_many_arguments)] // Each step relays both the frontier mode and the caller's result demand.
 fn advance_general_goal_call_mode_driver<'m>(
     frontier: &mut frontier::ConnectedCallFrontier<'_, 'm>,
     mut advancing: Box<AdvancingOrdinaryCall<'m>>,
     mode: frontier::FrontierMode,
+    demand: OrdinaryCompletionDemand,
     declared_transition: Option<DeclaredValueTransition>,
     contextual_returned_forall_boundary: Option<ContextualReturnedForallBoundary>,
     tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
@@ -19612,6 +21134,11 @@ fn advance_general_goal_call_mode_driver<'m>(
             )?;
         }
     }
+    let shared_goals = if mode.is_final_check() || mode.executes_relation_actions() {
+        shared_operand_goals(&advancing, demand, frontier, tcx)?
+    } else {
+        SharedOperandGoals::new()
+    };
     let prioritize_contextual_returned_forall = advancing.pending.iter().any(|pending| {
         matches!(
             pending.role,
@@ -19631,11 +21158,153 @@ fn advance_general_goal_call_mode_driver<'m>(
             remaining,
             deferred_non_evidence: Vec::new(),
             prioritize_contextual_returned_forall,
+            shared_goals,
         },
         frontier,
         tcx,
         next,
     )
+}
+
+// A call can pass an operand's entire result through another type parameter.
+// Promote only a rigid head. A leading forall still needs a decision about
+// specialization, and a bare goal supplies no shape to a sibling.
+#[cfg(feature = "surface")]
+fn rigid_peer_header<'m>(
+    child: &mut OrdinaryChildContinuation<'m>,
+    frontier: &mut frontier::ConnectedCallFrontier<'_, 'm>,
+    tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
+) -> Result<Option<ScopedType>, Error> {
+    let span = child.cursor.source.span();
+    let mut local = frontier.ordinary_child_frontier(&mut child.child);
+    let header = if let PlannedOrdinaryValue::Let(LetContinuation::Body { body, .. })
+    | PlannedOrdinaryValue::Sequence(SequenceContinuation::Body(body)) =
+        child.cursor.planned.observed_mut()
+    {
+        // A completed prefix has no more inference decisions. Its tail is
+        // still owned by the block and crosses that boundary like a call.
+        rigid_peer_header(body, &mut local, tcx)?
+    } else if let PlannedOrdinaryValue::Lambda(PlannedOrdinaryLambda {
+        retained_binders,
+        state:
+            OrdinaryLambdaState::Body {
+                lambda_owners,
+                body,
+                selection:
+                    OrdinaryLambdaSelection::Synthesizing {
+                        annotated_return: None,
+                    }
+                    | OrdinaryLambdaSelection::Check { .. },
+                value_param_types,
+                ..
+            },
+        ..
+    }) = child.cursor.planned.observed_mut()
+    {
+        let crate::ast::Expr::FnExpr { sig, .. } = child.cursor.source else {
+            unreachable!("a lambda keeps its signature")
+        };
+        if !retained_binders.is_empty() || lambda_owners.owners.len() != 1 {
+            return Ok(None);
+        }
+        let owner = lambda_owners.innermost_mut();
+        let mut inner = local.ordinary_child_frontier(owner);
+        let Some(result) = rigid_peer_header(body, &mut inner, tcx)? else {
+            return Ok(None);
+        };
+        let parameters: Vec<_> = value_param_types.iter().map(|p| p.ty().clone()).collect();
+        let ty = super::synth::build_fn_type_from_body_type(
+            sig,
+            result.ty().clone(),
+            &parameters,
+            span,
+            tcx,
+        );
+        let header = inner.store().scoped_type(inner.owner(), ty, span)?;
+        let export = local.reserve_parent_header_export(owner, header, span)?;
+        Some(local.install_parent_header_export(owner, export, span, tcx)?)
+    } else {
+        fills::observed_cursor_header_result(&mut child.cursor, &mut local, tcx)?
+    };
+    let Some(header) = header else {
+        return Ok(None);
+    };
+    let (store, _, delta, _) = local.parts_mut();
+    let header = store.zonk_for_progress(delta, header, tcx)?;
+    let binders = tcx.in_scope_type_param_binders();
+    let (head, _) = super::aliases::unfold_and_qualify_state(
+        header.ty().as_type(),
+        &tcx.binder_alias_ctx(&binders),
+        header.ty().identity_is_canonical(),
+    );
+    if matches!(
+        head,
+        crate::ast::Type::Goal { .. }
+            | crate::ast::Type::Infer { .. }
+            | crate::ast::Type::Forall { .. }
+    ) {
+        return Ok(None);
+    }
+    let export = frontier.reserve_parent_header_export(&child.child, header, span)?;
+    frontier
+        .install_parent_header_export(&mut child.child, export, span, tcx)
+        .map(Some)
+}
+
+// Compare partial results in the scope that owns their common slot.
+#[cfg(feature = "surface")]
+fn join_peer_results<'m>(
+    operands: &mut [PendingOrdinaryCallChild<'m>],
+    frontier: &mut frontier::ConnectedCallFrontier<'_, 'm>,
+    tcx: &mut TypeCtx<'m, '_, crate::ast::Lowered>,
+) -> Result<(), Error> {
+    if operands.len() < 2 {
+        return Ok(());
+    }
+    use super::goals::ScopedTypeEdge;
+    let mut groups = std::collections::BTreeMap::new();
+    for pending in operands {
+        let child = &mut pending.child;
+        if !child.awaits_peer() {
+            continue;
+        }
+        let Some(mut expected) = child.current_expectation(frontier.store(), tcx)? else {
+            continue;
+        };
+        let span = child.cursor.source.span();
+        let Some(mut header) = rigid_peer_header(child, frontier, tcx)? else {
+            continue;
+        };
+        // For a shared callback result the parameter types can differ.
+        // Compare only what is required to occupy the same result slot.
+        while let Some(result) = expected.projected_structural_child(ScopedTypeEdge::FunctionReturn)
+        {
+            let Some(actual) = header.projected_structural_child(ScopedTypeEdge::FunctionReturn)
+            else {
+                break;
+            };
+            expected = result;
+            header = actual;
+        }
+        let crate::ast::Type::Goal { goal, args, .. } = expected.ty().as_type() else {
+            continue;
+        };
+        if !args.is_empty() {
+            continue;
+        }
+        if let Some(target) = groups.get(goal) {
+            try_apply_expected_equation(frontier, header, target, span, tcx)?;
+        } else {
+            groups.insert(
+                *goal,
+                OwnerBoundType::Retained {
+                    owner: frontier.owner(),
+                    ty: header,
+                },
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cfg(feature = "surface")]
@@ -19657,12 +21326,78 @@ fn advance_general_goal_call_driver_pending<'m>(
             state.deferred_non_evidence.push(pending_child);
             continue;
         }
-        let PendingOrdinaryCallChild { child, role } = pending_child;
+        let PendingOrdinaryCallChild { mut child, role } = pending_child;
         let evidence_span = child.cursor.source.span();
+        let mut demand = OrdinaryCompletionDemand::GoalFreeValue;
+        let mut relay_wait = false;
+        if matches!(role, PendingOrdinaryChildRole::Value)
+            && !state.shared_goals.is_empty()
+            && let Some(expected) = child.current_expectation(frontier.store(), tcx)?
+        {
+            let ty = expected.ty().as_type();
+            if let crate::ast::Type::Goal { goal, args, .. } = ty
+                && args.is_empty()
+            {
+                if let Some(peer) = state.shared_goals.get(goal) {
+                    let target = match peer {
+                        OperandPeer::WholeResult(outer) => *outer,
+                        OperandPeer::Sibling | OperandPeer::ResultComponent => *goal,
+                    };
+                    demand = OrdinaryCompletionDemand::PeerEvidence(target);
+                    relay_wait = !matches!(peer, OperandPeer::Sibling);
+                }
+            } else {
+                let mut components = Vec::new();
+                for goal in super::goals::goal_refs(ty) {
+                    if let Some(peer) = state.shared_goals.get(&goal) {
+                        components.push((goal, *peer));
+                        relay_wait |= !matches!(peer, OperandPeer::Sibling);
+                    }
+                }
+                if !components.is_empty() {
+                    demand = OrdinaryCompletionDemand::PeerComponents(components.into());
+                }
+            }
+        }
+        // Preserve a lambda whose body still needs a shared result type.
+        // The owning call retries deferred operands once after its siblings.
+        if state.mode.is_final_check()
+            && matches!(
+                demand,
+                OrdinaryCompletionDemand::PeerComponents(_)
+                    | OrdinaryCompletionDemand::PeerEvidence(_)
+            )
+            && matches!(
+                child.cursor.planned.observed(),
+                PlannedOrdinaryValue::Lambda(_)
+            )
+        {
+            let partial = matches!(
+                child.cursor.planned.observed(),
+                PlannedOrdinaryValue::Lambda(PlannedOrdinaryLambda {
+                    state: OrdinaryLambdaState::Body { .. },
+                    ..
+                })
+            );
+            if (!relay_wait && partial)
+                || child.requests_result_context(frontier.store(), evidence_span, tcx, |goal| {
+                    state.shared_goals.contains_key(&goal)
+                })?
+            {
+                child.suspension = OrdinarySuspension::Peer;
+                let peer = PendingOrdinaryCallChild { child, role };
+                if relay_wait {
+                    state.pending.push(peer);
+                } else {
+                    state.deferred_non_evidence.push(peer);
+                }
+                continue;
+            }
+        }
         return Ok(OrdinaryDriverStep::Descend(OrdinaryDriverDescend {
             child,
             inherited_mode: state.mode,
-            demand: OrdinaryCompletionDemand::GoalFreeValue,
+            demand,
             handoff: OrdinaryDriverHandoff::Current(Box::new(move |result, frontier, tcx| {
                 match result {
                     OrdinaryChildAdvance::Complete(output) => {
@@ -19734,8 +21469,40 @@ fn advance_general_goal_call_driver_pending<'m>(
                                 inferred_type_arg_suffix;
                         }
                     }
-                    OrdinaryChildAdvance::Pending(child) => {
-                        state.pending.push(PendingOrdinaryCallChild { child, role });
+                    OrdinaryChildAdvance::Pending(mut child) => {
+                        let defer = child.awaits_peer() && !relay_wait;
+                        if relay_wait
+                            && child.awaits_peer()
+                            && let Some(expected) =
+                                child.current_expectation(frontier.store(), tcx)?
+                            && let crate::ast::Type::Goal { goal, args, .. } =
+                                expected.ty().as_type()
+                            && args.is_empty()
+                            && matches!(
+                                state.shared_goals.get(goal),
+                                Some(OperandPeer::WholeResult(_) | OperandPeer::ResultComponent)
+                            )
+                            && let Some(header) = rigid_peer_header(&mut child, frontier, tcx)?
+                        {
+                            let target = child
+                                .cursor
+                                .expected
+                                .as_ref()
+                                .expect("the waiting operand has a target");
+                            try_apply_expected_equation(
+                                frontier,
+                                header,
+                                target,
+                                evidence_span,
+                                tcx,
+                            )?;
+                        }
+                        let next = PendingOrdinaryCallChild { child, role };
+                        if defer {
+                            state.deferred_non_evidence.push(next);
+                        } else {
+                            state.pending.push(next);
+                        }
                     }
                 }
                 advance_general_goal_call_driver_pending(state, frontier, tcx, next)
@@ -19745,10 +21512,11 @@ fn advance_general_goal_call_driver_pending<'m>(
     }
     state.advancing.pending = std::mem::take(&mut state.pending);
     if state.advancing.pending.iter().any(|pending| {
-        matches!(
-            pending.role,
-            PendingOrdinaryChildRole::ContextualReturnedForall
-        )
+        pending.child.awaits_peer()
+            || matches!(
+                pending.role,
+                PendingOrdinaryChildRole::ContextualReturnedForall
+            )
     }) {
         state
             .advancing
@@ -19760,6 +21528,7 @@ fn advance_general_goal_call_driver_pending<'m>(
             tcx,
         );
     }
+    join_peer_results(&mut state.deferred_non_evidence, frontier, tcx)?;
     let GeneralGoalCallDriverState {
         advancing,
         mode,
@@ -19771,6 +21540,7 @@ fn advance_general_goal_call_driver_pending<'m>(
         remaining,
         deferred_non_evidence,
         prioritize_contextual_returned_forall,
+        shared_goals,
     } = state;
     debug_assert!(pending.is_empty() && remaining.is_empty());
     advance_immediate_lambda_body_driver(
@@ -19796,6 +21566,7 @@ fn advance_general_goal_call_driver_pending<'m>(
                     remaining: deferred_non_evidence.into(),
                     deferred_non_evidence: Vec::new(),
                     prioritize_contextual_returned_forall,
+                    shared_goals,
                 },
                 frontier,
                 tcx,
@@ -19852,6 +21623,27 @@ fn advance_general_goal_call_driver_after_immediate<'m>(
     advance_general_goal_call_driver_deferred(state, newly_initial, frontier, tcx, next)
 }
 
+/// A structured result may contain local goals that cannot escape to the
+/// caller. Wait on its still-open expectation instead of exporting those goals.
+#[cfg(feature = "surface")]
+fn expectation_wait<'m>(
+    expected: &OwnerBoundType,
+    span: Span,
+    frontier: &mut impl OrdinaryFrontierReentry<'m>,
+    tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
+) -> Result<Option<super::goals::CompletionWait>, Error> {
+    let (store, owner, delta, _) = frontier.parts_mut();
+    let expected = expected.clone().into_scoped(owner, store, span)?;
+    let expected = store.zonk_for_progress(delta, expected, tcx)?;
+    let crate::ast::Type::Goal { goal, args, .. } = expected.ty().as_type() else {
+        return Ok(None);
+    };
+    if !args.is_empty() {
+        return Ok(None);
+    }
+    store.completion_wait_for_goal(delta, *goal, span)
+}
+
 /// Keep the request at the equation that actually consumes the surrounding
 /// type. A wrapper relays a child’s wait only when its goal occurs in the
 /// public result, including under a function or product constructor.
@@ -19865,18 +21657,10 @@ fn retained_result_context_wait<'m>(
         return Ok(None);
     };
     let span = advancing.call.call_site.span;
-    let (store, owner, delta, _) = frontier.parts_mut();
-    let expected = equation.expected.clone().into_scoped(owner, store, span)?;
-    let expected = store.zonk_for_progress(delta, expected, tcx)?;
-    let crate::ast::Type::Goal { goal, args, .. } = expected.ty().as_type() else {
+    let Some(wait) = expectation_wait(&equation.expected, span, frontier, tcx)? else {
         return Ok(None);
     };
-    if !args.is_empty() {
-        return Ok(None);
-    }
-    let Some(wait) = store.completion_wait_for_goal(delta, *goal, span)? else {
-        return Ok(None);
-    };
+    let (store, _, delta, _) = frontier.parts_mut();
     let returned = store.zonk_for_progress(delta, advancing.result.clone(), tcx)?;
     let binders = tcx.in_scope_type_param_binders();
     let aliases = tcx.binder_alias_ctx(&binders);
@@ -19885,10 +21669,13 @@ fn retained_result_context_wait<'m>(
         &aliases,
         returned.ty().identity_is_canonical(),
     );
-    if matches!(
-        head,
-        crate::ast::Type::Infer { .. } | crate::ast::Type::Forall { .. }
-    ) {
+    // A written type prefix leaves its unconsumed binders intact.
+    // The expected scheme can still determine holes in that prefix.
+    let shape = &advancing.call.shape;
+    let written_prefix = shape.result_is_pre_residual && shape.explicit_prefix > 0;
+    if matches!(head, crate::ast::Type::Infer { .. })
+        || (matches!(head, crate::ast::Type::Forall { .. }) && !written_prefix)
+    {
         return Ok(None);
     }
     let returned_goals = super::goals::goal_refs(returned.ty().as_type());
@@ -20013,6 +21800,31 @@ fn advance_general_goal_call_driver_deferred<'m>(
         frontier,
         tcx,
     )
+}
+
+#[cfg(feature = "surface")]
+fn close_completed_driver_child<'m>(
+    frontier: &mut frontier::ConnectedCallFrontier<'_, 'm>,
+    mut child: frontier::OpenRetainedPremise<'m>,
+    completed: CompletedInFrame,
+    demand: OrdinaryCompletionDemand,
+    tcx: &TypeCtx<'m, '_, crate::ast::Lowered>,
+) -> Result<CompletedInFrame, Error> {
+    // A following written group may still constrain the returned callable.
+    // Forward just the goals in its public type before closing this owner.
+    // The normal close still checks every other obligation in the child.
+    if demand == OrdinaryCompletionDemand::ImmediateCallee
+        && super::goals::goal_refs(completed.scoped().ty().as_type())
+            .iter()
+            .any(|goal| goal.owner() == child.owner())
+    {
+        let header = completed.scoped().clone();
+        let span = header.ty().as_type().span();
+        let export = frontier.reserve_parent_header_export(&child, header, span)?;
+        frontier.install_parent_header_export(&mut child, export, span, tcx)?;
+    }
+    let destination = frontier.owner();
+    close_completed_ordinary_child(frontier, child, completed, destination, tcx)
 }
 
 #[cfg(feature = "surface")]
@@ -20758,7 +22570,10 @@ where
             fn_ret.span(),
         );
         return Ok(ConsumingApplication::Complete(Applied {
-            ty: InternedType::fresh_with_identity(subst_type(&residual, &subst), result_canonical),
+            ty: InternedType::fresh_with_identity(subst_type(&residual, &subst), result_canonical)
+                .with_requirement_source(
+                    semantic.and_then(|(cursor, _)| cursor.result_requirement(true)),
+                ),
             inferred_type_arg_suffix: inferred_type_arg_suffix.min(n_binders - explicit_prefix),
             consumed_value: false,
         }));
@@ -20804,13 +22619,7 @@ where
             &tcx.binder_alias_ctx(&protected_type_params),
         )?
     } else {
-        let requirement_source = if matches!(fn_param, crate::ast::Type::Path { segments, .. }
-            if segments.len() == 1 && subst.contains_key(segments[0].as_str()))
-        {
-            None
-        } else {
-            param_requirement_source.cloned()
-        };
+        let requirement_source = param_requirement_source.cloned();
         let substituted_param =
             InternedType::fresh_with_identity(subst_type(fn_param, &subst), result_canonical)
                 .with_requirement_source(requirement_source);
@@ -20833,6 +22642,8 @@ where
     }
 
     ExpectedApplication {
+        result_origin: semantic
+            .and_then(|(cursor, _)| cursor.result_requirement(partial_type_application)),
         binders: binders.to_vec(),
         fn_param: fn_param.clone(),
         fn_ret: fn_ret.clone(),
@@ -21148,6 +22959,14 @@ where
         ty
     }
 
+    fn normalize_interned(&self, ty: &InternedType<P>) -> InternedType<P> {
+        InternedType::fresh_with_identity(
+            self.normalize_type(ty.clone_type()),
+            ty.identity_is_canonical(),
+        )
+        .preserving_requirement_from(ty)
+    }
+
     fn normalize_solutions(&mut self) {
         // A reflexive private-hole equation records no information. Keeping
         // it would nevertheless make the generic unifier treat the hole as
@@ -21325,16 +23144,19 @@ where
                 let crate::ast::Type::Product { left, right, .. } = unfolded else {
                     return Err(Self::Type { ty, final_ });
                 };
-                let wrap = |child| {
+                let wrap = |child, slot| {
                     let ty = InternedType::fresh_with_identity(child, identity_canonical)
-                        .preserving_requirement_from(&ty);
+                        .projecting_requirement_from(&ty, slot);
                     if final_ {
                         Self::final_type(ty)
                     } else {
                         Self::type_needing_substitution(ty)
                     }
                 };
-                Ok((wrap(*left), wrap(*right)))
+                Ok((
+                    wrap(*left, RequirementSlot::Left),
+                    wrap(*right, RequirementSlot::Right),
+                ))
             }
         }
     }
@@ -21383,12 +23205,20 @@ where
                     ..
                 } = unfolded
                 else {
-                    return Err(Error::type_(
+                    let message = |shown: &str| {
+                        format!("type mismatch: expected a product argument, found `{shown}`")
+                    };
+                    let Some(module) = ctx.source_module else {
+                        return Err(Error::type_(span, message(&display_type(actual.as_type()))));
+                    };
+                    return Err(super::requalify::error_with_type(
                         span,
-                        format!(
-                            "type mismatch: expected a product argument, found `{}`",
-                            display_type(actual.as_type())
-                        ),
+                        module,
+                        ctx.binder_locals
+                            .unwrap_or(&std::collections::HashSet::new()),
+                        actual.as_type(),
+                        actual.identity_is_canonical(),
+                        message,
                     ));
                 };
                 left.gather(
@@ -21917,11 +23747,7 @@ where
             candidate_holes.merge_into(&mut candidate_subst);
             let expected = (!arg.expected.has_unresolved_param_hole()).then(|| {
                 let expected = arg.expected.substituted(&candidate_subst);
-                InternedType::fresh_with_identity(
-                    candidate_holes.normalize_type(expected.clone_type()),
-                    expected.identity_is_canonical(),
-                )
-                .preserving_requirement_from(&expected)
+                candidate_holes.normalize_interned(&expected)
             });
             let state = std::mem::replace(
                 &mut arg.state,
@@ -22045,18 +23871,19 @@ where
             if !accepts_zero_value_args(&expected_param, &tcx.env.alias_ctx()) {
                 let mut display_binders = tcx.in_scope_type_param_binders();
                 display_binders.extend(self.binders.iter().map(|param| param.name.clone()));
-                return Err(Error::type_(
+                return Err(super::requalify::error_with_type(
                     call_site.span,
-                    format!(
-                        "arity mismatch: callee takes one or more value arguments (param type `{}`); \
+                    tcx.env.module,
+                    &display_binders,
+                    expected_param.as_type(),
+                    expected_param.identity_is_canonical(),
+                    |shown| {
+                        format!(
+                            "arity mismatch: callee takes one or more value arguments (param type `{}`); \
                          none given",
-                        display_type(&source_type_spelling_with_bound(
-                            expected_param.as_type(),
-                            tcx.env.module,
-                            expected_param.identity_is_canonical(),
-                            &display_binders,
-                        ))
-                    ),
+                            shown
+                        )
+                    },
                 ));
             }
         }
@@ -22104,11 +23931,7 @@ where
             let mut candidate_subst = local_subst.clone();
             candidate_holes.merge_into(&mut candidate_subst);
             let expected = arg.expected.substituted(&candidate_subst);
-            let expected = InternedType::fresh_with_identity(
-                candidate_holes.normalize_type(expected.clone_type()),
-                expected.identity_is_canonical(),
-            )
-            .preserving_requirement_from(&expected);
+            let expected = candidate_holes.normalize_interned(&expected);
             let state = std::mem::replace(
                 &mut arg.state,
                 DispatchState::Complete(CompletedValue::Check(expected.clone())),
@@ -22164,6 +23987,7 @@ struct ExpectedApplication<'m, P>
 where
     P: crate::ast::Phase,
 {
+    result_origin: Option<std::sync::Arc<super::intern::RequirementSource>>,
     binders: Vec<crate::ast::TypeParam>,
     fn_param: crate::ast::Type<P>,
     fn_ret: crate::ast::Type<P>,
@@ -22256,10 +24080,7 @@ where
         protected.extend(self.binders.iter().map(|binder| binder.name.clone()));
         let target_holes = holes.unresolved_names();
         protected.extend(target_holes.iter().cloned());
-        let expected = InternedType::fresh_with_identity(
-            holes.normalize_type(expected.clone_type()),
-            expected.identity_is_canonical(),
-        );
+        let expected = holes.normalize_interned(expected);
         if self.partial_type_application {
             let residual = function_from_parts(
                 subst_type(&self.fn_param, subst),
@@ -22474,8 +24295,9 @@ where
                 tcx,
             )
         };
+        // A memoized instantiation can serve callers in different files.
         Ok(Applied {
-            ty,
+            ty: ty.with_requirement_source(self.result_origin),
             inferred_type_arg_suffix: 0,
             consumed_value: !self.partial_type_application,
         })
@@ -22556,10 +24378,7 @@ where
                             )?;
                         holes.normalize_solutions();
                         selection = LambdaSelection::Check {
-                            body_expected: InternedType::fresh_with_identity(
-                                holes.normalize_type(body_expected.clone_type()),
-                                body_expected.identity_is_canonical(),
-                            ),
+                            body_expected: holes.normalize_interned(&body_expected),
                             value_param_types,
                         };
                     } else if mode != ValuePreparationMode::ExpectedOnly
@@ -22584,15 +24403,9 @@ where
                 } = &mut selection
                 {
                     holes.normalize_solutions();
-                    *body_expected = InternedType::fresh_with_identity(
-                        holes.normalize_type(body_expected.clone_type()),
-                        body_expected.identity_is_canonical(),
-                    );
+                    *body_expected = holes.normalize_interned(body_expected);
                     for param_type in value_param_types.iter_mut() {
-                        *param_type = InternedType::fresh_with_identity(
-                            holes.normalize_type(param_type.clone_type()),
-                            param_type.identity_is_canonical(),
-                        );
+                        *param_type = holes.normalize_interned(param_type);
                     }
                     let unresolved = holes.unresolved_names();
                     if mode != ValuePreparationMode::Final
@@ -22726,10 +24539,7 @@ where
                                 let expected = expected.expect(
                                     "a check-selected lambda retains its enclosing expected type",
                                 );
-                                let result_ty = InternedType::fresh_with_identity(
-                                    holes.normalize_type(expected.clone_type()),
-                                    expected.identity_is_canonical(),
-                                );
+                                let result_ty = holes.normalize_interned(expected);
                                 <P::Typer as Typer<P>>::record_position_type(
                                     source.span(),
                                     result_ty.clone(),
@@ -23118,14 +24928,13 @@ where
     if let crate::ast::Expr::Seq { value, body, .. } = e {
         let value_ty = <P::Typer as Typer<P>>::synth_expr(value, tcx)?.into_mono_interned()?;
         if !super::synth::statement_type_is_unit(&value_ty, tcx) {
-            return Err(Error::type_(
+            return Err(super::requalify::error_with_type(
                 value.span(),
-                format!(
-                    "discarded expression has type `{}`; expression statements must have type `.`. \
-                     Bind the result with `let _ = e;` to discard it deliberately, or `let x = e;` \
-                     to use it",
-                    display_type(value_ty.as_type())
-                ),
+                tcx.env.module,
+                &tcx.in_scope_type_param_binders(),
+                value_ty.as_type(),
+                value_ty.identity_is_canonical(),
+                super::synth::discarded_value_message,
             ));
         }
         return Ok(match plan_value_arg(body, body.span(), mode, tcx)? {
@@ -23533,9 +25342,13 @@ mod tests {
             std::mem::size_of::<PlannedUserMacroCallState<'_>>()
         );
         assert_eq!(std::mem::size_of::<UserMacroCallTranscript>(), 88);
+        // The binder owner belongs to the original callee. Substitution can
+        // give the resulting type a different source location.
+        let binder_source = std::mem::size_of::<Option<super::super::intern::WrittenBinders>>();
+        assert_eq!(binder_source, 16);
         assert_eq!(
             std::mem::size_of::<OpenGoalCall<'_>>(),
-            616 + std::mem::size_of::<Option<Box<FixedMacroStages<'_>>>>()
+            616 + std::mem::size_of::<Option<Box<FixedMacroStages<'_>>>>() + binder_source
         );
         assert_eq!(
             std::mem::size_of::<PlannedUserMacroCallState<'_>>(),
@@ -23552,16 +25365,17 @@ mod tests {
             std::mem::size_of::<OrdinaryDriverFrame<'_>>()
         );
         assert_eq!(std::mem::size_of::<CompletedInFrame>(), 192);
-        assert_eq!(std::mem::size_of::<OrdinaryDriverStep<'_>>(), 240);
-        assert_eq!(std::mem::size_of::<OpenOrdinaryChildAdvance<'_>>(), 280);
-        assert_eq!(std::mem::size_of::<OrdinaryDriverFrame<'_>>(), 224);
+        assert_eq!(std::mem::size_of::<OrdinaryDriverStep<'_>>(), 200);
+        assert_eq!(std::mem::size_of::<OpenOrdinaryChildAdvance<'_>>(), 240);
+        assert_eq!(std::mem::size_of::<OrdinaryDriverFrame<'_>>(), 184);
         assert_eq!(
             std::mem::size_of::<crate::ast::RecOrderPlan<Lowered>>(),
-            208
+            // Keep only the source span of the written continuation binding.
+            208 + std::mem::size_of::<Span>()
         );
         assert_eq!(
             std::mem::size_of::<UserMacroTerminalTypeLayerCapability>(),
-            32
+            24
         );
         assert_eq!(
             std::mem::size_of::<
@@ -23589,6 +25403,7 @@ mod tests {
         let mut elaborations = Elaborations::new();
         let mut tcx = TypeCtx::new(&env, &mut elaborations);
         let mut plan = crate::ast::RecOrderPlan {
+            source_binding: None,
             source_call: None,
             name: "result".to_owned(),
             disposition: RecOrderDisposition::DeferredTail {
@@ -23666,12 +25481,12 @@ mod tests {
             std::mem::size_of::<Option<(ScopedType, Option<PendingExpectedResult>)>>(),
             std::mem::size_of::<SelectingOrdinaryCall<'_>>()
         );
-        assert_eq!(std::mem::size_of::<ComputedCallContinuation<'_>>(), 400);
-        assert_eq!(std::mem::size_of::<PairedComputedCall<'_>>(), 584);
+        assert_eq!(std::mem::size_of::<ComputedCallContinuation<'_>>(), 280);
+        assert_eq!(std::mem::size_of::<PairedComputedCall<'_>>(), 544);
         assert_eq!(std::mem::size_of::<frontier::FrontierMode>(), 1);
         assert_eq!(std::mem::size_of::<ActiveOrdinaryDriverChild<'_>>(), 104);
-        assert_eq!(std::mem::size_of::<PlannedOrdinaryValue<'_>>(), 912);
-        assert_eq!(std::mem::size_of::<OrdinaryValueCursor<'_>>(), 1040);
+        assert_eq!(std::mem::size_of::<PlannedOrdinaryValue<'_>>(), 792);
+        assert_eq!(std::mem::size_of::<OrdinaryValueCursor<'_>>(), 920);
     }
 
     #[cfg(all(feature = "surface", target_pointer_width = "64"))]
@@ -24017,6 +25832,7 @@ mod tests {
         Expr::RecOrder {
             occurrence: crate::ast::ExpressionOccurrenceCarrier::fresh(),
             plan: Box::new(crate::ast::RecOrderPlan {
+                source_binding: None,
                 source_call: None,
                 tail_continuation: None,
                 name: name.to_owned(),
@@ -24707,6 +26523,7 @@ mod tests {
         let carrier = Expr::RecOrder {
             occurrence: crate::ast::ExpressionOccurrenceCarrier::fresh(),
             plan: Box::new(crate::ast::RecOrderPlan {
+                source_binding: None,
                 source_call: None,
                 tail_continuation: None,
                 name: "pending".to_owned(),
@@ -25400,6 +27217,7 @@ mod tests {
             )
             .expect("open kind-validation owner");
         let shape = GoalCallShape {
+            binder_source: None,
             specialization: None,
             binders: vec![star.clone(), hkt.clone()],
             param: SemanticValueDomain::known(InternedType::fresh(unit_ty())),
@@ -25492,6 +27310,7 @@ mod tests {
                 .expect("open mixed explicit/inferred owner");
             let call = OpenGoalCall::begin(
                 GoalCallShape {
+                    binder_source: None,
                     specialization: None,
                     binders,
                     param: SemanticValueDomain::known(InternedType::fresh(unit_ty())),
@@ -25796,6 +27615,7 @@ mod tests {
             .expect("open canonical substitution owner");
         let call = OpenGoalCall::begin(
             GoalCallShape {
+                binder_source: None,
                 specialization: None,
                 binders: vec![binder_a, binder_b],
                 param: SemanticValueDomain::known(InternedType::fresh(Type::Product {
@@ -27600,6 +29420,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
                 )?;
                 let call = OpenGoalCall::begin(
                     GoalCallShape {
+                        binder_source: None,
                         specialization: None,
                         binders: Vec::new(),
                         param: SemanticValueDomain::known(InternedType::fresh(unit_ty())),
@@ -27988,6 +29809,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
                         )?;
                         let call = OpenGoalCall::begin(
                             GoalCallShape {
+                                binder_source: None,
                                 specialization: None,
                                 binders: Vec::new(),
                                 param: SemanticValueDomain::known(InternedType::fresh(unit_ty())),
@@ -28256,6 +30078,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
                 source_span: sp(),
                 layers: Vec::new(),
                 terminal_type_layer: None,
+                result_context: None,
                 public_layers: 0,
                 immediate_result: None,
             };
@@ -28263,6 +30086,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
                 frontier::OrdinaryFrontier::begin_root_with(sp(), &tcx, |store, owner| {
                     OpenGoalCall::begin_at_slot_offset_with_transcript(
                         GoalCallShape {
+                            binder_source: None,
                             specialization: None,
                             binders: Vec::new(),
                             param: SemanticValueDomain::known(InternedType::fresh(unit_ty())),
@@ -33015,6 +34839,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
         let expected_body_rec_order = Expr::RecOrder {
             occurrence: crate::ast::ExpressionOccurrenceCarrier::fresh(),
             plan: Box::new(crate::ast::RecOrderPlan {
+                source_binding: None,
                 source_call: None,
                 tail_continuation: None,
                 name: rec_local.to_owned(),
@@ -33220,6 +35045,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
         let carrier = Expr::RecOrder {
             occurrence: crate::ast::ExpressionOccurrenceCarrier::fresh(),
             plan: Box::new(crate::ast::RecOrderPlan {
+                source_binding: None,
                 source_call: None,
                 tail_continuation: None,
                 name: "pending".to_owned(),
@@ -33302,6 +35128,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
         let carrier = Expr::RecOrder {
             occurrence: crate::ast::ExpressionOccurrenceCarrier::fresh(),
             plan: Box::new(crate::ast::RecOrderPlan {
+                source_binding: None,
                 source_call: None,
                 tail_continuation: None,
                 name: "pending".to_owned(),
@@ -38037,6 +39864,99 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
 
     #[cfg(feature = "surface")]
     #[test]
+    fn retained_call_requirement_on_a_nonfinal_lowered_argument() {
+        let package = semantic_cursor_package();
+        let module = &package.module("main").unwrap().module;
+        let env = super::super::ModuleEnv::build(module, None, None, Some(&package)).unwrap();
+        let mut elaborations = Elaborations::new();
+        let mut tcx = TypeCtx::new(&env, &mut elaborations);
+        let file = Path::new("provider.kio");
+        let span = Span::new(18, 31);
+        let callback = func(vec![unit_ty()], path_ty("I32"));
+        let callee = InternedType::fresh(func(vec![callback, unit_ty()], unit_ty()))
+            .with_requirement_source(Some(std::sync::Arc::new(
+                super::super::intern::RequirementSource::new(file, span),
+            )));
+        tcx.push_value_interned("consume".into(), callee);
+        // Written value groups are packed before typing. A generated call can
+        // instead supply each component separately to the ordinary selector.
+        let lambda = identity_lambda("x", Some(path_ty("I32")), Span::new(42, 55));
+        let call = lowered_call("consume", vec![lambda, unit_expr()], Span::new(32, 58));
+        let error = run_general_ordinary_value(&call, None, &mut tcx)
+            .err()
+            .expect("the first parameter should take Unit");
+        let diag = error.diagnostic();
+        assert!(diag.message.contains("type mismatch"), "{diag:?}");
+        assert!(
+            diag.secondary()
+                .iter()
+                .any(|label| label.file.as_deref() == Some(file) && label.span == span),
+            "{diag:?}"
+        );
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn repeated_alias_arguments_share_one_diagnostic_projection() {
+        let module = parse(
+            "mod main;
+             type Branch[X] = X & (. -> X);",
+        )
+        .expect("parse written-domain declarations");
+        let (modules, _) =
+            FullPipeline::lower_package(vec![(PathBuf::from("main.kio"), module)], None)
+                .expect("lower written-domain declarations");
+        let package =
+            Package::build(Path::new(""), modules, None).expect("build resolved package shell");
+        package.resolve_imports().expect("resolve imports");
+        let package = crate::pass::alpha_normalize::normalize_package(&package)
+            .into_parts()
+            .0;
+        let module = &package.module("main").expect("main module").module;
+        let env = super::super::ModuleEnv::build(module, None, None, Some(&package))
+            .expect("module environment");
+        let mut ty = path_ty("T");
+        for _ in 0..8 {
+            ty = Type::synth_path(vec!["Branch".into()], vec![ty], sp());
+        }
+        let origin = std::sync::Arc::new(RequirementSource::new(Path::new("main.kio"), sp()));
+        let root =
+            declared_requirement(&origin, &ty, &[("T", None)], &env.alias_ctx(), false).unwrap();
+        let mut branch = root;
+        for _ in 1..8 {
+            let left = branch.project(RequirementSlot::Left).unwrap();
+            let right = branch
+                .project(RequirementSlot::Right)
+                .unwrap()
+                .project(RequirementSlot::Result)
+                .unwrap();
+            assert!(std::sync::Arc::ptr_eq(&left, &right));
+            branch = left;
+        }
+        assert!(branch.project(RequirementSlot::Left).is_none());
+
+        // Earlier substitutions may have marked one use differently.
+        let other = std::sync::Arc::new(RequirementSource::new(Path::new("other.kio"), sp()));
+        let mixed = origin.split_origin(Some(other.clone()), Some(origin.clone()));
+        let projected =
+            declared_requirement(&mixed, &ty, &[("T", None)], &env.alias_ctx(), false).unwrap();
+        assert_eq!(
+            projected.project(RequirementSlot::Left).unwrap().file,
+            other.file
+        );
+        assert_eq!(
+            projected
+                .project(RequirementSlot::Right)
+                .unwrap()
+                .project(RequirementSlot::Result)
+                .unwrap()
+                .file,
+            origin.file
+        );
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
     fn diagnostic_carrier_survives_solver_domain_canonicalization() {
         let module = parse(
             "mod main;
@@ -39011,7 +40931,7 @@ fn witness[U](value: U) -> U {{ keep[U]({arguments}) }}
             ),
             (
                 "bad_packet",
-                "type mismatch: expected `I32`, found `a & b`",
+                "type mismatch: expected `I32`, found `_ & _`",
                 "value",
             ),
             (

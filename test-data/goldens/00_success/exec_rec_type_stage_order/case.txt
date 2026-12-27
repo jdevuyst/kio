@@ -1,0 +1,7 @@
+The callee completes its inferred and written type applications before
+the first value operand. A recursive transfer suspends the remaining
+operands and invocation. The same order holds in a quoted application.
+
+A type application selected by the expected result follows the value call.
+When one recursive call produces the next callee, its type stage runs
+between the two transfers.

@@ -135,6 +135,56 @@ pub(crate) fn lower_contract_signature(
     .walk_function_header(signature, ret)
 }
 
+/// Recover the type at the end of the recursive header. Later stages apply
+/// to this result in the ordinary way and have their own checked positions.
+#[cfg(feature = "lsp")]
+pub(crate) fn recursive_result(
+    member: &FnDef<Surface, ()>,
+    span: Span,
+    callee: Span,
+    stages: &[CallStage<Surface>],
+) -> Result<(Span, Type<crate::ast::Lowered>), Error> {
+    let (sig, ret) = lower_contract_signature(member.sig.clone(), member.ret.clone())?;
+    // Only the stage kind and type operands participate in the substitution.
+    // Do not copy the argument subtrees at every enclosing recursive call.
+    let header = stages
+        .iter()
+        .map(|stage| CallStage {
+            args: stage
+                .args
+                .iter()
+                .filter_map(|arg| match arg {
+                    CallArg::Type(ty) => Some(CallArg::Type(ty.clone())),
+                    CallArg::Value(_) => None,
+                })
+                .collect(),
+            occurrence: Default::default(),
+            source_trivia: Default::default(),
+            meta: stage.meta.clone(),
+        })
+        .collect();
+    let parts = DesugarVisitor {
+        state: DesugarState::default(),
+    }
+    .rec_header_call_parts(&member.name, &sig, header, span)?;
+    let subst = signature_type_params(&sig)
+        .into_iter()
+        .map(|param| param.name)
+        .zip(parts.type_args)
+        .collect();
+    let result = subst_rec_type(&ret, &subst);
+    let (_, result) =
+        crate::pass::label_elab::lower_contract_signature(Signature::new(vec![]), result)?;
+    let end = if parts.result_stage_count == 0 {
+        span.end
+    } else {
+        stages[..stages.len() - parts.result_stage_count]
+            .last()
+            .map_or(callee.end, |stage| stage.meta.span.end)
+    };
+    Ok((Span::new(span.start, end), result))
+}
+
 pub(crate) fn lower_contract_declaration(
     declaration: Item<Surface>,
 ) -> Result<Vec<Item<Desugared>>, Error> {
@@ -245,12 +295,16 @@ fn rec_module_names(
     {
         return std::collections::HashSet::new();
     }
-    // Recursive-state types and step helpers are ordinary private declarations.
-    // Reserve every owner-local spelling that could resolve to them (including
-    // a currently unresolved use) so lowering cannot make authored code bind
-    // to the generated owner. The census depends only on this module's items
-    // and explicit imports; declarations added in other modules cannot change
-    // the chosen name.
+    surface_module_names(items, imports)
+}
+
+// Generated imports and recursive helpers must also avoid currently
+// unresolved references. Their introduction could otherwise bind source
+// code that never named a provider.
+pub(super) fn surface_module_names(
+    items: &[Item<Surface>],
+    imports: &[Import],
+) -> std::collections::HashSet<String> {
     let mut names = std::collections::HashSet::new();
     for import_ in imports {
         if let ImportKind::Qualified { alias, .. } = &import_.kind {
@@ -744,15 +798,12 @@ fn pattern_elems_to_clause_params(elems: Vec<ParamPatternElem>) -> Vec<Signature
                     name,
                     name_span,
                     inner,
-                } => {
-                    let span = Span::new(name_span.start, inner.span.end);
-                    Param {
-                        name,
-                        ty: None,
-                        pattern: Some(inner),
-                        meta: Meta::new(span),
-                    }
-                }
+                } => Param {
+                    name,
+                    ty: None,
+                    pattern: Some(inner),
+                    meta: Meta::new(name_span),
+                },
             };
             SignatureParam::Value(p)
         })
@@ -764,7 +815,6 @@ struct PatternBinding {
     name: String,
     name_span: Span,
     value: Expr<Surface>,
-    span: Span,
 }
 
 fn surface_call_intrinsic(
@@ -784,7 +834,9 @@ fn surface_call_intrinsic(
             ext: (),
         },
         args,
-        span,
+        // The pattern owns the diagnostic range, but the projection
+        // itself has no written call at which to display type arguments.
+        Span::new(span.end, span.end),
     )
 }
 
@@ -817,7 +869,6 @@ fn append_pattern_bindings_from_params(
                         name: param.name.clone(),
                         name_span: param.meta.span,
                         value: slot_expr.clone(),
-                        span: param.meta.span,
                     });
                     append_pattern_bindings_from_pattern(
                         inner,
@@ -834,7 +885,6 @@ fn append_pattern_bindings_from_params(
                         name: param.name.clone(),
                         name_span: param.meta.span,
                         value: slot_expr,
-                        span: param.meta.span,
                     });
                 }
             }
@@ -893,7 +943,9 @@ fn build_pattern_destructure_wrap(
             pattern: None,
             value: Box::new(binding.value),
             body: Box::new(body),
-            meta: Meta::new(binding.span),
+            // The let returns the body result. Its binder denotes just
+            // one component and keeps its own source position.
+            meta: Meta::new(wrap_span),
         })
 }
 
@@ -1190,6 +1242,25 @@ fn call_arg_uses_rec_mode(arg: &CallArg<Surface>, mode: RecCallMode) -> bool {
     }
 }
 
+fn collect_surface_pattern_names(
+    pattern: &ParamPattern,
+    names: &mut std::collections::HashSet<String>,
+) {
+    for elem in &pattern.elems {
+        match elem {
+            ParamPatternElem::Bind { name, ty, .. } => {
+                names.insert(name.clone());
+                collect_all_type_names(ty, names);
+            }
+            ParamPatternElem::Tuple(inner) => collect_surface_pattern_names(inner, names),
+            ParamPatternElem::BindTuple { name, inner, .. } => {
+                names.insert(name.clone());
+                collect_surface_pattern_names(inner, names);
+            }
+        }
+    }
+}
+
 fn collect_surface_signature_names(
     sig: &Signature<Surface>,
     names: &mut std::collections::HashSet<String>,
@@ -1205,10 +1276,7 @@ fn collect_surface_signature_names(
                     collect_all_type_names(ty, names);
                 }
                 if let Some(pattern) = &param.pattern {
-                    let mut bound = Vec::new();
-                    append_pattern_bound_names(pattern, &mut bound);
-                    names.extend(bound);
-                    collect_all_type_names(&pattern.outer_type(), names);
+                    collect_surface_pattern_names(pattern, names);
                 }
             }
         }
@@ -1244,10 +1312,38 @@ fn collect_surface_capture_head(
 fn collect_surface_expr_names(expr: &Expr<Surface>, names: &mut std::collections::HashSet<String>) {
     match expr {
         Expr::ComptimeLiteral { proof, .. } => collect_surface_expr_names(proof, names),
-        crate::ast::Expr::BlockCall { .. } => {
-            unreachable!("trailing blocks are projected before desugaring")
+        Expr::BlockCall {
+            head,
+            prefix,
+            blocks,
+            ..
+        } => {
+            names.insert(head.name.clone());
+            for arg in stage_args(prefix) {
+                collect_surface_call_arg_names(arg, names);
+            }
+            for item in blocks.iter().flat_map(|block| &block.items) {
+                use crate::ast::NeutralItem;
+                match item {
+                    NeutralItem::Expression { .. } => {}
+                    NeutralItem::Binding { name, pattern, .. }
+                    | NeutralItem::ExistentialBinding { name, pattern, .. } => {
+                        names.insert(name.clone());
+                        if let Some(pattern) = pattern {
+                            collect_surface_pattern_names(pattern, names);
+                        }
+                    }
+                }
+                if let NeutralItem::Binding { ty: Some(ty), .. } = item {
+                    collect_all_type_names(ty, names);
+                }
+                collect_surface_expr_names(item.value(), names);
+            }
         }
-        Expr::Call { callee, args, .. } => {
+        Expr::Call { callee, args, .. } | Expr::Ufcs { callee, args, .. } => {
+            if let Expr::Ufcs { receiver, .. } = expr {
+                collect_surface_expr_names(receiver, names);
+            }
             collect_surface_expr_names(callee, names);
             for arg in args {
                 collect_surface_call_arg_names(arg, names);
@@ -1290,10 +1386,7 @@ fn collect_surface_expr_names(expr: &Expr<Surface>, names: &mut std::collections
                 collect_all_type_names(ty, names);
             }
             if let Some(pattern) = pattern {
-                let mut bound = Vec::new();
-                append_pattern_bound_names(pattern, &mut bound);
-                names.extend(bound);
-                collect_all_type_names(&pattern.outer_type(), names);
+                collect_surface_pattern_names(pattern, names);
             }
             collect_surface_expr_names(value, names);
             collect_surface_expr_names(body, names);
@@ -1315,7 +1408,6 @@ fn collect_surface_expr_names(expr: &Expr<Surface>, names: &mut std::collections
                 collect_surface_expr_names(item, names);
             }
         }
-        crate::ast::Expr::Ufcs { .. } => unreachable!("UFCS is normalized before desugaring"),
         Expr::OpChain { kind, .. } => match kind {
             crate::ast::OpChainKind::Normal { slots, .. } => {
                 for slot in slots {
@@ -1597,7 +1689,7 @@ fn rec_wrapper_outer_signature(
     (wrapper_sig, wrapper_ret, wrapper_value_params)
 }
 
-/// A continuation's private state and its public entry can bind the same
+/// A continuation's private state and its importable entry can bind the same
 /// types with different names. Rebind the complete entry, including the
 /// generated type arguments in its loop, and freshen intervening binders.
 fn restore_rec_wrapper_type_names(wrapper: &mut FnDef<Desugared>, source: &[TypeParam]) {
@@ -2263,7 +2355,7 @@ impl DesugarVisitor {
             meta: member.meta.clone(),
             doc: member.doc.clone(),
         };
-        if ctx.uses_cont && wrapper.vis.is_exported() && !member.type_params.is_empty() {
+        if ctx.uses_cont && wrapper.vis.is_pub() && !member.type_params.is_empty() {
             restore_rec_wrapper_type_names(&mut wrapper, &member.type_params);
         }
         Ok(wrapper)
@@ -2523,6 +2615,7 @@ impl DesugarVisitor {
         Expr::RecOrder {
             occurrence: Default::default(),
             plan: Box::new(RecOrderPlan {
+                source_binding: None,
                 source_call: None,
                 tail_continuation: None,
                 name,
@@ -2594,6 +2687,8 @@ impl DesugarVisitor {
             return Expr::RecOrder {
                 occurrence: Default::default(),
                 plan: Box::new(RecOrderPlan {
+                    source_binding: (cont.application == RecCpsApplication::SynthesizedValue)
+                        .then_some(param.meta.span),
                     source_call: None,
                     tail_continuation: None,
                     name: param.name,
@@ -2923,6 +3018,7 @@ impl DesugarVisitor {
             Expr::RecOrder {
                 occurrence: Default::default(),
                 plan: Box::new(RecOrderPlan {
+                    source_binding: None,
                     source_call: None,
                     tail_continuation: None,
                     name: result_name.clone(),
@@ -2950,6 +3046,7 @@ impl DesugarVisitor {
             None => Expr::RecOrder {
                 occurrence: Default::default(),
                 plan: Box::new(RecOrderPlan {
+                    source_binding: None,
                     source_call: None,
                     tail_continuation: None,
                     name,
@@ -3051,16 +3148,51 @@ impl DesugarVisitor {
                 ext: self.state.fresh_node_id(),
             });
         }
-        if !defer_callbacks
-            && matches!(value, Expr::FnExpr { .. } | Expr::FnPlaceholder { .. })
-            && !expr_contains_rec_call(&value)
-        {
+        if !defer_callbacks && matches!(value, Expr::FnExpr { .. } | Expr::FnPlaceholder { .. }) {
+            if expr_contains_rec_call(&value) {
+                return self.walk_escaped_rec_expr(value, current_member);
+            }
             return self.walk_expr(value);
         }
         match value {
             value @ Expr::RecCall { .. } => {
                 let public = self.rec_expr_type_hint(&value, current_member, ctx);
                 let span = value.span();
+                if public.is_none()
+                    && let Expr::RecCall { callee, stages, .. } = &value
+                    && let Some(member) =
+                        ctx.members.iter().find(|member| member.name == callee.name)
+                {
+                    let parts = self.rec_call_parts(member, stages.clone(), span)?;
+                    if parts.result_stage_count != 0 {
+                        let Expr::RecCall {
+                            modes,
+                            callee,
+                            stages,
+                            ext,
+                            ..
+                        } = value
+                        else {
+                            unreachable!()
+                        };
+                        let call = rec_result_application(
+                            modes,
+                            callee,
+                            stages,
+                            ext,
+                            span,
+                            parts.result_stage_count,
+                        );
+                        return self.transform_deferred_tail_tree(
+                            call,
+                            current_member,
+                            continuation,
+                            position,
+                            defer_callbacks,
+                            ctx,
+                        );
+                    }
+                }
                 let name = rec_tmp_name("quoted_cont", span, 0);
                 let body = self.transform_rec_cps_expr(
                     value,
@@ -3275,12 +3407,14 @@ impl DesugarVisitor {
             } => {
                 self.state.needs_intrinsics = true;
                 let (args, layout) = take_stage_operands(stages);
+                // A nested macro consumes its own callbacks. The recursive
+                // branches needing a local continuation were handled above.
                 let args = self.transform_deferred_tail_args(
                     args,
                     current_member,
                     continuation,
                     position,
-                    defer_callbacks,
+                    false,
                     ctx,
                 )?;
                 Ok(Expr::UserMacro {
@@ -3384,6 +3518,7 @@ impl DesugarVisitor {
             return Ok(Expr::RecOrder {
                 occurrence: Default::default(),
                 plan: Box::new(RecOrderPlan {
+                    source_binding: None,
                     source_call: Some(source_call),
                     name: format!("__rec_escape_value{}__", token.0),
                     disposition: RecOrderDisposition::DeferredTail {
@@ -3444,6 +3579,7 @@ impl DesugarVisitor {
         Ok(Expr::RecOrder {
             occurrence: Default::default(),
             plan: Box::new(RecOrderPlan {
+                source_binding: None,
                 source_call,
                 tail_continuation: Some(tail_continuation),
                 name: value_name,
@@ -4043,15 +4179,11 @@ impl DesugarVisitor {
                     };
                     let mark = self.state.save_bound();
                     self.state.bound.push(name.clone());
-                    let next = self.transform_rec_cps_expr(
-                        *body,
-                        current_member,
-                        cont,
-                        RecCallPosition::Tail,
-                        ctx,
-                    )?;
+                    let next =
+                        self.transform_rec_cps_expr(*body, current_member, cont, position, ctx)?;
                     self.state.restore_bound(mark);
-                    let k = rec_cps_lambda(name, ty, next, ctx, meta.span, application);
+                    let k =
+                        rec_cps_lambda_at(name, name_span, ty, next, ctx, meta.span, application);
                     self.transform_rec_cps_expr(
                         *value,
                         current_member,
@@ -4065,13 +4197,8 @@ impl DesugarVisitor {
                     let ty = ty.map(|t| self.walk_type(t)).transpose()?;
                     let mark = self.state.save_bound();
                     self.state.bound.push(name.clone());
-                    let body = self.transform_rec_cps_expr(
-                        *body,
-                        current_member,
-                        cont,
-                        RecCallPosition::Tail,
-                        ctx,
-                    )?;
+                    let body =
+                        self.transform_rec_cps_expr(*body, current_member, cont, position, ctx)?;
                     self.state.restore_bound(mark);
                     Ok(Expr::Let {
                         occurrence: Default::default(),
@@ -4096,13 +4223,8 @@ impl DesugarVisitor {
                     let value_ty = Type::Unit {
                         meta: Meta::new(value.span()),
                     };
-                    let next = self.transform_rec_cps_expr(
-                        *body,
-                        current_member,
-                        cont,
-                        RecCallPosition::Tail,
-                        ctx,
-                    )?;
+                    let next =
+                        self.transform_rec_cps_expr(*body, current_member, cont, position, ctx)?;
                     let k = rec_cps_lambda(
                         name,
                         Some(value_ty),
@@ -4121,13 +4243,8 @@ impl DesugarVisitor {
                 } else {
                     self.validate_no_bad_rec(&value, ctx)?;
                     let value = self.walk_expr(*value)?;
-                    let body = self.transform_rec_cps_expr(
-                        *body,
-                        current_member,
-                        cont,
-                        RecCallPosition::Tail,
-                        ctx,
-                    )?;
+                    let body =
+                        self.transform_rec_cps_expr(*body, current_member, cont, position, ctx)?;
                     Ok(Expr::Seq {
                         occurrence: Default::default(),
                         value: Box::new(value),
@@ -4136,9 +4253,9 @@ impl DesugarVisitor {
                     })
                 }
             }
-            Expr::Call {
-                callee, args, meta, ..
-            } => self.transform_rec_cps_call(*callee, args, meta.span, current_member, cont, ctx),
+            call @ Expr::Call { .. } if expr_contains_rec_call(&call) => {
+                self.transform_rec_cps_call(call, current_member, cont, ctx)
+            }
             Expr::Tuple { items, meta, .. } => self.transform_rec_cps_tuple_items(
                 items,
                 Vec::new(),
@@ -4349,227 +4466,52 @@ impl DesugarVisitor {
 
     fn transform_rec_cps_call(
         &mut self,
-        callee: Expr<Surface>,
-        args: Vec<CallArg<Surface>>,
-        span: Span,
+        call: Expr<Surface>,
         current_member: &RecMemberPlan,
         cont: RecCpsContinuation,
         ctx: &RecLoweringCtx,
     ) -> Result<Expr<Desugared>, Error> {
-        if args.iter().any(call_arg_contains_rec) && rec_cps_has_unfinished_direct_header(&callee) {
-            let mut root = callee;
-            let mut stages = Vec::new();
-            while let Expr::Call {
-                callee, args, meta, ..
-            } = root
-            {
-                stages.push(CallStage {
-                    occurrence: Default::default(),
-                    args,
-                    source_trivia: Default::default(),
-                    meta,
-                });
-                root = *callee;
-            }
-            stages.reverse();
-            stages.push(CallStage {
-                occurrence: Default::default(),
-                args,
-                source_trivia: Default::default(),
-                meta: Meta::new(span),
-            });
-            self.validate_no_bad_rec(&root, ctx)?;
-            let callee = self.walk_expr(root)?;
-            let (args, layout) = take_stage_operands(stages);
-            return self.transform_rec_cps_call_args(
-                callee,
-                RecCpsCallOperands::new(args),
-                Vec::new(),
-                Some(layout),
-                span,
-                current_member,
-                cont,
-                ctx,
-            );
-        }
-        if expr_contains_rec_call(&callee) {
-            let callee_span = callee.span();
-            let name = rec_tmp_name("callee", callee_span, 0);
-            let callee_ref = path_expr(name.clone(), callee_span);
-            let body = self.transform_rec_cps_call_args(
-                callee_ref,
-                RecCpsCallOperands::new(args),
-                Vec::new(),
-                None,
-                span,
-                current_member,
-                cont,
-                ctx,
-            )?;
-            let k = rec_cps_lambda(
-                name,
-                None,
-                body,
-                ctx,
-                callee_span,
-                RecCpsApplication::SynthesizedValue,
-            );
-            self.transform_rec_cps_expr(callee, current_member, k, RecCallPosition::NonTail, ctx)
-        } else {
-            let bind_before_args =
-                args.iter().any(call_arg_contains_rec) && !rec_cps_operand_is_inert(&callee);
-            let callee_span = callee.span();
-            self.validate_no_bad_rec(&callee, ctx)?;
-            let callee = self.walk_expr(callee)?;
-            let type_span = callee.span();
-            if bind_before_args {
-                let name = rec_tmp_name("callee", callee_span, 0);
-                let body = self.transform_rec_cps_call_args(
-                    path_expr(name.clone(), callee_span),
-                    RecCpsCallOperands::new(args),
-                    Vec::new(),
-                    None,
-                    span,
-                    current_member,
-                    cont,
-                    ctx,
-                )?;
-                return Ok(self.rec_cps_pending_let(
-                    name,
-                    type_span,
-                    RecOrderTypeFlow::SynthesizedValue,
-                    callee,
-                    body,
-                    ctx,
-                ));
-            }
-            self.transform_rec_cps_call_args(
-                callee,
-                RecCpsCallOperands::new(args),
-                Vec::new(),
-                None,
-                span,
-                current_member,
-                cont,
-                ctx,
-            )
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn transform_rec_cps_call_args(
-        &mut self,
-        callee: Expr<Desugared>,
-        mut args: RecCpsCallOperands,
-        mut out: Vec<CallArg<Desugared>>,
-        layout: Option<Vec<(usize, Span)>>,
-        span: Span,
-        current_member: &RecMemberPlan,
-        cont: RecCpsContinuation,
-        ctx: &RecLoweringCtx,
-    ) -> Result<Expr<Desugared>, Error> {
-        let Some((first, first_contains_rec)) = args.next() else {
-            let value = match layout {
-                Some(layout) => {
-                    restore_stage_operands(out, layout)
-                        .into_iter()
-                        .fold(callee, |callee, stage| {
-                            let stage = self.pack_desugared_call_stage(stage);
-                            self.finish_source_call(callee, stage.args, stage.meta.span)
-                        })
-                }
-                None => {
-                    let stage = self.pack_desugared_call_stage(CallStage {
-                        occurrence: Default::default(),
-                        args: out,
-                        source_trivia: Default::default(),
-                        meta: Meta::new(span),
-                    });
-                    self.finish_source_call(callee, stage.args, span)
-                }
-            };
+        // A later operand can solve a callee's earlier type arguments. Keep
+        // the written call intact until the ordinary checker has completed it.
+        let span = call.span();
+        let value = self.transform_deferred_tail_tree(
+            call,
+            current_member,
+            &cont,
+            RecCallPosition::NonTail,
+            false,
+            ctx,
+        )?;
+        if !desugared_contains_rec_quote(&value) {
             return Ok(self.apply_rec_cont(cont, value, span));
-        };
-        match first {
-            CallArg::Type(ty) => {
-                out.push(CallArg::Type(self.walk_type(ty)?));
-                self.transform_rec_cps_call_args(
-                    callee,
-                    args,
-                    out,
-                    layout,
-                    span,
-                    current_member,
-                    cont,
-                    ctx,
-                )
-            }
-            CallArg::Value(value) if first_contains_rec => {
-                let name = rec_tmp_name("arg", value.span(), out.len());
-                let mut next_out = out;
-                next_out.push(CallArg::Value(path_expr(name.clone(), value.span())));
-                let body = self.transform_rec_cps_call_args(
-                    callee,
-                    args,
-                    next_out,
-                    layout,
-                    span,
-                    current_member,
-                    cont,
-                    ctx,
-                )?;
-                let k = rec_cps_lambda(
-                    name,
-                    None,
-                    body,
-                    ctx,
-                    span,
-                    RecCpsApplication::ExpectedFromBody,
-                );
-                self.transform_rec_cps_expr(value, current_member, k, RecCallPosition::NonTail, ctx)
-            }
-            CallArg::Value(value) => {
-                let bind_before_rest =
-                    args.remaining_recursive != 0 && !rec_cps_operand_is_inert(&value);
-                let value_span = value.span();
-                self.validate_no_bad_rec(&value, ctx)?;
-                let value = self.walk_expr(value)?;
-                let type_span = value.span();
-                if !bind_before_rest {
-                    out.push(CallArg::Value(value));
-                    return self.transform_rec_cps_call_args(
-                        callee,
-                        args,
-                        out,
-                        layout,
-                        span,
-                        current_member,
-                        cont,
-                        ctx,
-                    );
-                }
-                let name = rec_tmp_name("arg", value_span, out.len());
-                out.push(CallArg::Value(path_expr(name.clone(), value_span)));
-                let body = self.transform_rec_cps_call_args(
-                    callee,
-                    args,
-                    out,
-                    layout,
-                    span,
-                    current_member,
-                    cont,
-                    ctx,
-                )?;
-                Ok(self.rec_cps_pending_let(
-                    name,
-                    type_span,
-                    RecOrderTypeFlow::ExpectedFromBody,
-                    value,
-                    body,
-                    ctx,
-                ))
-            }
         }
+        let (continuation, value) = if cont.application == RecCpsApplication::Ordinary {
+            (cont.into_expr(), value)
+        } else {
+            // An untyped continuation or a partial let annotation needs
+            // the original RecOrder direction. Enclose that application as
+            // a whole, with the known step result as its public type.
+            let result = rec_tmp_name("call_step", span, 0);
+            let identity = rec_cps_lambda(
+                result.clone(),
+                Some(ctx.step_result_ty.clone()),
+                path_expr(result, span),
+                ctx,
+                span,
+                RecCpsApplication::Ordinary,
+            );
+            (identity.into_expr(), self.apply_rec_cont(cont, value, span))
+        };
+        Ok(Expr::RecQuote {
+            occurrence: Default::default(),
+            plan: Box::new(crate::ast::RecQuotePlan::Expansion {
+                runtime_ty: ctx.step_result_ty.clone(),
+                continuation: Box::new(continuation),
+                value: Box::new(value),
+            }),
+            meta: Meta::new(span),
+            ext: self.state.fresh_node_id(),
+        })
     }
 
     fn transform_rec_cps_tuple_items(
@@ -5763,8 +5705,8 @@ where
 {
     match ty {
         Type::Path { segments, args, .. } => {
-            if segments.len() == 1 {
-                names.insert(segments[0].name.clone());
+            if let Some(head) = segments.first() {
+                names.insert(head.name.clone());
             }
             for arg in args {
                 collect_all_type_names(arg, names);
@@ -6178,6 +6120,18 @@ fn rec_cps_lambda(
     span: Span,
     application: RecCpsApplication,
 ) -> RecCpsContinuation {
+    rec_cps_lambda_at(name, span, ty, body, ctx, span, application)
+}
+
+fn rec_cps_lambda_at(
+    name: String,
+    name_span: Span,
+    ty: Option<Type<Desugared>>,
+    body: Expr<Desugared>,
+    ctx: &RecLoweringCtx,
+    span: Span,
+    application: RecCpsApplication,
+) -> RecCpsContinuation {
     RecCpsContinuation {
         expr: Expr::FnExpr {
             occurrence: Default::default(),
@@ -6185,7 +6139,7 @@ fn rec_cps_lambda(
                 name,
                 ty,
                 pattern: (),
-                meta: Meta::new(span),
+                meta: Meta::new(name_span),
             })]),
             ret_ty: Some(ctx.step_result_ty.clone()),
             body: Box::new(body),
@@ -6582,87 +6536,6 @@ fn call_arg_contains_rec(arg: &CallArg<Surface>) -> bool {
         CallArg::Type(_) => false,
         CallArg::Value(value) => expr_contains_rec_call(value),
     }
-}
-
-struct RecCpsCallOperands {
-    pending: std::vec::IntoIter<(CallArg<Surface>, bool)>,
-    remaining_recursive: usize,
-}
-
-impl RecCpsCallOperands {
-    fn new(args: Vec<CallArg<Surface>>) -> Self {
-        let mut remaining_recursive = 0;
-        let pending = args
-            .into_iter()
-            .map(|arg| {
-                let contains_rec = call_arg_contains_rec(&arg);
-                remaining_recursive += usize::from(contains_rec);
-                (arg, contains_rec)
-            })
-            .collect::<Vec<_>>()
-            .into_iter();
-        Self {
-            pending,
-            remaining_recursive,
-        }
-    }
-
-    fn next(&mut self) -> Option<(CallArg<Surface>, bool)> {
-        let (arg, contains_rec) = self.pending.next()?;
-        self.remaining_recursive -= usize::from(contains_rec);
-        Some((arg, contains_rec))
-    }
-}
-
-/// A direct lambda cannot execute its body while its public header still has
-/// a Function or Forall layer. Earlier value operands can still have effects;
-/// the CPS operand visitor preserves their source order before rebuilding the
-/// unchanged application stages.
-fn rec_cps_has_unfinished_direct_header(callee: &Expr<Surface>) -> bool {
-    let mut root = callee;
-    let mut stages = Vec::new();
-    while let Expr::Call { callee, args, .. } = root {
-        stages.push(args.as_slice());
-        root = callee;
-    }
-    if stages.is_empty() {
-        return false;
-    }
-    let Expr::FnExpr { sig, .. } = root else {
-        return false;
-    };
-    // These are the lambda's public evaluation layers, not its value-param
-    // count or the callable shape of its body result. Domains are immaterial
-    // here, so omitted parameter annotations need no fabricated type.
-    let no_groups = sig.canonical_group_refs().next().is_none();
-    let mut header = sig
-        .canonical_group_refs()
-        .flat_map(|group| match group {
-            crate::ast::SignatureGroupRef::Type(params) => std::iter::repeat_n(true, params.len()),
-            crate::ast::SignatureGroupRef::Value(_) => std::iter::repeat_n(false, 1),
-        })
-        .chain(std::iter::repeat_n(false, usize::from(no_groups)))
-        .peekable();
-    for args in stages.into_iter().rev() {
-        if matches!(args.first(), Some(CallArg::Type(_))) {
-            for argument in args {
-                let CallArg::Type(_) = argument else {
-                    unreachable!("Surface type applications contain only type operands")
-                };
-                if header.next() != Some(true) {
-                    return false;
-                }
-            }
-        } else {
-            while header.peek() == Some(&true) {
-                header.next();
-            }
-            if header.next() != Some(false) {
-                return false;
-            }
-        }
-    }
-    header.peek().is_some()
 }
 
 fn rec_cps_operand_is_inert(expr: &Expr<Surface>) -> bool {
@@ -7156,13 +7029,17 @@ mod tests {
     use crate::pass::parser::parse;
 
     fn d(src: &str) -> Module<Desugared> {
+        desugar_blockless(src).expect("desugar")
+    }
+
+    fn desugar_blockless(src: &str) -> Result<Module<Desugared>, Error> {
         let mut m = parse(src).expect("parse");
         let calls = crate::scope_walk::macro_calls(&m);
         let scope = crate::pass::surface_registry::PackageBlockScope::from_modules(&[])
             .expect("empty descriptor scope");
         crate::pass::block_projection::project_module(&mut m, &scope, &calls)
             .expect("classify blockless source calls");
-        desugar_module(m).expect("desugar")
+        desugar_module(m)
     }
 
     fn parsed(src: &str) -> Module<Surface> {
@@ -7631,69 +7508,46 @@ mod tests {
     }
 
     #[test]
-    fn rec_cps_direct_header_stops_before_body_and_returned_function() {
-        for (prefix, expected) in [
-            (".[A](value) { value }[.]", true),
-            (".[A][B](value) { value }[.]", true),
-            (".(first)(second) { second }(())", true),
-            (".[A](first: A)[B](second: B) { second }(())", true),
-            (".()(value) { value }()", true),
-            (".[A](value) { value }[.](())", false),
-            (".(value) -> . -> . { .(last: .) { last } }(())", false),
-            (
-                ".[A](value: A) -> [B] B -> B { .[B](last: B) { last } }[.](())",
-                false,
-            ),
-            ("factory()", false),
-            ("named[.]", false),
+    fn rec_cps_keeps_direct_and_computed_call_stages_connected() {
+        for prefix in [
+            ".[A](value) { value }[.]",
+            ".[A][B](value) { value }[.]",
+            ".(first)(second) { second }(())",
+            ".[A](first: A)[B](second: B) { second }(())",
+            ".()(value) { value }()",
+            ".[A](value) { value }[.](())",
+            ".(value) -> . -> . { .(last: .) { last } }(())",
+            ".[A](value: A) -> [B] B -> B { .[B](last: B) { last } }[.](())",
+            "factory()",
+            "named[.]",
         ] {
-            let module = parsed(&format!("mod x; fn witness() {{ {prefix} }}"));
-            let Item::FnDef(def) = &module.items[0] else {
-                panic!("source function")
+            let module = d(&format!(
+                "mod x; rec(loop) fn step(value: .) {{
+                {prefix}(recur(cont) step(effect()))
+            }}"
+            ));
+            let call = quoted_source_with_one_operand(desugared_fn_body(&module, "step"), "effect");
+            let Expr::Call { callee, args, .. } = call else {
+                panic!("the whole call must remain connected: {prefix}")
             };
-            assert_eq!(
-                rec_cps_has_unfinished_direct_header(&def.body),
-                expected,
+            assert!(
+                matches!(args.last(), Some(CallArg::Value(Expr::RecQuote { .. }))),
                 "{prefix}"
             );
+            if prefix.ends_with(']') {
+                assert!(matches!(args.first(), Some(CallArg::Type(_))), "{prefix}");
+            } else {
+                assert!(matches!(callee.as_ref(), Expr::Call { .. }), "{prefix}");
+            }
         }
     }
 
     #[test]
-    fn rec_cps_direct_header_spills_earlier_effects_once_in_source_order() {
+    fn rec_cps_direct_header_retains_earlier_effects_once_in_source_order() {
         let module = d("mod x; rec(loop) fn step(value: .) -> . {
             .[A](first, second)()(tail) { tail }[.]
                 (effect_first(), effect_second())()(recur(cont) step(()))
         }");
-        let mut ordered = Vec::new();
-        visit_desugared_expr(desugared_fn_body(&module, "step"), &mut |expr| {
-            let Expr::RecOrder { plan, .. } = expr else {
-                return;
-            };
-            for name in ["effect_first", "effect_second"] {
-                if is_call_to(&plan.value, name) {
-                    assert_eq!(
-                        plan.disposition,
-                        RecOrderDisposition::Ordered(RecOrderTypeFlow::ExpectedFromBody)
-                    );
-                    ordered.push(name);
-                }
-            }
-            if matches!(
-                plan.disposition,
-                RecOrderDisposition::Ordered(RecOrderTypeFlow::SynthesizedValue)
-            ) {
-                let mut head = plan.value.as_ref();
-                while let Expr::Call { callee, .. } = head {
-                    head = callee;
-                }
-                assert!(
-                    !matches!(head, Expr::FnExpr { .. }),
-                    "an unfinished direct header must remain connected"
-                );
-            }
-        });
-        assert_eq!(ordered, ["effect_first", "effect_second"]);
         let mut complete_headers = 0;
         visit_desugared_expr(desugared_fn_body(&module, "step"), &mut |expr| {
             let mut root = expr;
@@ -7713,13 +7567,13 @@ mod tests {
                 panic!("compact type plus one packet")
             };
             let (first, second) = desugared_pair_values(packet);
-            assert!(matches!(first, Expr::Path { .. }) && matches!(second, Expr::Path { .. }));
+            assert!(is_call_to(first, "effect_first") && is_call_to(second, "effect_second"));
             assert!(matches!(stages[1], [CallArg::Value(Expr::Unit { .. })]));
-            assert!(matches!(stages[2], [CallArg::Value(Expr::Path { .. })]));
+            assert!(matches!(stages[2], [CallArg::Value(Expr::RecQuote { .. })]));
             complete_headers += 1;
         });
         assert_eq!(complete_headers, 1);
-        for name in ordered {
+        for name in ["effect_first", "effect_second"] {
             let count: usize = module
                 .items
                 .iter()
@@ -8708,6 +8562,44 @@ next
     }
 
     #[test]
+    fn branch_statements_inherit_the_enclosing_continuation() {
+        for prefix in [
+            "let saved = value;",
+            "let saved = recur(cont) go(value);",
+            "print(value);",
+            "recur(cont) go(value);",
+        ] {
+            for (tail, mode, expected) in [
+                (true, "recur", None),
+                (true, "recur(cont)", Some("only needed for recursive calls")),
+                (
+                    false,
+                    "recur",
+                    Some("recursive call is not in tail position"),
+                ),
+                (false, "recur(cont)", None),
+            ] {
+                let branch = format!("choose(.() {{ {prefix} {mode} go(value) }})");
+                let body = if tail {
+                    branch
+                } else {
+                    format!("let result = {branch}; use_it(result)")
+                };
+                let src = format!(
+                    "mod x; import fixture {{macro choose}} rec(loop) fn go(value: .) -> . {{ {body} }}"
+                );
+                let result = desugar_blockless(&src);
+                if let Some(expected) = expected {
+                    let err = result.expect_err(&src);
+                    assert!(err.diag().1.contains(expected), "{src}: {err:?}");
+                } else {
+                    result.unwrap_or_else(|err| panic!("{src}: {err:?}"));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn placeholder_clauses_in_direct_macro_call_remain_deferred_candidates() {
         let module = d(
             "mod x; import fixture {macro choose} rec(loop) fn go(value: .) -> . { choose((.x. { x1 }, .x. { recur go(x1) })) }",
@@ -9324,28 +9216,25 @@ next
     }
 
     #[test]
+    fn recursive_call_and_ufcs_keep_the_earlier_effect_with_the_suspension() {
+        for body in [
+            "take(supply(), recur(cont) go(value))",
+            "supply().>take(recur(cont) go(value))",
+            "().>take(supply(), recur(cont) go(value))",
+            "take((supply(), recur(cont) go(value)))",
+        ] {
+            let module = d(&format!(
+                "mod x; rec(loop) fn go(value: .) -> . {{ {body} }}"
+            ));
+            let call = quoted_source_with_one_operand(desugared_fn_body(&module, "go"), "supply");
+            assert!(is_call_to(call, "take"), "{body}");
+        }
+    }
+
+    #[test]
     fn annotation_free_recursive_order_bindings_have_one_lexical_use() {
         for (label, body, copied_shell) in [
-            (
-                "call operand",
-                "take(supply(), recur(cont) go(value))",
-                false,
-            ),
-            (
-                "UFCS receiver",
-                "supply().>take(recur(cont) go(value))",
-                false,
-            ),
-            (
-                "UFCS argument",
-                "().>take(supply(), recur(cont) go(value))",
-                false,
-            ),
-            (
-                "tuple operand",
-                "take((supply(), recur(cont) go(value)))",
-                false,
-            ),
+            ("tuple operand", "(supply(), recur(cont) go(value))", false),
             (
                 "deferred branches",
                 "take(hold((.() { recur(cont) go(value) }, .() { supply() })))",

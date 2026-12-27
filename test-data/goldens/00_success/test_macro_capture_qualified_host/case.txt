@@ -1,0 +1,2 @@
+The macro and its caller use the same module alias for different
+providers of the same host operation. The caller can observe both operations.

@@ -584,6 +584,100 @@ mod tests {
     }
 
     #[test]
+    fn inferred_scratch_headers_keep_their_private_qualifiers_out_of_prompts() {
+        let root = PathBuf::from("/kio-wasm-tests/qualifiers");
+        let files = BTreeMap::from([(
+            root.join("sample.kio"),
+            r#"mod sample;
+            pub host type Text role(str);
+            pub pure fn greet() -> Text { "one" }"#
+                .to_owned(),
+        )]);
+        let mut repl = Repl {
+            poc_id: "qualifiers".to_owned(),
+            prompt: Prompt::default(),
+            session: Session::new_in_memory(root, files),
+            init_banner: String::new(),
+            completion_names: OnceCell::new(),
+        };
+        repl.session.refresh().unwrap();
+        for line in [
+            "import sample {fn greet}",
+            "let g = greet();",
+            "pure fn _q0() { () }",
+        ] {
+            let out = repl.run_command(parse_command(line).unwrap());
+            assert!(out.output.is_empty(), "{line} produced {}", out.output);
+        }
+
+        // Probe the actual generated qualifier even if its spelling changes.
+        let scope = repl.prompt.scope(&repl.session);
+        let path = scope.module_file(scope.current().unwrap()).unwrap();
+        let checked = kio_lang::pass::parser::parse(scope.source_of(&path).unwrap()).unwrap();
+        let hidden = checked
+            .imports
+            .iter()
+            .find_map(|import| match &import.kind {
+                kio_lang::ast::ImportKind::Qualified { alias, .. } => Some(alias),
+                _ => None,
+            })
+            .expect("the inferred type needs a private import");
+        assert_ne!(hidden, "_q0");
+        let visible = ":normalize gre";
+        assert!(
+            repl.complete_core(visible, visible.len())
+                .candidates
+                .iter()
+                .any(|item| item.label == "greet")
+        );
+        let probe = format!(":normalize {hidden}.gre");
+        let completion = repl.complete_core(&probe, probe.len());
+        assert!(
+            !completion
+                .candidates
+                .iter()
+                .any(|item| item.label.contains("greet")),
+            "{completion:?}"
+        );
+        for line in [
+            format!(":normalize {hidden}.greet()"),
+            format!(":pure {hidden}.greet()"),
+            format!("let h = {hidden}.greet();"),
+        ] {
+            let out = strip_ansi(&repl.run_command(parse_command(&line).unwrap()).output);
+            assert!(
+                out.contains(&format!("unbound name `{hidden}`")),
+                "{line} produced {out}"
+            );
+        }
+        for (line, expected) in [
+            (":normalize _q0()", "()"),
+            (":normalize g", r#""one""#),
+            (":t g", "g : sample.Text"),
+            (":sig g", "let g: sample.Text"),
+        ] {
+            let out = strip_ansi(&repl.run_command(parse_command(line).unwrap()).output);
+            assert_eq!(out.trim(), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn scratch_declarations_and_bindings_use_selected_operator_grammar() {
+        let mut repl = declaration_selectors_repl();
+        repl.session.refresh().unwrap();
+        for line in [
+            "import demo/ops {op _ + _ as _ %% _}",
+            "fn select() { () %% () }",
+            "let picked = select() %% ();",
+        ] {
+            let out = repl.run_command(parse_command(line).unwrap());
+            assert!(out.output.is_empty(), "{line} produced {}", out.output);
+        }
+        let query = parse_command(":normalize picked").unwrap();
+        assert_eq!(strip_ansi(&repl.run_command(query).output).trim(), "()");
+    }
+
+    #[test]
     fn declaration_selectors_preserve_browser_rendering_and_insertion() {
         let mut repl = declaration_selectors_repl();
         let loaded = repl.run_command(Command::Enter("demo/main".to_owned()));

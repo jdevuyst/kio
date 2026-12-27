@@ -2564,6 +2564,64 @@ fn lsp_hover_returns_type_on_expression() {
 }
 
 #[test]
+fn destructured_locals_use_their_own_type_at_the_declaration_and_in_scope() {
+    let dir = TempDir::new("destructured-local-types");
+    dir.write_pkg_root_package();
+    let source = concat!(
+        "mod pkg/main;\n",
+        "host type A;\nhost type B;\n",
+        "pub fn first(a: A, b: B) -> A {\n",
+        "    let .(left, right) = (a, b);\n",
+        "    let _ = right;\n    left\n}\n",
+        "pub fn last(a: A, b: B) -> A {\n",
+        "    let .(right, left) = (b, a);\n",
+        "    let _ = right;\n    left\n}\n",
+    );
+    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let mut server = LspProcess::spawn();
+    server.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut server, &uri, source);
+    let hints = send_inlay_hints(&mut server, &uri);
+    for (line, row) in source
+        .lines()
+        .enumerate()
+        .filter(|(_, s)| s.contains("let .("))
+    {
+        let line = line as u64;
+        for (name, ty) in [("left", "A"), ("right", "B")] {
+            let column = row.find(name).unwrap() as u64;
+            let hover = send_hover(&mut server, &uri, line, column);
+            assert_eq!(
+                hover["contents"]["value"],
+                format!("```kio\n{ty}\n```"),
+                "{hover}"
+            );
+            assert!(
+                hints.as_array().unwrap().iter().any(|hint| {
+                    hint["position"]["line"] == line
+                        && hint["position"]["character"] == column + name.len() as u64
+                        && hint["label"] == format!(": pkg.main.{ty}")
+                }),
+                "{hints}"
+            );
+        }
+        let reply = send_completion(&mut server, &uri, line + 2, 4);
+        let items = reply["items"].as_array().unwrap();
+        assert!(
+            items
+                .iter()
+                .any(|item| item["label"] == "left" && item["detail"] == "pkg.main.A"),
+            "{reply}"
+        );
+        assert!(
+            !items.iter().any(|item| item["label"] == "right"),
+            "{reply}"
+        );
+    }
+    assert_eq!(server.shutdown(), 0);
+}
+
+#[test]
 fn lsp_recursive_documentation_group_hover_and_completion_preserve_doc_ownership() {
     let dir = TempDir::new("recursive-group-documentation");
     dir.write_pkg_root_package();
@@ -4169,6 +4227,92 @@ fn lsp_capabilities_advertise_completion_provider() {
     );
 
     assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn numbered_let_stem_has_no_individual_slot_hint() {
+    let dir = TempDir::new("numbered-stem-hint");
+    dir.write_pkg_root_package();
+    let source = concat!(
+        "mod pkg/main;\nhost type A;\nhost type B;\n",
+        "pub fn pick(a: A, b: B) -> A {\n",
+        "    let .pair. = (a, b);\n",
+        "    let keep = pair2;\n",
+        "    pair1\n}\n",
+    );
+    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let mut live = LspProcess::spawn();
+    live.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut live, &uri, source);
+    let hints = send_inlay_hints(&mut live, &uri);
+    let hint_at = |line: u64, column: u64| {
+        hints.as_array().unwrap().iter().find(|hint| {
+            hint["position"]["line"] == line && hint["position"]["character"] == column
+        })
+    };
+    assert_eq!(hint_at(5, 12).unwrap()["label"], ": pkg.main.B", "{hints}");
+    assert!(hint_at(4, 13).is_none(), "{hints}");
+    assert_eq!(live.shutdown(), 0);
+}
+
+#[test]
+fn numbered_completion_projects_the_declared_product_tail() {
+    let dir = TempDir::new("numbered-projection");
+    dir.write_pkg_root_package();
+    let source = concat!(
+        "mod pkg/main;\nhost type A;\nhost type B;\n",
+        "pub fn first(a: A, b: B) -> A { let .pair. = (a, b); let _ = pair2; pair1 }\n",
+        "pub fn param(value: A & B) -> A { let .pair. = value; let _ = pair2; pair1 }\n",
+        "pub fn inverse(a: A, b: B) -> A { let .pair. = (b, a); let _ = pair2; pair2 }\n",
+        "pub fn lambda() -> (A & B) -> A { .pair. { let _ = pair2; pair1 } }\n",
+        "pub fn unused(a: A, b: B) -> A { let .pair. = (b, a); let _ = pair2; a }\n",
+        "pub fn tail(a: A, b: B) -> B & A { let .pair. = (a, b, a); let _ = pair2; pair2 }\n",
+        "pub fn unknown[T](value: T, a: A) -> A { let .pair. = (value, a); let _ = pair2; a }\n",
+        "pub fn shadow(a: A, b: B) -> A { let .pair. = (b, a); let _ = pair2; let pair1 = a; pair1 }\n",
+    );
+    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let mut live = LspProcess::spawn();
+    live.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut live, &uri, source);
+    for (name, first, second) in [
+        ("first", true, false),
+        ("param", true, false),
+        ("inverse", false, true),
+        ("lambda", true, false),
+        ("unused", false, true),
+        ("tail", false, true),
+        ("unknown", true, true),
+        ("shadow", true, true),
+    ] {
+        let start = source.find(&format!("pub fn {name}")).unwrap();
+        let row = source[start..].lines().next().unwrap();
+        let (line, column) = source_position(source, start + row.rfind("; ").unwrap() + 2);
+        let result = send_completion(&mut live, &uri, line, column);
+        let labels = completion_labels(&result);
+        assert_eq!(labels.contains(&"pair1"), first, "{name}: {result}");
+        assert_eq!(labels.contains(&"pair2"), second, "{name}: {result}");
+    }
+    assert_eq!(live.shutdown(), 0);
+}
+
+#[test]
+fn numbered_completion_can_replace_the_only_use_of_the_highest_slot() {
+    let dir = TempDir::new("numbered-replacement");
+    dir.write_pkg_root_package();
+    let source = concat!(
+        "mod pkg/main;\nhost type A;\nhost type B;\n",
+        "pub fn shrink(a: A, b: B) -> A & B { let .pair. = (a, b); pair2 }\n",
+    );
+    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let mut live = LspProcess::spawn();
+    live.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut live, &uri, source);
+    let (line, column) = source_position(source, source.find("pair2").unwrap());
+    let result = send_completion(&mut live, &uri, line, column);
+    let labels = completion_labels(&result);
+    assert!(labels.contains(&"pair1"), "{result}");
+    assert!(!labels.contains(&"pair2"), "{result}");
+    assert_eq!(live.shutdown(), 0);
 }
 
 #[test]

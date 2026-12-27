@@ -1,0 +1,5 @@
+mod main;
+
+import injection { macro left }
+
+fn wrap(value: [A] A -> A) -> ([A] A -> A) | . { value.>left }

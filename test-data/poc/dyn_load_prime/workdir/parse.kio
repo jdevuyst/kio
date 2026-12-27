@@ -844,7 +844,15 @@ pub type {
 
 /// The bare target sum inside a `Tg` — the widen target for target constructors.
 pub type Tg_shape =
-  Tg_app | Tg_pair | Tg_fst | Tg_snd | Tg_left | Tg_right | Tg_either | Tg_ite | Tg_absurd
+  | Tg_app
+  | Tg_pair
+  | Tg_fst
+  | Tg_snd
+  | Tg_left
+  | Tg_right
+  | Tg_either
+  | Tg_ite
+  | Tg_absurd
   ;
 
 /// One-step destructor on a `Tg`.
@@ -2018,8 +2026,11 @@ fn un_pheadclass(h: Headclass) -> Hc_call | Hc_var | Hc_ite { h }
 // only the written Kio' packet, so a direct declaration, local alias, host
 // value, or projected value cannot select different application behavior.
 fn resolve_var(_w: String, idx: Nat, ts: Toks, sc: Scope, k: Pk, fuel: I32, nt: Ntab) ->
-  Pstate | Pres
-   { yield_primary(var(idx), ts, sc, k, fuel, nt) }
+  | Pstate
+  | Pres
+  {
+  yield_primary(var(idx), ts, sc, k, fuel, nt);
+}
 
 // Boolean conjunction over two already-computed host bools.
 fn and_bool(a: Bool, b: Bool) -> Bool {

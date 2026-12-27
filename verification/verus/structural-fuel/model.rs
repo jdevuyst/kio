@@ -110,6 +110,18 @@ fn constructors<'a>(source: &'a str, name: &str) -> Result<BTreeSet<&'a str>> {
 }
 
 fn materialization(source: &str) -> Result<String> {
+    // A binder hides any same-named outer binding in its own body.
+    let binder = r#"let mut context = self.context(id).clone();
+        let key = AliasBorrowedName(param.name.as_str());
+        context.protected = context
+            .protected
+            .remove(&key)
+            .insert_with(key, param.name.clone(), |left, right| left == right)
+            .expect("a structural binder has one protected spelling");
+        self.alloc_context(context)"#;
+    if body(source, "under_binder", "    ")?.trim() != binder {
+        return Err("review binder protection in alias materialization".into());
+    }
     // Supply one node per view reached in its own binding context.
     let walk = body(source, "materialized_node_measure", "    ")?;
     let assertion = "debug_assert_eq!(self.arg_rope_len(view.appended), 0);";
@@ -145,17 +157,7 @@ fn materialization(source: &str) -> Result<String> {
             ),
             ("match view.ty {", "match view {"),
             ("Forall { param, body, .. }", "Forall { body, .. }"),
-            (
-                r#"let mut context = self.context(view.context).clone();
-                        let key = AliasBorrowedName(param.name.as_str());
-                        context.protected = context
-                            .protected
-                            .remove(&key)
-                            .insert_with(key, param.name.clone(), |left, right| left == right)
-                            .expect("a structural binder has one protected spelling");
-                        let context = self.alloc_context(context);"#,
-                "",
-            ),
+            ("let context = self.under_binder(view.context, param);", ""),
             (
                 "Path { segments, args, .. }",
                 "Path { segments, args, appended, redirect }",

@@ -111,9 +111,10 @@ mapping code.
 Trace each public facade identity from its semantic package/module/declaration
 coordinate through the shared
 [historical allocator](../../../specs/backends/README.md#public-name-allocation),
-using the host's actual namespaces and name equivalence. Adding a new collision
-must not rename a surviving public entry; retirement and reintroduction follow
-the shared allocation-episode rules. Prove this with host-compiling evidence,
+using the host's actual namespaces and name equivalence. Check that new collisions
+preserve the names of surviving entries from sealed history. Check unsealed
+entries together as one provisional group, including the effects on callers.
+Retirement and reintroduction follow the shared allocation-episode rules. Prove this with host-compiling evidence,
 including collisions between different declaration kinds and between source
 declarations and generated argument types. Distinct semantic identities must
 remain distinguishable where native lookup requires it; pervasive encoded
@@ -197,9 +198,20 @@ For every rewrite that moves or renames a binding:
 - state the open-world argument: a declaration outside the lexical owner
   cannot perturb a private generated spelling, while a same-owner collision
   may change only that private spelling without changing binding or program
-  meaning; public allocation preserves surviving entries' names under
-  declaration growth, using the shared historical collision rules rather
-  than recomputing winners from the current declaration set.
+  meaning. For public names, replay sealed allocations before resolving
+  new claims as a group.
+
+For macro replay, compare the selected declaration with the one that runs.
+Use a local parameter, a freshened binder and an import alias that could
+each redirect the call to a different function of the same type. Add a
+provider declaration named like the alias and check that existing calls
+keep their meaning. Include a host capture in a pure caller and check that
+the expansion still fails. Exercise direct and receiver calls.
+
+For generated host code, use a helper or import name both as a reference
+and as text in a literal or comment. Check the generated package with the
+host compiler. Removing the real reference must not leave an unused import
+or cause a helper to be emitted solely because of the text.
 
 For type substitution, explicitly inspect every `forall` descent. If a
 replacement has the binder name free, the binder and all of its bound
@@ -242,6 +254,24 @@ fail on capture:
   equivalence;
 - a scope-widening rewrite tests a free colliding continuation name, not only
   an already-bound sibling.
+
+Check repeated `_` parameters within a group and across successive
+calls, in both named functions and closures. Exercise a kept value
+between discards, an effect in a discarded argument and a captured name
+ending in `_`. Verify that every slot stays in its own group, each
+argument runs once in order and no source expression can refer to a
+discard or capture its private name. Allow distinct unused placeholders
+where the host requires parameter names.
+
+Follow generated reads of inputs through pattern projections, recursive
+state construction and compile-time proof erasure. Use distinct values of
+the same type to expose a wrong selection that still typechecks. Include
+a whole or component hidden by a later list, an unused name matching the
+first fresh candidate, and a discarded input that the generated body must
+forward. When lowering introduces a call, check its target is in scope
+without relying on an unrelated import or expression in the caller.
+Reparse and check the emitted Kio′, then compare the public
+signature and editor labels with the original declarations.
 
 Route that evidence by the boundary it proves:
 

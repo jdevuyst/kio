@@ -973,8 +973,9 @@ fn do_ret (
 // produces a host-fn **value** (the loader seeds the env with these); the
 // `call` capability enters only when such a value is applied in `do_ret_frame`.
 fn do_eval(make_lit: (String & Host_type) -> Value, t: Term, e: Env, k: Kont, fuel: I32) ->
-  State | Eval_result
-   {
+  | State
+  | Eval_result
+  {
   match (un_term(t)) {
     (
       , .(nd: T_var) {

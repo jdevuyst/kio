@@ -50,8 +50,12 @@ pub fn specialized_observer(consume: . -> .) -> Vault[Seal -> .] {
 }
 
 fn apply_callback(callback: ((t.I32 & t.I32) & t.I32) -> ., value: (t.I32 & t.I32) & t.I32) ->
-  (t.I32 & t.I32) & t.I32
-   { callback(value); value }
+  & (t.I32 & t.I32)
+  & t.I32
+  {
+  callback(value);
+  value;
+}
 
 pub fn invoke_via_helper (
   , vault: Vault[((t.I32 & t.I32) & t.I32) -> .]
@@ -59,13 +63,28 @@ pub fn invoke_via_helper (
   ) -> (t.I32 & t.I32) & t.I32 { apply_callback(vault.>Vault.get, value) }
 
 pub fn invoke_direct(vault: Vault[((t.I32 & t.I32) & t.I32) -> .], value: (t.I32 & t.I32) & t.I32) ->
-  (t.I32 & t.I32) & t.I32
-   { let callback = vault.>Vault.get; callback(value); value }
+  & (t.I32 & t.I32)
+  & t.I32
+  {
+  let callback = vault.>Vault.get;
+  callback(value);
+  value;
+}
 
 pub fn invoke_computed(vault: Vault[((t.I32 & t.I32) & t.I32) -> .], value: (t.I32 & t.I32) & t.I32) ->
-  (t.I32 & t.I32) & t.I32
-   { (vault.>Vault.get)(value); value }
+  & (t.I32 & t.I32)
+  & t.I32
+  {
+  (vault.>Vault.get)(value);
+  value;
+}
 
 pub fn receive_pair(vault: Vault[. -> ((t.I32 & t.I32) & t.I32)], after: . -> .) ->
-  (t.I32 & t.I32) & t.I32
-   { let callback = vault.>Vault.get; let value = callback(); after(); value }
+  & (t.I32 & t.I32)
+  & t.I32
+  {
+  let callback = vault.>Vault.get;
+  let value = callback();
+  after();
+  value;
+}

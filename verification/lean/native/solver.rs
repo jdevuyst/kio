@@ -122,36 +122,47 @@ fn selecting(w: &Workspace<'_>, types: &str) -> Result {
         "let constrain_before_operands = match head",
         "let span = selecting.call.call_site;",
     )?;
-    let tail = "Ok(matches!(head, Type::Forall { .. }).then_some(head))";
-    if !definition(&apply, "fn expected_forall_type<'m>(")?.ends_with(&format!("{tail}\n}}\n"))
-        || policy.trim().lines().next_back().map(str::trim)
-            != Some("if constrain_before_operands {")
-    {
-        return Err("review production forall and expected equation handoff".into());
+    // The fixture starts with qualified, expanded types. Require the
+    // production branch to resolve the expectation before testing it.
+    let resolution = r#"let span = selecting.call.call_site.span;
+                    let (store, owner, delta, _) = frontier.parts_mut();
+                    let ty = expected_result.clone().into_scoped(owner, store, span)?;
+                    let ty = store.zonk_for_progress(delta, ty, tcx)?;
+                    let expected = ty.ty().as_type();"#;
+    let (before, after) = split(policy, resolution)?;
+    if policy.trim().lines().next_back().map(str::trim) != Some("if constrain_before_operands {") {
+        return Err("review production expected equation handoff".into());
     }
-    // The harness starts at the already unfolded head.
-    let code =
-        definitions(
-            types,
-            &[
-                "pub fn type_contains_infer<P>",
-                "fn type_tree_contains<P:",
-                "pub(crate) fn type_contains_goal<P>",
-            ],
-        )? + r#"
+    let code = definitions(
+        types,
+        &[
+            "pub fn type_contains_infer<P>",
+            "fn type_tree_contains<P:",
+            "pub(crate) fn type_contains_goal<P>",
+        ],
+    )? + &definition(&apply, "fn contains_structural_forall(")?
+        + r#"
 mod call {
     use super::*;
-    fn expected_forall_type(_: (), expected: &Ty, _: (), _: ()) -> Result<Option<Ty>, ()> {
-        use crate::ast::Type;
-        let head = expected.clone();
-        "# + tail
-            + r#"
+    struct Context;
+    impl Context {
+        fn binder_alias_ctx(&self, _: &()) {}
+    }
+    impl Ty {
+        fn ty(&self) -> &Self { self }
+        fn identity_is_canonical(&self) -> bool { true }
+    }
+    fn contains_structural_forall_with_aliases(t: &Ty, _: &(), canonical: bool) -> bool {
+        contains_structural_forall(t, canonical, &|_, _| None)
     }
     pub fn decide(selecting: &Selecting, head: &Ty, expected: &Option<Ty>) -> Result<bool, ()> {
-        let (frontier, tcx) = ((), ());
-        "# + guard
-            + policy
-            + r#"
+        let (tcx, ambient_binders) = (Context, ());
+        "#
+        + guard
+        + before
+        + "let ty = expected_result; let expected = ty;"
+        + after
+        + r#"
                 return Ok(true);
             }
         }

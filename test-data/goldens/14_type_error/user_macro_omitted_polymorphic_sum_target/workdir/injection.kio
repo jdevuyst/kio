@@ -1,0 +1,9 @@
+mod injection;
+
+import __comptime__;
+
+pure fn inject(ct: __Comptime__, _source: __Type__, value: __Checked_term__, target: __Type__) -> __Checked_term__ {
+  __intrinsic_left__(ct, target, value);
+}
+
+pub macro left : [Source] Source -> [Target] Target { impl inject }

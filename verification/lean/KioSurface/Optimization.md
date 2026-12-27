@@ -124,13 +124,20 @@ and the treatment of function values when using it.
 | `propagate_bound_tuple_slots` | `retain` leaves the one computed or shared item at its eager evaluation point. All other items are inert. Apply `quiet` if there is no retained item. Rust checks that uses are projections and that substitution cannot capture a free name. |
 | `let_bound_tuple_projection` | `select` permits any list of valid indices into inert values. The call path requires every slot in order and an independent callee. Moving an inert argument across the callee or a type stage uses `move`. |
 | `recover_bound_conditional` | `retain` keeps the condition at entry. `thunks` forces only the chosen thunk. The guard checks literal nullary closures, their call packets and purity of the other slots. |
-| `inject_then_match` | `Fusion.inject` binds the payload once to the arm selected by its index. Rust checks the index before taking the arm. |
-| `absurd_propagate` | `impossible` preserves the trace, exception and heap for any continuation result type if the operand cannot return a value. This requires actual elimination of bottom. A function waiting for its bottom argument does not have this property. |
+| `inject_then_match` | `Fusion.inject` binds the payload once and requires the payload type of the selected arm. At index `i`, both views take `i` right steps. A final slot retains the residual tail and an earlier slot takes its left component. Rust checks the index against both widths and requires the same final-slot decision. Otherwise it keeps the typed dispatch intact. |
 | `let_fuse` | For an unused binding, keep its effects or apply `discard`. For a single unconditional use, `move` requires an inert binding or prefix. A delayed or conditional use needs an inert binding and capture-free substitution. |
 | `beta_reduce_unary_iife`, `beta_reduce_nullary_iife` | `immediate` binds the only argument once. `nullary` distinguishes an omitted argument from a supplied expression of unit type. The literal callee has one value stage. |
 | `dead_code_elimination` | `discard` requires successful inert evaluation of the discarded expression. |
 | `newtype_identity_elision` | `inverse` uses the round trip law for the same resolved wrapper and projector. Each direction needs its own law. The input expression executes once. |
 | `constant_fold` | `branch` selects only the arm determined by the literal Boolean. |
+
+`impossible` shows that when the operand cannot return a value, running
+the continuation contributes no effects. Replacing the whole expression
+still requires its result type. For example, in a sequence that evaluates
+`__absurd__[.](stop())` and then yields a function, the first expression
+has type Unit. Substituting it for the sequence would put Unit in the
+callee position if the result is applied. The optimizer keeps the
+continuation in this case.
 
 `bounded` composes observation-preserving passes, running the child pass
 after a changed sweep. It permits early termination or any finite cap.

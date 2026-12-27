@@ -1,0 +1,4 @@
+A macro captures the selected declaration even if the provider also
+declares a function under its local alias. A local host operation in
+a submodule and a renamed host operation from its parent remain distinct
+when another module calls the macros.

@@ -130,6 +130,33 @@ struct ModuleTypes {
     aliases: HashMap<String, Type>,
 }
 
+fn signature_type(sig: &crate::ast::Signature, ret: Type, span: Span) -> Type {
+    if !sig
+        .params
+        .iter()
+        .any(|param| matches!(param, SignatureParam::Value(value) if value.ty.is_none()))
+    {
+        return sig.signature_ty(ret, span);
+    }
+    // Surface parameters can carry their type in the pattern. Lambdas
+    // can also leave an entire slot for the enclosing context.
+    let mut sig = sig.clone();
+    for param in &mut sig.params {
+        if let SignatureParam::Value(value) = param
+            && value.ty.is_none()
+        {
+            value.ty = Some(value.pattern.as_ref().map_or_else(
+                || Type::Infer {
+                    meta: crate::ast::Meta::new(value.meta.span),
+                    ext: (),
+                },
+                ParamPattern::outer_type,
+            ));
+        }
+    }
+    sig.signature_ty(ret, span)
+}
+
 impl ModuleTypes {
     fn new(module: &Module, consumer: &Module) -> Self {
         let mut facts = Self {
@@ -186,8 +213,14 @@ impl ModuleTypes {
                 {
                     continue;
                 }
-                DocEntry::Fn(f) => (f.meta.span, f.sig.signature_ty(f.ret.clone(), f.meta.span)),
-                DocEntry::RecFn(f) => (f.meta.span, f.sig.signature_ty(f.ret.clone(), f.meta.span)),
+                DocEntry::Fn(f) => (
+                    f.meta.span,
+                    signature_type(&f.sig, f.ret.clone(), f.meta.span),
+                ),
+                DocEntry::RecFn(f) => (
+                    f.meta.span,
+                    signature_type(&f.sig, f.ret.clone(), f.meta.span),
+                ),
                 DocEntry::HostFn(f) => {
                     let scheme = crate::pass::typecheck_core::synth_env_fn_def(f, f.meta.span);
                     (f.meta.span, scheme.ty.as_type().clone())
@@ -288,6 +321,12 @@ impl<'a, 's> CompletionTypes<'a, 's> {
                                 types.locals.insert(p.meta.span, types.source_type(ty));
                             }
                             if let Some(pattern) = &p.pattern {
+                                if p.binding_name().is_some() {
+                                    types.locals.insert(
+                                        p.meta.span,
+                                        types.source_type(&pattern.outer_type()),
+                                    );
+                                }
                                 types.add_pattern(pattern);
                             }
                         }
@@ -322,6 +361,27 @@ impl<'a, 's> CompletionTypes<'a, 's> {
             }
         }
         types
+    }
+
+    /// A checked declaration can resolve holes inside a partial annotation
+    /// as well as a missing leaf. Use the same binding as the item detail.
+    pub(super) fn refine_local_types(
+        &mut self,
+        metadata: &super::CompletionMetadata<'_>,
+        candidates: &[Candidate],
+    ) {
+        for candidate in candidates {
+            if let CandidateOrigin::Local(span) = candidate.origin
+                && self
+                    .locals
+                    .get(&span)
+                    .is_none_or(crate::pass::typecheck_core::type_contains_infer)
+                && let Some(declaration) = metadata.declaration_type(candidate)
+            {
+                self.locals
+                    .insert(span, crate::ast::convert_type(declaration.ty));
+            }
+        }
     }
 
     fn add_pattern(&mut self, pattern: &ParamPattern) {
@@ -613,18 +673,11 @@ impl<'a, 's> CompletionTypes<'a, 's> {
             Expr::FnExpr {
                 sig, ret_ty, meta, ..
             } => {
-                let unknown = || Type::Infer {
+                let ret = ret_ty.clone().unwrap_or_else(|| Type::Infer {
                     meta: crate::ast::Meta::new(meta.span),
                     ext: (),
-                };
-                let mut sig = sig.clone();
-                for param in &mut sig.params {
-                    if let SignatureParam::Value(param) = param {
-                        param.ty.get_or_insert_with(unknown);
-                    }
-                }
-                let ret = ret_ty.clone().unwrap_or_else(unknown);
-                Some(self.source_type(&sig.signature_ty(ret, meta.span)))
+                });
+                Some(self.source_type(&signature_type(sig, ret, meta.span)))
             }
             Expr::Path { segments, .. } => self.path_type(segments, inserted_bytes),
             Expr::Call { callee, args, .. } if matches!(args.as_slice(), [CallArg::Type(_)]) => {

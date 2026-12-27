@@ -6,6 +6,7 @@ use crate::ast::{
     OpChainKind, ParamPattern, PathSegment, SignatureGroupRef, Type, UfcsFlavor,
 };
 use crate::pass::parser::{self, CursorSlot, ToolingProbe};
+use crate::scope_walk::{Candidate, CandidateOrigin};
 use crate::span::Span;
 
 use super::eligibility::{CompletionTypes, TypeEvidence as Ty};
@@ -17,6 +18,14 @@ pub(super) struct ExpectedValue {
     written_blocks: Option<Vec<Option<String>>>,
     // The outermost written application is encountered first in the syntax tree.
     stages: Vec<Stage>,
+    numbered: Vec<NumberedInput>,
+}
+
+struct NumberedInput {
+    stem: PathSegment,
+    slot_count: usize,
+    retained_max: usize,
+    input: Ty,
 }
 
 enum Stage {
@@ -39,6 +48,7 @@ impl ExpectedValue {
             result,
             written_blocks: None,
             stages: Vec::new(),
+            numbered: Vec::new(),
         }
     }
 
@@ -64,12 +74,47 @@ impl ExpectedValue {
         }
     }
 
+    pub(super) fn numbered_type(&self, candidate: &Candidate) -> Option<&Ty> {
+        let (CandidateOrigin::NumberedBinding(span) | CandidateOrigin::Placeholder(span)) =
+            candidate.origin
+        else {
+            return None;
+        };
+        let family = self.numbered.iter().find(|f| f.stem.span == span)?;
+        let index = candidate
+            .label
+            .strip_prefix(&family.stem.name)?
+            .parse::<usize>()
+            .ok()?;
+        if !(1..=family.slot_count).contains(&index) {
+            return None;
+        }
+        let mut tail = &family.input;
+        for _ in 1..index {
+            let Ty::Product(_, right) = tail else {
+                return None;
+            };
+            tail = right;
+        }
+        // The highest reference left after replacement owns the whole tail.
+        if index < family.retained_max {
+            let Ty::Product(left, _) = tail else {
+                return None;
+            };
+            tail = left;
+        }
+        Some(tail)
+    }
+
     pub(super) fn accepts(
         &self,
         types: &CompletionTypes<'_, '_>,
         candidate: Option<&Type>,
+        slot: Option<&Ty>,
     ) -> bool {
-        let raw = types.applied(candidate, &[]);
+        let raw = slot
+            .cloned()
+            .unwrap_or_else(|| types.applied(candidate, &[]));
         let mut current = &raw;
         let mut stages = self.stages.iter().rev().peekable();
         let mut explicit = Vec::new();
@@ -150,6 +195,7 @@ pub(super) fn at_cursor(
     let query = Query {
         atom,
         types,
+        replaced: probe.source.get(atom.start as usize..atom.end as usize),
         unshifted: u32::MAX,
     };
     if let Some(goal) = query.module(module) {
@@ -190,6 +236,7 @@ pub(super) fn at_cursor(
     let recovered = parser::parse(&source).ok()?;
     Query {
         atom: Span::new(atom.start, atom.end + u32::from(empty)),
+        replaced: None,
         unshifted: if empty { atom.start } else { u32::MAX },
         types,
     }
@@ -198,6 +245,7 @@ pub(super) fn at_cursor(
 
 struct Query<'a, 'b, 's> {
     atom: Span,
+    replaced: Option<&'a str>,
     types: &'a CompletionTypes<'b, 's>,
     unshifted: u32,
 }
@@ -261,6 +309,43 @@ impl Query<'_, '_, '_> {
             .map_or(Ty::Unknown, |ty| self.types.annotation(ty))
     }
 
+    fn numbered_input(
+        &self,
+        stem: &PathSegment,
+        slot_count: usize,
+        body: &Expr,
+        input: Ty,
+    ) -> Option<NumberedInput> {
+        // A recovered operand may have changed reference ownership.
+        let replaced = self.replaced?;
+        if slot_count == 0 || matches!(input, Ty::Unknown) {
+            return None;
+        }
+        let retained_max = if replaced == format!("{}{slot_count}", stem.name) {
+            // Only replacing the highest index can shrink the family. Ask
+            // the source classifier which other unshadowed uses remain.
+            let mut body = body.clone();
+            let refs = crate::pass::placeholder::classify(&stem.name, &mut body, stem.span).ok()?;
+            if refs.slot_count != slot_count {
+                return None;
+            }
+            refs.occurrences
+                .into_iter()
+                .filter(|(path, _)| path.span != self.atom)
+                .map(|(_, index)| index as usize)
+                .max()
+                .unwrap_or(0)
+        } else {
+            slot_count
+        };
+        Some(NumberedInput {
+            stem: stem.clone(),
+            slot_count,
+            retained_max,
+            input,
+        })
+    }
+
     fn walk(&self, expr: &Expr, goal: ExpectedValue) -> Option<ExpectedValue> {
         if !self.contains(expr.span()) {
             // A projected thunk let keeps the span of its written binding.
@@ -284,7 +369,28 @@ impl Query<'_, '_, '_> {
             Expr::Seq { value, .. } if self.contains(value.span()) => {
                 self.walk(value, ExpectedValue::value(Ty::Unit))
             }
-            Expr::Let { body, .. } | Expr::Seq { body, .. } => self.walk(body, goal),
+            Expr::Let {
+                body,
+                pattern,
+                value,
+                ..
+            } => {
+                let mut leaf = self.walk(body, goal)?;
+                if let Some(pattern) = pattern
+                    && let Some(binding) = &pattern.numbered
+                    && !binding.classified
+                    && let Some(input) = self.numbered_input(
+                        &binding.stem,
+                        pattern.elems.len(),
+                        body,
+                        self.expression(value),
+                    )
+                {
+                    leaf.numbered.push(input);
+                }
+                Some(leaf)
+            }
+            Expr::Seq { body, .. } => self.walk(body, goal),
             Expr::FnExpr {
                 body, sig, ret_ty, ..
             } => {
@@ -308,8 +414,18 @@ impl Query<'_, '_, '_> {
                     );
                 self.walk(body, ExpectedValue::value(ty))
             }
-            Expr::FnPlaceholder { body, .. } => {
-                self.walk(body, ExpectedValue::value(goal.shape().result()))
+            Expr::FnPlaceholder {
+                body, stem, state, ..
+            } => {
+                let shape = goal.shape();
+                let mut leaf = self.walk(body, ExpectedValue::value(shape.result()))?;
+                if let crate::ast::PlaceholderState::Source { slot_count } = state
+                    && let Some(input) =
+                        self.numbered_input(stem, *slot_count, body, shape.domain())
+                {
+                    leaf.numbered.push(input);
+                }
+                Some(leaf)
             }
             Expr::Call { callee, args, .. } => self.call(callee, args, None, expr.span(), goal),
             Expr::Ufcs {

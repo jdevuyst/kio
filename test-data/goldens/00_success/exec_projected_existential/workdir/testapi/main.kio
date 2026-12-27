@@ -1,0 +1,31 @@
+mod testapi/main;
+
+import __intrinsics__;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+fn note(value: String) { print(value); print("\n"[String]) }
+
+type { Box <U>: String & U { mk; get } }
+
+fn source() -> Box & String {
+  note("source"[String]);
+  __pair__[Box][String](Box.mk[.](__pair__[String][.]("hidden"[String], ())), "other"[String]);
+}
+
+fn handle[A](p: String & A) -> String { note("handler"[String]); __fst__[String][A](p) }
+
+fn factory() -> [A] (String & A) -> String { note("factory"[String]); handle }
+
+fn resume(x: String) -> String { note("resume"[String]); x }
+
+fn projected() -> String { resume(Box.get(__fst__[Box][String](source()))[String](factory())) }
+
+fn stored() -> String {
+  let open = Box.get(__fst__[Box][String](source()));
+  note("stored"[String]);
+  resume(open[String](factory()));
+}
+
+pub fn main() { note(projected()); note(stored()) }

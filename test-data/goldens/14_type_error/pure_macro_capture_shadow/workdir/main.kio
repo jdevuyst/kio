@@ -1,0 +1,13 @@
+mod main;
+
+import __comptime__;
+
+host fn target();
+
+pure fn apply_impl(ct: __Comptime__, f: __Checked_term__, _unused: __Checked_term__) -> __Checked_term__ {
+  __term_call__(ct, __term_type__(ct, f), f, __term_unit__(ct));
+}
+
+macro apply : . -> . { captures target; impl apply_impl }
+
+pub pure fn verify(target: . -> .) { target(); apply() }

@@ -8,7 +8,8 @@ type { First[A]: A { mk; get }; Second[A]: A { mk; get } }
 
 fn consume[A] (
   , _update: (First[A] & Second[Replacement_payload]) -> (
-      First[Item_payload] & Second[Replacement_payload]
+      & First[Item_payload]
+      & Second[Replacement_payload]
       )
   ) { () }
 

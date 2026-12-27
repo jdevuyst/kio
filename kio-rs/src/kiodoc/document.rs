@@ -41,6 +41,7 @@ pub struct Document {
 
 #[derive(Debug, Clone)]
 pub struct Harness {
+    pub body_offset: u32,
     pub name: String,
     pub body: String,
     pub placeholder: String,
@@ -90,6 +91,7 @@ pub enum DocumentFence {
 
 #[derive(Debug, Clone)]
 pub struct DocumentFile {
+    pub body_offset: u32,
     pub header: DocumentFileHeader,
     pub body: String,
     pub span: Span,
@@ -565,6 +567,7 @@ fn classify_fence(
         };
         let marker_position = classify_marker_position(&fence.body, &placeholder);
         let h = Harness {
+            body_offset: fence.body_offset,
             name: name.clone(),
             body: fence.body,
             placeholder,
@@ -589,6 +592,7 @@ fn classify_fence(
         let header = infer_document_file_header(&fence.body, fence.span)?;
         reserve_file_path(file_paths, &header.path, fence.span)?;
         let file = DocumentFile {
+            body_offset: fence.body_offset,
             header: header.clone(),
             body: fence.body,
             span: fence.span,

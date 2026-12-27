@@ -1,0 +1,16 @@
+mod meter/room;
+
+import __comptime__;
+import meter { fn choose as pick; fn sample as input }
+
+host fn sample();
+
+pure fn call_impl(ct: __Comptime__, function: __Checked_term__, _input: __Checked_term__) -> __Checked_term__ {
+  __term_call__(ct, __term_type__(ct, function), function, __term_unit__(ct));
+}
+
+pub macro selected : . -> (. | .) { captures pick; impl call_impl }
+
+pub macro outside : . -> . { captures input; impl call_impl }
+
+pub macro inside : . -> . { captures sample; impl call_impl }

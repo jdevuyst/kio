@@ -79,10 +79,15 @@ tree — for example, `consume[T](value: T)` called as `consume(identity)` when
 tree and compares later evidence structurally, modulo alpha-renaming. It never
 invents or generalizes a `forall`, guesses binder placement, leaves an
 inference goal beneath a `forall`, searches ambient declarations, or
-backtracks. A polymorphic value therefore still cannot fill a proper subterm
-of a declared monomorphic shape such as `T -> T`; only a whole inferred
-type-argument goal may receive the already-complete polytype. Explicit
-polytype arguments retain the same structural checking rule. This bounded
+backtracks.
+
+The whole type argument need not occupy the whole parameter. For example,
+if `Poly` is `[A] A -> A`, a parameter of type `T & T` and an argument of
+type `Poly & Poly` determine `T = Poly`. Each occurrence of `T` matches
+one complete type. The same rule applies to an expected result. In contrast,
+matching `T -> T` against `[A] A -> A` would require opening a binder
+before matching the arrow. Inference cannot do that. Explicit polytype
+arguments retain the same structural checking rule. This bounded
 exact-copy rule keeps inference decidable without requiring the user to repeat
 a polytype already fixed by local evidence.
 
@@ -285,7 +290,7 @@ relation is opened. There is no let-generalization: inference never synthesizes
 a `forall` on its own. Polymorphism comes from explicit `[…]` type-parameter
 groups on declarations, anonymous functions, or type expressions.
 
-**Type-argument inference and the `_` placeholder.** A call site may write `[_]` for individual type arguments to infer, or omit its type groups. When the application-local equality relation over value arguments, connected nested results, and any expected result determines the inferred type uniquely, the call is well-typed. The solution may be a monotype or a complete polytype already present as one closed type tree in that finite evidence. Inference never constructs a new `forall` tree or guesses where binders belong, and a polymorphic value does not unify with a proper subterm of a declared monomorphic parameter shape. Kio has no subtypes or implicit coercions in this relation. Unsolved binders and conflicting equalities are compile-time errors. `_` placeholders may be dropped from the call's syntactic surface; full elision is accepted for any binder count, with the same rule.
+**Type-argument inference and the `_` placeholder.** A call site may write `[_]` for individual type arguments to infer, or omit its type groups. When the application-local equality relation over value arguments, connected nested results, and any expected result determines the inferred type uniquely, the call is well-typed. The solution may be a monotype or a complete polytype already present as one closed type tree in that finite evidence. Matching corresponding components can expose such a tree. Inference never constructs a new `forall` tree, guesses where binders belong or strips a binder to make two shapes match. Kio has no subtypes or implicit coercions in this relation. Unsolved binders and conflicting equalities are compile-time errors. `_` placeholders may be dropped from the call's syntactic surface; full elision is accepted for any binder count, with the same rule.
 
 This rule is open-world: its evidence is fixed by the resolved callee type, the
 written connected application tree, and the immediately enclosing expected
@@ -527,12 +532,22 @@ layers** is different. If that returned leading `Forall` sits in a position
 with a concrete monomorphic expected result, the expected result may
 instantiate the returned binders. For `produce : Seed -> [Result] Result`, a
 body declared to return `Witness` may write `produce(seed)` and infer
-`Result = Witness`. With no expected result, or with a polymorphic expected
-result, the returned binder run remains in the residual type. A written `_`
-forces that type slot to be solved, and a written type applies it directly.
-This leading-versus-returned distinction is identical for ordinary functions,
-intrinsics, prefix and UFCS calls, and blockless macro calls; only
-the macro's compile-time execution and Kio' substitution are phase-specific.
+`Result = Witness`. Neither an absent expectation nor a polymorphic one
+can supply the omitted arguments. The returned binders then remain in the
+residual type unless the call itself determines them. A written `_` forces
+that type slot to be solved, and a written type applies it directly.
+This distinction applies to ordinary functions, intrinsics, prefix and UFCS
+calls, and blockless macro calls.
+
+A macro expansion can supply a complete type for a natural result slot.
+When the entire final type-only layer is omitted, an independently determined
+result may itself be polymorphic. The caller can check that result just as
+it could check the value of a preceding `let`. Its polymorphic expectation
+cannot supply the omitted type through a callback or a fill. An equation
+for an earlier input or a monomorphic component still applies. To supply a
+polymorphic type to a required result slot, write the type or `_` on that
+call, even when an enclosing call has an explicit type argument.
+
 Block calls infer type arguments and supply every declared block; their projected
 ordinary call follows the same residualization rules, as described below.
 

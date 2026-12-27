@@ -1374,8 +1374,9 @@ pub pure fn fit_or_raw (
 }
 
 pure fn spine_identity_impl(ct: __Comptime__, source: __Type__, value: __Checked_term__) ->
-  __Checked_term__ | __Diagnostic_text__
-   {
+  | __Checked_term__
+  | __Diagnostic_text__
+  {
   __comptime_if_then_else__(ct) (
     , __type_equal__(ct, right_fold_product(ct, product_spine(ct, source)), source)
     , .() -> __Checked_term__ | __Diagnostic_text__ { ok(ct, value) }

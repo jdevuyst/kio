@@ -1350,6 +1350,7 @@ fn check_docs(
         .filter_map(|item| {
             match validate::validate_aggregate(
                 &item.path,
+                &item.source,
                 &item.harness,
                 &item.members,
                 &support_files,
@@ -1486,6 +1487,7 @@ pub fn check_file(path: &Path) -> Result<(), ExitCode> {
                 .filter_map(|(h, members)| {
                     match validate::validate_aggregate(
                         &loaded.path,
+                        &loaded.source,
                         h,
                         members,
                         &support_files,
@@ -1567,6 +1569,7 @@ fn collect_module_support_files_from_dir(
         files.push(validate::AssembledFile {
             path: name,
             body: fs::read_to_string(&path)?,
+            origin: validate::Origin::external(path, None),
         });
     }
     seen_roots.extend(added_roots);

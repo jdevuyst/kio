@@ -5,10 +5,11 @@
 //! defaulting to `mod kiodoc/main;`.
 //!
 //! A cached exit code that matches the expected status suffices. If
-//! the status differs from the expectation, the diagnostic must use
-//! fresh scratch paths. [`crate::cmd::check::compile_workspace_at_buffered`]
-//! captures it so expected errors stay silent and workers cannot
-//! interleave diagnostics on stderr.
+//! the status differs from the expectation, project the fresh compiler
+//! diagnostic through this assembly's source locations before rendering.
+
+mod locations;
+pub(super) use locations::Origin;
 
 use crate::path_display::DisplayPath;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -50,6 +51,7 @@ pub struct AssembledProgram {
 
 #[derive(Debug, Clone)]
 pub struct AssembledFile {
+    pub(super) origin: Origin,
     pub path: String,
     pub body: String,
 }
@@ -95,7 +97,6 @@ pub fn validate_snippet(
     support_files: &[AssembledFile],
     cache: &DocCache,
 ) -> Result<(), ValidationError> {
-    let _ = md_source;
     // Non-module variants are checked in isolation via the parser
     // for that file kind. They do not engage the harness
     // mechanism (the document layer rejects `@NAME` paired with
@@ -120,6 +121,8 @@ pub fn validate_snippet(
     let result = check_snippet_package(
         cache,
         md_path,
+        md_source,
+        snippet.span,
         snippet.open_line,
         snippet.check_exit_code,
         support_files.iter().chain(&assembled.files),
@@ -171,6 +174,7 @@ pub fn validate_snippet(
 /// § Accumulating harnesses.
 pub fn validate_aggregate(
     md_path: &Path,
+    md_source: &str,
     harness: &Harness,
     members: &[Snippet],
     support_files: &[AssembledFile],
@@ -182,25 +186,17 @@ pub fn validate_aggregate(
         // its first use without tripping a "missing member" error.
         return Ok(());
     }
-    let concatenated = aggregate_member_bodies(members);
-    let program = substitute_into_harness(&harness.body, &harness.placeholder, &concatenated);
-    let (package_body, module_body) = split_package_and_module(&program);
-    let package_name = synthesize_pkg_name(harness.fence_index);
-    let module_header = format!("mod {package_name}/main;\n");
-    let needs_header = !body_declares_module(&module_body);
-    let module_file = if needs_header {
-        format!("{module_header}\n{module_body}")
-    } else {
-        module_body
-    };
-    let package_file = synthesize_package_file(&package_name, &package_body, &module_file);
-    let assembled = assembled_implicit_package(package_name, package_file, module_file);
+    let (body, mut origin) = aggregate_member_bodies(members);
+    let program = substitute_into_harness(harness, &body, &mut origin);
+    let assembled = assemble_implicit(&program, origin);
     let support_files = select_package_support_files(&assembled, support_files);
     let assembled = assembled_with_support_bridges(assembled, &support_files);
 
     let result = check_snippet_package(
         cache,
         md_path,
+        md_source,
+        harness.span,
         harness.fence_index,
         0,
         support_files.iter().chain(&assembled.files),
@@ -306,15 +302,22 @@ fn validate_variant_snippet(snippet: &Snippet, cache: &DocCache) -> Result<(), V
 /// Concatenate the bodies of every accumulating harness's members
 /// in document order, separated by `\n` so each member starts on
 /// its own line.
-fn aggregate_member_bodies(members: &[Snippet]) -> String {
+fn aggregate_member_bodies(members: &[Snippet]) -> (String, Origin) {
     let mut out = String::new();
+    let mut origin = Origin::default();
     for (i, s) in members.iter().enumerate() {
         if i > 0 && !out.ends_with('\n') {
             out.push('\n');
         }
-        out.push_str(&validation_body(s));
+        append_body(
+            &mut out,
+            &s.body,
+            &s.placeholders,
+            s.body_offset as usize,
+            &mut origin,
+        );
     }
-    out
+    (out, origin)
 }
 
 fn select_package_support_files(
@@ -385,7 +388,7 @@ fn assembled_with_support_bridges(
                     .any(|glob| crate::pass::resolve::glob_matches(&glob.segments, module))
             });
             if !covered {
-                file.body = package_file_with_inserted_glob(&file.body, module);
+                file.body = package_file_with_inserted_glob(&file.body, module, &mut file.origin);
             }
         }
     }
@@ -407,20 +410,28 @@ pub(super) fn package_file_has_bridge_glob(package_file: &str, root: &str) -> bo
 
 /// Insert a glob entry `<glob>;` into the package body's `bridge { … }`
 /// block, synthesizing the block when absent.
-pub(super) fn package_file_with_inserted_glob(package_file: &str, glob: &str) -> String {
+pub(super) fn package_file_with_inserted_glob(
+    package_file: &str,
+    glob: &str,
+    origin: &mut Origin,
+) -> String {
     let glob_line = format!("  {glob};");
     if let Some((close_at, separator_at)) = bridge_block_insertion_offsets(package_file) {
         let mut before = package_file[..close_at].trim_end().to_owned();
+        origin.edit(before.len()..close_at, glob_line.len() + 2);
         if let Some(separator_at) = separator_at {
+            origin.edit(separator_at..separator_at, 1);
             before.insert(separator_at, ';');
         }
         let after = &package_file[close_at..];
         format!("{before}\n{glob_line}\n{after}")
     } else {
-        format!(
-            "{}\n\nbridge {{\n{glob_line}\n}}\n",
-            package_file.trim_end()
-        )
+        let suffix = format!("\n\nbridge {{\n{glob_line}\n}}\n");
+        origin.edit(
+            package_file.trim_end().len()..package_file.len(),
+            suffix.len(),
+        );
+        format!("{}{suffix}", package_file.trim_end())
     }
 }
 
@@ -506,8 +517,8 @@ fn is_ident_char(ch: char) -> bool {
 /// Substitute the snippet body into its harness (if any) and split
 /// the assembled program into a package file and a module file.
 fn assemble(document: &Document, snippet: &Snippet) -> Result<AssembledProgram, String> {
-    let snippet_body = validation_body(snippet);
-    assemble_with_snippet_body(document, snippet, &snippet_body)
+    let (body, origin) = aggregate_member_bodies(std::slice::from_ref(snippet));
+    assemble_mapped(document, snippet, &body, origin)
 }
 
 pub(super) fn assemble_with_snippet_body(
@@ -515,50 +526,35 @@ pub(super) fn assemble_with_snippet_body(
     snippet: &Snippet,
     snippet_body: &str,
 ) -> Result<AssembledProgram, String> {
-    if let Some(name) = &snippet.harness_ref {
-        let harness = document
-            .harnesses
-            .get(name)
-            .ok_or_else(|| format!("internal: harness `{name}` not found"))?;
-        if harness.file.is_some() {
-            return assemble_file_backed(document, harness, snippet_body);
-        }
-    }
-    let program = match &snippet.harness_ref {
-        Some(name) => {
-            let harness = document
-                .harnesses
-                .get(name)
-                .ok_or_else(|| format!("internal: harness `{name}` not found"))?;
-            substitute_into_harness(&harness.body, &harness.placeholder, snippet_body)
-        }
-        None => snippet_body.to_owned(),
+    assemble_mapped(document, snippet, snippet_body, Origin::default())
+}
+
+fn assemble_mapped(
+    document: &Document,
+    snippet: &Snippet,
+    body: &str,
+    mut origin: Origin,
+) -> Result<AssembledProgram, String> {
+    let Some(name) = &snippet.harness_ref else {
+        return Ok(assemble_implicit(body, origin));
     };
-
-    let (package_body, module_body) = split_package_and_module(&program);
-
-    let package_name = synthesize_pkg_name(snippet.open_line);
-    let module_header = format!("mod {package_name}/main;\n");
-    let needs_header = !body_declares_module(&module_body);
-    let module_file = if needs_header {
-        format!("{module_header}\n{module_body}")
+    let harness = document
+        .harnesses
+        .get(name)
+        .ok_or_else(|| format!("internal: harness `{name}` not found"))?;
+    let program = substitute_into_harness(harness, body, &mut origin);
+    if harness.file.is_some() {
+        assemble_file_backed(document, harness, program, origin)
     } else {
-        module_body
-    };
-
-    let package_file = synthesize_package_file(&package_name, &package_body, &module_file);
-
-    Ok(assembled_implicit_package(
-        package_name,
-        package_file,
-        module_file,
-    ))
+        Ok(assemble_implicit(&program, origin))
+    }
 }
 
 fn assemble_file_backed(
     document: &Document,
     harness: &Harness,
-    snippet_body: &str,
+    substituted: String,
+    mut origin: Origin,
 ) -> Result<AssembledProgram, String> {
     let header = harness
         .file
@@ -569,7 +565,6 @@ fn assemble_file_backed(
         .iter()
         .map(|(path, file)| (path.clone(), file.body.clone()))
         .collect();
-    let substituted = substitute_into_harness(&harness.body, &harness.placeholder, snippet_body);
     if files.insert(header.path.clone(), substituted).is_some() {
         return Err(format!(
             "internal: file-backed harness `{}` collides with document file `{}`",
@@ -580,31 +575,57 @@ fn assemble_file_backed(
     Ok(AssembledProgram {
         files: files
             .into_iter()
-            .map(|(path, body)| AssembledFile { path, body })
+            .map(|(path, body)| {
+                let mut file_origin = Origin::default();
+                if path == header.path {
+                    file_origin = std::mem::take(&mut origin);
+                } else if let Some(file) = document.files.get(&path) {
+                    file_origin.copy(0, file.body_offset as usize, body.len());
+                }
+                AssembledFile {
+                    path,
+                    body,
+                    origin: file_origin,
+                }
+            })
             .collect(),
     })
 }
 
-fn assembled_implicit_package(
-    package_name: String,
-    package_file: String,
-    module_file: String,
-) -> AssembledProgram {
-    let module_path = module_file_path_for_source(&module_file, &package_name);
+fn assemble_implicit(program: &str, mut origin: Origin) -> AssembledProgram {
+    let package_name = SCRATCH_PKG_NAME;
+    let (package_body, module_body) = split_package_and_module(program);
+    let mut package_origin = if package_body.is_empty() {
+        Origin::default()
+    } else {
+        origin.clone()
+    };
+    let module_len = module_body.len();
+    let module_file = if body_declares_module(&module_body) {
+        module_body
+    } else {
+        format!("mod {package_name}/main;\n\n{module_body}")
+    };
+    origin.edit(0..package_body.len(), module_file.len() - module_len);
+    let package_file = synthesize_package_file(package_name, &package_body, &mut package_origin);
+    let module_path = module_file_path_for_source(&module_file, package_name);
     let root_path = format!("{package_name}.kio");
     let mut files = vec![AssembledFile {
         path: format!("{package_name}.pkg.kio"),
         body: package_file,
+        origin: package_origin,
     }];
     if module_path != root_path {
         files.push(AssembledFile {
             path: root_path,
             body: format!("mod {package_name};\n"),
+            origin: Origin::default(),
         });
     }
     files.push(AssembledFile {
         path: module_path,
         body: module_file,
+        origin,
     });
     AssembledProgram { files }
 }
@@ -666,7 +687,7 @@ fn synthesize_missing_package_files(
             .unwrap_or(SCRATCH_PKG_NAME);
         files.insert(
             format!("{package}.pkg.kio"),
-            synthesize_package_file(package, "", ""),
+            synthesize_package_file(package, "", &mut Origin::default()),
         );
         packages.push(package);
     }
@@ -687,44 +708,59 @@ pub(super) fn validation_body(snippet: &Snippet) -> String {
 
 pub(super) fn apply_placeholders(source: &str, placeholders: &[SnippetPlaceholder]) -> String {
     let mut out = String::with_capacity(source.len());
-    let mut idx = 0usize;
-    while idx < source.len() {
-        let rest = &source[idx..];
-        if let Some(placeholder) = placeholders
-            .iter()
-            .find(|placeholder| rest.starts_with(&placeholder.from))
-        {
-            out.push_str(&placeholder.to);
-            idx += placeholder.from.len();
-        } else {
-            let ch = rest
-                .chars()
-                .next()
-                .expect("idx is in-bounds, so rest has a first char");
-            out.push(ch);
-            idx += ch.len_utf8();
+    append_body(&mut out, source, placeholders, 0, &mut Origin::default());
+    out
+}
+
+fn append_body(
+    out: &mut String,
+    source: &str,
+    placeholders: &[SnippetPlaceholder],
+    offset: usize,
+    origin: &mut Origin,
+) {
+    let mut start = 0;
+    if !placeholders.is_empty() {
+        for (idx, _) in source.char_indices() {
+            if idx < start {
+                continue;
+            }
+            if let Some(p) = placeholders
+                .iter()
+                .find(|p| source[idx..].starts_with(&p.from))
+            {
+                origin.copy(out.len(), offset + start, idx - start);
+                out.push_str(&source[start..idx]);
+                start = idx + p.from.len();
+                origin.placeholder(
+                    out.len()..out.len() + p.to.len(),
+                    offset + idx..offset + start,
+                );
+                out.push_str(&p.to);
+            }
         }
     }
-    out
+    origin.copy(out.len(), offset + start, source.len() - start);
+    out.push_str(&source[start..]);
 }
 
 /// Substitute `snippet_body` into `harness_body` at the literal
 /// position of `placeholder`. The snippet's own leading whitespace is
 /// preserved verbatim.
-fn substitute_into_harness(harness_body: &str, placeholder: &str, snippet_body: &str) -> String {
-    if let Some(marker_idx) = harness_body.find(placeholder) {
-        let before = &harness_body[..marker_idx];
-        let after = &harness_body[marker_idx + placeholder.len()..];
-        format!("{before}{snippet_body}{after}")
-    } else {
-        // A harness without the marker is caught by the document
-        // builder; reaching here implies a logic bug.
-        unreachable!(
-            "harness body must contain its placeholder — \
-             document::Document::build is required to reject harness \
-             declarations without the marker"
-        )
-    }
+fn substitute_into_harness(harness: &Harness, snippet_body: &str, origin: &mut Origin) -> String {
+    let (before, after) = harness
+        .body
+        .split_once(&harness.placeholder)
+        .expect("the document builder requires a harness marker");
+    let offset = harness.body_offset as usize;
+    origin.wrap(before.len());
+    origin.copy(0, offset, before.len());
+    origin.copy(
+        before.len() + snippet_body.len(),
+        offset + before.len() + harness.placeholder.len(),
+        after.len(),
+    );
+    format!("{before}{snippet_body}{after}")
 }
 
 /// Split a program text into (package-file content, module-file body).
@@ -782,14 +818,18 @@ fn split_package_and_module(program: &str) -> (String, String) {
     (package_file, module_body)
 }
 
-fn package_body_with_root_bridge(package_name: &str, package_body: &str) -> String {
+fn package_body_with_root_bridge(
+    package_name: &str,
+    package_body: &str,
+    origin: &mut Origin,
+) -> String {
     if package_file_has_bridge_glob(package_body, package_name) {
         return package_body.to_owned();
     }
     if package_body.trim().is_empty() {
         return format!("bridge {{\n  {package_name};\n}}\n");
     }
-    package_file_with_inserted_glob(package_body, package_name)
+    package_file_with_inserted_glob(package_body, package_name, origin)
 }
 
 /// True if `source` begins with a `mod` header line once leading
@@ -807,13 +847,14 @@ pub(super) fn body_declares_module(source: &str) -> bool {
         .is_some_and(|line| line.starts_with("mod "))
 }
 
-fn synthesize_package_file(package_name: &str, package_body: &str, _module_file: &str) -> String {
-    let body = package_body_with_root_bridge(package_name, package_body);
+fn synthesize_package_file(package_name: &str, package_body: &str, origin: &mut Origin) -> String {
+    let body = package_body_with_root_bridge(package_name, package_body, origin);
     if body.trim().is_empty() {
-        format!("pkg {package_name};\n")
-    } else {
-        format!("pkg {package_name};\n\n{body}")
+        return format!("pkg {package_name};\n");
     }
+    let header = format!("pkg {package_name};\n\n");
+    origin.edit(0..0, header.len());
+    format!("{header}{body}")
 }
 
 fn is_package_section_start(trimmed: &str) -> bool {
@@ -886,16 +927,13 @@ fn package_section_len(source: &str) -> usize {
 /// scratch-dir isolation prevents collisions across snippets.
 const SCRATCH_PKG_NAME: &str = "kiodoc";
 
-fn synthesize_pkg_name(_open_line: usize) -> String {
-    SCRATCH_PKG_NAME.to_owned()
-}
-
-/// Check the exact package snapshot used to derive the cache key. The
-/// compiler diagnostic contains scratch paths, so produce it afresh when
-/// the exit code differs from the author's expectation.
+/// Only the assembled paths and bytes affect the verdict. Diagnostics use
+/// the current document even when a cached rejection has to be reproduced.
 pub(super) fn check_snippet_package<'a>(
     cache: &DocCache,
     source: &Path,
+    text: &str,
+    fence: Span,
     line: usize,
     expected: i32,
     files: impl Iterator<Item = &'a AssembledFile> + Clone,
@@ -916,18 +954,37 @@ pub(super) fn check_snippet_package<'a>(
 
     let scratch = create_scratch_dir(source, line)?;
     let checked: std::io::Result<_> = (|| {
-        for file in files {
+        for file in files.clone() {
             write_assembled_file(&scratch, file)?;
         }
         let mut diagnostic = String::new();
-        let exit = match crate::cmd::check::compile_workspace_at_buffered(
+        let exit = match crate::cmd::check::analyze_workspace_in_mode(
             &scratch,
             false,
             true,
-            &mut diagnostic,
+            crate::unused_code::SourceWarningSelection::ALL,
         ) {
-            Ok(_) => ExitCode::Success,
-            Err(code) => code,
+            Ok(typed) => {
+                typed
+                    .operational_warnings
+                    .write_cache_diagnostics(&mut diagnostic, &Default::default());
+                ExitCode::Success
+            }
+            Err(failure) => {
+                let code = failure.primary_error().error.exit_code();
+                if code.as_i32() != expected {
+                    locations::render(
+                        failure,
+                        &scratch,
+                        files,
+                        source,
+                        text,
+                        fence,
+                        &mut diagnostic,
+                    );
+                }
+                code
+            }
         };
         Ok((exit, diagnostic))
     })();
@@ -1015,8 +1072,10 @@ mod tests {
                 super::super::parse::scan(&source),
             )
             .unwrap();
-            let assembled =
-                assemble_file_backed(&document, &document.harnesses["test"], "").unwrap();
+            let harness = &document.harnesses["test"];
+            let mut origin = Origin::default();
+            let body = substitute_into_harness(harness, "", &mut origin);
+            let assembled = assemble_file_backed(&document, harness, body, origin).unwrap();
             let packages: BTreeSet<_> = assembled
                 .files
                 .iter()
@@ -1073,8 +1132,18 @@ mod tests {
 
     #[test]
     fn substitute_into_harness_inserts_at_marker() {
-        let h = "pkg x\n__INSERT_CODE_HERE__\nend";
-        let out = substitute_into_harness(h, "__INSERT_CODE_HERE__", "let x = 1");
+        let source = "<!--kio {harness=demo placeholder=\"__INSERT_CODE_HERE__\"}\npkg x\n__INSERT_CODE_HERE__\nend\n-->\n";
+        let document = Document::build(
+            Path::new("example.md"),
+            source,
+            super::super::parse::scan(source),
+        )
+        .unwrap();
+        let out = substitute_into_harness(
+            &document.harnesses["demo"],
+            "let x = 1",
+            &mut Origin::default(),
+        );
         assert!(out.contains("let x = 1"));
         assert!(out.contains("pkg x"));
         assert!(out.contains("end"));
@@ -1100,7 +1169,7 @@ mod tests {
             variant: KioFileKind::Module,
         };
         let members = vec![mk("fn a() -> . { () }"), mk("fn b() -> . { () }")];
-        let out = aggregate_member_bodies(&members);
+        let (out, _) = aggregate_member_bodies(&members);
         assert!(out.contains("fn a"));
         assert!(out.contains("fn b"));
         // Members joined with at least one newline so concatenated
@@ -1133,7 +1202,7 @@ mod tests {
         // Body does not end in a newline — aggregator must insert one
         // before the next member.
         let members = vec![mk("fn a() -> . { () }"), mk("fn b() -> . { () }")];
-        let out = aggregate_member_bodies(&members);
+        let (out, _) = aggregate_member_bodies(&members);
         // The boundary between `fn a` and `fn b` must include a newline.
         let boundary = out.find("fn b").expect("second member should be present");
         let before = &out[..boundary];
@@ -1188,7 +1257,8 @@ mod tests {
                 let original =
                     crate::pass::parser::parse_package_file(&format!("pkg pkg;\n{body}"), None)
                         .unwrap();
-                let output = package_file_with_inserted_glob(&source, "support");
+                let output =
+                    package_file_with_inserted_glob(&source, "support", &mut Origin::default());
                 let expected = if body.is_empty() {
                     format!("{}{}", prefix.trim_end(), expected)
                 } else {
@@ -1226,11 +1296,13 @@ mod tests {
     fn support_files_add_bridge_globs_to_package_files() {
         let assembled = AssembledProgram {
             files: vec![AssembledFile {
+                origin: Origin::default(),
                 path: "kiodoc.pkg.kio".to_owned(),
                 body: "pkg kiodoc;\n\nbridge {\n  kiodoc;\n}\n".to_owned(),
             }],
         };
         let support_files = vec![AssembledFile {
+            origin: Origin::default(),
             path: "show.kio".to_owned(),
             body: "mod show;\nhost type String role(str);\nhost fn print(s: String) -> .;\n"
                 .to_owned(),
@@ -1249,11 +1321,13 @@ mod tests {
     fn support_files_add_empty_glob_bridge() {
         let assembled = AssembledProgram {
             files: vec![AssembledFile {
+                origin: Origin::default(),
                 path: "kiodoc.pkg.kio".to_owned(),
                 body: "pkg kiodoc;\n\nbridge {\n  kiodoc;\n}\n".to_owned(),
             }],
         };
         let support_files = vec![AssembledFile {
+            origin: Origin::default(),
             path: "match.kio".to_owned(),
             body: "mod match;\nfn id[A](x: A) -> A { x }\n".to_owned(),
         }];
@@ -1267,10 +1341,12 @@ mod tests {
         let assembled = AssembledProgram {
             files: vec![
                 AssembledFile {
+                    origin: Origin::default(),
                     path: "pkg.pkg.kio".to_owned(),
                     body: "pkg pkg;\n\nbridge {\n  pkg;\n}\n".to_owned(),
                 },
                 AssembledFile {
+                    origin: Origin::default(),
                     path: "utils.kio".to_owned(),
                     body: "mod utils;
 pub fn id[A](x: A) -> A { x }
@@ -1288,20 +1364,24 @@ pub fn id[A](x: A) -> A { x }
     fn selects_transitive_package_support_files() {
         let assembled = AssembledProgram {
             files: vec![AssembledFile {
+                origin: Origin::default(),
                 path: "kiodoc/main.kio".to_owned(),
                 body: "mod kiodoc/main;\nimport match {fn match}\n".to_owned(),
             }],
         };
         let support_files = vec![
             AssembledFile {
+                origin: Origin::default(),
                 path: "match.kio".to_owned(),
                 body: "mod match;\nimport spine {fn fit}\n".to_owned(),
             },
             AssembledFile {
+                origin: Origin::default(),
                 path: "show.kio".to_owned(),
                 body: "mod show;\n".to_owned(),
             },
             AssembledFile {
+                origin: Origin::default(),
                 path: "spine.kio".to_owned(),
                 body: "mod spine;\n".to_owned(),
             },
@@ -1316,10 +1396,12 @@ pub fn id[A](x: A) -> A { x }
         let assembled = AssembledProgram {
             files: vec![
                 AssembledFile {
+                    origin: Origin::default(),
                     path: "kiodoc/main.kio".to_owned(),
                     body: "mod kiodoc/main;\nimport utils/list_ops {fn fold}\n".to_owned(),
                 },
                 AssembledFile {
+                    origin: Origin::default(),
                     path: "utils.kio".to_owned(),
                     body: "mod utils;\nimport helper {fn helper}\n".to_owned(),
                 },
@@ -1327,14 +1409,17 @@ pub fn id[A](x: A) -> A { x }
         };
         let support_files = vec![
             AssembledFile {
+                origin: Origin::default(),
                 path: "helper.kio".to_owned(),
                 body: "mod helper;\n".to_owned(),
             },
             AssembledFile {
+                origin: Origin::default(),
                 path: "utils.kio".to_owned(),
                 body: "mod utils;\nimport stale {fn stale}\n".to_owned(),
             },
             AssembledFile {
+                origin: Origin::default(),
                 path: "stale.kio".to_owned(),
                 body: "mod stale;\n".to_owned(),
             },
@@ -1348,6 +1433,7 @@ pub fn id[A](x: A) -> A { x }
     fn selected_nested_modules_follow_each_exact_import_closure() {
         let assembled = AssembledProgram {
             files: vec![AssembledFile {
+                origin: Origin::default(),
                 path: "guide/main.kio".to_owned(),
                 body: "mod guide/main; import helpers/a as a; import helpers/b as b;".to_owned(),
             }],
@@ -1362,6 +1448,7 @@ pub fn id[A](x: A) -> A { x }
         ]
         .into_iter()
         .map(|(path, body)| AssembledFile {
+            origin: Origin::default(),
             path: path.to_owned(),
             body: body.to_owned(),
         })
@@ -1384,11 +1471,13 @@ pub fn id[A](x: A) -> A { x }
         for (existing, needs_exact) in [("helpers/a/b", true), ("helpers/**", false)] {
             let assembled = AssembledProgram {
                 files: vec![AssembledFile {
+                    origin: Origin::default(),
                     path: "pkg.pkg.kio".to_owned(),
                     body: format!("pkg pkg;\nbridge {{\n  {existing};\n}}\n"),
                 }],
             };
             let support_files = vec![AssembledFile {
+                origin: Origin::default(),
                 path: "helpers/a.kio".to_owned(),
                 body: "mod helpers/a;".to_owned(),
             }];

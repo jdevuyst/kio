@@ -40,12 +40,18 @@ pure fn any_impl(ct: __Comptime__, inputs: __Checked_term__) -> __Checked_term__
 }
 
 pure fn all_fills(ct: __Comptime__, fills: __Fill_ctx__, inputs: __Checked_term__) ->
-  __Checked_term__ & __Fill_ctx__
-   { (all_impl(ct, inputs), fills) }
+  & __Checked_term__
+  & __Fill_ctx__
+  {
+  (all_impl(ct, inputs), fills);
+}
 
 pure fn any_fills(ct: __Comptime__, fills: __Fill_ctx__, inputs: __Checked_term__) ->
-  __Checked_term__ & __Fill_ctx__
-   { (any_impl(ct, inputs), fills) }
+  & __Checked_term__
+  & __Fill_ctx__
+  {
+  (any_impl(ct, inputs), fills);
+}
 
 pub macro all : (Bool & (. -> Bool)) -> Bool { impl all_impl }
 

@@ -821,7 +821,9 @@ Selects the converter matching the host-typed leaf carried by `value` and constr
 
 ```kio {ignore}
 __term_specialize__ : (__Comptime__ & __Checked_term__ & __Type__ & __Type__) -> (
-  __Checked_term__ | . | __Diagnostic_text__
+  | __Checked_term__
+  | .
+  | __Diagnostic_text__
   )
 ```
 
@@ -837,8 +839,12 @@ mod builtin_term_specialize_example;
 import __comptime__;
 
 fn specialize(ct: __Comptime__, term: __Checked_term__, pattern: __Type__, target: __Type__) ->
-  __Checked_term__ | . | __Diagnostic_text__
-   { __term_specialize__(ct, term, pattern, target) }
+  | __Checked_term__
+  | .
+  | __Diagnostic_text__
+  {
+  __term_specialize__(ct, term, pattern, target);
+}
 ```
 
 ### Reflected Intrinsic Constructors

@@ -26,6 +26,23 @@ fail import validation. Each edge carries two distinct questions.
   paths unchanged. Sorting **whole bindings** preserves that distinction.
   Extending a provider may change the key, but cannot redirect an existing
   binding. Accepted additions to imports have distinct local introductions.
+  A client can also copy a bound type variable's spelling into its own
+  inferred type. [Binder normalization](../../../kio-rs/src/pass/alpha_normalize.rs)
+  chooses a fresh spelling when a type binder shadows another one or
+  has the name of a compile-time builtin type. This includes legal
+  binders such as `Comptime_bool` and `Comptime_str` even without a
+  builtin import. Fresh names avoid all names in the item. Changing
+  only a local name can therefore change the client's emitted files.
+  For visible signatures the dependency key uses the same freshening
+  predicate and includes the defining item's source whenever a binder
+  needs a fresh name. [Recursive lowering](../../../kio-rs/src/pass/desugar/mod.rs)
+  restores the source type parameters on both exported and scoped
+  continuation entries. Private state types can still compete with a
+  nested binder for a fresh name. Lowering reserves names across the
+  whole module, including deferred bodies outside the recursive group.
+  Include the module source once if an importable recursive member has
+  type parameters or needs a fresh signature binder. This can invalidate
+  a client even when the chosen spelling stays the same.
 * Can typing execute the body? Keep full source for each selective
   provider, because a deferred body can call a selected macro. Qualified
   invocation of a macro is forbidden. A local macro can still name a

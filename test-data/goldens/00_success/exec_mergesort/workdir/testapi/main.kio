@@ -136,8 +136,9 @@ fn singletons(xs: Run) -> Runs {
 // outer match — keeps the kio-prime backend's intermediate sum
 // types narrow.
 fn merge_step_cons(left: Run, lx: I32, lrest: Run, right: Run, output_reversed: Run) ->
-  (Run & Run & Run) | Run
-   {
+  | (Run & Run & Run)
+  | Run
+  {
   match (right.>Run.get) {
     (
       , .(rx: I32, rrest: Run) {

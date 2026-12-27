@@ -1,0 +1,5 @@
+mod testapi/arith;
+
+import testapi { type Bool; type I32 }
+
+host fn leq_i32(p0: I32, p1: I32) -> Bool;

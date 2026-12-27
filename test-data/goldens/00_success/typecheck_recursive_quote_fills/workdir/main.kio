@@ -9,8 +9,9 @@ host fn source() -> Data;
 host fn loop[S][R](step: S -> (S | R), initial: S) -> R;
 
 pure fn duplicate_impl(ct: __Comptime__, fills: __Fill_ctx__, _a: __Type__, value: __Checked_term__) ->
-  __Checked_term__ & __Fill_ctx__
-   {
+  & __Checked_term__
+  & __Fill_ctx__
+  {
   (
     , __term_let__ (
         , ct

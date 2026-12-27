@@ -59,6 +59,10 @@ impl VisitImport {
     }
 }
 
+pub(super) fn scratch_query(scope: &Session) -> Result<Session, String> {
+    projection::query_scope(scope, &[], None)
+}
+
 impl Prompt {
     pub(in crate::repl_core) fn leave_visit(&mut self) {
         self.visiting = None;

@@ -244,15 +244,59 @@ fn normalize_module_in_place<P: TypecheckVisitPhase + Phase<FnBody = Expr<P>>>(
         .map(|segment| segment.name.as_str())
         .collect::<Vec<_>>()
         .join("/");
+    let captures = if protect_synthesized_call_heads {
+        local_value_captures(module)
+    } else {
+        HashMap::new()
+    };
     for item in &mut module.items {
         let mut names = CollectedNames::default();
-        NameCollector(&mut names).visit_item(item);
+        NameCollector {
+            names: &mut names,
+            captures: &captures,
+        }
+        .visit_item(item);
         if !protect_synthesized_call_heads {
             names.protected_value_names.clear();
             names.protected_value_paths.clear();
         }
         BinderNormalizer::new(&module_path, presentation, names, occurrences).visit_item(item);
     }
+}
+
+/// A capture from this module replays as an unqualified reference. A
+/// selective import replays with a module qualifier, even if the macro
+/// used a single name. Neither it nor a macro the item never invokes
+/// should rename an unrelated parameter in a public signature.
+fn local_value_captures<P: Phase>(module: &Module<P>) -> HashMap<String, Vec<String>> {
+    use crate::ast::Item;
+    let local = std::cell::LazyCell::new(|| {
+        module
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::FnDef(f) => Some(f.name.as_str()),
+                Item::HostFn(h) => Some(h.name.as_str()),
+                _ => None,
+            })
+            .collect::<HashSet<_>>()
+    });
+    let mut captures: HashMap<String, Vec<String>> = HashMap::new();
+    for item in &module.items {
+        if let Item::Macro(def, _) = item {
+            for capture in &def.captures {
+                if let [name] = capture.segments.as_slice()
+                    && local.contains(name.as_str())
+                {
+                    captures
+                        .entry(def.name.clone())
+                        .or_default()
+                        .push(name.name.clone());
+                }
+            }
+        }
+    }
+    captures
 }
 
 #[derive(Default)]
@@ -262,31 +306,54 @@ struct CollectedNames {
     protected_value_paths: HashSet<(Span, String)>,
 }
 
-struct NameCollector<'a>(&'a mut CollectedNames);
+struct NameCollector<'a> {
+    names: &'a mut CollectedNames,
+    captures: &'a HashMap<String, Vec<String>>,
+}
 
 impl<P: TypecheckVisitPhase> TypecheckVisitMut<P> for NameCollector<'_> {
     fn enter_type_binder(&mut self, param: &mut TypeParam, _scope: Span) {
-        self.0.occupied.insert(param.name.clone());
+        self.names.occupied.insert(param.name.clone());
     }
 
     fn enter_value_binder(&mut self, name: &mut String, _span: Span, _scope: Span) {
-        self.0.occupied.insert(name.clone());
+        self.names.occupied.insert(name.clone());
     }
 
     fn visit_type(&mut self, ty: &mut Type<P>) {
         if let Type::Path { segments, .. } = ty
             && let [segment] = segments.as_slice()
         {
-            self.0.occupied.insert(segment.name.clone());
+            self.names.occupied.insert(segment.name.clone());
         }
         walk_type(self, ty);
     }
 
     fn visit_expr(&mut self, expr: &mut crate::ast::Expr<P>) {
+        let selected = match &*expr {
+            Expr::UserMacro { name, .. } => Some(name.as_str()),
+            Expr::Ufcs {
+                callee,
+                macro_call: Some(_),
+                ..
+            } => match callee.as_ref() {
+                Expr::Path { segments, .. } if segments.len() == 1 => Some(segments[0].as_str()),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(captures) = selected.and_then(|name| self.captures.get(name)) {
+            for capture in captures {
+                // Protect against both an authored binder and a fresh name
+                // allocated for some other binder in this item.
+                self.names.occupied.insert(capture.clone());
+                self.names.protected_value_names.insert(capture.clone());
+            }
+        }
         if let crate::ast::Expr::Path { segments, .. } = expr
             && let [segment] = segments.as_slice()
         {
-            self.0.occupied.insert(segment.name.clone());
+            self.names.occupied.insert(segment.name.clone());
         }
         if let crate::ast::Expr::Call { callee, meta, .. } = expr
             && let crate::ast::Expr::Path {
@@ -297,8 +364,10 @@ impl<P: TypecheckVisitPhase> TypecheckVisitMut<P> for NameCollector<'_> {
             && callee_meta.span == meta.span
             && let [segment] = segments.as_slice()
         {
-            self.0.protected_value_names.insert(segment.name.clone());
-            self.0
+            self.names
+                .protected_value_names
+                .insert(segment.name.clone());
+            self.names
                 .protected_value_paths
                 .insert((segment.span, segment.name.clone()));
         }
@@ -351,19 +420,29 @@ impl<'a> BinderNormalizer<'a> {
     }
 }
 
+/// The typed dependency key also needs to know when a binder's
+/// spelling depends on the other names in its defining item.
+pub(crate) fn type_binder_needs_fresh_name(name: &str, already_bound: bool) -> bool {
+    already_bound
+        || crate::comptime::ComptimeBuiltin::from_public_name(name)
+            .is_some_and(crate::comptime::ComptimeBuiltin::is_type_name)
+}
+
 impl<P: TypecheckVisitPhase> TypecheckVisitMut<P> for BinderNormalizer<'_> {
     fn enter_type_binder(&mut self, param: &mut TypeParam, _scope: Span) {
         let source = param.name.clone();
-        let normalized = if self.type_bindings.contains_key(&source)
-            || crate::comptime::ComptimeBuiltin::from_public_name(&source)
-                .is_some_and(crate::comptime::ComptimeBuiltin::is_type_name)
-        {
+        let already_bound = self.type_bindings.contains_key(&source);
+        let normalized = if type_binder_needs_fresh_name(&source, already_bound) {
             self.fresh_shadow(&source)
         } else {
             source.clone()
         };
-        self.presentation
-            .record_name(self.module_path, param.span, &normalized, &source);
+        self.presentation.record_name(
+            self.module_path,
+            param.span,
+            &normalized,
+            param.written_name().unwrap_or(&source),
+        );
         param.rename(normalized.clone());
         self.type_bindings
             .entry(source.clone())
@@ -844,6 +923,53 @@ fn second[A_n2](value: A_n2) -> A_n2 { value }
             .presentation()
             .present_name("main", second_param.span, &mut second_display);
         assert_eq!(second_display, "A_n2");
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn only_calls_replaying_a_local_reference_need_a_fresh_parameter() {
+        let main = parse(
+            r#"mod main;
+import helper { fn run as target }
+import __comptime__;
+host fn read();
+pure fn invoke(ct: __Comptime__, f: __Checked_term__, _unit: __Checked_term__) -> __Checked_term__ {
+  __term_call__(ct, __term_type__(ct, f), f, __term_unit__(ct))
+}
+macro remote : . -> . { captures target; impl invoke }
+macro local : . -> . { captures read; impl invoke }
+pub fn unrelated(read: . -> .) { read() }
+pub fn imported(target: . -> .) { target(); remote() }
+pub fn same(read: . -> .) { read(); ().>local }
+"#,
+        )
+        .unwrap();
+        let helper = parse("mod helper; pub fn run() { () }").unwrap();
+        let (modules, _) = FullPipeline::lower_package(
+            vec![
+                (PathBuf::from("helper.kio"), helper),
+                (PathBuf::from("main.kio"), main),
+            ],
+            None,
+        )
+        .unwrap();
+        let package = Package::build(Path::new(""), modules, None).unwrap();
+        let normalized = normalize_package(&package);
+        let main = &normalized.module("main").unwrap().module;
+        let parameter = |name: &str| {
+            main.items
+                .iter()
+                .find_map(|item| match item {
+                    Item::FnDef(f) if f.name == name => f.sig.value_params().next(),
+                    _ => None,
+                })
+                .unwrap()
+                .name
+                .as_str()
+        };
+        assert_eq!(parameter("unrelated"), "read");
+        assert_eq!(parameter("imported"), "target");
+        assert_ne!(parameter("same"), "read");
     }
 
     #[cfg(feature = "surface")]

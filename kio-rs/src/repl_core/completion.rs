@@ -869,6 +869,11 @@ impl NameSet {
 
         let current_module_src = session.current().and_then(|current| {
             let entry = session.module(current)?;
+            if session.is_scratch(current)
+                && let Some(original) = &session.original_scratch
+            {
+                return Some(crate::pretty::pretty_module(original));
+            }
             session.source_of(&entry.file_path).map(str::to_owned)
         });
         let expression_parse_context = session.current().and_then(|current| {

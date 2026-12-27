@@ -1845,12 +1845,12 @@ impl<'a> NativeCtx<'a> {
         // order: invisible `@t_*` patterns retain each `forall` boundary,
         // the first value group stays positionally curried, and each later
         // value group is one tuple-pattern argument (the Kio ABI).
-        let value_groups = value_param_name_groups(&f.sig);
-        for g in &value_groups {
-            for n in g {
-                emitter.locals.push((*n).to_owned());
-            }
-        }
+        emitter.locals.extend(
+            f.sig
+                .value_params()
+                .filter_map(|p| p.binding_name())
+                .map(str::to_owned),
+        );
         let body = emitter.emit(&f.body, effect)?;
         let params = render_module_fn_patterns(&f.sig);
 
@@ -5833,7 +5833,7 @@ impl NativeExprEmitter<'_> {
         // lambda remains pure; invoking its value group either returns the
         // next polymorphic/function layer through `pure` or runs the final
         // body action.
-        let groups = value_param_name_groups(sig);
+        let outer_locals = self.locals.len();
         let canonical = sig.canonical_groups();
         if canonical.is_empty() {
             unreachable!(
@@ -5844,17 +5844,14 @@ impl NativeExprEmitter<'_> {
         // Seed each typed value param into the reconstruction env so the
         // body can spell types where it needs to (carrier boundaries).
         let mut priors: Vec<(String, Option<Type<Routed>>)> = Vec::new();
-        for p in &sig.params {
-            if let SignatureParam::Value(vp) = p
-                && let Some(ty) = &vp.ty
-            {
-                let prior = self.recon.bind(&vp.name, ty.clone());
-                priors.push((vp.name.clone(), prior));
-            }
-        }
-        for g in &groups {
-            for n in g {
-                self.locals.push((*n).to_owned());
+        for param in sig.value_params() {
+            let Some(name) = param.binding_name() else {
+                continue;
+            };
+            self.locals.push(name.to_owned());
+            if let Some(ty) = &param.ty {
+                let prior = self.recon.bind(name, ty.clone());
+                priors.push((name.to_owned(), prior));
             }
         }
         let inserted_type_params = self.recon.push_type_params(sig);
@@ -5893,11 +5890,14 @@ impl NativeExprEmitter<'_> {
                         let SignatureParam::Value(param) = param else {
                             unreachable!("SignatureGroupRef::Value contains only value parameters")
                         };
-                        if masked_names.insert(param.name.clone()) {
-                            masked_projection_aliases
-                                .extend(self.take_projection_aliases(&param.name));
+                        let Some(name) = param.binding_name() else {
+                            binders.push("_".to_owned());
+                            continue;
+                        };
+                        if masked_names.insert(name.to_owned()) {
+                            masked_projection_aliases.extend(self.take_projection_aliases(name));
                         }
-                        let binder = hs_local(&param.name);
+                        let binder = hs_local(name);
                         let Some(ty) = &param.ty else {
                             binders.push(binder);
                             continue;
@@ -5910,7 +5910,7 @@ impl NativeExprEmitter<'_> {
                         let mut aliases = Vec::with_capacity(arity);
                         for index in 0..arity {
                             let alias = self.fresh_projection_var();
-                            let key = (param.name.clone(), index, arity);
+                            let key = (name.to_owned(), index, arity);
                             let prior = self.projection_aliases.insert(key.clone(), alias.clone());
                             projection_priors.push((key, prior));
                             aliases.push(alias);
@@ -5935,11 +5935,7 @@ impl NativeExprEmitter<'_> {
         self.restore_projection_aliases(masked_projection_aliases);
         self.type_params.truncate(outer_type_params);
         self.recon.pop_type_params(inserted_type_params);
-        for g in &groups {
-            for _ in g {
-                self.locals.pop();
-            }
-        }
+        self.locals.truncate(outer_locals);
         for (name, prior) in priors.into_iter().rev() {
             self.recon.restore(&name, prior);
         }
@@ -6598,7 +6594,9 @@ fn render_module_fn_patterns(sig: &crate::ast::Signature<Routed>) -> String {
                 let binders = params
                     .iter()
                     .map(|param| match param {
-                        SignatureParam::Value(param) => hs_local(&param.name),
+                        SignatureParam::Value(param) => param
+                            .binding_name()
+                            .map_or_else(|| "_".to_owned(), hs_local),
                         SignatureParam::Type(_) => {
                             unreachable!("SignatureGroupRef::Value contains only value parameters")
                         }
@@ -6862,29 +6860,6 @@ fn hs_forall_params(
             .map(|param| super::skin::kinded_haskell_binder(param, standard_names)),
     );
     vars.join(" ")
-}
-
-fn value_param_name_groups(sig: &crate::ast::Signature<Routed>) -> Vec<Vec<&str>> {
-    let mut groups: Vec<Vec<&str>> = sig
-        .canonical_groups()
-        .into_iter()
-        .filter_map(|group| match group {
-            crate::ast::SignatureGroupRef::Value(params) => Some(
-                params
-                    .iter()
-                    .filter_map(|p| match p {
-                        SignatureParam::Value(vp) => Some(vp.name.as_str()),
-                        SignatureParam::Type(_) => None,
-                    })
-                    .collect(),
-            ),
-            crate::ast::SignatureGroupRef::Type(_) => None,
-        })
-        .collect();
-    if groups.is_empty() {
-        groups.push(Vec::new());
-    }
-    groups
 }
 
 /// Every value group's param types, one inner vec per group, in

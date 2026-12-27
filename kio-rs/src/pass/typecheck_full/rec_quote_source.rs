@@ -79,6 +79,33 @@ fn bind(name: String, value: RuntimeExpr, body: RuntimeExpr, span: Span) -> Runt
     }
 }
 
+/// Checked templates carry module identities. Caller spellings are introduced
+/// only when the template is replayed, together with its other type annotations.
+pub(super) fn template_type(
+    ty: &InternedType,
+    ambient: &HashSet<String>,
+    replay: &UserMacroReplayEnv<'_>,
+) -> Type<crate::ast::UncheckedPrime> {
+    let resolved;
+    let identity = if ty.identity_is_canonical() {
+        ty.as_type()
+    } else {
+        resolved = crate::pass::resolve::qualify_contract_type_in_module_with_binder_lookup(
+            ty.as_type(),
+            replay.module,
+            ambient,
+        );
+        &resolved
+    };
+    substitute::substitute_type_for_eval(
+        identity,
+        replay.elaborations,
+        replay.module_path,
+        replay.package,
+        Some(replay.module),
+    )
+}
+
 pub(super) fn public_type(
     ty: &InternedType,
     ambient: &HashSet<String>,
@@ -309,10 +336,24 @@ fn replay_children(
                     continue;
                 }
                 match expr {
-                    Expr::Call { callee, args, .. } => {
+                    Expr::Call {
+                        callee, mut args, ..
+                    } => {
+                        // Substitution can put several executable type stages in
+                        // the same packet as a value. Complete those stages before
+                        // entering the first operand, including a suspended one.
+                        let mut callee = *callee;
+                        if let Some(first) =
+                            args.iter().position(|arg| matches!(arg, CallArg::Value(_)))
+                            && first != 0
+                        {
+                            let values = args.split_off(first);
+                            callee = Expr::synth_call(callee, args, span);
+                            args = values;
+                        }
                         let start = values.len();
                         let mut shell = Vec::with_capacity(args.len());
-                        let mut operands = vec![*callee];
+                        let mut operands = vec![callee];
                         for arg in args {
                             match arg {
                                 CallArg::Type(ty) => shell.push(CallArg::Type(ty)),

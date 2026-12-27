@@ -1,0 +1,19 @@
+mod testapi/main;
+
+import __intrinsics__;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+type Last = String & String;
+
+fn mark(t: String) -> String { print(t); t }
+
+fn pair() -> Last { __pair__[String][String](mark("b"[String]), mark("c"[String])) }
+
+fn packet() -> String {
+  let t = __pair__[String][Last](mark("a"[String]), __pair__[String][String](pair()));
+  __fst__[String][String](__snd__[String][String & String](t));
+}
+
+pub fn main() { print(packet()); print("\n"[String]) }

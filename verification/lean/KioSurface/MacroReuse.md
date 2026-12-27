@@ -98,3 +98,11 @@ observe real slots and spans at different callers, the callee, ordered
 types, packet construction and unwind behavior. The Lean controls discard
 a slot number, conflate captures, consume an earlier sibling or confuse
 two imports. Each computes a wrong answer and breaks the corresponding proof.
+
+The compiler tests exercise the leaf conversions separately. They check
+[captured names](../../../test-data/goldens/00_success/test_macro_capture_spellings/workdir/main.kio),
+[shadowing at the call](../../../test-data/goldens/00_success/test_macro_capture_shadow/workdir/main.kio)
+and [the declaring module](../../../test-data/goldens/00_success/test_macro_capture_providers/workdir/main.kio).
+A [purity check](../../../test-data/goldens/14_type_error/pure_macro_capture_shadow/workdir/main.kio)
+rejects an expanded host call even when the caller has a parameter with
+the same name.

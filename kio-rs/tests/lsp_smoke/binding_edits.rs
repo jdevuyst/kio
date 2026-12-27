@@ -132,6 +132,189 @@ fn rename_refuses_capture_by_inner_local() {
 }
 
 #[test]
+fn rename_keeps_sibling_bindings_in_equiv_and_literal_proofs() {
+    let dir = TempDir::new("rename-siblings");
+    dir.write_pkg_root_package();
+    let source = concat!(
+        "mod pkg/main;\nimport __comptime__;\n",
+        "host type A;\nhost type B;\n",
+        "equiv direct(x: A, y: B) { x; x; }\n",
+        "equiv parameter((a: A, b: B)) { a; a; }\n",
+        "equiv nested(p: A, q: B) { .{ let .(r, s) = (p, q); r }; .{ p }; }\n",
+        "pure fn inspect(ct: __Comptime__) {\n",
+        "    let _ = __.t__((.(first: __Comptime__, second: .) { first })(ct, ()));\n",
+        "    let _ = __.t__((.v. { v1 })(ct));\n",
+        "    ()\n}\n",
+    );
+    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let mut live = start(&dir, &uri, source);
+    for (needle, conflict) in [
+        ("y: B", "x"),
+        ("b: B", "a"),
+        ("s) =", "r"),
+        ("second: .", "first"),
+    ] {
+        let (line, column) = source_position(source, source.find(needle).unwrap());
+        let reply = send_rename(&mut live, &uri, line, column, conflict);
+        assert_eq!(reply["error"]["code"], -32803, "{needle}: {reply}");
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("conflict"),
+            "{needle}: {reply}"
+        );
+    }
+    let (line, column) = source_position(source, source.find("v1").unwrap());
+    let reply = send_rename(&mut live, &uri, line, column, "arg");
+    let change = &reply["result"]["documentChanges"][0];
+    assert_eq!(change["textDocument"]["version"], 1, "{reply}");
+    assert_eq!(
+        apply_lsp_text_edits(source, change["edits"].as_array().unwrap()),
+        source.replace(".v.", ".arg.").replace("v1", "arg1")
+    );
+    assert_eq!(live.shutdown(), 0);
+}
+
+#[test]
+fn rename_checks_lexical_owners_at_declarations_and_uses() {
+    let dir = TempDir::new("rename-capture-roles");
+    dir.write_pkg_root_package();
+    let source = concat!(
+        "mod pkg/main;\n",
+        "host type Text role(str);\n",
+        "pub pure fn pick(x: Text) -> Text { let .(y, _) = (\"inner\"[Text], ()); x }\n",
+        "pub fn nested(p: .) -> . & (. -> .) { ((), .(q: .) { p }) }\n",
+        "pub fn untouched((r: ., s: .)) -> . { let t = (); r }\n",
+        "pub fn slots(u: .) -> (. -> (. & .)) { .v. { (u, v1) } }\n",
+        "pub fn hidden(h: .) -> . -> . { .j. { let j1 = j1; h } }\n",
+        "pub type Box = .;\n",
+        "pub fn generic[T](a: Box, b: T) -> Box { a }\n",
+        "pub type Scheme = [A] Box -> A;\n",
+    );
+    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let mut live = start(&dir, &uri, source);
+    for (needle, conflict) in [
+        ("x: Text", "y"),
+        ("x }", "y"),
+        ("p: .", "q"),
+        ("t = ()", "r"),
+        ("u: .", "v1"),
+        ("u: .", "v2"),
+        ("h: .", "j2"),
+        ("Box =", "T"),
+        ("Box ->", "A"),
+    ] {
+        let (line, column) = source_position(source, source.find(needle).unwrap());
+        let reply = send_rename(&mut live, &uri, line, column, conflict);
+        assert_eq!(reply["error"]["code"], -32803, "{needle}: {reply}");
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("conflict"),
+            "{needle}: {reply}"
+        );
+    }
+    for (needle, replacement, expected) in [
+        (
+            "x }",
+            "outer",
+            source
+                .replace("x: Text", "outer: Text")
+                .replace("; x }", "; outer }"),
+        ),
+        ("Box =", "Parcel", source.replace("Box", "Parcel")),
+        (
+            "u: .",
+            "w2",
+            source
+                .replace("u: .", "w2: .")
+                .replace("(u, v1)", "(w2, v1)"),
+        ),
+    ] {
+        let (line, column) = source_position(source, source.find(needle).unwrap());
+        let reply = send_rename(&mut live, &uri, line, column, replacement);
+        let changes = reply["result"]["documentChanges"].as_array().unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0]["textDocument"]["uri"], uri);
+        assert_eq!(changes[0]["textDocument"]["version"], 1);
+        let edits = changes[0]["edits"].as_array().unwrap();
+        assert_eq!(apply_lsp_text_edits(source, edits), expected);
+    }
+    assert_eq!(live.shutdown(), 0);
+}
+
+#[test]
+fn as_pattern_names_keep_exact_declarations_and_checked_products() {
+    let dir = TempDir::new("as-pattern-names");
+    dir.write_pkg_root_package();
+    let source = concat!(
+        "mod pkg/main;\n",
+        "host type A;\nhost type B;\n",
+        "pub fn pair(a: A, b: B, ok: A & A) -> A & A {\n",
+        "    let .(whole: (left: A, right: _), copy: A & _) = ((a,b),(a,b));\n",
+        "    let _ = whole;\n",
+        "    ok\n}\n",
+    );
+    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let mut live = start(&dir, &uri, source);
+    let completion = send_completion(&mut live, &uri, 6, 4);
+    let labels = completion_labels(&completion);
+    assert!(labels.contains(&"ok"), "{completion}");
+    assert!(
+        !labels.contains(&"whole") && !labels.contains(&"copy"),
+        "{completion}"
+    );
+
+    let prepared = send_prepare_rename(&mut live, &uri, 4, 10);
+    assert_eq!(prepared["result"]["placeholder"], "whole", "{prepared}");
+    let hover = send_hover(&mut live, &uri, 4, 10);
+    assert_eq!(hover["contents"]["value"], "```kio\nA & B\n```", "{hover}");
+    assert_eq!(hover["range"], prepared["result"]["range"]);
+    let conflict = send_rename(&mut live, &uri, 5, 12, "right");
+    assert_eq!(conflict["error"]["code"], -32803, "{conflict}");
+    let reply = send_rename(&mut live, &uri, 5, 12, "both");
+    let change = &reply["result"]["documentChanges"][0];
+    assert_eq!(change["textDocument"]["version"], 1, "{reply}");
+    assert_eq!(
+        apply_lsp_text_edits(source, change["edits"].as_array().unwrap()),
+        source.replace("whole", "both")
+    );
+    assert_eq!(live.shutdown(), 0);
+}
+
+#[test]
+fn completion_uses_the_product_of_a_destructured_parameter() {
+    let dir = TempDir::new("parameter-products");
+    dir.write_pkg_root_package();
+    let source = concat!(
+        "mod pkg/main;\n",
+        "host type A;\nhost type B;\n",
+        "pub fn first(whole: (left: A, right: B)) -> A { left }\n",
+        "pub fn last((x: B, y: A)) -> A { y }\n",
+        "pub fn call(value: A & B) -> A { first(value) }\n",
+    );
+    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let mut live = start(&dir, &uri, source);
+    for (needle, expected, excluded) in [
+        ("left }", "left", "right"),
+        ("y }", "y", "x"),
+        ("first(value)", "first", "last"),
+    ] {
+        let (line, column) = source_position(source, source.find(needle).unwrap());
+        let reply = send_completion(&mut live, &uri, line, column);
+        let labels = completion_labels(&reply);
+        assert!(labels.contains(&expected), "{reply}");
+        assert!(
+            !labels.contains(&excluded) && !labels.contains(&"whole"),
+            "{reply}"
+        );
+    }
+    assert_eq!(live.shutdown(), 0);
+}
+
+#[test]
 fn alias_definition_follows_provider_while_edits_and_references_stay_local() {
     let dir = TempDir::new("alias-identity");
     dir.write_pkg_root_package();
@@ -189,5 +372,66 @@ fn alias_definition_follows_provider_while_edits_and_references_stay_local() {
         definition_start(&send_definition(&mut live, &main, 3, 29)),
         (3, 15)
     );
+    assert_eq!(live.shutdown(), 0);
+}
+
+#[test]
+fn literal_carriers_keep_their_written_type_references() {
+    let dir = TempDir::new("literal-carrier-references");
+    dir.write_pkg_root_package();
+    let example = |alias: &str, parameter: &str| {
+        format!(
+            "mod pkg/main;\n\
+             host type Raw role(str);\n\
+             type {alias} = Raw;\n\
+             type Carrier[A] = {alias};\n\
+             lit greeting = \"ok\";\n\
+             pure fn keep[A](x:A) -> A {{ x }}\n\
+             pure fn direct() -> {alias} {{ \"ok\"[{alias}] }}\n\
+             pure fn call() -> {alias} {{ keep(greeting[{alias}]) }}\n\
+             pure fn local() -> {alias} {{ let x = \"ok\"[{alias}]; x }}\n\
+             pure fn inferred() -> {alias} {{ \"ok\"[_] }}\n\
+             pure fn nested[{parameter}]() -> Raw {{ \"ok\"[Carrier[{parameter}]] }}\n"
+        )
+    };
+    let source = example("Text", "Text");
+    let uri = path_to_file_uri(&dir.write("pkg/main.kio", &source));
+    let mut live = start(&dir, &uri, &source);
+    let id = live.send_request(
+        "textDocument/references",
+        json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 2, "character": 5 },
+            "context": { "includeDeclaration": false },
+        }),
+    );
+    let reply = live.recv_matching(|v| v["id"] == id);
+    let uses = reply["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(definition_start)
+        .collect::<Vec<_>>();
+    let expected = example("Text", "Inner");
+    let positions = expected
+        .match_indices("Text")
+        .skip(1)
+        .map(|(offset, _)| source_position(&expected, offset))
+        .collect::<Vec<_>>();
+    assert_eq!(uses, positions);
+
+    // Carrier ignores its argument. An incomplete rename can still typecheck.
+    for (needle, name, expected) in [
+        ("Text =", "Words", example("Words", "Text")),
+        ("Text]()", "T", example("Text", "T")),
+        ("Carrier[", "Wrap", source.replace("Carrier", "Wrap")),
+    ] {
+        let (line, column) = source_position(&source, source.find(needle).unwrap());
+        let reply = send_rename(&mut live, &uri, line, column, name);
+        let edits = reply["result"]["documentChanges"][0]["edits"]
+            .as_array()
+            .unwrap();
+        assert_eq!(apply_lsp_text_edits(&source, edits), expected);
+    }
     assert_eq!(live.shutdown(), 0);
 }

@@ -10,42 +10,88 @@ pub(super) fn uses(module: &Module<Surface>, source: &str, grammar: &OperatorGra
     let Ok(tokens) = lex(source) else {
         return Vec::new();
     };
-    let mut pending = Vec::new();
+    let mut hits = Vec::new();
     for item in &module.items {
-        match item {
-            Item::FnDef(def) => pending.push(&def.body),
-            Item::RecGroup(group, _) => pending.extend(group.members.iter().map(|def| &def.body)),
-            Item::Equiv(equiv, _) => pending.extend(equiv.terms.iter().map(|term| &term.body)),
-            Item::TypeAlias(_)
-            | Item::TypeRecGroup(_)
-            | Item::Newtype(_)
-            | Item::LiteralAlias(_, _)
-            | Item::Labels(_, _)
-            | Item::HostType(_)
-            | Item::HostFn(_)
-            | Item::Macro(_, _)
-            | Item::Op(_, _)
-            | Item::VariadicOperator(_, _) => {}
+        visit(item, |actual, span, children| {
+            if &actual != grammar {
+                return;
+            }
+            let first = match &actual {
+                OperatorGrammar::Fixed { pattern, .. } => {
+                    pattern.iter().find_map(|part| match part {
+                        OpPart::Token { content, .. } => Some(content.as_str()),
+                        _ => None,
+                    })
+                }
+                OperatorGrammar::Variadic { .. } => Some("["),
+            };
+            // Pattern spans belong to the declaration. Find the written
+            // operator token in this application, outside its operand spans.
+            if let Some(token) = tokens.iter().find(|token| {
+                token.span.start >= span.start
+                    && token.span.end <= span.end
+                    && matches!(&token.kind, TokenKind::SymbolRun(text) if Some(text.as_str()) == first)
+                    && !children.iter().any(|child| {
+                        let child = child.span();
+                        child.start <= token.span.start && token.span.end <= child.end
+                    })
+            }) {
+                hits.push(token.span);
+            }
+        });
+    }
+    hits
+}
+
+pub(super) fn local_dependencies(module: &Module, mut edge: impl FnMut(usize, usize)) {
+    use crate::ast::OperatorDispatchKey;
+    let mut locals = std::collections::HashMap::new();
+    for (index, item) in module.items.iter().enumerate() {
+        let key = match item {
+            Item::Op(op, _) => OperatorDispatchKey::from_body(&op.body),
+            Item::VariadicOperator(op, _) => OperatorDispatchKey::from_variadic(op),
+            _ => continue,
+        };
+        locals.insert(key, index);
+    }
+    if !locals.is_empty() {
+        for (caller, item) in module.items.iter().enumerate() {
+            visit(item, |actual, _, _| {
+                if let Some(&helper) = locals.get(&actual.dispatch_key()) {
+                    edge(caller, helper);
+                }
+            });
         }
     }
-    let mut hits = Vec::new();
+}
+
+fn visit(item: &Item, mut on_use: impl FnMut(OperatorGrammar, Span, &[Expr])) {
+    let mut pending = Vec::new();
+    match item {
+        Item::FnDef(def) => pending.push(&def.body),
+        Item::RecGroup(group, _) => pending.extend(group.members.iter().map(|def| &def.body)),
+        Item::Equiv(equiv, _) => pending.extend(equiv.terms.iter().map(|term| &term.body)),
+        Item::TypeAlias(_)
+        | Item::TypeRecGroup(_)
+        | Item::Newtype(_)
+        | Item::LiteralAlias(_, _)
+        | Item::Labels(_, _)
+        | Item::HostType(_)
+        | Item::HostFn(_)
+        | Item::Macro(_, _)
+        | Item::Op(_, _)
+        | Item::VariadicOperator(_, _) => {}
+    }
     while let Some(expr) = pending.pop() {
         match expr {
             Expr::ComptimeLiteral { proof, .. } => pending.push(proof),
             Expr::OpChain { kind, .. } => {
-                let (actual, children, first) = match kind {
+                let (actual, children) = match kind {
                     OpChainKind::Normal {
                         callable_kind,
                         pattern,
                         slots,
-                    } => (
-                        OperatorGrammar::fixed(*callable_kind, pattern),
-                        slots,
-                        pattern.iter().find_map(|part| match part {
-                            OpPart::Token { content, .. } => Some(content.as_str()),
-                            _ => None,
-                        }),
-                    ),
+                    } => (OperatorGrammar::fixed(*callable_kind, pattern), slots),
                     OpChainKind::Variadic {
                         open_tokens,
                         close_tokens,
@@ -57,22 +103,9 @@ pub(super) fn uses(module: &Module<Surface>, source: &str, grammar: &OperatorGra
                             close: close_tokens.clone(),
                         },
                         elements,
-                        Some("["),
                     ),
                 };
-                if &actual == grammar {
-                    // Pattern spans belong to the declaration. Locate the written
-                    // operator token in this application, outside all operand spans.
-                    let span = expr.span();
-                    if let Some(token) = tokens.iter().find(|token| {
-                        token.span.start >= span.start && token.span.end <= span.end
-                            && matches!(&token.kind, TokenKind::SymbolRun(text) if Some(text.as_str()) == first)
-                            && !children.iter().any(|child| {
-                                let child = child.span();
-                                child.start <= token.span.start && token.span.end <= child.end
-                            })
-                    }) { hits.push(token.span); }
-                }
+                on_use(actual, expr.span(), children);
                 pending.extend(children);
             }
             Expr::Call { callee, args, .. } => {
@@ -139,7 +172,6 @@ pub(super) fn uses(module: &Module<Surface>, source: &str, grammar: &OperatorGra
             | Expr::LowModuleFnValueRef { ext, .. } => match *ext {},
         }
     }
-    hits
 }
 
 fn values<'a>(args: &'a [CallArg<Surface>], pending: &mut Vec<&'a Expr<Surface>>) {

@@ -6895,58 +6895,28 @@ fn emit_internal_fn_method(
     // Later value stages curry as nested erased closures; type binders are
     // represented by their paired nullary execution stages.
     let runtime_groups = runtime_param_name_groups(sig);
-    let mut params_rust = Vec::new();
-    let internal_first_group: std::collections::HashSet<&str> = runtime_groups
-        .first()
-        .map(|group| group.iter().copied().collect())
-        .unwrap_or_default();
-    for p in &sig.params {
-        match p {
-            crate::ast::SignatureParam::Type(_) => continue,
-            crate::ast::SignatureParam::Value(v) => {
-                v.ty.as_ref().ok_or_else(|| {
-                    EmitError::unsupported(format!(
-                        "Rust emitter: fn `{name}` parameter `{}` has no type annotation",
-                        v.name
-                    ))
-                })?;
-                if !internal_first_group.contains(v.name.as_str()) {
-                    // An inner-group param of the erased internal fn: bound
-                    // by a curried closure layer below, not a method param.
-                    continue;
-                }
-                let n = escape_rust_keyword(&v.name);
-                params_rust.push(format!("{n}: ::std::rc::Rc<dyn ::std::any::Any>"));
-            }
+    let mut fn_value_param_types = std::collections::HashMap::new();
+    for value in sig.value_params() {
+        let ty = value.ty.as_ref().ok_or_else(|| {
+            EmitError::unsupported(format!(
+                "Rust emitter: fn `{name}` parameter `{}` has no type annotation",
+                value.name
+            ))
+        })?;
+        if let Some(binding) = value.binding_name() {
+            fn_value_param_types.insert(binding.to_owned(), ty.clone());
         }
     }
-    let params_joined = if params_rust.is_empty() {
-        String::new()
-    } else {
-        format!(", {}", params_rust.join(", "))
-    };
+    // A slot belongs to a stage by position. Wildcards can recur in any stage.
+    let (first, later) = runtime_groups
+        .split_first()
+        .expect("every signature has a runtime stage");
+    let params = erased_parameters(first);
+    let separator = if first.is_empty() { "" } else { ", " };
     out.push_str(&format!(
-        "    fn {}(&self{params_joined}) -> ::std::rc::Rc<dyn ::std::any::Any> {{\n",
+        "    fn {}(&self{separator}{params}) -> ::std::rc::Rc<dyn ::std::any::Any> {{\n",
         escape_rust_keyword(name)
     ));
-    let fn_value_param_names: Vec<String> = sig
-        .params
-        .iter()
-        .filter_map(|p| match p {
-            crate::ast::SignatureParam::Value(v) => Some(v.name.clone()),
-            _ => None,
-        })
-        .collect();
-    let fn_value_param_types = sig
-        .params
-        .iter()
-        .filter_map(|p| match p {
-            crate::ast::SignatureParam::Value(v) => {
-                v.ty.as_ref().map(|ty| (v.name.clone(), ty.clone()))
-            }
-            crate::ast::SignatureParam::Type(_) => None,
-        })
-        .collect();
     let mut emit = BodyEmitter {
         package: context.package,
         prepared: context.facade.prepared,
@@ -6956,7 +6926,7 @@ fn emit_internal_fn_method(
         qualified_imports: context.qualified_imports,
         self_ref: None,
         tparams: tparam_names.iter().cloned().collect(),
-        locals: fn_value_param_names,
+        free_locals: BTreeSet::new(),
         local_types: fn_value_param_types,
         fresh: 0,
     };
@@ -6966,7 +6936,7 @@ fn emit_internal_fn_method(
     // lifetime). Dispatch the body through a captured `__pkg` clone so a
     // host / module call inside an inner-group closure reads `__pkg.__host`
     // / `__pkg.<method>`, not `self`. (A single-group fn keeps `self`.)
-    let multi_group = runtime_groups.len() > 1;
+    let multi_group = !later.is_empty();
     if multi_group {
         emit.self_ref = Some("__pkg".to_owned());
     }
@@ -6980,36 +6950,13 @@ fn emit_internal_fn_method(
     // The erased internal fn binds only the first group and currys the inner
     // groups as nested boxed closures around the body.
     let mut body_out = body_rust;
-    for (gi, g) in runtime_groups.iter().enumerate().skip(1).rev() {
-        let params: String = g
-            .iter()
-            .map(|n| {
-                format!(
-                    "{}: ::std::rc::Rc<dyn ::std::any::Any>",
-                    escape_rust_keyword(n)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let fn_ty = rc_fn_type(g.len());
-        // Clone every enclosing capture used by this layer before its
-        // `move`.  Otherwise constructing an inner stage would move a
-        // first/earlier-stage value parameter out of an outer `Fn`
-        // closure, degrading that outer stage to `FnOnce`.
-        let mut layer_preludes = "let __pkg = __pkg.clone(); ".to_owned();
-        for outer_group in runtime_groups.iter().take(gi) {
-            for name in outer_group {
-                let id = escape_rust_keyword(name);
-                if body_out.contains(&format!("{id}.clone()"))
-                    || body_out.contains(&format!("&{id}"))
-                {
-                    layer_preludes.push_str(&format!("let {id} = {id}.clone(); "));
-                }
-            }
-        }
-        body_out = format!(
-            "{{ {layer_preludes}let __f: {fn_ty} = ::std::rc::Rc::new(move |{params}| -> ::std::rc::Rc<dyn ::std::any::Any> {{ {body_out} }}); {}::__kio_runtime::as_any(__f) }}",
-            context.shapes.crate_root
+    for group in later.iter().rev() {
+        body_out = erased_closure(
+            group,
+            &body_out,
+            &mut emit.free_locals,
+            "__pkg",
+            &context.shapes.crate_root,
         );
     }
     // Bind the captured package handle once around the curried value when the
@@ -7074,13 +7021,9 @@ struct BodyEmitter<'a> {
     /// scope so a type-var slot renders as its name rather than failing a
     /// shape lookup.
     tparams: std::collections::HashSet<String>,
-    /// The Kio local-binding names currently in scope (fn / closure value
-    /// params, `let` binders, match-arm binders). A `move` closure
-    /// pre-clones the in-scope locals its body references so it captures
-    /// the `Rc` by clone (a refcount bump) rather than by move — a `Fn`
-    /// closure cannot move a captured binder out, and the same binder may
-    /// be referenced by sibling closures.
-    locals: Vec<String>,
+    /// Free value references in the rendered expression, before Rust escaping.
+    /// Each binder removes its own names on the way out of its scope.
+    free_locals: BTreeSet<String>,
     /// Static types for value parameters and scoped binders whose type is
     /// available from Routed annotations. Conditional emission uses this to
     /// recover the exact role(bool) associated type without adding provenance
@@ -7258,6 +7201,43 @@ impl ReconProfile for RustTypeRecon<'_, '_> {
             _ => None,
         }
     }
+}
+
+fn erased_parameters(group: &[&str]) -> String {
+    group
+        .iter()
+        .map(|name| {
+            format!(
+                "{}: ::std::rc::Rc<dyn ::std::any::Any>",
+                escape_rust_keyword(name)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Wrap one stage from the inside out. Each move closure must take its
+/// own copy of the enclosing values it uses so its parent remains callable.
+fn erased_closure(
+    group: &[&str],
+    body: &str,
+    free: &mut BTreeSet<String>,
+    package: &str,
+    root: &str,
+) -> String {
+    for name in group {
+        free.remove(*name);
+    }
+    let mut prelude = format!("let __pkg = {package}.clone(); ");
+    for name in free.iter() {
+        let id = escape_rust_keyword(name);
+        prelude.push_str(&format!("let {id} = {id}.clone(); "));
+    }
+    let params = erased_parameters(group);
+    let fn_ty = rc_fn_type(group.len());
+    format!(
+        "{{ {prelude}let __f: {fn_ty} = ::std::rc::Rc::new(move |{params}| -> ::std::rc::Rc<dyn ::std::any::Any> {{ {body} }}); {root}::__kio_runtime::as_any(__f) }}"
+    )
 }
 
 /// The Rust erased function-pointer storage type for an `n`-value-arg
@@ -7641,6 +7621,33 @@ impl<'a> BodyEmitter<'a> {
         }
     }
 
+    fn emit_bound_body(
+        &mut self,
+        name: &str,
+        ty: Option<Type<Routed>>,
+        body: &Expr<Routed>,
+    ) -> Result<String, EmitError> {
+        let prior_ty = self.local_types.remove(name);
+        if let Some(ty) = ty {
+            self.local_types.insert(name.to_owned(), ty);
+        }
+        let already_used = self.free_locals.contains(name);
+        let result = self.emit_expr(body);
+        if !already_used {
+            self.free_locals.remove(name);
+        }
+        self.local_types.remove(name);
+        if let Some(ty) = prior_ty {
+            self.local_types.insert(name.to_owned(), ty);
+        }
+        result
+    }
+
+    fn local_value(&mut self, name: &str) -> String {
+        self.free_locals.insert(name.to_owned());
+        format!("{}.clone()", escape_rust_keyword(name))
+    }
+
     /// Render one Routed-phase expression to a Rust expression string of
     /// type `Rc<dyn Any>` (the universal erased value).
     fn emit_expr(&mut self, e: &Expr<Routed>) -> Result<String, EmitError> {
@@ -7735,18 +7742,7 @@ impl<'a> BodyEmitter<'a> {
                 let value_ty = self.expr_type(value);
                 let v = self.emit_expr(value)?;
                 let safe = escape_rust_keyword(name);
-                self.locals.push(name.clone());
-                let prior_ty = self.local_types.remove(name);
-                if let Some(ty) = value_ty {
-                    self.local_types.insert(name.clone(), ty);
-                }
-                let b = self.emit_expr(body);
-                self.local_types.remove(name);
-                if let Some(ty) = prior_ty {
-                    self.local_types.insert(name.clone(), ty);
-                }
-                self.locals.pop();
-                let b = b?;
+                let b = self.emit_bound_body(name, value_ty, body)?;
                 Ok(format!(
                     "{{ let {safe}: ::std::rc::Rc<dyn ::std::any::Any> = {v}; {b} }}"
                 ))
@@ -7795,7 +7791,7 @@ impl<'a> BodyEmitter<'a> {
                 else_branch,
                 ..
             } => self.emit_conditional(cond, then_branch, else_branch),
-            Expr::LowBoundRef { name, .. } => Ok(format!("{}.clone()", escape_rust_keyword(name))),
+            Expr::LowBoundRef { name, .. } => Ok(self.local_value(name)),
             Expr::LowHostFnValueRef {
                 name,
                 module_path,
@@ -7849,10 +7845,8 @@ impl<'a> BodyEmitter<'a> {
                 args,
                 ..
             } => {
-                let callee = self.emit_erased_type_applications(
-                    format!("{}.clone()", escape_rust_keyword(name)),
-                    type_args.len(),
-                );
+                let value = self.local_value(name);
+                let callee = self.emit_erased_type_applications(value, type_args.len());
                 self.emit_apply(&callee, args)
             }
             Expr::LowIndirectCall {
@@ -7929,39 +7923,20 @@ impl<'a> BodyEmitter<'a> {
                 _ => None,
             })
             .collect();
-        // The locals in scope *before* this closure are its capture
-        // candidates; the closure's own value-param binders shadow them
-        // inside the body. Push the closure params, emit, then pre-clone
-        // each outer local the body references so the `move` closure
-        // captures it by clone (refcount bump) — a `Fn` closure can't move
-        // a captured binder out, and sibling closures may reference it.
-        let outer_locals: Vec<String> = self.locals.clone();
-        let closure_params: Vec<String> =
-            groups.iter().flatten().map(|n| (*n).to_owned()).collect();
-        let closure_param_types: std::collections::HashMap<&str, Type<Routed>> = sig
-            .params
-            .iter()
-            .filter_map(|param| match param {
-                crate::ast::SignatureParam::Value(value) => value
-                    .ty
-                    .as_ref()
-                    .map(|ty| (value.name.as_str(), ty.clone())),
-                crate::ast::SignatureParam::Type(_) => None,
-            })
-            .collect();
-        let mut prior_param_types = Vec::with_capacity(closure_params.len());
-        for n in &closure_params {
-            self.locals.push(n.clone());
-            let prior = self.local_types.remove(n);
-            if let Some(ty) = closure_param_types.get(n.as_str()) {
-                self.local_types.insert(n.clone(), ty.clone());
+        let mut prior_param_types = Vec::new();
+        for value in sig.value_params() {
+            let Some(name) = value.binding_name() else {
+                continue;
+            };
+            let prior = self.local_types.remove(name);
+            if let Some(ty) = &value.ty {
+                self.local_types.insert(name.to_owned(), ty.clone());
             }
-            prior_param_types.push((n.clone(), prior));
+            prior_param_types.push((name.to_owned(), prior));
         }
+        let outer = std::mem::take(&mut self.free_locals);
         let body_src = self.emit_expr(body);
-        for _ in &closure_params {
-            self.locals.pop();
-        }
+        let mut free = std::mem::replace(&mut self.free_locals, outer);
         for (name, prior) in prior_param_types.into_iter().rev() {
             self.local_types.remove(&name);
             if let Some(ty) = prior {
@@ -7972,81 +7947,17 @@ impl<'a> BodyEmitter<'a> {
             self.tparams.remove(n);
         }
         self.self_ref = saved_self;
-        let body_src = body_src?;
-        // Which outer locals does the closure body reference? Pre-clone
-        // exactly those (an over-clone would just be a wasted refcount
-        // bump, but the precise set keeps the emit readable).
-        let captured: Vec<String> = outer_locals
-            .iter()
-            .filter(|n| {
-                let id = escape_rust_keyword(n);
-                body_src.contains(&format!("{id}.clone()")) || body_src.contains(&format!("&{id}"))
-            })
-            .cloned()
-            .collect();
-        let mut acc = body_src;
-        // A curried closure's inner layer captures `__pkg` and the outer
-        // layers' binders; each layer is a `move` closure, and the outer
-        // layer is `Fn` (callable repeatedly), so a bare `move` would move
-        // `__pkg` / an outer binder out of the enclosing `Fn`. Clone the
-        // captured names into the layer before the `move`. The names a
-        // layer body can reference are `__pkg` plus every binder of the
-        // groups *outside* this one (the groups before it in `groups`).
-        for (gi, g) in groups.iter().enumerate().rev() {
-            let params: String = g
-                .iter()
-                .map(|n| {
-                    format!(
-                        "{}: ::std::rc::Rc<dyn ::std::any::Any>",
-                        escape_rust_keyword(n)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            let fn_ty = rc_fn_type(g.len());
-            // Outer-group binders this layer may capture (only meaningful
-            // for an inner layer, gi > 0): pre-clone each one the body
-            // references.
-            let mut layer_preludes = String::new();
-            if gi > 0 {
-                layer_preludes.push_str("let __pkg = __pkg.clone(); ");
-                for n in &captured {
-                    let id = escape_rust_keyword(n);
-                    if acc.contains(&format!("{id}.clone()")) || acc.contains(&format!("&{id}")) {
-                        layer_preludes.push_str(&format!("let {id} = {id}.clone(); "));
-                    }
-                }
-                for outer_g in groups.iter().take(gi) {
-                    for n in outer_g {
-                        let id = escape_rust_keyword(n);
-                        if acc.contains(&format!("{id}.clone()")) || acc.contains(&format!("&{id}"))
-                        {
-                            layer_preludes.push_str(&format!("let {id} = {id}.clone(); "));
-                        }
-                    }
-                }
-            }
-            // Box this layer as the erased `Rc<dyn Fn>` storage value, so
-            // an outer layer (or the final `as_any`) treats it uniformly.
-            // Each layer always lands in trailing block-expression
-            // position (the next outer layer's closure body, or the final
-            // `{ preludes acc }`), so the block needs no surrounding
-            // parens — wrapping it would trip Rust's `unused_parens` lint.
-            acc = format!(
-                "{{ {layer_preludes}let __f: {fn_ty} = ::std::rc::Rc::new(move |{params}| -> ::std::rc::Rc<dyn ::std::any::Any> {{ {acc} }}); {} }}",
-                self.box_any("__f")
-            );
+        let mut result = body_src?;
+        for (index, group) in groups.iter().enumerate().rev() {
+            let package = if index == 0 {
+                self.self_ref_str()
+            } else {
+                "__pkg"
+            };
+            result = erased_closure(group, &result, &mut free, package, self.crate_root());
         }
-        // The closure dispatches through `__pkg`; bind it once, plus a
-        // clone of each captured outer local, around the whole curried
-        // value so every layer's body captures them by clone.
-        let s = self.self_ref_str().to_owned();
-        let mut preludes = format!("let __pkg = {s}.clone(); ");
-        for n in &captured {
-            let id = escape_rust_keyword(n);
-            preludes.push_str(&format!("let {id} = {id}.clone(); "));
-        }
-        Ok(format!("{{ {preludes}{acc} }}"))
+        self.free_locals.extend(free);
+        Ok(result)
     }
 
     /// Consume one hidden nullary closure per erased type argument.
@@ -8165,6 +8076,9 @@ impl<'a> BodyEmitter<'a> {
     ) -> Result<String, EmitError> {
         let product_crate_root = self.crate_root().to_owned();
         let wrap_crate_root = product_crate_root.clone();
+        // Cached projections read the source directly instead of visiting
+        // its individual reference expressions.
+        self.free_locals.insert(plan.source.clone());
         render_cached_product_rebuild(
             plan,
             |slot| format!("__slots[{slot}].clone()"),
@@ -8287,8 +8201,6 @@ impl<'a> BodyEmitter<'a> {
         let mut rendered_arms = Vec::with_capacity(n + 1);
         for (i, arm) in arms.iter().enumerate() {
             let ident = escape_rust_keyword(&arm.param);
-            self.locals.push(arm.param.clone());
-            let prior_ty = self.local_types.remove(&arm.param);
             let ty =
                 Type::right_spine_sum_slot_for_arity(scrutinee_ty, i, n).unwrap_or_else(|| {
                     unreachable!(
@@ -8296,14 +8208,7 @@ impl<'a> BodyEmitter<'a> {
                      structural recovery must align every arm with the recovered sum"
                     )
                 });
-            self.local_types.insert(arm.param.clone(), ty.clone());
-            let body = self.emit_expr(&arm.body);
-            self.local_types.remove(&arm.param);
-            if let Some(ty) = prior_ty {
-                self.local_types.insert(arm.param.clone(), ty);
-            }
-            self.locals.pop();
-            let body = body?;
+            let body = self.emit_bound_body(&arm.param, Some(ty.clone()), &arm.body)?;
             rendered_arms.push(format!(
                 "{i} => {{ let {ident}: ::std::rc::Rc<dyn ::std::any::Any> = __payload.clone(); {body} }}"
             ));
@@ -12020,7 +11925,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             qualified_imports: &imports,
             self_ref: None,
             tparams: Default::default(),
-            locals: Vec::new(),
+            free_locals: BTreeSet::new(),
             local_types: Default::default(),
             fresh: 0,
         };
@@ -12071,7 +11976,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
             qualified_imports: &imports,
             self_ref: None,
             tparams: ["Other".to_owned()].into_iter().collect(),
-            locals: Vec::new(),
+            free_locals: BTreeSet::new(),
             local_types: Default::default(),
             fresh: 0,
         };

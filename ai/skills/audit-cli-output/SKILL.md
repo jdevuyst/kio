@@ -93,6 +93,14 @@ Grep every `Error::… {` / error-constructor call site
 - **Parse errors** (`11_parse_error`) — must not leak synthetic/wrapper
   tokens (e.g. a REPL `SyntheticWrap`'s `;`) the user never wrote.
 
+For a type argument that cannot be inferred, read the first line alone.
+Can the user tell which call or written type needs it? Check a nested
+call and follow the secondary label to the parameter in the correct
+file. Compare the terminal, editor and REPL presentations. A short
+summary needs enough context to stand alone. Avoid repeating the same
+signature when the source excerpt already shows it. Check that any
+suggested syntax actually works at that site.
+
 Report sites that *could* carry a secondary label / help / suggestion per
 the rubric but don't.
 

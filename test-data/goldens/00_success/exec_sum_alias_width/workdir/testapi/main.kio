@@ -1,0 +1,36 @@
+mod testapi/main;
+
+import __intrinsics__;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+type Tail = String | String;
+
+fn unpack(a: String | String) -> String {
+  __either__[String][String][String](a, .(t: String) { t }, .(_: String) { "right"[String] });
+}
+
+fn shorter(t: Tail) -> String | String | String | String {
+  __right__[String][String | String | String](__right__[String][Tail](t));
+}
+
+fn longer(x: String) -> String | String | String | String {
+  __right__[String][String | Tail](__right__[String][String | String](__right__[String][String](x)));
+}
+
+fn decode(s: String | String | String | String) -> String {
+  __either__[String][String | String | String][String] (
+    , s
+    , .(_: String) { "outer"[String] }
+    , .(rest: String | String | String) {
+        __either__[String][String | String][String](rest, .(_: String) { "second"[String] }, unpack);
+      }
+    );
+}
+
+fn narrow() -> String { decode(shorter(__left__[String][String]("third"[String]))) }
+
+fn wide() -> String { decode(longer("fourth"[String])) }
+
+pub fn main() { print(narrow()); print("\n"[String]); print(wide()); print("\n"[String]) }

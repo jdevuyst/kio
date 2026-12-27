@@ -26,7 +26,11 @@ def views : List (Option View) :=
    some (.all .star (.all .star (.pair .arrow (.bound 1) (.bound 0)))),
    some (.pair .arrow .unit .unit),
    some (.all .star (.pair .product (.infer 1) (.goal 2))),
-   some (.all .star (.pair .sum .unit .bottom))]
+   some (.all .star (.pair .sum .unit .bottom)),
+   some (.pair .product .unit (.all .star (.pair .arrow (.bound 0) (.bound 0)))),
+   some (.pair .product (.goal 0) (.all .star (.pair .arrow (.bound 0) (.bound 0)))),
+   some (.pair .arrow (.all .star (.pair .arrow (.bound 0) (.bound 0))) (.infer 0)),
+   some (.pair .apply (.atom 0) (.all .star (.pair .arrow (.bound 0) (.bound 0))))]
 
 def sample (n : Nat) : State :=
   ⟨n % 2, n.testBit 1, n.testBit 2, !n.testBit 3, n.testBit 4,

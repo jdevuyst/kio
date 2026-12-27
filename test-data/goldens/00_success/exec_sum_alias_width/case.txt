@@ -1,0 +1,3 @@
+A transparent type alias can hide right branches at either injection.
+The result must keep the inner injection's actual path in both cases.
+The functions returning a sum are separate from the one inspecting it.

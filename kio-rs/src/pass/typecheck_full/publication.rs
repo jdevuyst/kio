@@ -69,6 +69,7 @@ fn publication_work() -> PublicationWorkCounters {
 #[derive(Debug)]
 enum PublicationRootKind {
     GoalFree,
+    ContextualTarget(Span),
     TrailingProjection(Box<super::TrailingProjectionCheck>),
     FunctionScheme,
 }
@@ -136,6 +137,7 @@ enum PublicationCommand<T> {
     CallSplit {
         call_site: crate::ast::ExpressionSite,
         split_after_slot: usize,
+        contextual_target: Option<T>,
     },
     CallImplicitUnit {
         call_site: crate::ast::ExpressionSite,
@@ -269,9 +271,11 @@ impl<T> PublicationCommand<T> {
             Self::CallSplit {
                 call_site,
                 split_after_slot,
+                contextual_target,
             } => PublicationCommand::CallSplit {
                 call_site,
                 split_after_slot,
+                contextual_target: contextual_target.map(map),
             },
             Self::CallImplicitUnit {
                 call_site,
@@ -732,8 +736,19 @@ struct PublicationPlan<T> {
 #[derive(Debug)]
 pub(crate) struct PublicationChildSlot {
     parent: TypeGoalOwner,
-    child: TypeGoalOwner,
+    // A direct child belongs to its parent's inference domain.
+    child_index: u32,
     index: usize,
+}
+
+impl PublicationChildSlot {
+    pub(crate) fn parent(&self) -> TypeGoalOwner {
+        self.parent
+    }
+
+    fn child(&self) -> TypeGoalOwner {
+        TypeGoalOwner::new(self.parent.domain(), self.child_index)
+    }
 }
 
 /// Mutable, owner-scoped publication planning. It is concrete to Lowered and
@@ -821,9 +836,27 @@ impl PublicationBuilder {
         call_site: crate::ast::ExpressionSite,
         split_after_slot: usize,
     ) {
+        self.record_contextual_call_split(call_site, split_after_slot, None);
+    }
+
+    pub(crate) fn record_contextual_call_split(
+        &mut self,
+        call_site: crate::ast::ExpressionSite,
+        split_after_slot: usize,
+        target: Option<ScopedType>,
+    ) {
+        // A sibling can still give a nested goal a universal type. Keep the
+        // target in its lexical scope until the entire call tree closes.
+        let contextual_target = target
+            .filter(|target| crate::pass::typecheck_core::type_contains_goal(target.ty().as_type()))
+            .map(|target| PublicationValue {
+                value: PublicationGoalInput::pending(target),
+                root_kind: PublicationRootKind::ContextualTarget(call_site.span),
+            });
         self.push_command(PublicationCommand::CallSplit {
             call_site,
             split_after_slot,
+            contextual_target,
         });
     }
 
@@ -1149,11 +1182,17 @@ impl PublicationBuilder {
             owner: child,
             plan: None,
         });
-        PublicationChildSlot {
+        let slot = PublicationChildSlot {
             parent: self.owner,
-            child,
+            child_index: child.index(),
             index,
-        }
+        };
+        assert_eq!(
+            slot.child(),
+            child,
+            "publication child left its parent's domain"
+        );
+        slot
     }
 
     pub(crate) fn fill_child(
@@ -1166,7 +1205,8 @@ impl PublicationBuilder {
             "publication child slot belongs to a different parent owner"
         );
         assert_eq!(
-            child.owner, slot.child,
+            child.owner,
+            slot.child(),
             "publication child delta does not match its reserved owner"
         );
         assert_eq!(
@@ -1185,7 +1225,8 @@ impl PublicationBuilder {
             panic!("publication child slot no longer points at a child entry")
         };
         assert_eq!(
-            *owner, slot.child,
+            *owner,
+            slot.child(),
             "publication child slot was replaced by another owner"
         );
         assert!(
@@ -1469,7 +1510,9 @@ impl PublicationDelta {
         );
         let (shape, root_kinds, publication_outputs) =
             self.plan.into_close_inputs(|kind| match kind {
-                PublicationRootKind::GoalFree | PublicationRootKind::TrailingProjection(_) => {
+                PublicationRootKind::GoalFree
+                | PublicationRootKind::ContextualTarget(_)
+                | PublicationRootKind::TrailingProjection(_) => {
                     PublicationGoalEscape::ToOwner(destination)
                 }
                 PublicationRootKind::FunctionScheme => {
@@ -1573,7 +1616,9 @@ impl PublicationDelta {
         );
         let (shape, root_kinds, publication_outputs) =
             self.plan.into_close_inputs(|root_kind| match root_kind {
-                PublicationRootKind::GoalFree | PublicationRootKind::TrailingProjection(_) => {
+                PublicationRootKind::GoalFree
+                | PublicationRootKind::ContextualTarget(_)
+                | PublicationRootKind::TrailingProjection(_) => {
                     PublicationGoalEscape::ClosedAt(owner)
                 }
                 PublicationRootKind::FunctionScheme => {
@@ -1602,10 +1647,16 @@ impl PublicationDelta {
         #[cfg(test)]
         record_publication_work(|work| work.payload_close_outputs += publication_outputs.len());
         let mut trailing_projections = Vec::new();
-        let payloads = root_kinds
-            .into_iter()
-            .zip(publication_outputs)
-            .map(|(root_kind, output)| match (root_kind, output) {
+        let mut payloads = Vec::with_capacity(root_kinds.len());
+        for (root_kind, output) in root_kinds.into_iter().zip(publication_outputs) {
+            payloads.push(match (root_kind, output) {
+                (
+                    PublicationRootKind::ContextualTarget(span),
+                    ClosedPublicationOutput::GoalFree(output),
+                ) => {
+                    output.require_monomorphic_target(span, ctx)?;
+                    ClosedPublicationValue::GoalFree(output)
+                }
                 (
                     PublicationRootKind::TrailingProjection(check),
                     ClosedPublicationOutput::GoalFree(output),
@@ -1639,14 +1690,18 @@ impl PublicationDelta {
                 }
                 (PublicationRootKind::GoalFree, ClosedPublicationOutput::Retained(_))
                 | (
+                    PublicationRootKind::ContextualTarget(_),
+                    ClosedPublicationOutput::Retained(_),
+                )
+                | (
                     PublicationRootKind::TrailingProjection(_),
                     ClosedPublicationOutput::Retained(_),
                 )
                 | (PublicationRootKind::FunctionScheme, ClosedPublicationOutput::Retained(_)) => {
                     unreachable!("publication root output did not match its requested close mode")
                 }
-            })
-            .collect::<Vec<_>>();
+            });
+        }
         Ok(PreparedRootPublicationClose {
             goal_commit,
             publication: ClosedPublicationDelta {
@@ -1770,6 +1825,7 @@ impl ClosedPublicationDelta {
                 PublicationCommand::CallSplit {
                     call_site,
                     split_after_slot,
+                    contextual_target: _,
                 } => elaborations.record_call_split(module_path, call_site.id, split_after_slot),
                 PublicationCommand::CallImplicitUnit {
                     call_site,
@@ -2267,6 +2323,7 @@ mod tests {
         let zero = StagedPublicationCommand::<usize>::freeze(PublicationCommand::CallSplit {
             call_site: fresh_site(span(1)),
             split_after_slot: 4,
+            contextual_target: None,
         });
         assert_eq!(zero.frozen.type_slot_count, 0);
         assert!(matches!(

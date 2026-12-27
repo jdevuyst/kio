@@ -39,7 +39,6 @@ fn extract(w: &Workspace<'_>) -> Result<(String, String)> {
         "fn paren_ty(ty: &str) -> String { assert_eq!(ty, \"Rank\"); ty.into() }\nimpl Context {\n";
     for (name, path) in [
         ("go", "go/emit.rs"),
-        ("rs", "rust/emit.rs"),
         ("sw", "swift/emit.rs"),
         ("hs", "haskell/native.rs"),
     ] {
@@ -47,6 +46,12 @@ fn extract(w: &Workspace<'_>) -> Result<(String, String)> {
         code += &emit.replacen("fn emit_match(", &format!("fn emit_{name}("), 1);
     }
     code += &method(&hs, "fn emit_match_chain(")?;
+    code += "}\n";
+    let rust = source("rust/emit.rs")?;
+    code += "impl RustContext {\n";
+    for signature in ["fn emit_match(", "fn emit_bound_body(", "fn local_value("] {
+        code += &method(&rust, signature)?;
+    }
     code += "}\n";
     let data = source("serialized_runtime_ir.rs")?;
     let matches = unique(

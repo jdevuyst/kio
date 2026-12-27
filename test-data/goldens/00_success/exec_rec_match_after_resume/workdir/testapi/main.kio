@@ -1,0 +1,32 @@
+mod testapi/main;
+
+import macros/control { macro if }
+import macros/match { macro match }
+import macros/spine_macros { macro widen_sum }
+import testapi { type I32 }
+import testapi/arith { fn leq_i32 }
+import testapi/fmt { fn i32_to_string }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+
+rec(loop) fn visit(n: I32) -> I32 | . {
+  print(i32_to_string(n));
+  if (leq_i32(n, 0)) {
+    widen_sum(n);
+  } else match (recur(cont) visit(0)) {
+    .(x: I32) {
+      match (widen_sum(x)[I32 | .]) {
+        .(rest: I32) { recur visit(rest) };
+        .() { widen_sum(()) };
+      };
+    };
+    .() { widen_sum(()) };
+  };
+}
+
+pub fn main() {
+  match (visit(2)) {
+    .(x: I32) { print("="); print(i32_to_string(x)); print("\n") };
+    .() { print("aborted\n") };
+  };
+}

@@ -1,0 +1,9 @@
+pkg strict_positivity_erased_edge;
+
+build {
+  cache "out/.kio-cache/";
+}
+
+bridge {
+  main;
+}

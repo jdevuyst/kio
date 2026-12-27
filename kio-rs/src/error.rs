@@ -183,6 +183,7 @@ pub(crate) enum CallFailureOperation {
 #[cfg(feature = "surface")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TypeFailureOrigin {
+    ModuleDeclaration,
     Application {
         call_site: crate::ast::ExpressionOccurrenceId,
         operation: CallFailureOperation,
@@ -227,6 +228,13 @@ pub struct DiagExtra {
     specific_code: Option<ProblemCode>,
     #[cfg(feature = "surface")]
     type_failure_origin: Option<TypeFailureOrigin>,
+    /// Canonical module paths displayed in a type diagnostic. A client can
+    /// give a private module a readable name without changing an unrelated
+    /// source alias or a value path quoted in a different error.
+    pub(crate) displayed_type_owners: std::collections::BTreeSet<String>,
+    /// A short-form client can show the declaration instead of a second excerpt.
+    #[cfg(feature = "surface")]
+    pub(crate) inference_declaration: Option<(PathBuf, String)>,
     /// An established primary file carried through nested, unlocated checking.
     /// Located-error collection consumes this field into its primary file.
     pub source_file: Option<PathBuf>,
@@ -427,7 +435,7 @@ impl Error {
         }
     }
 
-    fn diagnostic_mut(&mut self) -> &mut Diagnostic {
+    pub(crate) fn diagnostic_mut(&mut self) -> &mut Diagnostic {
         match self {
             Error::Parse(d)
             | Error::Import(d)
@@ -540,6 +548,18 @@ impl Error {
         self
     }
 
+    #[cfg(feature = "surface")]
+    pub(crate) fn with_inferred_parameter(
+        mut self,
+        file: &std::path::Path,
+        span: Span,
+        name: &str,
+    ) -> Self {
+        self.diagnostic_mut().extra_mut().inference_declaration =
+            Some((file.to_owned(), name.to_owned()));
+        self.with_secondary_in_file(file, span, "declared here")
+    }
+
     /// Attach a `help:` line proposing a concrete fix. Chainable.
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.diagnostic_mut().extra_mut().help = Some(help.into());
@@ -616,6 +636,16 @@ impl Error {
     pub fn name_res(span: Span, message: impl Into<String>) -> Self {
         Error::NameRes(Diagnostic::new(span, message))
     }
+    pub(crate) fn with_displayed_type_owners(
+        mut self,
+        owners: std::collections::BTreeSet<String>,
+    ) -> Self {
+        if !owners.is_empty() {
+            self.diagnostic_mut().extra_mut().displayed_type_owners = owners;
+        }
+        self
+    }
+
     pub fn type_(span: Span, message: impl Into<String>) -> Self {
         Error::Type(Diagnostic::new(span, message))
     }

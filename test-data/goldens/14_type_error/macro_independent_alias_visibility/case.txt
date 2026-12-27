@@ -1,0 +1,3 @@
+A public alias exposes a private type in network.kio. The complete diagnostic
+matters here. Pointing at the unrelated macro call in driver.kio would send
+the reader to a file with no connection to the visibility error.

@@ -1,0 +1,14 @@
+mod testapi/main;
+
+import __intrinsics__;
+
+import testapi { type I32; type String }
+import testapi/io { fn eprint; fn exit }
+
+pub fn main() {
+  eprint("before exit\n"[String]);
+  .() {
+    let _ = __absurd__[.](exit(90[I32]));
+    .(x: .) { x };
+  }()(());
+}

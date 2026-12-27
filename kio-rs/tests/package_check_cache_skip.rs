@@ -677,6 +677,172 @@ fn imported_operator_callable_edit_invalidates_an_importing_consumer() {
 }
 
 #[test]
+fn qualified_import_reuses_only_unchanged_normalized_signatures() {
+    for binary in [
+        test_binary!("kio"),
+        #[cfg(feature = "prime")]
+        test_binary!("kio-prime"),
+    ] {
+        for (definition, value, occupied) in [
+            (
+                "pub fn poly[A](_x: A) -> [A] A -> A { .[B](z: B) { z } }",
+                "p.poly[.](())",
+                "A_n2",
+            ),
+            (
+                "pub fn poly[A](_x: A)[A](y: A) -> A { let _f = .[B](z: B) { z }; y }",
+                "p.poly[.](())",
+                "A_n2",
+            ),
+            (
+                "pub fn poly[Comptime_bool](y: Comptime_bool) -> Comptime_bool { let _f = .[B](z: B) { z }; y }",
+                "p.poly",
+                "Comptime_bool_n2",
+            ),
+            (
+                "pub fn poly[A](_x: A) -> [Comptime_str] Comptime_str -> Comptime_str { .[B](z: B) { z } }",
+                "p.poly[.](())",
+                "Comptime_str_n2",
+            ),
+        ] {
+            let pkg = TempPkg::new();
+            pkg.write(
+                "sample.pkg.kio",
+                &package_file_with_cache_and_target(
+                    "sample",
+                    "cache",
+                    "kio-prime",
+                    "out/prime",
+                    "bridge { client; }",
+                ),
+            );
+            pkg.write(
+                "client.kio",
+                &format!(
+                    "mod client;\nimport provider as p;\n\
+                     fn discard(_x: [A] A -> A) {{ () }}\n\
+                     pub fn start() {{ .(f) {{ discard(f) }}({value}) }}\n"
+                ),
+            );
+            let provider = |poly: &str, other: &str| {
+                pkg.write(
+                    "provider.kio",
+                    &format!("mod provider;\npub fn other() {{ {other} }}\n{poly}\n"),
+                );
+            };
+            let build = |options: &[&str]| {
+                let result = Command::new(&binary)
+                    .arg("build")
+                    .args(options)
+                    .env("KIO_DEBUG_TYPED_CACHE", "1")
+                    .current_dir(pkg.path())
+                    .output()
+                    .expect("build polymorphic provider");
+                let log = String::from_utf8_lossy(&result.stderr).into_owned();
+                assert!(
+                    result.status.success(),
+                    "{log}{}",
+                    String::from_utf8_lossy(&result.stdout)
+                );
+                log
+            };
+            let client = || fs::read_to_string(pkg.path().join("out/prime/client.kio")).unwrap();
+            provider(definition, "()");
+            build(&[]);
+            let before = client();
+            provider(definition, "let result = (); result");
+            assert!(build(&[]).contains("typed-cache: hit sample client "));
+            assert_eq!(before, client());
+
+            let changed = definition.replace("[B](z: B)", &format!("[{occupied}](z: {occupied})"));
+            provider(&changed, "let result = (); result");
+            let log = build(&[]);
+            let warm = client();
+            build(&["--check"]);
+            build(&["--no-cache"]);
+            assert_ne!(before, client(), "the edit must change the copied binder");
+            assert_eq!(warm, client(), "{log}");
+        }
+    }
+}
+
+#[test]
+fn recursive_client_signatures_follow_occupied_names_outside_the_group() {
+    let prefix = "mod client/provider;\n\
+                  host fn loop[S][R](step: S -> (S | R), state: S) -> R;\n\
+                  fn identity[A](x: A) -> A { x }\n";
+    let start = prefix.len();
+    let state = format!("Rec_state{start}_mhagpgmhj");
+    let continuation = "rec(loop) {\n\
+                          pub(client) fn poly[A](x: A) -> A { identity[A](recur(cont) child(x)) };\n\
+                          fn child[A](y: A) -> A { y }\n\
+                        }";
+    let repeated =
+        format!("rec(loop) {{ pub fn poly[{state}](_x: [{state}] {state} -> {state}) {{ () }} }}");
+    for (group, expected, occupied) in [
+        (continuation, "[T] T -> T", format!("R{start}_i0_peb")),
+        (
+            repeated.as_str(),
+            "[T] ([X] X -> X) -> .",
+            format!("{state}_n2"),
+        ),
+    ] {
+        let pkg = TempPkg::new();
+        pkg.write(
+            "sample.pkg.kio",
+            &package_file_with_cache_and_target(
+                "sample",
+                "cache",
+                "kio-prime",
+                "out/prime",
+                "bridge { client; client/provider; }",
+            ),
+        );
+        pkg.write(
+            "client.kio",
+            &format!(
+                "mod client;\nimport client/provider as p;\n\
+                 fn discard(_x: {expected}) {{ () }}\n\
+                 pub fn start() {{ .(f) {{ discard(f) }}(p.poly) }}\n"
+            ),
+        );
+        let provider = |name: &str| {
+            pkg.write(
+                "client/provider.kio",
+                &format!(
+                    "{prefix}{group}\nfn other() {{ let _f = .[{name}](v: {name}) {{ v }}; () }}\n"
+                ),
+            );
+        };
+        let build = |options: &[&str]| {
+            let output = Command::new(test_binary!("kio"))
+                .arg("build")
+                .args(options)
+                .current_dir(pkg.path())
+                .output()
+                .expect("build recursive provider");
+            assert!(output.status.success(), "{output:?}");
+        };
+        let client = || fs::read_to_string(pkg.path().join("out/prime/client.kio")).unwrap();
+        provider("B");
+        build(&[]);
+        let before = client();
+        provider(&occupied);
+        build(&[]);
+        let warm = client();
+        build(&["--check"]);
+        build(&["--no-cache"]);
+        assert_eq!(warm, client());
+        if group == continuation {
+            assert_eq!(before, warm);
+            assert!(warm.contains("f: [A] A -> A"));
+        } else {
+            assert_ne!(before, warm, "the edit must affect the nested binder");
+        }
+    }
+}
+
+#[test]
 fn removing_the_last_caller_updates_warnings_in_a_cached_module() {
     let pkg = TempPkg::new();
     pkg.write(

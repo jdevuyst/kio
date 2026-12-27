@@ -1,6 +1,7 @@
 //! Inputs to the production selection branch after qualification and unfolding.
 mod ast {
     pub trait Phase {}
+    pub type Lowered = ();
     impl Phase for () {}
     #[derive(Clone)]
     pub enum Type<P: Phase> {
@@ -114,13 +115,25 @@ fn main() {
         Some(all(poly.clone())),
         Some(arrow(&u, &u)),
         Some(all(Product {
-            left: i.into(),
+            left: i.clone().into(),
             right: g.clone().into(),
         })),
         Some(all(Sum {
             left: u.clone().into(),
             right: b.into(),
         })),
+        Some(Product {
+            left: u.clone().into(),
+            right: poly.clone().into(),
+        }),
+        Some(Product {
+            left: g.clone().into(),
+            right: poly.clone().into(),
+        }),
+        Some(arrow(&poly, &i)),
+        Some(Path {
+            args: vec![poly.clone()],
+        }),
     ];
     let heads = [g, poly, u];
     let mut rows = std::io::stdin().lines();

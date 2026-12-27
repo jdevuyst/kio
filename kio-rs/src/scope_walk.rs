@@ -112,6 +112,30 @@ pub fn type_candidates(module: &Module<Surface>, byte_offset: u32) -> Vec<Candid
     candidates(module, byte_offset, Namespace::Type)
 }
 
+/// Rename checks numbered families even if locals hide all their current
+/// slots. Adding a reference with a higher index could still change arity.
+#[cfg(feature = "lsp")]
+pub(crate) fn lexical_bindings_for_rename(
+    module: &Module<Surface>,
+    offset: u32,
+    new_name: &str,
+) -> Vec<Candidate> {
+    let mut bindings = Vec::new();
+    if let Some(item) = module
+        .items
+        .iter()
+        .find(|item| contains(item.span(), offset))
+    {
+        let ns = if crate::naming::is_type_name(new_name) {
+            Namespace::Type
+        } else {
+            Namespace::Value
+        };
+        item_scope(item, offset, ns, &mut bindings);
+    }
+    bindings
+}
+
 /// Resolve a value occurrence against the same current scope as completion.
 #[cfg(feature = "lsp")]
 pub(crate) fn tooling_value_candidates(
@@ -181,6 +205,14 @@ impl CandidateSink for NamedOrigin<'_> {
 
 fn in_scope_origin(module: &Module<Surface>, offset: u32, name: &str) -> Option<CandidateOrigin> {
     named_origin(module, offset, name, Namespace::Value)
+}
+
+#[cfg(feature = "lsp")]
+pub(crate) fn type_parameter_at(module: &Module, offset: u32, name: &str) -> Option<Span> {
+    match named_origin(module, offset, name, Namespace::Type)? {
+        CandidateOrigin::Local(span) => Some(span),
+        _ => None,
+    }
 }
 
 fn named_origin(

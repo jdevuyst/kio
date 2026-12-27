@@ -34,8 +34,10 @@ host fn alias_rank_product(value: Poly_id & ([A] A -> A)) -> Poly_id & ([A] A ->
 
 host fn alias_rank_sum(value: Poly_id | ([A] A -> A)) -> Poly_id | ([A] A -> A);
 
-host fn newtype_rank_product(value: Wrapped_poly_id & ([A] A -> A)) -> & Wrapped_poly_id
-& ([A] A -> A);
+host fn newtype_rank_product(value: Wrapped_poly_id & ([A] A -> A)) ->
+  & Wrapped_poly_id
+  & ([A] A -> A)
+  ;
 
 host fn newtype_rank_sum(value: Wrapped_poly_id | ([A] A -> A)) -> Wrapped_poly_id | ([A] A -> A);
 

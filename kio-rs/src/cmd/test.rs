@@ -679,7 +679,8 @@ fn discharge_one_equiv(
 ) -> EquivDischargeResult {
     let mut out = String::new();
     let metrics = EvalMetrics::enabled();
-    let mut ctx = AuthenticatedEvalCtx::for_module(job.module.clone());
+    let names = std::sync::atomic::AtomicU64::new(0);
+    let mut ctx = AuthenticatedEvalCtx::for_equiv(job.module.clone(), &names);
     if let Some(metrics) = &metrics {
         ctx = ctx.with_metrics(metrics.clone());
     }

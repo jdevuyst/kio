@@ -1,0 +1,53 @@
+mod testapi/main;
+
+import __intrinsics__;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+fn tail(s: String | String) -> String {
+  __either__[String][String][String](s, .(a: String) { a }, .(_: String) { "right"[String] });
+}
+
+fn middle() -> String {
+  __either__[String][String | String][String] (
+    , __right__[String][String | String](__left__[String][String]("middle"[String]))
+    , .(_: String) { "outer"[String] }
+    , tail
+    );
+}
+
+fn last() -> String {
+  __either__[String][String | String][String] (
+    , __right__[String][String | String](__right__[String][String]("last"[String]))
+    , .(_: String) { "outer"[String] }
+    , tail
+    );
+}
+
+type Tail = String | String;
+
+fn dynamic(a: Tail) -> String {
+  __either__[String][String | String][String] (
+    , __right__[String][Tail](a)
+    , .(_: String) { "outer"[String] }
+    , .(rest: String | String) {
+        __either__[String][String][String] (
+          , rest
+          , .(x: String) { x }
+          , .(_: String) { "right"[String] }
+          );
+      }
+    );
+}
+
+fn nested_tail() -> String { dynamic(__left__[String][String]("middle"[String])) }
+
+pub fn main() {
+  print(middle());
+  print("\n"[String]);
+  print(last());
+  print("\n"[String]);
+  print(nested_tail());
+  print("\n"[String]);
+}

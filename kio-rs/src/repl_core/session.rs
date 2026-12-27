@@ -213,8 +213,11 @@ impl Session {
         &mut self,
         key: &str,
         imports: impl Iterator<Item = crate::ast::Import>,
-        query: Session,
+        mut query: Session,
     ) {
+        // The child checks expressions in a separate scope but diagnostics
+        // must still identify the same private module as scratch.
+        query.scratch.clone_from(&self.scratch);
         let module = &mut self
             .loaded
             .get_mut(key)
@@ -222,6 +225,12 @@ impl Session {
             .module;
         self.file_imports = Some(module.imports.len());
         module.imports.extend(imports);
+        if let Some(original) = &self.original_scratch
+            && let Some(key) = &self.scratch
+            && let Some(scratch) = self.loaded.get_mut(key)
+        {
+            scratch.module.imports.truncate(original.imports.len());
+        }
         self.inspection = Some(Box::new(query));
     }
 

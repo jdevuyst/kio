@@ -76,7 +76,7 @@ mod ast {
         pub(super) fn as_type(&self) -> &Self {
             self
         }
-        pub(super) fn requirement_source(&self) -> Option<&std::sync::Arc<()>> {
+        pub(super) fn requirement_source(&self) -> Option<&Arc<RequirementSource>> {
             None
         }
         pub(super) fn identity_is_canonical(&self) -> bool {
@@ -112,8 +112,29 @@ struct RawScopedType {
 }
 struct Store(Vec<Option<Ty>>);
 struct GoalDelta;
-mod intern {
-    pub type RequirementSource = ();
+// The comparison observes the resulting type. No input carries a
+// diagnostic location, so there is no source to project or combine.
+use std::sync::Arc;
+enum RequirementSource {}
+type Origin = Option<Arc<RequirementSource>>;
+enum RequirementSlot {
+    Left,
+    Right,
+    ArgumentFromEnd(usize),
+}
+impl RequirementSource {
+    fn project(&self, _: RequirementSlot) -> Origin {
+        match *self {}
+    }
+    fn split_origin(&self, _: Origin, _: Origin) -> Arc<Self> {
+        match *self {}
+    }
+    fn append_arguments(&self, _: Vec<Origin>) -> Arc<Self> {
+        match *self {}
+    }
+    fn with_components(&self, _: Vec<Origin>) -> Arc<Self> {
+        match *self {}
+    }
 }
 mod solver {
     use super::*;

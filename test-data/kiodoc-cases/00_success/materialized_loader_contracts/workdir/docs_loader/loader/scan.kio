@@ -1198,8 +1198,12 @@ type { Nt_member: Bool & Visibility & String & Toks }
 
 // Read one fixed member role with its independent visibility.
 fn read_nt_member_value(is_proj: Bool, visibility: Visibility, name: String, ts: Toks) ->
-  . | Nt_member | Diag
-   { widen_sum(Nt_member.mk((is_proj, (visibility, (name, rest(ts))))))[. | Nt_member | Diag] }
+  | .
+  | Nt_member
+  | Diag
+  {
+  widen_sum(Nt_member.mk((is_proj, (visibility, (name, rest(ts))))))[. | Nt_member | Diag];
+}
 
 fn read_nt_member(ts0: Toks, owner: String) -> . | Nt_member | Diag {
   let exported = head_word_is(ts0, "pub"[String]);
@@ -2076,7 +2080,16 @@ fn un_host_scan(r: Host_scan) -> Host_decl | Hs_err { r }
 /// names, and reversed retained host declaration headers.
 type {
   Wip:
-    String & Imports & Aliases & Ntab & Decls & Pnames & Pnames & Members & Tyaliases & Host_headers
+    & String
+    & Imports
+    & Aliases
+    & Ntab
+    & Decls
+    & Pnames
+    & Pnames
+    & Members
+    & Tyaliases
+    & Host_headers
     ;
 }
 

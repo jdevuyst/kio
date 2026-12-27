@@ -2194,6 +2194,110 @@ fn scratch_revision_order_and_removal_are_the_same_with_shared_analysis() {
 }
 
 #[test]
+fn scratch_revision_can_use_a_later_operator_and_follows_its_implementation() {
+    let pkg = tempfile::tempdir().unwrap();
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "host type Text role(str);",
+            r#"pure fn greet() -> Text { "before" }"#,
+            "let value = greet();",
+            "pure fn first(x: Text, _y: Text) -> Text { x }",
+            "op _ + _ { impl first }",
+            r#"pure fn greet() -> Text { "one"[Text] + "two"[Text] }"#,
+            r#"let value = greet() + "three"[Text];"#,
+            ":normalize value",
+            ":refs op _ + _",
+            ":undef first",
+            ":normalize value",
+            "pure fn first(_x: Text, y: Text) -> Text { y }",
+            ":normalize value",
+            ":undef -r first",
+            ":ls",
+            ":q",
+        ],
+    );
+    let answers: Vec<_> = out.lines().filter(|line| line.starts_with('"')).collect();
+    assert_eq!(answers, [r#""one""#, r#""one""#, r#""three""#], "{out}");
+    for expected in [
+        "in fn greet",
+        "in let value",
+        "greet, value, op _ + _ still depend on `first`",
+        "removed greet, value, first, op _ + _",
+        "host type Text",
+    ] {
+        assert!(out.contains(expected), "{out}");
+    }
+}
+
+#[test]
+fn scratch_variadic_removal_follows_nested_uses() {
+    let pkg = tempfile::tempdir().unwrap();
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "pure fn first(x: ., _y: .) { x }",
+            "pure fn empty() { () }",
+            "op_var [% %] { foldr first empty }",
+            "pure fn revised() { [% () %] }",
+            "let result = [% revised() %];",
+            ":normalize result",
+            ":undef empty",
+            ":undef -r empty",
+            ":scope",
+            ":q",
+        ],
+    );
+    assert!(out.lines().any(|line| line == "()"), "{out}");
+    assert!(
+        out.contains("op_var [% %], revised, result still depend"),
+        "{out}"
+    );
+    assert!(
+        out.contains("removed empty, op_var [% %], revised, result"),
+        "{out}"
+    );
+    assert!(out.contains("fn first"), "{out}");
+}
+
+#[test]
+fn selected_operators_use_the_local_spelling_and_visits_stay_read_only() {
+    let pkg = TempPackage::new("scratch-selected-op");
+    pkg.write(
+        "sample.kio",
+        "mod sample; pub host type Text role(str);
+        pub pure fn first(x: Text, _y: Text) -> Text { x }
+        pub op _ + _ { impl first }",
+    );
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "import sample {type Text; op _ + _ as _ %% _}",
+            r#"pure fn selected() -> Text { "one"[Text] %% "two"[Text] }"#,
+            r#"let result = selected() %% "three"[Text];"#,
+            ":normalize result",
+            ":refs op _ %% _",
+            ":enter sample",
+            r#"pure fn local() -> Text { "a"[Text] + "b"[Text] }"#,
+            r#"let local = "c"[Text] + "d"[Text];"#,
+            ":leave",
+            ":normalize result",
+            ":q",
+        ],
+    );
+    assert_eq!(
+        out.lines().filter(|line| *line == r#""one""#).count(),
+        2,
+        "{out}"
+    );
+    assert!(
+        out.contains("in fn selected") && out.contains("in let result"),
+        "{out}"
+    );
+    assert_eq!(out.matches("is read-only. Use :leave").count(), 2, "{out}");
+}
+
+#[test]
 fn prompt_let_binds_a_value_instead_of_a_function() {
     let pkg = tempfile::tempdir().unwrap();
     let out = run_repl(
@@ -2222,6 +2326,409 @@ fn prompt_let_binds_a_value_instead_of_a_function() {
             && !out.contains("fn x("),
         "{out}"
     );
+}
+
+#[test]
+fn scratch_diagnostics_preserve_paths_typed_at_the_prompt_and_later_visit_aliases() {
+    let pkg = TempPackage::new("scratch-diagnostic-alias");
+    pkg.write("billing.kio", "mod billing;");
+    pkg.write(
+        "sample.kio",
+        "mod sample; pub host type Cash; pub host fn price() -> Cash;",
+    );
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "host type Cash;",
+            "fn need(x: Cash) { () }",
+            ":t .(_scratch0: .) { _scratch0.Cash.mk(()) }",
+            ":enter billing",
+            "import __scratch__ as s;",
+            "import sample as _scratch0;",
+            ":t s.need(_scratch0.price())",
+            ":q",
+        ],
+    );
+    assert!(out.contains("dotted-path `_scratch0.Cash.mk`"), "{out}");
+    assert!(
+        out.contains("expected `s.Cash`, found `_scratch0.Cash`"),
+        "{out}"
+    );
+    assert!(!out.contains("__scratch__.Cash"), "{out}");
+}
+
+#[test]
+fn diagnostics_show_the_type_visible_at_the_prompt_for_each_kind_of_error() {
+    let pkg = TempPackage::new("scratch-type-diagnostics");
+    pkg.write("billing.kio", "mod billing;");
+    pkg.write(
+        "sample.kio",
+        "mod sample; pub host type Cash; pub host fn price() -> Cash; pub fn consume(x: Cash) { () }",
+    );
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "host type Cash;",
+            "host fn money() -> Cash;",
+            "fn need(x: Cash) { () }",
+            ":t need(1)",
+            "let bad = need(1);",
+            "fn wrong() { need(1) }",
+            ":t .[Cash]() { money()() }",
+            ":enter billing",
+            "import __scratch__ as s;",
+            "import sample as _scratch0;",
+            ":t s.need(1)",
+            ":t _scratch0.consume(1)",
+            ":t s.need(.() { () })",
+            ":t _scratch0.consume(.() { () })",
+            ":t .() { s.money(); () }",
+            ":t .() { _scratch0.price(); () }",
+            ":t s.money()()",
+            ":t _scratch0.price()()",
+            ":q",
+        ],
+    );
+    assert_eq!(
+        out.matches("literal cannot have the expected type `Cash`")
+            .count(),
+        3,
+        "{out}"
+    );
+    assert!(out.contains("but its type is `__scratch__.Cash`"), "{out}");
+    for message in [
+        "literal cannot have the expected type",
+        "but the expected type is",
+        "discarded expression has type",
+        "but its type is",
+    ] {
+        for alias in ["s", "_scratch0"] {
+            assert!(out.contains(&format!("{message} `{alias}.Cash`")), "{out}");
+        }
+    }
+}
+
+#[test]
+fn a_generic_binder_can_hide_a_scratch_type_without_exposing_its_private_module_name() {
+    let pkg = TempPackage::new("scratch-hidden-type");
+    pkg.write(
+        "_scratch0.kio",
+        r#"mod _scratch0;
+        pub host type Cash role(str);
+        pub pure fn price() -> Cash { "saved" }"#,
+    );
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "import _scratch0 {fn price}",
+            "let saved = price();",
+            "host type Cash role(str);",
+            r#"pure fn money() -> Cash { "local"[Cash] }"#,
+            "let d = money();",
+            ":t .[Cash](x: Cash) -> Cash { d }",
+            ":pure .[Cash](x: Cash) -> Cash { d }",
+            ":normalize .[Cash](x: Cash) -> Cash { d }",
+            "let bad = .[Cash](x: Cash) -> Cash { d };",
+            "fn bad[Cash]() -> Cash { d }",
+            "fn wrong() -> Cash { price() }",
+            ":normalize d",
+            ":q",
+        ],
+    );
+    assert_eq!(
+        out.matches("expected `Cash`, found `__scratch__.Cash`")
+            .count(),
+        5,
+        "{out}"
+    );
+    assert!(
+        out.contains("expected `Cash`, found `_scratch0.Cash`"),
+        "{out}"
+    );
+    assert!(out.lines().any(|line| line == r#""local""#), "{out}");
+}
+
+#[test]
+fn rejected_scratch_declarations_identify_the_original_type_provider() {
+    let pkg = TempPackage::new("scratch-original-type");
+    pkg.write(
+        "sample.kio",
+        r#"mod sample;
+        pub host type Text role(str);
+        pub pure fn greet() -> Text { "one" }"#,
+    );
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "import sample {fn greet}",
+            "let g = greet();",
+            "host type Cash role(str);",
+            "pure fn require(x: Cash) -> Cash { x }",
+            ":normalize require(g)",
+            "let bad = require(g);",
+            "pure fn bad() -> Cash { g }",
+            ":normalize g",
+            ":q",
+        ],
+    );
+    assert_eq!(
+        out.matches("expected `Cash`, found `sample.Text`").count(),
+        3,
+        "{out}"
+    );
+    assert!(out.lines().any(|line| line == r#""one""#), "{out}");
+}
+
+#[test]
+fn scratch_mismatches_distinguish_the_implicit_provider_from_a_written_alias() {
+    let pkg = TempPackage::new("scratch-type-owner");
+    pkg.write(
+        "sample.kio",
+        r#"mod sample; pub host type Text role(str); pub pure fn greet() -> Text { "one" }"#,
+    );
+    pkg.write(
+        "other.kio",
+        r#"mod other; pub host type Text role(str); pub pure fn greet() -> Text { "other" }"#,
+    );
+    pkg.write("third.kio", "mod third; pub host type Text;");
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "import sample {fn greet}",
+            "let g = greet();",
+            "import other as sample;",
+            "pure fn only(x: sample.Text) -> sample.Text { x }",
+            ":normalize only(g)",
+            "let wrong = only(g);",
+            "pure fn wrong() -> sample.Text { g }",
+            "import third {type Text as Message}",
+            "host type Cash role(str);",
+            "let triple = (g, g, g);",
+            "pure fn take(x: Cash & Message & sample.Text) { () }",
+            ":normalize take(triple)",
+            "let bad = take(triple);",
+            "pure fn wrong() -> Cash & Message & sample.Text { triple }",
+            ":normalize g",
+            ":normalize sample.greet()",
+            ":q",
+        ],
+    );
+    assert_eq!(
+        out.matches("expected `other.Text`, found `sample.Text`")
+            .count(),
+        3,
+        "{out}"
+    );
+    assert!(
+        out.contains("expected `other.Text` because of this"),
+        "{out}"
+    );
+    assert_eq!(
+        out.matches("expected `Cash & Message & other.Text`, found `sample.Text & sample.Text & sample.Text`")
+            .count(),
+        3,
+        "{out}"
+    );
+    assert!(
+        out.contains("expected `Cash & Message & other.Text` because of this"),
+        "{out}"
+    );
+    let values: Vec<_> = out.lines().filter(|line| line.starts_with('"')).collect();
+    assert_eq!(values, [r#""one""#, r#""other""#], "{out}");
+}
+
+#[test]
+fn scratch_mismatches_distinguish_chained_provider_aliases() {
+    let pkg = TempPackage::new("scratch-owner-chain");
+    for (name, value) in [("sample", "one"), ("other", "two"), ("third", "three")] {
+        pkg.write(
+            &format!("{name}.kio"),
+            &format!(
+                r#"mod {name}; pub host type Text role(str); pub pure fn greet() -> Text {{ "{value}" }}"#
+            ),
+        );
+    }
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "import sample {fn greet}",
+            "let g = greet();",
+            "import other as sample;",
+            "import third as other;",
+            "pure fn want(x: other.Text) { () }",
+            ":normalize want(g)",
+            "let mismatch = want(g);",
+            "pure fn bad() -> other.Text { g }",
+            "pure fn by_alias() -> other.Text { sample.greet() }",
+            "let pair = (g, g);",
+            "pure fn take(x: sample.Text & other.Text) { () }",
+            ":normalize take(pair)",
+            "let failed = take(pair);",
+            "pure fn wrong() -> sample.Text & other.Text { pair }",
+            ":normalize g",
+            ":normalize sample.greet()",
+            ":normalize other.greet()",
+            ":q",
+        ],
+    );
+    assert_eq!(
+        out.matches("expected `third.Text`, found `sample.Text`")
+            .count(),
+        3,
+        "{out}"
+    );
+    assert!(
+        out.contains("expected `other.Text`, found `sample.Text`"),
+        "{out}"
+    );
+    assert_eq!(
+        out.matches("expected `other.Text & third.Text`, found `sample.Text & sample.Text`")
+            .count(),
+        3,
+        "{out}"
+    );
+    assert!(
+        out.contains("expected `other.Text & third.Text` because of this"),
+        "{out}"
+    );
+    let values: Vec<_> = out.lines().filter(|line| line.starts_with('"')).collect();
+    assert_eq!(values, [r#""one""#, r#""two""#, r#""three""#], "{out}");
+}
+
+#[test]
+fn inferred_scratch_signatures_keep_nominal_types_free_under_type_binders() {
+    let pkg = TempPackage::new("scratch-type-binders");
+    pkg.write(
+        "sample.kio",
+        r#"mod sample;
+        pub host type Text role(str);
+        pub pure fn greeting[A](_x: A) -> Text { "selected" }"#,
+    );
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "import sample {fn greeting; type Text as A}",
+            "let g = greeting;",
+            ":normalize g(())",
+            ":reset",
+            "host type A role(str);",
+            r#"pure fn greet() -> A { "local" }"#,
+            "pure fn keep[V](v: V) -> [A] A -> V { .[A](_x: A) -> V { v } }",
+            "let g = keep(greet());",
+            ":normalize g(())",
+            ":sig g",
+            ":t g",
+            "pure fn identity[A](x: A) -> A { x }",
+            "let unchanged = identity;",
+            ":sig unchanged",
+            ":q",
+        ],
+    );
+    let values: Vec<_> = out.lines().filter(|line| line.starts_with('"')).collect();
+    assert_eq!(values, [r#""selected""#, r#""local""#], "{out}");
+    assert!(out.contains("let unchanged: [A] A -> A"), "{out}");
+    assert!(!out.contains("let g: [A] A -> A"), "{out}");
+    assert!(!out.contains("g : [A] A -> A"), "{out}");
+}
+
+#[test]
+fn scratch_inference_preserves_the_provider_without_importing_its_names() {
+    let pkg = TempPackage::new("scratch-inferred-identity");
+    pkg.write(
+        "sample.kio",
+        r#"mod sample;
+        pub host type Text role(str);
+        pub pure fn greet() -> Text { "one" }"#,
+    );
+    pkg.write(
+        "other.kio",
+        r#"mod other;
+        pub host type Text role(str);
+        pub pure fn greet() -> Text { "other" }"#,
+    );
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "import sample {fn greet}",
+            ":normalize greet()",
+            ":normalize .() { let local = greet(); local }()",
+            "let g = greet();",
+            ":normalize g",
+            "let pair = (g, greet());",
+            ":normalize pair",
+            ":scope",
+            ":normalize sample.greet()",
+            "import other as sample;",
+            ":normalize sample.greet()",
+            ":normalize g",
+            ":refs greet",
+            ":enter sample",
+            "import __scratch__ as s;",
+            ":normalize s.g",
+            ":leave",
+            ":normalize g",
+            ":q",
+        ],
+    );
+    let values: Vec<_> = out.lines().filter(|line| line.starts_with('"')).collect();
+    assert_eq!(
+        values,
+        [
+            r#""one""#,
+            r#""one""#,
+            r#""one""#,
+            r#""other""#,
+            r#""one""#,
+            r#""one""#,
+            r#""one""#
+        ],
+        "{out}"
+    );
+    for expected in [
+        r#"__pair__("one", "one")"#,
+        "from sample: greet (REPL)",
+        "unbound name `sample`",
+        "__scratch__:3:9  in let g",
+        "__scratch__:4:16  in let pair",
+    ] {
+        assert!(out.contains(expected), "{out}");
+    }
+    assert!(!out.contains("module aliases:"), "{out}");
+}
+
+#[test]
+fn inferred_scratch_value_can_have_a_type_from_a_transitive_import() {
+    let pkg = TempPackage::new("scratch-transitive-type");
+    pkg.write(
+        "nested/sample.kio",
+        r#"mod nested/sample;
+        pub host type Text role(str);
+        pub pure fn greet() -> Text { "one" }"#,
+    );
+    pkg.write(
+        "passing.kio",
+        "mod passing;
+        import nested/sample as s;
+        pub pure fn greeting() -> s.Text { s.greet() }",
+    );
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "import passing as p;",
+            ":normalize p.greeting()",
+            "let u = p.greeting();",
+            ":normalize u",
+            ":scope",
+            ":q",
+        ],
+    );
+    assert_eq!(
+        out.lines().filter(|line| *line == r#""one""#).count(),
+        2,
+        "{out}"
+    );
+    assert_eq!(out.matches(" -> ").count(), 1, "{out}");
+    assert!(out.contains("p -> passing (REPL)"), "{out}");
 }
 
 #[test]
@@ -2257,6 +2764,64 @@ fn prompt_let_types_and_selectors_use_the_visible_scratch_name() {
         assert!(out.contains(expected), "{out}");
     }
     assert_eq!(out.matches("_scratch0").count(), 1, "{out}");
+}
+
+#[test]
+fn scratch_errors_show_prompt_text_and_keep_foreign_labels_in_their_files() {
+    let pkg = TempPackage::new("scratch-error-positions");
+    pkg.write(
+        "sample.kio",
+        r#"mod sample;
+pub host type Text role(str);
+pub pure fn greet() -> Text { "one" }"#,
+    );
+    pkg.write(
+        "foreign.kio",
+        "mod foreign;\npub host type Coin role(str);\npub pure fn check(v: Coin) -> Coin { v }",
+    );
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "import sample {fn greet}",
+            "let g = greet();",
+            "host type Cash role(str);",
+            "pure fn bad() -> Cash { g }",
+            "pure fn answer() { () }",
+            "let later = answer();",
+            "pure fn answer() -> Cash { g }",
+            ":normalize later",
+            "pure fn first() { () }",
+            "let suffix = g;",
+            "pure fn first() -> Cash { let _ = suffix; g }",
+            ":normalize first()",
+            ":reset",
+            "import sample {fn greet}",
+            "import foreign {type Coin; fn check}",
+            "let g = greet();",
+            "pure fn bad() -> Coin { check(g) }",
+            ":normalize g",
+            ":q",
+        ],
+    );
+    for expected in [
+        "__scratch__:4:25: error[type-error]",
+        "4 | pure fn bad() -> Cash { g }",
+        "__scratch__:4:28: error[type-error]",
+        "4 | pure fn answer() -> Cash { g }",
+        "__scratch__:6:43: error[type-error]",
+        "6 | pure fn first() -> Cash { let _ = suffix; g }",
+        "expected `Cash` because of this",
+        "__scratch__:4:31: error[type-error]",
+        "4 | pure fn bad() -> Coin { check(g) }",
+        "foreign.kio:3:22",
+        "3 | pub pure fn check(v: Coin) -> Coin { v }",
+    ] {
+        assert!(out.contains(expected), "{out}");
+    }
+    assert!(!out.contains("_scratch0.kio"), "{out}");
+    assert!(!out.contains("g()"), "{out}");
+    assert_eq!(out.lines().filter(|line| *line == "()").count(), 2, "{out}");
+    assert!(out.lines().any(|line| line == r#""one""#), "{out}");
 }
 
 #[test]
@@ -2463,6 +3028,58 @@ pub pure fn probe() -> . { () }"#;
         ],
         "{output}"
     );
+}
+
+#[test]
+fn scratch_operators_survive_repair_of_an_unavailable_import() {
+    for flags in [&[][..], &["--linger=2s"][..]] {
+        let pkg = TempPackage::new("operator-repair");
+        pkg.write("demo/main.kio", "mod demo/main;");
+        let original = "mod sample; pub pure fn fetch() { () }";
+        pkg.write("sample.kio", original);
+        let mut repl = AutoReloadRepl::with_flags(pkg.path(), flags);
+        for command in [
+            ":leave",
+            "import sample {fn fetch}",
+            "pure fn first(x: ., _y: .) { x }",
+            "op _ + _ { impl first }",
+            "pure fn read() { fetch() + () }",
+            "let copy = read() + ();",
+            ":t copy",
+            ":which first",
+        ] {
+            repl.send(command);
+        }
+        repl.wait_for("__scratch__.first", false);
+        let before = repl.output();
+        assert!(before.contains("copy : ."), "{before}");
+        pkg.write("sample.kio", "mod sample; pub pure fn changed() { () }");
+        for command in [
+            ":scope",
+            ":source read",
+            "pure fn extra() { () + () }",
+            ":t extra()",
+            ":enter sample",
+            ":t changed()",
+        ] {
+            repl.send(command);
+        }
+        repl.wait_for("changed() : .", false);
+        let suspended = repl.output();
+        for expected in [
+            "unavailable in scratch: import sample {fn fetch}, read, copy",
+            "fetch() + ()",
+            "extra() : .",
+        ] {
+            assert!(suspended.contains(expected), "{suspended}");
+        }
+        pkg.write("sample.kio", original);
+        repl.send(":leave");
+        repl.send(":normalize copy");
+        repl.send(":normalize extra()");
+        let out = repl.finish();
+        assert_eq!(out.lines().filter(|line| *line == "()").count(), 2, "{out}");
+    }
 }
 
 #[test]

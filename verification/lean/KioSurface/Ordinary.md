@@ -32,7 +32,7 @@ term it produces.
 | --- | --- |
 | Scalar `let` | The initializer receives only the written binding annotation. The tail has the initializer's type in its lexical context and receives the outer expected type. The Kio′ `let` retains the initializer and tail and erases the binding annotation. |
 | Resolved generic call | The callee's inferred Kio′ type supplies a single proper universal followed by one function layer. Domain and result may contain Unit, bottom, resolved type atoms, lexical type variables, the bound parameter, and nested products of those forms. The binder may occur zero, one or several times. |
-| Type-argument inference | A written type argument and an expected result constrain the same binder. If they determine it, the operand is checked under its substituted domain. Otherwise its synthesized type must determine the binder uniquely. The chosen type has kind `*`. A monotype can itself be an arrow or product. A complete universal can come from a written argument, the enclosing expectation on a whole result parameter, or an independently synthesized operand occupying the whole domain parameter. Its embedded binders must form admissible schemes. |
+| Type-argument inference | A written type argument and an expected result constrain the same binder. If they determine it, the operand is checked under its substituted domain. Otherwise its synthesized type must determine the binder uniquely. The chosen type has kind `*`. A monotype can itself be an arrow or product. A written argument, the expected result or a matching part of an independently synthesized operand can supply a complete universal. Its embedded binders must form admissible schemes. |
 | Recursion into expressions | An argument, initializer, tail or Unit-callback body can itself contain a call or a let. Leaves reuse the existing `ElaboratesBody` judgment for explicit Kio′ expressions and lambdas checked from an expected arrow. |
 
 `selects_iff` proves that comparing the structural equations classifies
@@ -43,6 +43,28 @@ derivation, `Elaborates.prime` constructs a Kio′ typing derivation and
 proves agreement with the expected type. Its call case uses capture-avoiding
 substitution to connect the selected type to both the argument and result.
 [Explicit Kio′ typing](../KioPrime/Typing.lean) · [Structural equations](Equations.lean)
+
+One boundary matters even for products. Suppose `Poly` is `[X] X -> X`.
+When a parameter has type `T & T` and its argument has type `Poly & Poly`,
+the compiler can infer `T = Poly` from the two matching components.
+[`selection_origin`](Ordinary.lean) identifies the written argument or
+the path in an expected result or independently synthesized operand
+that supplies the complete type. A path follows product components and
+never opens a universal. The initial selection alone can still conflict
+with another occurrence. For a successful call, `selection_agreement`
+proves that every occurrence in the parameter and result agrees with
+the selected type and that the operand has the substituted type.
+
+The distinction is between selecting one component and selecting the
+entire pair. For a parameter of type `T`, the same argument would give
+`T = Poly & Poly`. Rust accepts this complete type. The ordinary call
+model covers monotypes and types with a leading universal, so its
+`argumentShape` check excludes this second case.
+
+The compiler comparisons cover omitted, placeholder and written arguments,
+a binder on the right of a product, evidence from the expected result and
+a conflicting pair. Removing the emitted type argument from each accepted
+case makes standalone Kio′ checking fail.
 
 Source names, aliases, annotation admissibility and argument grouping are
 resolved before this model starts. Extending an unrelated module leaves
@@ -232,11 +254,12 @@ The model admits this case through its existing recursive judgment.
 `Elaborates.whole_result` proves that any accepted check of a resolved
 callee of type `[T] D -> T` at an exact expected `P` yields a value
 application whose callee is specialized at `P` and whose result is `P`.
-The argument can itself contain a marked call. The rule takes a supplied
-universal as a complete type. `supportedArgument_iff` requires the
-actual supplied tree and the admissibility of every embedded scheme. A
-mutation that invents this argument when there is no evidence fails the
-theorem. The native examples check both a direct use and an unannotated
+For the ordinary call to `keep`, `argumentShape_iff` checks the form of
+the chosen type and `selection_origin` identifies its source. The argument
+can itself contain a marked call. For that callback, `supportedArgument_iff`
+requires the supplied universal to match the complete tree and every
+embedded scheme to be admissible. A mutation that invents the callback
+argument without evidence fails this theorem. The native examples check both a direct use and an unannotated
 `let result = keep(choose(.{ .[A](x: A) { x } })); result`. In the latter,
 the callback supplies its complete polymorphic result before observation.
 The binding can therefore synthesize its initializer without borrowing the
@@ -267,6 +290,52 @@ completed `keep` application. The source checks distinguish these placements
 in emitted Prime and confirm that moving the latter bracket before the value
 argument makes standalone checking fail. The model takes the already selected
 operand and its type as evidence. The following proof also models how the operand is selected.
+
+### Where a nested call specializes its result
+
+Suppose `make()` returns `Poly = [A] F[A]`, `copy` has type
+`[T] T -> T`, and `other` has type `F[.]`. In
+`pair(copy(make(())), other)`, both arguments of `pair` must have the
+same type. Two different calls to `copy` can produce that type.
+
+| Call | Value passed to `copy` |
+| --- | --- |
+| `copy[Poly](make(()))[.]` | The whole polymorphic value |
+| `copy[F[.]](make(())[.])` | Its specialization at Unit |
+
+The first follows from the independently determined type of `make(())`.
+Writing the inner type argument `copy[F[.]]` explicitly selects the second.
+In particular, spelling out the type argument of **`pair`** must not
+silently change which value `copy` receives.
+
+[`Nested.placement`](Nested.lean) proves the first term and its typing
+for either operand order, with the outer argument written or inferred.
+`Nested.enclosing_result` covers an expected pair result. The model
+distinguishes a bare path from a value call, rejects conflicting evidence
+and requires a unique specialization. It covers one independently typed
+source, a monomorphic sibling and one returned binder. It does not prove
+progress of the compiler's inference scheduler or execution of host code.
+
+The [compiler comparison](../frontends/ordinary.rs) uses opaque function
+parameters. Kio′ accepts both placements. For each operand order,
+`equiv` agrees with Lean's first term and distinguishes the second.
+Forcing the model to link two unknowns immediately breaks the proof
+that visiting the operands preserves the inner call's independent choice.
+
+The [call checker](../../../kio-rs/src/pass/typecheck_core/apply.rs)
+can reach the returned binder before a sibling fixes the target.
+It retains the outstanding constraints until the target is determined.
+A completed monomorphic expectation can then select the type application.
+A pending callback can also need an equation from a later application
+before the checker can finish the earlier one.
+
+For a residual [macro call](../../../kio-rs/src/pass/typecheck_core/apply/fills.rs)
+whose expansion determines its result type, the checker first contributes
+that result equation. If an enclosing call still has to determine the
+domain, it waits with the equation in place. Resuming this wait checks
+the output without invoking a producer again. The theorem above starts
+with the completed operand. It does not prove progress of the scheduler
+that obtains it.
 
 ### When a strict macro can see the result type
 
@@ -372,15 +441,19 @@ The call must have an ordinary value layer with room for all candidates,
 at least one candidate and only value arguments. No earlier selection,
 probe, immediate lambda, pending macro stage or existing result context
 may intervene. For an unsolved result, `unresolved` proves the exact
-condition on the supplied view. Every filling must give the same
-universal. `header` then gives the observation in the quotation proof
-for closed inputs. `rigid` separates an already universal result from
+condition on the supplied view. Every filling must give the same type,
+and that type must contain a universal. For example, `. & ([X] X -> X)`
+qualifies even though the universal occurs inside the pair. Replacing
+the first component with an unresolved goal makes the offer premature.
+This decision concerns the whole expected type. A later check decides
+which argument a particular binder can accept. `header` gives the
+observation in the quotation proof for closed inputs. `rigid` separates an already universal result from
 other resolved heads. `retry` excludes a second installation.
 
 [The comparison](../native/solver.rs) extracts the Rust eligibility
-guard, decision on the result head, final universal filter and both
-tree walks. [The inputs](SelectingExamples.lean) combine 1,024 call
-states, three result heads and sixteen expectations. The harness checks
+guard, decision on the result head and searches for goals, placeholders
+and universals. [The inputs](SelectingExamples.lean) combine 1,024 call
+states, three result heads and twenty expectations. The harness checks
 absent and exhausted macro stages separately. It supplies the results of
 alias unfolding and goal resolution. The eight paired programs above
 exercise those operations through the compiler. The proof concerns
@@ -602,7 +675,10 @@ goal, a product with an applied goal and a scheme. Test unbound heads,
 resolved paths and heads with an existing argument. Compare the whole
 tree, the second traversal and whether a closed scheme is available.
 Two additional inputs require the cycle and invalid-head errors.
-The harness supplies compatible scopes and fixed bindings. It exercises
+The harness supplies compatible scopes and fixed bindings. Its types
+carry no source locations. Rust tests cover the separate
+[diagnostic argument](#which-type-supplied-an-argument-requirement).
+The comparison exercises
 the raw operations independently of whether a planner would construct
 each input. In particular, the compiler separately tests that a lexical
 binder can retain an ancestor goal while a planner cannot introduce an
@@ -731,11 +807,31 @@ through a two-argument alias that reverses its inputs. Each of two output
 branches can drop both arguments, use either one, or use either one under
 two nested binders. The 25 combinations include erasure, duplication and
 conflicting traversal orders. The [compiler comparison](../frontends/annotations.rs)
-places the alias definitions in a separate module, checks both source
+places the alias definitions in a separate module and checks both source
 locations on rejection. For each admitted case it also applies the alias to
 two distinct types and checks the expanded product predicted by the model.
-All nine admitted cases pass standalone checking. All 16 rejected cases
-identify the predicted pair of locations. Swapping the two types in one
-admitted product fails native type checking. Reversing the source-priority
-scan computes a different diagnostic and breaks `diagnose_iff`. [Annotation planning](../../../kio-rs/src/pass/typecheck_core/annotation_plan.rs) ·
+
+The compiler comparison also exercises applications introduced by alias
+expansion. For example, substituting a placeholder in `type Use[*F] = F[.]`
+gives a head with an argument. Its route visits the head before the argument,
+as in a binary node. The compiler keeps the arguments of each copy until it
+can assign one goal to the written placeholder. Tests check partial type
+constructors, nested and repeated uses, conflicting solutions, quantifiers
+and invalid alias declarations. These are implementation checks beyond the
+route theorem.
+
+Of the original 25 examples, all nine admitted cases pass standalone
+checking. All 16 rejected cases identify the predicted pair of locations.
+Swapping the two types in one admitted product fails native type checking.
+Reversing the source-priority scan computes a different diagnostic and breaks `diagnose_iff`. [Annotation planning](../../../kio-rs/src/pass/typecheck_core/annotation_plan.rs) ·
 [Alias occurrence tracking](../../../kio-rs/src/pass/typecheck_core/aliases.rs)
+
+## Which type supplied an argument requirement
+
+Suppose a library expects `T & (. -> .)`. If the caller supplies a type for `T`, a mismatch in the first component can point to the caller’s type argument. The second component still comes from the library.
+
+Kio follows each component before substitution. An alias can use the same argument more than once. Within one traversal, two visits can share a result if they have the same type, bindings, remaining arguments and incoming source location tree. The last condition matters because an earlier substitution may have assigned different locations to two uses of the same type.
+
+At a leaf, those conditions select the same written requirement. For a compound type they select the same children in the same order. An alias resolves to the same declaration with the same arguments. Induction over the finite expansion therefore gives the same location for every component.
+
+This is a written argument. Rust tests check sharing and the locations reported across files. The Lean proofs about inference do not establish which file and range the compiler displays.

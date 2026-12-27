@@ -112,7 +112,7 @@ pub(crate) fn pretty_export_fn_block_entry(export: &crate::ast::SigExportFn) -> 
     render(
         &concat(
             doc_item_leading_trivia(export.function.meta.leading_trivia.as_slice()),
-            doc_bodyless_fn(&export.function, head),
+            doc_bodyless_fn(&export.function, head, false),
         ),
         WIDTH,
     )
@@ -338,26 +338,28 @@ fn doc_vis(vis: &crate::ast::Visibility) -> Doc {
     }
 }
 
-/// Render a `fn` definition's header only — everything `doc_fn_def`
-/// emits except the doc-comment prefix and the block body.
 fn doc_fn_def_header(d: &FnDef<Surface, impl FnPurityExt>) -> Doc {
+    let result =
+        function_result(d).map_or_else(empty, |ty| doc_chain_body_layout(ty, " -> ", " ->", None));
+    concat(doc_fn_head(d), result)
+}
+
+fn function_result(d: &FnDef<Surface, impl FnPurityExt>) -> Option<&Type> {
+    (!d.ret_elided && !can_omit_unit_return(&d.ret)).then_some(&d.ret)
+}
+
+fn doc_fn_head(d: &FnDef<Surface, impl FnPurityExt>) -> Doc {
     let pubword = doc_vis(&d.vis);
     let pureword = if d.purity.is_pure_fn() {
         text("pure ")
     } else {
         empty()
     };
-    let ret_doc = if d.ret_elided || can_omit_unit_return(&d.ret) {
-        empty()
-    } else {
-        doc_function_return(&d.ret, true)
-    };
     concat_all([
         pubword,
         pureword,
         text(format!("fn {}", d.name)),
         doc_signature(&d.sig, true),
-        ret_doc,
     ])
 }
 
@@ -650,11 +652,11 @@ fn doc_item(item: &Item) -> Doc {
     if let Item::Labels(labels, _) = item {
         return doc_labels_with_terminator(labels, labels.type_alias_name.is_some());
     }
+    if let Item::HostFn(h) = item {
+        return doc_bodyless_fn(h, "host fn ", true);
+    }
     let body = doc_item_entry(item);
-    if matches!(
-        item,
-        Item::LiteralAlias(..) | Item::HostType(_) | Item::HostFn(_)
-    ) {
+    if matches!(item, Item::LiteralAlias(..) | Item::HostType(_)) {
         concat(body, text(";"))
     } else {
         body
@@ -676,7 +678,7 @@ fn doc_item_entry(item: &Item) -> Doc {
         Item::Op(d, _) => doc_op(d),
         Item::VariadicOperator(d, _) => doc_fold(d),
         Item::HostType(h) => doc_host_type(h),
-        Item::HostFn(h) => doc_host_fn(h),
+        Item::HostFn(h) => doc_bodyless_fn(h, "host fn ", false),
     }
 }
 
@@ -843,30 +845,10 @@ fn doc_type_rec_group(g: &crate::ast::TypeRecGroup) -> Doc {
 }
 
 fn doc_fn_def(d: &FnDef<Surface, impl FnPurityExt>) -> Doc {
-    let doc_prefix = d.doc.as_ref().map(doc_doc_comment).unwrap_or_else(empty);
-    let pubword = doc_vis(&d.vis);
-    let pureword = if d.purity.is_pure_fn() {
-        text("pure ")
-    } else {
-        empty()
-    };
-    // Return type is width-driven: a chain return that doesn't
-    // fit inline breaks to the leading-operator multi-line shape.
-    // The body block follows the broken return; its own group
-    // makes its own break decision independently.
-    let ret_doc = if d.ret_elided || can_omit_unit_return(&d.ret) {
-        empty()
-    } else {
-        doc_function_return(&d.ret, true)
-    };
     concat_all([
-        doc_prefix,
-        pubword,
-        pureword,
-        text(format!("fn {}", d.name)),
-        doc_signature(&d.sig, true),
-        ret_doc,
-        group(doc_block_body_expr(&d.body)),
+        d.doc.as_ref().map(doc_doc_comment).unwrap_or_else(empty),
+        doc_fn_head(d),
+        doc_function_body(function_result(d), &d.body),
     ])
 }
 
@@ -938,16 +920,19 @@ fn doc_capture_path(capture: &crate::ast::UserMacroCapture) -> Doc {
     )
 }
 
-/// Render a block body from its `Expr`, appending any comments
-/// stranded between the body's last token and the closing `}` (the
-/// parser stashed them on `body.meta.trailing_trivia`; see
-/// [`crate::pass::parser`]). A dangling comment forces the block to
-/// the broken multi-line layout — a comment can't sit inline before
-/// `}` — so the flat form is suppressed whenever one is present. This
-/// is shared by every executable body.
-fn doc_block_body_expr(body: &Expr) -> Doc {
+/// Keep body and closing-delimiter comments inside the block.
+fn doc_function_body(result: Option<&Type>, body: &Expr) -> Doc {
     let content = doc_expr_with_outer_trivia(body, &[], final_block_separator());
-    doc_executable_block(Some(content))
+    if let Some(ty) = result
+        && ChainOp::of(ty).is_some()
+    {
+        // The brace must fit with the chain. The body can still break
+        // independently when the chain and opener fit together.
+        let open = doc_chain_body_layout(ty, " -> ", " ->", Some((text(" {"), text("{"))));
+        return group(executable_block(doc_filled_braces(open, content, true)));
+    }
+    let annotation = result.map_or_else(empty, |ty| concat(text(" -> "), doc_type(ty)));
+    concat(annotation, group(doc_executable_block(Some(content))))
 }
 
 /// The enclosing block owns the separator after its final expression.
@@ -995,42 +980,40 @@ fn doc_filled_braces(open: Doc, body: Doc, allow_flat: bool) -> Doc {
     }
 }
 
-/// Width-driven flat-or-broken layout for a "head LEAD body TRAIL"
-/// position whose body is a `&`/`|` chain. The flat form is the
-/// standard one-liner `head LEAD body TRAIL`; the broken form
-/// lays the body on its own line at +2 indent with `LEAD` ending
-/// the head's line and `TRAIL` on its own line at the same +2
-/// indent — the leading-operator A1 analogue. Non-chain bodies
-/// stay inline so a wide type-app body breaks its OWN args (A1
-/// leading-comma) rather than this enclosing form.
-///
-/// The break is body-only: the head's own group decisions (e.g.,
-/// the type-param list breaking to A1) are independent of the
-/// body's break.
+/// Decide once whether the chain fits after its head. A second group at
+/// the start of the next line would let a short chain collapse again.
+/// The terminator, if present, includes any space needed inline.
 fn doc_chain_body_layout(
-    body_ast: &Type,
-    body_doc: Doc,
+    ty: &Type,
     lead_inline: &'static str,
     lead_break: &'static str,
-    trail_inline: Doc,
-    trail_break: Doc,
+    terminator: Option<(Doc, Doc)>,
 ) -> Doc {
-    let body_is_chain = matches!(body_ast, Type::Product { .. } | Type::Sum { .. });
-    if !body_is_chain {
-        return concat_all([text(lead_inline), body_doc, trail_inline]);
-    }
-    let flat = concat_all([text(lead_inline), body_doc.clone(), trail_inline]);
+    let (inline, wrapped) = match terminator {
+        Some((inline, wrapped)) => (inline, concat(hardline(), wrapped)),
+        None => (empty(), empty()),
+    };
+    let Some(op) = ChainOp::of(ty) else {
+        return concat_all([text(lead_inline), doc_type(ty), inline]);
+    };
+    let (flat, expanded) =
+        if has_comments(&ty.meta().leading_trivia) || has_comments(&ty.meta().trailing_trivia) {
+            // Comments at the annotation boundary need their enclosing parens.
+            (None, doc_type(ty))
+        } else {
+            doc_chain_forms(flatten_chain(ty, op), op)
+        };
     let broken = nest(
         2,
-        concat_all([
-            text(lead_break),
-            hardline(),
-            body_doc,
-            hardline(),
-            trail_break,
-        ]),
+        concat_all([text(lead_break), hardline(), expanded, wrapped]),
     );
-    group(flat_alt(flat, broken))
+    match flat {
+        Some(body) => group(flat_alt(
+            concat_all([text(lead_inline), body, inline]),
+            broken,
+        )),
+        None => broken,
+    }
 }
 
 fn doc_type_alias(a: &TypeAlias) -> Doc {
@@ -1050,26 +1033,12 @@ fn doc_type_alias_with_terminator(a: &TypeAlias, terminated: bool) -> Doc {
         doc_prefix,
         head,
         params,
-        // Outer aliases keep the broken chain's own-line terminator;
-        // nested aliases leave punctuation to their enclosing sequence.
-        if terminated {
-            doc_chain_body_layout(
-                &a.body,
-                doc_type(&a.body),
-                " = ",
-                " =",
-                text(";"),
-                text(";"),
-            )
-        } else if matches!(&a.body, Type::Product { .. } | Type::Sum { .. }) {
-            let body = doc_type(&a.body);
-            group(flat_alt(
-                concat(text(" = "), body.clone()),
-                nest(2, concat_all([text(" ="), hardline(), body])),
-            ))
-        } else {
-            concat(text(" = "), doc_type(&a.body))
-        },
+        doc_chain_body_layout(
+            &a.body,
+            " = ",
+            " =",
+            terminated.then(|| (text(";"), text(";"))),
+        ),
     ])
 }
 
@@ -1500,31 +1469,16 @@ fn doc_label_entry(entry: &crate::ast::LabelEntry, terminated: bool) -> Doc {
         parts.push(text(" "));
         parts.push(doc_existential_params(&entry.existential_params));
     }
-    let payload = doc_type(&entry.payload);
-    let body = if let Some(members) = &entry.members {
+    let terminator = if let Some(members) = &entry.members {
         let suffix = concat_all([
             doc_nominal_members(members),
             if terminated { text(";") } else { empty() },
         ]);
-        doc_chain_body_layout(
-            &entry.payload,
-            payload,
-            ": ",
-            ":",
-            concat(text(" "), suffix.clone()),
-            suffix,
-        )
-    } else if terminated {
-        doc_chain_body_layout(&entry.payload, payload, ": ", ":", text(";"), text(";"))
-    } else if matches!(entry.payload, Type::Product { .. } | Type::Sum { .. }) {
-        group(flat_alt(
-            concat(text(": "), payload.clone()),
-            nest(2, concat_all([text(":"), hardline(), payload])),
-        ))
+        Some((concat(text(" "), suffix.clone()), suffix))
     } else {
-        concat(text(": "), payload)
+        terminated.then(|| (text(";"), text(";")))
     };
-    parts.push(body);
+    parts.push(doc_chain_body_layout(&entry.payload, ": ", ":", terminator));
     concat_all(parts)
 }
 
@@ -1665,14 +1619,6 @@ fn can_omit_unit_return(ty: &Type) -> bool {
         && !has_comments(&ty.meta().trailing_trivia)
 }
 
-fn doc_function_return(ty: &Type, chain_layout: bool) -> Doc {
-    if chain_layout {
-        doc_chain_body_layout(ty, doc_type(ty), " -> ", " ->", empty(), empty())
-    } else {
-        concat(text(" -> "), doc_type(ty))
-    }
-}
-
 /// The leading trivia captured before a signature value parameter.
 /// Type-binder params carry no trivia slot, so they contribute an
 /// empty run (the parser only stashes trivia on value params).
@@ -1765,6 +1711,14 @@ enum ChainOp {
 }
 
 impl ChainOp {
+    fn of(ty: &Type) -> Option<Self> {
+        match ty {
+            Type::Product { .. } => Some(Self::Amp),
+            Type::Sum { .. } => Some(Self::Pipe),
+            _ => None,
+        }
+    }
+
     fn separator(self) -> &'static str {
         match self {
             ChainOp::Amp => " & ",
@@ -1999,7 +1953,7 @@ fn doc_type_core(t: &Type) -> Doc {
         Type::Function { param, ret, .. } => concat(
             doc_function_domain(param),
             if matches!(ret.as_ref(), Type::Product { .. } | Type::Sum { .. }) {
-                doc_chain_body_layout(ret, doc_type(ret), " -> (", " -> (", text(")"), text(")"))
+                doc_chain_body_layout(ret, " -> (", " -> (", Some((text(")"), text(")"))))
             } else {
                 concat(text(" -> "), doc_type(ret))
             },
@@ -2076,24 +2030,15 @@ fn doc_expr_layout(e: &Expr) -> Doc {
                     true,
                 )));
             }
-            let mut parts: Vec<Doc> = Vec::with_capacity(4);
-            parts.push(text("."));
-            parts.push(doc_signature(sig, false));
-            if let Some(ty) = ret_ty {
-                parts.push(doc_function_return(ty, false));
-            }
-            // Body emits with its own leading-trivia honored — a
-            // comment captured between the fn body's `{` and the
-            // first expression flows onto `body.meta.leading_trivia`
-            // and must emit above the body so the round-trip
-            // preserves it. A comment dangling before the closing `}`
-            // rides `body.meta.trailing_trivia` and emits before it.
-            parts.push(group(doc_block_body_expr(body)));
-            concat_all(parts)
+            concat_all([
+                text("."),
+                doc_signature(sig, false),
+                doc_function_body(ret_ty.as_ref(), body),
+            ])
         }
         Expr::FnPlaceholder { stem, body, .. } => concat(
             text(format!(".{}.", stem.name)),
-            group(doc_block_body_expr(body)),
+            doc_function_body(None, body),
         ),
         Expr::Let {
             name,
@@ -3481,12 +3426,7 @@ fn doc_call_with_opener(
 fn doc_type_argument(ty: &Type) -> Doc {
     let leading = &ty.meta().leading_trivia;
     let trailing = &ty.meta().trailing_trivia;
-    let chain = match ty {
-        Type::Product { .. } => Some(ChainOp::Amp),
-        Type::Sum { .. } => Some(ChainOp::Pipe),
-        _ => None,
-    };
-    let (flat, expanded) = if let Some(op) = chain {
+    let (flat, expanded) = if let Some(op) = ChainOp::of(ty) {
         doc_chain_forms(flatten_chain(ty, op), op)
     } else {
         let body = doc_type_core(ty);
@@ -4112,20 +4052,19 @@ fn doc_host_type(h: &HostType) -> Doc {
     concat_all([doc_prefix, head, params, role])
 }
 
-fn doc_host_fn(h: &HostFn) -> Doc {
-    doc_bodyless_fn(h, "host fn ")
-}
-
-fn doc_bodyless_fn(h: &HostFn, prefix: &str) -> Doc {
+fn doc_bodyless_fn(h: &HostFn, prefix: &str, terminated: bool) -> Doc {
     let doc_prefix = h.doc.as_ref().map(doc_doc_comment).unwrap_or_else(empty);
     let head = text(format!("{prefix}{}", h.name));
     let params = doc_host_fn_signature(h);
-    let ret = if can_omit_unit_return(&h.ret) {
+    let has_trailing = has_comments(&h.meta.trailing_trivia);
+    let elide = can_omit_unit_return(&h.ret);
+    let ret = if elide {
         empty()
     } else {
-        doc_function_return(&h.ret, false)
+        let suffix = (terminated && !has_trailing).then(|| (text(";"), text(";")));
+        doc_chain_body_layout(&h.ret, " -> ", " ->", suffix)
     };
-    let trailing = if has_comments(&h.meta.trailing_trivia) {
+    let trailing = if has_trailing {
         concat_all([
             nest(
                 2,
@@ -4136,7 +4075,12 @@ fn doc_bodyless_fn(h: &HostFn, prefix: &str) -> Doc {
     } else {
         empty()
     };
-    concat_all([doc_prefix, head, params, ret, trailing])
+    let end = if terminated && (elide || has_trailing) {
+        text(";")
+    } else {
+        empty()
+    };
+    concat_all([doc_prefix, head, params, ret, trailing, end])
 }
 
 fn doc_host_fn_signature(h: &HostFn) -> Doc {
@@ -7695,6 +7639,49 @@ Next: . // after next
             assert_eq!(printed.matches(';').count(), 5, "{printed}");
             assert!(printed.contains("(Existing & { Last: . })"), "{printed}");
         }
+    }
+
+    #[test]
+    fn wrapped_results_share_the_chain_layout_with_signatures() {
+        for op in ["&", "|"] {
+            let head = "pub fn transform[A][B][C][D](left: A, right: B, convert_left: A -> C, convert_right: B -> D)";
+            let source = format!(
+                "mod m; {head} -> C {op} D {{ transform(left, right, convert_left, convert_right) }}"
+            );
+            let formatted = roundtrip(&source);
+            let signature = format!("{head} ->\n  {op} C\n  {op} D");
+            assert!(
+                formatted.contains(&format!("{signature}\n  {{\n  transform(")),
+                "{formatted}"
+            );
+            assert_eq!(
+                pretty_item_signature(&parse(&source).unwrap().items[0]),
+                signature
+            );
+            assert_eq!(parsed_structure(&source), parsed_structure(&formatted));
+        }
+    }
+
+    #[test]
+    fn wrapped_results_keep_their_own_terminators_and_comments() {
+        let result =
+            "Output_part_which_is_fairly_long_here & Another_part_which_is_also_long_too_here";
+        let host = format!("mod m; host fn combine(a: A, b: B) -> {result};");
+        let anon = format!("mod m; fn caller() {{ .(a: A, b: B) -> {result} {{ a }} }}");
+        for (source, end) in [(host, "\n  ;\n"), (anon, "\n    {\n    a;")] {
+            let formatted = roundtrip(&source);
+            assert!(
+                formatted.contains(&format!("also_long_too_here{end}")),
+                "{formatted}"
+            );
+            assert_eq!(parsed_structure(&source), parsed_structure(&formatted));
+        }
+        let formatted = roundtrip("mod m; fn pair() -> A & // other\n B { x // keep\n }");
+        assert!(
+            formatted.contains("->\n  & A\n  // other\n  & B\n  {\n"),
+            "{formatted}"
+        );
+        assert_eq!(formatted.matches("// keep").count(), 1);
     }
 
     #[test]

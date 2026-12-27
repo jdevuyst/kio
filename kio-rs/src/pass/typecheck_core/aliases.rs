@@ -24,8 +24,8 @@ use crate::pass::resolve::{
 };
 use crate::span::Span;
 
+use super::display_type;
 use super::persistent_exact::{PersistentExactIndex, PersistentExactKey, PersistentExactSet};
-use super::{display_type, source_type_spelling_with_lookup};
 
 /// Read-only proof that a bare type head is a rigid binder in the caller's
 /// exact scope.
@@ -401,7 +401,7 @@ impl PersistentExactKey for AliasOwnedName {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct ActiveAliasHead {
     body: usize,
     owner: usize,
@@ -557,6 +557,7 @@ where
     P: crate::ast::Phase,
 {
     Formal {
+        argument: AliasViewId,
         formal_ty: &'v crate::ast::Type<P>,
         formal: &'v str,
         selected: AliasVirtualView<'v, P>,
@@ -738,6 +739,15 @@ where
     pub(crate) ty: crate::ast::Type<P>,
     pub(crate) identity_canonical: bool,
     pub(crate) transport: AliasSourceOccurrenceTransport,
+    pub(crate) applications: Vec<InferApplication<P>>,
+}
+
+/// A written hole has no argument list. Substitution can give it one,
+/// as in `Use[_]` for `type Use[*F] = F[.]`. Keep each copy's arguments
+/// until admission, when the copies can share a real inference goal.
+pub(crate) struct InferApplication<P: crate::ast::Phase> {
+    pub(crate) occurrence: usize,
+    pub(crate) args: Vec<crate::ast::Type<P>>,
 }
 
 pub(crate) struct AliasCompleteSchemeAnalysis {
@@ -830,6 +840,8 @@ where
         children: Self::Children,
     ) -> Self::Node;
 
+    fn connect_children(&mut self, parent: Self::Node, children: Self::Children);
+
     fn graft(
         &mut self,
         _formal_ty: &crate::ast::Type<P>,
@@ -857,6 +869,8 @@ where
     type Children = ();
 
     const RECORDS_TRANSPORT: bool = false;
+
+    fn connect_children(&mut self, _: (), _: ()) {}
 
     fn replace_recording(&mut self, _: bool) -> bool {
         false
@@ -1142,14 +1156,7 @@ where
                 source.expect("a tracked materialized infer has one source occurrence"),
             ));
         }
-        for (edge, child) in children {
-            self.contributions
-                .push(AliasTransportContribution::Continue {
-                    parent: output,
-                    edge,
-                    child,
-                });
-        }
+        <Self as AliasTransportSink<P>>::connect_children(self, Some(output), children);
         if let Some(source) = source.filter(|_| tracked_leaf) {
             match self.sources[source.index()].disposition {
                 AliasSourceDisposition::RetainedTransported => {}
@@ -1163,6 +1170,19 @@ where
             }
         }
         Some(output)
+    }
+
+    fn connect_children(&mut self, parent: Self::Node, children: Self::Children) {
+        if let Some(parent) = parent {
+            self.contributions
+                .extend(children.into_iter().map(|(edge, child)| {
+                    AliasTransportContribution::Continue {
+                        parent,
+                        edge,
+                        child,
+                    }
+                }));
+        }
     }
 
     fn graft(
@@ -1331,6 +1351,10 @@ where
         protected: Option<String>,
         argument_count: usize,
     },
+    FinishInfer {
+        slot: usize,
+        count: usize,
+    },
     FinishGoal(AliasVirtualView<'v, P>, usize),
     FinishRedirect {
         contribution: AliasPathRedirect<'v, 'm, P>,
@@ -1343,7 +1367,7 @@ where
         recording: bool,
     },
     FreeNames(AliasViewId),
-    FinishFreeNames(AliasViewId),
+    FinishFreeNames(AliasViewId, usize, usize),
     FinishForwardedFreeNames(AliasViewId, AliasViewId),
 }
 
@@ -1552,14 +1576,7 @@ where
                         // beneath its body. Substituted formal views retain
                         // their caller context and therefore remain capture
                         // free without alpha-renaming an output tree.
-                        let mut context = self.context(view.context).clone();
-                        let key = AliasBorrowedName(param.name.as_str());
-                        context.protected = context
-                            .protected
-                            .remove(&key)
-                            .insert_with(key, param.name.clone(), |left, right| left == right)
-                            .expect("a structural binder has one protected spelling");
-                        let context = self.alloc_context(context);
+                        let context = self.under_binder(view.context, param);
                         pending.push(AliasVirtualView {
                             ty: body,
                             context,
@@ -1736,6 +1753,21 @@ where
         self.arena_active = true;
         #[cfg(test)]
         update_alias_materializer_work(|work| work.materializer_roots += 1);
+    }
+
+    fn under_binder(
+        &mut self,
+        id: AliasViewContextId,
+        param: &'v crate::ast::TypeParam,
+    ) -> AliasViewContextId {
+        let mut context = self.context(id).clone();
+        let key = AliasBorrowedName(param.name.as_str());
+        context.protected = context
+            .protected
+            .remove(&key)
+            .insert_with(key, param.name.clone(), |left, right| left == right)
+            .expect("a structural binder has one protected spelling");
+        self.alloc_context(context)
     }
 
     fn context(&self, id: AliasViewContextId) -> &AliasViewContext<'v, 'c, 'm, P> {
@@ -1986,7 +2018,10 @@ where
         ty: &'t crate::ast::Type<P>,
         bound: &mut HashMap<&'t str, usize>,
         free: &mut HashSet<String>,
+        mut next_infer: usize,
+        applications: &'t [InferApplication<P>],
     ) {
+        let mut applications = applications.iter().peekable();
         enum Frame<'t, P: crate::ast::Phase> {
             Enter(&'t crate::ast::Type<P>),
             Leave(&'t str),
@@ -2009,9 +2044,14 @@ where
             #[cfg(test)]
             update_alias_materializer_work(|work| work.free_name_summary_type_visits += 1);
             match ty {
-                crate::ast::Type::Unit { .. }
-                | crate::ast::Type::Bottom { .. }
-                | crate::ast::Type::Infer { .. } => {}
+                crate::ast::Type::Unit { .. } | crate::ast::Type::Bottom { .. } => {}
+                crate::ast::Type::Infer { .. } => {
+                    if let Some(application) = applications.next_if(|a| a.occurrence == next_infer)
+                    {
+                        pending.extend(application.args.iter().rev().map(Frame::Enter));
+                    }
+                    next_infer += 1;
+                }
                 crate::ast::Type::Path { segments, args, .. } => {
                     if segments.len() == 1 && !bound.contains_key(segments[0].as_str()) {
                         free.insert(segments[0].name.clone());
@@ -2129,7 +2169,27 @@ where
     }
 
     fn materialize(&mut self, root: AliasVirtualView<'v, P>) -> AliasMaterialized<P, S::Node> {
+        self.try_materialize(root)
+            .expect("a kind-checked alias application accepts its arguments")
+    }
+
+    /// Variance and call planning can inspect declarations before their
+    /// kind errors are reported. If substitution would apply a value type,
+    /// leave the original frontier intact for the ordinary kind walk.
+    fn try_materialize(
+        &mut self,
+        root: AliasVirtualView<'v, P>,
+    ) -> Option<AliasMaterialized<P, S::Node>> {
+        self.materialize_with_applications(root, &mut Vec::new())
+    }
+
+    fn materialize_with_applications(
+        &mut self,
+        root: AliasVirtualView<'v, P>,
+        applications: &mut Vec<InferApplication<P>>,
+    ) -> Option<AliasMaterialized<P, S::Node>> {
         use AliasMaterializeFrame as Frame;
+        let mut next_infer = 0;
         let mut pending = vec![Frame::Enter(root)];
         let mut values = AliasMaterializedStack(Vec::new());
         while let Some(frame) = pending.pop() {
@@ -2137,16 +2197,39 @@ where
                 Frame::Enter(view) => {
                     #[cfg(test)]
                     update_alias_materializer_work(|work| work.materialize_calls += 1);
+                    let appended = self.arg_rope_len(view.appended);
+                    match view.ty {
+                        crate::ast::Type::Path { .. } | crate::ast::Type::Goal { .. } => {}
+                        crate::ast::Type::Infer { .. } if S::RECORDS_TRANSPORT => {
+                            // Register the head before its arguments, in the order
+                            // in which the annotation visitor will consume them.
+                            if appended != 0 {
+                                let slot = applications.len();
+                                applications.push(InferApplication {
+                                    occurrence: next_infer,
+                                    args: Vec::new(),
+                                });
+                                pending.push(Frame::FinishInfer {
+                                    slot,
+                                    count: appended,
+                                });
+                                self.schedule_materialize_args(
+                                    &[],
+                                    view.context,
+                                    view.appended,
+                                    &mut pending,
+                                );
+                            }
+                            next_infer += 1;
+                        }
+                        _ if appended != 0 => return None,
+                        _ => {}
+                    }
                     let nominal = self.context(view.context).scope.nominal();
                     match view.ty {
                         crate::ast::Type::Unit { .. }
                         | crate::ast::Type::Bottom { .. }
                         | crate::ast::Type::Infer { .. } => {
-                            assert_eq!(
-                                self.arg_rope_len(view.appended),
-                                0,
-                                "only a path-like type head accepts appended type arguments"
-                            );
                             let transport = self.transport.finish_node(
                                 view.ty,
                                 nominal,
@@ -2166,11 +2249,6 @@ where
                         }
                         | crate::ast::Type::Product { left, right, .. }
                         | crate::ast::Type::Sum { left, right, .. } => {
-                            assert_eq!(
-                                self.arg_rope_len(view.appended),
-                                0,
-                                "a structural type cannot receive appended type arguments"
-                            );
                             pending.push(Frame::FinishStructure(view));
                             for child in [right, left] {
                                 pending.push(Frame::Enter(AliasVirtualView {
@@ -2182,11 +2260,6 @@ where
                             }
                         }
                         crate::ast::Type::Forall { .. } => {
-                            assert_eq!(
-                                self.arg_rope_len(view.appended),
-                                0,
-                                "a quantified value type cannot receive appended type arguments"
-                            );
                             pending.push(Frame::EnterForall(view));
                             pending.push(Frame::FormalSummary(view.context));
                         }
@@ -2429,6 +2502,17 @@ where
                         transport,
                     });
                 }
+                Frame::FinishInfer { slot, count } => {
+                    let (args, canonical, children) =
+                        self.finish_materialize_args(&mut values, count, 0);
+                    let head = values
+                        .0
+                        .last_mut()
+                        .expect("the applied hole precedes its arguments");
+                    head.identity_canonical = canonical;
+                    self.transport.connect_children(head.transport, children);
+                    applications[slot].args = args;
+                }
                 Frame::FinishGoal(view, argument_count) => {
                     let crate::ast::Type::Goal {
                         goal,
@@ -2543,18 +2627,25 @@ where
                         pending.push(Frame::FinishForwardedFreeNames(id, forwarded));
                         pending.push(Frame::FreeNames(forwarded));
                     } else {
-                        pending.push(Frame::FinishFreeNames(id));
+                        pending.push(Frame::FinishFreeNames(id, next_infer, applications.len()));
                         pending.push(Frame::Enter(self.views[id.0]));
                     }
                 }
-                Frame::FinishFreeNames(id) => {
+                Frame::FinishFreeNames(id, start, first_application) => {
                     let materialized = values.0.pop().expect("free-name summary output exists");
                     let mut free = HashSet::new();
                     Self::collect_materialized_free_names(
                         &materialized.ty,
                         &mut HashMap::new(),
                         &mut free,
+                        start,
+                        &applications[first_application..],
                     );
+                    // Temporary summary walks have their own occurrence order.
+                    next_infer = start;
+                    for application in applications.drain(first_application..) {
+                        release_alias_materialized_types(application.args);
+                    }
                     release_alias_materialized_types(vec![materialized.ty]);
                     #[cfg(test)]
                     update_alias_materializer_work(|work| {
@@ -2579,7 +2670,7 @@ where
             1,
             "materialization produces exactly one root"
         );
-        values.0.pop().expect("materialized root exists")
+        values.0.pop()
     }
 
     /// Resolve one virtual path frontier without materializing it.
@@ -2630,6 +2721,7 @@ where
             };
             let selected_scope = self.context(selected.context).scope.nominal();
             return Some(AliasPathRedirect::Formal {
+                argument: bound,
                 formal_ty: view.ty,
                 formal: name,
                 selected,
@@ -2712,14 +2804,7 @@ where
                 crate::ast::Type::Forall { param, body, .. }
                     if self.arg_rope_len(view.appended) == 0 =>
                 {
-                    let mut context = self.context(view.context).clone();
-                    let key = AliasBorrowedName(param.name.as_str());
-                    context.protected = context
-                        .protected
-                        .remove(&key)
-                        .insert_with(key, param.name.clone(), |left, right| left == right)
-                        .expect("a structural binder has one protected spelling");
-                    let context = self.alloc_context(context);
+                    let context = self.under_binder(view.context, param);
                     super::kind_scheme::SchemeFrontier::Continue(AliasVirtualView {
                         ty: body,
                         context,
@@ -2768,6 +2853,256 @@ where
             proved_bare_spines,
         }
     }
+}
+
+/// Follow the declaration before substitution. Only occurrences of its
+/// free parameters take a requirement from a written argument at the call.
+/// Virtual views keep alias bodies in their own scope and let us visit a
+/// repeated argument without first expanding it into an entire type tree.
+pub(super) fn declared_requirement<'v, P: crate::ast::Phase + Clone>(
+    source: &Arc<super::intern::RequirementSource>,
+    ty: &'v crate::ast::Type<P>,
+    origins: &[(&str, Option<Arc<super::intern::RequirementSource>>)],
+    aliases: &AliasCtx<'_, 'v, P>,
+    canonical: bool,
+) -> Option<Arc<super::intern::RequirementSource>> {
+    use super::intern::{RequirementSlot, RequirementSource};
+    use crate::ast::Type;
+    // The argument captures its exact type and binder context. A higher-kinded
+    // application can add arguments. The source may differ between branches
+    // of an earlier substitution. The root keeps all these sources alive.
+    #[derive(PartialEq, Eq, Hash)]
+    enum Head {
+        Argument(AliasViewId),
+        InBody(AliasViewContextId, super::intern::TransientTypeKey),
+        Forwarded(ActiveAliasHead, Vec<AliasViewId>),
+    }
+    type Key = (Head, AliasArgRopeId, *const RequirementSource);
+    enum Frame<'v, P: crate::ast::Phase> {
+        Visit(AliasVirtualView<'v, P>, Option<Arc<RequirementSource>>),
+        Join(Arc<RequirementSource>),
+        Arguments(
+            Arc<RequirementSource>,
+            usize,
+            Option<Arc<RequirementSource>>,
+        ),
+        Remember(Key),
+    }
+    let provider = NominalProvider::new(aliases.source_module, aliases.package);
+    let ambient = aliases
+        .binder_locals
+        .map_or(AliasAmbientProtected::None, |names| {
+            AliasAmbientProtected::Lookup(names)
+        });
+    let (mut views, root) =
+        AliasMaterializer::for_caller(ty, *aliases, provider.root(), &provider, ambient, canonical);
+    let mut pending = vec![Frame::Visit(root, Some(source.clone()))];
+    let mut results = Vec::<Option<Arc<RequirementSource>>>::new();
+    let mut enclosing_body = HashMap::new();
+    let mut forwarded = HashMap::<AliasViewId, AliasViewId>::new();
+    let mut projected = HashMap::<Key, Option<Arc<RequirementSource>>>::new();
+    while let Some(frame) = pending.pop() {
+        let (view, source) = match frame {
+            Frame::Visit(view, Some(source)) => (view, source),
+            Frame::Visit(_, None) => {
+                results.push(None);
+                continue;
+            }
+            Frame::Join(parent) => {
+                let right = results.pop().expect("right component projected");
+                let left = results.pop().expect("left component projected");
+                results.push(Some(parent.split_origin(left, right)));
+                continue;
+            }
+            Frame::Arguments(parent, len, constructor) => {
+                let children = results.split_off(results.len() - len);
+                results.push(Some(match constructor {
+                    Some(head) => head.append_arguments(children),
+                    None => parent.with_components(children),
+                }));
+                continue;
+            }
+            Frame::Remember(key) => {
+                projected.insert(key, results.last().expect("argument projected").clone());
+                continue;
+            }
+        };
+        let child = |ty: &'v Type<P>| AliasVirtualView {
+            ty,
+            application_span: ty.span(),
+            appended: AliasArgRopeId(0),
+            ..view
+        };
+        match view.ty {
+            Type::Sum { left, right, .. }
+            | Type::Product { left, right, .. }
+            | Type::Function {
+                param: left,
+                ret: right,
+                ..
+            } => {
+                pending.push(Frame::Join(source.clone()));
+                pending.push(Frame::Visit(
+                    child(right),
+                    source.project(RequirementSlot::Right),
+                ));
+                pending.push(Frame::Visit(
+                    child(left),
+                    source.project(RequirementSlot::Left),
+                ));
+            }
+            Type::Forall { param, body, .. } => {
+                let context = views.under_binder(view.context, param);
+                let parent = enclosing_body
+                    .get(&view.context)
+                    .copied()
+                    .unwrap_or(view.context);
+                enclosing_body.insert(context, parent);
+                pending.push(Frame::Visit(
+                    AliasVirtualView {
+                        context,
+                        ..child(body)
+                    },
+                    Some(source),
+                ));
+            }
+            // An earlier substitution can leave a goal as the head of F[A].
+            // Its argument is still written and may receive a later substitution.
+            Type::Path { args, .. } | Type::Goal { args, .. } => {
+                let context = views.context(view.context);
+                let supplied = if let Type::Path { segments, .. } = view.ty
+                    && let [head] = segments.as_slice()
+                    && context.active_aliases.is_empty()
+                    && context
+                        .protected
+                        .get(&AliasBorrowedName(head.as_str()))
+                        .is_none()
+                    && let Some((_, origin)) =
+                        origins.iter().find(|(name, _)| *name == head.as_str())
+                {
+                    if args.is_empty() && views.arg_rope_len(view.appended) == 0 {
+                        results.push(origin.clone());
+                        continue;
+                    }
+                    // A type parameter applied to arguments supplies just
+                    // the head. For F[A], A keeps its own source even if
+                    // F was inferred or already has a fixed prefix.
+                    Some(origin.clone())
+                } else {
+                    None
+                };
+                let in_body = !context.active_aliases.is_empty();
+                let redirect = if supplied.is_none()
+                    && let Type::Path { segments, .. } = view.ty
+                {
+                    views.redirect_path(view, segments, args)
+                } else {
+                    None
+                };
+                let (next, key) = match redirect {
+                    Some(AliasPathRedirect::Formal {
+                        argument, selected, ..
+                    }) => (
+                        selected,
+                        Some((
+                            Head::Argument(argument),
+                            selected.appended,
+                            Arc::as_ptr(&source),
+                        )),
+                    ),
+                    Some(AliasPathRedirect::Alias { body, .. }) => {
+                        // Two paths written in the same alias body can apply
+                        // the same alias to the same formal arguments.
+                        let key = in_body.then(|| {
+                            // Two aliases can forward the same inputs to a third.
+                            // Identify those inputs by their captured views, so a
+                            // detour through another declaration makes no difference.
+                            let ctx = views.context(body.context);
+                            let mut params: Vec<_> =
+                                ctx.formals.iter().flat_map(|m| m.iter()).collect();
+                            params.sort_unstable_by_key(|(name, _)| **name);
+                            let mut inputs = Vec::with_capacity(params.len());
+                            for &(_, &id) in &params {
+                                if let Some(bound) = views.forwarded_formal_view(id) {
+                                    let target = forwarded.get(&bound).copied().unwrap_or(bound);
+                                    forwarded.insert(id, target);
+                                    inputs.push(target);
+                                }
+                            }
+                            if inputs.len() == params.len() {
+                                let head =
+                                    ActiveAliasHead {
+                                        body: std::ptr::from_ref(body.ty) as usize,
+                                        owner: ctx.scope.nominal().module().map_or(0, |module| {
+                                            std::ptr::from_ref(module) as usize
+                                        }),
+                                    };
+                                return (
+                                    Head::Forwarded(head, inputs),
+                                    body.appended,
+                                    Arc::as_ptr(&source),
+                                );
+                            }
+                            // An intervening binder matters only when it binds a
+                            // name used by this application.
+                            let scope = enclosing_body
+                                .get(&view.context)
+                                .copied()
+                                .filter(|_| {
+                                    let mut names = HashSet::new();
+                                    super::types::collect_free_type_vars(view.ty, &mut names);
+                                    let protected = &views.context(view.context).protected;
+                                    !names.iter().any(|n| {
+                                        protected.get(&AliasBorrowedName(n.as_str())).is_some()
+                                    })
+                                })
+                                .unwrap_or(view.context);
+                            (
+                                Head::InBody(
+                                    scope,
+                                    super::intern::TransientTypeKey::from_type(view.ty),
+                                ),
+                                view.appended,
+                                Arc::as_ptr(&source),
+                            )
+                        });
+                        (body, key)
+                    }
+                    None => {
+                        let extra = views.collect_arg_views(view.appended);
+                        let len = args.len() + extra.len();
+                        if len == 0 {
+                            results.push(Some(source));
+                        } else {
+                            pending.push(Frame::Arguments(source.clone(), len, supplied.flatten()));
+                            let all = args
+                                .iter()
+                                .map(child)
+                                .chain(extra.into_iter().map(|id| views.views[id.0]));
+                            for (i, arg) in all.rev().enumerate() {
+                                pending.push(Frame::Visit(
+                                    arg,
+                                    source.project(RequirementSlot::ArgumentFromEnd(i)),
+                                ));
+                            }
+                        }
+                        continue;
+                    }
+                };
+                if let Some(key) = key {
+                    if let Some(origin) = projected.get(&key) {
+                        results.push(origin.clone());
+                        continue;
+                    }
+                    pending.push(Frame::Remember(key));
+                }
+                pending.push(Frame::Visit(next, Some(source)));
+            }
+            _ => results.push(Some(source)),
+        }
+    }
+    debug_assert_eq!(results.len(), 1);
+    results.pop().expect("root requirement projected")
 }
 
 fn materialize_alias_root_state<'v, 'a, 'm, P>(
@@ -2848,7 +3183,7 @@ where
         ambient_protected,
         identity_canonical,
     );
-    let materialized = materializer.materialize(root);
+    let materialized = materializer.try_materialize(root)?;
     Some(AliasRootMaterialized {
         ty: materialized.ty,
         identity_canonical: materialized.identity_canonical,
@@ -3089,6 +3424,7 @@ where
             AliasAmbientProtected::Lookup(binders)
         });
     materialize_aliases_with_source_transport_and_ambient(ty, ctx, ambient, identity_canonical)
+        .expect("the test alias application accepts its arguments")
 }
 
 pub(crate) fn materialize_aliases_with_source_transport_and_binder_lookup<'v, 'a, 'm, P>(
@@ -3096,7 +3432,7 @@ pub(crate) fn materialize_aliases_with_source_transport_and_binder_lookup<'v, 'a
     ctx: &AliasCtx<'a, 'm, P>,
     binders: &'a dyn AliasBinderLookup,
     identity_canonical: bool,
-) -> AliasSourceMaterialized<P>
+) -> Option<AliasSourceMaterialized<P>>
 where
     P: crate::pass::resolve::ExportContractPhase + Clone,
     'm: 'v,
@@ -3115,7 +3451,7 @@ fn materialize_aliases_with_source_transport_and_ambient<'v, 'a, 'm, P>(
     ctx: &AliasCtx<'a, 'm, P>,
     ambient_protected: AliasAmbientProtected<'a>,
     identity_canonical: bool,
-) -> AliasSourceMaterialized<P>
+) -> Option<AliasSourceMaterialized<P>>
 where
     P: crate::pass::resolve::ExportContractPhase + Clone,
     'm: 'v,
@@ -3132,16 +3468,18 @@ where
         identity_canonical,
         sink,
     );
+    let mut applications = Vec::new();
     let AliasMaterialized {
         ty,
         identity_canonical,
         transport: root,
-    } = materializer.materialize(root);
-    AliasSourceMaterialized {
+    } = materializer.materialize_with_applications(root, &mut applications)?;
+    Some(AliasSourceMaterialized {
         ty,
         identity_canonical,
         transport: materializer.transport.finish(root),
-    }
+        applications,
+    })
 }
 
 /// Classify the exact virtual alias frontier as `forall* -> function`
@@ -3440,7 +3778,6 @@ fn head_names_in_scope_binder_with_lookup(
 /// already canonicalized the enclosing type. It deliberately does not clone
 /// or walk `args`: a non-alias nominal frontier can therefore be rejected
 /// without rebuilding the remaining type spine.
-#[cfg(feature = "surface")]
 fn path_has_unfoldable_alias_head<P>(
     segments: &[crate::ast::PathSegment],
     supplied_args: usize,
@@ -3493,7 +3830,6 @@ where
 /// frontier. This probe borrows the path and never traverses its arguments;
 /// callers can therefore avoid constructing binder snapshots for the common
 /// nominal miss while retaining the full binder-aware expansion on a hit.
-#[cfg(feature = "surface")]
 pub(crate) fn has_unfoldable_alias_frontier_for_comparison<P>(
     ty: &crate::ast::Type<P>,
     ctx: &AliasCtx<'_, '_, P>,
@@ -3574,8 +3910,7 @@ where
         nominal,
         ambient,
         already_canonical,
-    )
-    .expect("an unfoldable alias frontier materializes");
+    )?;
     if materialized.defensive_cycle_cutoff {
         return None;
     }
@@ -4619,6 +4954,7 @@ where
     )
 }
 
+#[cfg(feature = "surface")]
 pub(crate) fn type_mismatch_error_state<P>(
     found: &crate::ast::Type<P>,
     expected: &crate::ast::Type<P>,
@@ -4658,14 +4994,18 @@ pub(crate) fn type_mismatch_error_state_with_binder_lookup<P>(
 where
     P: crate::pass::resolve::ExportContractPhase + Clone,
 {
-    let found_display = ctx.source_module.map_or_else(
-        || found.clone(),
-        |module| source_type_spelling_with_lookup(found, module, found_is_canonical, bound),
-    );
-    let expected_display = ctx.source_module.map_or_else(
-        || expected.clone(),
-        |module| source_type_spelling_with_lookup(expected, module, expected_is_canonical, bound),
-    );
+    let ([found_display, expected_display], owners) = if let Some(module) = ctx.source_module {
+        super::requalify::diagnostic_spellings(
+            module,
+            bound,
+            [
+                (found, found_is_canonical),
+                (expected, expected_is_canonical),
+            ],
+        )
+    } else {
+        ([found.clone(), expected.clone()], Default::default())
+    };
     let expected_text = display_type(&expected_display);
     let found_text = display_type(&found_display);
     let mut err = Error::type_(
@@ -4674,7 +5014,8 @@ where
             "type mismatch: expected `{}`, found `{}`",
             expected_text, found_text,
         ),
-    );
+    )
+    .with_displayed_type_owners(owners);
     // Point a secondary label at the source of the expected type (the
     // annotation or signature the caller is being checked against) when
     // that span is real and distinct from the mismatch site, so the user
@@ -4682,12 +5023,16 @@ where
     // § What each field is *for*).
     let exp_span = requirement_source.map_or_else(|| expected.span(), |source| source.span);
     if exp_span.start != exp_span.end && (requirement_source.is_some() || exp_span != span) {
-        let label = format!(
-            "expected `{}` because of this",
-            display_type(&expected_display)
-        );
+        if requirement_source.is_some_and(|source| source.is_block_prefix(span))
+            && matches!(found, crate::ast::Type::Product { .. })
+        {
+            err = err.with_note(
+                "The values before the block form one argument. For example, `m (a, b) { … }` passes the pair `(a, b)` first and the block second.",
+            );
+        }
+        let label = format!("expected `{expected_text}` because of this");
         err = match requirement_source {
-            Some(source) => err.with_secondary_in_file(source.file.clone(), exp_span, label),
+            Some(source) => err.with_secondary_in_file(source.file.as_ref(), exp_span, label),
             None => err.with_secondary(exp_span, label),
         };
     }
@@ -4785,6 +5130,12 @@ mod tests {
             };
             self.nodes.push((kind, children));
             Some(id)
+        }
+
+        fn connect_children(&mut self, parent: Self::Node, children: Self::Children) {
+            if let Some(parent) = parent {
+                self.nodes[parent].1.extend(children);
+            }
         }
         fn graft(
             &mut self,
@@ -5125,6 +5476,83 @@ mod tests {
             classify_alias(&path("Maker"), &aliases),
             CompleteScheme::Incomplete
         );
+    }
+
+    #[test]
+    fn repeated_alias_bodies_share_one_diagnostic_projection() {
+        for (under_binders, forward) in [(false, false), (true, false), (false, true)] {
+            use super::super::intern::{RequirementSlot, RequirementSource};
+            let params = [TypeParam {
+                presentation: Default::default(),
+                name: "A".into(),
+                span: span(),
+                kind: None,
+            }];
+            let mut names: Vec<_> = (0..=8).map(|n| format!("B{n}")).collect();
+            let mut bodies = vec![path("A")];
+            for (n, name) in names[..8].iter().enumerate() {
+                let child = path_args(name, vec![path("A")]);
+                bodies.push(if under_binders {
+                    func(
+                        forall("T", func(path("T"), child.clone())),
+                        forall("S", func(path("S"), child)),
+                    )
+                } else if forward {
+                    func(child, path_args(&format!("C{n}"), vec![path("A")]))
+                } else {
+                    func(child.clone(), child)
+                });
+            }
+            if forward {
+                for n in 0..8 {
+                    bodies.push(path_args(&names[n], vec![path("A")]));
+                    names.push(format!("C{n}"));
+                }
+            }
+            let local = names
+                .iter()
+                .zip(&bodies)
+                .map(|(name, body)| {
+                    (
+                        name.as_str(),
+                        AliasDef {
+                            type_params: &params,
+                            body,
+                            owner_module: None,
+                        },
+                    )
+                })
+                .collect();
+            let ctx = AliasCtx {
+                local: &local,
+                cross_module: &HashMap::new(),
+                type_interner: None,
+                source_module: None,
+                package: None,
+                binder_locals: None,
+            };
+            let origin = Arc::new(RequirementSource::new(
+                std::path::Path::new("main.kio"),
+                span(),
+            ));
+            let source = path_args("B8", vec![path("T")]);
+            reset_alias_materializer_work();
+            let projected =
+                declared_requirement(&origin, &source, &[("T", None)], &ctx, false).unwrap();
+            let work = alias_materializer_work();
+            assert_eq!(work.materialize_calls, 0);
+            assert!(work.declaration_head_probes <= 2 * names.len(), "{work:?}");
+            if !under_binders {
+                let mut branch = projected;
+                for _ in 1..8 {
+                    let parameter = branch.project(RequirementSlot::Parameter).unwrap();
+                    let result = branch.project(RequirementSlot::Result).unwrap();
+                    assert!(Arc::ptr_eq(&parameter, &result));
+                    branch = parameter;
+                }
+                assert!(branch.project(RequirementSlot::Parameter).is_none());
+            }
+        }
     }
 
     #[test]
@@ -6740,7 +7168,13 @@ mod tests {
         let mut bound = HashMap::new();
         let mut free = HashSet::new();
 
-        AliasMaterializer::<Lowered>::collect_materialized_free_names(&ty, &mut bound, &mut free);
+        AliasMaterializer::<Lowered>::collect_materialized_free_names(
+            &ty,
+            &mut bound,
+            &mut free,
+            0,
+            &[],
+        );
 
         assert_eq!(free, HashSet::from(["X".to_owned()]));
         assert!(bound.is_empty());
@@ -6752,7 +7186,13 @@ mod tests {
         let mut bound = HashMap::new();
         let mut free = HashSet::new();
 
-        AliasMaterializer::<Lowered>::collect_materialized_free_names(&ty, &mut bound, &mut free);
+        AliasMaterializer::<Lowered>::collect_materialized_free_names(
+            &ty,
+            &mut bound,
+            &mut free,
+            0,
+            &[],
+        );
 
         assert!(free.is_empty());
         assert!(bound.is_empty());

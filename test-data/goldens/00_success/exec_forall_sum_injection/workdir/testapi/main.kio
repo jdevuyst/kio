@@ -7,13 +7,13 @@ import testapi/io { fn print }
 
 fn stage[A] -> String { print("stage\n"); "payload\n" }
 
-fn left(value: [A] String) -> ([A] String) | . { value.>widen_sum }
+fn left(value: [A] String) -> ([A] String) | . { (value.>widen_sum)[_] }
 
-fn right(value: [A] String) -> . | ([A] String) { value.>widen_sum }
+fn right(value: [A] String) -> . | ([A] String) { (value.>widen_sum)[_] }
 
 fn make_stage() -> [A] String { print("factory\n"); stage }
 
-fn effectful() -> . | ([A] String) { make_stage().>widen_sum }
+fn effectful() -> . | ([A] String) { (make_stage().>widen_sum)[_] }
 
 fn read_left(value: ([A] String) | .) -> String {
   match (value) {

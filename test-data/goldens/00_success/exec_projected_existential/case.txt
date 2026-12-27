@@ -1,0 +1,3 @@
+Projecting an existential box out of a pair still returns an opening
+function when get is applied. Compare immediate use with storing the
+function before supplying the handler. The trace checks call order.

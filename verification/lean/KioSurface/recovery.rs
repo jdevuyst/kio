@@ -21,6 +21,7 @@ mod ast {
     #[derive(Debug, PartialEq)]
     pub struct Signature<P> {
         pub params: Vec<SignatureParam<P>>,
+        pub groups: Vec<()>,
     }
 }
 
@@ -148,7 +149,10 @@ fn function(signature: &str, body: Expr<Prime>) -> Expr<Prime> {
         })
         .collect();
     Expr::FnExpr {
-        sig: ast::Signature { params },
+        sig: ast::Signature {
+            params,
+            groups: vec![()],
+        },
         body: Box::new(body),
     }
 }
@@ -166,7 +170,7 @@ fn candidate(mut tokens: SplitWhitespace<'_>, line: &str) -> bool {
     let params = tokens.next().unwrap();
     let name = tokens.next().unwrap().split('.').collect::<Vec<_>>();
     let body = apply(&name, arguments(&mut tokens));
-    let handler = function(params, body);
+    let mut handler = function(params, body);
     let actual = immediate_either_continuation(&handler);
     match tokens.next().unwrap() {
         "-" => assert!(actual.is_none(), "{line}"),
@@ -177,7 +181,15 @@ fn candidate(mut tokens: SplitWhitespace<'_>, line: &str) -> bool {
         }
     }
     assert!(tokens.next().is_none(), "{line}");
-    actual.is_some()
+    let accepted = actual.is_some();
+    if accepted {
+        let Expr::FnExpr { sig, .. } = &mut handler else {
+            unreachable!()
+        };
+        sig.groups.push(());
+        assert!(immediate_either_continuation(&handler).is_none(), "{line}");
+    }
+    accepted
 }
 
 fn check(line: &str) {

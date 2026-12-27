@@ -41,8 +41,9 @@ fn reverse[A](xs: List[A]) -> List[A] {
 // State for the first pass is `(remaining, index, output_reversed)` stored
 // as `List(A) & (I32 & List(B))`.
 fn map_rev_step[A][B](f: (A & I32) -> B, state: List[A] & I32 & List[B]) ->
-  (List[A] & I32 & List[B]) | List[B]
-   {
+  | (List[A] & I32 & List[B])
+  | List[B]
+  {
   match (state) {
     .(remaining: List[A], idx_and_out: I32 & List[B]) {
       match (idx_and_out) {

@@ -1375,6 +1375,12 @@ than choosing the native argument list from a flattened semantic slot count.
 The normative rule and host-specific realizations live in
 [`specs/backends/README.md` § Function-type FFI canonicalization](../../specs/backends/README.md#function-type-ffi-canonicalization).
 
+Keep argument positions separate from local bindings. A wildcard `_`
+consumes a slot and its argument still evaluates in order. It introduces
+no local to capture. Use the ordered slots in each call group for arity
+and the resolved references in the body for captures. Searching emitted
+text can mistake part of another name or a string literal for a reference.
+
 Reuse the existing paired presentation/execution layouts for signatures,
 aliases, and both conversion directions. Check direct calls, function values,
 callbacks, newtype members, and retained declarations separately. Declaration-

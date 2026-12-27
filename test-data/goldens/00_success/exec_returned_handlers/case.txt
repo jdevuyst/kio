@@ -1,0 +1,2 @@
+Selecting an arm consumes exactly the first argument group. Its returned
+function must wait for the next call, even if either group takes Unit.

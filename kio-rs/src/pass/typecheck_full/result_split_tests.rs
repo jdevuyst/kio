@@ -4,17 +4,17 @@ use crate::pipeline::Pipeline;
 use std::path::{Path, PathBuf};
 
 fn check(source: &str) -> Result<(), String> {
-    let parsed = crate::pass::parser::parse(source).map_err(|e| format!("{e:?}"))?;
+    check_source(source).map_err(|e| format!("{e:?}"))
+}
+
+fn check_source(source: &str) -> Result<(), Error> {
+    let parsed = crate::pass::parser::parse(source)?;
     let (modules, _) = FullPipeline::lower_package(vec![(PathBuf::from("main.kio"), parsed)], None)
-        .map_err(|e| format!("{:?}", e.error))?;
-    let package =
-        Package::build(Path::new(""), modules, None).map_err(|e| format!("{:?}", e.error))?;
-    package
-        .resolve_imports()
-        .map_err(|e| format!("{:?}", e.error))?;
-    check_package(&package)
-        .map(|_| ())
-        .map_err(|e| format!("{:?}", e.error))
+        .map_err(|e| e.error)?;
+    let package = Package::build(Path::new(""), modules, None).map_err(|e| e.error)?;
+    package.resolve_imports().map_err(|e| e.error)?;
+    package.check_in_body_resolution().map_err(|e| e.error)?;
+    check_package(&package).map(|_| ()).map_err(|e| e.error)
 }
 
 fn prefix(marked: bool, required: bool, error: bool) -> String {
@@ -357,4 +357,122 @@ fn whole_result_fill_preserves_rigid_higher_kind_and_forall_candidates() {
         fn product[A](value: A) -> (A & .) { pass((value, ())) }
         fn id[T](value: T) -> T { value }
         fn scheme() -> [T] T -> T { pass(id)[_] }").unwrap();
+}
+
+#[test]
+fn a_projected_fill_can_solve_the_input_of_an_unconstrained_outer_call() {
+    let source = r#"mod main;
+import __comptime__;
+pure fn expand(ct: __Comptime__, fills: __Fill_ctx__, target: __Type__, callback: __Checked_term__) -> (__Checked_term__ & __Fill_ctx__) {
+    let fills0 = __fill_result__(ct, fills, __type_arrow__(ct, __type_unit__(ct), __type_unit__(ct)));
+OBSERVE
+    (__term_call__(ct, __term_type__(ct, callback), callback, __term_unit__(ct)), fills0)
+}
+macro choose : [T] (. -> T) -> T { impl(fills) expand }
+pure fn run(ct: __Comptime__, f: __Fill_ctx__, _t: __Type__, callback: __Checked_term__) -> (__Checked_term__ & __Fill_ctx__) {
+    (__term_call__(ct, __term_type__(ct, callback), callback, __term_unit__(ct)), f)
+}
+macro apply : [T] (. -> T) -> T { impl(fills) run }
+pure fn relate(ct: __Comptime__, f: __Fill_ctx__, _t: __Type__, callback: __Checked_term__) -> (__Checked_term__ & __Fill_ctx__) {
+    let v = __term_call__(ct, __term_type__(ct, callback), callback, __term_unit__(ct));
+    (v, __fill_result__(ct, f, __term_type__(ct, v)))
+}
+macro linked : [T] (. -> T) -> T { impl(fills) relate }
+fn same[A](a: A, _b: A) -> A { a }
+fn keep[T](a: T) -> T { a }
+fn witness() -> . -> . { let f = keep(choose(.{ .(x) { x } })); f }
+"#;
+    let call = "choose(.{ .(x) { x } })";
+    for arg in [
+        call.to_owned(),
+        format!("keep({call})"),
+        format!("keep[_]({call})"),
+        format!("same({call}, {call})"),
+        format!("apply(.{{ keep({call}) }})"),
+        format!("linked(.{{ keep({call}) }})"),
+    ] {
+        let nested = source.replace(call, &arg);
+        check_source(&nested.replace("OBSERVE", "")).unwrap_or_else(|e| panic!("{arg}: {e:?}"));
+        let strict = nested.replace("OBSERVE", "let _view = __type_view__(ct, target);");
+        let error = check_source(&strict).unwrap_err();
+        assert!(
+            matches!(&error, Error::Macro(d) if d.message.contains("inspected unresolved type information")),
+            "{arg}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn boolean_intrinsics_receive_their_expected_carrier_through_calls() {
+    let source = r#"mod main;
+import __intrinsics__;
+host type Flag role(bool);
+host type Other role(bool);
+type Op = (Flag & (. -> Flag)) -> Flag;
+fn known() -> Op { __and__[Flag] }
+host fn make[T]() -> T;
+fn take[B](_op: (B & (. -> B)) -> B) -> B { make() }
+fn result[R](_op: (Flag & (. -> Flag)) -> R) -> R { make() }
+fn thunk[B](_op: (B & (. -> Flag)) -> B) -> B { make() }
+fn output[B](_op: (B & (. -> B)) -> Flag) -> B { make() }
+fn packet[P](_op: P -> Flag) -> P { make() }
+fn conflict[B](_op: (B & (. -> Other)) -> Flag) -> B { make() }
+fn keep[T](a: T) -> T { a }
+fn pick[T](a: T, _b: T) -> T { a }
+"#;
+    for op in ["__and__", "__or__", "__and__[_]", "__or__[_]"] {
+        check_source(&format!(
+            "{source} fn anchored() -> Flag {{ take({op}) }}
+            fn result_from_op() -> Flag {{ let y = result({op}); y }}
+            fn from_thunk() -> Flag {{ let y = thunk({op}); y }}
+            fn from_output() -> Flag {{ let y = output({op}); y }}
+            fn from_result_only() -> Flag & (. -> Flag) {{ let y = packet({op}); y }}"
+        ))
+        .unwrap();
+        for expr in [
+            format!("keep({op})"),
+            format!("keep(keep({op}))"),
+            format!("let f = pick(known(),keep({op})); f"),
+            format!("let f = pick(keep({op}),known()); f"),
+        ] {
+            check_source(&format!("{source} fn demo() -> Op {{ {expr} }}"))
+                .unwrap_or_else(|e| panic!("{expr}: {e:?}"));
+        }
+        for expr in [
+            format!("let f = keep({op}); f"),
+            format!("let _ = conflict({op}); known()"),
+            format!("keep({}[Other])", op.trim_end_matches("[_]")),
+        ] {
+            assert!(
+                matches!(
+                    check_source(&format!("{source} fn demo() -> Op {{ {expr} }}")),
+                    Err(Error::Type(_))
+                ),
+                "{expr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn boolean_holes_can_share_a_generic_result_with_another_operand() {
+    let source = r#"mod main;
+import __intrinsics__;
+host type Flag role(bool);
+type Branch = [X] (Flag & (. -> X) & (. -> X)) -> X;
+fn known() -> Branch { __if_then_else__[Flag] }
+fn keep[T](a: T) -> T { a }
+fn pick[T](a: T, _b: T) -> T { a }
+"#;
+    for op in ["__if_then_else__", "__if_then_else__[_]"] {
+        for expr in [
+            format!("pick(known(),keep({op}))"),
+            format!("pick(keep({op}),known())"),
+        ] {
+            check_source(&format!(
+                "{source} fn demo() -> Branch {{ let f = {expr}; f }}"
+            ))
+            .unwrap_or_else(|e| panic!("{expr}: {e:?}"));
+        }
+    }
 }

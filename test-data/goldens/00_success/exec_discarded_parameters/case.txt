@@ -1,0 +1,3 @@
+A function and a closure each discard two parameters and keep the middle one.
+Both discarded pairs still print their labels from left to right before the
+closure prints its captured prefix.

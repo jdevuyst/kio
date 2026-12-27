@@ -198,6 +198,12 @@ enum PreInputCompletion {
     Complete,
 }
 
+pub(super) enum RequiredResults {
+    Ready,
+    Pending,
+    Waiting(super::super::goals::CompletionWait),
+}
+
 pub(super) enum PreInputAdvance {
     Complete,
     Pending,
@@ -702,6 +708,14 @@ impl<'m> MarkedProjection<'m> {
                 .expect("a deferred macro expectation lost its cursor type")
                 .clone()
                 .into_scoped(owner, store, span)?;
+            let expected = store.zonk_for_progress(delta, expected, tcx)?;
+            if matches!(expected.ty().as_type(),crate::ast::Type::Goal{args,..} if args.is_empty())
+                && store
+                    .try_zonk_goal_free(delta, output.clone(), tcx)?
+                    .is_none()
+            {
+                return Ok(application);
+            }
             super::EquationSnapshot::zonked(store, delta, output.clone(), expected, tcx)?
         };
         if self
@@ -711,9 +725,13 @@ impl<'m> MarkedProjection<'m> {
         {
             return Ok(application);
         }
+        let output = {
+            let (store, _, delta, _) = frontier.parts_mut();
+            store.zonk_for_progress(delta, output.clone(), tcx)?
+        };
         let application = super::OrdinaryValueCursor::retry_deferred_user_macro_expected(
             expected,
-            output,
+            &output,
             application,
             span,
             frontier,
@@ -728,6 +746,7 @@ impl<'m> MarkedProjection<'m> {
         &mut self,
         span: crate::span::Span,
         inherited_mode: super::frontier::FrontierMode,
+        awaiting_result: bool,
         frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
         tcx: &super::TypeCtx<'m, '_, crate::ast::Lowered>,
     ) -> Result<PreInputAdvance, crate::error::Error> {
@@ -815,6 +834,17 @@ impl<'m> MarkedProjection<'m> {
                         };
                         *index += 1;
                         continue;
+                    }
+                    // A producer can still establish a shared input from its own
+                    // body. Only suspend an operand that has already exhausted
+                    // synthesis and needs the enclosing result to supply its type.
+                    if awaiting_result
+                        && mode.is_final_check()
+                        && matches!(self.producer_state(producer),
+                            StagedOperand::Ordinary(child, _) if matches!(child.cursor.planned.observed(),
+                                    super::PlannedOrdinaryValue::Call(super::OrdinaryCallContinuation::AwaitingExpected(_))))
+                    {
+                        return Ok(PreInputAdvance::Pending);
                     }
                     return Ok(PreInputAdvance::Producer(FillProducerRequest {
                         producer,
@@ -1014,11 +1044,14 @@ impl<'m> MarkedProjection<'m> {
 
     pub(super) fn preflight_required_results(
         &self,
+        mode: super::frontier::FrontierMode,
+        available_context: Option<super::super::goals::CompletionWait>,
         action: &crate::pass::typecheck_full::PreparedUserMacroAction<'m>,
         transcript: &super::UserMacroCallTranscript,
         frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
         tcx: &super::TypeCtx<'m, '_, crate::ast::Lowered>,
-    ) -> Result<(), crate::error::Error> {
+    ) -> Result<RequiredResults, crate::error::Error> {
+        let mut state = RequiredResults::Ready;
         for slot in self
             .declared_input_plan(action, transcript, frontier, tcx)?
             .slots
@@ -1048,17 +1081,26 @@ impl<'m> MarkedProjection<'m> {
                     .clone()
             };
             let (store, _, delta, _) = frontier.parts_mut();
-            if store.try_zonk_goal_free(delta, ty, tcx)?.is_none() {
-                return Err(crate::error::Error::type_(
-                    action.span(),
-                    format!(
-                        "cannot infer required result type argument `[{}]` of this macro call",
-                        action.type_slot_param(layer, slot).name,
-                    ),
-                ));
+            // A written hole can still be solved by another argument. Only
+            // the final pass distinguishes a missing local type from one
+            // that a surrounding call can supply.
+            if !mode.is_final_check() || available_context.is_some() {
+                if store.try_zonk_goal_free(delta, ty, tcx)?.is_none() {
+                    return Ok(available_context
+                        .map_or(RequiredResults::Pending, RequiredResults::Waiting));
+                }
+                continue;
+            }
+            let closed = store
+                .zonk_for_close(delta, ty, tcx)
+                .map_err(|_| action.unresolved_type_slot(layer, slot, action.span(), true))?;
+            if let Some(wait) = store.prepared_completion_wait(&closed)?
+                && matches!(state, RequiredResults::Ready)
+            {
+                state = RequiredResults::Waiting(wait);
             }
         }
-        Ok(())
+        Ok(state)
     }
 
     pub(super) fn public_inputs_settled(
@@ -1086,13 +1128,13 @@ impl<'m> MarkedProjection<'m> {
         Ok(true)
     }
 
-    pub(super) fn preflight_declared_inputs(
+    pub(super) fn blocked_input(
         &self,
         frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
         tcx: &super::TypeCtx<'m, '_, crate::ast::Lowered>,
-    ) -> Result<(), crate::error::Error> {
+    ) -> Result<Option<crate::span::Span>, crate::error::Error> {
         for source in &self.sources {
-            validate_projected_source_before_action(
+            if let Some(span) = projected_source_blocker(
                 source
                     .state
                     .as_ref()
@@ -1100,7 +1142,20 @@ impl<'m> MarkedProjection<'m> {
                 source.header.recipe(),
                 frontier,
                 tcx,
-            )?;
+            )? {
+                return Ok(Some(span));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn preflight_declared_inputs(
+        &self,
+        frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
+        tcx: &super::TypeCtx<'m, '_, crate::ast::Lowered>,
+    ) -> Result<(), crate::error::Error> {
+        if let Some(span) = self.blocked_input(frontier, tcx)? {
+            return Err(projected_source_pre_action_error(span));
         }
         Ok(())
     }
@@ -1138,17 +1193,7 @@ impl<'m> MarkedProjection<'m> {
                 tcx,
             )?;
         }
-        for source in &self.sources {
-            validate_projected_source_before_action(
-                source
-                    .state
-                    .as_ref()
-                    .expect("a retained projected source lost its staged state"),
-                source.header.recipe(),
-                frontier,
-                tcx,
-            )?;
-        }
+        self.preflight_declared_inputs(frontier, tcx)?;
         let plan = self.declared_input_plan(action, transcript, frontier, tcx)?;
         let terminal_result = {
             let (store, owner, _delta, _publication) = frontier.parts_mut();
@@ -1207,13 +1252,7 @@ impl<'m> MarkedProjection<'m> {
                         (ty, closed)
                     };
                     if required_result && closed.is_none() {
-                        return Err(crate::error::Error::type_(
-                            action.span(),
-                            format!(
-                                "cannot infer required result type argument `[{}]` of this macro call",
-                                action.type_slot_param(layer, slot).name
-                            ),
-                        ));
+                        return Err(action.unresolved_type_slot(layer, slot, action.span(), true));
                     }
                     let closed = closed
                         .as_ref()
@@ -4423,6 +4462,7 @@ pub(super) enum MarkedCallPhase<'m> {
         transcript: super::UserMacroCallTranscript,
         expected_application: super::UserMacroExpectedApplication,
         projection: MarkedProjection<'m>,
+        result_wait: Option<Box<super::RetainedCompletionWait>>,
     },
     AdoptingFills {
         ready: crate::pass::typecheck_full::ReadyProjectedUserMacroAction<'m>,
@@ -4438,6 +4478,9 @@ pub(super) enum MarkedCallPhase<'m> {
 impl<'m> MarkedCallState<'m> {
     pub(super) fn terminal_wait(&self) -> Option<super::super::goals::CompletionWait> {
         match &self.phase {
+            MarkedCallPhase::Completed { result_wait, .. } => {
+                result_wait.as_ref().map(|wait| wait.0)
+            }
             MarkedCallPhase::AdoptingFills { adoption, .. } => {
                 adoption.terminal_wait.as_ref().map(|wait| wait.0)
             }
@@ -4586,8 +4629,17 @@ impl<'m> MarkedCallState<'m> {
                 transcript,
                 expected_application,
                 projection,
+                result_wait: None,
             },
         }
+    }
+
+    pub(super) fn waiting_for_result(mut self, wait: super::super::goals::CompletionWait) -> Self {
+        let MarkedCallPhase::Completed { result_wait, .. } = &mut self.phase else {
+            unreachable!("only a completed public call can wait for a required result")
+        };
+        super::RetainedCompletionWait::retain(result_wait, wait);
+        self
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5099,15 +5151,15 @@ struct DeferredTailCandidate {
 
 #[cfg(all(target_pointer_width = "64", not(test)))]
 const _: () = {
-    assert!(std::mem::size_of::<StagedLambda<'static>>() == 1008);
-    assert!(std::mem::size_of::<StagedOperand<'static>>() == 1024);
-    assert!(std::mem::size_of::<Option<StagedOperand<'static>>>() == 1024);
+    assert!(std::mem::size_of::<StagedLambda<'static>>() == 872);
+    assert!(std::mem::size_of::<StagedOperand<'static>>() == 888);
+    assert!(std::mem::size_of::<Option<StagedOperand<'static>>>() == 888);
 };
 #[cfg(all(target_pointer_width = "64", test))]
 const _: () = {
-    assert!(std::mem::size_of::<StagedLambda<'static>>() == 1064);
-    assert!(std::mem::size_of::<StagedOperand<'static>>() == 1080);
-    assert!(std::mem::size_of::<Option<StagedOperand<'static>>>() == 1080);
+    assert!(std::mem::size_of::<StagedLambda<'static>>() == 904);
+    assert!(std::mem::size_of::<StagedOperand<'static>>() == 920);
+    assert!(std::mem::size_of::<Option<StagedOperand<'static>>>() == 920);
 };
 
 fn staged_lambda_operand<'m>(
@@ -5978,65 +6030,43 @@ fn projected_fallback_header<'m>(
 }
 
 #[derive(Clone, Copy)]
-enum ObservedHeaderProjection<'a, 'm> {
+enum ObservedHeaderProjection {
     Whole,
-    Application {
-        args: &'a [super::CallArgRef<'m, crate::ast::Lowered>],
-        span: crate::span::Span,
-    },
+    Callable,
 }
 
 fn project_observed_header<'m>(
     header: Option<crate::pass::typecheck_core::ScopedType>,
-    projection: ObservedHeaderProjection<'_, 'm>,
+    projection: ObservedHeaderProjection,
     frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
     tcx: &super::TypeCtx<'m, '_, crate::ast::Lowered>,
 ) -> Result<Option<crate::pass::typecheck_core::ScopedType>, crate::error::Error> {
-    let ObservedHeaderProjection::Application { args, span } = projection else {
+    let ObservedHeaderProjection::Callable = projection else {
         return Ok(header);
     };
     let Some(mut header) = header else {
         return Ok(None);
     };
-    if !matches!(
-        super::OrdinaryValueCursor::retain_callable_progress(&mut header, frontier, tcx)?,
-        Some(super::RetainedCallableProgress::Function)
-    ) {
-        return Ok(None);
-    }
-    let Some(result) = projected_written_type_tail(header.clone(), args, span, frontier, tcx)?
-    else {
-        return Ok(None);
-    };
-    Ok(header.projected_binary_peer(
-        &result,
-        crate::pass::typecheck_core::ScopedTypeBinaryKind::Product,
-        span,
-    ))
+    Ok(
+        super::OrdinaryValueCursor::retain_callable_progress(&mut header, frontier, tcx)?
+            .map(|_| header),
+    )
 }
 
 pub(super) fn observed_application_header<'m>(
     cursor: &mut super::OrdinaryValueCursor<'m>,
-    args: &[super::CallArgRef<'m, crate::ast::Lowered>],
-    span: crate::span::Span,
     frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
     tcx: &super::TypeCtx<'m, '_, crate::ast::Lowered>,
-) -> Result<
-    Option<(
-        crate::pass::typecheck_core::ScopedType,
-        crate::pass::typecheck_core::ScopedType,
-    )>,
-    crate::error::Error,
-> {
+) -> Result<Option<crate::pass::typecheck_core::ScopedType>, crate::error::Error> {
     let mut exports = Vec::new();
-    let bundle = reserve_observed_cursor_header(
+    let header = reserve_observed_cursor_header(
         cursor,
-        ObservedHeaderProjection::Application { args, span },
+        ObservedHeaderProjection::Callable,
         &mut exports,
         frontier,
         tcx,
     )?;
-    let Some(bundle) = bundle else {
+    let Some(header) = header else {
         assert!(
             exports.is_empty(),
             "a declined callable projection reserved owner exports"
@@ -6049,21 +6079,14 @@ pub(super) fn observed_application_header<'m>(
         exports.next().is_none(),
         "a callable projection left an owner export uninstalled"
     );
-    Ok(Some((
-        bundle
-            .projected_structural_child(crate::pass::typecheck_core::ScopedTypeEdge::ProductLeft)
-            .expect("callable bundle header"),
-        bundle
-            .projected_structural_child(crate::pass::typecheck_core::ScopedTypeEdge::ProductRight)
-            .expect("callable bundle result"),
-    )))
+    Ok(Some(header))
 }
 
 fn reserve_observed_call_header<'m>(
     call: &mut super::OrdinaryCallContinuation<'m>,
     source_span: crate::span::Span,
     expected: Option<&super::OwnerBoundType>,
-    projection: ObservedHeaderProjection<'_, 'm>,
+    projection: ObservedHeaderProjection,
     exports: &mut Vec<crate::pass::typecheck_core::ReservedParentHeaderExport>,
     frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
     tcx: &super::TypeCtx<'m, '_, crate::ast::Lowered>,
@@ -6096,7 +6119,7 @@ fn reserve_observed_marked_header<'m>(
     state: &mut MarkedCallState<'m>,
     source_span: crate::span::Span,
     expected: Option<&super::OwnerBoundType>,
-    projection: ObservedHeaderProjection<'_, 'm>,
+    projection: ObservedHeaderProjection,
     exports: &mut Vec<crate::pass::typecheck_core::ReservedParentHeaderExport>,
     frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
     tcx: &super::TypeCtx<'m, '_, crate::ast::Lowered>,
@@ -6120,7 +6143,7 @@ fn reserve_observed_marked_header<'m>(
 
 fn reserve_observed_cursor_header<'m>(
     cursor: &mut super::OrdinaryValueCursor<'m>,
-    projection: ObservedHeaderProjection<'_, 'm>,
+    projection: ObservedHeaderProjection,
     exports: &mut Vec<crate::pass::typecheck_core::ReservedParentHeaderExport>,
     frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
     tcx: &super::TypeCtx<'m, '_, crate::ast::Lowered>,
@@ -6129,7 +6152,7 @@ fn reserve_observed_cursor_header<'m>(
     match cursor.planned.observed_mut() {
         super::PlannedOrdinaryValue::Recursive(super::OrdinaryRecursiveFamily::RecQuote)
         | super::PlannedOrdinaryValue::RecQuote(_) => {
-            if matches!(projection, ObservedHeaderProjection::Application { .. }) {
+            if matches!(projection, ObservedHeaderProjection::Callable) {
                 return Ok(None);
             }
             let crate::ast::Expr::RecQuote { plan, .. } = cursor.source else {
@@ -6558,11 +6581,7 @@ fn reserve_lambda_header<'m>(
             );
             lambda_frontier
                 .store()
-                .scoped_type(
-                    lambda_frontier.owner(),
-                    crate::pass::typecheck_core::InternedType::fresh_canonical(ty),
-                    source.span(),
-                )
+                .scoped_type(lambda_frontier.owner(), ty, source.span())
                 .map(ProjectedLambdaHeader::Scoped)
         },
     );
@@ -7041,7 +7060,7 @@ fn projected_current_call_header_result(
     }
 }
 
-fn untouched_projected_selecting_result(
+pub(super) fn untouched_projected_selecting_result(
     selecting: &super::SelectingOrdinaryCall<'_>,
 ) -> Option<crate::pass::typecheck_core::InternedType<crate::ast::Lowered>> {
     if selecting.next_candidate != 0
@@ -7479,19 +7498,19 @@ fn assert_live_projected_leaf(leaf: &ProjectedLeaf, recipe: &ProjectedCheckedRec
     );
 }
 
-fn validate_projected_source_before_action<'m>(
+fn projected_source_blocker<'m>(
     operand: &StagedOperand<'_>,
     recipe: &ProjectedCheckedRecipe,
     frontier: &mut impl super::OrdinaryFrontierReentry<'m>,
     tcx: &super::TypeCtx<'m, '_, crate::ast::Lowered>,
-) -> Result<(), crate::error::Error> {
+) -> Result<Option<crate::span::Span>, crate::error::Error> {
     let progressed = {
         let (store, _, delta, _) = frontier.parts_mut();
         if store
             .try_zonk_goal_free(delta, recipe.ty.ty.clone(), tcx)?
             .is_some()
         {
-            return Ok(());
+            return Ok(None);
         }
         store.zonk_for_progress(delta, recipe.ty.ty.clone(), tcx)?
     };
@@ -7502,7 +7521,7 @@ fn validate_projected_source_before_action<'m>(
                 unreachable!("a staged pair lost its sealed recipe topology")
             };
             let [left_operand, right_operand] = &pair.operands;
-            validate_projected_source_before_action(
+            if let Some(span) = projected_source_blocker(
                 left_operand
                     .state
                     .as_ref()
@@ -7510,8 +7529,10 @@ fn validate_projected_source_before_action<'m>(
                 left,
                 frontier,
                 tcx,
-            )?;
-            validate_projected_source_before_action(
+            )? {
+                return Ok(Some(span));
+            }
+            projected_source_blocker(
                 right_operand
                     .state
                     .as_ref()
@@ -7529,37 +7550,36 @@ fn validate_projected_source_before_action<'m>(
                     .expect("a producer-bearing completed source lost its projected leaf");
                 assert_live_projected_leaf(leaf, recipe);
             }
-            Err(projected_source_pre_action_error(source.span()))
+            Ok(Some(source.span()))
         }
         StagedOperand::Ordinary(continuation, leaf) => {
             let leaf = leaf
                 .as_ref()
                 .expect("a producer-bearing ordinary source lost its projected leaf");
             assert_live_projected_leaf(leaf, recipe);
-            Err(projected_source_pre_action_error(
-                continuation.cursor.source.span(),
-            ))
+            Ok(Some(continuation.cursor.source.span()))
         }
-        StagedOperand::Lambda(lambda, leaf) => {
-            validate_projected_lambda_before_action(lambda, leaf, recipe, progressed.ty().as_type())
-        }
-        StagedOperand::DeferredRecLambda(deferred, leaf) => {
-            validate_projected_lambda_before_action(
-                &deferred.lambda,
-                leaf,
-                recipe,
-                progressed.ty().as_type(),
-            )
-        }
+        StagedOperand::Lambda(lambda, leaf) => Ok(projected_lambda_blocker(
+            lambda,
+            leaf,
+            recipe,
+            progressed.ty().as_type(),
+        )),
+        StagedOperand::DeferredRecLambda(deferred, leaf) => Ok(projected_lambda_blocker(
+            &deferred.lambda,
+            leaf,
+            recipe,
+            progressed.ty().as_type(),
+        )),
     }
 }
 
-fn validate_projected_lambda_before_action(
+fn projected_lambda_blocker(
     lambda: &StagedLambda<'_>,
     leaf: &Option<ProjectedLeaf>,
     recipe: &ProjectedCheckedRecipe,
     ty: &crate::ast::Type<crate::ast::Lowered>,
-) -> Result<(), crate::error::Error> {
+) -> Option<crate::span::Span> {
     let leaf = leaf
         .as_ref()
         .expect("a producer-bearing lambda source lost its projected leaf");
@@ -7574,11 +7594,8 @@ fn validate_projected_lambda_before_action(
     let crate::ast::Expr::FnExpr { sig, .. } = lambda.source else {
         unreachable!("a staged lambda changed expression family")
     };
-    if permitted_selection && lambda_header_leaves_only_open_result(sig, ty) {
-        Ok(())
-    } else {
-        Err(projected_source_pre_action_error(lambda.source.span()))
-    }
+    (!(permitted_selection && lambda_header_leaves_only_open_result(sig, ty)))
+        .then(|| lambda.source.span())
 }
 
 fn fold_projected_recipe_packet(
@@ -12326,6 +12343,7 @@ pub(super) struct FillProducerCloseRequest {
 enum FillAdoptionPhase {
     Relations,
     Independent,
+    Closing,
 }
 
 struct AdoptedFillRelation {
@@ -12386,6 +12404,77 @@ fn advance_mode_major_sweep(
 }
 
 impl FillAdoption {
+    // A residual function can still contain an enclosing call's goals
+    // after all its producers have finished. A local goal must close here.
+    fn wait_for_output<'m>(
+        &mut self,
+        output: &crate::pass::typecheck_core::ScopedType,
+        frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
+        tcx: &super::TypeCtx<'m, '_, crate::ast::Lowered>,
+    ) -> Result<bool, crate::error::Error> {
+        let (store, _, delta, _) = frontier.parts_mut();
+        let prepared = store.zonk_for_close(delta, output.clone(), tcx)?;
+        if let Some(wait) = store.prepared_completion_wait(&prepared)? {
+            super::RetainedCompletionWait::retain(&mut self.terminal_wait, wait);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    // A fill can relate its result to an input type even when no
+    // producer is attached to that relation. Once the wave is complete,
+    // check these relations too, before requiring them to be closed.
+    fn needs_terminal_context<'m>(
+        &self,
+        projection: &MarkedProjection<'m>,
+        complete: bool,
+        frontier: &mut super::frontier::ConnectedCallFrontier<'_, 'm>,
+        tcx: &super::TypeCtx<'m, '_, crate::ast::Lowered>,
+    ) -> Result<bool, crate::error::Error> {
+        if self.request_terminal
+            || (self.phase == FillAdoptionPhase::Relations && self.relations.is_empty())
+        {
+            return Ok(false);
+        }
+        let Some(terminal) = &projection.terminal_result else {
+            return Ok(false);
+        };
+        let (store, _, delta, _) = frontier.parts_mut();
+        let result = store.zonk_for_progress(delta, terminal.clone(), tcx)?;
+        let open = super::super::goals::goal_refs(result.ty().as_type());
+        if open.is_empty() {
+            return Ok(false);
+        }
+        let shares_result = |ty: &super::ScopedType| -> Result<bool, crate::error::Error> {
+            let ty = store.zonk_for_progress(delta, ty.clone(), tcx)?;
+            Ok(!open.is_disjoint(&super::super::goals::goal_refs(ty.ty().as_type())))
+        };
+        match self.phase {
+            FillAdoptionPhase::Relations => {
+                for relation in &self.relations {
+                    if (complete || relation.producers.0.is_some())
+                        && shares_result(&relation.destination)?
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+            FillAdoptionPhase::Independent => {
+                for &producer in &self.independent_producers {
+                    if !projection.producer_is_complete(producer)
+                        && shares_result(&projection.producer_recipe(producer).ty.ty)?
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+            FillAdoptionPhase::Closing => {
+                unreachable!("completed producers cannot request context")
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn accepts_resumed_producer_immediately(&self) -> bool {
         self.phase == FillAdoptionPhase::Independent
     }
@@ -12427,6 +12516,11 @@ impl FillAdoption {
                     return Ok(FillAdoptionAdvance::Pending);
                 }
                 self.producer_mode = super::frontier::FrontierMode::ExpectedOnly;
+
+                if self.needs_terminal_context(projection, true, frontier, tcx)? {
+                    self.request_terminal = true;
+                    return Ok(FillAdoptionAdvance::TerminalContext);
+                }
                 require_relations_closed(&self.relations, span, frontier, tcx)?;
                 self.phase = FillAdoptionPhase::Independent;
                 continue;
@@ -12434,6 +12528,12 @@ impl FillAdoption {
             let producers = match self.phase {
                 FillAdoptionPhase::Relations => &self.relation_producers,
                 FillAdoptionPhase::Independent => &self.independent_producers,
+                FillAdoptionPhase::Closing => {
+                    if self.wait_for_output(output, frontier, tcx)? {
+                        return Ok(FillAdoptionAdvance::Pending);
+                    }
+                    return Ok(FillAdoptionAdvance::Complete);
+                }
             };
             #[cfg(test)]
             if self.producer_index == 0 {
@@ -12496,29 +12596,7 @@ impl FillAdoption {
             let complete = self.sweep_complete;
             self.producer_index = 0;
             self.sweep_complete = true;
-            if !complete
-                && self.producer_mode == super::frontier::FrontierMode::RelationProbe
-                && !self.request_terminal
-                && let Some(terminal) = &projection.terminal_result
-            {
-                // All producers in the returned relation group had the same opportunity.
-                // Ask for context only for an unresolved occurrence shared with that result.
-                let (store, _, delta, _) = frontier.parts_mut();
-                let result = store.zonk_for_progress(delta, terminal.clone(), tcx)?;
-                let open = super::super::goals::goal_refs(result.ty().as_type());
-                for relation in &self.relations {
-                    if open.is_empty() || relation.producers.0.is_none() {
-                        continue;
-                    }
-                    let to = store.zonk_for_progress(delta, relation.destination.clone(), tcx)?;
-                    if !open.is_disjoint(&super::super::goals::goal_refs(to.ty().as_type())) {
-                        self.request_terminal = true;
 
-                        self.producer_mode = super::frontier::FrontierMode::FinalPreflight;
-                        return Ok(FillAdoptionAdvance::TerminalContext);
-                    }
-                }
-            }
             if !complete {
                 let Some(next_mode) = self
                     .producer_mode
@@ -12538,6 +12616,14 @@ impl FillAdoption {
                     unreachable!("a fill producer remained pending after Final")
                 };
                 self.producer_mode = next_mode;
+                // Both phases have now given every producer all its soft
+                // turns, including a joint probe for returned relations.
+                if next_mode == super::frontier::FrontierMode::FinalPreflight
+                    && self.needs_terminal_context(projection, false, frontier, tcx)?
+                {
+                    self.request_terminal = true;
+                    return Ok(FillAdoptionAdvance::TerminalContext);
+                }
                 if next_mode.rank() <= mode.rank() {
                     continue;
                 }
@@ -12546,13 +12632,16 @@ impl FillAdoption {
             self.producer_mode = super::frontier::FrontierMode::ExpectedOnly;
             match self.phase {
                 FillAdoptionPhase::Relations => {
+                    if self.needs_terminal_context(projection, true, frontier, tcx)? {
+                        self.request_terminal = true;
+                        return Ok(FillAdoptionAdvance::TerminalContext);
+                    }
                     require_relations_closed(&self.relations, span, frontier, tcx)?;
                     self.phase = FillAdoptionPhase::Independent;
                 }
                 FillAdoptionPhase::Independent => {
-                    if !projection.natural_result {
-                        let (store, _owner, delta, _publication) = frontier.parts_mut();
-                        store.require_goal_free_after_delta(delta, output.clone(), tcx)?;
+                    if !projection.natural_result && self.wait_for_output(output, frontier, tcx)? {
+                        return Ok(FillAdoptionAdvance::Pending);
                     }
                     if let Some(alignment) = &mut projection.reflection_alignment {
                         alignment.complete_fill_correspondence(checked, span, frontier, tcx)?;
@@ -12569,10 +12658,11 @@ impl FillAdoption {
                         frontier,
                         tcx,
                     )?;
-                    let (store, _owner, delta, _publication) = frontier.parts_mut();
-                    store.require_goal_free_after_delta(delta, output.clone(), tcx)?;
-                    return Ok(FillAdoptionAdvance::Complete);
+                    // A natural result supplies its own equality first.
+                    // Resuming an outer wait must never reinstall it.
+                    self.phase = FillAdoptionPhase::Closing;
                 }
+                FillAdoptionPhase::Closing => unreachable!("output close has no producer sweep"),
             }
         }
     }
@@ -12581,6 +12671,7 @@ impl FillAdoption {
         let producers = match self.phase {
             FillAdoptionPhase::Relations => &self.relation_producers,
             FillAdoptionPhase::Independent => &self.independent_producers,
+            FillAdoptionPhase::Closing => unreachable!("a producer resumed during output close"),
         };
         let producer = producers
             .get(self.producer_index)
@@ -16034,8 +16125,11 @@ mod tests {
             sig,
         );
 
-        validate_projected_source_before_action(&staged, &recipe, &mut frontier, &tcx)
-            .expect("the collapsed producerless subtree must not hide an eligible lambda sibling");
+        assert_eq!(
+            projected_source_blocker(&staged, &recipe, &mut frontier, &tcx).unwrap(),
+            None,
+            "the collapsed producerless subtree must not hide an eligible lambda sibling"
+        );
         assert_eq!(
             super::super::direct_lambda_work().body_entries,
             0,
@@ -17509,10 +17603,11 @@ mod tests {
                     .expect("snapshot the producer-free open Path recipe");
                 assert!(recipe.ty.producers.is_empty());
                 assert!(recipe.ty.closed.as_ref().is_none());
-                let error =
-                    validate_projected_source_before_action(&staged, &recipe, &mut frontier, &tcx)
-                        .expect_err("a producer-free open source must fail before the action");
-                assert_eq!(error.diagnostic().span, source.span());
+                assert_eq!(
+                    projected_source_blocker(&staged, &recipe, &mut frontier, &tcx).unwrap(),
+                    Some(source.span()),
+                    "a producer-free open source must fail before the action"
+                );
             }
         }
     }
@@ -18685,6 +18780,7 @@ mod tests {
                 source_span: source.span(),
                 layers: Vec::new(),
                 terminal_type_layer: None,
+                result_context: None,
                 public_layers: 0,
                 immediate_result: None,
             }),

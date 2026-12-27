@@ -66,7 +66,7 @@ fn wrapper(subject: &Subject, expr: &str) -> Result<String> {
     retry = retry.replace(analysis, "(if overlay { pure } else { ordinary })");
     retry = once(
         &retry,
-        "ordinary_wrap.classify_failure(&failure, &module_file)",
+        "ordinary_wrap.classify_failure(&failure, &module_file, session)",
         "failure",
     )?;
     let proof = once(

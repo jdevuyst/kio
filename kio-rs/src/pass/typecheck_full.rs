@@ -802,13 +802,60 @@ impl<'m> PreparedUserMacroAction<'m> {
         )
     }
 
+    pub(crate) fn has_required_result(&self) -> bool {
+        self.type_slot_modes
+            .contains(&UserMacroTypeSlotMode::RequiredResult)
+    }
+
     pub(crate) fn has_natural_result(&self) -> bool {
         self.type_slot_modes
             .contains(&UserMacroTypeSlotMode::NaturalResult)
     }
 
-    pub(crate) fn type_slot_param(&self, layer: usize, slot: usize) -> &TypeParam {
-        &self.layout.layers[layer].type_params[slot]
+    pub(crate) fn unresolved_type_slot(
+        &self,
+        layer: usize,
+        slot: usize,
+        span: Span,
+        required_result: bool,
+    ) -> Error {
+        let param = &self.layout.layers[layer].type_params[slot];
+        let name = param.written_name().unwrap_or(&param.name);
+        let role = if required_result {
+            "required result type argument"
+        } else {
+            "type argument"
+        };
+        let message = format!("cannot infer {role} `[{name}]`");
+        // The layout unfolds aliases. Only a binder reached on the written
+        // spine of the public macro type belongs to the macro's source file.
+        let mut ty = self.call_ty.as_type();
+        for _ in 0..layer {
+            let Type::Function { ret, .. } = ty.peel_leading_foralls().1 else {
+                return Error::type_(span, format!("{message} of this macro call"));
+            };
+            ty = ret;
+        }
+        for _ in 0..slot {
+            let Type::Forall { body, .. } = ty else {
+                return Error::type_(span, format!("{message} of this macro call"));
+            };
+            ty = body;
+        }
+        if let Type::Forall { param: written, .. } = ty
+            && written == param
+            && written.written_name().is_some()
+            && let Some(source) = self.call_ty.requirement_source()
+        {
+            let owner = &self.macro_def.name;
+            Error::type_(span, format!("{message} for `{owner}`")).with_inferred_parameter(
+                &source.file,
+                written.span,
+                owner,
+            )
+        } else {
+            Error::type_(span, format!("{message} of this macro call"))
+        }
     }
 
     pub(crate) fn projected_abi_plan(
@@ -960,10 +1007,12 @@ impl<'m> PreparedUserMacroAction<'m> {
         assert_eq!(bound_value_names.len(), value_count);
         if result_is_fixed {
             let path = self.macro_module.map(module_path_string);
-            terminal_source = tcx.written_requirement_source(
-                path.as_deref().unwrap_or(&tcx.env.module_path),
-                self.macro_def.call_ty.span(),
-            );
+            terminal_source = tcx
+                .written_requirement_source(
+                    path.as_deref().unwrap_or(&tcx.env.module_path),
+                    self.macro_def.call_ty.span(),
+                )
+                .map(std::sync::Arc::new);
         }
         let terminal_result = ProjectedResidualTypeInput {
             ty: InternedType::fresh_with_identity(
@@ -1007,14 +1056,7 @@ impl<'m> PreparedUserMacroAction<'m> {
         frozen_residual: Option<&FrozenProjectedResidualAbi>,
         tcx: &mut TypeCtx<'m, '_>,
     ) -> Result<ReadyUserMacroAction, Error> {
-        let completed = complete_user_macro_abi(
-            &self.layout,
-            &self.type_slot_modes,
-            &typed,
-            frozen_residual,
-            tcx,
-            self.span,
-        )?;
+        let completed = complete_user_macro_abi(&self, &typed, frozen_residual, tcx)?;
         let mut abi_inputs = vec![UserMacroTemplateInput::ComptimeProof];
         abi_inputs.extend(captures.inputs);
         abi_inputs.extend(completed.inputs);
@@ -1696,15 +1738,15 @@ fn type_slot_occurs_only_in_result(
     type_mentions_free_param(&result, name)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn complete_user_macro_abi(
-    layout: &UserMacroSignatureLayout,
-    type_slot_modes: &[UserMacroTypeSlotMode],
+    action: &PreparedUserMacroAction<'_>,
     typed: &TypedUserMacroCall,
     frozen_residual: Option<&FrozenProjectedResidualAbi>,
     tcx: &TypeCtx<'_, '_>,
-    span: Span,
 ) -> Result<CompletedUserMacroAbi, Error> {
+    let layout = &action.layout;
+    let type_slot_modes = &action.type_slot_modes;
+    let span = action.span;
     assert!(
         typed.layers.len() <= layout.layers.len(),
         "the shared call transcript exceeded the macro declaration"
@@ -1747,12 +1789,11 @@ fn complete_user_macro_abi(
                     }
                     None => {
                         if !matches!(mode, UserMacroTypeSlotMode::NaturalResult) {
-                            return Err(Error::type_(
+                            return Err(action.unresolved_type_slot(
+                                layer_index,
+                                layer_slot,
                                 span,
-                                format!(
-                                    "cannot infer type argument `[{}]` of this macro call",
-                                    param.name
-                                ),
+                                false,
                             ));
                         }
                         if let Some(occurrence) = &slot.occurrence {
@@ -1956,12 +1997,6 @@ fn expr_from_capture_path(names: impl IntoIterator<Item = String>, span: Span) -
     }
 }
 
-fn module_path_for_capture_owner<'m>(
-    env: &crate::pass::typecheck_core::ModuleEnv<'m, Lowered>,
-) -> String {
-    env.module_path.clone()
-}
-
 #[cfg(all(test, feature = "surface"))]
 fn reset_capture_type_owner_item_visits() {
     crate::pass::resolve::reset_nominal_provider_work();
@@ -1970,40 +2005,6 @@ fn reset_capture_type_owner_item_visits() {
 #[cfg(all(test, feature = "surface"))]
 fn capture_type_owner_item_visits() -> usize {
     crate::pass::resolve::nominal_provider_work().declaration_items_indexed
-}
-
-fn find_fn_owner<'m>(
-    env: &crate::pass::typecheck_core::ModuleEnv<'m, Lowered>,
-    f: &'m crate::ast::FnDef<Lowered>,
-) -> Option<String> {
-    if let Some(package) = env.package {
-        for (path, entry) in package.modules() {
-            for item in &entry.module.items {
-                if let crate::ast::Item::FnDef(candidate) = item
-                    && std::ptr::eq(candidate, f)
-                {
-                    return Some((*path).to_owned());
-                }
-            }
-        }
-    }
-    if env
-        .fn_defs
-        .get(f.name.as_str())
-        .is_some_and(|candidate| std::ptr::eq(*candidate, f))
-    {
-        return Some(module_path_for_capture_owner(env));
-    }
-    None
-}
-
-fn env_owner<'m>(env: &crate::pass::typecheck_core::ModuleEnv<'m, Lowered>) -> String {
-    env.module_path
-        .split('/')
-        .next()
-        .filter(|root| !root.is_empty())
-        .unwrap_or(env.module_path.as_str())
-        .to_owned()
 }
 
 fn resolve_capture_type_owner_with_provider<'m>(
@@ -2050,45 +2051,60 @@ fn resolve_type_name_owner_with_provider<'m>(
     Some((module_path_string(declaration.owner.module()?), visibility))
 }
 
+/// The source spelling describes the reference in a diagnostic. Replay
+/// qualifies the original declaration name by its declaring module.
+fn captured_function(
+    module: &Module,
+    declared: &str,
+    visibility: crate::ast::Visibility,
+    target: String,
+) -> ResolvedCaptureTermPath {
+    let owner = module_path_string(module);
+    ResolvedCaptureTermPath {
+        source_owner_module_path: Some(owner.clone()),
+        owner_module_path: Some(owner.clone()),
+        visibility_edges: vec![ResolvedCaptureVisibilityEdge {
+            owner_module_path: Some(owner),
+            visibility,
+            target,
+        }],
+        replay_tail: vec![declared.to_owned()],
+    }
+}
+
 fn resolve_capture_fn_owner<'m>(
     capture: &crate::ast::UserMacroCapture,
     env: &crate::pass::typecheck_core::ModuleEnv<'m, Lowered>,
 ) -> Result<ResolvedCaptureTermPath, Error> {
     let name = capture.segments[0].as_str();
-    if let Some(f) = env
-        .fn_defs
-        .get(name)
-        .copied()
-        .or_else(|| env.cross_module_fn_defs.get(name).copied())
-    {
-        let owner = find_fn_owner(env, f).unwrap_or_else(|| env.module_path.clone());
-        return Ok(ResolvedCaptureTermPath {
-            source_owner_module_path: Some(owner.clone()),
-            owner_module_path: Some(owner.clone()),
-            visibility_edges: vec![ResolvedCaptureVisibilityEdge {
-                owner_module_path: Some(owner),
-                visibility: f.vis.clone(),
-                target: format!("captured function `{name}`"),
-            }],
-            replay_tail: vec![name.to_owned()],
-        });
-    }
-    if env.env_fn_defs.contains_key(name) {
-        let owner = env_owner(env);
-        return Ok(ResolvedCaptureTermPath {
-            source_owner_module_path: Some(owner.clone()),
-            owner_module_path: Some(owner.clone()),
-            visibility_edges: vec![ResolvedCaptureVisibilityEdge {
-                owner_module_path: Some(owner),
-                visibility: crate::ast::Visibility::Public,
-                target: format!("captured function `{name}`"),
-            }],
-            replay_tail: vec![name.to_owned()],
-        });
-    }
-    Err(Error::name_res(
-        capture.span,
-        format!("macro capture `{name}` does not resolve to a function in this module"),
+    let (owner, declared, visibility) = if let Some(f) = env.fn_defs.get(name) {
+        (env.module, &f.name, f.vis.clone())
+    } else if let Some(f) = env.cross_module_fn_defs.get(name) {
+        (
+            env.cross_module_fn_def_modules[name],
+            &f.name,
+            f.vis.clone(),
+        )
+    } else if let Some(host) = env.env_fn_defs.get(name) {
+        (
+            env.cross_module_env_fn_modules
+                .get(name)
+                .copied()
+                .unwrap_or(env.module),
+            &host.name,
+            crate::ast::Visibility::Public,
+        )
+    } else {
+        return Err(Error::name_res(
+            capture.span,
+            format!("macro capture `{name}` does not resolve to a function in this module"),
+        ));
+    };
+    Ok(captured_function(
+        owner,
+        declared,
+        visibility,
+        format!("captured function `{name}`"),
     ))
 }
 
@@ -2121,28 +2137,17 @@ fn resolve_capture_member_owner_with_provider<'m>(
         let member = capture.segments[1].as_str();
         if let Some(module) = env.qualified_imports.get(alias) {
             for item in &module.items {
-                if let crate::ast::Item::FnDef(f) = item
-                    && f.name == member
-                {
-                    let owner = env
-                        .package
-                        .and_then(|package| {
-                            package.modules().find_map(|(path, entry)| {
-                                std::ptr::eq(&entry.module, *module).then(|| (*path).to_owned())
-                            })
-                        })
-                        .unwrap_or_else(|| env.module_path.clone());
-                    return Ok(ResolvedCaptureTermPath {
-                        source_owner_module_path: Some(owner.clone()),
-                        owner_module_path: Some(owner.clone()),
-                        visibility_edges: vec![ResolvedCaptureVisibilityEdge {
-                            owner_module_path: Some(owner),
-                            visibility: f.vis.clone(),
-                            target: format!("captured member `{alias}.{member}`"),
-                        }],
-                        replay_tail: vec![member.to_owned()],
-                    });
-                }
+                let visibility = match item {
+                    Item::FnDef(f) if f.name == member => f.vis.clone(),
+                    Item::HostFn(f) if f.name == member => crate::ast::Visibility::Public,
+                    _ => continue,
+                };
+                return Ok(captured_function(
+                    module,
+                    member,
+                    visibility,
+                    format!("captured member `{alias}.{member}`"),
+                ));
             }
         }
     }
@@ -2265,19 +2270,13 @@ fn validate_user_macro_capture_source_order<'m>(
             }
             UserMacroCaptureSpelling::Value => {
                 let name = capture.segments[0].as_str();
-                if env.env_fn_defs.contains_key(name) {
-                    env.module
-                        .items
-                        .iter()
-                        .position(|item| matches!(item, Item::HostFn(host) if host.name == name))
-                        .is_none_or(|declaration| declaration < item_index)
-                } else {
-                    let resolved = resolve_capture_fn_owner(capture, env)?;
-                    resolved.owner_module_path.as_deref() != Some(env.module_path.as_str())
-                        || visible_items.iter().any(
-                            |item| matches!(item, Item::FnDef(function) if function.name == name),
-                        )
-                }
+                let resolved = resolve_capture_fn_owner(capture, env)?;
+                resolved.source_owner_module_path.as_deref() != Some(env.module_path.as_str())
+                    || visible_items.iter().any(|item| match item {
+                        Item::FnDef(f) => f.name == name,
+                        Item::HostFn(h) => h.name == name,
+                        _ => false,
+                    })
             }
             UserMacroCaptureSpelling::Member => {
                 let qualifier = capture.segments[0].as_str();
@@ -4604,6 +4603,9 @@ impl PositionIndex {
         types: Vec<Type>,
         binders: TypeBinderScope,
     ) {
+        if call_site.span.start == call_site.span.end {
+            return;
+        }
         let groups = self
             .inlay_type_args
             .entry((module_path.to_owned(), callee_end))
@@ -4908,6 +4910,7 @@ impl PositionIndex {
             self.types.remove(&key);
             self.canonical_types.remove(&key);
             self.type_binders.remove(&key);
+            self.inlay_let_types.remove(&key);
             self.local_decls_by_span.remove(&key);
             removed_by_module
                 .entry(module_path)
@@ -4947,6 +4950,26 @@ impl PositionIndex {
         self.binder_declarations
             .retain(|key| binders.contains_key(key) || local_decls.contains_key(key));
         true
+    }
+
+    #[cfg(feature = "lsp")]
+    pub(crate) fn project_let_hints(&mut self, sites: &HashMap<&str, HashSet<Span>>) {
+        let written =
+            |owner: &str, span: &Span| sites.get(owner).is_some_and(|names| names.contains(span));
+        self.inlay_let_types
+            .retain(|(owner, span), _| written(owner, span));
+        // Existential openings and sequence binds lower to continuation
+        // parameters. Use the declaration's type, never a specialized use.
+        for key @ (owner, span) in self.local_decls_by_span.keys() {
+            if written(owner, span)
+                && !self.inlay_let_types.contains_key(key)
+                && let Some(ty) = self.types.get(key)
+            {
+                let binders = self.type_binders.get(key).cloned().unwrap_or_default();
+                self.inlay_let_types
+                    .insert(key.clone(), (ty.clone(), binders));
+            }
+        }
     }
 
     pub fn inlay_let_types_iter(&self) -> impl Iterator<Item = (&(String, Span), &Type)> {
@@ -5217,6 +5240,7 @@ impl Elaborations {
                         TypeFailureOrigin::UnresolvedGoal(goal) => {
                             record.callee_binder_goals.contains(&goal)
                         }
+                        TypeFailureOrigin::ModuleDeclaration => false,
                     })
             {
                 error = if let Some(escape_call) = record.escape_call {
@@ -5233,7 +5257,7 @@ impl Elaborations {
                 };
                 if let Some(source) = record.actual_type.requirement_source() {
                     error = error.with_secondary_in_file(
-                        source.file.clone(),
+                        source.file.as_ref(),
                         source.span,
                         "the selected loop's type is declared here",
                     );
@@ -6398,6 +6422,31 @@ fn check_comptime_literal<'m>(
     Ok(result)
 }
 
+pub(super) fn missing_comptime_literal_import(module: &Module, span: Span) -> Error {
+    let insertion = module.path.span.end + 1;
+    let next = module
+        .imports
+        .first()
+        .map(|import| import.span.start)
+        .or_else(|| module.items.first().map(|item| item.span().start))
+        .unwrap_or(insertion);
+    Error::type_(
+        span,
+        "compile-time literal construction requires `import __comptime__;`",
+    )
+    .with_help("add `import __comptime__;` to this module")
+    .with_fix(crate::error::Fix::machine_applicable(
+        "Import compile-time APIs",
+        vec![crate::error::FixEdit::from_parts(
+            Span::new(insertion, insertion),
+            vec![crate::error::FixReplacementPart::Text(
+                "\n\nimport __comptime__;".to_owned(),
+            )],
+            vec![Span::new(insertion, next)],
+        )],
+    ))
+}
+
 pub(crate) fn prepare_comptime_literal<'m>(
     expr: &'m Expr,
     expected: Option<&InternedType>,
@@ -6412,30 +6461,7 @@ pub(crate) fn prepare_comptime_literal<'m>(
         unreachable!()
     };
     if !tcx.env.comptime_in_scope {
-        let insertion = tcx.env.module.path.span.end + 1;
-        let next = tcx
-            .env
-            .module
-            .imports
-            .first()
-            .map(|import| import.span.start)
-            .or_else(|| tcx.env.module.items.first().map(|item| item.span().start))
-            .unwrap_or(insertion);
-        return Err(Error::type_(
-            expr.span(),
-            "compile-time literal construction requires `import __comptime__;`",
-        )
-        .with_help("add `import __comptime__;` to this module")
-        .with_fix(crate::error::Fix::machine_applicable(
-            "Import compile-time APIs",
-            vec![crate::error::FixEdit::from_parts(
-                Span::new(insertion, insertion),
-                vec![crate::error::FixReplacementPart::Text(
-                    "\n\nimport __comptime__;".to_owned(),
-                )],
-                vec![Span::new(insertion, next)],
-            )],
-        )));
+        return Err(missing_comptime_literal_import(tcx.env.module, expr.span()));
     }
     let proof_type = InternedType::fresh(Type::synth_path(
         vec!["__Comptime__".to_owned()],
@@ -7123,27 +7149,25 @@ fn resolve_user_macro_for_call<'m>(
 }
 
 fn user_macro_call_type(
+    block_prefix: Option<Span>,
     macro_def: &crate::ast::UserMacroDef<Lowered>,
     macro_module: Option<&Module>,
     tcx: &TypeCtx<'_, '_>,
 ) -> InternedType {
-    let (call_ty, already_canonical) = match macro_module {
-        Some(macro_module) => (
-            crate::pass::resolve::qualify_contract_type_in_module(
-                &macro_def.call_ty,
-                macro_module,
-                &HashMap::new(),
-            ),
-            true,
-        ),
-        None => (macro_def.call_ty.clone(), false),
-    };
-    let (call_ty, identity_canonical) = crate::pass::typecheck_core::canonicalize_for_comparison(
-        &call_ty,
-        &tcx.env.alias_ctx(),
-        already_canonical,
+    // Resolve in the declaration's scope, but keep the written shape.
+    // The call cursor unfolds aliases after saving their source location.
+    // An expanded parameter may have offsets in an entirely different file.
+    let call_ty = crate::pass::resolve::qualify_contract_type_in_module(
+        &macro_def.call_ty,
+        macro_module.unwrap_or(tcx.env.module),
+        &HashMap::new(),
     );
-    InternedType::fresh_with_identity(call_ty, identity_canonical)
+    let owner = macro_module.map(module_path_string);
+    let owner = owner.as_deref().unwrap_or(&tcx.env.module_path);
+    let requirement = tcx
+        .written_requirement_source(owner, macro_def.call_ty.span())
+        .map(|source| source.with_block_prefix(block_prefix));
+    InternedType::fresh_canonical(call_ty).with_callable_signature(requirement, &macro_def.name)
 }
 
 pub(crate) fn prepare_user_macro_action<'m>(
@@ -7177,7 +7201,23 @@ pub(crate) fn prepare_user_macro_action<'m>(
             "a trailing-block call infers its type arguments",
         ));
     }
-    let call_ty = user_macro_call_type(macro_def, macro_module, tcx);
+    // Block projection packs the final group as the first component
+    // of the product passed to the macro. Keep just its diagnostic span.
+    let block_prefix = if trailing_final_prefix == Some(true)
+        && let Some([CallArg::Value(Expr::Call { args, .. })]) =
+            stages.last().map(|stage| stage.args.as_slice())
+        && let [
+            CallArg::Type(_),
+            CallArg::Type(_),
+            CallArg::Value(first),
+            CallArg::Value(_),
+        ] = args.as_slice()
+    {
+        Some(first.span())
+    } else {
+        None
+    };
+    let call_ty = user_macro_call_type(block_prefix, macro_def, macro_module, tcx);
     let layout = {
         let alias_ctx = tcx.env.alias_ctx();
         user_macro_signature_layout(&call_ty, &alias_ctx)
@@ -7733,6 +7773,11 @@ fn user_macro_eval_artifact(
         let context = format!(
             "the expanded compile-time implementation of macro `{macro_name}` is validated at this call"
         );
+        // Macro validation also checks declarations from unrelated modules.
+        // Keep their own diagnostics independent of which macro ran first.
+        if error.type_failure_origin() == Some(crate::error::TypeFailureOrigin::ModuleDeclaration) {
+            return error;
+        }
         if error.source_file().is_some() {
             match env.package.and_then(|package| package.module(&env.module_path)) {
                 Some(entry) if !entry.file_path.as_os_str().is_empty() => {
@@ -8731,7 +8776,7 @@ fn user_macro_template_to_elaboration(
             let mut public_output_type = None;
             let mut contextual_application = None;
             let mut terminal_adapted = false;
-            if let Some((source, runtime, public)) = quoted {
+            if let Some((source, closed_runtime, public)) = quoted {
                 if matches!(
                     replay
                         .elaborations
@@ -8740,7 +8785,8 @@ fn user_macro_template_to_elaboration(
                 ) {
                     contextual_application = Some(source);
                 }
-                let runtime = rec_quote_source::public_type(&runtime, ambient_type_names, replay);
+                let runtime =
+                    rec_quote_source::public_type(&closed_runtime, ambient_type_names, replay);
                 let output = replay
                     .elaborations
                     .rec_quote_source_type(source)
@@ -8770,7 +8816,7 @@ fn user_macro_template_to_elaboration(
                         )
                         .map_err(|message| Error::type_(span, message))?;
                     source_computations = Some(computations);
-                    suspended = Some(mask);
+                    suspended = Some((mask, closed_runtime));
                     runtime_type = Some(runtime);
                 } else if terminal_adapted {
                     runtime_type = Some(runtime);
@@ -8780,7 +8826,7 @@ fn user_macro_template_to_elaboration(
             }
             let mut checked = template.checked.clone();
             let mut recipe_computation = false;
-            if let (Some(suspended), Some(runtime)) = (&suspended, &runtime_type) {
+            if let Some((suspended, closed_runtime)) = &suspended {
                 checked
                     .validate_recursive_template_scope(
                         suspended,
@@ -8788,7 +8834,7 @@ fn user_macro_template_to_elaboration(
                     )
                     .map_err(|message| Error::type_(span, message))?;
                 let runtime =
-                    crate::ast::convert_type::<substitute::PrePrime, UncheckedPrime>(runtime);
+                    rec_quote_source::template_type(closed_runtime, ambient_type_names, replay);
                 if let Some(computation) = checked
                     .adapt_recursive_template_values(suspended, &runtime)
                     .map_err(|message| Error::type_(span, message))?
@@ -10495,6 +10541,7 @@ mod tests {
                     source = Expr::RecOrder {
                         occurrence: ExpressionOccurrence::fresh(),
                         plan: Box::new(RecOrderPlan {
+                            source_binding: None,
                             source_call: None,
                             tail_continuation: None,
                             name,
@@ -11184,13 +11231,30 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
                 lowered_package(&[("common.kio", COMMON_RESULT_FILLS), ("main.kio", &main)]);
             crate::pass::typecheck_core::apply::fills::reset_fill_relation_work();
             crate::pass::typecheck_core::apply::reset_context_wakes();
+            crate::pass::typecheck_core::apply::reset_lambda_body_entries("main");
             let (checked, scope) = check_retained_success(&package);
+            let mut entered = crate::pass::typecheck_core::apply::take_lambda_body_entries()
+                .into_iter()
+                .map(|entry| entry.span.start as usize)
+                .collect::<Vec<_>>();
+            entered.sort_unstable();
+            let written = main
+                .match_indices(".()")
+                .map(|(start, _)| start)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                entered, written,
+                "each callback is entered once (reversed={reversed})"
+            );
             let work = crate::pass::typecheck_core::apply::fills::fill_relation_work();
             assert_eq!(
                 crate::pass::typecheck_core::apply::context_wakes(),
-                4,
-                "the four remaining context wakes cover the two projected calls: {work:?}"
+                2,
+                "context wakes across the two nested calls (reversed={reversed}): {work:?}"
             );
+            assert_eq!(work.accepted_producers, 3, "reversed={reversed}: {work:?}");
+            assert_eq!(work.physical_closes, 3, "reversed={reversed}: {work:?}");
+            assert_eq!(work.soft_restarts, 1, "reversed={reversed}: {work:?}");
             assert_eq!(scope.memo().user_macro_template_executions(), 2);
             validate_substituted_package(checked.substituted())
                 .expect("nested relation produces ordinary Prime");
@@ -11553,6 +11617,36 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
     }
 
     #[test]
+    fn successive_groups_share_open_slots_until_the_last_application() {
+        let declarations = "mod main;
+            fn first[A](_u: .)(_v: .)(x: A) -> A { x }
+            fn second(_u: .)[A](_v: .)(x: A) -> A { x }
+            fn longer[A](_u: .)[B](_v: B)(_w: .)(x: A) -> A { x }
+            fn higher[*F](_u: .)(_v: .)(x: F[.]) -> F[.] { x }
+            fn unused[A](_u: .)(_v: .)(x: .) -> . { x }";
+        let source = format!(
+            "{declarations}
+             fn explicit_hole() {{ first[_](())(())(()) }}
+             fn argument_only() {{ let x = first(())(())(()); x }}
+             fn middle() {{ second(())(())(()) }}
+             fn fourth() {{ longer(())(())(())(()) }}
+             fn applied[*G](x: G[.]) -> G[.] {{ higher(())(())(x) }}
+             fn polymorphic() -> [Y] Y -> Y {{ first(())(())(.[X](x: X) {{ x }}) }}"
+        );
+        let package = lowered_control_package(&[("main.kio", &source)]);
+        let (checked, _) = check_retained_success(&package);
+        validate_substituted_package(checked.substituted())
+            .expect("the final group determines the earlier type arguments");
+        for body in [
+            "fn bad() { let f = first(())(()); f(()) }",
+            "fn bad() { unused(())(())(()) }",
+            "fn bad() -> . -> . { second(())(())(()) }",
+        ] {
+            let _ = type_diag(&format!("{declarations} {body}"));
+        }
+    }
+
+    #[test]
     fn inference_only_computed_callable_uses_argument_context() {
         for body in [
             "let result = keep(1)(known); result",
@@ -11576,6 +11670,58 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
             validate_substituted_package(checked.substituted())
                 .expect("both retained derivations produce validated Prime");
         }
+    }
+
+    #[test]
+    fn a_returned_scheme_connects_earlier_operands_to_the_next_group() {
+        let declarations = "mod main;
+             type Endo = . -> .;
+             fn pair[A](x: A)[B](y: B) -> A & B { (x, y) }
+             fn keep[A](x: A)[B](_b: B) -> A { x }
+             fn agree[A](x: A)[B](_other: A, _b: B) -> A { x }";
+        for (ty, body) in [
+            ("Endo", "keep(.(x) { x })(())"),
+            ("Endo & .", "pair(.(x) { x })[.](())"),
+            ("Endo & .", "pair(.(x) { x })[_](())"),
+            ("Endo & Endo", "pair(.(x) { x })(.(y) { y })"),
+            (". -> (Endo & .)", "pair(.(x) { x })[_]"),
+            ("Endo", "let f = agree(.(x) { x })(.(x: .) { x }, ()); f"),
+        ] {
+            let source = format!("{declarations} fn value() -> {ty} {{ {body} }}");
+            let package = lowered_control_package(&[("main.kio", &source)]);
+            let (checked, _) = check_retained_success(&package);
+            validate_substituted_package(checked.substituted())
+                .expect("the written groups determine both arguments");
+        }
+        for body in [
+            "fn bad() -> Endo { let f = keep(.(x) { x }); f(()) }",
+            "fn bad() -> Endo & Endo { pair(.(x) { x })[.](()) }",
+            "fn bad() -> Endo { keep(.(x) { x })(.(y) { y }) }",
+        ] {
+            let _ = type_diag(&format!("{declarations} {body}"));
+        }
+    }
+
+    #[test]
+    fn paired_application_checks_its_returned_binder_after_the_operand() {
+        let declarations = "mod main;
+            type Endo = . -> .;
+            fn keep[A](x: A)(_other: A) -> [C] C -> A { .[C](_w: C) { x } }
+            fn staged[A](x: A)[B](_other: A, _tag: B) -> [C] C -> A { .[C](_w: C) { x } }";
+        let source = format!(
+            "{declarations}
+             fn mono() -> . -> Endo {{ keep(.(x) {{ x }})(.(x: .) {{ x }}) }}
+             fn poly() -> [B] B -> Endo {{ keep(.(x) {{ x }})(.(x: .) {{ x }}) }}
+             fn with_tag() -> . -> Endo {{ staged(.(x) {{ x }})(.(x: .) {{ x }}, ()) }}"
+        );
+        let package = lowered_control_package(&[("main.kio", &source)]);
+        let (checked, _) = check_retained_success(&package);
+        validate_substituted_package(checked.substituted())
+            .expect("the checked application supplies the contextual type stage");
+        let _ = type_diag(&format!(
+            "{declarations}
+             fn mismatch() -> . -> . {{ keep(.(x) {{ x }})(.(x: .) {{ x }}) }}"
+        ));
     }
 
     #[test]
@@ -12373,6 +12519,10 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
             assert_eq!(error.error.diag().0, Span::new(start, start + 6));
             assert_eq!(error.error.exit_code(), crate::exit_code::ExitCode::Type);
             assert!(error.error.diagnostic().help().is_some());
+            assert!(
+                error.error.diagnostic().secondary().is_empty(),
+                "the declaration error must not implicate an unrelated macro call"
+            );
         };
         let package_error = check_package(&package).expect_err("private payload");
         assert_origin(&package_error);
@@ -12385,15 +12535,6 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
         .err()
         .expect("focused caller checking finds the artifact declaration error");
         assert_origin(&errors[0]);
-        let call = caller.find("scope {").expect("call") as u32;
-        let context = errors[0]
-            .error
-            .diagnostic()
-            .secondary()
-            .last()
-            .expect("call context");
-        assert_eq!(context.file.as_deref(), Some(Path::new("a.kio")));
-        assert_eq!(context.span.start, call);
 
         let carrier_package = lowered_control_package(&[(
             "carrier.kio",
@@ -12436,14 +12577,10 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
         assert_eq!(error.file_path, PathBuf::from("a.kio"));
         assert_eq!(error.error.diag().0, Span::new(start, start + 6));
         assert!(error.error.diagnostic().help().is_some());
-        let context = error
-            .error
-            .diagnostic()
-            .secondary()
-            .last()
-            .expect("the error crossed artifact validation at the invocation");
-        assert_eq!(context.file.as_deref(), Some(Path::new("a.kio")));
-        assert_eq!(context.span.start, call);
+        assert!(
+            error.error.diagnostic().secondary().is_empty(),
+            "the macro call shares a file with the declaration but did not cause the error"
+        );
     }
 
     #[test]
@@ -12831,6 +12968,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
                 let source = Expr::RecOrder {
                     occurrence: ExpressionOccurrence::fresh(),
                     plan: Box::new(RecOrderPlan {
+                        source_binding: None,
                         source_call: None,
                         tail_continuation: None,
                         name: "__rec_tail_value_test__".into(),
@@ -13017,7 +13155,7 @@ fn sample() { let chosen = choose(.[*X](_x: X[.]) { boxed() })(.[*Y](_y: Y[.]) {
             ".(x: . -> .) -> _ { recur go(__left__[.][. -> .](x(()))) }",
         ] {
             ok(&format!(
-                "mod main; import sequence {{macro do}}
+                "mod main; import __intrinsics__; import sequence {{macro do}}
                 host fn loop[S][R](step: S -> (S | R), initial: S) -> R;
                 fn bind[A][B](input: A, next: A -> B) -> B {{ next(input) }}
                 rec(loop) fn go(value: . | (. -> .)) -> . {{
@@ -13834,6 +13972,643 @@ fn explicit(value: Token) -> Token { generic[Token](value) }
             "mod x; type { Foo: . { pub mk; pub get; }; };fn helper(x: Foo) -> . { let _ = x; () } fn caller() -> . { helper() }",
         );
         assert!(msg.contains("type mismatch"), "got: {msg}");
+    }
+
+    #[test]
+    fn trailing_block_prefix_mismatch_explains_the_grouping() {
+        let decl = "mod forms;
+            import __comptime__;
+            pure fn keep(_ct:__Comptime__,v:__Checked_term__) -> __Checked_term__ { v }
+            pub macro lazy : (. & . & (. -> .)) -> (. & . & (. -> .)) { block thunk; impl keep }";
+        let header = "mod demo; import forms { macro lazy }
+            fn f() -> (. & . & (. -> .))";
+        let grouped = format!("{header} {{ lazy ((), ()) {{ () }} }}");
+        let error = check_package_sources(&[decl, &grouped]).unwrap_err();
+        let diag = error.diagnostic();
+        assert!(diag.message.contains("type mismatch"), "{diag:?}");
+        assert!(
+            diag.secondary().iter().any(|label| {
+                label.file.as_deref() == Some(Path::new("forms.kio"))
+                    && decl
+                        .get(label.span.start as usize..label.span.end as usize)
+                        .is_some_and(|text| text.contains('.'))
+            }),
+            "{diag:?}"
+        );
+        assert!(
+            diag.notes()
+                .iter()
+                .any(|note| note.contains("one argument") && note.contains("block")),
+            "{diag:?}"
+        );
+        let direct = format!("{header} {{ lazy((), (), .{{ () }}) }}");
+        check_package_sources(&[decl, &direct]).unwrap();
+        let wrong = format!("{header} {{ lazy(((), ()), .{{ () }}) }}");
+        let direct_error = check_package_sources(&[decl, &wrong]).unwrap_err();
+        assert!(
+            direct_error
+                .diagnostic()
+                .notes()
+                .iter()
+                .all(|note| !note.contains("before the block"))
+        );
+    }
+
+    #[test]
+    fn trailing_block_alias_keeps_the_written_requirement_location() {
+        let types = "mod types; pub type Lazy = (. & . & (. -> .)) -> (. & . & (. -> .));";
+        let decl = "mod forms;
+            import types as t;
+            import __comptime__;
+            pure fn keep(_ct:__Comptime__,v:__Checked_term__) -> __Checked_term__ { v }
+            pub macro lazy : t.Lazy { block thunk; impl keep }";
+        let caller = "mod demo; import forms { macro lazy }
+            fn f() -> (. & . & (. -> .)) { lazy ((), ()) { () } }";
+        let error = check_package_sources(&[types, decl, caller]).unwrap_err();
+        let diag = error.diagnostic();
+        assert!(
+            diag.secondary().iter().any(|label| {
+                label.file.as_deref() == Some(Path::new("forms.kio"))
+                    && decl.get(label.span.start as usize..label.span.end as usize)
+                        == Some("t.Lazy")
+            }),
+            "{diag:?}"
+        );
+        assert!(
+            diag.notes()
+                .iter()
+                .any(|note| note.contains("one argument")),
+            "{diag:?}"
+        );
+    }
+
+    #[test]
+    fn trailing_block_alias_in_a_later_stage_stays_in_the_original_file() {
+        for (alias, declaration) in [(". -> ", "t.Lazy"), ("", ". -> t.Lazy")] {
+            let types = format!(
+                "mod types; pub type Lazy = {alias}(. & . & (. -> .)) -> (. & . & (. -> .));"
+            );
+            let decl = format!("mod forms;
+                import types as t;
+                import __comptime__;
+                pure fn keep(_ct:__Comptime__,_first:__Checked_term__,v:__Checked_term__) -> __Checked_term__ {{ v }}
+                pub macro lazy : {declaration} {{ block thunk; impl keep }}");
+            for call in ["lazy (()) ((), ()) { () }", "lazy(())(((), ()), .{ () })"] {
+                let caller = format!(
+                    "mod demo; import forms {{ macro lazy }}
+                    fn f() -> (. & . & (. -> .)) {{ {call} }}"
+                );
+                let error = check_package_sources(&[&types, &decl, &caller]).unwrap_err();
+                let diag = error.diagnostic();
+                assert!(
+                    diag.secondary().iter().any(|label| {
+                        label.file.as_deref() == Some(Path::new("forms.kio"))
+                            && decl
+                                .get(label.span.start as usize..label.span.end as usize)
+                                .is_some_and(|s| s == "t.Lazy" || s == declaration)
+                    }),
+                    "{declaration} {call}: {diag:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn trailing_block_nested_mismatches_retain_the_declaration() {
+        let mut failures = Vec::new();
+        for (domain, call) in [
+            (". & (. -> .)", "lazy (()) { ((), ()) }"),
+            (". & (. -> .)", "lazy((), .{ ((), ()) })"),
+            (". & (. -> .)", "lazy((), .(x: . & .) { () })"),
+            ("(. & .) & (. -> .)", "lazy ((), ((), ())) { () }"),
+        ] {
+            let decl = format!(
+                "mod forms;
+                import __comptime__;
+                pure fn keep(_ct:__Comptime__,v:__Checked_term__) -> __Checked_term__ {{ v }}
+                pub macro lazy : ({domain}) -> ({domain}) {{ block thunk; impl keep }}"
+            );
+            let caller = format!(
+                "mod demo; import forms {{ macro lazy }}
+                fn f() -> ({domain}) {{ {call} }}"
+            );
+            let error = check_package_sources(&[&decl, &caller]).unwrap_err();
+            let diag = error.diagnostic();
+            assert!(diag.message.contains("type mismatch"), "{diag:?}");
+            assert!(
+                diag.notes()
+                    .iter()
+                    .all(|note| !note.contains("before the block")),
+                "{diag:?}"
+            );
+            if !diag.secondary().iter().any(|label| {
+                label.file.as_deref() == Some(Path::new("forms.kio"))
+                    && label.span.start as usize >= decl.find("pub macro").unwrap()
+                    && label.span.end as usize <= decl.find("{ block").unwrap()
+            }) {
+                failures.push(format!("{call}: {diag:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn trailing_block_wrong_shape_describes_the_actual_requirement() {
+        let decl = "mod forms; import __comptime__;
+            pure fn keep(_ct:__Comptime__,v:__Checked_term__) -> __Checked_term__ { v }
+            pub macro lazy : (. & . & (. -> .)) -> (. & . & (. -> .)) { block thunk; impl keep }";
+        let caller = "mod demo; import forms { macro lazy }
+            fn f() -> (. & . & (. -> .)) { lazy (()) { () } }";
+        let error = check_package_sources(&[decl, caller]).unwrap_err();
+        let msg = &error.diagnostic().message;
+        assert!(
+            msg.contains("lambda")
+                && msg.contains(". & (. -> .)")
+                && !msg.contains("where a function type was expected"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn retained_call_requirement_under_an_open_forall() {
+        let decl = "mod forms; pub fn hold[T](_f: [X] (. & X) -> T) { () }";
+        for call in ["hold", "hold[.]"] {
+            let caller = format!(
+                "mod demo; import forms as f; fn bad() {{ f.{call}(.[Y](_x:.) {{ () }}) }}"
+            );
+            let error = check_package_sources(&[decl, &caller]).unwrap_err();
+            let diag = error.diagnostic();
+            assert!(diag.message.contains("type mismatch"), "{diag:?}");
+            assert!(
+                diag.secondary().iter().any(|label| {
+                    label.file.as_deref() == Some(Path::new("forms.kio"))
+                        && decl
+                            .get(label.span.start as usize..label.span.end as usize)
+                            .is_some_and(|ty| ty.contains(". & X"))
+                }),
+                "{call}: {diag:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn retained_call_requirement_after_type_only_application() {
+        let decl = "mod forms; pub fn feed[T](v:T, _f: . -> .) -> T { v }";
+        for call in ["f.feed[.]", "let g = f.feed[.]; g"] {
+            let caller = format!(
+                "mod demo; import forms as f; fn bad() {{ {call}((), .(_x:. & .) {{ () }}) }}"
+            );
+            let error = check_package_sources(&[decl, &caller]).unwrap_err();
+            let diag = error.diagnostic();
+            assert!(diag.message.contains("type mismatch"), "{diag:?}");
+            assert!(
+                diag.secondary().iter().any(|label| {
+                    label.file.as_deref() == Some(Path::new("forms.kio"))
+                        && decl
+                            .get(label.span.start as usize..label.span.end as usize)
+                            .is_some_and(|ty| ty.contains(". -> ."))
+                }),
+                "{call}: {diag:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn retained_call_requirement_stops_at_a_caller_supplied_slot() {
+        for (signature, args) in [
+            ("(_v:.) -> T", "(())(((), ()))"),
+            ("(_v:T) -> .", "(.(_x:. & .){()})"),
+            ("(_v:Alias[T]) -> .", "(.(_x:. & .){()})"),
+            ("(_v:T, _other:.) -> .", "(.(_x:. & .){()},())"),
+            ("(_v:.) -> T -> .", "(())(.(_x:. & .){()})"),
+            (
+                "(_v:T, _other:. -> .) -> .",
+                "(.(_x:. & .){()},.(_y:.){()})",
+            ),
+        ] {
+            let decl = format!("mod forms; pub type Alias[A] = A; pub host fn pass[T]{signature};");
+            for call in ["f.pass[. -> .]", "let g = f.pass[. -> .]; g"] {
+                let caller = format!("mod demo; import forms as f; fn bad() {{ {call}{args} }}");
+                let error = check_package_sources(&[&decl, &caller]).unwrap_err();
+                let diag = error.diagnostic();
+                let start = caller.find(". -> .").unwrap() as u32;
+                assert!(diag.message.contains("type mismatch"), "{diag:?}");
+                assert!(
+                    diag.secondary().iter().any(|label| {
+                        label
+                            .file
+                            .as_deref()
+                            .is_none_or(|file| file == Path::new("demo.kio"))
+                            && label.span == Span::new(start, start + 1)
+                    }),
+                    "{signature} {call}: {diag:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn retained_call_requirement_keeps_the_fixed_component() {
+        let decl = "mod forms; pub host fn pass[T](_a:T, _b:. -> .);";
+        for call in ["f.pass[. -> .]", "let g = f.pass[. -> .]; g"] {
+            let caller = format!(
+                "mod demo; import forms as f; fn bad() {{ {call}(.(_x:.){{()}},.(_x:. & .){{()}}) }}"
+            );
+            let error = check_package_sources(&[decl, &caller]).unwrap_err();
+            let diag = error.diagnostic();
+            assert!(diag.message.contains("type mismatch"), "{diag:?}");
+            assert!(
+                diag.secondary()
+                    .iter()
+                    .any(|label| label.file.as_deref() == Some(Path::new("forms.kio"))),
+                "{call}: {diag:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn retained_call_requirement_anchors_an_imported_alias_at_its_use() {
+        let decl = "mod forms; pub type Callback = . -> .; pub fn pass[T](_v:T) { () }";
+        for (call, arg) in [
+            ("f.pass[f.Callback]", ".(_x:. & .){()}"),
+            ("let g = f.pass[f.Callback]; g", ".(_x:. & .){()}"),
+            ("f.pass[f.Callback -> .]", ".(h){h(((),()))}"),
+            ("f.pass[. -> f.Callback]", ".(_u:.){ .(_x:. & .){()} }"),
+        ] {
+            let caller = format!("mod demo; import forms as f; fn bad() {{ {call}({arg}) }}");
+            let error = check_package_sources(&[decl, &caller]).unwrap_err();
+            let diag = error.diagnostic();
+            let start = caller.find("f.Callback").unwrap() as u32;
+            assert!(
+                diag.secondary().iter().any(|label| label
+                    .file
+                    .as_deref()
+                    .is_none_or(|file| file == Path::new("demo.kio"))
+                    && label.span == Span::new(start, start + 10)),
+                "{call}: {diag:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn retained_call_requirement_anchors_a_later_type_argument() {
+        let decl = "mod forms; pub type Callback = . -> .; pub fn pass[A][T](_a:A,_v:T) { () }";
+        for call in ["f.pass[.][f.Callback]", "let g = f.pass[.]; g[f.Callback]"] {
+            let caller =
+                format!("mod demo; import forms as f; fn bad() {{ {call}((),.(_x:. & .){{()}}) }}");
+            let error = check_package_sources(&[decl, &caller]).unwrap_err();
+            let diag = error.diagnostic();
+            let start = caller.find("f.Callback").unwrap() as u32;
+            assert!(
+                diag.secondary().iter().any(|label| label
+                    .file
+                    .as_deref()
+                    .is_none_or(|file| file == Path::new("demo.kio"))
+                    && label.span == Span::new(start, start + 10)),
+                "{call}: {diag:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn retained_call_requirement_anchors_a_local_argument() {
+        let decl = "mod forms; pub type Callback = . -> .; pub type Sink = Callback -> .;";
+        let mut failures = Vec::new();
+        for (args, callee, alias, prefix) in [
+            ("g:[T] T -> .", "g", "f.Callback", ""),
+            ("g:[T] T", "g", "f.Sink", ""),
+            ("", ".[T](_v:T){()}", "f.Callback", ""),
+            ("", ".[T](_a:.,_v:T){()}", "f.Callback", "(),"),
+            ("", ".[T](_a,_v:T){()}", "f.Callback", "(),"),
+        ] {
+            let caller = format!(
+                "mod demo; import forms as f; fn bad({args}) {{ {callee}[{alias}]({prefix}.(_x:. & .){{()}}) }}"
+            );
+            let error = check_package_sources(&[decl, &caller]).unwrap_err();
+            let diag = error.diagnostic();
+            let start = caller.find(alias).unwrap() as u32;
+            if !diag.secondary().iter().any(|label| {
+                label
+                    .file
+                    .as_deref()
+                    .is_none_or(|file| file == Path::new("demo.kio"))
+                    && label.span == Span::new(start, start + alias.len() as u32)
+            }) {
+                failures.push(format!("{caller}: {diag:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn retained_call_requirement_follows_inferred_arguments_into_a_returned_function() {
+        let decl = "mod forms;
+pub type Callback = . -> .;
+pub fn same[T](_x:T,_y:T) { () }
+pub fn callback() -> Callback { .(_v:.){()} }
+pub fn outer[T](_v:T) -> T -> . { .(_w:T){()} }";
+        let mut failures = Vec::new();
+        for (function, sep) in [("same", ","), ("outer", ")(")] {
+            for value in ["v", "f.callback()"] {
+                for types in ["", "[_]", "[f.Callback]"] {
+                    let caller = format!(
+                        "mod main; import forms as f;\nfn bad(v:f.Callback) {{ f.{function}{types}({value}{sep}.(_x:. & .){{()}}) }}"
+                    );
+                    let error = check_package_sources(&[decl, &caller]).unwrap_err();
+                    let diag = error.diagnostic();
+                    let provider = value != "v" && types != "[f.Callback]";
+                    let start = caller.rfind("f.Callback").unwrap() as u32;
+                    let found = diag.secondary().iter().any(|label| {
+                        if provider {
+                            label.file.as_deref() == Some(Path::new("forms.kio"))
+                                && decl
+                                    .get(label.span.start as usize..label.span.end as usize)
+                                    .is_some_and(|part| part.contains("Callback"))
+                        } else {
+                            label
+                                .file
+                                .as_deref()
+                                .is_none_or(|file| file == Path::new("main.kio"))
+                                && label.span == Span::new(start, start + 10)
+                        }
+                    });
+                    if !found {
+                        failures.push(format!("{function}{types} {value}: {:?}", diag.secondary()));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn retained_call_requirement_projects_nested_type_arguments() {
+        let mut failures = Vec::new();
+        for (outer, t) in [
+            ("A & .", "T & ."),
+            ("A | .", "T | ."),
+            ("Either[A][.]", "Either[T][.]"),
+            ("Either[.][A]", "Either[.][T]"),
+        ] {
+            for (result, argument) in [
+                (outer.to_owned(), "Callback".to_owned()),
+                ("A".into(), outer.replace('A', "Callback")),
+                ("Choice[A]".into(), "Callback".into()),
+            ] {
+                let main = format!(
+                    "mod main;
+type Callback = . -> .;
+host type Either[X][Y];
+type Choice[A] = {outer};
+fn consume[T](_v:{t},_f:T) {{()}}
+fn bad(g:[A] . -> ({result})) {{ consume(g[{argument}](), .(_x:. & .){{()}}) }}"
+                );
+                let error = check_package_sources(&[&main]).unwrap_err();
+                let diag = error.diagnostic();
+                let start = main.rfind("Callback").unwrap() as u32;
+                if !diag
+                    .secondary()
+                    .iter()
+                    .any(|label| label.span == Span::new(start, start + 8))
+                {
+                    failures.push(format!("{outer} {result} {argument} {diag:?}"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn retained_call_requirement_tracks_applied_constructors() {
+        let mut failures = Vec::new();
+        for (outer, g, choice, call) in [
+            ("Box[T]", "[*F][A] . -> F[A]", "", "g[Box][Callback](())"),
+            (
+                "Box[T]",
+                "[*F][A] . -> F[A]",
+                "",
+                "let h = g[Box]; h[Callback](())",
+            ),
+            (
+                "Box[T]",
+                "[*F][A] . -> Wrapped[F][A]",
+                "",
+                "g[Box][Callback](())",
+            ),
+            (
+                "Either[.][T]",
+                "[**F][A] . -> F[.][A]",
+                "",
+                "g[Either][Callback](())",
+            ),
+            (
+                "Either[.][T]",
+                "[*F][A] . -> F[A]",
+                "",
+                "g[Either[.]][Callback](())",
+            ),
+            (
+                "Box[T]",
+                "[*F][A] F[.] -> F[A]",
+                "v:Box[.],",
+                "g[_][Callback](v)",
+            ),
+            (
+                "Box[T]",
+                "[A][*F] F[.] -> F[A]",
+                "v:Box[.],",
+                "g[Callback](v)",
+            ),
+        ] {
+            let argument = call.split_once("; ").map_or(call, |(_, arg)| arg);
+            let prefix = &call[..call.len() - argument.len()];
+            let main = format!(
+                "mod main;
+type Callback = . -> .;
+host type Box[A];
+host type Either[X][Y];
+type Wrapped[*F][A] = F[A];
+fn consume[T](_v:{outer},_f:T) {{()}}
+fn bad({choice}g:{g}) {{ {prefix}consume({argument}, .(_x:. & .){{()}}) }}"
+            );
+            let error = check_package_sources(&[&main]).unwrap_err();
+            let diag = error.diagnostic();
+            let start = main.rfind("Callback").unwrap() as u32;
+            if !diag
+                .secondary()
+                .iter()
+                .any(|label| label.span == Span::new(start, start + 8))
+            {
+                failures.push(format!("{g} {call} {diag:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn retained_call_requirement_keeps_prefix_and_suffix_separate() {
+        let mut failures = Vec::new();
+        for (outer, inputs, call, written) in [
+            (
+                "Either[T][.]",
+                "g:[*F][A] . -> F[A]",
+                "g[Unary][.](())",
+                "Unary",
+            ),
+            (
+                "Either[T][.]",
+                "g:[*F][A] . -> F[A]",
+                "g[Partial[Callback]][.](())",
+                "Partial[Callback]",
+            ),
+            (
+                "Either[.][T]",
+                "g:[*F][A] . -> F[A]",
+                "g[Partial[.]][Callback](())",
+                "Callback",
+            ),
+            (
+                "Either[.][T]",
+                "v:Either[.][.],g:[*F][A] F[.] -> F[A]",
+                "g[_][Callback](v)",
+                "Callback",
+            ),
+            (
+                "Either[T][.]",
+                "v:Either[Callback][.]",
+                ".[*F][A](x:F[A]){x}[_][.](v)",
+                "Either[Callback][.]",
+            ),
+            (
+                "Either[.][T]",
+                "v:Either[.][Callback]",
+                ".[*F][A](x:F[A]){x}[_][Callback](v)",
+                "Callback",
+            ),
+            (
+                "Either[.][T]",
+                "v:Either[.][Callback],g:[*F][A] F[A] -> F[A]",
+                "g(v)",
+                "Either[.][Callback]",
+            ),
+            (
+                "Either[.][T]",
+                "v:Either[.][Callback],g:[*F][A] F[A] -> F[A]",
+                "g[Either[.]](v)",
+                "Either[.][Callback]",
+            ),
+            (
+                "Either[.][T]",
+                "v:Either[.][Callback]",
+                ".[*F][A](x:F[A]){x}(v)",
+                "Either[.][Callback]",
+            ),
+        ] {
+            let main = format!(
+                "mod main;
+type Callback = . -> .;
+host type Either[A][B];
+type Partial[A] = Either[A];
+type Unary = Either[Callback];
+fn consume[T](_v:{outer},_f:T) {{()}}
+fn bad({inputs}) {{ consume({call}, .(_x:. & .){{()}}) }}"
+            );
+            let error = check_package_sources(&[&main]).unwrap_err();
+            let diag = error.diagnostic();
+            let start = main.rfind(written).unwrap() as u32;
+            if !diag
+                .secondary()
+                .iter()
+                .any(|label| label.span == Span::new(start, start + written.len() as u32))
+            {
+                failures.push(format!("{call}: {diag:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn retained_call_requirement_survives_lambda_inference() {
+        let decl = "mod forms; pub type Callback = . -> .; pub type Sink = Callback -> .;";
+        let mut failures = Vec::new();
+        for (param, expr, ty) in [
+            ("", ".(_v:f.Callback){()}", "f.Callback"),
+            ("", "let h = .(_v:f.Callback){()}; h", "f.Callback"),
+            ("v:f.Sink", ".(x){x}(v)", "f.Sink"),
+            ("v:f.Sink", ".(x:f.Sink) -> f.Sink {x}(v)", "f.Sink"),
+            ("v:f.Sink", ".[T](_u,x:T){x}[f.Sink]((),v)", "f.Sink"),
+            ("v:f.Sink", ".[T](_u,x:T) -> T {x}[f.Sink]((),v)", "f.Sink"),
+        ] {
+            let main = format!(
+                "mod main; import forms as f;\nfn bad({param}) {{ {expr}(.(_x:. & .){{()}}) }}"
+            );
+            let error = check_package_sources(&[decl, &main]).unwrap_err();
+            let diag = error.diagnostic();
+            if !diag.secondary().iter().any(|label| {
+                label
+                    .file
+                    .as_deref()
+                    .is_none_or(|file| file == Path::new("main.kio"))
+                    && main.get(label.span.start as usize..label.span.end as usize) == Some(ty)
+            }) {
+                failures.push(format!("{expr}: {diag:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn retained_call_requirement_anchors_an_aliased_function_parameter() {
+        let decl = "mod forms; pub type Callback = . -> .; pub type Polysink = [T] Callback -> T;";
+        for types in ["[.]", "[_]", ""] {
+            let caller = format!(
+                "mod main; import forms as f;\nfn bad(g:f.Polysink) {{ g{types}(.(_x:. & .){{()}}) }}"
+            );
+            let error = check_package_sources(&[decl, &caller]).unwrap_err();
+            let diag = error.diagnostic();
+            let start = caller.find("f.Polysink").unwrap() as u32;
+            assert!(
+                diag.secondary().iter().any(|label| label
+                    .file
+                    .as_deref()
+                    .is_none_or(|file| file == Path::new("main.kio"))
+                    && label.span == Span::new(start, start + 10)),
+                "{types}: {diag:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn retained_call_requirement_survives_immediate_lambda_layers() {
+        let decl = "mod forms; pub type Callback = . -> .; pub type Sink = Callback -> .;";
+        let mut failures = Vec::new();
+        for (args, call, alias) in [
+            (
+                "",
+                ".[T](_a)[A](_v:T,_b:A){()}[f.Callback](())[.](.(_x:. & .){()},())",
+                "f.Callback",
+            ),
+            (
+                "v:f.Sink",
+                ".[T](_u,x:T) -> T {x}[f.Sink]((),v)(.(_x:. & .){()})",
+                "f.Sink",
+            ),
+        ] {
+            let caller = format!("mod main; import forms as f;\nfn bad({args}) {{ {call} }}");
+            let error = check_package_sources(&[decl, &caller]).unwrap_err();
+            let diag = error.diagnostic();
+            let start = caller.rfind(alias).unwrap() as u32;
+            if !diag.secondary().iter().any(|label| {
+                label
+                    .file
+                    .as_deref()
+                    .is_none_or(|file| file == Path::new("main.kio"))
+                    && label.span == Span::new(start, start + alias.len() as u32)
+            }) {
+                failures.push(format!("{call}: {diag:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]
@@ -15190,6 +15965,136 @@ fn explicit(value: Token) -> Token { generic[Token](value) }
         row_update_ok(
             "mod main; import row_macros {macro with; macro with_} host type First_payload; host type Second_payload; type { First: First_payload { mk; get; }; Second: Second_payload { mk; get; }; }; type State = First & Second; fn choose[A](left: A, _right: A) -> A { left } fn run( state: State, first: First_payload, second: Second_payload ) -> . { let _second_first = choose( state.>with { Second.mk(second) }, state.>with_ { First.mk(first) } ); let _first_first = choose( state.>with_ { First.mk(first) }, state.>with { Second.mk(second) } ); () }",
         );
+    }
+
+    #[test]
+    fn an_inferred_match_can_supply_or_require_the_wrapped_result() {
+        ok("mod main;
+            type Poly = [A] A -> A;
+            type Mono = . -> .;
+            fn identity[A](value: A) -> A { value }
+            fn supply() -> Poly { identity }
+            fn keep[T](value: T) -> T { value }
+            fn supplied() -> Mono { keep(match (()) { .(_u: .) { supply() } }) }
+            fn nested() -> Mono { keep(keep(match (()) { .(_u: .) { supply() } })) }
+            fn needed() -> Mono { keep(match (()) { .(_u: .) { identity[_] } }) }");
+    }
+
+    #[test]
+    fn a_macro_input_can_need_its_wrappers_result_type() {
+        for (inputs, result, value, implementation) in [
+            ("", "__Checked_term__", "pair", "impl"),
+            (
+                "fills: __Fill_ctx__,",
+                "__Checked_term__ & __Fill_ctx__",
+                "(pair, fills)",
+                "impl(fills)",
+            ),
+        ] {
+            for slot in ["__Type__", "."] {
+                let macros = format!(
+                    "mod macros; import __comptime__;
+                     pure fn checked(ct: __Comptime__, {inputs} _s: __Type__,
+                         x: __Checked_term__, _a: {slot}) -> {result} {{
+                       let pair = __intrinsic_pair__(ct, x, __term_unit__(ct));
+                       {value}
+                     }}
+                     pub macro wrap : [S] S -> [A] S & A {{ {implementation} checked }}"
+                );
+                let independent = [
+                    "let _x = id(wrap(.(_x: .) { () })); ()",
+                    "let _x = id(wrap(.(_x: .) { () }(()))); ()",
+                ];
+                for expression in [
+                    "same(id(wrap(unknown(()))), ((), ()))",
+                    "same(id(wrap(make(()))), (mono, ()))",
+                    "same((mono, ()), id(wrap(make(()))))",
+                ]
+                .into_iter()
+                .chain(independent.into_iter().filter(|_| slot == "."))
+                {
+                    let main = format!(
+                        "mod main; import macros {{macro wrap}}
+                         host fn unknown[T](_u: .) -> T;
+                         fn make[T](_u: .) -> T -> T {{ .(x: T) {{ x }} }}
+                         fn mono(x: .) {{ x }}
+                         fn id[T](x: T) -> T {{ x }}
+                         fn same[T](_a: T, _b: T) {{ () }}
+                         fn demo() {{ {expression} }}"
+                    );
+                    let package = lowered_package(&[("macros.kio", &macros), ("main.kio", &main)]);
+                    let (checked, scope) = check_retained_success(&package);
+                    assert_eq!(
+                        scope.memo().user_macro_template_executions(),
+                        1,
+                        "{expression}"
+                    );
+                    validate_substituted_package(checked.substituted()).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn required_macro_result_waits_through_ordinary_wrappers() {
+        for (inputs, result, body, implementation) in [
+            ("", "__Checked_term__", "value", "impl"),
+            (
+                "fills: __Fill_ctx__,",
+                "__Checked_term__ & __Fill_ctx__",
+                "(value, fills)",
+                "impl(fills)",
+            ),
+        ] {
+            let macros = format!(
+                "mod macros; import __comptime__;
+                pure fn checked(_ct: __Comptime__, {inputs} _s: __Type__,
+                    value: __Checked_term__, _t: __Type__) -> {result} {{ {body} }}
+                pub type {{ Box[A]: A {{ pub mk; pub get }} }}
+                pub macro required : [S] S -> [T] T {{ {implementation} checked }}
+                pub macro paired : [S] S -> [T] T & . {{ {implementation} checked }}
+                pub macro boxed : [S] S -> [T] Box[T] {{ {implementation} checked }}
+                pure fn mixed_checked(_ct: __Comptime__, {inputs} _s: __Type__, _a: __Type__,
+                    value: __Checked_term__, _b: .) -> {result} {{ {body} }}
+                pub macro mixed : [S][A] S -> [B] A & B {{ {implementation} mixed_checked }}"
+            );
+            for expression in [
+                "same(required(())[_], ())",
+                "same((), required(())[_])",
+                "same(id(required(())[_]), ())",
+                "same(id(required(poly)[_]), poly)",
+                "same(poly, id(required(poly)[_]))",
+                "same(id(required(higher)[_]), higher)",
+                "same(higher, id(required(higher)[_]))",
+                "same(id(required(())), ())",
+                "same((), id(required(())))",
+                "same[_](id(id(required(()))), ())",
+                "same[.](id(required(())), ())",
+                "id(required(()))",
+                "same(id(paired(((), ()))), ((), ()))",
+                "same(id(id(boxed(Box.mk(())))), Box.mk(()))",
+                "let _x = id(mixed[. & (. -> .)][.](((), id[.]))); ()",
+            ] {
+                let main = format!(
+                    "mod main; import macros {{type Box; macro required; macro paired; macro boxed; macro mixed;}}
+                    fn id[A](x: A) -> A {{ x }}
+                    fn same[A](_left: A, _right: A) {{ () }}
+                    type Poly = [X] X -> X;
+                    fn higher(x: Poly) -> Poly {{ x }}
+                    fn poly[T](x: T) -> T {{ x }}
+                    fn demo() {{ {expression} }}"
+                );
+                let package = lowered_package(&[("macros.kio", &macros), ("main.kio", &main)]);
+                let (checked, scope) = check_retained_success(&package);
+                assert_eq!(
+                    scope.memo().user_macro_template_executions(),
+                    1,
+                    "{expression}"
+                );
+                validate_substituted_package(checked.substituted())
+                    .expect("a required result supplied through an outer call produces Prime");
+            }
+        }
     }
 
     #[test]
@@ -19435,6 +20340,1382 @@ fn generic_last() -> . {
     }
 
     #[test]
+    fn contextual_type_application_requires_a_preceding_value() {
+        for call in [
+            "staged[.]",
+            "let f = staged; f[.]",
+            ".[T][A](x: A) { x }[.]",
+            ".[T] { staged[.] }[.]",
+        ] {
+            let _ = type_diag(&format!(
+                "mod main;
+                 fn staged[T][A](x: A) -> A {{ x }}
+                 fn demo() -> . -> . {{ {call} }}"
+            ));
+        }
+        ok("mod main;
+            fn staged[T][A](x: A) -> A { x }
+            fn supply() -> [T][A] A -> A { staged }
+            fn residual() -> [B] B -> B { staged[.] }
+            fn inferred() -> . -> . { staged[.][_] }
+            fn explicit() -> . -> . { staged[.][.] }
+            fn returned() -> . -> . { supply()[.] }
+            fn spliced() -> . -> . { (().>supply)[.] }");
+    }
+
+    #[test]
+    fn partial_type_placeholder_solves_only_the_written_slot() {
+        let declarations = "mod main;
+            fn pick[T][A](_t: T, x: A) -> A { x }
+            fn supply() -> [T][A] (T & A) -> A { pick }
+            fn needs(_f: [Z] (. & Z) -> Z) { () }";
+        ok(&format!(
+            "{declarations}
+             fn direct() -> [Y] (. & Y) -> Y {{ pick[_] }}
+             fn argument() {{ needs(pick[_]) }}
+             fn returned() -> [Y] (. & Y) -> Y {{ supply()[_] }}
+             fn specialize() -> (. & .) -> . {{ supply()[_] }}
+             fn both() -> (. & .) -> . {{ pick[_][_] }}
+             fn applied() {{ pick[_]((), ()) }}"
+        ));
+        for call in [
+            "fn unsolved() { let f = pick[_]; f((), ()) }",
+            "fn extra() -> (. & .) -> . { pick[_] }",
+            "fn escape() -> [Y] (Y & Y) -> Y { pick[_] }",
+            "fn conflict() -> [Y] (. & Y) -> . { pick[_] }",
+        ] {
+            let _ = type_diag(&format!("{declarations} {call}"));
+        }
+    }
+
+    #[test]
+    fn returned_forall_exposes_outer_slots_to_the_expected_type() {
+        let declarations = "mod main;
+            type Endo = . -> .;
+            fn make[A](_u: .) -> [C] C -> A -> A { .[C](_w: C) { .(x: A) { x } } }
+            fn keep[A](x: A) -> [C] C -> A { .[C](_w: C) { x } }";
+        let source = format!(
+            "{declarations}
+             fn synth() -> . -> Endo {{ make(()) }}
+             fn retain() -> [B] B -> Endo {{ make(()) }}
+             fn pending_poly() -> [B] B -> Endo {{ keep(.(x) {{ x }}) }}"
+        );
+        let package = lowered_control_package(&[("main.kio", &source)]);
+        let (checked, _) = check_retained_success(&package);
+        validate_substituted_package(checked.substituted())
+            .expect("outer slots close before the returned binders escape");
+        check_package_sources(&[
+            "mod helpers; import __comptime__;
+             pure fn cap_impl(_ct: __Comptime__, _a: __Type__, x: __Checked_term__, _b: __Type__, _y: __Checked_term__) -> __Checked_term__ { x }
+             pub macro cap : [A] A -> [B] B -> A { impl cap_impl; };",
+            "mod main; import helpers {macro cap}
+             fn pending() -> [Y] Y -> . -> . { cap(.(x) { x }) }",
+        ])
+        .expect("a whole macro result can determine an earlier operand");
+        for body in [
+            "fn bad() -> [Y] Y -> Y -> Y { make(()) }",
+            "fn bad() -> . -> Endo { let f = make(()); f }",
+            "fn bad() -> [Y] Y -> Endo { keep(.(x) { .(y: .) { y } }) }",
+        ] {
+            let _ = type_diag(&format!("{declarations} {body}"));
+        }
+    }
+
+    #[test]
+    fn natural_marked_result_supplies_its_equality_before_waiting_for_the_domain() {
+        let macros = "mod helpers; import __comptime__;
+             pure fn cap_impl(_ct: __Comptime__, fills: __Fill_ctx__, _s: __Type__, x: __Checked_term__, _a: ., _b: __Type__, _y: __Checked_term__) -> __Checked_term__ & __Fill_ctx__ { (x, fills) }
+             pub macro cap : [S] S -> [A][B] B -> A { impl(fills) cap_impl; };";
+        let main = "mod main; import helpers {macro cap}
+             type Endo = . -> .;
+             fn endo(x: .) -> . { x }
+             fn anchor[T](_f: T -> Endo, _x: T) { () }
+             fn inferred[T][U](_f: T -> U, _x: T) { () }
+             fn staged[T](_f: T -> Endo)(_x: T) { () }";
+        let source = format!(
+            "{main}
+             fn left() {{ anchor(cap(endo)[_][_], ()) }}
+             fn inferred_result() {{ inferred(cap(endo)[_][_], ()) }}
+             fn later() {{ staged(cap(endo)[_][_])(()) }}
+             fn explicit() {{ anchor(cap(endo)[Endo][_], ()) }}"
+        );
+        check_package_sources(&[macros, &source])
+            .expect("a natural result and a later operand can solve separate goals");
+        let _ = package_type_err(&[
+            macros,
+            &format!("{main} fn bad() {{ let f = cap(endo)[_][_]; anchor(f, ()) }}"),
+        ]);
+    }
+
+    #[test]
+    fn marked_residual_type_hole_can_close_from_an_enclosing_sibling() {
+        let macros = "mod helpers; import __comptime__;
+             pure fn cap_impl(_ct: __Comptime__, fills: __Fill_ctx__, _a: __Type__, x: __Checked_term__, _b: __Type__, _y: __Checked_term__) -> __Checked_term__ & __Fill_ctx__ { (x, fills) }
+             pub macro cap : [A] A -> [B] B -> A { impl(fills) cap_impl; };";
+        let main = "mod main; import helpers {macro cap}
+             type Endo = . -> .;
+             fn endo(x: .) -> . { x }
+             fn anchor[T](_f: T -> Endo, _x: T) { () }
+             fn reverse[T](_x: T, _f: T -> Endo) { () }
+             fn staged[T](_f: T -> Endo)(_x: T) { () }";
+        let source = format!(
+            "{main}
+             fn left() {{ anchor(cap(endo)[_], ()) }}
+             fn right() {{ reverse((), cap(endo)[_]) }}
+             fn later() {{ staged(cap(endo)[_])(()) }}
+             fn explicit() {{ anchor(cap(endo)[.], ()) }}"
+        );
+        check_package_sources(&[macros, &source])
+            .expect("a written type hole can remain open in the outer application");
+        for body in [
+            "let f = cap(endo)[_]; anchor(f, ())",
+            "anchor(cap(endo)[.], endo)",
+        ] {
+            let _ = package_type_err(&[macros, &format!("{main} fn bad() {{ {body} }}")]);
+        }
+    }
+
+    #[test]
+    fn returned_layer_supplies_a_pending_callback_parameter() {
+        let macros = "mod helpers; import __comptime__;
+             pure fn cap_impl(_ct: __Comptime__, _a: __Type__, x: __Checked_term__, _b: __Type__, _y: __Checked_term__) -> __Checked_term__ { x }
+             pub macro cap : [A] A -> [B] B -> A { impl cap_impl; };";
+        let declarations = "mod main; import helpers {macro cap}
+             type Endo = . -> .;
+             fn later[A](x: A) -> [B] B -> A { .[B](_y: B) { x } }
+             fn sample() -> [Y] Y -> Endo { .[Y](_y: Y) { .(x: .) { x } } }
+             fn same[T](_x: T, _y: T) { () }
+             fn delayed[T](_x: T)(_y: T) { () }";
+        for name in ["later", "cap"] {
+            let source = format!(
+                "{declarations}
+                 fn direct() -> . -> Endo {{ {name}(.(x) {{ x }}) }}
+                 fn written() -> . -> Endo {{ {name}(.(x) {{ x }})[_] }}
+                 fn left() {{ same({name}(.(x) {{ x }}), sample()) }}
+                 fn right() {{ same(sample(), {name}(.(x) {{ x }})) }}
+                 fn last() {{ delayed(sample())({name}(.(x) {{ x }})) }}"
+            );
+            check_package_sources(&[macros, &source])
+                .expect("the returned stage can constrain an earlier operand");
+            for bad in [
+                format!("fn bad() -> . -> Endo {{ {name}(.(x) {{ .(y: .) {{ y }} }}) }}"),
+                format!("fn bad() {{ same({name}(.(x) {{ x }}), {name}(.(x) {{ x }})) }}"),
+            ] {
+                let _ = package_type_err(&[macros, &format!("{declarations} {bad}")]);
+            }
+        }
+    }
+
+    #[test]
+    fn open_returned_scheme_waits_for_a_complete_sibling() {
+        let declarations = "mod main;
+            type Endo = . -> .;
+            type Poly = [Y] Y -> Endo;
+            fn produce[A]() -> [Y] Y -> A -> A { .[Y](_y: Y) { .(x: A) { x } } }
+            fn sample() -> Poly { .[Y](_y: Y) { .(x: .) { x } } }
+            fn mono(_u: .) -> Endo { .(x: .) { x } }
+            fn same[T](_x: T, _y: T) { () }
+            fn delayed[T](_x: T)(_y: T) { () }";
+        let source = format!(
+            "{declarations}
+             fn left() {{ same(produce(), sample()) }}
+             fn right() {{ same(sample(), produce()) }}
+             fn first() {{ delayed(produce())(sample()) }}
+             fn last() {{ delayed(sample())(produce()) }}
+             fn explicit() {{ same[Poly](produce(), sample()) }}
+             fn specialize() {{ same(produce(), mono) }}
+             fn complete() {{ same(sample(), mono) }}"
+        );
+        let package = lowered_control_package(&[("main.kio", &source)]);
+        let (checked, _) = check_retained_success(&package);
+        validate_substituted_package(checked.substituted())
+            .expect("a sibling can determine either the whole scheme or a monomorphic result");
+        for body in [
+            "same(produce(), produce())",
+            "delayed(produce())(produce())",
+            "same(produce(), ())",
+            "let x = produce(); same(x, sample())",
+        ] {
+            let _ = type_diag(&format!("{declarations} fn bad() {{ {body} }}"));
+        }
+    }
+
+    #[test]
+    fn returned_forall_requires_a_structurally_monomorphic_target() {
+        let declarations = "mod main;
+            type Poly = [B] B -> B;
+            type Higher = Poly -> Poly;
+            fn supply[T](_s: T) -> [A] A -> A { .[A](x: A) { x } }";
+        for call in [
+            "supply[.](())",
+            "().>supply[.]",
+            ".(_x: .) { .[A](y: A) { y } }(())",
+        ] {
+            let _ = type_diag(&format!("{declarations} fn demo() -> Higher {{ {call} }}"));
+        }
+        ok(&format!(
+            "{declarations}
+             fn exact() -> Poly {{ supply[.](()) }}
+             fn mono() -> . -> . {{ supply[.](()) }}
+             fn inferred() -> Higher {{ supply[.](())[_] }}
+             fn explicit() -> Higher {{ supply[.](())[Poly] }}"
+        ));
+    }
+
+    #[test]
+    fn contextual_type_application_rechecks_a_partially_known_target() {
+        let declarations = "mod main;
+            type Poly = [X] X -> X;
+            fn id[T](x: T) -> T { x }
+            fn supply() -> Poly { id }
+            fn fixed() -> [X] X -> Poly { .[X](_x: X) { id } }
+            fn higher(x: Poly) -> Poly { x }
+            fn agree[A](_f: A -> A, _x: A) { () }
+            fn reverse[A](_x: A, _f: A -> A) { () }
+            fn staged[A](_f: A -> A)(_x: A) { () }
+            fn check[A][B](_f: A -> B, _x: A, _y: B) { () }";
+        for body in [
+            "agree(supply(), id)",
+            "reverse(id, supply())",
+            "id.>>agree(supply())",
+            "agree(supply(), higher)",
+            "agree(supply(), (id, ()))",
+            "staged(supply())(id)",
+            "check(fixed(), (), id)",
+            "agree(.(_u: .) { id }(()), .[T](x: T) { x })",
+        ] {
+            let _ = type_diag(&format!("{declarations} fn bad() {{ {body} }}"));
+        }
+        check_package_sources(&[&format!(
+            "{declarations}
+             fn unit() -> [X] X -> . {{ .[X](_x: X) {{ () }} }}
+             fn infer[A](_f: A -> A) {{ () }}
+             fn mono() {{ agree(supply(), ()) }}
+             fn from_result() {{ infer(unit()) }}
+             fn later() {{ staged(supply())(()) }}
+             fn explicit() {{ agree(supply()[Poly], id) }}
+             fn hole() {{ agree(supply()[_], higher) }}
+             fn fixed_hole() {{ check(fixed()[_], (), id) }}"
+        )])
+        .expect("the completed target controls implicit type application");
+    }
+
+    #[test]
+    fn structural_poly_target_cannot_supply_a_macro_binder_through_a_wrapper() {
+        for (fills, result, returned, implementation) in [
+            ("", "__Checked_term__", "pair", "impl"),
+            (
+                "f: __Fill_ctx__,",
+                "__Checked_term__ & __Fill_ctx__",
+                "(pair,f)",
+                "impl(fills)",
+            ),
+        ] {
+            for slot in [".", "__Type__"] {
+                let macros = format!("mod helpers; import __comptime__;
+                    pure fn checked(ct: __Comptime__, {fills} _s: __Type__, x: __Checked_term__, _t: {slot}) -> {result} {{
+                        let pair = __intrinsic_pair__(ct, x, __term_unit__(ct));
+                        {returned}
+                    }}
+                    pub macro wrap : [S] S -> [T] S & T {{ {implementation} checked }}");
+                let header = "mod main; import helpers { macro wrap }
+                    type Poly = [X] X -> X;
+                    fn id[T](x:T) -> T { x }
+                    fn supply() -> Poly { id }
+                    fn same[A](_x:A,_y:A) {()}";
+                for (prefix, call) in [
+                    ("", "wrap(supply())"),
+                    ("let x = supply();", "wrap(x)"),
+                    ("", "wrap[Poly](supply())"),
+                ] {
+                    for expression in [
+                        format!("fn demo() -> Poly & . {{ {prefix} id({call}) }}"),
+                        format!("fn demo() {{ {prefix} same(id({call}), (id, ())) }}"),
+                        format!("fn demo() {{ {prefix} same((id, ()), id({call})) }}"),
+                    ] {
+                        let main = format!("{header} {expression}");
+                        let checked = check_package_sources(&[&macros, &main]);
+                        if slot == "." {
+                            checked.unwrap_or_else(|e| panic!("{macros} {main}: {e:?}"));
+                        } else {
+                            assert!(checked.is_err(), "{macros} {main}");
+                        }
+                        let explicit = main.replace(call, &format!("{call}[_]"));
+                        check_package_sources(&[&macros, &explicit]).unwrap();
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn open_returned_scheme_still_receives_context_through_wrappers() {
+        ok("mod main;
+           fn id[T](x:T) -> T { x }
+           fn same[T](_x:T,_y:T) { () }
+           fn other(_x:.) -> . -> . { .(x:.){x} }
+           fn open[A](_u:.) -> [Y] Y -> A -> A { .[Y](_y:Y) { .(x:A){x} } }
+           fn pair[S](x:S) -> [A] S & (A -> A) { .[A] { (x, .(a:A) {a}) } }
+           host fn unknown[T](_u:.) -> T;
+           fn mono(x:.) { x }
+           fn left() { same(id(open(())), id(other)) }
+           fn right() { same(id(other), id(open(()))) }
+           fn wrapped() { same[. & (. -> .)](id(pair(unknown(()))), ((),mono)) }");
+    }
+
+    #[test]
+    fn peer_comparisons_follow_shared_components_of_an_operand() {
+        let header = "mod main; import macros {macro natural; macro marked}
+            type Poly = [X] X -> X;
+            fn id[T](x:T) -> T {x}
+            fn supply() -> Poly { id }
+            fn mono(x:.) {x}
+            fn both[A][B](a:A,b:B) -> A & B { (a,b) }
+            fn defer[A](a:A) -> . -> A { .(_u:.) {a} }";
+        for source in ["natural(mono)", "marked(mono)"] {
+            for (params, shape, operand) in [
+                ("[A]", "A & .", "(supply(),())"),
+                ("[A]", ". & A", "((),supply())"),
+                ("[A]", "A & A", "(supply(),supply())"),
+                ("[A]", ". -> A", "defer(supply())"),
+                ("[A]", "(. -> A) & .", "(defer(supply()),())"),
+                ("[A][B]", "A & B", "both(supply(), natural(id))"),
+                ("[A][B]", "A & B", "(supply(), natural(id))"),
+            ] {
+                for (args, body) in [
+                    (format!("_p:{shape},_x:A"), format!("{operand},{source}")),
+                    (format!("_x:A,_p:{shape}"), format!("{source},{operand}")),
+                ] {
+                    let main = format!(
+                        "{header}
+                        fn consume{params}({args}) {{ () }}
+                        fn demo() {{ consume({body}) }}"
+                    );
+                    check_package_sources(&[PRE_INPUT_MACROS, &main])
+                        .unwrap_or_else(|e| panic!("{main}: {e:?}"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn peer_comparisons_wait_through_whole_result_wrappers() {
+        for wrapper in ["(@,())", "pair(@)", "defer(@)"] {
+            let first = format!("id({})", wrapper.replace('@', "supply()"));
+            let second = wrapper.replace('@', "mono");
+            let main = format!(
+                "mod main;
+                type Poly = [X] X -> X;
+                fn id[T](x:T) -> T {{ x }}
+                fn supply() -> Poly {{ id }}
+                fn mono(x:.) {{x}}
+                fn pair[A](a:A) -> A & . {{ (a,()) }}
+                fn defer[A](a:A) -> . -> A {{ .(_u:.) {{a}} }}
+                fn same[A](_x:A,_y:A) {{ () }}
+                fn left() {{ same({first}, {second}) }}
+                fn right() {{ same({second}, {first}) }}"
+            );
+            check_package_sources(&[&main]).unwrap_or_else(|e| panic!("{main}: {e:?}"));
+        }
+    }
+
+    #[test]
+    fn peer_comparisons_preserve_an_independent_result_through_an_argument_group() {
+        for source in ["natural", "marked"] {
+            let main = format!(
+                "mod main; import macros {{macro natural; macro marked}}
+                type Poly = [X] X -> X;
+                fn id[T](x:T) -> T {{x}}
+                fn mono(x:.) {{x}}
+                fn first[A][B](a:A,_b:B) -> A {{a}}
+                fn same[A](_x:A,_y:A) {{()}}
+                fn inferred() {{ same(first({source}(id),()),{source}(mono)) }}
+                fn explicit() {{ same[. -> .](first({source}(id),()),{source}(mono)) }}
+                fn reverse() {{ same({source}(mono),first({source}(id),())) }}"
+            );
+            check_package_sources(&[PRE_INPUT_MACROS, &main])
+                .unwrap_or_else(|e| panic!("{main}: {e:?}"));
+        }
+    }
+
+    #[test]
+    fn peer_comparisons_follow_a_rigid_result_through_nested_calls() {
+        ok("mod main;
+            type Poly = [X] X -> X;
+            type Mono = . -> .;
+            fn id[T](x:T) -> T {x}
+            fn supply() -> Poly {id}
+            fn mono(x:.) {x}
+            fn pair[A](a:A) -> A & . {(a,())}
+            fn same[A](_x:A,_y:A) {()}
+            fn direct() -> Mono & . { id(id(pair(supply()))) }
+            fn first() {same(id(id(pair(supply()))),id(id(pair(mono))))}
+            fn second() {same(id(id(pair(mono))),id(id(pair(supply()))))}
+            host type Box[A];
+            host fn box[A](x:A) -> Box[A];
+            fn nominal() -> Box[Mono] { id(box(supply())) }
+            fn abstract[*F](f:[A] A -> F[A]) -> F[Mono] { id(f(supply())) }");
+    }
+
+    #[test]
+    fn peer_comparisons_wait_through_structured_results() {
+        let header = "mod main; import macros {macro natural; macro marked}
+            type Poly = [X] X -> X;
+            fn id[T](x:T) -> T {x}
+            fn supply() -> Poly { id }
+            fn pair[A](x:A) -> A & . { (x,()) }
+            fn fun[A](x:A) -> . -> A { .(_u:.) {x} }
+            fn same[T](_x:T,_y:T) { () }
+            fn mono(x:.) {x}";
+        for source in [
+            "natural(mono)",
+            "marked(mono)",
+            "natural(mono)[_]",
+            "marked(mono)[_]",
+        ] {
+            for wrapper in ["(@,())", "pair(@)", "fun(@)", "id(@)", "pair(id(@))"] {
+                let first = wrapper.replace('@', "supply()");
+                let second = wrapper.replace('@', source);
+                let main = format!(
+                    "{header}
+                    fn left() {{ same({first}, {second}) }}
+                    fn right() {{ same({second}, {first}) }}
+                    fn both() {{ same({first}, {first}) }}
+                    fn keep_inner_poly() {{ same(id(natural(id)), {source}) }}"
+                );
+                check_package_sources(&[PRE_INPUT_MACROS, &main])
+                    .unwrap_or_else(|e| panic!("{main}: {e:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn unrelated_arguments_cannot_supply_an_independent_macros_target() {
+        let header = "mod main; import macros {macro natural; macro marked}
+            type Poly = [X] X -> X;
+            type Mono = . -> .;
+            fn id[T](x:T) -> T {x}
+            fn supply() -> Poly { id }
+            fn first[A][B](x:A,_y:B) -> A { x }
+            fn second[A][B](_x:A,y:B) -> B { y }
+            fn mono(x:.) {x}";
+        ok("mod main;
+            type Poly = [X] X -> X;
+            type Mono = . -> .;
+            fn id[T](x:T) -> T {x}
+            fn supply() -> Poly { id }
+            fn first[A][B](x:A,_y:B) -> A { x }
+            fn second[A][B](_x:A,y:B) -> B { y }
+            fn left() -> Mono { first(match (()) { .(_u:.) { supply() } }, supply()) }
+            fn right() -> Mono { second(supply(), match (()) { .(_u:.) { supply() } }) }");
+        for source in ["natural(id)", "marked(id)"] {
+            for other in ["supply()", "natural(mono)", "marked(mono)"] {
+                let main = format!(
+                    "{header}
+                    fn left() -> Mono {{ first({source}, {other}) }}
+                    fn right() -> Mono {{ second({other}, {source}) }}
+                    fn bound() -> Mono {{ let y = {other}; first({source}, y) }}"
+                );
+                check_package_sources(&[PRE_INPUT_MACROS, &main])
+                    .unwrap_or_else(|e| panic!("{main}: {e:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn returned_scheme_waits_for_synthesizable_siblings_in_either_order() {
+        let header = "mod main; import macros {macro natural; macro marked}
+            type Poly = [X] X -> X;
+            fn id[T](x:T) -> T {x}
+            fn supply() -> Poly { id }
+            fn mono(x:.) { x }
+            fn same[A](_x:A,_y:A) { () }";
+        for call in [
+            "natural(mono)",
+            "marked(mono)",
+            "natural(mono)[_]",
+            "marked(mono)[_]",
+        ] {
+            for peer in [
+                "supply()",
+                "id(supply())",
+                "id(id(supply()))",
+                ".(_x:.) { supply() }(())",
+            ] {
+                let main = format!(
+                    "{header}
+                    fn right() {{ same({peer}, {call}) }}
+                    fn left() {{ same({call}, {peer}) }}"
+                );
+                check_package_sources(&[PRE_INPUT_MACROS, &main])
+                    .unwrap_or_else(|e| panic!("{main}: {e:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn result_head_propagates_through_corresponding_product_components() {
+        let header = "mod main;
+           type Poly = [X] X -> X;
+           type Mono = . -> .;
+           fn id[X](x:X) -> X { x }
+           fn supply() -> Poly { id }
+           fn keep[A](x:A,_u:.) -> A { x }
+           fn right[A][B](_x:A,y:B) -> B { y }
+           fn fork[A](x:A,_y:A) -> A { x }
+           fn pair[A](x:A) -> A & . { (x,()) }
+           host fn project[A](_p:A & .) -> A;";
+        for expr in [
+            "keep((supply(),()),())",
+            "keep(pair(supply()),())",
+            "keep((pair(supply()),()))",
+            "right((),pair(supply()))",
+            "fork(pair(supply()),pair(supply()))",
+            "project(id(pair(pair(supply()))))",
+        ] {
+            let src = format!("{header} fn demo() -> Mono & . {{ {expr} }}");
+            check_package_sources(&[&src]).unwrap_or_else(|e| panic!("{expr}: {e:?}"));
+        }
+        for expr in ["keep(pair(id),())", "let v = pair(supply()); keep(v,())"] {
+            let src = format!("{header} fn demo() -> Mono & . {{ {expr} }}");
+            assert!(check_package_sources(&[&src]).is_err(), "{expr}");
+        }
+        // The Unit argument alone says nothing about the result binder.
+        ok(&format!("{header} fn demo() -> Mono {{ keep(id,()) }}"));
+    }
+
+    #[test]
+    fn result_head_propagates_only_along_matching_type_components() {
+        let header = "mod main;
+           type Poly = [X] X -> X;
+           type Mono = . -> .;
+           fn id[X](x:X) -> X { x }
+           fn supply() -> Poly { id }
+           fn pair[A](x:A) -> A & . { (x,()) }
+           fn via[A](f:. -> A) -> A { f(()) }
+           fn through[A](f:[Y] Y -> A) -> A { f[.](()) }
+           fn poly[A](x:A) -> [X] X -> A { .[X](_y:X){x} }
+           fn ret[A](x:A) -> . -> A { .(_u:.) {x} }
+           host fn discard[A](_f:A -> .) -> A;
+           fn dropper[A](_x:A) -> A -> . { .(_u:A) { () } }
+           host fn alt[A](x:A) -> A | .;
+           host fn read[A](_x:A | .) -> A;
+           host type Box[A];
+           host fn box[A](x:A) -> Box[A];
+           host fn unpack[A](_x:Box[A]) -> A;
+           host fn extract[*F][A](_x:F[A]) -> A;";
+        for (consumer, producer) in [
+            ("via", "ret"),
+            ("through", "poly"),
+            ("discard", "dropper"),
+            ("read", "alt"),
+            ("unpack", "box"),
+            ("extract", "box"),
+        ] {
+            let call = |v| format!("{consumer}({producer}({v}))");
+            let main = format!(
+                "{header}
+                fn direct() -> Mono & . {{ {} }}
+                fn nested() -> Mono & . {{ {} }}
+                fn scheme() -> Mono {{ {} }}
+                fn bare() -> Mono {{ {} }}",
+                call("(supply(),())"),
+                call("pair(supply())"),
+                call("supply()"),
+                call("id")
+            );
+            check_package_sources(&[&main]).unwrap_or_else(|e| panic!("{consumer}: {e:?}"));
+            let closed = format!(
+                "{header} fn demo() -> Mono & . {{ let v = pair(supply()); {} }}",
+                call("v")
+            );
+            assert!(check_package_sources(&[&closed]).is_err(), "{closed}");
+        }
+    }
+
+    #[test]
+    fn independent_macro_result_preserves_rigid_evidence_for_an_open_peer() {
+        for (extra, ret, value, dispatch) in [
+            ("", "__Checked_term__", "v", "impl"),
+            (
+                "fills:__Fill_ctx__,",
+                "(__Checked_term__ & __Fill_ctx__)",
+                "(v, fills)",
+                "impl(fills)",
+            ),
+        ] {
+            for (layout, expected, good, bad) in [
+                (
+                    "B & (B & A)",
+                    "[K](_v:(K & Poly) & ((. & Poly) & K))",
+                    "(((),id),((),id),())",
+                    "(((),id),((),id),id)",
+                ),
+                (
+                    "A & (B & B)",
+                    "[K](_v:K & ((. & Poly) & (K & Poly)))",
+                    "((),((),id),((),id))",
+                    "(id,((),id),((),id))",
+                ),
+                (
+                    "B & (B & (A & ([X] X -> X)))",
+                    "[K](_v:(K & .) & ((. & K) & (K & Poly)))",
+                    "(((),()),((),()),(),id)",
+                    "(((),()),((),()),id,id)",
+                ),
+                (
+                    "(. & B) & (A & ([X] X -> X))",
+                    "[K](_v:K & (. & Poly))",
+                    "(((),()),(),id)",
+                    "(((),()),id,id)",
+                ),
+                (
+                    "A & ((. & B) & ([X] X -> X))",
+                    "[K](_v:. & (K & Poly))",
+                    "((),((),()),id)",
+                    "(id,((),()),id)",
+                ),
+                (
+                    "B & (A & (B & ([X] X -> X)))",
+                    "[K](_v:K & (K & (. & Poly)))",
+                    "((),(),(),id)",
+                    "((),id,(),id)",
+                ),
+                (
+                    "(. & B) & ((A & B) & (B & ([X] X -> X)))",
+                    "[K](_v:K & (K & (. & Poly)))",
+                    "(((),()),(((),()),(),id))",
+                    "(((),()),((id,()),(),id))",
+                ),
+                (
+                    "(. & B) & ((A & .) & ([X] X -> X))",
+                    "[K](_v:K & (K & Poly))",
+                    "(((),()),(((),()),id))",
+                    "(((),()),((id,()),id))",
+                ),
+                (
+                    "(A & .) & ((. & B) & ([X] X -> X))",
+                    "[K](_v:K & (K & Poly))",
+                    "(((),()),(((),()),id))",
+                    "((id,()),(((),()),id))",
+                ),
+                (
+                    "Box[B] & A",
+                    "[*F](_v:F[Poly] & F[.])",
+                    "(wrap(id),wrap(()))",
+                    "(wrap(id),wrap(id))",
+                ),
+                (
+                    ". & (A & B)",
+                    "[K](_v:K & (K & Poly))",
+                    "((),(),id)",
+                    "((),id,id)",
+                ),
+                (
+                    "A & (. & B)",
+                    "[K](_v:K & (K & Poly))",
+                    "((),(),id)",
+                    "((),id,id)",
+                ),
+            ] {
+                let macros = format!("mod helpers; import __comptime__;
+                    pure fn keep(_ct:__Comptime__,{extra}_s:__Type__,v:__Checked_term__,_a:__Type__,_b:.) -> {ret} {{ {value} }}
+                    pub host type Box[T];
+                    pub macro fixed : [S] S -> [A][B] {layout} {{ {dispatch} keep }}");
+                let header = format!(
+                    "mod main; import helpers {{macro fixed; type Box}}
+                    type Poly = [X] X -> X;
+                    fn id[X](x:X) -> X {{ x }}
+                    host fn wrap[T](x:T) -> Box[T];
+                    fn join{expected}{{()}}"
+                );
+                let good = format!("{header} fn demo() {{ join(fixed({good})) }}");
+                check_package_sources(&[&macros, &good])
+                    .unwrap_or_else(|e| panic!("{dispatch} {layout}: {e:?}"));
+                let bad = format!("{header} fn demo() {{ join(fixed({bad})) }}");
+                assert!(check_package_sources(&[&macros, &bad]).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn independent_macro_result_waits_for_projected_sibling() {
+        let macros = "mod helpers; import __comptime__;
+            pure fn keep(_ct:__Comptime__,_s:__Type__,v:__Checked_term__,_t:.) -> __Checked_term__ { v }
+            pub macro natural : [S] S -> [T] T { impl keep }
+            pure fn plain(_ct:__Comptime__,_s:__Type__,v:__Checked_term__,_a:__Type__,_b:.) -> __Checked_term__ { v }
+            pub macro mixed : [S] S -> [A][B] A & B { impl plain }
+            pub macro late : [S] S -> [*F][B] F[B] { impl plain }
+            pure fn marked(_ct:__Comptime__,fills:__Fill_ctx__,_s:__Type__,v:__Checked_term__,_a:__Type__,_b:.) -> (__Checked_term__ & __Fill_ctx__) { (v,fills) }
+            pub macro mixed_fill : [S] S -> [A][B] A & B { impl(fills) marked }
+            pub macro late_fill : [S] S -> [*F][B] F[B] { impl(fills) marked }";
+        let header = "mod main; import helpers {macro natural; macro mixed; macro mixed_fill; macro late; macro late_fill}
+            type Poly = [X] X -> X;
+            fn id[X](x:X) -> X { x }
+            host type Map[K][V];
+            host fn map[K][V](_k:K,_v:V) -> Map[K][V];
+            fn first_pair[K](_v:K & Poly,_x:K){()}
+            fn last_pair[K](_x:K,_v:K & Poly){()}
+            fn first_map[K](_v:Map[K][Poly],_x:K){()}
+            fn last_map[K](_x:K,_v:Map[K][Poly]){()}";
+        for mode in ["", "_fill"] {
+            for (kind, name, ctor) in [("pair", "mixed", ""), ("map", "late", "map")] {
+                for value in ["()", "id"] {
+                    let projected = format!("{name}{mode}({ctor}({value},id))");
+                    for expr in [
+                        format!("first_{kind}({projected},natural({value}))"),
+                        format!("last_{kind}(natural({value}),{projected})"),
+                    ] {
+                        let main = format!("{header} fn demo() {{ {expr} }}");
+                        let result = check_package_sources(&[macros, &main]);
+                        if value == "()" {
+                            result.unwrap_or_else(|e| panic!("{expr}: {e:?}"));
+                        } else {
+                            assert!(result.is_err(), "{expr}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn independent_macro_result_waits_for_an_argument_from_a_later_call() {
+        let mut failures = Vec::new();
+        for (dispatch, extra, ret, same) in [
+            ("impl", "", "__Checked_term__", "v"),
+            (
+                "impl(fills)",
+                "fills:__Fill_ctx__,",
+                "(__Checked_term__ & __Fill_ctx__)",
+                "(v,fills)",
+            ),
+        ] {
+            let macros = format!("mod helpers; import __comptime__;
+                pure fn keep(_ct:__Comptime__,{extra}_s:__Type__,_t:__Type__,v:__Checked_term__,_b:.) -> {ret} {{ {same} }}
+                pub macro pair : [S][T] (S & T) -> [B] S & B {{ {dispatch} keep }}
+                pure fn project(_ct:__Comptime__,{extra}_s:__Type__,v:__Checked_term__,_b:.) -> {ret} {{ {same} }}
+                pub macro source : [S] S -> [B] B {{ {dispatch} project }}");
+            let header = "mod main; import helpers {macro pair; macro source}
+                type Poly = [X] X -> X;
+                fn id[X](x:X) -> X {x}
+                host fn make[A]() -> A;
+                fn call[K](_p:K & Poly,_q:K){()}
+                fn swap[K](_q:K,_p:K & Poly){()}
+                fn unit(x:.) {x}";
+            for value in [".(_u:.){make()}", "make()", ".(_u:.){()}", ".x.{x1}"] {
+                for expr in [
+                    format!("call(pair({value},id),source(unit))"),
+                    format!("swap(source(unit),pair({value},id))"),
+                ] {
+                    let demo = format!("{header} fn demo() {{ {expr} }}");
+                    if let Err(e) = check_package_sources(&[&macros, &demo]) {
+                        failures.push(format!("{dispatch} {expr}: {e:?}"));
+                    }
+                }
+            }
+            for suffix in ["[Poly]", "[_]"] {
+                let pair = format!("pair(.(_u:.){{make()}},id){suffix}");
+                for expr in [
+                    format!("call({pair},source(unit))"),
+                    format!("swap(source(unit),{pair})"),
+                ] {
+                    let demo = format!("{header} fn demo() {{ {expr} }}");
+                    if let Err(e) = check_package_sources(&[&macros, &demo]) {
+                        failures.push(format!("{dispatch} {expr}: {e:?}"));
+                    }
+                }
+                for expr in [
+                    format!("call({pair},make())"),
+                    format!("swap(make(),{pair})"),
+                    format!("call(pair(.(_u:.){{id}},id){suffix},source(unit))"),
+                ] {
+                    let demo = format!("{header} fn demo() {{ {expr} }}");
+                    assert!(
+                        check_package_sources(&[&macros, &demo]).is_err(),
+                        "{dispatch} {expr}"
+                    );
+                }
+            }
+            for expr in [
+                "call(pair(make(),id),make())",
+                "swap(make(),pair(make(),id))",
+                "call(pair(.(_u:.){id},id),source(unit))",
+                "call(pair(make(),()),source(unit))",
+            ] {
+                let demo = format!("{header} fn demo() {{ {expr} }}");
+                assert!(
+                    check_package_sources(&[&macros, &demo]).is_err(),
+                    "{dispatch} {expr}"
+                );
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn independent_macro_result_directs_earlier_lambda_inputs() {
+        let header = "mod main; import helpers { macro pair; macro revpair; macro with_unit }
+            type Poly = [X] X -> X;
+            fn id[X](x:X) -> X { x }
+            host fn make[A]() -> A;
+            fn first(_v:(. -> .) & Poly){()}
+            fn second(_v:Poly & (. -> .)){()}
+            fn third(_v:(. -> Poly) & .){()}";
+        let mut failed = Vec::new();
+        for (dispatch, extra, ret, same, same_unit) in [
+            (
+                "impl",
+                "",
+                "__Checked_term__",
+                "v",
+                "__intrinsic_pair__(ct,v,__term_unit__(ct))",
+            ),
+            (
+                "impl(fills)",
+                "fills:__Fill_ctx__,",
+                "(__Checked_term__ & __Fill_ctx__)",
+                "(v,fills)",
+                "(__intrinsic_pair__(ct,v,__term_unit__(ct)),fills)",
+            ),
+        ] {
+            let macros = format!("mod helpers; import __comptime__;
+                pure fn keep(_ct:__Comptime__,{extra}_s:__Type__,_t:__Type__,v:__Checked_term__,_b:.) -> {ret} {{ {same} }}
+                pub macro pair : [S][T] (S & T) -> [B] S & B {{ {dispatch} keep }}
+                pub macro revpair : [S][T] (T & S) -> [B] B & S {{ {dispatch} keep }}
+                pure fn two(ct:__Comptime__,{extra}_s:__Type__,v:__Checked_term__,_b:.) -> {ret} {{ {same_unit} }}
+                pub macro with_unit : [S] S -> [B] S & B {{ {dispatch} two }}");
+            for expr in [
+                "first(pair[. -> .](.(_u:.){make()},id))",
+                "first(pair(.(_u:.){make()},id))",
+                "second(revpair(id,.(_u:.){make()}))",
+                "third(with_unit(.(_u:.){make()}))",
+            ] {
+                let demo = format!("{header} fn demo() {{ {expr} }}");
+                if let Err(e) = check_package_sources(&[&macros, &demo]) {
+                    failed.push(format!("{dispatch} {expr}: {e:?}"));
+                }
+            }
+            for expr in [
+                "first(pair(.(_u:.){id},id))",
+                "second(revpair(id,.(_u:.){id}))",
+                "first(pair(.(_u:.){make()},()))",
+                "third(with_unit(.(_u:.){()}))",
+            ] {
+                let demo = format!("{header} fn demo() {{ {expr} }}");
+                assert!(
+                    check_package_sources(&[&macros, &demo]).is_err(),
+                    "{dispatch} {expr}"
+                );
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    #[test]
+    fn independent_macro_result_preserves_public_input_equations() {
+        let macros = "mod helpers; import __comptime__;
+            pure fn pair_impl(ct:__Comptime__,_s:__Type__,v:__Checked_term__,_t:.) -> __Checked_term__ { __intrinsic_pair__(ct,v,__term_unit__(ct)) }
+            pub macro pair : [S] S -> [T] S & T { impl pair_impl }
+            pure fn early_impl(_ct:__Comptime__,_a:__Type__,_s:__Type__,v:__Checked_term__,_b:.) -> __Checked_term__ { v }
+            pub macro early : [A][S] S -> [B] A & B { impl early_impl }
+            pub macro nested : [A][S] S -> [B] (([X] X -> (A & B)) & .) { impl early_impl }
+            pure fn nested_impl(_ct:__Comptime__,fills:__Fill_ctx__,_a:__Type__,_s:__Type__,v:__Checked_term__,_b:.) -> (__Checked_term__ & __Fill_ctx__) { (v,fills) }
+            pub macro nested_fill : [A][S] S -> [B] (([X] X -> (A & B)) & .) { impl(fills) nested_impl }
+            pub type First[X][Y] = X;
+            pub macro via_alias : [A][S] S -> [B] First[A][B] & B { impl early_impl }
+            pure fn mixed_impl(_ct:__Comptime__,_s:__Type__,v:__Checked_term__,_a:__Type__,_b:.) -> __Checked_term__ { v }
+            pub macro mixed : [S] S -> [A][B] A & B { impl mixed_impl }
+            pub macro higher : [*F][S] S -> [B] F[B] { impl early_impl }
+            pub macro late : [S] S -> [*F][B] F[B] { impl mixed_impl }
+            pure fn late_impl(_ct:__Comptime__,fills:__Fill_ctx__,_s:__Type__,v:__Checked_term__,_f:__Type__,_b:.) -> (__Checked_term__ & __Fill_ctx__) { (v,fills) }
+            pub macro late_fill : [S] S -> [*F][B] F[B] { impl(fills) late_impl }";
+        let header =
+            "mod main; import helpers {macro pair; macro early; macro via_alias; macro mixed; macro higher; macro late; macro late_fill; macro nested; macro nested_fill}
+            type Poly = [X] X -> X;
+            fn id[X](x:X) -> X { x }
+            host fn make[A]() -> A;
+            fn take(_x:Poly & .) { () }
+            fn second(_x:. & Poly) { () }
+            host type Box[A];
+            host fn wrap[A](x:A) -> Box[A];
+            fn check_box(_v:Box[Poly]){()}
+            host type Map[A][B];
+            host fn map[A][B](x:A,y:B) -> Map[A][B];
+            type Held = ([Y] Y -> (. & Poly)) & .;
+            host fn get() -> ([Z] Z -> (. & ([W] W -> W))) & .;
+            fn hold(_v:Held){()}
+            fn depend[X](x:X) -> X & . { (x,()) }
+            fn escape(_v:([Y] Y -> (Y & .)) & .){()}
+            fn check_map(_v:Map[.][Poly]){()}
+            fn other_map(_v:Map[Poly][.]){()}
+            fn first[A](_p:A & .,_x:A){()}
+            fn last[A](_x:A,_p:A & .){()}
+            fn same[T](_x:T,_y:T){()}";
+        for expr in [
+            "take(pair(make()))",
+            "take(early((id,())))",
+            "check_box(higher[Box][_](wrap(id)))",
+            "check_box(higher(wrap(id)))",
+            "hold(nested(get()))",
+            "hold(nested_fill(get()))",
+            "check_box(late(wrap(id))[Box][_])",
+            "check_box(late(wrap(id)))",
+            "check_box(late_fill(wrap(id)))",
+            "check_map(late(map((),id)))",
+            "other_map(late(map(id,()))[Map[Poly]][_])",
+            "take(via_alias((id,())))",
+            "second(mixed(((),id)))",
+            "same(mixed(((),id)),((),id))",
+            "same(((),id),mixed(((),id)))",
+            "same(mixed((id,()))[Poly][_],(id,()))",
+        ] {
+            let main = format!("{header} fn demo() {{ {expr} }}");
+            check_package_sources(&[macros, &main]).unwrap_or_else(|e| panic!("{expr}: {e:?}"));
+        }
+        for expr in [
+            "first(mixed((id,())),id)",
+            "other_map(late(map(id,())))",
+            "other_map(late_fill(map(id,())))",
+            "escape(nested((depend,())))",
+            "escape(nested_fill((depend,())))",
+            "last(id,mixed((id,())))",
+            "take(mixed((id,())))",
+            "same(mixed((id,())),(id,()))",
+            "same((id,()),mixed((id,())))",
+        ] {
+            let bad = format!("{header} fn demo() {{ {expr} }}");
+            let Err(error) = check_package_sources(&[macros, &bad]) else {
+                panic!("{expr}")
+            };
+            assert!(
+                !format!("{error:?}").contains("__alpha__"),
+                "{expr}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn marked_callback_uses_a_later_siblings_closed_result() {
+        let macros = "mod helpers; import __comptime__;
+            pure fn mark(_ct:__Comptime__,f:__Fill_ctx__,_s:__Type__,x:__Checked_term__) -> (__Checked_term__ & __Fill_ctx__) { (x,f) }
+            pub macro marked : [S] S -> S { impl(fills) mark }";
+        let header = "mod main; import helpers {macro marked}
+            fn mono(x:.) {x}
+            host fn make[A]() -> A;
+            fn same[A](_x:A,_y:A) { () }";
+        for other in ["mono", "marked(.(_u:.){()})"] {
+            let main = format!(
+                "{header}
+                fn left() {{ same(marked(.(_u:.){{make()}}),{other}) }}
+                fn right() {{ same({other},marked(.(_u:.){{make()}})) }}"
+            );
+            check_package_sources(&[macros, &main]).unwrap_or_else(|e| panic!("{other}: {e:?}"));
+        }
+    }
+
+    #[test]
+    fn explicit_macro_result_does_not_apply_an_inner_returned_binder() {
+        let macros = "mod helpers; import __comptime__;
+            pure fn run_impl(c:__Comptime__,f:__Fill_ctx__,s:__Type__,x:__Checked_term__,_t:.) -> (__Checked_term__ & __Fill_ctx__) {
+              (__term_call__(c,__term_type__(c,x),x,__term_unit__(c)), __fill_result__(c,f,s))
+            }
+            pub macro run : [S] (. -> S) -> [T] T { impl(fills) run_impl }
+            pure fn required_impl(_c:__Comptime__,_s:__Type__,x:__Checked_term__,_t:__Type__) -> __Checked_term__ { x }
+            pub macro required : [S] S -> [T] T { impl required_impl }";
+        let header = "mod main; import helpers {macro run; macro required}
+            type Poly = [X] X -> X;
+            fn id[X](x:X) -> X { x }
+            host fn make[A]() -> A;
+            fn take(_f:Poly) { () }";
+        for value in [
+            "make()",
+            "id",
+            "required(id)[_]",
+            "required(id)[Poly]",
+            "required(id)",
+        ] {
+            for outer in ["[_]", "[Poly]"] {
+                let expr = format!("take(run(.(_u:.) {{ {value} }}){outer})");
+                let main = format!("{header} fn demo() {{ {expr} }}");
+                let checked = check_package_sources(&[macros, &main]);
+                if value == "required(id)" {
+                    assert!(checked.is_err(), "accepted {expr}");
+                } else {
+                    checked.unwrap_or_else(|e| panic!("{expr}: {e:?}"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn retained_result_evidence_through_ordinary_operands() {
+        let header = "mod main;
+            type Mono = . -> .;
+            fn id[X](x:X) -> X {x}
+            fn supply() -> [X] X -> X {id}
+            fn mono(x:.) {x}
+            fn cb[A](_x:. -> A,_y:. -> A) {()}
+            fn same[A](_x:A,_y:A) {()}
+            fn both[A][B](a:A,b:B) -> A & B { (a,b) }
+            fn func[A][B](_a:A,b:B) -> A -> B { .(_x:A){b} }
+            fn pair[A](v:A) -> A & . {(v,())}";
+        let mut failures = Vec::new();
+        for body in [
+            "fn demo() { same(.(_x:.){supply()}, .(_x:.){mono}) }",
+            "fn demo() { same(.(_x:.){mono}, .(_x:.){supply()}) }",
+            "fn demo() { same((supply(),mono), (mono,supply())) }",
+            "fn demo() { same((mono,supply()), (supply(),mono)) }",
+            "fn demo() { same(both(supply(),mono), both(mono,supply())) }",
+            "fn demo() { same(func(supply(),mono), func(mono,supply())) }",
+            "fn demo() { same(func(mono,supply()), func(supply(),mono)) }",
+            "fn demo() { same(id((id,supply())), (supply(),mono)) }",
+            "fn demo() { cb(.(_u:.){(id,supply())},.(_u:.){(supply(),mono)}) }",
+            "fn demo() { cb(.(_u:.){let _v=(); (id,supply())},.(_u:.){let _w=(); (supply(),mono)}) }",
+            "fn demo() { cb(.(_u:.){(); (supply(),mono)},.(_u:.){(); (id,supply())}) }",
+            "fn demo() { same(.(_u:.){(); (mono,supply())},.(_u:.){let _w=(); (supply(),mono)}) }",
+            "fn demo() { same(.(_u:.){let _w=(); (supply(),mono)},.(_u:.){(); (mono,supply())}) }",
+            "fn demo() { cb(.(_u:.){(supply(),mono)},.(_u:.){(id,supply())}) }",
+            "fn demo() { same(.(_u:.){(id,supply())},.(_u:.){(supply(),mono)}) }",
+            "fn demo() { same(.(_u:.){(supply(),mono)},.(_u:.){(id,supply())}) }",
+            "fn demo() { same(.(_u:.){(supply(),mono)},.(_u:.){(mono,supply())}) }",
+            "fn demo() { same(.(_u:.){(mono,supply())},.(_u:.){(supply(),mono)}) }",
+            "fn demo() { same(((id,supply()),()),((supply(),mono),())) }",
+            "fn demo() { same(((supply(),mono),()),((id,supply()),())) }",
+            "fn demo() { same(((),(id,supply())),((),(supply(),mono))) }",
+            "fn demo() { same(((),(supply(),mono)),((),(id,supply()))) }",
+            "fn demo() { same((supply(),mono), id((id,supply()))) }",
+            "fn demo() { same(id(both(supply(),mono)), both(mono,supply())) }",
+            "fn demo() { same(both(mono,supply()), id(both(supply(),mono))) }",
+            "fn demo() { same(id(id(both(supply(),mono))), id(both(mono,supply()))) }",
+            "fn demo() { same(.(_x:.){.(_u:.){supply()}},.(_x:.){.(_u:.){mono}}) }",
+            "fn demo() { same(.(_x:.){.(_u:.){mono}},.(_x:.){.(_u:.){supply()}}) }",
+            "fn demo() -> Mono & . { id(id(pair)(supply())) }",
+            "fn demo() -> Mono & . { id(.(_u:.) {pair}(())(supply())) }",
+        ] {
+            if let Err(error) = check_package_sources(&[&format!("{header} {body}")]) {
+                failures.push(format!("{body}: {:?}", error));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn retained_result_evidence_through_successive_applications() {
+        let base = "mod main;
+            type Poly = [X] X -> X;
+            type Mono = . -> .;
+            host fn get[A]() -> [T] T;
+            fn mono(x:.) { x }
+            fn same[A](_a:A,_b:A) {()}";
+        for test in [
+            "fn use(f:. -> [T] T) -> Mono { f(())[Poly][.] }",
+            "fn use(f:. -> [T] T) -> Mono { f(())[Poly] }",
+            "fn use() -> Mono { get[.]()[Poly] }",
+            "fn use() { same(get[.]()[Poly],mono) }",
+            "fn use() { same(mono,get[.]()[Poly]) }",
+            "fn use(f:. -> [T] T) { f(())[Mono](()) }",
+            "fn use(f:. -> [T] T) { f(())[Poly][.](()) }",
+            "fn use(f:. -> [T] T) -> . & . { f(())[Poly][. & .]((), ()) }",
+            "fn use(f:. -> [T] T) -> Mono { f(())[[A] A][Poly][.] }",
+        ] {
+            let main = format!("{base} {test}");
+            let result = check_package_sources(&[&main]);
+            assert!(result.is_ok(), "{test}: {:?}", result.err());
+        }
+    }
+
+    #[test]
+    fn retained_result_evidence_through_a_fill_respects_written_slots() {
+        let macros = "mod helpers; import __comptime__;
+            pure fn fill_impl(ct:__Comptime__, fills:__Fill_ctx__, source:__Type__, value:__Checked_term__, _target:.) -> (__Checked_term__ & __Fill_ctx__) {
+                (value,__fill_result__(ct,fills,source))
+            }
+            pub macro fill : [S] S -> [T] T { impl(fills) fill_impl }";
+        let header = "mod main; import helpers {macro fill}
+            type Poly = [X] X -> X;
+            fn id[X](x:X) -> X {x}
+            host fn make[A]() -> A;
+            fn consume[K](_x:. -> K, _y:K) {()}
+            fn reverse[K](_y:K,_x:. -> K) {()}
+            fn same[K](_x:K,_y:K) {()}
+            fn mono(x:.) {x}
+            fn supply() -> . -> Poly { .(_u:.) {id} }";
+        let mut failures = Vec::new();
+        for expr in [
+            "consume(id(fill(.(_u:.){make()})),mono)",
+            "consume[. -> .](id(fill(.(_u:.){make()})),mono)",
+            "reverse(mono,id(fill(.(_u:.){make()})))",
+        ] {
+            let main = format!("{header} fn demo() {{ {expr} }}");
+            if let Err(error) = check_package_sources(&[macros, &main]) {
+                failures.push(format!("{expr}: {error:?}"));
+            }
+        }
+        for context in ["", "[Poly]"] {
+            for (value, slot, accept) in [
+                ("make()", "", false),
+                ("make()", "[_]", true),
+                ("id", "", true),
+            ] {
+                let arg = format!("fill(.(_u:.){{{value}}}){slot}");
+                for expr in [
+                    format!("consume{context}({arg},id)"),
+                    format!("reverse{context}(id,{arg})"),
+                    format!(
+                        "same{}({arg},supply())",
+                        if context.is_empty() {
+                            ""
+                        } else {
+                            "[. -> Poly]"
+                        }
+                    ),
+                    format!(
+                        "same{}(supply(),{arg})",
+                        if context.is_empty() {
+                            ""
+                        } else {
+                            "[. -> Poly]"
+                        }
+                    ),
+                ] {
+                    let main = format!("{header} fn demo() {{ {expr} }}");
+                    let checked = check_package_sources(&[macros, &main]);
+                    if checked.is_ok() != accept {
+                        failures.push(format!(
+                            "{expr}: expected {accept}, error {:?}",
+                            checked.err()
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn retained_result_evidence_through_polymorphic_macro_results() {
+        for (fills, result, returned, implementation) in [
+            ("", "__Checked_term__", "x", "impl"),
+            (
+                "f: __Fill_ctx__,",
+                "__Checked_term__ & __Fill_ctx__",
+                "(x,f)",
+                "impl(fills)",
+            ),
+        ] {
+            let macros = format!("mod helpers; import __comptime__;
+                pure fn from_value(_ct: __Comptime__, {fills} _s: __Type__, x: __Checked_term__, _t: .) -> {result} {{ {returned} }}
+                pub macro natural : [S] S -> [T] T {{ {implementation} from_value }}");
+            let header = "mod main; import helpers {macro natural}
+                type Poly = [X] X -> X;
+                fn id[T](x:T) -> T { x }
+                fn mono(x:.) {x}
+                fn same[A](_x:A, _y:A) { () }";
+            for args in [
+                "natural(mono), natural(id)[Poly]",
+                "natural(id)[Poly], natural(mono)",
+            ] {
+                let main = format!("{header} fn demo() {{ same({args}) }}");
+                check_package_sources(&[&macros, &main])
+                    .unwrap_or_else(|e| panic!("{main}: {e:?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn independent_fill_result_keeps_polymorphic_context_out_of_the_input() {
+        let macros = "mod helpers; import __comptime__;
+            pure fn fill_impl(ct:__Comptime__, fills:__Fill_ctx__, source:__Type__, value:__Checked_term__, _target:.) -> (__Checked_term__ & __Fill_ctx__) {
+                (value,__fill_result__(ct,fills,source))
+            }
+            pub macro fill : [S] S -> [T] T { impl(fills) fill_impl }
+            pure fn check_impl(_ct:__Comptime__, _s:__Type__, x:__Checked_term__, _t:__Type__) -> __Checked_term__ { x }
+            pub macro required : [S] S -> [T] T { impl check_impl }";
+        let header = "mod main; import helpers {macro fill; macro required}
+            type Poly = [X] X -> X;
+            fn id[X](x:X) -> X { x }
+            host fn make[A]() -> A;
+            fn take(_f:. -> Poly) { () }";
+        for (value, valid) in [("id", true), ("make()", false), ("required(id)", false)] {
+            let call = format!("fill(.(_u:.) {{ {value} }})");
+            for expr in [format!("let f={call}; take(f)"), format!("take({call})")] {
+                let main = format!("{header} fn demo() {{ {expr} }}");
+                let checked = check_package_sources(&[macros, &main]);
+                if valid {
+                    checked.unwrap_or_else(|e| panic!("{expr}: {e:?}"));
+                } else {
+                    assert!(checked.is_err(), "accepted {expr}");
+                }
+            }
+        }
+        check_package_sources(&[
+            macros,
+            &format!("{header} fn explicit() {{ take(fill(.(_u:.) {{ make() }})[_]) }}"),
+        ])
+        .unwrap();
+    }
+
+    #[test]
+    fn independent_macro_result_can_supply_a_whole_polymorphic_operand() {
+        let macros = "mod helpers; import __comptime__;
+            pure fn expand(_ct: __Comptime__, _s: __Type__, value: __Checked_term__, _t: .) -> __Checked_term__ { value }
+            pub macro keep : [S] S -> [T] T { impl expand }";
+        let header = "mod main; import helpers {macro keep}
+            type Poly = [X] X -> X;
+            fn id[X](x:X) -> X { x }
+            fn take(f: Poly) { f[.](()) }";
+        for expr in [
+            "take(id)",
+            "let f = keep(id); take(f)",
+            "take(keep(id)[_])",
+            "take(keep(id))",
+        ] {
+            let main = format!("{header} fn demo() {{ {expr} }}");
+            check_package_sources(&[macros, &main]).unwrap_or_else(|e| panic!("{expr}: {e:?}"));
+        }
+        for expr in ["take(keep(()))", "take(keep(id[.]))"] {
+            let main = format!("{header} fn demo() {{ {expr} }}");
+            assert!(check_package_sources(&[macros, &main]).is_err(), "{expr}");
+        }
+    }
+
+    #[test]
+    fn required_macro_cannot_specialize_to_a_siblings_polymorphic_result() {
+        for (fills, result, returned, implementation) in [
+            ("", "__Checked_term__", "x", "impl"),
+            (
+                "f: __Fill_ctx__,",
+                "__Checked_term__ & __Fill_ctx__",
+                "(x,f)",
+                "impl(fills)",
+            ),
+        ] {
+            let macros = format!("mod helpers; import __comptime__;
+                pure fn checked(_ct: __Comptime__, {fills} _s: __Type__, x: __Checked_term__, _t: __Type__) -> {result} {{ {returned} }}
+                pub macro required : [S] S -> [T] T {{ {implementation} checked }}");
+            let header = "mod main; import helpers {macro required}
+                type Poly = [X] X -> X;
+                fn id[T](x:T) -> T { x }
+                fn supply() -> Poly { id }
+                fn same[A](_x:A, _y:A) { () }";
+            let both = format!("{macros}
+                pure fn from_value(_ct: __Comptime__, {fills} _s: __Type__, x: __Checked_term__, _t: .) -> {result} {{ {returned} }}
+                pub macro natural : [S] S -> [T] T {{ {implementation} from_value }}");
+            for args in [
+                "natural(supply()), required(id)[Poly]",
+                "required(id)[Poly], natural(supply())",
+            ] {
+                let main = format!("{header} fn demo() {{ same({args}) }}")
+                    .replace("macro required}", "macro required; macro natural}");
+                check_package_sources(&[&both, &main]).unwrap_or_else(|e| panic!("{main}: {e:?}"));
+                check_package_sources(&[
+                    &both,
+                    &main.replace("natural(supply())", "natural(supply())[_]"),
+                ])
+                .unwrap();
+            }
+            for args in ["supply(), required(id)", "required(id), supply()"] {
+                for types in ["", "[Poly]"] {
+                    let main = format!("{header} fn demo() {{ same{types}({args}) }}");
+                    assert!(
+                        check_package_sources(&[&macros, &main]).is_err(),
+                        "{macros} {main}"
+                    );
+                    let explicit = main.replace("required(id)", "required(id)[_]");
+                    check_package_sources(&[&macros, &explicit]).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn macro_contextual_type_application_checks_the_completed_target() {
+        let macros = "mod helpers; import __comptime__;
+            pure fn run_impl(_ct: __Comptime__, _u: __Checked_term__, _a: __Type__, x: __Checked_term__) -> __Checked_term__ { x }
+            pub macro run : . -> [A] A -> A { impl run_impl; };
+            pure fn result_impl(_ct: __Comptime__, _s: __Type__, x: __Checked_term__, _a: __Type__) -> __Checked_term__ { x }
+            pub macro result : [S] S -> [A] A { impl result_impl; };
+            pure fn natural_impl(_ct: __Comptime__, _s: __Type__, x: __Checked_term__, _a: .) -> __Checked_term__ { x }
+            pub macro natural : [S] S -> [A] A { impl natural_impl; };";
+        let main = "mod main; import helpers {macro run; macro result; macro natural}
+            type Poly = [X] X -> X;
+            fn id[T](x: T) -> T { x }
+            fn higher(x: Poly) -> Poly { x }
+            fn agree[A](_f: A -> A, _x: A) { () }";
+        for (call, sibling, independent) in [
+            ("result(id)", "id", false),
+            ("natural(id)", "id", true),
+            ("result(higher)", "higher", false),
+            ("natural(higher)", "higher", true),
+        ] {
+            let pair = |first: &str, second: &str| {
+                format!(
+                    "{main} fn same[T](_x:T, _y:T) {{ () }} fn demo() {{ same({first}, {second}) }}"
+                )
+            };
+            let explicit = format!("{call}[_]");
+            for reversed in [false, true] {
+                let args = |source: &str| {
+                    if reversed {
+                        pair(sibling, source)
+                    } else {
+                        pair(source, sibling)
+                    }
+                };
+                let implicit = check_package_sources(&[macros, &args(call)]);
+                if independent {
+                    implicit.unwrap_or_else(|e| panic!("{}: {e:?}", args(call)));
+                } else {
+                    assert!(implicit.is_err(), "{}", args(call));
+                }
+                check_package_sources(&[macros, &args(&explicit)]).unwrap();
+            }
+        }
+        check_package_sources(&[
+            macros,
+            &format!("{main} fn independent() {{ agree(natural(higher), id) }}"),
+        ])
+        .unwrap();
+        for source in ["run()", "result(higher)"] {
+            let _ = package_type_err(&[
+                macros,
+                &format!("{main} fn bad() {{ agree({source}, id) }}"),
+            ]);
+            check_package_sources(&[
+                macros,
+                &format!("{main} fn good() {{ agree({source}[_], id) }}"),
+            ])
+            .expect("a written hole permits an exact polymorphic solution");
+        }
+    }
+
+    #[test]
+    fn contextual_macro_type_arguments_complete_the_returned_layer() {
+        let macros = "mod helpers; import __comptime__;
+            pure fn keep_impl(_ct: __Comptime__, _t: __Type__, _a: __Type__, x: __Checked_term__) -> __Checked_term__ { x }
+            pub macro keep : [T][A] A -> A { impl keep_impl; };
+            pure fn project_impl(_ct: __Comptime__, _u: __Checked_term__, _t: __Type__, _a: __Type__, x: __Checked_term__) -> __Checked_term__ { x }
+            pub macro project : . -> [T][A] A -> A { impl project_impl; };
+            pure fn unit_impl(_ct: __Comptime__, u: __Checked_term__, _t: __Type__, _a: __Type__) -> __Checked_term__ { u }
+            pub macro unit : . -> [T][A] A { impl unit_impl; };";
+        let _ = package_type_err(&[
+            macros,
+            "mod main; import helpers {macro keep} fn bad() -> . -> . { keep[.] }",
+        ]);
+        check_package_sources(&[
+            macros,
+            "mod main; import helpers {macro keep; macro project; macro unit}
+             fn residual() -> [A] A -> A { keep[.] }
+             fn written() -> . -> . { keep[.][.] }
+             fn returned() -> . -> . { project()[.] }
+             fn spliced() -> . -> . { (().>project)[.] }
+             fn terminal() { unit()[.] }",
+        ])
+        .expect("one returned binder run uses one layer of reflected inputs");
+    }
+
+    #[test]
     fn returned_forall_contextual_instantiation_requires_no_second_empty_call() {
         ok("mod pkg/main; host fn produce(_unit: .) -> [A] A; fn implicit() -> . { produce() }");
 
@@ -20386,7 +22667,7 @@ fn generic_last() -> . {
             &module_path,
             crate::ast::ExpressionSite {
                 id: crate::ast::ExpressionOccurrence::fresh().key(),
-                span: type_args_span,
+                span: Span::new(35, 44),
             },
             type_args_span,
             0,
@@ -21177,7 +23458,7 @@ fn generic_last() -> . {
         assert!(
             mismatch.contains("type mismatch")
                 && mismatch.contains("expected `I32`")
-                && mismatch.contains("found `a & b`"),
+                && mismatch.contains("found `_ & _`"),
             "got: {mismatch}"
         );
     }
@@ -21224,10 +23505,8 @@ fn generic_last() -> . {
             "mod x; host type I32; host type N; fn staged[A](left: A, right: A)[B][C](tail: C) -> C { tail } fn invalid(left: I32, right: I32) -> [C] C -> C { staged[I32]((left, right))[_] }",
         );
         assert!(
-            diagnostic.contains("type mismatch")
-                && diagnostic.contains("expected `[C] C -> C`")
-                && diagnostic.contains("found `C -> C`"),
-            "a placeholder cannot form a partial later type prefix: {diagnostic}"
+            diagnostic.contains("cannot infer type argument `B`"),
+            "the remaining binder C cannot determine the written placeholder for B: {diagnostic}"
         );
     }
 
@@ -21764,6 +24043,38 @@ fn generic_last() -> . {
             message.contains("type mismatch"),
             "unexpected diagnostic: {message}"
         );
+    }
+
+    #[test]
+    fn recursive_callee_keeps_connected_argument_and_result_evidence() {
+        let header = "mod x; host fn loop[S][R](step: S -> (S | R), state: S) -> R;
+            host fn make[A]() -> A -> A;
+            host fn consume[A]() -> A -> .;
+            host fn produce[A]() -> . -> A;";
+        for body in [
+            "make()(recur(cont) child())",
+            "consume()(recur(cont) child())",
+            "produce()(recur(cont) child())",
+            "let result = consume()(recur(cont) child()); result",
+            "let .(result: .) = produce()(recur(cont) child()); result",
+        ] {
+            let source = format!(
+                "{header} rec(loop) {{
+                fn run() {{ {body} }};
+                fn child() {{ () }};
+            }}"
+            );
+            let package = lowered_package(&[("x.kio", &source)]);
+            let checked = check_package_preserving_normalization(&package).expect(body);
+            validate_substituted_package(checked.substituted()).expect(body);
+        }
+        let invalid = format!(
+            "{header} rec(loop) {{
+            fn run() {{ let result = produce()(recur(cont) child()); result }};
+            fn child() {{ () }};
+        }}"
+        );
+        assert!(package_type_err(&[&invalid]).contains("infer"));
     }
 
     #[test]
@@ -22796,6 +25107,157 @@ fn generic_last() -> . {
         check_retained_error_with_scope(package).0
     }
 
+    #[test]
+    fn inference_owner_of_a_later_written_type_argument() {
+        let provider =
+            "mod provider; pub fn staged[A](left: A, right: A)[B][C](tail: C) -> C { tail }";
+        let main = "mod main; import provider {fn staged as run} fn invalid() -> [C] C -> C { run[.](((), ()))[_] }";
+        let package = lowered_package(&[("provider.kio", provider), ("main.kio", main)]);
+        let error = check_retained_error(&package);
+        let diagnostic = error.diagnostic();
+        assert_eq!(diagnostic.span, source_span(main, "_"));
+        assert_eq!(
+            diagnostic.message,
+            "cannot infer type argument `B` for `staged`"
+        );
+        assert!(diagnostic.secondary().iter().any(|label| {
+            label.file.as_deref() == Some(Path::new("provider.kio"))
+                && label.span == source_span(provider, "[B]")
+        }));
+    }
+
+    #[test]
+    fn inference_owner_stops_at_returned_aliases_and_arguments() {
+        let types = "mod types; pub type Tail = [Foreign] . -> .;";
+        let main = "mod main; import types {type Tail} host fn make[A](value: A) -> Tail; fn invalid() -> . { make(())[_](()) }";
+        let supplied = "mod main; fn keep[A](value: A) -> A { value } fn invalid() -> . { keep[[Foreign] . -> .](.[Foreign]() { () })[_](()) }";
+        for source in [main, supplied] {
+            let package = lowered_package(&[("types.kio", types), ("main.kio", source)]);
+            let error = check_retained_error(&package);
+            let diagnostic = error.diagnostic();
+            assert!(diagnostic.message.contains("Foreign"), "{error:?}");
+            assert!(diagnostic.secondary().is_empty(), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn inference_owner_of_a_newtype_member_is_its_declared_header() {
+        let provider = "mod provider;
+            pub type { Parcel[Payload]: Payload { pub mk; pub get; }; };
+            pub type { Hidden <Witness>: Witness { pub mk; pub get; }; };";
+        let relay =
+            "mod relay; import provider as src; pub type Envelope[Other] = src.Parcel[Other];";
+        for (module, call, owner, binder) in [
+            ("provider", "Parcel.mk", "Parcel", "[Payload]"),
+            ("provider", "Parcel.get", "Parcel", "[Payload]"),
+            ("relay", "Envelope.mk", "Parcel", "[Payload]"),
+            ("provider", "Hidden.mk", "Hidden", "<Witness>"),
+        ] {
+            let main =
+                format!("mod main; import {module} as p; fn bad() {{ let a = p.{call}[_]; () }}");
+            let package = lowered_package(&[
+                ("provider.kio", provider),
+                ("relay.kio", relay),
+                ("main.kio", &main),
+            ]);
+            let error = check_retained_error(&package);
+            let diagnostic = error.diagnostic();
+            assert_eq!(diagnostic.span, source_span(&main, "_"));
+            assert!(
+                diagnostic.message.contains(&format!("for `{owner}`")),
+                "{error:?}"
+            );
+            assert!(
+                diagnostic
+                    .secondary()
+                    .iter()
+                    .any(
+                        |label| label.file.as_deref() == Some(Path::new("provider.kio"))
+                            && label.span == source_span(provider, binder)
+                    ),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn newtype_header_ownership_stops_before_a_projected_scheme() {
+        let provider = "mod provider;
+            pub type { Parcel[Payload]: Payload { pub mk; pub get; }; };
+            pub type { Store[B]: [Foreign] B -> B { pub mk; pub get; }; };";
+        for body in [
+            "fn bad(x: p.Parcel[[Foreign] . -> .]) { p.Parcel.get[[Foreign] . -> .](x)[_](()) }",
+            "fn bad(x: p.Store[.]) { p.Store.get(x)[_](()) }",
+        ] {
+            let main = format!("mod main; import provider as p; {body}");
+            let package = lowered_package(&[("provider.kio", provider), ("main.kio", &main)]);
+            let error = check_retained_error(&package);
+            let diagnostic = error.diagnostic();
+            assert!(diagnostic.message.contains("Foreign"), "{error:?}");
+            assert!(diagnostic.secondary().is_empty(), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn inference_owner_omits_a_projectors_synthetic_result_binder() {
+        let provider = "mod provider; pub type { Hidden[T] <W>: T & W { pub mk; pub get; }; };";
+        let main = "mod main; import provider as p; fn f(x: p.Hidden[.]) { let a = p.Hidden.get(x)[_]; () }";
+        let package = lowered_package(&[("provider.kio", provider), ("main.kio", main)]);
+        let error = check_retained_error(&package);
+        let diagnostic = error.diagnostic();
+        assert_eq!(diagnostic.span, source_span(main, "_"));
+        assert_eq!(
+            diagnostic.message,
+            "cannot infer type argument from the available type information"
+        );
+        assert!(diagnostic.secondary().is_empty(), "{error:?}");
+    }
+
+    #[test]
+    fn inference_owner_distinguishes_unwritten_intrinsic_arguments() {
+        for (name, slot) in [("__left__", 2), ("__right__", 1)] {
+            let main =
+                format!("mod main; import __intrinsics__; fn f() {{ let x = {name}(()); () }}");
+            let package = lowered_package(&[("main.kio", &main)]);
+            let error = check_retained_error(&package);
+            let diagnostic = error.diagnostic();
+            assert_eq!(
+                diagnostic.message,
+                format!("cannot infer type argument {slot} from the available type information")
+            );
+            assert!(diagnostic.secondary().is_empty(), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn immediate_lambda_inference_names_the_written_shadowing_binder() {
+        for param in ["value", "value: ."] {
+            let main = format!("mod main; fn outer[A](x: A) {{ .[A]({param}) {{ value }}(()) }}");
+            let package = lowered_package(&[("main.kio", &main)]);
+            let error = check_retained_error(&package);
+            assert_eq!(
+                error.diagnostic().message,
+                "cannot infer type argument `A` from the available type information"
+            );
+        }
+    }
+
+    #[test]
+    fn inference_owner_of_a_required_macro_input() {
+        let macros = "mod macros; import __comptime__; pure fn required_impl(ct: __Comptime__, required: __Type__, _unit: __Checked_term__) -> __Checked_term__ { __macro_error__(ct, __type_display__(ct, required)) } pub macro require_type : [Required] . -> . { impl required_impl; };";
+        let main = "mod main; import macros {macro require_type} fn run() -> . { require_type() }";
+        let package = lowered_package(&[("macros.kio", macros), ("main.kio", main)]);
+        let (error, scope) = check_retained_error_with_scope(&package);
+        let diagnostic = error.diagnostic();
+        assert_eq!(diagnostic.span, source_span(main, "require_type()"));
+        assert!(diagnostic.message.contains("require_type"), "{error:?}");
+        assert!(diagnostic.secondary().iter().any(|label| {
+            label.file.as_deref() == Some(Path::new("macros.kio"))
+                && label.span == source_span(macros, "[Required]")
+        }));
+        assert_eq!(scope.memo().user_macro_template_executions(), 0);
+    }
+
     fn check_retained_function_at_final(
         package: &Package,
         module_path: &str,
@@ -23775,8 +26237,10 @@ fn generic_last() -> . {
         let (elaborations, scope, errors) = check_retained_module_error(&package, "main");
         let error = errors
             .iter()
-            .find(|error| matches!(error, Error::Type(diagnostic)
-                if diagnostic.message == "cannot infer type argument `Source` from the available type information"))
+            .find(|error| {
+                matches!(error, Error::Type(diagnostic)
+                if diagnostic.message == "cannot infer type argument `Source` for `infer`")
+            })
             .unwrap_or_else(|| {
                 panic!("the open source must remain underdetermined before the action: {errors:#?}")
             });
@@ -24212,7 +26676,13 @@ fn generic_last() -> . {
                         lowered_package(&[("macros.kio", &macro_def), ("main.kio", &main)]);
                     let original = retained_call_at(&package, "main", source_span(&main, &call));
                     if binding == "result" {
-                        assert_fills_source_rejected_before_action(&package, &main, &call, source);
+                        assert_fills_source_rejected_before_action(
+                            &package,
+                            &main,
+                            &call,
+                            source,
+                            is_unresolved_fills_source,
+                        );
                     } else {
                         let (checked, scope) = check_retained_success(&package);
                         assert_retained_call_published(checked.elaborations(), "main", &original);
@@ -24238,7 +26708,13 @@ fn generic_last() -> . {
                     "mod main; import macros {{type Shape; macro fill}} host fn make[A]() -> Shape[A]; fn identity[A](value: A) -> A {{ value }} fn run() -> . {{ let result = {call}; result }}"
                 );
                 let package = lowered_package(&[("macros.kio", &macro_def), ("main.kio", &main)]);
-                assert_fills_source_rejected_before_action(&package, &main, &call, source);
+                assert_fills_source_rejected_before_action(
+                    &package,
+                    &main,
+                    &call,
+                    source,
+                    is_unresolved_fills_source,
+                );
             }
         }
     }
@@ -24250,8 +26726,13 @@ fn generic_last() -> . {
         diagnostic
             .message
             .contains("value source needs a complete type")
-            || (diagnostic.message.contains("cannot infer type argument")
-                && diagnostic.message.contains("available type information"))
+            || (diagnostic
+                .message
+                .starts_with("cannot infer type argument ")
+                && diagnostic
+                    .extra
+                    .as_deref()
+                    .is_some_and(|extra| extra.inference_declaration.is_some()))
     }
 
     fn assert_span_covers(actual: Span, source: Span) {
@@ -24261,17 +26742,23 @@ fn generic_last() -> . {
         );
     }
 
+    fn is_unresolved_first_component(error: &Error) -> bool {
+        matches!(error, Error::Type(diagnostic)
+            if diagnostic.message == "cannot infer type argument 1 from the available type information")
+    }
+
     fn assert_fills_source_rejected_before_action(
         package: &Package,
         main: &str,
         call: &str,
         source: &str,
+        matches_source: fn(&Error) -> bool,
     ) {
         let original = retained_call_at(package, "main", source_span(main, call));
         let (elaborations, scope, errors) = check_retained_module_error(package, "main");
         let error = errors
             .iter()
-            .find(|error| is_unresolved_fills_source(error))
+            .find(|error| matches_source(error))
             .unwrap_or_else(|| panic!("{source} must fail eligibility: {errors:#?}"));
         assert_span_covers(error.diagnostic().span, source_span(main, source));
         assert_retained_call_unpublished(&elaborations, "main", &original);
@@ -24289,6 +26776,7 @@ fn generic_last() -> . {
             main,
             "fill(make(), .() { () })",
             "make()",
+            is_unresolved_first_component,
         );
         assert_eq!(
             crate::pass::typecheck_core::apply::take_lambda_body_entries(),
@@ -24313,7 +26801,13 @@ fn generic_last() -> . {
                 "mod main; import macros {{macro fill}} host fn make[A]() -> A; fn run() -> . {{ let result = {call}; result }}"
             );
             let package = lowered_package(&[("macros.kio", &macro_def), ("main.kio", &main)]);
-            assert_fills_source_rejected_before_action(&package, &main, &call, "make()");
+            assert_fills_source_rejected_before_action(
+                &package,
+                &main,
+                &call,
+                "make()",
+                is_unresolved_fills_source,
+            );
         }
     }
 
@@ -24498,7 +26992,7 @@ fn generic_last() -> . {
         assert_eq!(diagnostic.span, original.span());
         assert_eq!(
             diagnostic.message,
-            "cannot infer type argument `T` from the available type information"
+            "cannot infer type argument `T` for `inspect`"
         );
         assert_eq!(scope.memo().user_macro_template_executions(), 0);
         assert_retained_call_unpublished(&elaborations, "main", &original);
@@ -24600,7 +27094,10 @@ fn generic_last() -> . {
             };
             for expected in ["([Marker] .)", "Residual"] {
                 let source = format!(
-                    "mod p; import __comptime__; pure fn implementation(_ct: __Comptime__, {context} _source: __Type__, value: __Checked_term__, _marker: __Type__) -> {result} {{ {implementation} }} macro staged : [Source] Source -> [Marker] Source {{ {schedule} implementation }} fn ordinary[Source](value: Source)[Marker] -> Source {{ value }} type Residual = [Marker] .; fn explicit() -> {expected} {{ staged[.](()) }} fn inferred() -> {expected} {{ staged(()) }} fn ordinary_explicit() -> {expected} {{ ordinary[.](()) }} fn ordinary_inferred() -> {expected} {{ ordinary(()) }}"
+                    "mod p; import __comptime__; pure fn implementation(_ct: __Comptime__, {context} _source: __Type__, value: __Checked_term__, _marker: __Type__) -> {result} {{ {implementation} }} macro staged : [Source] Source -> [Marker] Source {{ {schedule} implementation }} fn ordinary[Source](value: Source)[Marker] -> Source {{ value }} type Residual = [Marker] .; fn explicit() -> {expected} {{ staged[.](()) }} fn inferred() -> {expected} {{ staged(()) }} fn ordinary_explicit() -> {expected} {{ ordinary[.](()) }} fn ordinary_inferred() -> {expected} {{ ordinary(()) }}
+                     fn same[T](_x:T, _y:T) {{ () }}
+                     fn left(v:Residual) {{ same(staged(()), v) }}
+                     fn right(v:Residual) {{ same(v, staged(())) }}"
                 );
                 let package = lowered_package(&[("p.kio", &source)]);
                 crate::pass::typecheck_core::apply::reset_terminal_public_layer_work();
@@ -24921,9 +27418,9 @@ fn generic_last() -> . {
             "the nested terminal successor publishes its concrete result type"
         );
         assert_eq!(scope.memo().user_macro_template_executions(), 1);
-        // The first packet component still has consume's open T expectation;
-        // the following Unit component has not selected that goal yet.
-        assert_terminal_public_layer_work(1, 1, 0, 1, 1, 0);
+        // The second argument supplies Unit before the first consumes its
+        // returned binder. The terminal child must receive that expectation.
+        assert_terminal_public_layer_work(1, 1, 1, 0, 1, 0);
         assert_eq!(
             crate::pass::typecheck_core::apply::final_macro_successor_work().fixed_stage_continues,
             1,
@@ -25210,7 +27707,7 @@ fn generic_last() -> . {
         let package = lowered_package(&[("macros.kio", macro_def), ("main.kio", main)]);
         crate::pass::typecheck_core::apply::reset_lambda_body_entries("main");
         let (error, scope) = check_retained_error_with_scope(&package);
-        assert!(is_unresolved_fills_source(&error), "{error:?}");
+        assert!(is_unresolved_first_component(&error), "{error:?}");
         assert_span_covers(error.diagnostic().span, source_span(main, "factory()"));
         assert_eq!(scope.memo().user_macro_template_executions(), 0);
         assert!(crate::pass::typecheck_core::apply::take_lambda_body_entries().is_empty());
@@ -25372,7 +27869,7 @@ fn generic_last() -> . {
             let lambda = format!(".() {{ {body} }}");
             let source = format!("identity({lambda})");
             let main = format!(
-                "mod main; host type String; host fn known_string() -> String; host fn supply[A]() -> A; host fn loop[S][R](step: S -> (S | R), state: S) -> R; fn identity[A](value: A) -> A {{ value }} {take_header} {{ () }} rec(loop) fn run(value: .) -> . {{ take({source}, recur(cont) run(value)) }}"
+                "mod main; host type String; host fn known_string() -> String; host fn supply[A]() -> A; host fn loop[S][R](step: S -> (S | R), state: S) -> R; fn identity[A](value: A) -> A {{ value }} {take_header} {{ () }} rec(loop) fn run(value: .) -> . {{ let .(pair: (. -> String) & .) = ({source}, recur(cont) run(value)); take(pair) }}"
             );
             let package = lowered_package(&[("main.kio", &main)]);
             let span = source_span(&main, &source);
@@ -25389,7 +27886,7 @@ fn generic_last() -> . {
         let lambda = ".() { let value = supply(); value }";
         let source = format!("identity({lambda})");
         let main = format!(
-            "mod main; host type String; host fn known_string() -> String; host fn supply[A]() -> A; host fn loop[S][R](step: S -> (S | R), state: S) -> R; fn identity[A](value: A) -> A {{ value }} fn take(_first: . -> String, _second: .) -> . {{ () }} rec(loop) fn run(value: .) -> . {{ take({source}, recur(cont) run(value)) }}"
+            "mod main; host type String; host fn known_string() -> String; host fn supply[A]() -> A; host fn loop[S][R](step: S -> (S | R), state: S) -> R; fn identity[A](value: A) -> A {{ value }} fn take(_first: . -> String, _second: .) -> . {{ () }} rec(loop) fn run(value: .) -> . {{ let .(pair: (. -> String) & .) = ({source}, recur(cont) run(value)); take(pair) }}"
         );
         let package = lowered_package(&[("main.kio", &main)]);
         let span = source_span(&main, &source);
@@ -25405,7 +27902,7 @@ fn generic_last() -> . {
         let lambda = ".() { known_string() }";
         let source = format!("identity({lambda})");
         let main = format!(
-            "mod main; import macros {{macro probe}} host type String; host fn known_string() -> String; host fn loop[S][R](step: S -> (S | R), state: S) -> R; fn identity[A](value: A) -> A {{ value }} fn take[A](_first: . -> A, _second: .) -> . {{ () }} rec(loop) fn run(value: .) -> . {{ probe(.() {{ take({source}, recur(cont) run(value)) }}) }}"
+            "mod main; import macros {{macro probe}} host type String; host fn known_string() -> String; host fn loop[S][R](step: S -> (S | R), state: S) -> R; fn identity[A](value: A) -> A {{ value }} fn take[A](_first: . -> A, _second: .) -> . {{ () }} rec(loop) fn run(value: .) -> . {{ probe(.() {{ let .(pair: (. -> String) & .) = ({source}, recur(cont) run(value)); take(pair) }}) }}"
         );
         let package = lowered_package(&[("macros.kio", macro_def), ("main.kio", &main)]);
         let span = source_span(&main, &source);
@@ -27302,6 +29799,38 @@ fn generic_last() -> . {
         ok(
             "mod x; host type Local role(i32); pub type Poly = [B] B -> Local; fn identity[A](value: A) -> A { value } host fn make_poly[A](value: A) -> Poly; fn consume[T](_value: T) -> . { () } fn run() -> . { consume(make_poly(identity(42[Local]))) }",
         );
+    }
+
+    #[test]
+    fn returned_scheme_specializes_only_at_a_completed_value_call() {
+        let declarations = "mod main;
+            type Poly = [X] X -> X;
+            type Mono = . -> .;
+            fn copy[A](x: A) -> A { x }
+            fn same[A](_x: A, _y: A) { () }";
+        for body in [
+            "same(copy(p), m)",
+            "same(m, copy(p))",
+            "same[_](copy(p), m)",
+            "same[Mono](copy(p), m)",
+            "same[Poly](copy(p), p)",
+            "same(copy(p), p)",
+            "same(copy(p), copy(p))",
+        ] {
+            ok(&format!(
+                "{declarations} fn demo(p: Poly, m: Mono) {{ {body} }}"
+            ));
+        }
+        for body in [
+            "same(p, m)",
+            "same(m, p)",
+            "same(copy[Mono](p), m)",
+            "let result = copy(p); same(result, m)",
+        ] {
+            let _ = type_diag(&format!(
+                "{declarations} fn demo(p: Poly, m: Mono) {{ {body} }}"
+            ));
+        }
     }
 
     #[test]

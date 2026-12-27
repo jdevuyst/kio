@@ -326,6 +326,13 @@ may solve them. This is target inference: it is local unification against the
 declared result shape, not a search through declarations. A returned term with
 the wrong type is rejected rather than inserted.
 
+Suppose `id` has type `[X] X -> X` and `take` accepts a function of that type.
+In natural mode, `identity` returns its checked input unchanged, so
+`take(identity(id))` works for the same reason as
+`let f = identity(id); take(f)`. The macro already knows the complete type
+of its result. In required mode, write `take(identity(id)[_])` to ask Kio
+to obtain that polymorphic type from `take`.
+
 ### Marked fills implementations
 
 Use `impl(fills)` when an implementation must consume marked provisional

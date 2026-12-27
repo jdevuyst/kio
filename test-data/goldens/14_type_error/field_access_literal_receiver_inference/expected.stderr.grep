@@ -1,1 +1,1 @@
-cannot infer type argument `A` from the available type information
+cannot infer type argument `A`.*`Item`

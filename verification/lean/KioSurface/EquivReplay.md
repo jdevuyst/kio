@@ -80,7 +80,11 @@ erases diagnostic spans and phase metadata. Neither determines binder
 selection, reduction nor the printed result of a completed claim. Errors
 that need a source location run afresh. Equal keys therefore supply the
 same fixed inputs and the map equality used by the proof. The command
-restores source order independently of worker completion order.
+restores source order independently of worker completion order. Each
+claim allocates symbolic branch names from its own counter, shared by
+all arms and comparisons in that claim. The counter starts at zero even
+when an earlier claim ran on the same worker. Only the verdict and text
+cross the cache boundary.
 
 [The compiler comparison](../frontends/equiv.rs) changes a private function
 behind a renamed import, a qualified reference and a returned closure.

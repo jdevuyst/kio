@@ -1,0 +1,51 @@
+mod testapi/main;
+
+import __intrinsics__;
+
+import testapi { type Bool; type String }
+import testapi/io { fn print }
+
+fn handlers() {
+  let unary =
+    __either__[String][String][. -> String] (
+      , __left__[String][String]("payload\n"[String])
+      , .(x: String)() -> String { print("unary\n"[String]); x }
+      , .(x: String)() -> String { x }
+      );
+  print("selected\n"[String]);
+  print(unary());
+}
+
+fn empty() {
+  let nullary =
+    __either__[.][.][. -> String] (
+      , __left__[.][.](())
+      , .()() -> String { print("nullary\n"[String]); "left\n"[String] }
+      , .()() -> String { "right\n"[String] }
+      );
+  print("selected\n"[String]);
+  print(nullary());
+}
+
+fn condition() {
+  let branch =
+    __if_then_else__[Bool][. -> String] (
+      , .f[Bool]
+      , .()() -> String { "then\n"[String] }
+      , .()() -> String { print("else\n"[String]); "right\n"[String] }
+      );
+  print("selected\n"[String]);
+  print(branch());
+}
+
+fn leading() {
+  let handler =
+    __either__[.][.][String -> String] (
+      , __left__[.][.](())
+      , .()(x: String) -> String { x }
+      , .()(x: String) -> String { x }
+      );
+  print(handler("later\n"[String]));
+}
+
+pub fn main() { handlers(); empty(); condition(); leading() }

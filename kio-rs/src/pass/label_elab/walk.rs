@@ -51,6 +51,7 @@ pub trait DesugaredToLowered {
         plan: RecOrderPlan<Desugared>,
     ) -> Result<RecOrderPlan<Lowered>, Error> {
         let RecOrderPlan {
+            source_binding,
             source_call,
             name,
             disposition,
@@ -61,6 +62,7 @@ pub trait DesugaredToLowered {
             runtime_ty,
         } = plan;
         Ok(RecOrderPlan {
+            source_binding,
             source_call,
             name,
             disposition,

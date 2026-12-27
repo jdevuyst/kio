@@ -6,8 +6,11 @@ import testapi/io as io;
 import testapi/iter { fn loop }
 
 pure fn construct(ct: __Comptime__, fills: __Fill_ctx__, callback: __Checked_term__) ->
-  __Checked_term__ & __Fill_ctx__
-   { (__term_call__(ct, __term_type__(ct, callback), callback, __term_unit__(ct)), fills) }
+  & __Checked_term__
+  & __Fill_ctx__
+  {
+  (__term_call__(ct, __term_type__(ct, callback), callback, __term_unit__(ct)), fills);
+}
 
 macro invoke : (. -> Bool) -> Bool { impl(fills) construct }
 

@@ -154,7 +154,6 @@ pub(super) struct FrontierChildReservation {
 /// lexical slot together, so neither can be replayed or paired with another
 /// parent.
 pub(super) struct OpenRetainedPremise<'m> {
-    parent: TypeGoalOwner,
     // Retained premises nest under the inherited-mode schedule. Keep the
     // publication transaction in the explicit driver frame rather than the
     // Rust call stack.
@@ -519,7 +518,6 @@ impl FrontierChildReservation {
         let delta = store.begin_delta(self.owner, self.span)?;
         let publication = PublicationBuilder::new(store, &delta);
         Ok(OpenRetainedPremise {
-            parent: self.parent,
             frame: Box::new(FrontierFrame {
                 owner: self.owner,
                 delta,
@@ -570,7 +568,7 @@ impl<'m> OpenRetainedPremise<'m> {
     }
 
     pub(super) fn parent_owner(&self) -> TypeGoalOwner {
-        self.parent
+        self.slot.parent()
     }
 
     pub(super) fn owner(&self) -> TypeGoalOwner {
@@ -583,7 +581,7 @@ impl<'m> OpenRetainedPremise<'m> {
         output: ScopedType,
         tcx: &TypeCtx<'m, '_, Lowered>,
     ) -> Result<ScopedType, Error> {
-        store.preview_goal_free_close_output(&self.frame.delta, output, self.parent, tcx)
+        store.preview_goal_free_close_output(&self.frame.delta, output, self.parent_owner(), tcx)
     }
 
     pub(super) fn completion_delta(&self) -> &GoalDelta {
@@ -843,17 +841,14 @@ impl<'m> FrontierFrame<'m> {
         outputs: Vec<(ScopedType, GoalEscape)>,
         tcx: &TypeCtx<'m, '_, Lowered>,
     ) -> Result<Vec<ClosedGoalOutput>, Error> {
-        let OpenRetainedPremise {
-            parent: expected_parent,
-            frame,
-            slot,
-        } = open;
+        let OpenRetainedPremise { frame, slot } = open;
         assert!(
             frame.quote_source.is_none(),
             "a retained quotation source bypassed public completion capture"
         );
         assert_eq!(
-            expected_parent, parent.owner,
+            slot.parent(),
+            parent.owner,
             "a retained premise was closed through another parent"
         );
         Self::close_into_parent(*frame, store, parent, slot, outputs, tcx)
@@ -866,17 +861,14 @@ impl<'m> FrontierFrame<'m> {
         outputs: Vec<(crate::pass::typecheck_core::PreparedCloseType, GoalEscape)>,
         tcx: &TypeCtx<'m, '_, Lowered>,
     ) -> Result<Vec<ClosedGoalOutput>, Error> {
-        let OpenRetainedPremise {
-            parent: expected_parent,
-            frame,
-            slot,
-        } = open;
+        let OpenRetainedPremise { frame, slot } = open;
         assert!(
             frame.quote_source.is_none(),
             "a prepared quotation source bypassed public completion capture"
         );
         assert_eq!(
-            expected_parent, parent.owner,
+            slot.parent(),
+            parent.owner,
             "a prepared retained premise was closed through another parent"
         );
         (*frame).close_prepared_into_parent(store, parent, slot, outputs, tcx)
@@ -1635,7 +1627,8 @@ impl<'m> ConnectedCallFrontier<'_, 'm> {
         span: Span,
     ) -> Result<ReservedParentHeaderExport, Error> {
         assert_eq!(
-            child.parent, self.frame.owner,
+            child.parent_owner(),
+            self.frame.owner,
             "a projected header was reserved through a non-parent frontier"
         );
         self.store.reserve_parent_header_export(
@@ -1679,7 +1672,7 @@ impl<'m> ConnectedCallFrontier<'_, 'm> {
         child: &mut OpenRetainedPremise<'m>,
         tcx: &TypeCtx<'m, '_, Lowered>,
     ) -> Result<bool, Error> {
-        assert_eq!(child.parent, self.frame.owner);
+        assert_eq!(child.parent_owner(), self.frame.owner);
         let Some(entries) = child.frame.entered_rec_order.as_ref() else {
             return Ok(false);
         };
@@ -1771,7 +1764,8 @@ impl<'m> ConnectedCallFrontier<'_, 'm> {
         span: Span,
     ) -> Result<ReservedParentHeaderExport, Error> {
         assert_eq!(
-            child.parent, self.frame.owner,
+            child.parent_owner(),
+            self.frame.owner,
             "a prepared projected header was reserved through a non-parent frontier"
         );
         self.store.reserve_prepared_parent_header_export(
@@ -1788,7 +1782,8 @@ impl<'m> ConnectedCallFrontier<'_, 'm> {
         reserved: &ReservedParentHeaderExport,
     ) -> bool {
         assert_eq!(
-            child.parent, self.frame.owner,
+            child.parent_owner(),
+            self.frame.owner,
             "a projected header replay inspected a non-parent frontier"
         );
         reserved.matches_child_delta(&child.frame.delta)
@@ -1802,7 +1797,8 @@ impl<'m> ConnectedCallFrontier<'_, 'm> {
         tcx: &TypeCtx<'m, '_, Lowered>,
     ) -> Result<ScopedType, Error> {
         assert_eq!(
-            child.parent, self.frame.owner,
+            child.parent_owner(),
+            self.frame.owner,
             "a projected header was installed through a non-parent frontier"
         );
         let child_header = reserved.child_header().clone();

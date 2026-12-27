@@ -1,0 +1,4 @@
+Both call groups have an ignored argument. The value kept by the first
+call must survive the second, including when the caller saves the partial
+application before completing it. A closure can capture a name ending in
+an underscore without also capturing the discarded slot.

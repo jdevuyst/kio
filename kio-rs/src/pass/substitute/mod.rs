@@ -50,7 +50,9 @@ use crate::error::Error;
 use crate::pass::alpha_normalize::AlphaNormalizedPackage;
 use crate::pass::resolve::{LocatedError, ModuleEntry, Package, PackageFileEntry, TopLevelScope};
 use crate::pass::substitute::walk::LoweredToPrePrime;
-use crate::pass::typecheck_core::UserMacroTemplateGeneratedImport;
+use crate::pass::typecheck_core::{
+    UserMacroTemplateGeneratedImport, canonicalize_type_expression_function_abi,
+};
 use crate::pass::typecheck_full::{Elaborations, RecordedElaboration};
 use crate::span::Span;
 #[cfg(feature = "parallel")]
@@ -662,6 +664,7 @@ pub fn substitute_module_for_eval(
         type_binders: Vec::new(),
         prime_requalifier_seeded: false,
         source_bindings: None,
+        needs_intrinsics: false,
         comptime_lowering_mode: ComptimeLoweringMode::EvalPreserve,
     }
     .walk_module(module)
@@ -682,6 +685,7 @@ fn substitute_package_file_for_eval(
         type_binders: Vec::new(),
         prime_requalifier_seeded: false,
         source_bindings: None,
+        needs_intrinsics: false,
         comptime_lowering_mode: ComptimeLoweringMode::EvalPreserve,
     }
     .walk_package_file(package_file)
@@ -710,6 +714,7 @@ pub fn substitute_expr_for_eval(
         type_binders: Vec::new(),
         prime_requalifier_seeded: false,
         source_bindings: None,
+        needs_intrinsics: false,
         comptime_lowering_mode: ComptimeLoweringMode::EvalPreserve,
     };
     let pre_prime = visitor.walk_expr(expr).expect(INFALLIBLE);
@@ -801,6 +806,7 @@ fn with_replay_visitor(
             type_binders: ambient_type_names.iter().cloned().collect(),
             prime_requalifier_seeded: false,
             source_bindings,
+            needs_intrinsics: false,
             comptime_lowering_mode: ComptimeLoweringMode::EvalPreserve,
         };
         let pre_prime = substitute(&mut visitor)?;
@@ -852,6 +858,7 @@ pub fn substitute_type_for_eval(
         type_binders: Vec::new(),
         prime_requalifier_seeded: false,
         source_bindings: None,
+        needs_intrinsics: false,
         comptime_lowering_mode: ComptimeLoweringMode::EvalPreserve,
     };
     let pre_prime = visitor.walk_type(ty).expect(INFALLIBLE);
@@ -879,6 +886,7 @@ pub fn substitute_signature_for_eval(
         type_binders: Vec::new(),
         prime_requalifier_seeded: false,
         source_bindings: None,
+        needs_intrinsics: false,
         comptime_lowering_mode: ComptimeLoweringMode::EvalPreserve,
     };
     let pre_prime = Signature::from_parts(
@@ -911,6 +919,7 @@ pub fn substitute_fn_def_for_eval(
         type_binders: Vec::new(),
         prime_requalifier_seeded: false,
         source_bindings: None,
+        needs_intrinsics: false,
         comptime_lowering_mode: ComptimeLoweringMode::EvalPreserve,
     };
     let pre_prime = visitor.walk_fn_def(def).expect(INFALLIBLE);
@@ -953,6 +962,7 @@ pub(crate) fn substitute_module_with_path_in_package(
         type_binders: Vec::new(),
         prime_requalifier_seeded: false,
         source_bindings: None,
+        needs_intrinsics: false,
         comptime_lowering_mode: ComptimeLoweringMode::RuntimeErase,
     }
     .walk_module(module)
@@ -984,6 +994,7 @@ pub(crate) fn substitute_package_file_with_pkg(
         type_binders: Vec::new(),
         prime_requalifier_seeded: false,
         source_bindings: None,
+        needs_intrinsics: false,
         comptime_lowering_mode: ComptimeLoweringMode::RuntimeErase,
     }
     .walk_package_file(package_file)
@@ -1079,6 +1090,7 @@ struct SubstituteVisitor<'a> {
     prime_type_requalifier: PrimeRequalifier,
     type_binders: Vec<String>,
     prime_requalifier_seeded: bool,
+    needs_intrinsics: bool,
     comptime_lowering_mode: ComptimeLoweringMode,
 }
 
@@ -1116,35 +1128,22 @@ enum ComptimeEraseKind {
     Bottom,
 }
 
-fn proof_param_name(d: &FnDef<Lowered>) -> Option<&str> {
-    for param in &d.sig.params {
-        match param {
-            crate::ast::SignatureParam::Type(_) => {}
-            crate::ast::SignatureParam::Value(value) => {
-                if value
-                    .ty
-                    .as_ref()
-                    .is_some_and(crate::comptime::type_is_comptime_proof)
-                {
-                    return Some(value.name.as_str());
-                }
-            }
-        }
-    }
-    None
+fn proof_param_slot(d: &FnDef<Lowered>) -> Option<usize> {
+    d.sig.params.iter().position(|param| {
+        matches!(param, SignatureParam::Value(value)
+            if value.ty.as_ref().is_some_and(crate::comptime::type_is_comptime_proof))
+    })
 }
 
-fn erased_proof_body(
-    sig: &crate::ast::Signature<PrePrime>,
-    proof_name: String,
-    ret: Type<PrePrime>,
+/// Erasure can introduce an intrinsic in a module that never names
+/// a compile-time type, e.g. a lambda checked against an imported domain.
+fn erased_absurd(
+    needs_intrinsics: &mut bool,
+    result: Type<PrePrime>,
+    proof: Expr<PrePrime>,
     span: Span,
 ) -> Expr<PrePrime> {
-    assert!(
-        sig.value_params()
-            .any(|param| param.name == proof_name && matches!(param.ty, Some(Type::Bottom { .. }))),
-        "a direct compile-time proof parameter must erase to Bottom"
-    );
+    *needs_intrinsics = true;
     Expr::synth_call(
         Expr::Path {
             occurrence: Default::default(),
@@ -1152,20 +1151,44 @@ fn erased_proof_body(
             meta: Meta::new(span),
             ext: (),
         },
-        vec![
-            CallArg::Type(ret),
-            CallArg::Value(Expr::Path {
-                occurrence: Default::default(),
-                segments: vec![PathSegment::new(proof_name, span)],
-                meta: Meta::new(span),
-                ext: (),
-            }),
-        ],
+        vec![CallArg::Type(result), CallArg::Value(proof)],
         span,
     )
 }
 
-fn erased_primitive_value(mut scheme: Type<PrePrime>, span: Span) -> Expr<PrePrime> {
+fn erased_proof_body(
+    needs_intrinsics: &mut bool,
+    sig: &mut Signature<PrePrime>,
+    proof_slot: usize,
+    ret: Type<PrePrime>,
+    span: Span,
+) -> Expr<PrePrime> {
+    let SignatureParam::Value(proof) = &mut sig.params[proof_slot] else {
+        unreachable!("a direct compile-time proof occupies a value slot")
+    };
+    assert!(
+        matches!(proof.ty, Some(Type::Bottom { .. })),
+        "a direct compile-time proof parameter must erase to Bottom"
+    );
+    // The erased body reads this slot even if the source discarded it.
+    // Other wildcards and ordinary bottom inputs can share its erased type.
+    if proof.binding_name().is_none() {
+        proof.name = "__erased_proof__".to_owned();
+    }
+    let reference = Expr::Path {
+        occurrence: Default::default(),
+        segments: vec![PathSegment::new(proof.name.clone(), span)],
+        meta: Meta::new(span),
+        ext: (),
+    };
+    erased_absurd(needs_intrinsics, ret, reference, span)
+}
+
+fn erased_primitive_value(
+    needs_intrinsics: &mut bool,
+    mut scheme: Type<PrePrime>,
+    span: Span,
+) -> Expr<PrePrime> {
     use crate::pass::visit_mut::TypecheckVisitMut;
     struct Binders {
         next: usize,
@@ -1255,16 +1278,7 @@ fn erased_primitive_value(mut scheme: Type<PrePrime>, span: Span) -> Expr<PrePri
         pattern: (),
         meta: Meta::new(span),
     }]));
-    let body = Expr::synth_call(
-        Expr::Path {
-            occurrence: Default::default(),
-            segments: vec![PathSegment::new("__absurd__".to_owned(), span)],
-            meta: Meta::new(span),
-            ext: (),
-        },
-        vec![CallArg::Type(*ret.clone()), CallArg::Value(proof)],
-        span,
-    );
+    let body = erased_absurd(needs_intrinsics, *ret.clone(), proof, span);
     Expr::FnExpr {
         occurrence: Default::default(),
         sig: Signature::from_groups(groups),
@@ -1278,6 +1292,7 @@ fn erased_primitive_value(mut scheme: Type<PrePrime>, span: Span) -> Expr<PrePri
 /// Consume the replay artifact's explicit compiler-only dependencies before it
 /// enters persistent Prime. Ordinary lexical binders keep their own meaning.
 fn erase_replayed_comptime(
+    needs_intrinsics: &mut bool,
     expr: &mut Expr<PrePrime>,
     primitives: &crate::normalization::EvalPrimitiveEnv,
     owner: &str,
@@ -1285,6 +1300,7 @@ fn erase_replayed_comptime(
 ) {
     use crate::pass::visit_mut::TypecheckVisitMut;
     struct Erase<'a> {
+        needs_intrinsics: &'a mut bool,
         primitives: &'a crate::normalization::EvalPrimitiveEnv,
         owner: &'a str,
         types: Vec<String>,
@@ -1349,7 +1365,7 @@ fn erase_replayed_comptime(
                     self.signature = true;
                     self.visit_type(&mut scheme);
                     self.signature = false;
-                    *expr = erased_primitive_value(scheme, meta.span);
+                    *expr = erased_primitive_value(self.needs_intrinsics, scheme, meta.span);
                     return;
                 }
             }
@@ -1357,6 +1373,7 @@ fn erase_replayed_comptime(
         }
     }
     Erase {
+        needs_intrinsics,
         primitives,
         owner,
         types: ambient.to_vec(),
@@ -1672,7 +1689,7 @@ impl<'a> SubstituteVisitor<'a> {
     ) -> Result<Expr<PrePrime>, Error> {
         for arg in &mut new_args {
             if let CallArg::Type(ty) = arg {
-                crate::pass::typecheck_core::canonicalize_type_expression_function_abi(ty);
+                canonicalize_type_expression_function_abi(ty);
             }
         }
         let Some(residual_eta) = residual_eta else {
@@ -1818,6 +1835,7 @@ impl<'a> SubstituteVisitor<'a> {
                 ) && let Some(primitives) = primitives
                 {
                     erase_replayed_comptime(
+                        &mut self.needs_intrinsics,
                         &mut expression,
                         primitives,
                         &self.module_path,
@@ -1846,33 +1864,33 @@ impl<'a> LoweredToPrePrime for SubstituteVisitor<'a> {
                     .expect("checked literal has an occurrence"),
             )
             .expect("checked compile-time literal has a constructor plan");
-        let callee = match self.comptime_lowering_mode {
-            ComptimeLoweringMode::EvalPreserve => plan.binding.clone(),
-            ComptimeLoweringMode::RuntimeErase => "__absurd__".to_owned(),
-        };
-        let mut args = Vec::new();
-        if matches!(
-            self.comptime_lowering_mode,
-            ComptimeLoweringMode::RuntimeErase
-        ) {
-            let result = Type::synth_path(
-                vec![plan.constructor.result_builtin().public_name().to_owned()],
-                Vec::new(),
+        match self.comptime_lowering_mode {
+            ComptimeLoweringMode::RuntimeErase => {
+                let result = Type::synth_path(
+                    vec![plan.constructor.result_builtin().public_name().to_owned()],
+                    Vec::new(),
+                    meta.span,
+                );
+                let result = self.walk_type(&result)?;
+                let proof = self.walk_expr(proof)?;
+                Ok(erased_absurd(
+                    &mut self.needs_intrinsics,
+                    result,
+                    proof,
+                    meta.span,
+                ))
+            }
+            ComptimeLoweringMode::EvalPreserve => Ok(Expr::synth_call(
+                Expr::Path {
+                    occurrence: Default::default(),
+                    segments: vec![PathSegment::new(plan.binding.clone(), meta.span)],
+                    meta: convert_meta(meta),
+                    ext: (),
+                },
+                vec![CallArg::Value(self.walk_expr(proof)?)],
                 meta.span,
-            );
-            args.push(CallArg::Type(self.walk_type(&result)?));
+            )),
         }
-        args.push(CallArg::Value(self.walk_expr(proof)?));
-        Ok(Expr::synth_call(
-            Expr::Path {
-                occurrence: Default::default(),
-                segments: vec![PathSegment::new(callee, meta.span)],
-                meta: convert_meta(meta),
-                ext: (),
-            },
-            args,
-            meta.span,
-        ))
     }
 
     fn completed_source_binding(&self, source: &Expr<Lowered>) -> Option<Expr<PrePrime>> {
@@ -1924,22 +1942,7 @@ impl<'a> LoweredToPrePrime for SubstituteVisitor<'a> {
             .iter()
             .filter_map(|u| self.rewrite_prime_import(u))
             .collect();
-        if (module
-            .items
-            .iter()
-            .any(|item| matches!(item, Item::FnDef(d) if proof_param_name(d).is_some()))
-            || self
-                .elabs
-                .comptime_literals_for(&self.module_path)
-                .next()
-                .is_some()
-            || (matches!(
-                self.comptime_lowering_mode,
-                ComptimeLoweringMode::RuntimeErase
-            ) && module
-                .imports
-                .iter()
-                .any(|import| matches!(import.kind, ImportKind::Comptime))))
+        if self.needs_intrinsics
             && !imports
                 .iter()
                 .any(|u| matches!(u.kind, ImportKind::Intrinsics))
@@ -2046,19 +2049,23 @@ impl<'a> LoweredToPrePrime for SubstituteVisitor<'a> {
     fn walk_fn_def(&mut self, d: &FnDef<Lowered>) -> Result<FnDef<PrePrime>, Error> {
         let binder_mark = self.type_binders.len();
         let result = (|| {
-            let sig = crate::ast::Signature::from_parts(
+            let mut sig = crate::ast::Signature::from_parts(
                 self.walk_ordered_signature_params(&d.sig.params)?,
                 d.sig.groups.clone(),
             );
             let ret = self.walk_type(&d.ret)?;
-            let proof_name = matches!(
+            let body = if matches!(
                 self.comptime_lowering_mode,
                 ComptimeLoweringMode::RuntimeErase
-            )
-            .then(|| proof_param_name(d).map(str::to_owned))
-            .flatten();
-            let body = if let Some(proof_name) = proof_name {
-                erased_proof_body(&sig, proof_name, ret.clone(), d.body.span())
+            ) && let Some(slot) = proof_param_slot(d)
+            {
+                erased_proof_body(
+                    &mut self.needs_intrinsics,
+                    &mut sig,
+                    slot,
+                    ret.clone(),
+                    d.body.span(),
+                )
             } else {
                 self.walk_expr(&d.body)?
             };
@@ -2134,7 +2141,11 @@ impl<'a> LoweredToPrePrime for SubstituteVisitor<'a> {
                     .expect("a resolved compile-time primitive has a function scheme")
                     .ty;
             let scheme = self.walk_type(scheme.as_type())?;
-            return Ok(erased_primitive_value(scheme, meta.span));
+            return Ok(erased_primitive_value(
+                &mut self.needs_intrinsics,
+                scheme,
+                meta.span,
+            ));
         }
         let path = Expr::Path {
             occurrence: Default::default(),
@@ -2173,7 +2184,7 @@ impl<'a> LoweredToPrePrime for SubstituteVisitor<'a> {
         let binder_mark = self.type_binders.len();
         let result = (|| {
             let mut value_index = 0usize;
-            let mut proof_name = None;
+            let mut proof_slot = None;
             let mut params = Vec::with_capacity(sig.params.len());
             for p in &sig.params {
                 match p {
@@ -2186,7 +2197,7 @@ impl<'a> LoweredToPrePrime for SubstituteVisitor<'a> {
                             self.elabs
                                 .fn_param_type_for(&self.module_path, id, value_index)
                         });
-                        if proof_name.is_none()
+                        if proof_slot.is_none()
                             && matches!(
                                 self.comptime_lowering_mode,
                                 ComptimeLoweringMode::RuntimeErase
@@ -2199,20 +2210,23 @@ impl<'a> LoweredToPrePrime for SubstituteVisitor<'a> {
                                     crate::comptime::type_is_comptime_proof(&ty.resolved)
                                 }))
                         {
-                            proof_name = Some(v.name.clone());
+                            proof_slot = Some(params.len());
                         }
-                        let ty = match &v.ty {
-                            Some(t) if !crate::pass::typecheck_core::type_contains_infer(t) => {
+                        let ty = match (&v.ty, recorded) {
+                            (Some(t), _)
+                                if !crate::pass::typecheck_core::type_contains_infer(t) =>
+                            {
                                 Some(self.walk_type(t)?)
                             }
-                            _ => occurrence
-                                .and_then(|id| {
-                                    self.elabs
-                                        .fn_param_type_for(&self.module_path, id, value_index)
-                                })
-                                .cloned()
-                                .map(|ty| self.walk_recorded_type(&ty))
-                                .transpose()?,
+                            (_, Some(ty)) => {
+                                // An inferred parameter becomes a Kio′ type annotation.
+                                // Its arrow takes one product even when the supplied
+                                // function declares several arguments.
+                                let mut annotation = self.walk_recorded_type(ty)?;
+                                canonicalize_type_expression_function_abi(&mut annotation);
+                                Some(annotation)
+                            }
+                            (_, None) => None,
                         };
                         params.push(crate::ast::SignatureParam::Value(crate::ast::Param {
                             name: v.name.clone(),
@@ -2230,8 +2244,8 @@ impl<'a> LoweredToPrePrime for SubstituteVisitor<'a> {
                 }
                 _ => None,
             };
-            let sig = crate::ast::Signature::from_parts(params, sig.groups.clone());
-            let body = if let Some(proof_name) = proof_name {
+            let mut sig = crate::ast::Signature::from_parts(params, sig.groups.clone());
+            let body = if let Some(slot) = proof_slot {
                 let result = match &ret_ty {
                     Some(ret) => ret.clone(),
                     None => {
@@ -2240,7 +2254,13 @@ impl<'a> LoweredToPrePrime for SubstituteVisitor<'a> {
                         self.walk_recorded_type(recorded)?
                     }
                 };
-                erased_proof_body(&sig, proof_name, result, body.span())
+                erased_proof_body(
+                    &mut self.needs_intrinsics,
+                    &mut sig,
+                    slot,
+                    result,
+                    body.span(),
+                )
             } else {
                 self.walk_expr(body)?
             };
@@ -3183,6 +3203,7 @@ mod tests {
         let carrier = |node_id| Expr::<Lowered>::RecOrder {
             occurrence: Default::default(),
             plan: Box::new(crate::ast::RecOrderPlan {
+                source_binding: None,
                 source_call: None,
                 tail_continuation: None,
                 name: "same".to_owned(),
@@ -3293,6 +3314,7 @@ mod tests {
         let original = Expr::<Lowered>::RecOrder {
             occurrence: Default::default(),
             plan: Box::new(crate::ast::RecOrderPlan {
+                source_binding: None,
                 source_call: None,
                 tail_continuation: None,
                 name: "same".to_owned(),
@@ -3589,6 +3611,7 @@ mod tests {
                     ),
                     type_binders: Vec::new(),
                     prime_requalifier_seeded: false,
+                    needs_intrinsics: false,
                     comptime_lowering_mode: ComptimeLoweringMode::EvalPreserve,
                 };
                 let expected = visitor.walk_expr(input).expect(INFALLIBLE);
@@ -3659,6 +3682,7 @@ mod tests {
             type_binders: vec!["T".to_owned()],
             prime_requalifier_seeded: false,
             source_bindings: None,
+            needs_intrinsics: false,
             comptime_lowering_mode: ComptimeLoweringMode::EvalPreserve,
         };
 
@@ -4662,6 +4686,7 @@ mod tests {
             type_binders: Vec::new(),
             prime_requalifier_seeded: false,
             source_bindings: None,
+            needs_intrinsics: false,
             comptime_lowering_mode: ComptimeLoweringMode::RuntimeErase,
         };
         let expr = Expr::IntLit {
@@ -4983,6 +5008,92 @@ mod tests {
             "compile-time helper call survived proof-gated body erasure: {body:?}",
             body = proof_only.body
         );
+    }
+
+    #[test]
+    fn proof_erasure_binds_only_the_discarded_proof_slot() {
+        let source = r#"mod x/main;
+import __comptime__;
+pure fn direct(_: !)[A](_: __Comptime__, _kg0: A) -> A { _kg0 }
+pure fn explicit() -> ! -> [A] (__Comptime__ & A) -> A {
+  .(_: !)[A](_: __Comptime__, _kg0: A) { _kg0 }
+}
+pure fn inferred() -> ! -> [A] (__Comptime__ & A) -> A {
+  .(_)[A](_, _kg0) { _kg0 }
+}
+"#;
+        let module = substitute_one("x/main", source);
+        for name in ["direct", "explicit", "inferred"] {
+            let function = prime_fn(&module, name);
+            let (sig, body) = match &function.body {
+                Expr::FnExpr { sig, body, .. } => (sig, body.as_ref()),
+                body => (&function.sig, body),
+            };
+            let names = sig.value_param_names().collect::<Vec<_>>();
+            assert_eq!(names[0], "_", "{name}: ordinary bottom remains discarded");
+            assert!(crate::naming::is_value_name(names[1]), "{name}: {names:?}");
+            assert_eq!(names[2], "_kg0");
+            assert_ne!(names[1], names[2]);
+            assert!(contains_call_to(body, "__absurd__"));
+            let Expr::Call { args, .. } = body else {
+                panic!("expected an absurd application in {name}")
+            };
+            let CallArg::Value(Expr::Path { segments, .. }) = &args[1] else {
+                panic!("expected a proof reference in {name}")
+            };
+            assert_eq!(segments[0].as_str(), names[1]);
+        }
+        let eval = substitute_eval_fn("x/main", source, "direct");
+        assert_eq!(
+            eval.sig.value_param_names().collect::<Vec<_>>(),
+            ["_", "_", "_kg0"]
+        );
+        assert!(!contains_call_to(&eval.body, "__absurd__"));
+    }
+
+    #[test]
+    fn proof_erasure_imports_intrinsics_at_the_inferred_lambda() {
+        let package = substitute_many(vec![
+            (
+                "provider",
+                r#"mod provider;
+import __comptime__;
+pub pure fn need[A](_cb: __Comptime__ -> A) { () }
+pub pure fn ordinary(_cb: ! -> .) { () }
+"#,
+            ),
+            (
+                "caller",
+                "mod caller; import provider { fn need } pure fn run() { need(.(_ct) { () }) }",
+            ),
+            (
+                "discard",
+                "mod discard; import provider as p; pure fn run() { p.need[.](.(_) { () }) }",
+            ),
+            (
+                "existing",
+                "mod existing; import __intrinsics__; import provider { fn need } pure fn run() { need(.(_ct) { () }) }",
+            ),
+            (
+                "control",
+                "mod control; import provider { fn ordinary } pure fn run() { ordinary(.(_) { () }) }",
+            ),
+        ]);
+        for name in ["caller", "discard", "existing", "control"] {
+            let module = &package.module(name).expect("consumer").module;
+            let erased = name != "control";
+            assert_eq!(
+                contains_call_to(&prime_fn(module, "run").body, "__absurd__"),
+                erased,
+                "{name}"
+            );
+            let imports = module
+                .imports
+                .iter()
+                .filter(|u| matches!(u.kind, ImportKind::Intrinsics))
+                .count();
+            assert_eq!(imports, usize::from(erased), "{name}");
+        }
     }
 
     #[test]

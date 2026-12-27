@@ -27,7 +27,12 @@ pub(super) fn query_scope(
         .find(|key| !files.contains_key(&root.join(format!("{key}.kio"))))
         .expect("more names than files");
     let mut source = format!("mod {path};\n");
-    for import in &parent.imports {
+    let visible = scope
+        .original_scratch
+        .as_ref()
+        .filter(|_| scope.is_scratch(current))
+        .map_or(parent.imports.len(), |module| module.imports.len());
+    for import in &parent.imports[..visible] {
         source.push_str(&pretty_import(import));
         source.push('\n');
     }
@@ -54,7 +59,8 @@ pub(super) fn query_scope(
             .current()
             .and_then(|key| scratch.module(key))
             .expect("checked scratch");
-        let mut module = provider.module.clone();
+        // The public scope omits private imports used in generated headers.
+        let mut module = scratch.parse_saved_module(&provider.path)?.module;
         expose(&mut module, &Visibility::Public);
         files.insert(provider.file_path.clone(), pretty_module(&module));
     }

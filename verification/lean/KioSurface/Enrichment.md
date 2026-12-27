@@ -17,9 +17,12 @@ means equality. Even the path ending at the upper bound is excluded.
 The theorem permits arbitrary bytes, including zero.
 
 [PackageKeyInputs](../../../kio-rs/src/cache/enriched.rs) builds both
-nominal tables in the same traversal of resolved member heads. It saves
-the defining module and declaration even when the consumer has renamed
-them. [PureFunctions](../../../kio-rs/src/pass/purity.rs) records each
+nominal tables in the same traversal of resolved member heads. Only
+ordinary projectors return a payload directly. The shared traversal omits
+existential projectors from both tables and both direct passes. A change
+to this distinction changes table membership at each affected head.
+The key saves the defining module and declaration even when the consumer
+has renamed them. [PureFunctions](../../../kio-rs/src/pass/purity.rs) records each
 module's pure local definitions, selective imports under their local
 name, and qualified members under the alias and member name. These are
 the facts after resolution. The proof treats each fact as an opaque

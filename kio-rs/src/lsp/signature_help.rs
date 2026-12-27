@@ -266,6 +266,7 @@ thread_local! {
 }
 
 fn fn_signature_label(def: &crate::ast::FnDef<crate::ast::Lowered>) -> RenderedSignature {
+    let (sig, ret) = crate::pass::binder_presentation::display_signature(def);
     let modifier = if def.purity == crate::ast::Purity::Pure {
         "pure "
     } else {
@@ -273,7 +274,7 @@ fn fn_signature_label(def: &crate::ast::FnDef<crate::ast::Lowered>) -> RenderedS
     };
     let mut out = format!("{modifier}fn {}", def.name);
     let mut values = Vec::new();
-    for group in def.sig.canonical_groups() {
+    for group in sig.canonical_groups() {
         match group {
             SignatureGroupRef::Type(params) => {
                 for param in params {
@@ -316,7 +317,7 @@ fn fn_signature_label(def: &crate::ast::FnDef<crate::ast::Lowered>) -> RenderedS
     }
     out.push_str(" -> ");
     let result_start = out.len();
-    write_type(&def.ret, &mut out);
+    write_type(&ret, &mut out);
     let result = result_start..out.len();
     RenderedSignature {
         label: out,

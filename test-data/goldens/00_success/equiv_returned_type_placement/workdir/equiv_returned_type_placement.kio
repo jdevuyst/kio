@@ -1,0 +1,54 @@
+mod equiv_returned_type_placement;
+
+type { Box[A]: . }
+
+type Mono = Box[.];
+
+type Poly = [A] Box[A];
+
+fn pair[T](x: T, y: T) -> T & T { (x, y) }
+
+fn named(copy: [T] T -> T, make: . -> Poly, other: Mono) -> Mono & Mono {
+  let result = pair(copy(make(())), other);
+  result;
+}
+
+fn bound_operand(copy: [T] T -> T, make: . -> Poly, other: Mono) -> Mono & Mono {
+  let value = make(());
+  let result = pair(copy(value), other);
+  result;
+}
+
+fn inlined(copy: [T] T -> T, make: . -> Poly, other: Mono) -> Mono & Mono {
+  pair(copy(make(())), other);
+}
+
+equiv outer_argument(copy: [T] T -> T, make: . -> Poly, other: Mono) {
+  pair(copy(make(())), other);
+  pair[_](copy(make(())), other);
+  pair[Mono](copy(make(())), other);
+  pair[Mono](copy[Poly](make(()))[.], other);
+}
+
+equiv single_use(copy: [T] T -> T, make: . -> Poly, other: Mono) {
+  named(copy, make, other);
+  bound_operand(copy, make, other);
+  inlined(copy, make, other);
+}
+
+fn twice(copy: [T] T -> T, make: . -> Poly, other: Mono) -> Mono & Mono {
+  let first = copy(make(()));
+  pair(copy(first), other);
+}
+
+equiv nested_copies(copy: [T] T -> T, make: . -> Poly, other: Mono) {
+  twice(copy, make, other);
+  pair(copy(copy(make(()))), other);
+  pair[Mono](copy(copy(make(()))), other);
+  pair(copy[Poly](copy[Poly](make(())))[.], other);
+}
+
+equiv swapped(copy: [T] T -> T, make: . -> Poly, other: Mono) {
+  pair(other, copy(copy(make(()))));
+  pair[Mono](other, copy[Poly](copy[Poly](make(())))[.]);
+}

@@ -1,0 +1,3 @@
+An explicit pair constructor can consume a computed packet. When this is
+the suffix of a longer tuple, evaluate every field once in order before
+printing the middle field again.

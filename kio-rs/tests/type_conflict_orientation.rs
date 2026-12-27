@@ -109,15 +109,21 @@ fn matching_results_and_arguments_remain_valid() {
 
 #[test]
 fn unresolved_call_results_point_to_the_parameter_that_needs_a_type() {
-    for (expression, parameter, span) in [
-        ("one(Item.mk(make()))", "Payload", "Item.mk(make())"),
-        (r#"one(Item.mk("text"))"#, "Payload", r#"Item.mk("text")"#),
+    for (expression, parameter, owner, span) in [
+        ("one(Item.mk(make()))", "Payload", "Item", "Item.mk(make())"),
+        (
+            r#"one(Item.mk("text"))"#,
+            "Payload",
+            "Item",
+            r#"Item.mk("text")"#,
+        ),
         (
             "one(Item.mk(Item.mk(make())))",
             "Payload",
+            "Item",
             "Item.mk(make())",
         ),
-        ("one(make())", "Source", "one(make())"),
+        ("one(make())", "Source", "one", "one(make())"),
     ] {
         let source = format!(
             "mod main;\nhost type String role(str);\nhost fn make[Created]() -> Created;\n\
@@ -130,11 +136,28 @@ fn unresolved_call_results_point_to_the_parameter_that_needs_a_type() {
         let column = 3 + expression.find(span).unwrap();
         assert!(
             stderr.starts_with(&format!(
-                "main.kio:7:{column}: error[type-error]: cannot infer type argument `{parameter}`"
+                "main.kio:7:{column}: error[type-error]: cannot infer type argument `{parameter}` for `{owner}`"
             )),
             "{stderr}"
         );
         let caret = format!("| {}{}\n", " ".repeat(column - 1), "^".repeat(span.len()));
         assert!(stderr.contains(&caret), "{stderr}");
+    }
+}
+
+#[test]
+fn unresolved_call_identifies_the_declaration_in_a_nested_expression() {
+    for call in ["choose(1, inner(2))", "choose(1, inner[_](2))"] {
+        let source = format!(
+            "mod main;\nfn inner[Value](x: Value) -> Value {{ x }}\nfn choose[Element](first: Element, _other: Element) -> Element {{ first }}\nfn demo() {{ let x = {call}; () }}\n"
+        );
+        let (status, message) = check(&source);
+        assert_eq!(status, 14, "{message}");
+        assert!(
+            message.contains("cannot infer type argument `Value` for `inner`"),
+            "{message}"
+        );
+        assert!(message.contains("2 | fn inner[Value]"), "{message}");
+        assert!(message.contains("------- declared here"), "{message}");
     }
 }

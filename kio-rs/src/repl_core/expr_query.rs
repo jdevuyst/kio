@@ -435,7 +435,7 @@ pub(super) fn query_expr_for_repl(
 
     let analysis = match analyze_root_typed_with_overlay(root, &overlay) {
         Ok(a) => a,
-        Err(failure) => return Err(wrap.classify_failure(&failure, &module_file)),
+        Err(failure) => return Err(wrap.classify_failure(&failure, &module_file, session)),
     };
 
     // Find the synthetic function in the current module and read its
@@ -551,7 +551,7 @@ pub(super) fn query_expr_purity_for_repl(
     overlay.insert(module_file.clone(), ordinary_wrap.source.clone());
     match analyze_root_typed_with_overlay(root, &overlay) {
         Ok(_) => Ok(PurityVerdict::Impure),
-        Err(failure) => Err(ordinary_wrap.classify_failure(&failure, &module_file)),
+        Err(failure) => Err(ordinary_wrap.classify_failure(&failure, &module_file, session)),
     }
 }
 
@@ -844,6 +844,7 @@ impl SyntheticWrap {
         &self,
         failure: &crate::cmd::check::AnalysisFailure,
         module_file: &std::path::Path,
+        session: &Session,
     ) -> ReplExprQueryError {
         let located = failure.primary_error();
         let (span, message) = located.error.diag();
@@ -872,7 +873,9 @@ impl SyntheticWrap {
                     &located.error,
                 ))
             } else {
-                ExprQueryError::TypeError(self.scrub_wrapper_framing(message, span.start)).into()
+                let mut message = self.scrub_wrapper_framing(message, span.start);
+                session.show_scratch_owner(located.error.diagnostic(), &mut message);
+                ExprQueryError::TypeError(message).into()
             }
         } else {
             // The package itself does not type-check — render a
@@ -968,7 +971,7 @@ pub(super) fn collect_identifiers(source: &str, occupied: &mut HashSet<String>) 
     }
 }
 
-fn collect_identifier_runs(source: &str, occupied: &mut HashSet<String>) {
+pub(super) fn collect_identifier_runs(source: &str, occupied: &mut HashSet<String>) {
     let bytes = source.as_bytes();
     let mut cursor = 0;
     while cursor < bytes.len() {

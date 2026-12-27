@@ -1,0 +1,12 @@
+mod host;
+
+import __intrinsics__;
+
+equiv closure[A](f: (A -> A) -> (A & A)) {
+  .(x: A) {
+    (__fst__(f(.(_z: A) { x })), __snd__(f(.(y: A) { y })));
+  };
+  .(x: A) {
+    f(.(_z: A) { x });
+  };
+}

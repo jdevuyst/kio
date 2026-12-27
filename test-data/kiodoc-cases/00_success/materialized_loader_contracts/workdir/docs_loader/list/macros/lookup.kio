@@ -90,8 +90,9 @@ pure fn lookup_branch (
 }
 
 pure fn lookup_result(ct: __Comptime__, source: __Type__, value: __Checked_term__, needle: __Type__) ->
-  Comptime_bool & __Checked_term__
-   {
+  & Comptime_bool
+  & __Checked_term__
+  {
   let result_type = __type_sum__(ct, needle, __type_unit__(ct));
   dnf_eliminate_with_use (
     , ct

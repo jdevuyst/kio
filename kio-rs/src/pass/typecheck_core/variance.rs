@@ -119,24 +119,6 @@ impl ImportedVarianceCache {
     }
 }
 
-/// Partition of the module's `newtype`s into strongly-connected
-/// components under the "appears in payload" relation: maps each
-/// newtype name to the set of newtype names sharing its SCC (the set
-/// always includes the key itself). Computed by
-/// [`compute_newtype_sccs`] and consulted by [`check_newtype_payload`]
-/// so the strict-positivity check sees the *whole* recursive cycle,
-/// not just a newtype's direct self-references.
-///
-/// Strict positivity is a property of the recursive group, not of one
-/// declaration: `rec type { Na: . | (Nb -> .); Nb: . |
-/// (Na -> .) }` and `rec type { P: . | (Q -> .); Q: P }` each
-/// unfold to a self-reference under an arrow LHS, yet a per-newtype
-/// check that treats sibling nominals as opaque admits both and breaks
-/// strong normalization (an `Ω` is constructible). Enforcing strict
-/// positivity across the SCC — no SCC member may occur left-of-arrow
-/// in any SCC member's payload — closes that gap.
-pub type NewtypeSccs = HashMap<String, HashSet<String>>;
-
 fn same_module_newtype_name<'a, P>(
     segments: &'a [crate::ast::PathSegment],
     ctx: &PayloadCtx<'_, '_, P>,
@@ -177,143 +159,6 @@ where
         ..ctx.aliases
     };
     unfold_and_qualify_state(ty, &aliases, descendants_are_canonical)
-}
-
-/// Collect the path heads in `ty` that identify another `newtype` in
-/// the module, respecting alias unfolding and binder shadowing. These
-/// are the out-edges of `ty`'s owner in the newtype
-/// dependency graph that [`compute_newtype_sccs`] builds its SCCs
-/// over. Type-parameter and `Forall`-binder names are excluded: a
-/// single-segment path equal to an in-scope binder refers to the
-/// binder, not to a same-named newtype.
-fn collect_newtype_refs<P>(
-    ty: &crate::ast::Type<P>,
-    shadowed: &HashSet<String>,
-    ctx: &PayloadCtx<'_, '_, P>,
-    out: &mut HashSet<String>,
-) where
-    P: crate::pass::resolve::ExportContractPhase + Clone,
-{
-    collect_newtype_refs_state(ty, false, shadowed, ctx, out);
-}
-
-fn collect_newtype_refs_state<P>(
-    ty: &crate::ast::Type<P>,
-    descendants_are_canonical: bool,
-    shadowed: &HashSet<String>,
-    ctx: &PayloadCtx<'_, '_, P>,
-    out: &mut HashSet<String>,
-) where
-    P: crate::pass::resolve::ExportContractPhase + Clone,
-{
-    let (unfolded, descendants_are_canonical) =
-        unfold_variance_top(ty, ctx, descendants_are_canonical, shadowed);
-    match &unfolded {
-        crate::ast::Type::Unit { .. } | crate::ast::Type::Bottom { .. } => {}
-        crate::ast::Type::Function { param, ret, .. } => {
-            collect_newtype_refs_state(param, descendants_are_canonical, shadowed, ctx, out);
-            collect_newtype_refs_state(ret, descendants_are_canonical, shadowed, ctx, out);
-        }
-        crate::ast::Type::Product { left, right, .. }
-        | crate::ast::Type::Sum { left, right, .. } => {
-            collect_newtype_refs_state(left, descendants_are_canonical, shadowed, ctx, out);
-            collect_newtype_refs_state(right, descendants_are_canonical, shadowed, ctx, out);
-        }
-        crate::ast::Type::Path { segments, args, .. } => {
-            if let Some(name) = same_module_newtype_name(segments, ctx)
-                && (segments.len() > 1 || !shadowed.contains(name))
-                && ctx.newtypes.contains_key(name)
-            {
-                out.insert(name.to_owned());
-            }
-            for a in args {
-                collect_newtype_refs_state(a, descendants_are_canonical, shadowed, ctx, out);
-            }
-        }
-        crate::ast::Type::Forall { param, body, .. } => {
-            let mut inner = shadowed.clone();
-            inner.insert(param.name.clone());
-            collect_newtype_refs_state(body, descendants_are_canonical, &inner, ctx, out);
-        }
-        crate::ast::Type::Infer { .. } => unreachable!(
-            "Type::Infer should be resolved by the typer's substitution pass; check_well_formed_type catches it at the boundary"
-        ),
-        crate::ast::Type::Goal { .. } => {
-            unreachable!("an internal Type::Goal cannot occur in a newtype declaration payload")
-        }
-    }
-}
-
-/// Compute the strongly-connected components of the module's
-/// `newtype`s under the "appears in payload" relation (see
-/// [`collect_newtype_refs`] for what counts as an edge). The result
-/// maps every newtype name to the set of names in its SCC; a newtype
-/// with no recursive participation maps to the singleton of itself.
-///
-/// `M` and `N` share an SCC iff `N` reaches `M` and `M` reaches `N`
-/// in the dependency graph. We materialize the forward-reachability
-/// closure once (each newtype's set of reachable newtypes, including
-/// itself), then intersect with the same relation read backwards. The
-/// graph is the module's finite set of newtypes, so the transitive
-/// closure converges by monotone fixpoint.
-pub fn compute_newtype_sccs<P>(ctx: &PayloadCtx<'_, '_, P>) -> NewtypeSccs
-where
-    P: crate::pass::resolve::ExportContractPhase + Clone,
-{
-    let mut reach: HashMap<String, HashSet<String>> = ctx
-        .newtypes
-        .iter()
-        .map(|(name, d)| {
-            let bound: HashSet<String> = d
-                .type_params
-                .iter()
-                .chain(d.existential_params.iter())
-                .map(|tp| tp.name.clone())
-                .collect();
-            let mut seed = HashSet::new();
-            collect_newtype_refs(&d.payload, &bound, ctx, &mut seed);
-            seed.insert((*name).to_owned());
-            ((*name).to_owned(), seed)
-        })
-        .collect();
-
-    let mut changed = true;
-    while changed {
-        changed = false;
-        let names: Vec<String> = reach.keys().cloned().collect();
-        for name in &names {
-            let succ: Vec<String> = reach[name].iter().cloned().collect();
-            let mut additions: HashSet<String> = HashSet::new();
-            for s in &succ {
-                if let Some(s_reach) = reach.get(s) {
-                    for t in s_reach {
-                        if !reach[name].contains(t) {
-                            additions.insert(t.clone());
-                        }
-                    }
-                }
-            }
-            if !additions.is_empty() {
-                let entry = reach.get_mut(name).expect("name in reach");
-                for t in additions {
-                    entry.insert(t);
-                }
-                changed = true;
-            }
-        }
-    }
-
-    reach
-        .keys()
-        .map(|name| {
-            let component: HashSet<String> = reach
-                .keys()
-                .filter(|other| reach[name].contains(*other) && reach[*other].contains(name))
-                .cloned()
-                .collect();
-            (name.clone(), component)
-        })
-        .collect()
 }
 
 /// Compute the per-newtype variance table for a module's parametric
@@ -606,26 +451,16 @@ where
 #[derive(Clone, Copy)]
 struct RecursiveGroup<'a> {
     current: &'a str,
-    members: &'a HashSet<String>,
+    members: Option<&'a HashSet<&'a str>>,
 }
 
-/// Validate a `newtype` payload. Enforces strict positivity of every
-/// recursive use site (a `Type::Path` whose head names *any* member of
-/// `current_newtype`'s SCC) and arity-checks the newtype's own
-/// references against its declared parameters.
+/// Check every nominal in the written recursive group at its composed
+/// position in this payload (formal Prime § 2.5). Alias expansion can
+/// erase an argument, so it must not determine group membership. It does
+/// determine the variance at each surviving occurrence. The kind checker
+/// separately checks the arguments required at that use site.
 ///
-/// **Strict positivity**, per `specs/formal/prime.md` § 2.5: strict
-/// positivity is a property of the recursive group, not of one
-/// declaration. For every newtype `N`, no member of `N`'s
-/// strongly-connected component (under "appears in payload") may occur
-/// in `N`'s payload at a position whose **composed variance** (working
-/// outward from the occurrence to the root of the payload) is not `+`
-/// or `0`. Checking only the newtype's own direct self-references and
-/// treating sibling nominals as opaque admits mutual / wrapper-indirect
-/// cycles that unfold to a negative self-occurrence — enough to encode
-/// `Ω` — so the check ranges over the whole SCC (`scc`, computed once by
-/// [`compute_newtype_sccs`]). The walk threads the current position
-/// through the type as a [`Variance`] value:
+/// The walk threads the current position through the payload:
 ///
 /// - Function LHS composes with `Neg` (arrow LHS flips).
 /// - Function RHS, sums, and products preserve.
@@ -654,7 +489,7 @@ pub fn check_newtype_payload<P>(
     var_env: &mut VarianceEnv,
     ctx: &PayloadCtx<'_, '_, P>,
     current_newtype: &str,
-    scc: &HashSet<String>,
+    members: Option<&HashSet<&str>>,
 ) -> Result<(), Error>
 where
     P: crate::pass::resolve::ResolvePhase + Clone,
@@ -678,7 +513,7 @@ where
         ctx,
         RecursiveGroup {
             current: current_newtype,
-            members: scc,
+            members,
         },
         &bound,
         false,
@@ -751,67 +586,41 @@ where
             meta: crate::ast::Meta { span, .. },
             ..
         } => {
-            // Recursive use site: a bare local path or a canonical
-            // same-module path whose leaf is a member of the newtype's
-            // SCC (its own name or a sibling nominal that mutually
-            // depends on it). Apply strict positivity — the position
-            // composed from the payload root
-            // must be `+` or `0`. The variance env *additionally*
-            // composes through parametric newtype slots via fixpoint,
-            // so transitive contravariance through chains is reflected
-            // in `pos`; the SCC check catches the nominal-recursion
-            // cycles the per-occurrence variance walk alone cannot see.
-            let local_name = same_module_newtype_name(segments, ctx);
-            let is_scc_member = local_name.is_some_and(|name| {
-                (segments.len() > 1 || !shadowed.contains(name)) && group.members.contains(name)
-            });
-            if is_scc_member {
-                if !pos.is_strictly_positive() {
-                    let occurrence = local_name.expect("SCC member has a local name");
-                    let detail = match pos {
-                        Variance::Neg => "it occurs under contravariant composition",
-                        Variance::Inv => {
-                            "it occurs under invariant composition (e.g., under a \
+            let local_target = same_module_newtype_name(segments, ctx)
+                .filter(|name| segments.len() > 1 || !shadowed.contains(*name));
+            if let Some(occurrence) = local_target
+                && (occurrence == group.current
+                    || group
+                        .members
+                        .is_some_and(|members| members.contains(occurrence)))
+                && !pos.is_strictly_positive()
+            {
+                let detail = match pos {
+                    Variance::Neg => "it occurs under contravariant composition",
+                    Variance::Inv => {
+                        "it occurs under invariant composition (e.g., under a \
                              host type's type-argument or a parameter that appears \
                              in both covariant and contravariant positions)"
-                        }
-                        Variance::Pos | Variance::Unused => "",
-                    };
-                    let subject = if occurrence == group.current {
-                        format!("`{}`", group.current)
-                    } else {
-                        format!(
-                            "`{occurrence}` (in the same recursive group as `{}`)",
-                            group.current
-                        )
-                    };
-                    return Err(Error::totality(
-                        *span,
-                        format!("{subject} is not in a strictly positive position; {detail}"),
-                    ));
-                }
-                if local_name == Some(group.current)
-                    && let Some(target) = ctx.newtypes.get(group.current)
-                    && target.type_params.len() != args.len()
-                {
-                    return Err(Error::type_(
-                        *span,
-                        format!(
-                            "`{}` arity mismatch: newtype takes {} type \
-                             argument(s), {} given",
-                            group.current,
-                            target.type_params.len(),
-                            args.len(),
-                        ),
-                    ));
-                }
+                    }
+                    Variance::Pos | Variance::Unused => "",
+                };
+                let subject = if occurrence == group.current {
+                    format!("`{}`", group.current)
+                } else {
+                    format!(
+                        "`{occurrence}` (in the same recursive group as `{}`)",
+                        group.current
+                    )
+                };
+                return Err(Error::totality(
+                    *span,
+                    format!("{subject} is not in a strictly positive position; {detail}"),
+                ));
             }
             // Same-module and imported newtype heads both carry declared
             // slot variance. Imported lookup uses exact `(module, name)`
             // identity recovered by the resolver; host types and unknown
             // heads remain invariant.
-            let local_target =
-                local_name.filter(|name| segments.len() > 1 || !shadowed.contains(*name));
             for (i, a) in args.iter().enumerate() {
                 let slot_v = local_target
                     .and_then(|name| var_env.local.get(name))
@@ -886,7 +695,7 @@ mod tests {
             ("dep.kio", "mod dep; pub type Contra[A] = A -> .;"),
             (
                 "consumer.kio",
-                "mod consumer; import dep as dep; type { Link: dep.Contra[Loop] { pub mk; pub get; }; }; type { Loop: Link { pub mk; pub get; }; };",
+                "mod consumer; import dep as dep; rec { type { Link: dep.Contra[Loop] { pub mk; pub get; }; }; type { Loop: Link { pub mk; pub get; }; }; }",
             ),
         ]);
         let consumer = &package.module("consumer").expect("consumer").module;
@@ -894,21 +703,14 @@ mod tests {
             .expect("consumer environment");
         let ctx = env.payload_ctx();
         let mut var_env = compute_variance_env(&ctx);
-        let sccs = compute_newtype_sccs(&ctx);
         let link_def = ctx.newtypes.get("Link").expect("Link newtype");
-        let link_scc = sccs.get("Link").expect("Link SCC");
-        assert!(
-            link_scc.contains("Loop"),
-            "the canonical alias argument must contribute the Link -> Loop SCC edge"
-        );
-
         let err = check_newtype_payload(
             &link_def.payload,
             Variance::Pos,
             &mut var_env,
             &ctx,
             "Link",
-            link_scc,
+            Some(&HashSet::from(["Link", "Loop"])),
         )
         .expect_err("the alias puts the recursive Loop member in a contravariant position");
         match err {
@@ -962,7 +764,6 @@ mod tests {
             .expect("consumer environment");
         let ctx = env.payload_ctx();
         let mut variances = compute_variance_env(&ctx);
-        let sccs = compute_newtype_sccs(&ctx);
 
         let mut check = |name: &str| {
             let newtype = ctx.newtypes.get(name).expect("consumer newtype");
@@ -972,7 +773,7 @@ mod tests {
                 &mut variances,
                 &ctx,
                 name,
-                sccs.get(name).expect("newtype SCC"),
+                None,
             )
         };
 
@@ -1020,19 +821,11 @@ mod tests {
         let env = super::super::ModuleEnv::build(consumer, None, None, Some(&package))
             .expect("consumer environment");
         let ctx = env.payload_ctx();
-        let sccs = compute_newtype_sccs(&ctx);
         let good = ctx.newtypes.get("Good").expect("Good newtype");
 
         let check = |variances: &mut VarianceEnv| {
-            check_newtype_payload(
-                &good.payload,
-                Variance::Pos,
-                variances,
-                &ctx,
-                "Good",
-                sccs.get("Good").expect("Good SCC"),
-            )
-            .expect("two imported contravariant slots compose to a positive position");
+            check_newtype_payload(&good.payload, Variance::Pos, variances, &ctx, "Good", None)
+                .expect("two imported contravariant slots compose to a positive position");
         };
 
         let mut variances = compute_variance_env(&ctx);

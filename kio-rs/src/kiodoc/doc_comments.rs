@@ -36,7 +36,7 @@ use crate::path_display::DisplayPath;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::validate::{AssembledFile, check_snippet_package};
+use super::validate::{AssembledFile, Origin, check_snippet_package};
 use crate::ast::{DocComment, Module};
 use crate::kiodoc::cache::DocCache;
 use crate::kiodoc::directives;
@@ -519,6 +519,8 @@ pub fn validate_doc_comment_snippet(
     let result = check_snippet_package(
         cache,
         &snippet.kio_path,
+        &snippet.kio_source,
+        snippet.fence_span,
         snippet.open_line_in_doc,
         snippet.check_exit_code,
         support.iter().chain(std::iter::once(&augmented)),
@@ -588,18 +590,37 @@ fn make_synthetic_fn_name<S>(snippet: &DocCommentSnippet<S>) -> String {
 /// The synthetic fn has no parameters and a fixed `.` (unit) return
 /// type — it is emitted as `fn <name>() -> . { <body> }`. We append it
 /// after the last line of the existing source.
-fn augmented_source<S: AsRef<str>>(snippet: &DocCommentSnippet<S>) -> String {
+fn augmented_source<S: AsRef<str>>(snippet: &DocCommentSnippet<S>, origin: &mut Origin) -> String {
     let fn_name = make_synthetic_fn_name(snippet);
     let mut out = snippet.kio_source.as_ref().to_owned();
     // Ensure there's at least one newline before the synthetic fn.
     if !out.ends_with('\n') {
         out.push('\n');
     }
-    // Emit the synthetic fn as a block expression.
-    out.push_str(&format!(
-        "\nfn {fn_name}() -> . {{\n{body}\n}}\n",
-        body = snippet.body
-    ));
+    out.push_str(&format!("\nfn {fn_name}() -> . {{\n"));
+    let source = snippet.kio_source.as_ref();
+    origin.copy(0, 0, source.len());
+    let mut physical = snippet.fence_span.start as usize;
+    let mut logical = out.len();
+    for line in snippet.body.split('\n') {
+        let Some(newline) = source[physical..].find('\n') else {
+            break;
+        };
+        physical += newline + 1;
+        let Some(payload) = source[physical..]
+            .trim_start_matches([' ', '\t'])
+            .strip_prefix("///")
+        else {
+            break;
+        };
+        let payload = payload.strip_prefix(' ').unwrap_or(payload);
+        if payload.starts_with(line) {
+            origin.copy(logical, source.len() - payload.len(), line.len());
+        }
+        logical += line.len() + 1;
+    }
+    out.push_str(&snippet.body);
+    out.push_str("\n}\n");
     out
 }
 
@@ -607,9 +628,11 @@ pub(crate) fn snippet_package<S: AsRef<str>>(
     snippet: &DocCommentSnippet<S>,
     overlay: &SourceOverlay,
 ) -> (AssembledFile, Vec<AssembledFile>) {
+    let mut origin = Origin::default();
     let augmented = AssembledFile {
         path: format!("{}.kio", snippet.module_name),
-        body: augmented_source(snippet),
+        body: augmented_source(snippet, &mut origin),
+        origin,
     };
     (augmented, doc_comment_package_files(snippet, overlay))
 }
@@ -621,18 +644,24 @@ fn doc_comment_package_files<S>(
     overlay: &SourceOverlay,
 ) -> Vec<AssembledFile> {
     let pkg_name = snippet.module_name.split('/').next().unwrap_or("kiodoc");
-    let mut manifest = find_and_read_package_file(&snippet.kio_path, pkg_name, overlay);
-    if manifest.trim().is_empty() {
-        manifest = format!("pkg {pkg_name};\n");
-    }
+    let mut origin = Origin::default();
+    let manifest = match find_and_read_package_file(&snippet.kio_path, pkg_name, overlay) {
+        Some((path, source)) if !source.trim().is_empty() => {
+            origin = Origin::external(path, Some(source.clone()));
+            source
+        }
+        _ => format!("pkg {pkg_name};\n"),
+    };
     let mut files = vec![AssembledFile {
         path: format!("{pkg_name}.pkg.kio"),
-        body: with_root_bridge_globs(&manifest, pkg_name),
+        body: with_root_bridge_globs(&manifest, pkg_name, &mut origin),
+        origin,
     }];
     if snippet.module_name != pkg_name {
         files.push(AssembledFile {
             path: format!("{pkg_name}.kio"),
             body: format!("mod {pkg_name};\n"),
+            origin: Origin::default(),
         });
     }
     files
@@ -645,14 +674,14 @@ fn doc_comment_package_files<S>(
 /// synthesizing the `bridge { … }` block when the package file carries
 /// none. Reuses the glob-insertion machinery the `.md` snippet
 /// assembler uses (`super::validate`).
-fn with_root_bridge_globs(package_file: &str, package_name: &str) -> String {
+fn with_root_bridge_globs(package_file: &str, package_name: &str, origin: &mut Origin) -> String {
     let mut out = package_file.to_owned();
     if !super::validate::package_file_has_bridge_glob(&out, package_name) {
-        out = super::validate::package_file_with_inserted_glob(&out, package_name);
+        out = super::validate::package_file_with_inserted_glob(&out, package_name, origin);
     }
     let submodule_glob = format!("{package_name}/**");
     if !bridge_lists_glob_literal(&out, &submodule_glob) {
-        out = super::validate::package_file_with_inserted_glob(&out, &submodule_glob);
+        out = super::validate::package_file_with_inserted_glob(&out, &submodule_glob, origin);
     }
     out
 }
@@ -676,25 +705,32 @@ fn bridge_lists_glob_literal(package_file: &str, glob: &str) -> bool {
 ///
 /// An empty result, including a missing or unreadable file, lets
 /// the caller synthesize a minimal `pkg <name>;` manifest.
-fn find_and_read_package_file(kio_path: &Path, pkg_name: &str, overlay: &SourceOverlay) -> String {
+fn find_and_read_package_file(
+    kio_path: &Path,
+    pkg_name: &str,
+    overlay: &SourceOverlay,
+) -> Option<(PathBuf, String)> {
     let export_name = format!("{pkg_name}.pkg.kio");
 
     // Check the immediate parent directory first.
     if let Some(parent) = kio_path.parent() {
         let candidate = parent.join(&export_name);
         if overlay.get(&candidate).is_some() || candidate.is_file() {
-            return overlay.read(&candidate).unwrap_or_default();
+            return overlay.read(&candidate).ok().map(|text| (candidate, text));
         }
         // Check one level up (the package root, for modules in a
         // subdirectory like `<root>/<pkg>/main.kio`).
         if let Some(grandparent) = parent.parent() {
             let candidate2 = grandparent.join(&export_name);
             if overlay.get(&candidate2).is_some() || candidate2.is_file() {
-                return overlay.read(&candidate2).unwrap_or_default();
+                return overlay
+                    .read(&candidate2)
+                    .ok()
+                    .map(|text| (candidate2, text));
             }
         }
     }
-    String::new()
+    None
 }
 
 /// Return the 1-based line number of byte `offset` in `source`.
@@ -798,7 +834,7 @@ mod tests {
     #[test]
     fn build_augmented_appends_fn() {
         let s = make_snippet("pkg", "f", 0);
-        let asm = augmented_source(&s);
+        let asm = augmented_source(&s, &mut Origin::default());
         assert!(asm.contains(&format!("fn {}() -> .", make_synthetic_fn_name(&s))));
     }
 

@@ -21,7 +21,10 @@ def typeIn (scope : List String) : Ty → String
     let name := freshType scope
     bracket name k ++ " " ++ typeIn (name :: scope) body
   | .binary op l r =>
-    let lhs := typeIn scope l
+    -- A leading quantifier would otherwise extend over the right operand.
+    let lhs := match l with
+      | .all .. => "(" ++ typeIn scope l ++ ")"
+      | _ => typeIn scope l
     let rhs := typeIn scope r
     match op with
     | .apply => lhs ++ "[" ++ rhs ++ "]"

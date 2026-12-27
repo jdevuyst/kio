@@ -1,0 +1,4 @@
+Product projections and sum payloads can be eta-expanded in turn.
+The outer reconstruction still denotes the original value. The closures
+capture the same variable. Reconstructing a sum must also keep any action
+that precedes the unknown value.

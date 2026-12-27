@@ -180,12 +180,27 @@ theorem supportedArgument_iff : supportedArgument supplied t = true ↔
     ArgumentEvidence supplied t := by
   cases t <;> simp [supportedArgument, ArgumentEvidence, admissibleSchemes_iff]
 
-/-- Whole-slot evidence for a polymorphic argument comes from a written type,
-    the expectation on that result slot, or a synthesized whole operand. -/
-def Frame.wholeArgument (fr : Frame) (written expected prior : Option Ty) (operand : Ty) : Option Ty :=
-  written.orElse fun _ =>
-    (if fr.result == .bound 0 then expected else none).orElse fun _ =>
-      if prior.isNone && fr.domain == .bound 0 then some operand else none
+/-- Admitted ordinary arguments are monotypes or complete leading schemes.
+    Selection itself establishes the source of the type. -/
+def argumentShape : Ty → Bool
+  | t@(.all _ _) => admissibleSchemes t
+  | t => mono t
+
+def ArgumentShape : Ty → Prop
+  | t@(.all _ _) => AdmissibleSchemes t
+  | t => mono t = true
+
+theorem argumentShape_iff : argumentShape t = true ↔ ArgumentShape t := by
+  cases t <;> simp [argumentShape, ArgumentShape, admissibleSchemes_iff]
+
+/-- A slot receives a complete type at the same product path in a known type.
+    Paths never go under a universal or consume its binder. -/
+def Supplied (template actual t : Ty) : Prop :=
+  ∃ p : List Side, typeAt template p = some (.bound 0) ∧ typeAt actual p = some t
+
+def Frame.Origin (fr : Frame) (written expected prior : Option Ty) (operand t : Ty) : Prop :=
+  written = some t ∨ (∃ a, expected = some a ∧ Supplied fr.result a t) ∨
+    (prior = none ∧ Supplied fr.domain operand t)
 
 /-- Public call stage: a single proper universal followed by one value
     arrow. The actual callee term supplies the scheme in the caller's scope. -/
@@ -226,6 +241,69 @@ def inferArg (prior : Option Ty) (ds : Shape) (actual : Ty) : Option Ty :=
 inductive Picks (domain : Shape) (actual : Ty) : Option Ty → Ty → Prop where
   | prior : Picks domain actual (some t) t
   | operand : Selects [(domain,actual)] (some t) → Picks domain actual none t
+
+private theorem slot_or_constant (raw t : Ty) (found : shape raw = some s) :
+    Supplied raw (s.value (fun _ => t)) t ∨
+    ∀ x, s.value (fun _ => x) = s.value (fun _ => t) := by
+  induction raw generalizing s with
+  | unit | bottom | atom => cases found; right; intro; rfl
+  | bound i =>
+    cases i with
+    | zero => cases found; exact .inl ⟨[], rfl, rfl⟩
+    | succ i => cases found; right; intro; rfl
+  | all => contradiction
+  | binary op l r il ir =>
+    cases op <;> try contradiction
+    cases sl : shape l <;> simp [shape, sl] at found
+    cases sr : shape r <;> simp [sr] at found
+    subst s
+    rcases il sl with ⟨p, a, b⟩ | cl
+    · exact .inl ⟨.left :: p, a, b⟩
+    rcases ir sr with ⟨p, a, b⟩ | cr
+    · exact .inl ⟨.right :: p, a, b⟩
+    right
+    intro x
+    simp only [Shape.value, cl x, cr x]
+
+private theorem singleton_source (raw : Ty) (formed : shape raw = some s)
+    (sat : fits [(s, a)] t) (unique : ∀ x, fits [(s, a)] x → x = t) :
+    Supplied raw a t := by
+  have sol : s.value (fun _ => t) = a := sat (s,a) (by simp)
+  rcases slot_or_constant raw t formed with source | constant
+  · exact sol ▸ source
+  have allFit : ∀ x, fits [(s, a)] x := by
+    intro x eq member
+    obtain rfl := List.mem_singleton.mp member
+    exact (constant x).trans sol
+  have impossible := (unique .unit (allFit _)).trans (unique .bottom (allFit _)).symm
+  contradiction
+
+/-- Unique selection cannot invent a type. A written type, an expected
+    result or an independently synthesized argument supplies the entire
+    solution, even if the binder occurs more than once. -/
+theorem selection_origin (hf : CallFrame atoms ks ctx f fr)
+    (hs : Selects (seedConstraints fr written expected) prior)
+    (hp : Picks fr.domainShape u prior t) : fr.Origin written expected prior u t := by
+  cases hf with
+  | selected _ sd sr =>
+    cases hp with
+    | prior =>
+      cases hs with
+      | fixed sat unique =>
+        cases written with
+        | some a =>
+          have h : t = a := sat (.slot 0, a) (by simp [seedConstraints])
+          exact .inl (congrArg some h.symm)
+        | none =>
+          cases expected with
+          | some a => exact .inr (.inl ⟨a, rfl, singleton_source _ sr sat unique⟩)
+          | none =>
+            have empty : ∀ x, fits [] x := by simp [fits]
+            have impossible := (unique .unit (empty _)).trans (unique .bottom (empty _)).symm
+            contradiction
+    | operand solve =>
+      cases solve with
+      | fixed sat unique => exact .inr (.inr ⟨rfl, singleton_source _ sd sat unique⟩)
 
 theorem inferArg_iff : inferArg prior ds a = some t ↔ Picks ds a prior t := by
   cases prior with
@@ -494,7 +572,7 @@ def elaborate (atoms : AtomKinds) (ks : List Kind) (ctx : List Ty)
     let (q,u) ← elaborate atoms ks ctx (known.map (fun t => substAt 0 t fr.domain)) arg
     let t ← require (inferArg known fr.domainShape u)
     let result := substAt 0 t fr.result
-    if kindOf atoms ks t = some .star ∧ supportedArgument (fr.wholeArgument written expected known u) t = true then
+    if kindOf atoms ks t = some .star ∧ argumentShape t = true then
       .ok (.app (.tapp f t) q, result)
     else .error .typing
   | .callback head written body => do
@@ -540,7 +618,7 @@ inductive Elaborates (atoms : AtomKinds) :
       Selects (seedConstraints fr written expected) prior →
       Elaborates atoms ks ctx (prior.map (fun t => substAt 0 t fr.domain)) arg q u →
       Picks fr.domainShape u prior t → HasKind atoms ks t .star →
-      ArgumentEvidence (fr.wholeArgument written expected prior u) t →
+      (ArgumentShape t ∧ fr.Origin written expected prior u t) →
       Elaborates atoms ks ctx expected (.call f written arg) (.app (.tapp f t) q)
         (substAt 0 t fr.result)
 
@@ -578,11 +656,13 @@ theorem elab_sound (e : Expr)
     simp [elaborate, bind_ok, require_ok] at ok
     obtain ⟨fr, hf, prior, hs, qx,u, hq, selected, ht, out⟩ := ok
     by_cases good : kindOf atoms ks selected = some .star ∧
-        supportedArgument (fr.wholeArgument written expected prior u) selected = true
+        argumentShape selected = true
     · obtain ⟨rfl,rfl⟩ := (by simpa [good] using out :
         Term.app (.tapp f selected) qx = q ∧ substAt 0 selected fr.result = t)
       exact .call (frame_iff.mp hf) ((selects_iff ..).mp hs) (ih hq)
-        (inferArg_iff.mp ht) (kind_sound _ good.1) (supportedArgument_iff.mp good.2)
+        (inferArg_iff.mp ht) (kind_sound _ good.1)
+        ⟨argumentShape_iff.mp good.2,
+          selection_origin (frame_iff.mp hf) ((selects_iff ..).mp hs) (inferArg_iff.mp ht)⟩
     · simp [good] at out
   | callback head written body ih =>
     cases possessed : admits atoms ks ctx head <;>
@@ -606,7 +686,7 @@ theorem elab_complete (h : Elaborates atoms ks ctx expected e q t) :
     simp [elaborate, annotation_iff.mpr kind, init, rest, Bind.bind, Except.bind]
   | call framed prefixEvidence _ picked kind evidence sub =>
     simp [elaborate, frame_iff.mpr framed, (selects_iff ..).mpr prefixEvidence,
-      sub, inferArg_iff.mpr picked, kind_complete kind, supportedArgument_iff.mpr evidence, require, Bind.bind, Except.bind]
+      sub, inferArg_iff.mpr picked, kind_complete kind, argumentShape_iff.mpr evidence.1, require, Bind.bind, Except.bind]
   | callback ah hd op _ kind evidence done sub =>
     simp [elaborate, admits_iff.mpr ah, checkedHeader_iff.mpr hd, prepareCallback_iff.mpr op,
       sub, kind_complete kind, supportedArgument_iff.mpr evidence, finish_iff.mpr done, require, Bind.bind, Except.bind]
@@ -676,5 +756,53 @@ theorem Elaborates.whole_result
       simp [substAt] at result
       subst p
       exact ⟨rfl, _, rfl⟩
+
+/-- Every occurrence of the selected binder at a product path has the same
+    actual type, including occurrences outside the source of the selection. -/
+def AllSlots (template actual t : Ty) : Prop :=
+  ∀ p : List Side, typeAt template p = some (.bound 0) → typeAt actual p = some t
+
+private theorem slots_subst (raw t : Ty) : AllSlots raw (substAt 0 t raw) t := by
+  intro path
+  induction path generalizing raw with
+  | nil =>
+    intro h
+    cases h
+    rfl
+  | cons side path ih =>
+    cases raw <;> try (intro h; contradiction)
+    rename_i op l r
+    cases op <;> try (intro h; contradiction)
+    cases side
+    · exact ih l
+    · exact ih r
+
+/-- A successful ordinary call supplies the selected type at all its
+    parameter and result occurrences. When the operand is the source, it
+    also has a derivation with no expected type. -/
+theorem selection_agreement
+    (head : HasType atoms ks ctx f (.all .star (.binary .arrow d r)))
+    (ok : elaborate atoms ks ctx expected (.call f written arg) = .ok (out,result)) :
+    ∃ t q u, out = .app (.tapp f t) q ∧ HasKind atoms ks t .star ∧ ArgumentShape t ∧
+      HasType atoms ks ctx q u ∧
+      (written = some t ∨ (∃ a, expected = some a ∧ Supplied r a t) ∨
+        (Elaborates atoms ks ctx none arg q u ∧ Supplied d u t)) ∧
+      AllSlots d u t ∧ AllSlots r result t ∧ accepts expected result = true := by
+  have deriv := (elab_iff _).mp ok
+  have core := deriv.prime
+  cases deriv with
+  | call fr seed operand picked kind evidence =>
+    cases fr with
+    | selected typed sd sr =>
+      cases (infer_complete head).symm.trans (infer_complete typed)
+      refine ⟨_, _, _, rfl, kind, evidence.1, operand.prime.1, ?_, ?_, slots_subst _ _, core.2⟩
+      · rcases evidence.2 with h | h | ⟨rfl, path⟩
+        · exact .inl h
+        · exact .inr (.inl h)
+        · exact .inr (.inr ⟨operand, path⟩)
+      · have app := infer_complete core.1
+        simp [infer, infer_complete head, kind_complete kind, substAt, infer_complete operand.prime.1] at app
+        rw [app]
+        exact slots_subst _ _
 
 end Kio.Surface.Ordinary

@@ -173,12 +173,15 @@ when its payload genuinely refers to that nominal name. The recursive
 occurrence must be strictly positive:
 
 ```kio {@declarations}
-rec type { List[A]: . | (A & List[A]) }
+pub rec type { List[A]: . | (A & List[A]) }
 
 fn empty[A] -> List[A] { List.mk[A](widen_sum(())[. | (A & List[A])]) }
 
 fn empty_later[A]() -> List[A] { empty[A] }
 ```
+
+To let other modules import `List`, put [`pub`](#visibility) before `rec`.
+For a private list, start the declaration with `rec type`.
 
 `empty[Int]` constructs a `List[Int]` with only a type argument. The optional
 `empty_later` wrapper deliberately keeps a Unit argument: `empty_later[Int]`

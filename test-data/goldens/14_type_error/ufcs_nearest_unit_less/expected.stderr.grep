@@ -1,2 +1,2 @@
 type mismatch: expected `.`
-found `a & b`
+found `_ & _`

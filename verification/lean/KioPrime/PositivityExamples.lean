@@ -79,6 +79,9 @@ def main (args : List String) : IO Unit := do
     (check (positions t) .pos (applySlot (.localSlot 0) (applySlot .unknown recurrent)))
   writeCase cases "phantom-inside" (single "Host[Phantom[N]]" phantom)
     (check (positions t) .pos (applySlot .unknown (applySlot (.localSlot 0) recurrent)))
+  writeCase cases "partial-phantom"
+    (single "Drop[N]" "type { Drop[*F]: . { pub mk; pub get } };\n" "[A]")
+    (check (positions t) .pos (applySlot (.localSlot 0) recurrent))
   let wrappers := "type { Other[A]: A -> . { pub mk; pub get } };\n" ++
     "type { Wrapper[A]: Other[A] { pub mk; pub get } };\n"
   writeCase cases "indirect-slot" (single "Wrapper[N]" wrappers)
@@ -86,5 +89,9 @@ def main (args : List String) : IO Unit := do
   writeCase cases "mutual-domains"
     "rec { type { N: . | (M -> .) { pub mk; pub get } }; type { M: . | (N -> .) { pub mk; pub get } } }"
     (verdict (domain (.member 1)) && verdict (domain recurrent))
+  writeCase cases "erased-edge"
+    ("type Drop[X] = .;\n" ++
+     "rec { type { N: M -> . { pub mk; pub get } }; type { M: Drop[N] { pub mk; pub get } } }")
+    (verdict (domain (.member 1)) && verdict unitShape)
   writeCase cases "transparent-alias" (single "Flip[N]" "type Flip[A] = A -> .;\n")
     (verdict (domain recurrent))

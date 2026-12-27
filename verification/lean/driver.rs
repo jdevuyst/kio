@@ -254,7 +254,7 @@ const DRIVERS: &[(&str, &str, &[&str])] = &[
     (
         "KioSurface/OrdinaryExamples.lean",
         "KioSurface/ordinary-axioms.expected",
-        &["ordinary.tsv", "returned-stage.tsv"],
+        &["ordinary.tsv", "returned-stage.tsv", "nested-stage.tsv"],
     ),
     (
         "KioSurface/VisibilityExamples.lean",

@@ -1,0 +1,10 @@
+mod actions;
+
+import __comptime__;
+import first as source;
+
+pure fn call_impl(ct: __Comptime__, function: __Checked_term__, _input: __Checked_term__) -> __Checked_term__ {
+  __term_call__(ct, __term_type__(ct, function), function, __term_unit__(ct));
+}
+
+pub macro original : . -> . { captures source.read; impl call_impl }

@@ -2806,8 +2806,10 @@ impl<T> ResolvedNewtypeHeadMap<T> {
     }
 }
 
-/// Visit each literal newtype reachable as the head of a member call in
-/// `module`: either `Foo.member` through local/selective scope or
+/// Visit newtype heads whose projector directly returns the payload.
+/// An existential projector builds a continuation instead, so neither
+/// field recovery nor round-trip elimination can treat it as an unwrap.
+/// The head is either `Foo.member` through local/selective scope or
 /// `alias.Foo.member` through one written qualified import. `visible_head`
 /// retains that exact lexical route, while `owner_path` and `declaration`
 /// identify the exact selected nominal. No ambient package declaration can
@@ -2871,7 +2873,9 @@ pub(crate) fn for_each_resolved_newtype_member_head<'m, P: Phase>(
         let NominalSelection::Selected(selected) = provider.select(scope, &segments, false) else {
             continue;
         };
-        if let Some(newtype) = selected.declaration.newtype() {
+        if let Some(newtype) = selected.declaration.newtype()
+            && newtype.existential_params.is_empty()
+        {
             let owner = selected
                 .owner
                 .module()
@@ -8396,6 +8400,138 @@ pub type Tag = .;";
             vec!["mod main; import __comptime__; type Comptime_bool = .;"],
             "Comptime_bool",
         );
+    }
+
+    #[test]
+    fn generated_operator_import_cannot_resolve_authored_paths() {
+        let ops =
+            "mod ops; pub type T = .; pub fn add(x: ., _y: .) { x } pub op _ + _ { impl add; }";
+        for (name, body) in [
+            ("_op_gphahd__", "fn run() { _op_gphahd__.add((), ()) }"),
+            ("_op_gphahd__", "fn run() { ().>_op_gphahd__.add(()) }"),
+            ("_op_gphahd__", "type Wrong = _op_gphahd__.T;"),
+            (
+                "_op_gphahd_n2__",
+                "fn _op_gphahd__() { () } fn run() { _op_gphahd_n2__.add((), ()) }",
+            ),
+        ] {
+            let source = format!("mod main; import ops {{ op _ + _ }} {body}");
+            let package = full_pkg(&[("ops.kio", ops), ("main.kio", &source)]).unwrap();
+            let error = package.check_in_body_resolution().expect_err(body);
+            assert!(matches!(error.error, Error::NameRes(_)), "{body}");
+            assert_eq!(
+                error.error.diagnostic().unresolved_name(),
+                Some(name),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_generated_operator_alias_cannot_supply_a_pattern_type() {
+        use crate::pipeline::Pipeline;
+
+        let ops =
+            "mod ops; pub type T = .; pub fn add(x: ., _y: .) { x } pub op _ + _ { impl add; }";
+        for imports in ["", "import ops { op _ + _ }"] {
+            let source =
+                format!("mod main; {imports} fn run(x: .) {{ let .(y: _op_gphahd__.T) = x; y }}");
+            let package = full_pkg(&[("ops.kio", ops), ("main.kio", &source)]).unwrap();
+            // Local pattern annotations are checked with the initializer.
+            let error = crate::pass::full::FullPipeline::typecheck(&package)
+                .expect_err("the written type has no provider");
+            assert!(error.error.diagnostic().message.contains("_op_gphahd__.T"));
+        }
+    }
+
+    #[test]
+    fn handwritten_intrinsics_need_a_written_import_before_lowering() {
+        use crate::pipeline::Pipeline;
+        let ops = "mod ops; import __intrinsics__; pub op _ + _ { impl __pair__; }";
+        for (name, body) in [
+            ("__fst__", "fn run(x: . & .) { __fst__[.][.](x) }"),
+            ("__snd__", "fn run(x: . & .) { x.>__snd__ }"),
+            (
+                "__left__",
+                "fn run() -> . | . { __left__[.][.](()) } fn pair() -> . & . { ((), ()) }",
+            ),
+            (
+                "__right__",
+                "import ops { op _ + _ } fn run() -> . | . { __right__[.][.](()) }",
+            ),
+        ] {
+            let source = format!("mod main; {body}");
+            let error = full_pkg(&[("ops.kio", ops), ("main.kio", &source)])
+                .and_then(|package| package.check_in_body_resolution())
+                .expect_err(body);
+            assert!(matches!(error.error, Error::NameRes(_)), "{body}");
+            assert_eq!(
+                error.error.diagnostic().unresolved_name(),
+                Some(name),
+                "{body}"
+            );
+            let source = format!("mod main; import __intrinsics__; {body}");
+            let package = full_pkg(&[("ops.kio", ops), ("main.kio", &source)]).unwrap();
+            crate::pass::full::FullPipeline::typecheck(&package).unwrap();
+        }
+        let generated =
+            "mod main; import ops { op _ + _ } fn run() { let .(first, _) = () + (); first }";
+        let package = full_pkg(&[("ops.kio", ops), ("main.kio", generated)]).unwrap();
+        crate::pass::full::FullPipeline::typecheck(&package).unwrap();
+    }
+
+    #[test]
+    fn operator_primitive_keeps_comptime_names_and_literals_private() {
+        use crate::pipeline::Pipeline;
+        let ops = "mod ops; import __comptime__; pub type Proof = __Comptime__; pub type Unit = __Checked_term__; pub type Flag = Comptime_bool; pub op ! _ { impl __term_unit__; }";
+        let header = "mod main; import ops { type Proof; type Unit; type Flag; op ! _ }";
+        for (name, body) in [
+            (Some("__Type__"), "type T = __Type__;"),
+            (Some("Comptime_bool"), "type T = Comptime_bool;"),
+            (
+                Some("Comptime_str"),
+                "type F = [Comptime_str] Comptime_str -> Comptime_str; type Str = Comptime_str;",
+            ),
+            (
+                Some("Comptime_str"),
+                "fn id[A](v: A) -> A { v } fn t() { let _ = id[Comptime_str]; () }",
+            ),
+            (
+                Some("__term_unit__"),
+                "pure fn test(c: Proof) -> Unit { __term_unit__(c) }",
+            ),
+            (None, "pure fn test(c: Proof) -> Flag { __.t__(c) }"),
+        ] {
+            let source = format!("{header} {body}");
+            let error = full_pkg(&[("ops.kio", ops), ("main.kio", &source)])
+                .and_then(|package| package.check_in_body_resolution())
+                .expect_err(body);
+            if let Some(name) = name {
+                assert!(matches!(error.error, Error::NameRes(_)), "{body}");
+                assert_eq!(
+                    error.error.diagnostic().unresolved_name(),
+                    Some(name),
+                    "{body}"
+                );
+            } else {
+                assert!(matches!(error.error, Error::Type(_)), "{body}");
+                assert!(
+                    error
+                        .error
+                        .diagnostic()
+                        .message
+                        .contains("requires `import __comptime__;`")
+                );
+            }
+            let source = format!("{header} import __comptime__; {body}");
+            let package = full_pkg(&[("ops.kio", ops), ("main.kio", &source)]).unwrap();
+            crate::pass::full::FullPipeline::typecheck(&package).unwrap();
+        }
+        let source = format!(
+            "{header} pub type F = [Comptime_str] Comptime_str -> Comptime_str; pure fn test[Comptime_bool](c: Proof, _x: Comptime_bool) -> Unit {{ !c }}"
+        );
+        let package = full_pkg(&[("ops.kio", ops), ("main.kio", &source)]).unwrap();
+        crate::pass::full::FullPipeline::typecheck(&package).unwrap();
     }
 
     #[test]

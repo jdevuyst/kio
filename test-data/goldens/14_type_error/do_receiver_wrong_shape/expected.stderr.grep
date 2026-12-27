@@ -1,1 +1,1 @@
-type mismatch: expected `Box\[\.\]`, found `a & b`
+type mismatch: expected `Box\[\.\]`, found `_ & _`

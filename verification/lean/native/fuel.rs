@@ -9,8 +9,7 @@ fn arguments(w: &Workspace<'_>) -> Result<String> {
     Ok("#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n".to_owned()
         + range(&s, "struct AliasViewId(", "enum AliasViewScope<")?
         + "impl Arena {\n"
-        + range(&s, "    fn activate_arena(", "    fn context(&self,")?
-        + range(&s, "    fn arg_rope_len(", "    fn alloc_context(")?
+        + &methods(&s, &["fn activate_arena(", "fn arg_rope_len("])?
         + range(&s, "    fn arg_leaf(", "    fn resolve_alias(\n")?
         + "}\n")
 }

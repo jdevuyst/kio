@@ -9,6 +9,7 @@ fn visitor(elabs: &Elaborations) -> SubstituteVisitor<'_> {
         prime_type_requalifier: PrimeRequalifier::Disabled,
         type_binders: Vec::new(),
         prime_requalifier_seeded: false,
+        needs_intrinsics: false,
         comptime_lowering_mode: ComptimeLoweringMode::RuntimeErase,
     }
 }

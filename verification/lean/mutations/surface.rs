@@ -228,14 +228,24 @@ pub(super) const MODULES: &[Module] = &[
     Module {
         file: "KioSurface/Editor.lean",
         namespace: "Kio.Editor",
-        cases: &[Mutation {
-            name: "edit-every-spelling",
-            old: "if s.resolve names = some key then fresh else s.text",
-            new: "if s.resolve names = some key then fresh else fresh",
-            witness: "example : spelling (fun _ => \"x\") 1 \"y\" ⟨0, [0], \"x\"⟩ = \"y\" := rfl",
-            theorem: "theorem preserves_iff",
-            until: "theorem all_bindings",
-        }],
+        cases: &[
+            Mutation {
+                name: "edit-every-spelling",
+                old: "if s.resolve names = some key then fresh else s.text",
+                new: "if s.resolve names = some key then fresh else fresh",
+                witness: "example : spelling (fun _ => \"x\") 1 \"y\" ⟨0, [0], \"x\"⟩ = \"y\" := rfl",
+                theorem: "theorem preserves_iff",
+                until: "theorem all_bindings",
+            },
+            Mutation {
+                name: "rename-unrelated-type-parameter",
+                old: "| some k => if k ∈ keys then fresh else s.text",
+                new: "| some k => if k ∈ keys then fresh else fresh",
+                witness: "example : groupWord (fun _ => \"A\") [1, 2] \"B\" ⟨0, [3], \"A\"⟩ = \"B\" := rfl",
+                theorem: "theorem group_bindings",
+                until: "/- Scalar boundaries",
+            },
+        ],
     },
     Module {
         file: "KioSurface/Editor.lean",
@@ -1078,6 +1088,18 @@ example : canPick (tick 1) [tick 2] = true ∧
         ],
     },
     Module {
+        file: "KioSurface/Nested.lean",
+        namespace: "Kio.Surface.Ordinary.Nested",
+        cases: &[Mutation {
+            name: "link-open-result",
+            old: "def link : Option Ty → Bool\n  | some (.all ..) => true",
+            new: "def link : Option Ty → Bool\n  | none => true\n  | some (.all ..) => true",
+            witness: "example : link none = true := rfl",
+            theorem: "private theorem visits",
+            until: "theorem fromSelection",
+        }],
+    },
+    Module {
         file: "KioSurface/Ordinary.lean",
         namespace: "Kio.Surface.Ordinary",
         cases: &[
@@ -1099,7 +1121,7 @@ example : hasNonForallHead ((Shape.slot 0).value
                 new: "(supplied.isNone || supplied == some t) && admissibleSchemes t",
                 witness: "example : supportedArgument none (.all .star (.binary .arrow (.bound 0) (.bound 0))) = true := rfl",
                 theorem: "theorem supportedArgument_iff",
-                until: "def Frame.wholeArgument",
+                until: "def argumentShape",
             },
             Mutation {
                 name: "let-inherits-tail",
@@ -1606,8 +1628,8 @@ example : (measured id (fun _ _ => none) empty none now [0]).2 = .reused := by d
             },
             Mutation {
                 name: "expose-monomorphic-result",
-                old: "(knownForall v).isSome",
-                new: "((knownForall v).isSome || true)",
+                old: "(knownPolytype v).isSome",
+                new: "((knownPolytype v).isSome || true)",
                 witness: r#"example : offer ⟨0, false, false, true, false, 0, [true], 1⟩ .goal
     (some .unit) = true := rfl"#,
                 theorem: "theorem unresolved",
@@ -1699,8 +1721,8 @@ example : (measured id (fun _ _ => none) empty none now [0]).2 = .reused := by d
         cases: &[
             Mutation {
                 name: "expose-final-type-too-soon",
-                old: "| none, _ => none",
-                new: "| none, other => other",
+                old: "if mono t then none else some t",
+                new: "if mono t then some t else some t",
                 witness: "example : header none none (some .unit) none = some .unit := rfl",
                 theorem: "theorem delay",
                 until: "theorem whole",

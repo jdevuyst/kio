@@ -1,0 +1,8 @@
+mod a;
+
+import __intrinsics__;
+
+equiv split[A](s: A | A) {
+  __either__[A][A][A | A](s, .(x) { __right__[A][A](x) }, .(y) { __left__[A][A](y) });
+  s;
+}

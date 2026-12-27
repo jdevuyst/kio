@@ -24,10 +24,9 @@ use crate::pass::resolve::{
 use rayon::prelude::*;
 
 use super::{
-    AuxiliaryItemChecks, DeclarationPhase, HeaderRecording, ModuleEnv, NewtypeSccs,
-    PackageTypecheckScope, PayloadCtx, TypeCtx, Typer, TyperPhase, Variance, VarianceEnv,
-    check_newtype_payload, check_no_infer, check_well_formed_type, compute_newtype_sccs,
-    compute_variance_env,
+    AuxiliaryItemChecks, DeclarationPhase, HeaderRecording, ModuleEnv, PackageTypecheckScope,
+    PayloadCtx, TypeCtx, Typer, TyperPhase, Variance, VarianceEnv, check_newtype_payload,
+    check_no_infer, check_well_formed_type, compute_variance_env,
 };
 
 // =========================================================================
@@ -228,14 +227,12 @@ where
     .map_err(|error| vec![error])?;
     let payload_ctx = env.payload_ctx();
     let mut var_env = compute_variance_env(&payload_ctx);
-    let sccs = compute_newtype_sccs(&payload_ctx);
     let fn_results = check_functions(&env);
     finish_checking_module_collect_errors(
         module,
         &env,
         &payload_ctx,
         &mut var_env,
-        &sccs,
         elaborations,
         fn_results,
     )
@@ -506,7 +503,6 @@ fn finish_checking_module_collect_errors<'m, P>(
     env: &ModuleEnv<'m, P>,
     payload_ctx: &PayloadCtx<'_, 'm, P>,
     var_env: &mut VarianceEnv,
-    sccs: &NewtypeSccs,
     elaborations: &mut P::Elaborations,
     fn_results: Vec<(usize, Result<P::Elaborations, Error>)>,
 ) -> Result<(), Vec<Error>>
@@ -515,13 +511,6 @@ where
         + crate::ast::Phase<ItemLabels = crate::ast::Never, ItemOp = crate::ast::Never>
         + Clone,
 {
-    // The per-newtype variance table and the newtype SCC partition are
-    // computed once, up front. The strict-positivity check on each
-    // newtype's payload composes through the variance table when
-    // descending into nested newtype applications (transitive
-    // contravariance through parametric chains) and ranges over the
-    // newtype's SCC (so a sibling nominal occurring left-of-arrow in a
-    // mutual/wrapper-indirect cycle is rejected, not treated as opaque).
     let mut first_non_fn_error = None;
     for (idx, item) in module.items.iter().enumerate() {
         let result = (|| -> Result<(), Error> {
@@ -540,14 +529,24 @@ where
                 }
                 crate::ast::Item::Newtype(newtype) => check_newtype_declaration(
                     newtype,
-                    false,
+                    None,
                     env,
                     payload_ctx,
                     var_env,
-                    sccs,
                     elaborations,
                 ),
                 crate::ast::Item::TypeRecGroup(group) => {
+                    // Resolution has already checked the written component.
+                    // Unfolding aliases here could split that component.
+                    let members: HashSet<_> = group
+                        .members
+                        .iter()
+                        .filter_map(|member| match member {
+                            crate::ast::TypeRecMember::Newtype(n) => Some(n.name.as_str()),
+                            crate::ast::TypeRecMember::TypeAlias(_) => None,
+                            crate::ast::TypeRecMember::Labels(_, ext) => match *ext {},
+                        })
+                        .collect();
                     for member in &group.members {
                         match member {
                             crate::ast::TypeRecMember::TypeAlias(alias) => {
@@ -556,11 +555,10 @@ where
                             crate::ast::TypeRecMember::Newtype(newtype) => {
                                 check_newtype_declaration(
                                     newtype,
-                                    true,
+                                    Some(&members),
                                     env,
                                     payload_ctx,
                                     var_env,
-                                    sccs,
                                     elaborations,
                                 )?;
                             }
@@ -664,6 +662,8 @@ where
     }
 
     if let Some((_, err)) = first_non_fn_error {
+        #[cfg(feature = "surface")]
+        let err = err.with_type_failure_origin(crate::error::TypeFailureOrigin::ModuleDeclaration);
         return Err(vec![err]);
     }
 
@@ -758,11 +758,10 @@ where
 
 fn check_newtype_declaration<'m, P>(
     newtype: &'m crate::ast::Newtype<P>,
-    recursive_group_member: bool,
+    members: Option<&HashSet<&str>>,
     env: &ModuleEnv<'m, P>,
     payload_ctx: &PayloadCtx<'_, 'm, P>,
     var_env: &mut VarianceEnv,
-    sccs: &NewtypeSccs,
     elaborations: &mut P::Elaborations,
 ) -> Result<(), Error>
 where
@@ -800,16 +799,13 @@ where
          call type-argument lists",
     )?;
     check_no_phantom_existentials(newtype)?;
-    let scc = sccs
-        .get(newtype.name.as_str())
-        .expect("every newtype has an SCC entry");
     check_newtype_payload(
         &newtype.payload,
         Variance::Pos,
         var_env,
         payload_ctx,
         &newtype.name,
-        scc,
+        members,
     )?;
     let mut tcx = TypeCtx::new(env, elaborations);
     for tp in &newtype.type_params {
@@ -831,7 +827,7 @@ where
         );
     }
     super::types::check_kinds_in_type_with_provider(&newtype.payload, &mut tcx, &provider)?;
-    if !recursive_group_member
+    if members.is_none()
         && let Some(error) =
             crate::pass::resolve::missing_recursive_newtype_marker_error(newtype, &env.module.path)
     {
@@ -1472,12 +1468,15 @@ where
     tcx.pure_context = d.purity.is_pure_fn();
     // The declaration's return type is the body's expected type.
     let expected = super::InternedType::fresh(d.ret.clone());
-    let expected =
-        if d.ret_elided != <P::FnDefRetElided as crate::ast::PhaseBridge<bool>>::bridge(true) {
-            tcx.written_requirement(expected, d.ret.span())
-        } else {
-            expected
-        };
+    // Prime erases the elision marker. Only a direct Unit result could
+    // have been omitted. Even an alias of Unit has a written location.
+    let expected = if !matches!(d.ret, crate::ast::Type::Unit { .. })
+        || d.ret_elided != <P::FnDefRetElided as crate::ast::PhaseBridge<bool>>::bridge(true)
+    {
+        tcx.written_requirement(expected, d.ret.span())
+    } else {
+        expected
+    };
     <P::Typer as Typer<P>>::check_value_against_interned(&d.body, &expected, &mut tcx)
 }
 
@@ -1534,7 +1533,8 @@ where
                 )?;
                 check_well_formed_type(ty)?;
                 super::types::check_kinds_in_type_with_provider(ty, tcx, &provider)?;
-                tcx.push_value(vp.name.clone(), ty.clone());
+                let parameter = tcx.written_requirement(tcx.intern_type(ty), ty.span());
+                tcx.push_value_interned(vp.name.clone(), parameter);
                 <P::HeaderRecording as HeaderRecording<P>>::record_binder_decl_at(
                     vp.meta.span,
                     super::ResolvedBinderKind::Local,
@@ -1598,7 +1598,8 @@ where
                     .expect("equiv value-params carry mandatory type annotations");
                 check_well_formed_type(ty)?;
                 super::types::check_kinds_in_type(ty, &mut tcx)?;
-                tcx.push_value(vp.name.clone(), ty.clone());
+                let parameter = tcx.written_requirement(tcx.intern_type(ty), ty.span());
+                tcx.push_value_interned(vp.name.clone(), parameter);
                 <P::HeaderRecording as HeaderRecording<P>>::record_binder_decl_at(
                     vp.meta.span,
                     super::ResolvedBinderKind::Local,

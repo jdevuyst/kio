@@ -1,6 +1,7 @@
 //! Map checked scratch positions back to the declarations in prompt order.
 //! Generated calls, type annotations and wrappers have no source location.
 
+use crate::span::Span;
 use std::ops::Range;
 
 #[derive(Default)]
@@ -23,15 +24,77 @@ impl Inputs {
         }
     }
 
+    pub(super) fn shift_after(&mut self, insertion: usize, len: usize) {
+        if len == 0 {
+            return;
+        }
+        for (range, _) in &mut self.fragments {
+            if range.start >= insertion {
+                range.start += len;
+                range.end += len;
+            }
+        }
+    }
+
+    /// Join adjacent written fragments split by implicit calls. A span
+    /// crossing reordered declarations stops at the first discontinuity.
+    fn written_span(&self, span: Span) -> Option<Span> {
+        if span.start == span.end {
+            let at = self.original(span.start)?;
+            return Some(Span::new(at, at));
+        }
+        let mut parts = self.fragments.iter().filter_map(|(range, input)| {
+            let start = range.start.max(span.start as usize);
+            let end = range.end.min(span.end as usize);
+            (start < end).then(|| input + (start - range.start)..input + (end - range.start))
+        });
+        let mut written = parts.next()?;
+        for part in parts {
+            if written.end != part.start {
+                break;
+            }
+            written.end = part.end;
+        }
+        Some(Span::new(written.start as u32, written.end as u32))
+    }
+
+    /// The renderer knows this module as `__scratch__`. Only labels
+    /// referring to its exact checked path share the prompt's source map.
+    pub(super) fn diagnostic_source<'a>(
+        &'a self,
+        diag: &mut crate::error::Diagnostic,
+        path: &std::path::Path,
+        checked: &'a str,
+    ) -> &'a str {
+        let primary = self.written_span(diag.span);
+        if let Some(extra) = &mut diag.extra {
+            let notes = &mut extra.notes;
+            extra.secondary.retain_mut(|label| {
+                if label.file.as_deref().is_some_and(|file| file != path) {
+                    return true;
+                }
+                label.file = None;
+                if primary.is_some() {
+                    let Some(span) = self.written_span(label.span) else {
+                        // A generated header has no user location.
+                        notes.push(std::mem::take(&mut label.text));
+                        return false;
+                    };
+                    label.span = span;
+                }
+                true
+            });
+        }
+        let Some(span) = primary else {
+            return checked;
+        };
+        diag.span = span;
+        &self.text
+    }
+
     #[cfg(feature = "repl")]
-    pub(in crate::repl_core) fn first_written(&self, span: crate::span::Span) -> Option<usize> {
-        // A prompt let is checked in a synthesized function. Its header
-        // starts before the first character copied from the prompt.
-        let start = span.start as usize;
-        self.fragments.iter().find_map(|(range, input)| {
-            let offset = start.max(range.start);
-            (offset < range.end && offset < span.end as usize).then(|| input + offset - range.start)
-        })
+    pub(in crate::repl_core) fn first_written(&self, span: Span) -> Option<usize> {
+        self.written_span(span).map(|span| span.start as usize)
     }
 
     #[cfg(feature = "repl")]

@@ -103,11 +103,12 @@ premise. It does not synthesize a `∀`, generalize a free variable, guess binde
 placement, solve underneath an incomplete `∀`, search an ambient declaration
 set, or backtrack.
 
-Thus `consume[T](value: T)` may infer `T = [A] A -> A` from a polymorphic
-`identity` value whose declared scheme is exactly that tree. In contrast, a
-polymorphic value cannot fill a proper subterm of a declared monomorphic slot
-such as `T -> T`; that would require rearranging or instantiating binders rather
-than assigning one whole goal. A user-written explicit polytype argument keeps
+For example, let σ be `[A] A -> A`. Matching `T & T` against a known
+`σ & σ` gives two equations `T = σ`. Both supply the complete tree at
+the corresponding occurrence of the goal. This applies to evidence from
+a synthesized operand or from an expected result. Matching `T -> T`
+against σ cannot produce such an equation. The arrow and universal have
+different heads. A user-written explicit polytype argument keeps
 the same structural checking behavior. This restricted whole-tree assignment
 is not general impredicative inference; § 10 gives the decidability argument.
 
@@ -398,11 +399,22 @@ later curry layer.
 After E-App has consumed at least one `Function` layer, its result may expose a
 leading returned `Forall`. A concrete monomorphic expected result may
 instantiate that returned binder run through one ordinary type-only successor
-of the same application derivation. With no expected result, or a polymorphic
-expected result, the binder run remains residual. An explicit type applies
-directly and a written `_` allocates a goal that must close. These rules are
-shared by ordinary, intrinsic, UFCS, and user-macro calls; macro
-evaluation changes the produced term, not application selection or inference.
+of the same application derivation. Otherwise the context leaves the
+binder run residual. An explicit type applies directly and a written `_`
+allocates a goal that must close. Ordinary, intrinsic, UFCS and user-macro
+calls follow this same rule.
+
+For an omitted final type-only layer of a macro, distinguish equations from
+the context from those supplied by the returned checked term. Match the
+declared result against the expectation component by component. Preserve
+equations for earlier parameters and monomorphic components. A polymorphic
+component cannot determine an omitted result slot, including through a
+transitive fill equation. If the expansion independently determines a
+natural slot, its complete type may contain a `Forall`. Compare the full
+result with the expectation after expansion. This supplies no evidence for
+an implicit application of a required polymorphic result slot in a nested
+call. Neither the order of the operands nor the implementation schedule
+changes the rule.
 
 The successor is materialized as ordinary Kio' type application at the point
 where the returned binder is consumed. It is not folded into the preceding
@@ -489,8 +501,9 @@ parameter, cross a `let`, or use an argument belonging to a later application.
 
 A whole missing value-parameter slot may take a user-written polytype carried
 by a polymorphic value. A whole inferred type-argument goal may likewise take
-that exact complete polytype under § 5.2; a goal embedded as a proper subterm
-of a declared monomorphic parameter shape may not. Each consumed function
+that exact complete polytype under § 5.2, including at a matching component
+of a larger type. The evidence must supply the complete tree at the goal.
+Each consumed function
 layer solves only the binders introduced for that layer; binders in an
 unconsumed layer remain quantified in the residual result. Kio' uses the same
 direct-callee completion for an absent annotation, but has no `_` spelling and

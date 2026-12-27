@@ -492,7 +492,11 @@ fn named_escape(e: I32) -> . | String {
 // Decode one escape sequence at `pos` (the backslash) and return the next
 // loop step `(pos-past-escape, acc')`, or a `Lex_err` for a malformed or
 // unterminated escape.
-fn scan_str_escape(src: String, pos: I32, len: I32, acc: String) -> (I32 & String) | Strp | Lex_err {
+fn scan_str_escape(src: String, pos: I32, len: I32, acc: String) ->
+  | (I32 & String)
+  | Strp
+  | Lex_err
+  {
   let escpos = add_i32(pos, 1[I32]);
   if (lt_i32(escpos, len)) {
     match (char_at(src, escpos)) {

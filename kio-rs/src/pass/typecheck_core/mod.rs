@@ -154,7 +154,7 @@ mod kind_scheme;
 mod requalify;
 pub(crate) use requalify::{
     PrimeLocalTypeAlias, PrimeTypeRequalifier, materialize_type_binder_names,
-    source_type_spelling_with_bound, source_type_spelling_with_lookup,
+    source_type_spelling_with_bound,
 };
 #[cfg(feature = "surface")]
 pub(crate) use requalify::{compact_source_type_spelling_with_bound, source_type_spelling};
@@ -193,10 +193,7 @@ pub(crate) use aliases::{canonical_declared_alias_body, require_type_equiv_state
 pub(crate) use aliases::{materialize_aliases_in_scope, measure_materialized_aliases_in_scope};
 
 mod variance;
-pub use variance::{
-    NewtypeSccs, Variance, VarianceEnv, check_newtype_payload, compute_newtype_sccs,
-    compute_variance_env,
-};
+pub use variance::{Variance, VarianceEnv, check_newtype_payload, compute_variance_env};
 
 mod env;
 #[cfg(feature = "surface")]
@@ -900,13 +897,19 @@ where
     if let crate::ast::Expr::Seq { value, body, .. } = e {
         let value_ty = <P::Typer as Typer<P>>::synth_expr(value, tcx)?.into_mono_interned()?;
         if !synth::statement_type_is_unit(&value_ty, tcx) {
-            return Err(Error::type_(
+            return Err(requalify::error_with_type(
                 value.span(),
-                format!(
-                    "expression-statement `e;` must have type `.`, got `{}`. Use `let _ = e;` \
+                tcx.env.module,
+                &tcx.in_scope_type_param_binders(),
+                value_ty.as_type(),
+                value_ty.identity_is_canonical(),
+                |shown| {
+                    format!(
+                        "expression-statement `e;` must have type `.`, got `{}`. Use `let _ = e;` \
                      to discard a non-unit value deliberately",
-                    display_type(value_ty.as_type())
-                ),
+                        shown
+                    )
+                },
             ));
         }
         <P::Typer as Typer<P>>::check_value_against_interned(body, expected, tcx)?;

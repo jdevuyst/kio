@@ -1,0 +1,6 @@
+  pass equiv `outer_argument` in equiv_returned_type_placement
+  pass equiv `single_use` in equiv_returned_type_placement
+  pass equiv `nested_copies` in equiv_returned_type_placement
+  pass equiv `swapped` in equiv_returned_type_placement
+
+result: 4/4 equiv blocks passed

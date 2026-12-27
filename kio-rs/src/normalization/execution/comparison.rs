@@ -96,7 +96,7 @@ enum Pairs {
         right: EvalRef<DataValue>,
         next: usize,
     },
-    Seq {
+    Two {
         left: [EvalRef<Value>; 2],
         right: [EvalRef<Value>; 2],
         next: usize,
@@ -165,8 +165,36 @@ impl Args {
     }
 }
 
+// A function probe stands for a semantic input packet. A unary binder
+// can forward it whole while a positional binder supplies its components.
+// Only projections of these probes inherit that property. A free parameter
+// or opaque call stays one argument even when its type is a product.
+fn is_packet_probe(mut value: &Value, probes: &HashSet<String>) -> bool {
+    loop {
+        if let Value::Atom(name) = value {
+            return probes.contains(name);
+        }
+        let Some(base) = stuck_projection_base(value, "__fst__")
+            .or_else(|| stuck_projection_base(value, "__snd__"))
+        else {
+            return false;
+        };
+        value = base;
+    }
+}
+
+fn has_more(args: &Args) -> bool {
+    args.next < args.values.len() || args.tail.is_some()
+}
+
+fn split_probe(value: Value, args: &mut Args) -> Value {
+    let (first, rest) = split_product_pair_value(value);
+    *args = Args::new(vec![rest].into());
+    first
+}
+
 impl Pairs {
-    fn next(&mut self) -> Result<Option<(Value, Value)>, ()> {
+    fn next(&mut self, probes: &HashSet<String>) -> Result<Option<(Value, Value)>, ()> {
         match self {
             Self::Data { left, right, next } => {
                 let pair = left
@@ -177,7 +205,7 @@ impl Pairs {
                 *next += 1;
                 Ok(pair)
             }
-            Self::Seq { left, right, next } => {
+            Self::Two { left, right, next } => {
                 let pair = left
                     .get(*next)
                     .zip(right.get(*next))
@@ -186,7 +214,19 @@ impl Pairs {
                 Ok(pair)
             }
             Self::Stuck { left, right } => match (left.next(), right.next()) {
-                (Some(left), Some(right)) => Ok(Some((left, right))),
+                (Some(a), Some(b)) => {
+                    // Split only where the other side still has a component.
+                    // Each comparison consumes a slot from the longer packet.
+                    match (has_more(left), has_more(right)) {
+                        (false, true) if is_packet_probe(&a, probes) => {
+                            Ok(Some((split_probe(a, left), b)))
+                        }
+                        (true, false) if is_packet_probe(&b, probes) => {
+                            Ok(Some((a, split_probe(b, right))))
+                        }
+                        _ => Ok(Some((a, b))),
+                    }
+                }
                 (None, None) => Ok(None),
                 _ => Err(()),
             },
@@ -203,6 +243,10 @@ pub(super) struct Engine {
     control: Option<Control>,
     frames: Vec<Frame>,
     names: Vec<Names>,
+    // A closure in an η subcomparison can capture any enclosing probe.
+    // Branch maps are local, but probe identities span the whole comparison.
+    next_probe: usize,
+    value_probes: HashSet<String>,
 }
 
 impl Engine {
@@ -218,6 +262,8 @@ impl Engine {
             )),
             frames: Vec::new(),
             names: vec![Names::default()],
+            next_probe: 0,
+            value_probes: HashSet::new(),
         }
     }
 
@@ -238,7 +284,7 @@ impl Engine {
     }
 
     fn pairs(&mut self, mut pairs: Pairs, scope: Scope) -> Control {
-        match pairs.next() {
+        match pairs.next(&self.value_probes) {
             Ok(Some((left, right))) => {
                 self.frames.push(Frame::Pairs { pairs, scope });
                 Control::Equal(left, right, scope)
@@ -310,7 +356,7 @@ impl Engine {
                 return Control::Bool(false);
             }
             let arity = a_type.or(b_type).expect("typed probe has a type stage");
-            let fresh = &mut self.names[scope.index].fresh;
+            let fresh = &mut self.next_probe;
             let variable = reflection_bindings::ReflectedVariable::neutral(
                 format!("__alpha_type__{fresh}"),
                 arity,
@@ -330,7 +376,8 @@ impl Engine {
             let packet = fresh_opaque_packet(
                 "__alpha__",
                 a.max(b).max(1),
-                &mut self.names[scope.index].fresh,
+                &mut self.next_probe,
+                &mut self.value_probes,
             );
             (left, right, ProbeArgs::Packet(packet))
         } else {
@@ -343,10 +390,12 @@ impl Engine {
                 scope.swapped = !scope.swapped;
                 (right, left)
             };
-            let fresh = &mut self.names[scope.index].fresh;
+            let fresh = &mut self.next_probe;
             let mut args = Vec::with_capacity(width);
             for _ in 0..width {
-                args.push(Value::Atom(format!("__eta__{fresh}")));
+                let name = format!("__eta__{fresh}");
+                self.value_probes.insert(name.clone());
+                args.push(Value::Atom(name));
                 *fresh += 1;
             }
             (left, right, ProbeArgs::Flattened(args))
@@ -360,6 +409,37 @@ impl Engine {
         Control::Apply(left, args)
     }
 
+    fn eta_scope(&mut self, original: Value, base: Value) -> Scope {
+        self.frames.push(Frame::EtaProbe { original, base });
+        self.frames.push(Frame::ScopePop);
+        let scope = Scope {
+            index: self.names.len(),
+            swapped: false,
+        };
+        self.names.push(Names::default());
+        scope
+    }
+
+    // A component can itself be η-expanded, hiding the projection at its
+    // root. Compare the components directly so the expansion cannot contract
+    // back to the same comparison.
+    fn expand_product(value: Value, other: &Value) -> Value {
+        if matches!(
+            value,
+            Value::Atom(_)
+                | Value::Stuck(_, _)
+                | Value::StuckType(_, _)
+                | Value::Seq { .. }
+                | Value::CaseSplit { .. }
+        ) && Args::pair(other).is_some()
+        {
+            let (first, second) = split_product_pair_value(value);
+            value_pair(first, second)
+        } else {
+            value
+        }
+    }
+
     fn structural(
         &mut self,
         left: Value,
@@ -370,6 +450,8 @@ impl Engine {
         if let Some(equal) = structural_recur_data_public_eq(&left, &right) {
             return Control::Bool(equal);
         }
+        let left = Self::expand_product(left, &right);
+        let right = Self::expand_product(right, &left);
         let equal = match (left, right) {
             (Value::Unit, Value::Unit) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
@@ -469,7 +551,7 @@ impl Engine {
             }
             (Value::Seq { value: a, body: ab }, Value::Seq { value: b, body: bb }) => {
                 return self.pairs(
-                    Pairs::Seq {
+                    Pairs::Two {
                         left: [a, ab],
                         right: [b, bb],
                         next: 0,
@@ -526,16 +608,7 @@ impl Engine {
                         None
                     };
                     if let Some((left, right)) = bases {
-                        self.frames.push(Frame::EtaProbe {
-                            original: value,
-                            base: left.clone(),
-                        });
-                        self.frames.push(Frame::ScopePop);
-                        let scope = Scope {
-                            index: self.names.len(),
-                            swapped: false,
-                        };
-                        self.names.push(Names::default());
+                        let scope = self.eta_scope(value, left.clone());
                         Control::Equal(left, right, scope)
                     } else if let Value::CaseSplit {
                         scrutinee,
@@ -544,10 +617,20 @@ impl Engine {
                         right_payload,
                         right,
                     } = &value
-                        && is_reinjection(left, "__left__", left_payload)
-                        && is_reinjection(right, "__right__", right_payload)
+                        && let Some(l) = injection_payload(left, "__left__")
+                        && let Some(r) = injection_payload(right, "__right__")
                     {
-                        Control::Eta(scrutinee.as_ref().clone())
+                        let pairs = Pairs::Two {
+                            left: [EvalRef::new(l.clone()), EvalRef::new(r.clone())],
+                            right: [
+                                EvalRef::new(Value::Atom(left_payload.clone())),
+                                EvalRef::new(Value::Atom(right_payload.clone())),
+                            ],
+                            next: 0,
+                        };
+                        let base = scrutinee.as_ref().clone();
+                        let scope = self.eta_scope(value, base);
+                        self.pairs(pairs, scope)
                     } else {
                         Control::Value(value)
                     }

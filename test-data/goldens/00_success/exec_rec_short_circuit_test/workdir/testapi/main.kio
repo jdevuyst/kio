@@ -1,0 +1,28 @@
+mod testapi/main;
+
+import macros/control { macro if; op_macro _ && .__ }
+import testapi { type Bool; type I32 }
+import testapi/fmt { fn i32_to_string }
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+
+fn seen(flag: Bool) -> Bool { print("?"); flag }
+
+rec(loop) fn count(a: Bool, b: Bool) -> I32 {
+  let value = if (a && seen(b)) { recur(cont) count(.f, b) } else { 7 };
+  print("!");
+  value;
+}
+
+rec(loop) fn tail(a: Bool, b: Bool) -> I32 {
+  if (a && seen(b)) { recur tail(.f, b) } else { 3 };
+}
+
+pub fn main() {
+  print(i32_to_string(tail(.t, .t)));
+  print(i32_to_string(tail(.f, .t)));
+  print(i32_to_string(count(.t, .t)));
+  print(i32_to_string(count(.t, .f)));
+  print(i32_to_string(count(.f, .t)));
+  print("\n");
+}

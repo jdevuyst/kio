@@ -2010,10 +2010,19 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
         result: &mut Value,
     ) -> Control<'code> {
         let base = self.values.len;
+        // Invoking a handler without a payload applies it to Unit. Only a
+        // known closure with no slots can omit that packet. An opaque
+        // callable needs the application, and a Unit alias can bind a slot.
+        let packet = |function: Option<&EvalFunction>| match args {
+            EvalArgs::Empty if function.is_none_or(|f| f.slot_arity() != 0) => {
+                EvalArgs::One([Value::Unit])
+            }
+            args => args,
+        };
         match handler {
             Handler::Value(value) => {
                 self.push_value(value);
-                self.push_args(args);
+                self.push_args(packet(None));
                 Control::Apply {
                     base,
                     args: base + 1,
@@ -2028,7 +2037,10 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
                 if let Some(slots) = slots {
                     let function = code.function();
                     let definition = function.get();
-                    if definition.params_are_abi_identity() && args.len() == definition.abi_arity()
+                    let args = packet(Some(definition));
+                    if definition.params_are_abi_identity()
+                        && args.len() == definition.abi_arity()
+                        && private_slots_saturate_groups(definition)
                     {
                         let locals = EvalSlots::closure_borrowed(
                             self.current_captures(),
@@ -2049,7 +2061,7 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
                     return self.enter_function(function, captures, base, base, true, result);
                 }
                 self.push_value(Value::Unit);
-                self.push_args(args);
+                self.push_args(packet(None));
                 self.push_frame(Frame::HandlerReturn {
                     base,
                     args: base + 1,
@@ -2177,9 +2189,12 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
                     thunks,
                 })
             }
-            scrutinee @ (Value::Atom(_) | Value::Stuck(..) | Value::StuckType(..)) => {
-                let left_payload = fresh_case_split_payload("l");
-                let right_payload = fresh_case_split_payload("r");
+            scrutinee @ (Value::Atom(_)
+            | Value::Stuck(..)
+            | Value::StuckType(..)
+            | Value::Seq { .. }) => {
+                let left_payload = self.ctx.fresh_case_split_payload("l");
+                let right_payload = self.ctx.fresh_case_split_payload("r");
                 let left_args = if thunks {
                     EvalArgs::Empty
                 } else {

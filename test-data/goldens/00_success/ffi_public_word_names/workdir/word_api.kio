@@ -16,5 +16,8 @@ pub fn _read_word_() -> Count_value { 44[Count_value] }
 pub fn read_word__() -> Count_value { 45[Count_value] }
 
 pub fn keep_pair(value: word_nodes._Word_box__[Count_value] & other_nodes._Word_box__[Count_value]) ->
-  word_nodes._Word_box__[Count_value] & other_nodes._Word_box__[Count_value]
-   { value }
+  & word_nodes._Word_box__[Count_value]
+  & other_nodes._Word_box__[Count_value]
+  {
+  value;
+}

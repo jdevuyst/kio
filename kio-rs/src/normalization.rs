@@ -3810,6 +3810,7 @@ pub struct EvalCtx<'m> {
     /// value-args-only behavior, the pre-existing default.
     pub module_path: String,
     pub metrics: Option<Arc<EvalMetrics>>,
+    case_split_fresh: &'m std::sync::atomic::AtomicU64,
     operations: Mutex<HashMap<std::thread::ThreadId, EvalOperationState>>,
 }
 
@@ -3836,6 +3837,7 @@ impl<'m> EvalCtx<'m> {
             primitive_env: EvalPrimitiveEnv::default(),
             module_path: String::new(),
             metrics: None,
+            case_split_fresh: &CASE_SPLIT_FRESH,
             operations: Mutex::new(HashMap::new()),
         }
     }
@@ -6729,16 +6731,17 @@ fn trailing_value_arg5<'a, P: crate::ast::Phase>(
     Some((first, second, third, fourth, fifth))
 }
 
-/// Monotonic source of fresh payload-atom names for symbolic
-/// case-splits. The names need only be *distinct* — [`nf_eq`]'s
-/// `CaseSplit` arm renames them consistently across the two compared
-/// values (the same fresh-binder discipline closures use), so the raw
-/// numeric value never leaks into an equivalence verdict.
+/// Embedders can pass values between evaluation contexts, so ordinary
+/// contexts share a supply of fresh names for symbolic branches.
 static CASE_SPLIT_FRESH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn fresh_case_split_payload(tag: &str) -> String {
-    let n = CASE_SPLIT_FRESH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    format!("__case_{tag}_n{n}__")
+impl EvalCtx<'_> {
+    fn fresh_case_split_payload(&self, tag: &str) -> String {
+        let n = self
+            .case_split_fresh
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        format!("__case_{tag}_n{n}__")
+    }
 }
 
 /// Operand slots consumed by a saturated structural constructor after typing.
@@ -9824,14 +9827,15 @@ pub(crate) fn nf_eq_checked(a: &Value, b: &Value, ctx: &EvalCtx<'_>) -> Result<b
     operation.finish_checked(measured_nf_eq_in_operation(a, b, ctx))
 }
 
-/// Whether `v` is the trivial re-injection `__mk_<side>__(payload)` of
-/// the named payload atom — i.e. `Data { ctor, [Atom(payload)] }`. Used
-/// by sum-η to recognize an identity case-split.
-fn is_reinjection(v: &Value, ctor: &str, payload: &str) -> bool {
-    matches!(v, Value::Data(data)
-        if data.ctor() == ctor
-            && data.args().len() == 1
-            && matches!(&data.args()[0], Value::Atom(a) if a == payload))
+fn injection_payload<'a>(value: &'a Value, ctor: &str) -> Option<&'a Value> {
+    if let Value::Data(data) = value
+        && matches!(&data.identity, DataConstructorIdentity::Core(name) if name == ctor)
+        && let [payload] = data.args()
+    {
+        Some(payload)
+    } else {
+        None
+    }
 }
 
 /// If `v` is a stuck projection `proj_name(.., base)` (an opaque
@@ -9868,13 +9872,23 @@ fn restore_renaming(renaming: &mut HashMap<String, String>, name: &str, prior: O
     }
 }
 
-fn fresh_opaque_packet(prefix: &str, width: usize, fresh: &mut usize) -> Value {
+fn fresh_opaque_packet(
+    prefix: &str,
+    width: usize,
+    fresh: &mut usize,
+    probes: &mut HashSet<String>,
+) -> Value {
     debug_assert!(width > 0);
     let start = *fresh;
     *fresh += width;
-    let mut packet = Value::Atom(format!("{prefix}{}", start + width - 1));
+    let mut atom = |index| {
+        let name = format!("{prefix}{index}");
+        probes.insert(name.clone());
+        Value::Atom(name)
+    };
+    let mut packet = atom(start + width - 1);
     for index in (start..start + width - 1).rev() {
-        packet = value_pair(Value::Atom(format!("{prefix}{index}")), packet);
+        packet = value_pair(atom(index), packet);
     }
     packet
 }
@@ -24283,7 +24297,7 @@ mod tests {
         for name in params.into_iter().rev() {
             poly_type = Type::Forall {
                 param: TypeParam {
-                    presentation: Default::default(),
+                    presentation: crate::ast::TypeParamPresentation::written(),
                     name: name.into(),
                     span: zero_span(),
                     kind: None,
@@ -24309,7 +24323,7 @@ mod tests {
                 if outer.ctor() == "__right__"
                     && matches!(outer.args(), [Value::Data(inner)]
                         if inner.ctor() == "__right__"
-                            && matches!(inner.args(), [Value::DiagnosticText(message)] if message.contains("Unused")))),
+                            && matches!(inner.args(), [Value::DiagnosticText(message)] if message.contains("`Unused`")))),
             "underdetermined relation must use diagnostic branch: {underdetermined:?}"
         );
 
@@ -26863,12 +26877,16 @@ mod tests {
         );
         assert!(nf_eq(a, b, &ctx), "wrap(mk(a)) ~ mk(a): {a:?} vs {b:?}");
 
-        // The nullary spelling residualizes to the bare atom; β must
-        // thread it identically.
         let m = parse_module("mod x; fn wrap(y: .) -> . { y } equiv b { wrap(mk()); mk() }");
         let ctx = EvalCtx::new().with_fn_defs(fn_def_map(&m));
         let v = eval_each(&equiv_terms(&m), &ctx);
         let (a, b) = first_two(&v);
+        assert!(
+            matches!(a, Value::Stuck(callee, args)
+                if matches!(callee.as_ref(), Value::Atom(name) if name == "mk")
+                    && matches!(args.as_slice(), [Value::Unit])),
+            "a call with Unit must remain distinct from the function itself: {a:?}"
+        );
         assert!(nf_eq(a, b, &ctx), "wrap(mk()) ~ mk(): {a:?} vs {b:?}");
     }
 
@@ -27174,7 +27192,9 @@ mod tests {
         // claim about linear construction and left-to-right atom ordering.
         const WIDTH: usize = 64;
         let mut fresh = 7;
-        let packet = fresh_opaque_packet("__wide__", WIDTH, &mut fresh);
+        let mut probes = HashSet::new();
+        let packet = fresh_opaque_packet("__wide__", WIDTH, &mut fresh, &mut probes);
+        assert_eq!(probes.len(), WIDTH);
         assert_eq!(fresh, 7 + WIDTH);
         let mut current = &packet;
         for index in 0..WIDTH - 1 {

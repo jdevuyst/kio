@@ -1,0 +1,2 @@
+Drop expects a unary type constructor and never uses its argument.
+Tree supplies that kind before application, including in its own payload.

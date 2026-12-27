@@ -387,7 +387,11 @@ equiv stuck_if_eq(c: Bool) {
 }
 ```
 
-The condition `c` binds to an atom `a₀`; `__if_then_else__` against an atom doesn't reduce. Both arms have the same stuck shape `Stuck(__if_then_else__, [a₀, λ_. Stuck(foo, []), λ_. Stuck(bar, [])])`. NF-equivalent. ✓
+The condition `c` binds to an atom `a₀`, so `__if_then_else__` cannot choose a branch. Both arms have the same normal form. The calls to `foo` and `bar` each take Unit, even though their argument lists look empty.
+
+```text
+Stuck(__if_then_else__, [a₀, λ_. Stuck(foo, [()]), λ_. Stuck(bar, [()])])
+```
 
 By contrast:
 
@@ -398,7 +402,7 @@ equiv stuck_if_ne(c: Bool) {
 }
 ```
 
-The else-arm closures differ (`Stuck(bar, [])` vs `Stuck(baz, [])`). Inequivalent. ✗
+The else arms differ. One calls `bar` with Unit and the other calls `baz` with Unit, so the two expressions are inequivalent.
 
 ### 5.7. Checking the partition and packet rules
 
@@ -446,6 +450,22 @@ the exact source indices, injected comparison faults and argument streams
 against Lean. The model takes residual values as given. Its grouping
 theorem depends on the equivalence relation provided to the loop.
 
+There is one more step when comparing functions. A fresh input from §4.2
+can stand for a whole product. One closure might forward that input to
+`f`, while another passes its two projections to `f`. The second cursor
+then has a component left when the first reaches the end. If the shorter
+cursor ended with the fresh input or a projection of it, compare its
+first projection now and leave the second for the next step. Product η
+justifies this split. Each step consumes a component of the longer
+packet, so the maximum remaining length decreases. Only the fresh input
+and its projections can stand for these components. An opaque argument
+supplied by the claim stays opaque under §4.3.
+
+This argument concerns how the compiler uses the two cursors together.
+The Lean cursor theorem covers each stream separately. The compiler
+comparison checks every ordering of three equivalent functions and
+includes controls with exchanged arguments and opaque products.
+
 ### 5.8. Symbolic branches and payload identity
 
 [Lean](../../verification/lean/KioSurface/Residual.lean) gives two arguments.
@@ -464,6 +484,24 @@ even with a shared payload type. For products, agreement of the two
 projection bases in every world suffices to reconstruct the first base.
 This explains why the Rust evaluator checks the bases in a separate
 comparison scope before contracting the pair.
+
+A closure can capture the opaque argument supplied to an enclosing
+closure. Every type or value probe advances one counter for the whole
+comparison, including probes while checking a contraction inside one
+operand. Thus extending a scope preserves all earlier probe identities.
+Branch maps in such a comparison start empty because both bases come
+from the same operand. A fresh branch name still denotes itself until a
+nested comparison binds it. Removing the maps leaves the counter advanced.
+
+For a product, the evaluator first checks for two projections of equivalent
+bases. If a component is itself expanded, it can hide its projection.
+When a pair remains opposite a neutral value, §4.2 permits expanding the
+neutral side into its projections. The next comparisons are on the two
+components, so this expansion cannot immediately undo itself. For a sum,
+both tags must match and comparison must identify each payload with its
+own branch atom. By congruence these two checks give the premises of
+`sum_eta` even for expanded payloads. They descend into the branch payloads.
+Neither operation changes where §4.3 splits a final argument packet.
 
 The second argument concerns residual syntax after reduction. Represent
 a case by a tagged combination of its scrutinee and its two independently
@@ -487,7 +525,10 @@ the maps and comparing atom names. A driver supplies the tree traversal
 and checks both the result and remaining state, including exchanges of the
 operands under a binder. The full compiler independently checks the two
 swap laws, products with equal and different bases, and nested binders
-with renamed or captured payloads. The syntactic argument assumes the
+with renamed or captured payloads. It also compares closure captures
+before and after adding an unused binder, nested reconstructions of
+products and sums, and an opaque packet against its separate fields.
+The syntactic argument assumes the
 correct residual tags, fresh private names and prior reduction of closure
 probes. It does not equate arbitrary host functions by executing them.
 

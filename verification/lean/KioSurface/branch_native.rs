@@ -93,6 +93,32 @@ impl GoBlock {
 }
 
 #[derive(Default)]
+struct RustContext {
+    local_types: HashMap<String, Type<Routed>>,
+    free_locals: std::collections::BTreeSet<String>,
+}
+
+impl RustContext {
+    fn crate_root(&self) -> &'static str {
+        "crate"
+    }
+
+    fn emit_expr(&mut self, e: &Expr) -> Result<String, EmitError> {
+        assert!(self.free_locals.is_empty());
+        if e == "input" {
+            assert!(self.local_types.is_empty());
+        } else {
+            let name = e.replace('x', "p");
+            assert_eq!(self.local_types.len(), 1);
+            self.local_types[&name].witness(&name);
+            self.local_value(&name);
+            assert!(self.free_locals.contains(&name));
+        }
+        Ok(e.clone())
+    }
+}
+
+#[derive(Default)]
 struct Context {
     locals: Vec<String>,
     local_types: HashMap<String, Type<Routed>>,
@@ -229,8 +255,9 @@ fn main() {
         c.emit_go(&s, &arms, (), &mut g).unwrap();
         c.clean();
         println!("{n} go {}", g.0.join(" "));
-        println!("{n} rs {}", c.emit_rs(&s, &arms, &ty).unwrap());
-        c.clean();
+        let mut rust = RustContext::default();
+        println!("{n} rs {}", rust.emit_match(&s, &arms, &ty).unwrap());
+        assert!(rust.local_types.is_empty() && rust.free_locals.is_empty());
         println!("{n} sw {}", c.emit_sw(&s, &arms, &ty).unwrap());
         c.clean();
         for (language, ranked) in [("hs", false), ("rank", true)] {

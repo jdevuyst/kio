@@ -1,0 +1,83 @@
+mod testapi/main;
+
+import __comptime__;
+import testapi/io { fn print }
+import testapi/iter { fn loop }
+
+pure fn retain_impl(_ct: __Comptime__, _a: __Type__, value: __Checked_term__) -> __Checked_term__ {
+  value;
+}
+
+macro retain : [A] A -> A { impl retain_impl }
+
+fn get() -> [A] A -> A {
+  print("get ");
+  .[A] {
+    print("type ");
+    .(value: A) { print("apply\n"); value };
+  };
+}
+
+fn layers() -> [A][B] (. & B & .) -> B {
+  .[A] {
+    print("first ");
+    .[B] {
+      print("second ");
+      .(_left: ., value: B, _right: .) { print("apply\n"); value };
+    };
+  };
+}
+
+fn both() -> [A] A -> [B] B -> B {
+  .[A] {
+    print("outer ");
+    .(_value: A) {
+      print("value ");
+      .[B] {
+        print("inner ");
+        .(x: B) { print("apply\n"); x };
+      };
+    };
+  };
+}
+
+rec(loop) {
+  fn child() { print("child ") };
+  fn inferred() { get()(recur(cont) child()) };
+  fn written() { get()[.](recur(cont) child()) };
+  fn local(f: [A] A -> A) { f(recur(cont) child()) };
+  fn partial(f: [A][B] (. & B & .) -> B) {
+    f[.](print("left "), recur(cont) child(), print("right "));
+  };
+  fn quoted() { retain(get()[.](recur(cont) child())) };
+  fn contextual() { let .(result: . -> .) = both()(recur(cont) child()); result() };
+}
+
+type Map = [A] A -> A;
+
+rec(loop) {
+  fn callee() -> Map {
+    print("callee ");
+    .[A] {
+      print("type ");
+      .(x: A) { print("apply\n"); x };
+    };
+  };
+  fn argument() -> Map {
+    print("argument ");
+    .[A](x: A) { x };
+  };
+  fn direct() -> Map { recur(cont) callee()(recur(cont) argument()) };
+  fn retained() -> Map { retain(recur(cont) callee()(recur(cont) argument())) };
+}
+
+pub fn main() {
+  inferred();
+  written();
+  local(get());
+  partial(layers());
+  quoted();
+  contextual();
+  direct()(());
+  retained()(());
+}

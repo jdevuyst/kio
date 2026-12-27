@@ -61,8 +61,9 @@ pure fn scope_checked (
 pub macro scope : [Result] (. -> Result) -> Result { block thunk; impl(fills) scope_checked }
 
 pure fn and_checked(ct: __Comptime__, fills: __Fill_ctx__, inputs: __Checked_term__) ->
-  __Checked_term__ & __Fill_ctx__
-   {
+  & __Checked_term__
+  & __Fill_ctx__
+  {
   let inputs_type = __term_type__(ct, inputs);
   (
     , __term_let__ (
@@ -82,8 +83,9 @@ pure fn and_checked(ct: __Comptime__, fills: __Fill_ctx__, inputs: __Checked_ter
 }
 
 pure fn or_checked(ct: __Comptime__, fills: __Fill_ctx__, inputs: __Checked_term__) ->
-  __Checked_term__ & __Fill_ctx__
-   {
+  & __Checked_term__
+  & __Fill_ctx__
+  {
   let inputs_type = __term_type__(ct, inputs);
   (
     , __term_let__ (

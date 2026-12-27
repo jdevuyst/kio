@@ -42,6 +42,12 @@ const SAMPLES: &[(&str, &str)] = &[
     ("strict", "let f = keep(choose(.{ .(x) { x } })); f"),
     ("written-strict", "keep[. -> .](choose(.{ .(x) { x } }))"),
     ("product-strict", "twice(choose(.{ .(x) { x } }))"),
+    ("scheme-components", "take_pair(both)"),
+    ("scheme-hole", "take_pair[_](both)"),
+    ("scheme-written", "take_pair[Poly](both)"),
+    ("scheme-right", "take_right(right)"),
+    ("scheme-result", "make_pair()"),
+    ("scheme-conflict", "take_pair(mixed)"),
     ("whole-poly", "keep(choose(.{ .[A](x: A) { x } }))"),
     (
         "whole-poly-let",
@@ -79,6 +85,13 @@ fn prelude(name: &str) -> String {
         "strict" => declarations(&[ARROW], INVOKE, true),
         "written-strict" => declarations(&[ARROW], INVOKE, true),
         "product-strict" => declarations(&[ARROW], INVOKE, true),
+        n if n.starts_with("scheme-") => "mod api;
+pub type Poly = [Z] Z -> Z;
+pub host fn take_pair[T](pair: T & T);
+pub host fn take_right[T](pair: . & T);
+pub host fn make_pair[T]() -> T & T;
+"
+        .into(),
         "whole-poly" => declarations(&[], INVOKE, true),
         "whole-poly-let" => declarations(&[], INVOKE, true),
         "mixed-effect" => declarations(&[UNIT], INVOKE, false),
@@ -98,6 +111,7 @@ fn diagnostic(name: &str) -> Result<&'static [&'static str]> {
         "abstract-annotation" => &["type mismatch", "expected `.`", "found `. -> .`"],
         "no-anchor" => &["cannot infer type argument `T`"],
         "output-conflict" => &["type mismatch", "`. & (. -> .)`", "`. & .`"],
+        "scheme-conflict" => &["type mismatch", "expected", "found", ". -> ."],
         "input-conflict" => &["type mismatch", "`.`", "`. -> .`"],
         _ => return Err(format!("missing error for {name}").into()),
     })
@@ -115,6 +129,11 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
             (
                 "[Outer](action: . -> ., value: Outer)",
                 "[Outer](action, value)",
+            )
+        } else if name.starts_with("scheme-") {
+            (
+                "(action: . -> ., both: Poly & Poly, right: . & Poly, mixed: Poly & (. -> .))",
+                "(action, both, right, mixed)",
             )
         } else {
             ("(action: . -> .)", "(action)")
@@ -146,6 +165,14 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
             fs::write(&module, once(&actual, &site[0], "keep")?)?;
             observe(bins.prime, &out, CHECK, 14, "", &[])?;
         }
+        if name.starts_with("scheme-") {
+            let site = unique(
+                &actual,
+                r"\b(take_pair|take_right|make_pair)\[(?:\[\w+\]\s*\w+\s*->\s*\w+|Poly)\]\(",
+            )?;
+            fs::write(&module, once(&actual, &site[0], &format!("{}(", &site[1]))?)?;
+            observe(bins.prime, &out, CHECK, 14, "", &[])?;
+        }
         if captures {
             // The inner and outer binders have the same kind.
             fs::write(
@@ -167,7 +194,50 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
             bins.residual(&out, &compare("step(action(()))"), 50, FAIL)?;
         }
     }
-    returned(w, bins)
+    returned(w, bins)?;
+    nested(w, bins)
+}
+
+// Both placements pass standalone typing. Keep the function opaque so that
+// specializing its operand early changes the residual term observed by equiv.
+fn nested(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
+    let cases = rows::<3>(w, "nested-stage")?;
+    sample_names(
+        cases.iter().map(|r| r[0].as_str()),
+        ["left", "right"].into_iter(),
+    )?;
+    let params =
+        "[*F](pair: [T] (T & T) -> (T & T), copy: [T] T -> T, make: . -> [A] F[A], other: F[.])";
+    let args = "[F](pair, copy, make, other)";
+    for [side, predicted, early] in cases {
+        let operands = if side == "left" {
+            "copy(make(())), other"
+        } else {
+            "other, copy(make(()))"
+        };
+        let sig = format!("{params} -> F[.] & F[.]");
+        let source =
+            format!("mod api; pub fn witness{sig} {{ let result = pair({operands}); result }}\n");
+        let case = program(w, &format!("nested-{side}"), &source)?;
+        observe(bins.full, &case, BUILD, 0, "", &[])?;
+        let out = case.join("out/prime");
+        let module = out.join("api.kio");
+        let actual = read(&module)?;
+        for (term, status, message) in [(predicted, 0, PASS), (early, 50, FAIL)] {
+            let program = format!("{actual}\nfn predicted{sig} {{ {term} }}\n");
+            fs::write(&module, &program)?;
+            observe(bins.prime, &out, CHECK, 0, "", &[])?;
+            bins.residual(
+                &out,
+                &format!(
+                    "{program}equiv same_result{params} {{ witness{args}; predicted{args} }}\n"
+                ),
+                status,
+                message,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn returned(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {

@@ -7,7 +7,10 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{Elaborations, InternedType};
-use crate::ast::{CallArg, Expr, ExpressionOccurrenceId, Lowered, NodeId, RecQuotePlan};
+use crate::ast::{
+    CallArg, Expr, ExpressionOccurrenceId, Lowered, NodeId, RecOrderDisposition, RecOrderTypeFlow,
+    RecQuotePlan,
+};
 
 #[derive(Debug, Default)]
 pub(super) struct RecQuoteCaptures {
@@ -55,6 +58,16 @@ impl Elaborations {
             if captures.sources.insert(source.site().id) {
                 if let Expr::UserMacro { ext, .. } = source {
                     captures.calls.insert(*ext, (source.site().id, root));
+                }
+                // An elaborated value has its own terminal continuation. Capturing
+                // it here would lift its callbacks a second time, making a local
+                // tail call look like a suspension escaping from a function.
+                if let Expr::RecOrder { plan, .. } = source
+                    && plan.disposition
+                        == RecOrderDisposition::Ordered(RecOrderTypeFlow::ElaboratedValue)
+                {
+                    pending.push(&plan.body);
+                    continue;
                 }
                 push_source_children(source, &mut pending);
             }

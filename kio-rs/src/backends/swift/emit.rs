@@ -2720,11 +2720,15 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                     let mut names = Vec::new();
                     for param in params {
                         if let crate::ast::SignatureParam::Value(param) = param {
-                            self.locals.push(param.name.clone());
+                            let Some(name) = param.binding_name() else {
+                                names.push(None);
+                                continue;
+                            };
+                            self.locals.push(name.to_owned());
                             if let Some(ty) = &param.ty {
-                                self.local_types.insert(param.name.clone(), ty.clone());
+                                self.local_types.insert(name.to_owned(), ty.clone());
                             }
-                            names.push(swift_local_ident(&param.name));
+                            names.push(Some(swift_local_ident(name)));
                         }
                     }
                     stages.push((false, witness, local, names));
@@ -2763,7 +2767,11 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                     } else {
                         format!("kioProductSlot({argument}, {index}, {})", names.len())
                     };
-                    bindings.push_str(&format!("let {name}: Any = {value}; _ = {name}; "));
+                    if let Some(name) = name {
+                        bindings.push_str(&format!("let {name}: Any = {value}; _ = {name}; "));
+                    } else {
+                        bindings.push_str(&format!("_ = {value}; "));
+                    }
                 }
                 result = format!(
                     "__kioChecked({witness}, as: (any __KioFunctionWitness).self).construct {{ {argument} in {bindings}return {result} }}"

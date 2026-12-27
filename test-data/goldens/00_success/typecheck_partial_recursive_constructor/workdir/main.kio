@@ -1,0 +1,5 @@
+mod main;
+
+type { Drop[*F]: . { mk; get } }
+
+rec type { Tree[A]: Drop[Tree] { mk; get } }

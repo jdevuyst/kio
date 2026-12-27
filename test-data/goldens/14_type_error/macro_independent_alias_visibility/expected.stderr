@@ -1,0 +1,5 @@
+network.kio:5:18: error[type-error]: type alias `Service` must be at least as visible as type alias `Graph`
+  |
+5 | pub type Graph = Service;
+  |                  ^^^^^^^
+  = help: give type alias `Service` visibility equal to or wider than type alias `Graph`

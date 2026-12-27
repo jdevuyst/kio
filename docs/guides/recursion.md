@@ -141,7 +141,7 @@ pub rec(loop) fn fact(n: I32) -> I32 {
 The annotations compose. `poly` comes first in canonical formatting:
 
 ```text
-recur(poly, cont) steps(String, sub_i32(n, 1), "next")
+mul_i32(n, recur(poly, cont) steps[String](sub_i32(n, 1), "next"))
 ```
 
 `recur(poly)` is rejected when the call uses the current type instantiation.
@@ -153,7 +153,7 @@ formatter removes the redundant `cont`. A type-changing escaping call uses
 
 A recursive call may appear in the first binding's right-hand side of a monadic `do` block: `do (chain) { let x <- recur(cont) step(v); x }`. That call supplies an ordinary argument to `chain`, so it needs `cont`; it is not inside the callback for the rest of the block. Once a bind or sequenced expression introduces that callback, recursive calls in the remaining block are captured and need `escape`.
 
-Tail position is broader than the final expression alone: it includes both branches of `if` **and each `match` clause body**. A plain `recur` call directly in a `match` arm — for example reading the next input line and recursing in the non-EOF arm — is a tail call and needs no `recur(cont)`. A `recur` call in the `match` *scrutinee* (or an `if` condition, or any other argument position) is not tail and does need `recur(cont)`.
+When an `if` or `match` supplies the function’s result, the last expression of each branch or clause is in tail position. Earlier statements in the same branch don’t change that. If you bind the result of the `if` or `match` to a name and continue computing, a recursive call at the end of a branch needs `recur(cont)`. A recursive call in the `if` condition or the `match` scrutinee also needs `recur(cont)`.
 
 ## Calls that outlive their loop step
 

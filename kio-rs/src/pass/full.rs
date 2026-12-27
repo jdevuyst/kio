@@ -83,9 +83,17 @@ fn lower_projected_package_named_observed<T>(
     )>,
     LocatedError,
 > {
-    let macro_calls: std::collections::HashMap<_, _> = modules
+    let written: std::collections::HashMap<_, _> = modules
         .iter()
-        .map(|(file, module)| (file.clone(), crate::scope_walk::macro_calls(module)))
+        .map(|(file, module)| {
+            (
+                file.clone(),
+                (
+                    crate::scope_walk::macro_calls(module),
+                    imports_comptime(module),
+                ),
+            )
+        })
         .collect();
     let block_scope = crate::pass::surface_registry::PackageBlockScope::from_modules(&modules)?;
     // Operator folding and any observer projection share this one validated
@@ -121,15 +129,11 @@ fn lower_projected_package_named_observed<T>(
     };
     let package_literal_aliases = collect_package_literal_aliases(&folded, package_name);
     for (file_path, module) in &mut folded {
-        crate::pass::block_projection::project_module(
-            module,
-            &block_scope,
-            &macro_calls[file_path],
-        )
-        .map_err(|error| LocatedError {
-            file_path: file_path.clone(),
-            error,
-        })?;
+        crate::pass::block_projection::project_module(module, &block_scope, &written[file_path].0)
+            .map_err(|error| LocatedError {
+                file_path: file_path.clone(),
+                error,
+            })?;
     }
     let desugared = desugar_package_with_imports(folded, &package_literal_aliases)?;
 
@@ -144,9 +148,87 @@ fn lower_projected_package_named_observed<T>(
         }
     };
 
-    let (lowered, lowered_package_file) =
+    let (mut lowered, lowered_package_file) =
         label_elab::elaborate_package(desugared, desugared_package_file)?;
+    for (file_path, module) in &mut lowered {
+        check_routed_comptime(module, written[file_path].1).map_err(|error| LocatedError {
+            file_path: file_path.clone(),
+            error,
+        })?;
+    }
     Ok(Some((lowered, lowered_package_file, observation)))
+}
+
+fn imports_comptime<P: crate::ast::Phase>(module: &Module<P>) -> bool {
+    module
+        .imports
+        .iter()
+        .any(|import| matches!(import.kind, crate::ast::ImportKind::Comptime))
+}
+
+// An operator may require a primitive call without introducing source
+// types or literal syntax. Folding checks written callables before
+// replacement. Once labels and patterns are lowered, the shared lexical
+// walk can distinguish free type references from named type parameters.
+fn check_routed_comptime(
+    module: &mut Module<Lowered>,
+    written: bool,
+) -> Result<(), crate::error::Error> {
+    use crate::ast::{Expr, Type, TypeParam};
+    use crate::comptime::ComptimeBuiltin;
+    use crate::error::Error;
+    use crate::pass::visit_mut::{self, TypecheckVisitMut};
+    use crate::span::Span;
+    if written || !imports_comptime(module) {
+        return Ok(());
+    }
+    #[derive(Default)]
+    struct References {
+        binders: Vec<String>,
+        free: Option<Error>,
+        literal: Option<Span>,
+    }
+    impl TypecheckVisitMut<Lowered> for References {
+        fn enter_type_binder(&mut self, param: &mut TypeParam, _: Span) {
+            self.binders.push(param.name.clone());
+        }
+        fn exit_type_binder(&mut self, _: &mut TypeParam, _: Span) {
+            self.binders.pop();
+        }
+        fn visit_type(&mut self, ty: &mut Type<Lowered>) {
+            if self.free.is_none()
+                && let Type::Path { segments, .. } = ty
+                && let [head] = segments.as_slice()
+                && ComptimeBuiltin::from_public_name(head.as_str())
+                    .is_some_and(ComptimeBuiltin::is_type_name)
+                && !self.binders.iter().any(|name| name == head.as_str())
+            {
+                self.free = Some(
+                    Error::name_res(head.span, format!("unbound name `{head}`"))
+                        .with_unresolved_name(head.as_str())
+                        .requiring_current_fixes(),
+                );
+            }
+            visit_mut::walk_type(self, ty);
+        }
+        fn visit_expr(&mut self, expr: &mut Expr<Lowered>) {
+            if let Expr::ComptimeLiteral { meta, .. } = expr {
+                self.literal.get_or_insert(meta.span);
+            }
+            visit_mut::walk_expr(self, expr);
+        }
+    }
+    let mut references = References::default();
+    references.visit_module(module);
+    if let Some(error) = references.free {
+        return Err(error);
+    }
+    if let Some(span) = references.literal {
+        return Err(typecheck_full::missing_comptime_literal_import(
+            module, span,
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(feature = "lsp")]
@@ -344,6 +426,7 @@ impl Pipeline for FullPipeline {
             &mut Vec<crate::scope_walk::ResolvedOperatorUse>,
         >,
     ) -> Result<Module<Self::LoweredPhase>, LocatedError> {
+        let written = imports_comptime(&module);
         let desugared = lower_surface_module_summary(
             file_path.clone(),
             module,
@@ -356,6 +439,10 @@ impl Pipeline for FullPipeline {
         context
             .label_tables
             .elaborate_module(desugared)
+            .and_then(|mut module| {
+                check_routed_comptime(&mut module, written)?;
+                Ok(module)
+            })
             .map_err(|error| LocatedError { file_path, error })
     }
 

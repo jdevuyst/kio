@@ -1,2 +1,2 @@
-The one-argument `not_bind` receiver cannot accept the block's
-continuation: its Box result is applied like a function.
+The block passes its value and continuation together. The receiver
+`not_bind` expects a single Box, so it rejects that pair.

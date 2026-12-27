@@ -1,0 +1,8 @@
+pkg macro_independent_alias_visibility;
+
+build {
+  target js {
+    out "out/js/";
+    baseline es2020;
+  };
+}

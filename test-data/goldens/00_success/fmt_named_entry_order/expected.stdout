@@ -124,7 +124,8 @@ v(2) {
     mod api {
       pub rec type {
         Fresh:
-          . | Fresh
+          | .
+          | Fresh
           {
             pub mk;
             pub get;

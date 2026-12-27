@@ -1,0 +1,9 @@
+pkg typecheck_partial_recursive_constructor;
+
+build {
+  cache "out/.kio-cache/";
+}
+
+bridge {
+  main;
+}

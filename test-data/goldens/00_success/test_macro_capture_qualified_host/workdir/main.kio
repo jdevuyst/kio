@@ -1,0 +1,10 @@
+mod main;
+
+import actions { macro original }
+import first as initial;
+import second as source;
+
+equiv operations() {
+  (original(), source.read());
+  (initial.read(), source.read());
+}

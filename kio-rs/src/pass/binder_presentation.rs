@@ -39,6 +39,29 @@ pub(crate) struct TypeNameProjection {
     conflict_removals: usize,
 }
 
+#[cfg(feature = "lsp")]
+pub(crate) fn display_signature(
+    def: &crate::ast::FnDef<crate::ast::Lowered>,
+) -> (
+    crate::ast::Signature<crate::ast::Lowered>,
+    crate::ast::Type<crate::ast::Lowered>,
+) {
+    use crate::pass::visit_mut::{TypecheckVisitMut, enter_signature, exit_signature};
+
+    // Choose binder spellings using the whole signature so the label, active
+    // parameter and result share one capture-safe projection.
+    let mut sig = def.sig.clone();
+    let mut ret = def.ret.clone();
+    let mut display = TypeNameProjection::new(
+        &sig.signature_ty(ret.clone(), def.meta.span),
+        Default::default(),
+    );
+    enter_signature(&mut display, &mut sig, def.meta.span);
+    display.visit_type(&mut ret);
+    exit_signature(&mut display, &mut sig, def.meta.span);
+    (sig, ret)
+}
+
 impl TypeNameProjection {
     pub(crate) fn new<P>(ty: &crate::ast::Type<P>, replacements: HashMap<String, String>) -> Self
     where
@@ -53,6 +76,7 @@ impl TypeNameProjection {
             raw: &'a str,
             name: &'a str,
             conflicts: bool,
+            synthetic: bool,
         }
         let mut pending = vec![Work::Type(ty)];
         let mut preferences: Vec<Preference<'_>> = Vec::new();
@@ -88,6 +112,8 @@ impl TypeNameProjection {
                         raw: &param.name,
                         name,
                         conflicts: false,
+                        synthetic: param.written_name().is_none()
+                            && !crate::naming::is_type_name(&param.name),
                     });
                     occupied.insert(name.to_owned());
                     bound.entry(&param.name).or_default().push(id);
@@ -143,24 +169,60 @@ impl TypeNameProjection {
                 Type::Unit { .. } | Type::Bottom { .. } | Type::Infer { .. } => {}
             }
         }
-        let mut suffixes = HashMap::<&str, usize>::new();
+        fn fresh(
+            base: &str,
+            suffixes: &mut HashMap<String, usize>,
+            occupied: &mut std::collections::HashSet<String>,
+        ) -> String {
+            let suffix = suffixes.entry(base.to_owned()).or_insert(2);
+            loop {
+                let candidate = crate::naming::indexed_name(base, *suffix);
+                *suffix += 1;
+                if occupied.insert(candidate.clone()) {
+                    break candidate;
+                }
+            }
+        }
+        let mut suffixes = HashMap::<String, usize>::new();
+        let mut generated = HashMap::<&str, String>::new();
         let names = preferences
             .iter()
             .map(|preference| {
+                // Allocate synthetic names after collecting every source
+                // spelling. A generated result binder must never displace
+                // the existential parameter written by the user.
+                if preference.synthetic {
+                    return generated
+                        .entry(preference.raw)
+                        .or_insert_with(|| {
+                            use crate::naming::{NameRole, is_type_name, name_repairs};
+                            let stem = preference.raw.trim_matches('_');
+                            let base = if is_type_name(stem) {
+                                stem.to_owned()
+                            } else {
+                                name_repairs(stem, NameRole::Type)
+                                    .into_iter()
+                                    .next()
+                                    .unwrap_or_else(|| "T".to_owned())
+                            };
+                            if occupied.insert(base.clone()) {
+                                base
+                            } else {
+                                fresh(&base, &mut suffixes, &mut occupied)
+                            }
+                        })
+                        .clone();
+                }
                 if !preference.conflicts {
                     return preference.name.to_owned();
                 }
-                if preference.raw != preference.name && occupied.insert(preference.raw.to_owned()) {
+                if preference.raw != preference.name
+                    && crate::naming::is_type_name(preference.raw)
+                    && occupied.insert(preference.raw.to_owned())
+                {
                     return preference.raw.to_owned();
                 }
-                let suffix = suffixes.entry(preference.name).or_insert(2);
-                loop {
-                    let candidate = crate::naming::indexed_name(preference.name, *suffix);
-                    *suffix += 1;
-                    if occupied.insert(candidate.clone()) {
-                        break candidate;
-                    }
-                }
+                fresh(preference.name, &mut suffixes, &mut occupied)
             })
             .collect();
         Self {
@@ -359,6 +421,28 @@ mod tests {
         let mut copy = ty.clone();
         TypeNameProjection::new(ty, HashMap::new()).visit_type(&mut copy);
         assert_eq!(crate::pass::typecheck_core::display_type(&copy), expected);
+    }
+
+    #[test]
+    fn generated_quantifiers_have_capture_safe_source_names() {
+        for (raw, public) in [("__r__", "R"), ("a", "A")] {
+            let mut ty = forall(raw, raw, pair(path(public), path(raw)));
+            let Type::Forall { param, .. } = &mut ty else {
+                unreachable!()
+            };
+            param.presentation = Default::default();
+            check_projection(&ty, &format!("[{public}_n2] {public} & {public}_n2"));
+        }
+        let mut ty = forall(
+            "__r__",
+            "__r__",
+            forall("R", "R", pair(path("__r__"), path("R"))),
+        );
+        let Type::Forall { param, .. } = &mut ty else {
+            unreachable!()
+        };
+        param.presentation = Default::default();
+        check_projection(&ty, "[R_n2][R] R_n2 & R");
     }
 
     #[test]

@@ -25,6 +25,8 @@
 //! the parser-facing type.
 
 use std::collections::HashMap;
+#[cfg(feature = "lsp")]
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use crate::ast;
@@ -627,25 +629,58 @@ pub fn dump_with_module(
     Ok(dump_with_ast(&raw, &trailing, module, source))
 }
 
-/// Classify a source buffer against an already-cached Surface parse. LSP
-/// analysis uses this entry point so label-navigation indexing shares the
-/// document parse instead of parsing again through [`dump`].
-#[cfg(all(feature = "surface", feature = "lsp"))]
-pub(crate) fn dump_module(
+/// Collect eligible let names while classifying the parsed source. Lowering
+/// also creates lets for parameters and unnamed parts of nested patterns.
+#[cfg(feature = "lsp")]
+pub(crate) fn dump_with_let_sites(
     source: &str,
     module: &ast::Module<ast::Surface>,
+    let_sites: &mut HashSet<Span>,
 ) -> Result<Vec<ClassifiedToken>, Error> {
     let (raw, trailing) = lex_with_trailing(source)?;
-    Ok(dump_with_ast(&raw, &trailing, module, source))
+    let mut overrides = AstOverrides {
+        let_sites: Some(let_sites),
+        ..AstOverrides::for_highlighting()
+    };
+    walk_module(module, &raw, &mut overrides);
+    Ok(dump_with_ast_overrides(&raw, &trailing, source, &overrides))
 }
 
 #[cfg(all(feature = "surface", feature = "lsp"))]
-pub(crate) fn dump_module_with_rec_facts(
+pub(crate) struct RecursiveFacts {
+    pub members: Vec<RecMemberTokenFact>,
+    pub type_parameters: HashMap<Span, Span>,
+    pub references: Vec<SourceReference>,
+}
+
+#[cfg(feature = "lsp")]
+pub(crate) fn recursive_member_facts(
     source: &str,
     module: &ast::Module<ast::Surface>,
-) -> Result<(Vec<ClassifiedToken>, Vec<RecMemberTokenFact>), Error> {
-    let (raw, trailing) = lex_with_trailing(source)?;
-    Ok(dump_with_ast_and_rec_facts(&raw, &trailing, module, source))
+    inspect: &mut dyn FnMut(&ast::Expr),
+) -> Result<RecursiveFacts, Error> {
+    let (raw, _) = lex_with_trailing(source)?;
+    let mut overrides = AstOverrides {
+        inspect: Some(inspect),
+        type_parameters: Some(HashMap::new()),
+        source_references: Some(Vec::new()),
+        source_dependencies: true,
+        ..Default::default()
+    };
+    for item in &module.items {
+        if matches!(item, ast::Item::RecGroup(..)) {
+            walk_item(item, &raw, &mut overrides);
+        }
+    }
+    Ok(RecursiveFacts {
+        members: overrides.rec_members,
+        type_parameters: overrides
+            .type_parameters
+            .expect("requested recursive type binders"),
+        references: overrides
+            .source_references
+            .expect("requested recursive references"),
+    })
 }
 
 /// Lex-only classification retains neutral identifiers without grammar claims.
@@ -695,18 +730,6 @@ fn dump_with_ast(
 ) -> Vec<ClassifiedToken> {
     let overrides = ast_overrides(module, raw);
     dump_with_ast_overrides(raw, trailing, source, &overrides)
-}
-
-#[cfg(all(feature = "surface", feature = "lsp"))]
-fn dump_with_ast_and_rec_facts(
-    raw: &[LexToken],
-    trailing: &[Trivia],
-    module: &ast::Module<ast::Surface>,
-    source: &str,
-) -> (Vec<ClassifiedToken>, Vec<RecMemberTokenFact>) {
-    let overrides = ast_overrides(module, raw);
-    let out = dump_with_ast_overrides(raw, trailing, source, &overrides);
-    (out, overrides.rec_members)
 }
 
 fn dump_with_ast_overrides(
@@ -890,7 +913,12 @@ fn dump_with_ast_overrides_and_docs(
 }
 
 #[derive(Default)]
-struct AstOverrides {
+struct AstOverrides<'a> {
+    #[cfg(feature = "lsp")]
+    let_sites: Option<&'a mut HashSet<Span>>,
+    inspect: Option<&'a mut dyn FnMut(&ast::Expr)>,
+    #[cfg(feature = "lsp")]
+    type_parameters: Option<HashMap<Span, Span>>,
     kinds: Option<HashMap<u32, TokenKind>>,
     source_references: Option<Vec<SourceReference>>,
     #[cfg(feature = "cli")]
@@ -905,7 +933,7 @@ struct AstOverrides {
     rec_calls: Vec<(String, Span)>,
 }
 
-impl AstOverrides {
+impl AstOverrides<'_> {
     fn for_highlighting() -> Self {
         Self {
             kinds: Some(HashMap::new()),
@@ -916,6 +944,15 @@ impl AstOverrides {
     fn insert(&mut self, start: u32, kind: TokenKind) {
         if let Some(kinds) = &mut self.kinds {
             kinds.insert(start, kind);
+        }
+    }
+
+    #[cfg(feature = "lsp")]
+    fn inferred_let(&mut self, name: &str, span: Span) {
+        if let Some(sites) = &mut self.let_sites
+            && name != "_"
+        {
+            sites.insert(span);
         }
     }
 
@@ -992,7 +1029,7 @@ impl AstOverrides {
     }
 }
 
-fn ast_overrides(module: &ast::Module<ast::Surface>, raw: &[LexToken]) -> AstOverrides {
+fn ast_overrides(module: &ast::Module<ast::Surface>, raw: &[LexToken]) -> AstOverrides<'static> {
     let mut overrides = AstOverrides::for_highlighting();
     walk_module(module, raw, &mut overrides);
     overrides
@@ -1626,6 +1663,17 @@ fn walk_param_pattern(
         {
             overrides.source_local(name, *name_span, *name_span, None);
         }
+        #[cfg(feature = "lsp")]
+        if !binders_are_parameters
+            && let ast::ParamPatternElem::Bind {
+                name,
+                name_span,
+                ty: ast::Type::Infer { meta, .. },
+            } = element
+            && meta.span == *name_span
+        {
+            overrides.inferred_let(name, *name_span);
+        }
         if binders_are_parameters {
             match element {
                 ast::ParamPatternElem::Bind {
@@ -1694,10 +1742,17 @@ fn walk_type(ty: &ast::Type<ast::Surface>, raw: &[LexToken], overrides: &mut Ast
 fn mark_type_param(tp: &ast::TypeParam, raw: &[LexToken], overrides: &mut AstOverrides) {
     if let Some(name_span) = find_ident_in_span(raw, tp.span, &tp.name) {
         overrides.insert(name_span.start, TokenKind::VariableParameter);
+        #[cfg(feature = "lsp")]
+        if let Some(params) = &mut overrides.type_parameters {
+            params.insert(tp.span, name_span);
+        }
     }
 }
 
 fn walk_expr(e: &ast::Expr<ast::Surface>, raw: &[LexToken], overrides: &mut AstOverrides) {
+    if let Some(inspect) = &mut overrides.inspect {
+        inspect(e);
+    }
     use ast::Expr::*;
     if let Some(opening) = crate::pass::parser::source_existential_let(e) {
         mark_leading_keyword(
@@ -1711,6 +1766,10 @@ fn walk_expr(e: &ast::Expr<ast::Surface>, raw: &[LexToken], overrides: &mut AstO
         if let Some(span) = find_ident_in_span(raw, opening.binder.meta.span, &opening.binder.name)
         {
             overrides.source_local(&opening.binder.name, span, opening.binder.meta.span, None);
+            #[cfg(feature = "lsp")]
+            if opening.binder.pattern.is_none() {
+                overrides.inferred_let(&opening.binder.name, span);
+            }
         }
         for param in opening.type_params {
             if let ast::SignatureParam::Type(param) = param {
@@ -1750,6 +1809,17 @@ fn walk_expr(e: &ast::Expr<ast::Surface>, raw: &[LexToken], overrides: &mut AstO
                     } = item
                     {
                         overrides.source_local(name, *name_span, *name_span, None);
+                        #[cfg(feature = "lsp")]
+                        if matches!(
+                            item,
+                            ast::NeutralItem::Binding {
+                                ty: None,
+                                pattern: None,
+                                ..
+                            } | ast::NeutralItem::ExistentialBinding { pattern: None, .. }
+                        ) {
+                            overrides.inferred_let(name, *name_span);
+                        }
                     }
                     match item {
                         ast::NeutralItem::Binding {
@@ -1902,6 +1972,10 @@ fn walk_expr(e: &ast::Expr<ast::Surface>, raw: &[LexToken], overrides: &mut AstO
                     *name_span,
                     Some((meta.span, body.span())),
                 );
+                #[cfg(feature = "lsp")]
+                if ty.is_none() && pattern.is_none() {
+                    overrides.inferred_let(name, *name_span);
+                }
             }
             mark_leading_keyword(
                 raw,
@@ -3623,8 +3697,9 @@ op_var [] { foldl ((ops.step)) ((ops.base)); finalize ((ops.finish)) }";
             "}\n",
         );
         let module = crate::pass::parser::parse(source).expect("operator-aware module parse");
-        let (_, members) =
-            dump_module_with_rec_facts(source, &module).expect("parser-driven token facts");
+        let members = recursive_member_facts(source, &module, &mut |_| {})
+            .expect("parser-driven token facts")
+            .members;
         let first = members
             .iter()
             .find(|member| member.name == "first")

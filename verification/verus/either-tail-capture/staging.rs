@@ -137,7 +137,7 @@ fn check_thunk(source: &str) -> Result {
     }
     let literal = between(source, "fn as_nullary_fn(", "\n}")?;
     if compact(literal.split_once("{\n").ok_or("missing literal thunk")?.1)
-        != "match e { Expr::FnExpr { sig, body, .. } if sig.params.is_empty() => Some(body), _ => None, }"
+        != "match e { Expr::FnExpr { sig, body, .. } if sig.groups.len() == 1 && sig.params.is_empty() => { Some(body) } _ => None, }"
     {
         return Err("review the literal thunk projection".into());
     }

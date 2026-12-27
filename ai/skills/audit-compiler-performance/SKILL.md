@@ -605,7 +605,7 @@ retain the measurement's stated limits.
   `optimize_expr_in_mode` owns `project_after_tuple`,
   `compose_recovered_tail_access`, `let_tuple_reconstruction`,
   `propagate_bound_tuple_slots`, `let_bound_tuple_projection`,
-  `recover_bound_conditional`, `inject_then_match`, `absurd_propagate`, `match_fusion`, `let_fuse`,
+  `recover_bound_conditional`, `inject_then_match`, `match_fusion`, `let_fuse`,
   `beta_reduce_unary_iife`, `beta_reduce_nullary_iife`,
   `dead_code_elimination`, `newtype_identity_elision`, and `constant_fold`.
   Package, per-module, and package-file entry points reach this same catalog;

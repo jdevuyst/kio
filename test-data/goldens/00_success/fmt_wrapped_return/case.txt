@@ -1,0 +1,2 @@
+The result fits on a fresh line but not after the parameter list.
+Check the leading operators and the opening brace, then format again.

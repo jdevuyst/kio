@@ -1,0 +1,5 @@
+mod remote;
+
+import __intrinsics__;
+
+pub fn choose() -> . | . { __left__[.][.](()) }

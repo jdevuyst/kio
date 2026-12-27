@@ -881,8 +881,11 @@ fn lsp_surface_tokens(
     parsed: &package_collection::ParsedPackageCollection,
     surface_modules: &BTreeMap<PackageKey, Vec<(PathBuf, Module<Surface>)>>,
     only_files: Option<&HashSet<PathBuf>>,
+    file_to_module: &BTreeMap<PathBuf, String>,
+    position_index: &mut crate::pass::typecheck_full::PositionIndex,
     cancel_token: &crate::lsp::cancel::CancellationToken,
 ) -> Option<HashMap<PathBuf, Vec<crate::tokens::ClassifiedToken>>> {
+    let mut sites = HashMap::new();
     let mut by_file = HashMap::new();
     for (package_key, package) in &parsed.packages {
         let forced_by_file: HashMap<_, _> = surface_modules
@@ -903,11 +906,16 @@ fn lsp_surface_tokens(
                 .sources
                 .get(path)
                 .expect("every parsed LSP module retains its source");
-            let tokens = crate::tokens::dump_module(source, module)
+            let mut names = HashSet::new();
+            let tokens = crate::tokens::dump_with_let_sites(source, module, &mut names)
                 .expect("a parsed LSP module remains lexically classifiable");
+            if let Some(owner) = file_to_module.get(path) {
+                sites.insert(owner.as_str(), names);
+            }
             by_file.insert(path.clone(), tokens);
         }
     }
+    position_index.project_let_hints(&sites);
     Some(by_file)
 }
 
@@ -943,7 +951,12 @@ fn lsp_record_rec_group_positions(
             let Some(lowered_module) = lowered_package.package.module(module_path) else {
                 continue;
             };
-            let Ok((_, members)) = crate::tokens::dump_module_with_rec_facts(source, module) else {
+            let Some(members) = position_index.project_recursive_members(
+                module_path,
+                source,
+                module,
+                &lowered_module.module,
+            ) else {
                 continue;
             };
             let member_types: HashMap<&str, Type<crate::ast::Lowered>> = lowered_module
@@ -1754,7 +1767,7 @@ fn lsp_record_missing_declaration_sites(
         if !provider_tokens.contains_key(file_path) {
             #[cfg(test)]
             lsp_declaration_site_work_counters::record_provider_tokenization();
-            let tokens = crate::tokens::dump_module(source, surface_module)
+            let tokens = crate::tokens::dump_with_module(source, surface_module)
                 .expect("a parsed provider module remains lexically classifiable");
             provider_tokens.insert(file_path.clone(), tokens);
         }
@@ -2423,7 +2436,14 @@ fn analyze_inspector(
 
     let root_package_lowered =
         root_package_lowered.expect("workspace always contains its root package");
-    let surface_tokens = lsp_surface_tokens(&parsed_ws, &surface_modules, None, cancel_token)?;
+    let surface_tokens = lsp_surface_tokens(
+        &parsed_ws,
+        &surface_modules,
+        None,
+        &file_to_module,
+        &mut merged_index,
+        cancel_token,
+    )?;
     let import_aliases = lsp_import_aliases(
         &parsed_ws,
         &surface_modules,
@@ -2790,6 +2810,8 @@ pub(crate) fn analyze_module_at_with_overlay_lsp_cancellable_with_memos(
         &parsed_ws,
         &surface_modules,
         Some(&focused_files),
+        &file_to_module,
+        &mut position_index,
         cancel_token,
     )?;
     let import_aliases = lsp_import_aliases(
@@ -6114,6 +6136,310 @@ mod tests {
 
     #[cfg(all(feature = "surface", feature = "lsp"))]
     #[test]
+    fn recursive_rename_checks_capture_in_every_member() {
+        use lsp_types::Position;
+        let source = concat!(
+            "mod pkg/main;\n",
+            "host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
+            "rec(drive) {\n",
+            "  pub fn one[A](x: A) -> A { x };\n",
+            "  fn two[A](_f: [B] A -> B, value: A) -> A { value };\n",
+            "}\n",
+        );
+        let (dir, analysis, path) = analyze_lsp_fixture(source);
+        let uri = crate::lsp::diagnostics::path_to_uri(&path, dir.path()).unwrap();
+        let rename = |pos, name| {
+            crate::lsp::rename::handle_rename(&uri, &pos, name, &analysis, None, dir.path())
+        };
+        let error = rename(Position::new(3, 13), "B").unwrap_err();
+        assert!(error.contains("conflict"), "{error}");
+        let local = rename(Position::new(4, 17), "C").unwrap().unwrap();
+        let mut positions = local.changes.unwrap()[&uri]
+            .iter()
+            .map(|edit| edit.range.start)
+            .collect::<Vec<_>>();
+        positions.sort();
+        assert_eq!(positions, [Position::new(4, 17), Position::new(4, 25)]);
+    }
+
+    #[cfg(all(feature = "surface", feature = "lsp"))]
+    #[test]
+    fn lsp_recursive_type_parameters_belong_to_their_own_member() {
+        use crate::lsp::positions::LineIndex;
+        let source = concat!(
+            "mod pkg/main;\n",
+            "host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
+            "rec(drive) {\n",
+            "  pub fn one[A](x: A) -> A { recur two((), x) };\n",
+            "  fn two[A](_u: ., value: A) -> A { let v = value; v };\n",
+            "}\n",
+            "rec(drive) fn cont[A](x: A) -> A { let .(yp: A) = recur(cont) cont(x); yp }\n",
+            "pub fn use_cont() { cont(()) }\n",
+        );
+        let (dir, analysis, path) = analyze_lsp_fixture(source);
+        let uri = crate::lsp::diagnostics::path_to_uri(&path, dir.path()).unwrap();
+        let index = LineIndex::new(source);
+        for (line, text) in source.lines().enumerate() {
+            for name in ["A", "yp"] {
+                let sites = text
+                    .match_indices(name)
+                    .map(|(column, _)| lsp_types::Position::new(line as u32, column as u32))
+                    .collect::<Vec<_>>();
+                for site in &sites {
+                    let mut refs = crate::lsp::references::handle_references(
+                        &uri,
+                        site,
+                        true,
+                        &analysis,
+                        None,
+                        dir.path(),
+                    )
+                    .expect("references for this member")
+                    .into_iter()
+                    .map(|loc| loc.range.start)
+                    .collect::<Vec<_>>();
+                    refs.sort();
+                    assert_eq!(refs, sites, "{text} at {site:?}");
+                }
+            }
+        }
+        let group = source
+            .lines()
+            .enumerate()
+            .skip(3)
+            .take(2)
+            .flat_map(|(line, text)| {
+                text.match_indices('A')
+                    .map(move |(col, _)| lsp_types::Position::new(line as u32, col as u32))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(group.len(), 6);
+        for site in &group {
+            let rename =
+                crate::lsp::rename::handle_rename(&uri, site, "B", &analysis, None, dir.path())
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(rename.changes.as_ref().unwrap().len(), 1);
+            let mut edits = rename.changes.unwrap()[&uri]
+                .iter()
+                .map(|edit| {
+                    assert_eq!(edit.new_text, "B");
+                    assert_eq!(edit.range.end.character, edit.range.start.character + 1);
+                    edit.range.start
+                })
+                .collect::<Vec<_>>();
+            edits.sort();
+            assert_eq!(edits, group, "rename at {site:?}");
+        }
+        for part in ["let .(yp", "yp: A", "A) = recur", "yp }"] {
+            let pos = index.to_position(source.find(part).unwrap() as u32);
+            let pos = lsp_types::Position::new(pos.line, pos.character);
+            let hover = crate::lsp::hover::handle_hover(&uri, &pos, &analysis, None).unwrap();
+            let lsp_types::HoverContents::Markup(text) = hover.contents else {
+                panic!()
+            };
+            assert_eq!(text.value, "```kio\nA\n```", "{part}");
+        }
+    }
+
+    #[cfg(all(feature = "surface", feature = "lsp"))]
+    #[test]
+    fn only_unannotated_let_names_get_type_hints() {
+        let source = concat!(
+            "mod pkg/main;\n",
+            "host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
+            "pub fn nested[A](x: A) -> A { let .((y, _z), _t) = ((x,x),x); y }\n",
+            "pub fn mixed[A](x: A) -> A { let .(yes, _no: A, _hole: _) = (x,x,x); yes }\n",
+            "pub fn params[A]((x: A, z: A)) -> A { z }\n",
+            "pub fn whole[A](whole: (x: A, w: A)) -> A { w }\n",
+            "pub fn plain[A](x: A) -> A { let .(a: A) = x; let b = a; b }\n",
+            "pub rec(drive) fn qux[A](x: A) -> A { let .(r, _v: A) = (recur(cont) qux(x),x); r }\n",
+        );
+        let (dir, analysis, path) = analyze_lsp_fixture(source);
+        let focused = analyze_module_at_with_overlay_lsp(
+            dir.path(),
+            &package_collection::SourceOverlay::empty(),
+            &path,
+        )
+        .expect("focused analysis succeeds");
+        for snapshot in [&analysis, &focused] {
+            let mut names = snapshot
+                .position_index
+                .inlay_let_types_iter()
+                .filter(|((m, _), _)| m == "pkg/main")
+                .map(|((m, span), ty)| {
+                    let name = &source[span.start as usize..span.end as usize];
+                    let displayed = snapshot.position_index.display_let_type(m, *span, ty);
+                    assert_eq!(
+                        crate::pass::typecheck_core::display_type(&displayed),
+                        "A",
+                        "{name}"
+                    );
+                    name
+                })
+                .collect::<Vec<_>>();
+            names.sort();
+            assert_eq!(names, ["_t", "_z", "b", "r", "y", "yes"]);
+        }
+    }
+
+    #[cfg(all(feature = "surface", feature = "lsp"))]
+    #[test]
+    fn sequence_let_hints_refer_to_written_names() {
+        let (_dir, analysis, _) = analyze_lsp_fixture(COPIED_RECEIVER_SOURCE);
+        let mut names = analysis
+            .position_index
+            .inlay_let_types_iter()
+            .filter(|((m, _), _)| m == "pkg/main")
+            .map(|((m, span), ty)| {
+                let name = &COPIED_RECEIVER_SOURCE[span.start as usize..span.end as usize];
+                let displayed = analysis.position_index.display_let_type(m, *span, ty);
+                assert_eq!(
+                    crate::pass::typecheck_core::display_type(&displayed),
+                    if name == "first_value" {
+                        "A"
+                    } else {
+                        "pkg.main.Right"
+                    },
+                    "{name}"
+                );
+                name
+            })
+            .collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(names, ["first_value", "second_value"]);
+    }
+
+    #[cfg(all(feature = "surface", feature = "lsp"))]
+    #[test]
+    fn existential_let_payload_has_a_hint() {
+        let source = concat!(
+            "mod pkg/main; import __intrinsics__;\n",
+            "type { Pack <U>: U & . { pub mk; pub get; }; };\n",
+            "fn unpack(p: Pack) -> . { let .(<U> pair) = Pack.get(p); __snd__[U][.](pair) }\n",
+        );
+        let (_dir, analysis, _) = analyze_lsp_fixture(source);
+        let names = analysis
+            .position_index
+            .inlay_let_types_iter()
+            .map(|((m, span), ty)| {
+                let name = &source[span.start as usize..span.end as usize];
+                let displayed = analysis.position_index.display_let_type(m, *span, ty);
+                assert_eq!(
+                    crate::pass::typecheck_core::display_type(&displayed),
+                    "U & .",
+                    "{name}"
+                );
+                name
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["pair"]);
+    }
+
+    #[cfg(all(feature = "surface", feature = "lsp"))]
+    #[test]
+    fn pattern_projections_have_no_call_inlay() {
+        let source = concat!(
+            "mod pkg/main;\n",
+            "host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
+            "fn plain[A](x: A) -> A { let .(y, _z) = (x, x); y }\n",
+            "rec(drive) fn qux[A](x: A) -> A { let .(y, _z) = (recur(cont) qux(x), x); y }\n",
+            "pub fn demo() { plain(qux(())) }\n",
+        );
+        let (_dir, analysis, _) = analyze_lsp_fixture(source);
+        let mut actual = analysis
+            .position_index
+            .display_call_type_arguments("pkg/main")
+            .into_iter()
+            .map(|(span, _)| span.start as usize)
+            .collect::<Vec<_>>();
+        actual.sort();
+        assert_eq!(
+            actual,
+            [
+                source.find("plain(qux").unwrap() + 5,
+                source.find("qux(())").unwrap() + 3
+            ]
+        );
+    }
+
+    #[cfg(all(feature = "surface", feature = "lsp"))]
+    #[test]
+    fn lsp_recursive_views_keep_source_results_and_only_authored_inlays() {
+        use crate::lsp::{hover::handle_hover, positions::LineIndex};
+        let source = concat!(
+            "mod pkg/main;\n",
+            "host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
+            "rec(drive) {\n",
+            "  pub fn one[A](x: A) -> A { recur two((), x) };\n",
+            "  fn two[A](_u: ., value: A) -> A { let v = value; v };\n",
+            "}\n",
+            "rec(drive) fn cont[A](x: A) -> A { let y = recur(cont) cont(x); y }\n",
+            "pub rec(drive) fn other[A](arg: A) -> A { let y = recur(cont) other(arg); y }\n",
+            "pub fn use_cont() { other(cont(())) }\n",
+        );
+        let (dir, analysis, path) = analyze_lsp_fixture(source);
+        let uri = crate::lsp::diagnostics::path_to_uri(&path, dir.path()).unwrap();
+        let index = LineIndex::new(source);
+        let hover = |part: &str| {
+            let pos = index.to_position(source.find(part).unwrap() as u32);
+            let pos = lsp_types::Position::new(pos.line, pos.character);
+            handle_hover(&uri, &pos, &analysis, None).map(|h| {
+                let lsp_types::HoverContents::Markup(text) = h.contents else {
+                    panic!()
+                };
+                text.value
+            })
+        };
+        use crate::pass::typecheck_full::ResolvedBinder;
+        for member in ["cont[A]", "other[A]"] {
+            let start = source.find(member).unwrap();
+            let binding = start + source[start..].find("y =").unwrap();
+            let reference = start + source[start..].find("y }").unwrap();
+            let token = |i: usize| crate::span::Span::new(i as u32, i as u32 + 1);
+            assert_eq!(
+                analysis
+                    .position_index
+                    .binder_at("pkg/main", token(reference)),
+                Some(&ResolvedBinder::Local {
+                    name: "y".into(),
+                    decl_span: Some(token(binding))
+                })
+            );
+        }
+        for part in [
+            "x: A) -> A { let y",
+            "arg: A) -> A { let y",
+            "arg); y",
+            "recur two",
+            "recur(cont)",
+            "let v",
+            "value;",
+            "x); y",
+            "y }",
+        ] {
+            assert_eq!(hover(part).as_deref(), Some("```kio\nA\n```"), "{part}");
+        }
+        let mut lets = analysis
+            .position_index
+            .inlay_let_types_iter()
+            .filter(|((m, _), _)| m == "pkg/main")
+            .map(|((_, span), _)| &source[span.start as usize..span.end as usize])
+            .collect::<Vec<_>>();
+        lets.sort();
+        assert_eq!(lets, ["v", "y", "y"]);
+        let args = analysis
+            .position_index
+            .display_call_type_arguments("pkg/main");
+        assert_eq!(args.len(), 2, "{args:?}");
+        assert!(
+            args.iter()
+                .any(|(span, _)| span.start as usize == source.find("cont(())").unwrap() + 4)
+        );
+    }
+
+    #[cfg(all(feature = "surface", feature = "lsp"))]
+    #[test]
     fn lsp_rec_call_inside_operator_operand_keeps_surface_member_position() {
         use crate::pass::typecheck_full::ResolvedBinder;
 
@@ -6351,7 +6677,7 @@ mod tests {
 
         let parsed_consumer = crate::pass::parser::parse(consumer).expect("parse consumer");
         let qualified_leaf = consumer.rfind("mk(").expect("qualified nominal member") as u32;
-        let classified = crate::tokens::dump_module(consumer, &parsed_consumer)
+        let classified = crate::tokens::dump_with_module(consumer, &parsed_consumer)
             .expect("classify consumer")
             .into_iter()
             .find(|token| token.span.start == qualified_leaf)
@@ -8548,10 +8874,10 @@ fn same_package_public_surfaces(
         .as_ref()
         .map(|e| PackageName::new(e.package_name.clone()));
     let mut direct_fingerprints = BTreeMap::new();
-    for (_, module) in &parsed_pkg.modules {
+    for (path, module) in &parsed_pkg.modules {
         direct_fingerprints.insert(
             package_storage_module_path(module, package_name.as_ref()),
-            public_surface_fingerprint(module),
+            public_surface_fingerprint(module, &parsed_pkg.sources[path]),
         );
     }
     let known_modules: BTreeSet<PackageModuleKey> = direct_fingerprints.keys().cloned().collect();
@@ -8608,8 +8934,8 @@ fn same_package_macro_impl_surfaces(
     )
 }
 
-fn public_surface_fingerprint(module: &Module<Surface>) -> SurfaceFingerprint {
-    let entries = public_surface_entries(module);
+fn public_surface_fingerprint(module: &Module<Surface>, source: &str) -> SurfaceFingerprint {
+    let entries = public_surface_entries(module, source);
     let mut h = blake3::Hasher::new();
     write_fingerprint_part(&mut h, b"module-public-surface");
     for entry in &entries {
@@ -8710,7 +9036,7 @@ mod typed_cache_dependency_fingerprint_tests {
     #[cfg(feature = "surface")]
     fn surface_fingerprint(source: &str) -> SurfaceFingerprint {
         let module = crate::pass::parser::parse(source).expect("module source parses");
-        public_surface_fingerprint(&module)
+        public_surface_fingerprint(&module, source)
     }
 
     #[cfg(feature = "surface")]
@@ -9027,7 +9353,7 @@ finalize helpers.finish;
                 panic!("expected variadic operator declaration");
             };
             (
-                public_surface_fingerprint(&module),
+                public_surface_fingerprint(&module, source),
                 (
                     fold.meta.span,
                     fold.spec.initializer.span(),
@@ -9593,8 +9919,64 @@ fn same_package_macro_import_targets(
     targets.into_iter().collect()
 }
 
-fn public_surface_entries(module: &Module<Surface>) -> Vec<String> {
+// A client can copy a provider's normalized binders into an inferred type.
+// Freshening a type binder consults occupied names throughout the item,
+// including its deferred body. Only body-bearing signatures need this test.
+fn signature_freshens_type_binder<Purity>(def: &crate::ast::FnDef<Surface, Purity>) -> bool {
+    use crate::ast::{SignatureParam, Type};
+    use crate::pass::alpha_normalize::type_binder_needs_fresh_name;
+
+    fn freshens(ty: &Type, bound: &mut BTreeSet<String>) -> bool {
+        match ty {
+            Type::Forall { param, body, .. } => {
+                if type_binder_needs_fresh_name(&param.name, !bound.insert(param.name.clone())) {
+                    return true;
+                }
+                let result = freshens(body, bound);
+                bound.remove(&param.name);
+                result
+            }
+            Type::Function { param, ret, .. }
+            | Type::Product {
+                left: param,
+                right: ret,
+                ..
+            }
+            | Type::Sum {
+                left: param,
+                right: ret,
+                ..
+            } => freshens(param, bound) || freshens(ret, bound),
+            Type::Path { args, .. } => args.iter().any(|arg| freshens(arg, bound)),
+            Type::Unit { .. } | Type::Bottom { .. } | Type::Infer { .. } => false,
+            Type::Goal { ext, .. } => match *ext {},
+        }
+    }
+
+    let mut bound = BTreeSet::new();
+    for param in &def.sig.params {
+        let fresh = match param {
+            SignatureParam::Type(param) => {
+                type_binder_needs_fresh_name(&param.name, !bound.insert(param.name.clone()))
+            }
+            SignatureParam::Value(param) => {
+                param.ty.as_ref().is_some_and(|ty| freshens(ty, &mut bound))
+                    || param
+                        .pattern
+                        .as_ref()
+                        .is_some_and(|pattern| freshens(&pattern.outer_type(), &mut bound))
+            }
+        };
+        if fresh {
+            return true;
+        }
+    }
+    freshens(&def.ret, &mut bound)
+}
+
+fn public_surface_entries(module: &Module<Surface>, source: &str) -> Vec<String> {
     let mut entries = Vec::new();
+    let mut depends_on_module_names = false;
     // A signature such as x.Token changes meaning when two imported
     // modules swap aliases, even though the reachable modules stay fixed.
     // Record each binding independently of comments and clause grouping.
@@ -9619,12 +10001,30 @@ fn public_surface_entries(module: &Module<Surface>) -> Vec<String> {
     }
     for item in &module.items {
         match item {
-            crate::ast::Item::FnDef(d) => entries.push(format!(
-                "fn:{}:{}",
-                d.name,
-                crate::pretty::pretty_item_signature(item)
-            )),
+            crate::ast::Item::FnDef(d) => {
+                entries.push(format!(
+                    "fn:{}:{}",
+                    d.name,
+                    crate::pretty::pretty_item_signature(item)
+                ));
+                if d.vis.is_pub() && signature_freshens_type_binder(d) {
+                    let span = d.meta.span;
+                    let bytes = &source.as_bytes()[span.start as usize..span.end as usize];
+                    entries.push(format!("binder-scope:{}", blake3::hash(bytes)));
+                }
+            }
             crate::ast::Item::RecGroup(g, _) => {
+                // Recursive wrappers reserve names against the entire module,
+                // including deferred bodies outside the group.
+                depends_on_module_names |= g.members.iter().any(|d| {
+                    d.vis.is_pub()
+                        && (d
+                            .sig
+                            .params
+                            .iter()
+                            .any(|p| matches!(p, crate::ast::SignatureParam::Type(_)))
+                            || signature_freshens_type_binder(d))
+                });
                 for d in &g.members {
                     entries.push(format!(
                         "fn:{}:{}",
@@ -9705,6 +10105,9 @@ fn public_surface_entries(module: &Module<Surface>) -> Vec<String> {
             | crate::ast::Item::VariadicOperator(_, _)
             | crate::ast::Item::Macro(_, _) => {}
         }
+    }
+    if depends_on_module_names {
+        entries.push(format!("loop-scope:{}", blake3::hash(source.as_bytes())));
     }
     entries.sort();
     entries
@@ -10360,6 +10763,14 @@ pub(crate) fn report_analysis_failure(failure: &AnalysisFailure) -> ExitCode {
 /// each package's diagnostics can be buffered and replayed in input
 /// order (`cmd::package_fanout`).
 pub(crate) fn render_analysis_failure(failure: &AnalysisFailure, buf: &mut String) -> ExitCode {
+    render_analysis_failure_from(failure, diagnostic_display_root().as_deref(), buf)
+}
+
+pub(crate) fn render_analysis_failure_from(
+    failure: &AnalysisFailure,
+    display_root: Option<&Path>,
+    buf: &mut String,
+) -> ExitCode {
     let diag = failure.primary_error();
     let source = failure
         .sources
@@ -10367,12 +10778,11 @@ pub(crate) fn render_analysis_failure(failure: &AnalysisFailure, buf: &mut Strin
         .map(|s| s.as_str())
         .unwrap_or("");
     let color = crate::diagnostic::ColorMode::for_stderr();
-    let display_root = diagnostic_display_root();
     buf.push_str(&crate::diagnostic::render_with_sources(
         &diag.file_path,
         source,
         &failure.sources,
-        display_root.as_deref(),
+        display_root,
         &diag.error,
         color,
     ));

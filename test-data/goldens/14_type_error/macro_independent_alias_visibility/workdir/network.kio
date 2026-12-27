@@ -1,0 +1,5 @@
+mod network;
+
+type Service = .;
+
+pub type Graph = Service;

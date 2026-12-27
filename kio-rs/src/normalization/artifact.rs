@@ -241,6 +241,18 @@ impl<'m> AuthenticatedEvalCtx<'m> {
         }
     }
 
+    /// No evaluated value escapes a claim. Keep its displayed branch names
+    /// independent of other claims, including cache hits and worker order.
+    #[cfg(feature = "cli")]
+    pub(crate) fn for_equiv(
+        prepared: PreparedEvalModule<'m>,
+        names: &'m std::sync::atomic::AtomicU64,
+    ) -> Self {
+        let mut ctx = Self::for_module(prepared);
+        ctx.inner.case_split_fresh = names;
+        ctx
+    }
+
     pub(crate) fn with_metrics(mut self, metrics: Arc<EvalMetrics>) -> Self {
         self.inner = self.inner.with_metrics(metrics);
         self

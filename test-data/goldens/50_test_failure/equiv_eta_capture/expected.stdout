@@ -1,0 +1,5 @@
+  fail equiv `closure` in host: arms split into 2 normal-form groups
+    group A (arms 1): .(x) { __pair__(__fst__(f(.(_z) { x })), __snd__(f(.(y) { y }))) } [captured values: <type A>, __param_f__]
+    group B (arms 2): .(x) { f(.(_z) { x }) } [captured values: __param_f__, <type A>]
+
+result: 1/1 equiv block failed

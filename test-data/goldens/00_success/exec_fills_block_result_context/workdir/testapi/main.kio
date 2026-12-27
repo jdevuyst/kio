@@ -1,0 +1,48 @@
+mod testapi/main;
+
+import macros/match { macro match }
+import macros/row_macros { macro with }
+import macros/spine_macros { macro widen_sum }
+import testapi { type String }
+import testapi/io { fn print }
+
+type Row = { Key: String; Value: String };
+
+fn update(row: Row, key: String | ., value: String | .) -> Row {
+  match (key) {
+    .(name: String) {
+      let label =
+        match (value) {
+          .(text: String) { text };
+          .() { name };
+        };
+      row.>with { Value.mk(label) };
+    };
+    .() {
+      print (
+        , match (value) {
+            .(text: String) { text };
+            .() { "empty" };
+          }
+        );
+      row.>with { Key.mk("default") };
+    };
+  };
+}
+
+fn show(row: Row) {
+  let .(key, value) = row;
+  print(Key.get(key));
+  print("=");
+  print(Value.get(value));
+  print("\n");
+}
+
+fn some(text: String) -> String | . { widen_sum(text) }
+
+pub fn main() {
+  let row = (Key.mk("key"), Value.mk("original"));
+  show(update(row, some("fallback"), some("new")));
+  show(update(row, some("fallback"), widen_sum(())));
+  show(update(row, widen_sum(()), some("prefix ")));
+}

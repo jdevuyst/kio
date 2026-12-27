@@ -19,6 +19,7 @@ use bindings::Binding;
 pub(super) struct Value {
     pub statement: String,
     pub signature: String,
+    pub ty: String,
 }
 
 use std::collections::BTreeSet;
@@ -36,6 +37,7 @@ struct Definition {
     names: BTreeSet<String>,
     source: String,
     binding: Option<Binding>,
+    operator: bool,
 }
 
 impl Definition {
@@ -51,6 +53,7 @@ impl Definition {
             names,
             source: source.to_owned(),
             binding: None,
+            operator: matches!(item, Item::Op(..) | Item::VariadicOperator(..)),
         }
     }
 
@@ -108,7 +111,12 @@ impl Prompt {
         if saved.current().is_some() && self.try_import(saved, line)? {
             return Ok(true);
         }
-        let Some(next) = self.draft.propose(line)? else {
+        let session = self.scope(saved);
+        let current = session.current().and_then(|path| session.module(path));
+        let Some(next) = self
+            .draft
+            .propose(line, current.map(|entry| &entry.module))?
+        else {
             return Ok(false);
         };
         self.apply(saved, next)?;
@@ -137,11 +145,16 @@ impl Prompt {
 impl Scratch {
     /// A proposed revision remains separate from the session until the
     /// checker has accepted its complete program.
-    pub(super) fn propose(&self, input: &str) -> Result<Option<Self>, String> {
+    fn propose(&self, input: &str, current: Option<&Module>) -> Result<Option<Self>, String> {
         let source = format!("mod scratch;\n{input}\n");
         let mut next = self.clone();
-        let definition = match crate::pass::parser::parse(&source) {
-            Ok(module) => match (module.imports.as_slice(), module.items.as_slice()) {
+        // A revised body can use an operator entered later. Read only its
+        // header here, then parse all bodies with the draft's grammar.
+        let definition = match crate::pass::parser::parse_lazy(&source) {
+            Ok(parsed) => match (
+                parsed.module().imports.as_slice(),
+                parsed.module().items.as_slice(),
+            ) {
                 ([], []) => return Ok(None),
                 ([_], []) => {
                     next.imports.push(input.to_owned());
@@ -151,13 +164,14 @@ impl Scratch {
                 _ => return Err("enter one import or declaration at a time".into()),
             },
             Err(_) => {
-                let Some(binding) = Binding::parse(input) else {
+                let Some(binding) = Binding::parse(input, current) else {
                     return Ok(None);
                 };
                 Definition {
                     names: BTreeSet::from([binding.name.clone()]),
                     source: binding.declaration(),
                     binding: Some(binding),
+                    operator: false,
                 }
             }
         };
@@ -205,7 +219,9 @@ impl Scratch {
             .chain(&self.imports)
             .chain(self.items.iter().map(|d| &d.source))
         {
-            super::expr_query::collect_identifiers(input, &mut occupied);
+            // Keep private qualifiers distinct even from authored text that
+            // could appear in a diagnostic, including strings and comments.
+            super::expr_query::collect_identifier_runs(input, &mut occupied);
         }
         let name = (0..=occupied.len())
             .map(|i| format!("_scratch{i}"))
@@ -220,6 +236,14 @@ impl Scratch {
             source.push_str(import);
             source.push('\n');
         }
+        let mut annotations = bindings::AnnotationImports {
+            written: self.imports.len(),
+            insertion: source.len(),
+            reserved: occupied.into_iter().collect(),
+            owners: Default::default(),
+            aliases: Default::default(),
+            text: String::new(),
+        };
         let starts: Vec<_> = self
             .items
             .iter()
@@ -235,11 +259,19 @@ impl Scratch {
         for &i in &order {
             let item = &self.items[i];
             if let Some(binding) = &item.binding {
-                let mut prefix = check_program(&name, root.clone(), files.clone(), source.clone())?;
+                let mut prefix = check_program(
+                    &name,
+                    root.clone(),
+                    files.clone(),
+                    source.clone(),
+                    &annotations,
+                    &mut inputs,
+                )?;
                 let open = ".() {\n";
                 let probe = format!("{open}{}\n{}\n}}()", binding.statement, binding.name);
                 let probe = bindings::read_bindings(&source, &probe, &values, true);
-                let (modifier, ty) = binding.check(&mut prefix, &probe.text)?;
+                let (modifier, ty, shown) =
+                    binding.check(&mut prefix, &probe.text, &mut annotations)?;
                 let id = &binding.name;
                 source.push_str(modifier);
                 source.push_str("fn ");
@@ -257,7 +289,8 @@ impl Scratch {
                     id.clone(),
                     Value {
                         statement: binding.statement.clone(),
-                        signature: format!("let {id}: {ty}"),
+                        signature: format!("let {id}: {shown}"),
+                        ty: shown,
                     },
                 );
             } else {
@@ -267,7 +300,8 @@ impl Scratch {
             }
             source.push('\n');
         }
-        let mut checked = check_program(&name, root, files, source)?;
+        let mut checked = check_program(&name, root, files, source, &annotations, &mut inputs)?;
+        inputs.shift_after(annotations.insertion, annotations.text.len());
         checked.inputs = Some(inputs.into());
         if !values.is_empty() {
             let original = self.source(&name, order);
@@ -275,6 +309,12 @@ impl Scratch {
                 Some(crate::pass::parser::parse(&original).map_err(|e| e.diag().1.to_owned())?);
         }
         checked.bindings = values;
+        if !annotations.text.is_empty() {
+            // Generated qualifiers may occur in signatures but must never be
+            // in scope for a later expression, even if its author guesses one.
+            let query = visit::scratch_query(&checked)?;
+            checked.attach_inspection(&name, std::iter::empty(), query);
+        }
         Ok(checked)
     }
 
@@ -296,14 +336,18 @@ impl Scratch {
         Ok(self.source(name, self.order()?))
     }
     fn dependencies(&self) -> Result<Dependencies, String> {
-        let source = self.source("scratch", 0..self.items.len());
+        // Grammar must precede every body for this syntactic walk. The
+        // checked module still places each implementation before its operator.
+        let mut indices: Vec<_> = (0..self.items.len()).collect();
+        indices.sort_by_key(|&i| !self.items[i].operator);
+        let source = self.source("scratch", indices.iter().copied());
         let module = crate::pass::parser::parse(&source).map_err(|e| e.diag().1.to_owned())?;
         if module.items.len() != self.items.len() || module.imports.len() != self.imports.len() {
             return Err(
                 "the declarations could not be read separately. Check their endings".into(),
             );
         }
-        Dependencies::collect(&source, &module).map_err(|e| e.diag().1.to_owned())
+        Dependencies::collect(&source, &module, &indices).map_err(|e| e.diag().1.to_owned())
     }
 
     pub(super) fn without(&self, name: &str, recursive: bool) -> Result<Self, String> {
@@ -349,8 +393,11 @@ fn check_program(
     name: &str,
     root: std::path::PathBuf,
     mut files: std::collections::BTreeMap<std::path::PathBuf, String>,
-    source: String,
+    mut source: String,
+    annotations: &bindings::AnnotationImports,
+    inputs: &mut Inputs,
 ) -> Result<Session, String> {
+    source.insert_str(annotations.insertion, &annotations.text);
     let path = root.join(format!("{name}.kio"));
     if files.insert(path.clone(), source).is_some() {
         return Err("scratch module would mask an existing file".into());
@@ -359,12 +406,32 @@ fn check_program(
     next.refresh().map_err(|failure| {
         let located = failure.primary_error();
         if located.file_path == path {
+            let mut error = located.error.clone();
+            if let crate::error::Error::Type(diag) = &mut error {
+                let owners = annotations
+                    .diagnostic_owners(&diag.message)
+                    .with_scratch(name);
+                owners.project_type_names(&mut diag.message);
+                if let Some(extra) = &mut diag.extra {
+                    for label in &mut extra.secondary {
+                        owners.project_type_names(&mut label.text);
+                    }
+                    for text in extra.notes.iter_mut().chain(&mut extra.help) {
+                        owners.project_type_names(text);
+                    }
+                }
+            }
+            // An error ends this draft. Successful prefixes keep recording
+            // positions before the private imports are inserted.
+            inputs.shift_after(annotations.insertion, annotations.text.len());
+            let source =
+                inputs.diagnostic_source(error.diagnostic_mut(), &path, &failure.sources[&path]);
             crate::diagnostic::render_with_sources(
                 std::path::Path::new("__scratch__"),
-                &failure.sources[&path],
+                source,
                 &failure.sources,
                 None,
-                &located.error,
+                &error,
                 crate::diagnostic::ColorMode::Never,
             )
         } else {
@@ -423,14 +490,21 @@ pub(super) struct Dependencies {
 }
 
 impl Dependencies {
-    pub(super) fn collect(source: &str, module: &Module) -> Result<Self, crate::error::Error> {
+    fn collect(
+        source: &str,
+        module: &Module,
+        indices: &[usize],
+    ) -> Result<Self, crate::error::Error> {
         let bindings = SourceBindingIndex::new(module);
         let mut edges = vec![Vec::new(); module.items.len()];
         for reference in source_dependencies(source, module)? {
             if let Some((caller, helper)) = dependency(module, &bindings, &reference) {
-                edges[caller].push(helper);
+                edges[indices[caller]].push(indices[helper]);
             }
         }
+        super::operator_refs::local_dependencies(module, |caller, helper| {
+            edges[indices[caller]].push(indices[helper]);
+        });
         for row in &mut edges {
             row.sort_unstable();
             row.dedup();
@@ -491,13 +565,13 @@ mod tests {
             "fn b() -> . { () }",
             "fn a() -> . { b() }",
         ] {
-            draft = draft.propose(input).unwrap().unwrap();
+            draft = draft.propose(input, None).unwrap().unwrap();
         }
         let accepted = draft.ordered_source("probe").unwrap();
         assert!(accepted.find("fn b").unwrap() < accepted.find("fn a").unwrap());
         assert!(accepted.find("fn a").unwrap() < accepted.find("fn caller").unwrap());
         assert_eq!(accepted.matches("fn a").count(), 1);
-        let cyclic = draft.propose("fn b() -> . { a() }").unwrap().unwrap();
+        let cyclic = draft.propose("fn b() -> . { a() }", None).unwrap().unwrap();
         assert!(
             cyclic
                 .ordered_source("probe")
@@ -519,7 +593,7 @@ mod tests {
     fn contextual_calls_do_not_become_declarations() {
         for call in ["fn(())", "let(())", "import(())"] {
             assert!(
-                Scratch::default().propose(call).unwrap().is_none(),
+                Scratch::default().propose(call, None).unwrap().is_none(),
                 "{call}"
             );
         }
@@ -546,7 +620,7 @@ mod tests {
             "pure fn invoice() -> Money { currency() }",
             r#"pure fn euro() -> Money { "EUR" }"#,
         ] {
-            draft = draft.propose(input).unwrap().unwrap();
+            draft = draft.propose(input, None).unwrap().unwrap();
         }
         let invoice = |scope: &mut Session| {
             Command::Normalize("invoice()".into())
@@ -560,13 +634,13 @@ mod tests {
         let mut accepted = draft.check(&saved).unwrap();
         assert_eq!(invoice(&mut accepted).trim(), "\"USD\"");
         let rejected = draft
-            .propose("pure fn currency() -> Money { () }")
+            .propose("pure fn currency() -> Money { () }", None)
             .unwrap()
             .unwrap();
         assert!(rejected.check(&saved).is_err());
         assert_eq!(invoice(&mut accepted).trim(), "\"USD\"");
         let revised = draft
-            .propose("pure fn currency() -> Money { euro() }")
+            .propose("pure fn currency() -> Money { euro() }", None)
             .unwrap()
             .unwrap();
         let mut changed = revised.check(&saved).unwrap();
@@ -579,7 +653,8 @@ mod tests {
     fn plan(source: &str) -> Dependencies {
         let source = format!("mod demo; {source}");
         let module = crate::pass::parser::parse(&source).unwrap();
-        Dependencies::collect(&source, &module).unwrap()
+        let indices: Vec<_> = (0..module.items.len()).collect();
+        Dependencies::collect(&source, &module, &indices).unwrap()
     }
 
     #[test]

@@ -122,6 +122,14 @@ application, both the family and its arguments can change. The argument
 relation comes from the referenced member's row. In particular a phantom
 argument can change arbitrarily.
 
+The Rust traversal can also encounter a member with arguments still
+to come. For example, a unary `Tree` in `Drop[Tree]` denotes a family
+indexed by the missing argument. Its order is pointwise. A phantom
+parameter of `Drop` ignores the entire family. The occurrence check
+marks `Tree` at the position of that parameter. The translation from
+such a prefix to a family of fully applied members is part of the
+written correspondence. `Tree.member` in Lean takes all arguments.
+
 If all recursive occurrences pass the positive-position check,
 `equations_hold` takes the intersection of all families closed under the
 payload operation. Monotonicity proves that applying the operation to this

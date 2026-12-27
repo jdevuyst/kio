@@ -35,6 +35,7 @@ end EditorExamples
 #print axioms Kio.Editor.definition_agrees
 #print axioms Kio.Editor.preserves_iff
 #print axioms Kio.Editor.all_bindings
+#print axioms Kio.Editor.group_bindings
 #print axioms Kio.Editor.Ranges.same_span
 #print axioms Kio.Editor.Ranges.preserves_text
 #print axioms Kio.Editor.Completion.common

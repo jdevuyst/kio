@@ -1,0 +1,16 @@
+mod testapi/main;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+fn middle(_: String, value: String, _: String) -> String { value }
+
+fn pair(label: String) -> String & String { print(label); (label, label) }
+
+fn show(label: String) {
+  let keep =
+    .(_: String & String, value: String, _: String & String) -> String { print(label); value };
+  print(keep(pair("left "), "closure\n", pair("right ")));
+}
+
+pub fn main() { print(middle("before", "function\n", "after")); show("from ") }

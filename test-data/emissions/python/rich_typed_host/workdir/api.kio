@@ -7,12 +7,18 @@ host type Crate[T];
 pub fn abstract_crate[*F][T](value: F[T]) -> F[T] { value }
 
 fn product_roundtrip[*F][A][T](pack: (A & T) -> F[A & T], read: F[A & T] -> (A & T), value: A & T) ->
-  A & T
-   { read(pack(value)) }
+  & A
+  & T
+  {
+  read(pack(value));
+}
 
 fn sum_roundtrip[*F][A][T](pack: (A | T) -> F[A | T], read: F[A | T] -> (A | T), value: A | T) ->
-  A | T
-   { read(pack(value)) }
+  | A
+  | T
+  {
+  read(pack(value));
+}
 
 pub fn concrete_product_roundtrip (
   , pack: (String & String & String) -> Crate[String & String & String]

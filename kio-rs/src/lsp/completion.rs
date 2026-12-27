@@ -458,7 +458,11 @@ fn complete_source(
     let load = |name: &str| sources.provider_syntax(name);
     let types = module
         .filter(|_| cursor.slot == crate::pass::parser::CursorSlot::Value)
-        .map(|module| eligibility::CompletionTypes::new(&probe, module, &modules, &load));
+        .map(|module| {
+            let mut types = eligibility::CompletionTypes::new(&probe, module, &modules, &load);
+            types.refine_local_types(&metadata, &entries);
+            types
+        });
     let receiver = types
         .as_ref()
         .zip(cursor.ufcs.as_ref())
@@ -487,7 +491,9 @@ fn complete_source(
         .zip(module)
         .filter(|_| receiver.is_none())
         .and_then(|(types, module)| expected::at_cursor(&probe, module, types));
-    let eligible = |types: &eligibility::CompletionTypes, ty: Option<&crate::ast::Type>| {
+    let eligible = |types: &eligibility::CompletionTypes,
+                    ty: Option<&crate::ast::Type>,
+                    slot: Option<&eligibility::TypeEvidence>| {
         if let Some((receiver, flavor, packet, arguments)) = &receiver {
             if matches!(receiver, eligibility::TypeEvidence::Unknown) {
                 return true;
@@ -507,7 +513,7 @@ fn complete_source(
         } else {
             expectation
                 .as_ref()
-                .is_none_or(|goal| goal.accepts(types, ty))
+                .is_none_or(|goal| goal.accepts(types, ty, slot))
         }
     };
     if let Some(path) = &cursor.path
@@ -521,7 +527,7 @@ fn complete_source(
                     types.as_ref().is_none_or(|types| {
                         let owner = qualified.get(&candidate.owner).map_or(module, |(_, m)| m);
                         let ty = types.qualified_type(owner, candidate);
-                        eligible(types, ty.as_ref())
+                        eligible(types, ty.as_ref(), None)
                     })
                 })
                 .map(|candidate| CompletionItem {
@@ -556,6 +562,9 @@ fn complete_source(
         {
             return None;
         }
+        let slot = expectation
+            .as_ref()
+            .and_then(|goal| goal.numbered_type(&entry));
         let is_macro = macro_blocks.is_some();
         let mut item = if let CandidateOrigin::Import {
             provider, source, ..
@@ -585,10 +594,10 @@ fn complete_source(
                 {
                     goal.accepts_block_snippet(&types.applied(ty, &[]))
                 } else {
-                    goal.has_application() && goal.accepts(types, ty)
+                    goal.has_application() && goal.accepts(types, ty, None)
                 }
             } else {
-                eligible(types, ty)
+                eligible(types, ty, slot)
             };
             if !allowed {
                 return None;
@@ -1002,6 +1011,7 @@ struct DeclarationType<'a> {
 /// analysis. URI/source identity and declaration indexing are request-owned,
 /// so candidate count never multiplies filesystem checks or occurrence scans.
 struct CompletionMetadata<'a> {
+    positions: Option<(&'a crate::pass::typecheck_full::PositionIndex, &'a str)>,
     declarations: std::collections::HashMap<&'a str, Vec<DeclarationType<'a>>>,
     imports: std::collections::HashMap<
         String,
@@ -1012,6 +1022,7 @@ struct CompletionMetadata<'a> {
 impl<'a> CompletionMetadata<'a> {
     fn empty() -> Self {
         Self {
+            positions: None,
             declarations: Default::default(),
             imports: Default::default(),
         }
@@ -1033,6 +1044,7 @@ impl<'a> CompletionMetadata<'a> {
             return None;
         }
         let mut result = Self {
+            positions: Some((&analysis.position_index, module_path)),
             declarations: Default::default(),
             imports: Default::default(),
         };
@@ -1170,7 +1182,7 @@ impl<'a> CompletionMetadata<'a> {
         modules
     }
 
-    fn type_detail(&self, candidate: &CompletionEntry) -> Option<String> {
+    fn declaration_type(&self, candidate: &CompletionEntry) -> Option<&DeclarationType<'a>> {
         let (origin_span, local) = match candidate.origin {
             CandidateOrigin::Local(span) => (span, true),
             CandidateOrigin::Declaration(span) => (span, false),
@@ -1186,11 +1198,15 @@ impl<'a> CompletionMetadata<'a> {
                     && entry.span.end <= origin_span.end
             });
         let declaration = declarations.next()?;
-        if declarations.next().is_some() {
-            return None;
-        }
+        declarations.next().is_none().then_some(declaration)
+    }
+
+    fn type_detail(&self, candidate: &CompletionEntry) -> Option<String> {
+        let declaration = self.declaration_type(candidate)?;
         let mut detail = String::new();
-        write_type(declaration.ty, &mut detail);
+        let (index, module) = self.positions?;
+        let ty = index.display_position_type(module, declaration.span, declaration.ty);
+        write_type(&ty, &mut detail);
         Some(match declaration.kind {
             Some(kind) => format!("{kind}: {detail}"),
             None => detail,

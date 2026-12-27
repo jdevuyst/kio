@@ -1034,18 +1034,16 @@ fn cmd_type_name(session: &Session, name: &str, palette: Palette) -> String {
     }
     match &found.item {
         Item::FnDef(f) => {
-            let ty = if session
+            let ty = session
                 .binding(&found.module_path, &found.short_name)
-                .is_some()
-            {
-                f.ret.clone()
-            } else {
-                fn_def_type(f)
-            };
+                .map_or_else(
+                    || crate::pretty::pretty_type(&fn_def_type(f)),
+                    |value| value.ty.clone(),
+                );
             format!(
                 "{} : {}",
                 highlight(&found.display_name, palette),
-                highlight_type(&crate::pretty::pretty_type(&ty), palette)
+                highlight_type(&ty, palette)
             )
         }
         Item::RecGroup(g, _) => {

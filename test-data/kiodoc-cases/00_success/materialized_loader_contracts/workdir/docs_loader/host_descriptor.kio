@@ -472,8 +472,11 @@ fn conflicting_host_type_lookup(a: Host_type, b: Host_type) -> Host_type_lookup 
 type { Host_type_search: Host_types & Host_id & (. | Host_type) }
 
 fn continue_host_type_search(remaining: Host_types, id: Host_id, found: . | Host_type) ->
-  Host_type_search | Host_type_lookup
-   { widen_sum(Host_type_search.mk((remaining, id, found)))[Host_type_search | Host_type_lookup] }
+  | Host_type_search
+  | Host_type_lookup
+  {
+  widen_sum(Host_type_search.mk((remaining, id, found)))[Host_type_search | Host_type_lookup];
+}
 
 fn finish_host_type_search(found: . | Host_type) -> Host_type_search | Host_type_lookup {
   match (found) {
@@ -569,7 +572,9 @@ pub type { Conflicting_host_function: Host_fn & Host_fn }
 
 /// The order-independent result of looking up one exact host-function identity.
 pub type Host_function_lookup =
-  Missing_host_function | Found_host_function | Conflicting_host_function
+  | Missing_host_function
+  | Found_host_function
+  | Conflicting_host_function
   ;
 
 fn missing_host_function_lookup() -> Host_function_lookup {
@@ -587,8 +592,9 @@ fn conflicting_host_function_lookup(a: Host_fn, b: Host_fn) -> Host_function_loo
 type { Host_function_search: Host_functions & Host_id & (. | Host_fn) }
 
 fn continue_host_function_search(remaining: Host_functions, id: Host_id, found: . | Host_fn) ->
-  Host_function_search | Host_function_lookup
-   {
+  | Host_function_search
+  | Host_function_lookup
+  {
   widen_sum(Host_function_search.mk((remaining, id, found))) [
     | Host_function_search
     | Host_function_lookup
@@ -637,8 +643,9 @@ fn consider_host_function_match (
 }
 
 fn find_host_function_step(state: Host_function_search) ->
-  Host_function_search | Host_function_lookup
-   {
+  | Host_function_search
+  | Host_function_lookup
+  {
   match (Host_function_search.get(state)) {
     .(remaining: Host_functions, id: Host_id, found: . | Host_fn) {
       match (un_host_functions(remaining)) {

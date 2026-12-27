@@ -3678,6 +3678,13 @@ pub struct Param<P: Phase = Surface> {
     pub meta: Meta<P>,
 }
 
+impl<P: Phase> Param<P> {
+    /// A wildcard takes an argument slot but introduces no local binding.
+    pub(crate) fn binding_name(&self) -> Option<&str> {
+        (self.name != "_").then_some(self.name.as_str())
+    }
+}
+
 /// Surface-only destructuring pattern attached to a [`Param`] —
 /// the comma-separated element list inside the pattern's outer
 /// `(...)`. See [`specs/language.md` § Parameter patterns] for the
@@ -4765,6 +4772,9 @@ pub struct RecCallDiagnostic {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RecOrderPlan<P: Phase = Surface> {
+    /// Written local introduced by a continuation let, if any. Presentation
+    /// only. The binding's type and scope still come from the checked body.
+    pub source_binding: Option<Span>,
     #[serde(default)]
     pub source_call: Option<std::sync::Arc<RecCallDiagnostic>>,
     pub name: String,

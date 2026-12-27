@@ -45,7 +45,7 @@
 //! - Native label syntax: its import, construction, and access spellings
 //!   do not participate in ordinary identifier renaming.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use lsp_types::{Position, PrepareRenameResponse, Range, TextEdit, Uri, WorkspaceEdit};
@@ -285,26 +285,8 @@ fn handle_rename_inner(
             .root_package_lowered
             .module(&module_path)
             .map(|entry| &entry.scope);
-        let lexical_scope = crate::scope_walk::SourceBindingIndex::new(module);
         for span in &alias.occurrences {
-            let prospective = crate::tokens::SourceReference {
-                path: new_name.to_owned(),
-                span: *span,
-                declaration: false,
-                kind: if crate::naming::is_type_name(&alias.name) {
-                    crate::tokens::SourceNameKind::Type
-                } else {
-                    crate::tokens::SourceNameKind::Value
-                },
-            };
-            if (new_name != alias.name && lexical_scope.origin(&prospective).is_some())
-                || name_conflicts_at_offset(
-                    module,
-                    resolved_scope,
-                    new_name,
-                    span.start,
-                    &local_binder,
-                )
+            if name_conflicts_at_offset(module, resolved_scope, new_name, span.start, &local_binder)
             {
                 return Err(format!(
                     "rename to `{new_name}` would conflict with an existing binding"
@@ -364,6 +346,21 @@ fn handle_rename_inner(
 
     // 3. Collect all reference spans in the package.
     let key = binder_key_pub(cursor_binder, module_path.as_str());
+    let peers = if let ResolvedBinder::TypeParam {
+        decl_span: Some(decl),
+        ..
+    } = cursor_binder
+    {
+        if analysis.sources.get(&canonical).map(String::as_str) != Some(source) {
+            return Err("type parameter positions are not current".into());
+        }
+        let module = current_module
+            .or_else(|| parsed_modules.get(&canonical))
+            .ok_or_else(|| "cannot check the scope of the type parameter".to_owned())?;
+        recursive_parameter_group(module, source, *decl)?
+    } else {
+        HashSet::new()
+    };
     let mut locations: Vec<(PathBuf, Span)> = Vec::new();
     let mut value_path_qualifier_spans: HashMap<String, Vec<Span>> = HashMap::new();
     for ((entry_module_path, entry_span), entry_binder) in analysis.position_index.binders_iter() {
@@ -376,10 +373,14 @@ fn handle_rename_inner(
                 .or_default()
                 .push(*entry_span);
         }
+        let linked = entry_module_path == &module_path
+            && matches!(entry_binder,
+                ResolvedBinder::TypeParam { decl_span: Some(decl), .. } if peers.contains(decl)
+            );
         if analysis
             .import_aliases
             .contains(entry_module_path, *entry_span)
-            || !binder_matches_key_pub(entry_binder, entry_module_path, &key)
+            || !(linked || binder_matches_key_pub(entry_binder, entry_module_path, &key))
         {
             continue;
         }
@@ -391,6 +392,15 @@ fn handle_rename_inner(
         {
             locations.push((file_path, *entry_span));
         }
+    }
+    if !peers.is_empty()
+        && !peers.iter().all(|decl| {
+            locations
+                .iter()
+                .any(|(path, span)| path == &canonical && span == decl)
+        })
+    {
+        return Err("cannot rename an incomplete recursive parameter group".into());
     }
     for spans in value_path_qualifier_spans.values_mut() {
         spans.sort_unstable_by_key(|span| span.end);
@@ -528,6 +538,47 @@ fn is_qualified_value_path_leaf(
         return false;
     };
     tokens.len() == 1 && tokens[0].kind.is_sym(".")
+}
+
+/// Recursive headers require the same ordered type parameters. Only a
+/// rename links these binders. Definition and references stay lexical.
+fn recursive_parameter_group(
+    module: &Module<Surface>,
+    source: &str,
+    declaration: Span,
+) -> Result<HashSet<Span>, String> {
+    fn type_params(member: &FnDef<Surface, ()>) -> impl Iterator<Item = &crate::ast::TypeParam> {
+        member.sig.params.iter().filter_map(|param| match param {
+            SignatureParam::Type(p) => Some(p),
+            SignatureParam::Value(_) => None,
+        })
+    }
+    for item in &module.items {
+        let Item::RecGroup(group, _) = item else {
+            continue;
+        };
+        if group.members.len() < 2 {
+            continue;
+        }
+        let Some(slot) = group.members.iter().find_map(|member| {
+            type_params(member)
+                .position(|p| p.span.start <= declaration.start && declaration.end <= p.span.end)
+        }) else {
+            continue;
+        };
+        let tokens = crate::pass::lexer::lex(source).map_err(|e| e.diag().1.to_owned())?;
+        return group
+            .members
+            .iter()
+            .map(|member| {
+                type_params(member)
+                    .nth(slot)
+                    .and_then(|p| crate::tokens::find_ident_in_span(&tokens, p.span, &p.name))
+                    .ok_or_else(|| "cannot locate a recursive type parameter".to_owned())
+            })
+            .collect();
+    }
+    Ok(HashSet::new())
 }
 
 fn parse_analysis_modules(analysis: &LspAnalysis) -> BTreeMap<PathBuf, Module<Surface>> {
@@ -680,23 +731,35 @@ fn name_conflicts_at_offset(
     byte_offset: u32,
     cursor_binder: &ResolvedBinder,
 ) -> bool {
-    // Extract the "old name" that the cursor binder carries.
-    let old_name = binder_name(cursor_binder);
-    if old_name.as_deref() != Some(new_name)
-        && resolved_module_scope.is_some_and(|scope| scope.lookup(new_name).is_some())
-    {
+    if binder_name(cursor_binder).as_deref() == Some(new_name) {
+        return false;
+    }
+    if resolved_module_scope.is_some_and(|scope| scope.lookup(new_name).is_some()) {
+        return true;
+    }
+    let mut names = Vec::new();
+    collect_module_scope(module, byte_offset, &mut names);
+    if names.iter().any(|name| name == new_name) {
         return true;
     }
 
-    let mut in_scope: Vec<String> = Vec::new();
-    collect_module_scope(module, byte_offset, &mut in_scope);
-
-    for name in &in_scope {
-        if name == new_name && Some(name.as_str()) != old_name.as_deref() {
+    let candidates = crate::scope_walk::lexical_bindings_for_rename(module, byte_offset, new_name);
+    candidates.into_iter().any(|candidate| {
+        use crate::scope_walk::CandidateOrigin;
+        if candidate.label == new_name {
             return true;
         }
-    }
-    false
+        // A new numbered occurrence can increase a family's arity beyond
+        // the slots currently visible to completion.
+        fn stem(name: &str) -> &str {
+            name.trim_end_matches(|ch: char| ch.is_ascii_digit())
+        }
+        matches!(
+            candidate.origin,
+            CandidateOrigin::NumberedBinding(_) | CandidateOrigin::Placeholder(_)
+        ) && stem(new_name) != new_name
+            && stem(new_name) == stem(&candidate.label)
+    })
 }
 
 /// Extract the user-visible single-segment name from a binder, if it
@@ -719,13 +782,9 @@ fn binder_name(binder: &ResolvedBinder) -> Option<String> {
     }
 }
 
-/// Collect all names in scope at `byte_offset` inside `module`.
-///
-/// Uses the same AST walk as the completion handler. The list includes
-/// module-level names, imported names, and any fn-parameter /
-/// `let`-bound names visible at the offset.
+/// A declaration can collide with its peers even when it has no uses.
+/// The lexical lookup at its introduction cannot yet see those peers.
 fn collect_module_scope(module: &Module<Surface>, byte_offset: u32, out: &mut Vec<String>) {
-    // Inner scopes first (same pattern as completion).
     'items: for item in &module.items {
         match item {
             Item::FnDef(fn_def) => {
@@ -734,6 +793,15 @@ fn collect_module_scope(module: &Module<Surface>, byte_offset: u32, out: &mut Ve
                     collect_fn_scope(fn_def, byte_offset, out);
                     break;
                 }
+            }
+            Item::Equiv(equiv, _)
+                if equiv.meta.span.start <= byte_offset && byte_offset < equiv.meta.span.end =>
+            {
+                add_sig_params(&equiv.sig, out);
+                for term in &equiv.terms {
+                    collect_expr_peers(&term.body, byte_offset, out);
+                }
+                break;
             }
             Item::RecGroup(group, _) => {
                 for member in &group.members {
@@ -810,116 +878,43 @@ fn collect_module_scope(module: &Module<Surface>, byte_offset: u32, out: &mut Ve
     }
 }
 
-/// Collect names introduced by a top-level `FnDef` at `byte_offset`.
 fn collect_fn_scope<PurityField>(
     fn_def: &FnDef<Surface, PurityField>,
     byte_offset: u32,
     out: &mut Vec<String>,
 ) {
-    collect_expr_scope(&fn_def.body, byte_offset, out);
     add_sig_params(&fn_def.sig, out);
+    collect_expr_peers(&fn_def.body, byte_offset, out);
 }
 
-/// Collect names introduced by expressions at `byte_offset`.
-fn collect_expr_scope(expr: &Expr<Surface>, byte_offset: u32, out: &mut Vec<String>) {
-    match expr {
-        Expr::BlockCall { prefix, blocks, .. } => {
-            for arg in prefix.iter().flat_map(|stage| &stage.args) {
-                if let crate::ast::CallArg::Value(value) = arg {
-                    collect_expr_scope(value, byte_offset, out);
-                }
-            }
-            for block in blocks {
-                if !(block.open.end <= byte_offset && byte_offset <= block.close.end) {
-                    continue;
-                }
-                for item in &block.items {
-                    collect_expr_scope(item.value(), byte_offset, out);
-                    if item.span().end > byte_offset {
-                        continue;
-                    }
-                    match item {
-                        crate::ast::NeutralItem::Binding { name, pattern, .. }
-                        | crate::ast::NeutralItem::ExistentialBinding { name, pattern, .. } => {
-                            if let Some(pattern) = pattern {
-                                collect_pattern_names(pattern, out);
-                            } else if name != "_" {
-                                out.push(name.clone());
-                            }
-                        }
-                        crate::ast::NeutralItem::Expression { .. } => {}
-                    }
-                }
-            }
-        }
+fn collect_expr_peers(body: &Expr<Surface>, byte_offset: u32, out: &mut Vec<String>) {
+    let contains = |span: Span| span.start <= byte_offset && byte_offset < span.end;
+    walk_rename_expr(body, &mut |expr| match expr {
+        Expr::FnExpr { sig, meta, .. } if contains(meta.span) => add_sig_params(sig, out),
         Expr::Let {
-            name,
-            value,
-            body,
-            meta,
+            pattern: Some(pattern),
             ..
-        } => {
-            let span = meta.span;
-            if !(span.start <= byte_offset && byte_offset <= span.end) {
-                return;
-            }
-            let in_body = body.span().start <= byte_offset && byte_offset <= body.span().end;
-            if in_body {
-                collect_expr_scope(body, byte_offset, out);
-                if name != "_" {
-                    out.push(name.clone());
+        } if contains(pattern.span) => {
+            collect_pattern_names(pattern, out);
+        }
+        Expr::BlockCall { blocks, .. } => {
+            for item in blocks.iter().flat_map(|block| &block.items) {
+                if let crate::ast::NeutralItem::Binding {
+                    pattern: Some(pattern),
+                    ..
                 }
-            } else {
-                collect_expr_scope(value, byte_offset, out);
-            }
-        }
-        Expr::Seq {
-            value, body, meta, ..
-        } => {
-            let span = meta.span;
-            if !(span.start <= byte_offset && byte_offset <= span.end) {
-                return;
-            }
-            let in_body = body.span().start <= byte_offset && byte_offset <= body.span().end;
-            if in_body {
-                collect_expr_scope(body, byte_offset, out);
-            } else {
-                collect_expr_scope(value, byte_offset, out);
-            }
-        }
-        Expr::FnExpr {
-            sig, body, meta, ..
-        } => {
-            let span = meta.span;
-            if !(span.start <= byte_offset && byte_offset <= span.end) {
-                return;
-            }
-            collect_expr_scope(body, byte_offset, out);
-            add_sig_params(sig, out);
-        }
-        Expr::Call {
-            callee, args, meta, ..
-        } => {
-            let span = meta.span;
-            if !(span.start <= byte_offset && byte_offset <= span.end) {
-                return;
-            }
-            if callee.span().start <= byte_offset && byte_offset <= callee.span().end {
-                collect_expr_scope(callee, byte_offset, out);
-            } else {
-                for arg in args {
-                    let arg_span = arg.meta().span;
-                    if arg_span.start <= byte_offset && byte_offset <= arg_span.end {
-                        if let crate::ast::CallArg::Value(e) = arg {
-                            collect_expr_scope(e, byte_offset, out);
-                        }
-                        break;
-                    }
+                | crate::ast::NeutralItem::ExistentialBinding {
+                    pattern: Some(pattern),
+                    ..
+                } = item
+                    && contains(pattern.span)
+                {
+                    collect_pattern_names(pattern, out);
                 }
             }
         }
         _ => {}
-    }
+    });
 }
 
 fn collect_pattern_names(pattern: &crate::ast::ParamPattern, out: &mut Vec<String>) {
@@ -941,13 +936,18 @@ fn collect_pattern_names(pattern: &crate::ast::ParamPattern, out: &mut Vec<Strin
     }
 }
 
-/// Add value-parameter names from `sig` into `out`.
 fn add_sig_params(sig: &Signature<Surface>, out: &mut Vec<String>) {
     for param in &sig.params {
-        if let SignatureParam::Value(p) = param
-            && p.name != "_"
-        {
-            out.push(p.name.clone());
+        match param {
+            SignatureParam::Type(p) => out.push(p.name.clone()),
+            SignatureParam::Value(p) => {
+                if let Some(name) = p.binding_name() {
+                    out.push(name.to_owned());
+                }
+                if let Some(pattern) = &p.pattern {
+                    collect_pattern_names(pattern, out);
+                }
+            }
         }
     }
 }
@@ -1114,6 +1114,7 @@ fn parse_surface_module(source: &str) -> Option<Module<Surface>> {
 fn walk_rename_expr<'a>(expr: &'a Expr<Surface>, visit: &mut impl FnMut(&'a Expr<Surface>)) {
     visit(expr);
     match expr {
+        Expr::ComptimeLiteral { proof, .. } => walk_rename_expr(proof, visit),
         Expr::BlockCall { prefix, blocks, .. } => {
             for arg in prefix.iter().flat_map(|stage| &stage.args) {
                 if let crate::ast::CallArg::Value(value) = arg {

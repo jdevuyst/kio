@@ -1469,23 +1469,21 @@ where
     where
         P: Clone,
     {
-        ty.with_requirement_source(self.written_requirement_source(&self.env.module_path, span))
+        ty.with_requirement_source(
+            self.written_requirement_source(&self.env.module_path, span)
+                .map(Arc::new),
+        )
     }
 
     pub(crate) fn written_requirement_source(
         &self,
         module: &str,
         span: Span,
-    ) -> Option<Arc<super::intern::RequirementSource>> {
+    ) -> Option<super::intern::RequirementSource> {
         self.env
             .package
             .and_then(|pkg| pkg.module(module))
-            .map(|entry| {
-                Arc::new(super::intern::RequirementSource {
-                    file: entry.file_path.clone(),
-                    span,
-                })
-            })
+            .map(|entry| super::intern::RequirementSource::new(&entry.file_path, span))
     }
 
     pub fn intern_type(&self, ty: &crate::ast::Type<P>) -> super::InternedType<P>

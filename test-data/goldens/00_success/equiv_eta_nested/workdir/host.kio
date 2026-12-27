@@ -1,0 +1,51 @@
+mod host;
+
+import __intrinsics__;
+
+equiv triple[A](p: A & A & A) {
+  (__fst__(p), __fst__(__snd__(p)), __snd__(__snd__(p)));
+  p;
+}
+
+equiv functions[A](p: (A -> A) & (A -> A)) {
+  p;
+  (.(x: A) { __fst__(p)(x) }, .(y: A) { __snd__(p)(y) });
+}
+
+equiv reassemble[A](s: (A & A) | A) {
+  __either__[A & A][A][(A & A) | A] (
+    , s
+    , .(p) { __left__[A & A][A]((__fst__(p), __snd__(p))) }
+    , .(y) { __right__[A & A][A](y) }
+    );
+  s;
+}
+
+equiv delayed[A](s: (A -> A) | A) {
+  __either__[A -> A][A][(A -> A) | A] (
+    , s
+    , .(f) {
+        __left__[A -> A][A](.(x: A) { f(x) });
+      }
+    , .(y) { __right__[A -> A][A](y) }
+    );
+  s;
+}
+
+equiv shared[A](f: (A -> A) -> (A & A)) {
+  .(x: A) {
+    (__fst__(f(.(_z: A) { x })), __snd__(f(.(_y: A) { x })));
+  };
+  .(x: A) {
+    f(.(_z: A) { x });
+  };
+}
+
+host fn action();
+
+fn step[A](s: A | A) -> A | A { action(); s }
+
+equiv sequenced[A](s: A | A) {
+  __either__[A][A][A | A](step[A](s), .(l) { __left__[A][A](l) }, .(r) { __right__[A][A](r) });
+  step[A](s);
+}

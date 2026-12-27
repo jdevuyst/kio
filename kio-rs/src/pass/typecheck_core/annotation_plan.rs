@@ -23,7 +23,7 @@ use super::InternedType;
 use super::TyperPhase;
 use super::aliases::{
     AliasBinderLookup, AliasCtx, AliasSourceMaterialized, AliasSourceOccurrenceId,
-    AliasSourceOccurrenceTransport, materialize_aliases_with_source_transport_and_binder_lookup,
+    materialize_aliases_with_source_transport_and_binder_lookup,
 };
 #[cfg(all(test, feature = "surface"))]
 use super::aliases::{AliasBinderOrigin, AliasSourceDisposition, AliasTransportContribution};
@@ -466,7 +466,7 @@ pub(crate) fn materialize_source_annotation<'v, 'a, 'm, P>(
     ctx: &AliasCtx<'a, 'm, P>,
     lexical: &dyn AliasBinderLookup,
     identity_canonical: bool,
-) -> AliasSourceMaterialized<P>
+) -> Result<AliasSourceMaterialized<P>, Error>
 where
     P: TyperPhase + crate::pass::resolve::ExportContractPhase + Clone,
     'm: 'v,
@@ -477,6 +477,14 @@ where
         lexical,
         identity_canonical,
     )
+    .ok_or_else(|| {
+        // Function checks may run before an invalid alias body is diagnosed.
+        // The declaration checker retains priority over this dependent use.
+        Error::type_(
+            ty.span(),
+            "a type alias in this annotation applies a value type to a type argument",
+        )
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -502,7 +510,7 @@ where
     P: Phase,
 {
     Borrowed(&'a crate::ast::Type<P>),
-    Materialized(crate::ast::Type<P>),
+    Materialized(Box<AliasSourceMaterialized<P>>),
 }
 
 /// Pure result of validating and classifying one source annotation.
@@ -518,7 +526,6 @@ where
     ty: PlannedAnnotationType<'a, P>,
     identity_canonical: bool,
     holes: Vec<AnnotationHole>,
-    transport: Option<AliasSourceOccurrenceTransport>,
     binder_events: Vec<AnnotationBinderEvent>,
     rejection: Option<Box<Error>>,
 }
@@ -544,7 +551,7 @@ where
     pub(crate) fn ty(&self) -> &crate::ast::Type<P> {
         match &self.ty {
             PlannedAnnotationType::Borrowed(ty) => ty,
-            PlannedAnnotationType::Materialized(ty) => ty,
+            PlannedAnnotationType::Materialized(open) => &open.ty,
         }
     }
 
@@ -561,10 +568,10 @@ where
     }
 
     /// A source-closed phase must never retain the Lowered-only occurrence
-    /// relation or publication walk. Keeping this as a real phase-boundary
-    /// invariant also makes both fields structurally live in Prime builds.
+    /// relation or publication walk. A borrowed tree carries neither alias
+    /// transport nor any pending arguments for inferred constructors.
     pub(crate) fn has_no_transport_state(&self) -> bool {
-        self.transport.is_none() && self.binder_events.is_empty()
+        self.is_closed_borrowed() && self.binder_events.is_empty()
     }
 
     /// Report the source-level admissibility decision after the caller has
@@ -579,9 +586,11 @@ where
 
     #[cfg(all(test, feature = "surface"))]
     fn observation(&self) -> AnnotationPlanObservation {
-        let (infer_routes, contributions, root_present, emitted_infer_count) = self
-            .transport
-            .as_ref()
+        let transport = match &self.ty {
+            PlannedAnnotationType::Borrowed(_) => None,
+            PlannedAnnotationType::Materialized(open) => Some(&open.transport),
+        };
+        let (infer_routes, contributions, root_present, emitted_infer_count) = transport
             .map(|transport| {
                 let infer_routes = transport
                     .sources
@@ -631,7 +640,7 @@ pub(crate) struct MaterializedAnnotation {
 #[cfg(feature = "surface")]
 enum AnnotationPublication<'a> {
     Closed(&'a crate::ast::Type<Lowered>),
-    Events(Vec<AnnotationBinderEvent>),
+    Events(&'a crate::ast::Type<Lowered>, Vec<AnnotationBinderEvent>),
 }
 
 #[cfg(feature = "surface")]
@@ -641,12 +650,13 @@ impl AnnotationPublication<'_> {
             AnnotationPublication::Closed(written) => {
                 super::types::publish_validated_type_binders(written, tcx)
             }
-            AnnotationPublication::Events(events) => {
+            AnnotationPublication::Events(written, events) => {
                 #[cfg(test)]
                 update_annotation_plan_work(|work| {
                     work.binder_events_published += events.len();
                 });
-                publish_annotation_binder_events(events, tcx)
+                publish_annotation_binder_events(events, tcx);
+                super::types::publish_validated_nominal_type_binders(written, tcx);
             }
         }
     }
@@ -689,7 +699,7 @@ impl ReservedAnnotation {
         publication: &mut crate::pass::typecheck_full::publication::PublicationBuilder,
         tcx: &mut TypeCtx<'_, '_, Lowered>,
     ) -> (InternedType<Lowered>, ScopedType) {
-        stage_annotation_binder_events(self.binder_events, publication, tcx);
+        stage_annotation_binders(self.written.as_type(), self.binder_events, publication, tcx);
         (self.written, self.value)
     }
 }
@@ -1179,6 +1189,7 @@ fn materialize_expected_alpha(
     let identity_canonical = ty.identity_is_canonical();
     materializer.prepare_type(ty.as_type());
     InternedType::fresh_with_identity(materializer.materialize(ty.as_type()), identity_canonical)
+        .preserving_requirement_from(&ty)
 }
 
 /// One pure lambda-header plan over the authoritative signature cursor.
@@ -1357,7 +1368,7 @@ impl AnnotationPlan<'_, Lowered> {
             );
             AnnotationPublication::Closed(written)
         } else {
-            AnnotationPublication::Events(self.binder_events)
+            AnnotationPublication::Events(written, self.binder_events)
         }
     }
 
@@ -1447,13 +1458,14 @@ impl AnnotationPlan<'_, Lowered> {
     ) -> Result<CommittedAnnotation<'m>, Error> {
         self.require_admitted()?;
         if self.holes.is_empty() {
-            super::require_type_equiv_state(
+            super::aliases::require_type_equiv_state_with_source(
                 self.ty(),
                 expected.as_type(),
                 span,
                 &tcx.env.alias_ctx(),
                 self.identity_canonical,
                 expected.identity_is_canonical(),
+                expected.requirement_source().map(AsRef::as_ref),
             )?;
             let publication = if self.is_closed_borrowed() {
                 assert!(
@@ -1462,7 +1474,7 @@ impl AnnotationPlan<'_, Lowered> {
                 );
                 AnnotationPublication::Closed(written)
             } else {
-                AnnotationPublication::Events(self.binder_events)
+                AnnotationPublication::Events(written, self.binder_events)
             };
             return Ok(CommittedAnnotation {
                 resolved: expected.clone(),
@@ -1513,7 +1525,7 @@ impl AnnotationPlan<'_, Lowered> {
         store.commit_prepared_owner(commit);
         Ok(CommittedAnnotation {
             resolved,
-            publication: AnnotationPublication::Events(materialized.binder_events),
+            publication: AnnotationPublication::Events(written, materialized.binder_events),
         })
     }
 
@@ -1540,7 +1552,6 @@ impl AnnotationPlan<'_, Lowered> {
             ty,
             identity_canonical,
             holes,
-            transport,
             binder_events,
             rejection,
         } = self;
@@ -1567,13 +1578,18 @@ impl AnnotationPlan<'_, Lowered> {
             );
         }
 
-        let mut ty = match ty {
-            PlannedAnnotationType::Borrowed(ty) => ty.clone(),
-            PlannedAnnotationType::Materialized(ty) => ty,
+        let (mut ty, open) = match ty {
+            PlannedAnnotationType::Borrowed(ty) => (ty.clone(), None),
+            PlannedAnnotationType::Materialized(open) => {
+                (open.ty, Some((open.transport, open.applications)))
+            }
         };
-        if let Some(transport) = &transport {
+        if let Some((transport, applications)) = open {
             struct InferToGoal<'a> {
-                transport: &'a AliasSourceOccurrenceTransport,
+                transport: &'a super::aliases::AliasSourceOccurrenceTransport,
+                applications: std::iter::Peekable<
+                    std::vec::IntoIter<super::aliases::InferApplication<Lowered>>,
+                >,
                 by_source: &'a HashMap<AliasSourceOccurrenceId, TypeGoalRef>,
                 next: usize,
             }
@@ -1590,6 +1606,10 @@ impl AnnotationPlan<'_, Lowered> {
                         .get(self.next)
                         .copied()
                         .expect("materialized annotation emitted an untracked Infer leaf");
+                    let args = self
+                        .applications
+                        .next_if(|application| application.occurrence == self.next)
+                        .map_or_else(Vec::new, |application| application.args);
                     self.next += 1;
                     let emitted_span = output
                         .map_or(self.transport.sources[source.index()].span, |output| {
@@ -1603,20 +1623,26 @@ impl AnnotationPlan<'_, Lowered> {
                     let meta = meta.clone();
                     *ty = Type::Goal {
                         goal,
-                        args: Vec::new(),
+                        args,
                         meta,
                         ext: (),
                     };
+                    visit_mut::walk_type(self, ty);
                 }
             }
 
             use visit_mut::TypecheckVisitMut as _;
             let mut converter = InferToGoal {
-                transport,
+                transport: &transport,
+                applications: applications.into_iter().peekable(),
                 by_source: &by_source,
                 next: 0,
             };
             converter.visit_type(&mut ty);
+            assert!(
+                converter.applications.next().is_none(),
+                "unconsumed placeholder application"
+            );
             assert_eq!(
                 converter.next,
                 transport.emitted_infers.len(),
@@ -1902,14 +1928,12 @@ impl<'m> LambdaHeaderPlan<'m> {
         else {
             return Ok(None);
         };
-        Ok(Some(InternedType::fresh_canonical(
-            super::synth::build_fn_type_from_body_type(
-                self.signature,
-                result,
-                &parameters,
-                span,
-                tcx,
-            ),
+        Ok(Some(super::synth::build_fn_type_from_body_type(
+            self.signature,
+            result,
+            &parameters,
+            span,
+            tcx,
         )))
     }
 
@@ -1957,6 +1981,8 @@ impl<'m> LambdaHeaderPlan<'m> {
         // structural spine by ownership. Alias frontiers introduced below
         // that tree are expanded only when the one header cursor reaches
         // them; no later layer clones or re-qualifies its remaining suffix.
+        use super::intern::RequirementSource;
+        let mut origin = expected.requirement_source().cloned();
         let (mut expected_layer, mut expected_layer_canonical) = canonicalize_expected_layer(
             expected.as_type(),
             &alias_ctx,
@@ -2045,12 +2071,13 @@ impl<'m> LambdaHeaderPlan<'m> {
                     let (expected_param, ret) = match unfolded {
                         Type::Function { param, ret, .. } => (param, ret),
                         found => {
-                            return Err(Error::type_(
+                            return Err(super::requalify::error_with_type(
                                 fn_span,
-                                format!(
-                                    "lambda expression used where a function type was expected, but the expected type is `{}`",
-                                    super::display_type(original.as_ref().unwrap_or(&found))
-                                ),
+                                tcx.env.module,
+                                &expected_binders,
+                                original.as_ref().unwrap_or(&found),
+                                expected_layer_canonical,
+                                super::synth::lambda_needs_function(&found),
                             ));
                         }
                     };
@@ -2083,17 +2110,17 @@ impl<'m> LambdaHeaderPlan<'m> {
                     if let Some(expected_param) = zero_head
                         && !matches!(expected_param.as_type(), Type::Unit { .. })
                     {
-                        return Err(Error::type_(
+                        return Err(super::requalify::error_with_type(
                             fn_span,
-                            format!(
-                                "`fn` has no value parameters but the expected function takes `{}`",
-                                super::display_type(
-                                    zero_original.as_ref().unwrap_or(expected_param.as_type())
-                                )
-                            ),
+                            tcx.env.module,
+                            &expected_binders,
+                            zero_original.as_ref().unwrap_or(expected_param.as_type()),
+                            canonical,
+                            super::synth::lambda_needs_parameters,
                         ));
                     }
-                    for (entry, ty) in params.iter().zip(bindings) {
+                    let mut param_origin = RequirementSource::take_parameter(&mut origin);
+                    for (index, (entry, ty)) in params.iter().zip(bindings).enumerate() {
                         let crate::ast::SignatureParam::Value(param) = entry else {
                             unreachable!("signature value group contains only value parameters")
                         };
@@ -2114,7 +2141,13 @@ impl<'m> LambdaHeaderPlan<'m> {
                                 return Ok((None, Some(head.clone())));
                             }
                         }
-                        selected_slots.push((ty, selected_alpha_edges.len()));
+                        selected_slots.push((
+                            ty.with_requirement_source(RequirementSource::take_argument(
+                                &mut param_origin,
+                                index + 1 == params.len(),
+                            )),
+                            selected_alpha_edges.len(),
+                        ));
                     }
                     expected_layer = *ret;
                     expected_layer_canonical = canonical;
@@ -2139,33 +2172,37 @@ impl<'m> LambdaHeaderPlan<'m> {
             let (param, ret) = match unfolded {
                 Type::Function { param, ret, .. } => (param, ret),
                 found => {
-                    return Err(Error::type_(
+                    return Err(super::requalify::error_with_type(
                         fn_span,
-                        format!(
-                            "lambda expression used where a function type was expected, but the expected type is `{}`",
-                            super::display_type(original.as_ref().unwrap_or(&found))
-                        ),
+                        tcx.env.module,
+                        &expected_binders,
+                        original.as_ref().unwrap_or(&found),
+                        expected_layer_canonical,
+                        super::synth::lambda_needs_function(&found),
                     ));
                 }
             };
-            let (param, _) = super::aliases::unfold_and_qualify_state_with_binder_lookup(
-                &param,
-                &alias_ctx,
-                &expected_binders,
-                canonical,
-            );
+            let (param, param_canonical) =
+                super::aliases::unfold_and_qualify_state_with_binder_lookup(
+                    &param,
+                    &alias_ctx,
+                    &expected_binders,
+                    canonical,
+                );
             if matches!(&param, Type::Goal { .. } | Type::Infer { .. }) {
                 return Ok((None, Some(param)));
             }
             if !matches!(&param, Type::Unit { .. }) {
-                return Err(Error::type_(
+                return Err(super::requalify::error_with_type(
                     fn_span,
-                    format!(
-                        "`fn` has no value parameters but the expected function takes `{}`",
-                        super::display_type(&param)
-                    ),
+                    tcx.env.module,
+                    &expected_binders,
+                    &param,
+                    param_canonical,
+                    super::synth::lambda_needs_parameters,
                 ));
             }
+            RequirementSource::take_parameter(&mut origin);
             expected_layer = *ret;
             expected_layer_canonical = canonical;
         }
@@ -2173,7 +2210,8 @@ impl<'m> LambdaHeaderPlan<'m> {
         assert_eq!(selected_slots.len(), self.value_slots.len());
         assert_eq!(selected_alpha_edges.len(), type_param_count);
         let expected_layer =
-            InternedType::fresh_with_identity(expected_layer, expected_layer_canonical);
+            InternedType::fresh_with_identity(expected_layer, expected_layer_canonical)
+                .with_requirement_source(origin);
         // Preserve the established expected-shape/arity precedence. Planning
         // records the new source admissibility error, but checking reports it
         // only after the complete header shape is known and before any owner,
@@ -2920,7 +2958,12 @@ fn constrain_reserved_header_annotation<'m>(
                 span,
                 tcx,
             )?;
-            stage_annotation_binder_events(reserved.binder_events, publication, tcx);
+            stage_annotation_binders(
+                reserved.written.as_type(),
+                reserved.binder_events,
+                publication,
+                tcx,
+            );
             HeaderAnnotationState::Staged
         }
         HeaderAnnotationState::Staged => HeaderAnnotationState::Staged,
@@ -2932,11 +2975,19 @@ fn constrain_reserved_header_annotation<'m>(
 }
 
 #[cfg(feature = "surface")]
-fn stage_annotation_binder_events<'m>(
+fn stage_annotation_binders<'m>(
+    written: &crate::ast::Type<Lowered>,
     events: Vec<AnnotationBinderEvent>,
     publication: &mut crate::pass::typecheck_full::publication::PublicationBuilder,
     tcx: &mut TypeCtx<'m, '_, Lowered>,
 ) {
+    // The plan records type parameter events only for open annotations.
+    // Nominal paths always refer to the written syntax before expansion.
+    super::types::stage_validated_nominal_type_binders(written, tcx, publication);
+    if events.is_empty() {
+        super::types::stage_validated_type_parameters(written, tcx, publication);
+        return;
+    }
     let mut marks = Vec::new();
     for event in events {
         match event {
@@ -3406,7 +3457,6 @@ where
             ty: PlannedAnnotationType::Borrowed(ty),
             identity_canonical,
             holes: Vec::new(),
-            transport: None,
             binder_events: Vec::new(),
             rejection: None,
         });
@@ -3415,7 +3465,7 @@ where
     #[cfg(test)]
     update_annotation_plan_work(|work| work.transport_materializations += 1);
     let materialized =
-        materialize_source_annotation(ty, &tcx.env.alias_ctx(), lexical, identity_canonical);
+        materialize_source_annotation(ty, &tcx.env.alias_ctx(), lexical, identity_canonical)?;
     let rejection =
         materialized
             .transport
@@ -3484,11 +3534,14 @@ where
         "the kind walk and source transport classified different placeholder sets"
     );
 
+    assert!(
+        materialized.applications.is_empty() || !holes.is_empty(),
+        "an applied placeholder requires a retained source occurrence"
+    );
     Ok(AnnotationPlan {
-        ty: PlannedAnnotationType::Materialized(materialized.ty),
         identity_canonical: materialized.identity_canonical,
+        ty: PlannedAnnotationType::Materialized(Box::new(materialized)),
         holes,
-        transport: Some(materialized.transport),
         binder_events: infer.binder_events,
         rejection,
     })

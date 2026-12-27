@@ -30,7 +30,9 @@ use super::aliases::{
 };
 #[cfg(test)]
 use super::canonicalize_for_comparison;
+use super::intern::RequirementSlot;
 use super::persistent_exact::PersistentExactNameMap;
+type Origin = Option<Arc<super::intern::RequirementSource>>;
 use super::types::{
     NominalHeadBinding, collect_free_type_vars, fresh_type_var_with, resolve_nominal_head_kind,
     type_contains_goal, type_contains_infer, type_requires_zonking,
@@ -689,6 +691,26 @@ pub(crate) struct ScopedType {
     scope: RigidScope,
 }
 
+/// A result slot whose outer constructor is still unknown. When an
+/// intermediate call returns a whole slot, keep the component in which
+/// the original slot occurred, with the binders that give it meaning.
+#[cfg(feature = "surface")]
+#[derive(Clone)]
+pub(super) struct ResultHead {
+    slot: TypeGoalRef,
+    through: Vec<(TypeGoalRef, ScopedType)>,
+}
+
+#[cfg(feature = "surface")]
+impl ResultHead {
+    pub(super) fn new(slot: TypeGoalRef) -> Self {
+        Self {
+            slot,
+            through: Vec::new(),
+        }
+    }
+}
+
 /// Immutable, authority-free input for reflecting one already goal-free
 /// projected type through the evaluator's explicit package artifact.
 pub(crate) struct ProjectedReflectionCandidate {
@@ -775,6 +797,24 @@ impl<'a> ScopedTypeView<'a> {
         }
     }
 
+    fn component(self, ty: &'a Type<Lowered>, slot: super::intern::RequirementSlot) -> Self {
+        Self {
+            ty,
+            requirement_source: self
+                .requirement_source
+                .and_then(|source| source.project_ref(slot)),
+            ..self
+        }
+    }
+
+    fn argument(self, index: usize, ty: &'a Type<Lowered>) -> Self {
+        let len = match self.ty {
+            Type::Path { args, .. } | Type::Goal { args, .. } => args.len(),
+            _ => 2,
+        };
+        self.component(ty, RequirementSlot::ArgumentFromEnd(len - 1 - index))
+    }
+
     fn child(self, ty: &'a Type<Lowered>) -> Self {
         Self { ty, ..self }
     }
@@ -824,6 +864,15 @@ impl ScopedType {
 
     pub(crate) fn ty(&self) -> &InternedType<Lowered> {
         &self.ty
+    }
+
+    #[cfg(feature = "surface")]
+    pub(super) fn preserving_requirement_from(mut self, source: &InternedType<Lowered>) -> Self {
+        self.ty = self
+            .ty
+            .preserving_requirement_from(source)
+            .preserving_binders_from(source);
+        self
     }
 
     pub(crate) fn same_snapshot(&self, other: &Self) -> bool {
@@ -1670,9 +1719,11 @@ pub(crate) struct GoalOrigin {
     unresolved_diagnostic: UnresolvedGoalDiagnostic,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 enum UnresolvedGoalDiagnostic {
     CannotInfer,
+    Declared(std::sync::Arc<super::intern::RequirementSource>, Span),
+    NumberedArgument(usize),
     SchemeInMonomorphicPosition,
 }
 
@@ -1686,11 +1737,35 @@ impl GoalOrigin {
         }
     }
 
-    pub(crate) fn contextual_returned_forall(span: Span, source_name: impl Into<String>) -> Self {
+    pub(super) fn type_argument(
+        span: Span,
+        binders: &[crate::ast::TypeParam],
+        index: usize,
+        written: Option<&super::intern::WrittenBinders>,
+    ) -> Self {
+        let binder = &binders[index];
+        let source = written.and_then(|s| s.owner_at(index));
+        let name = binder.written_name();
+        let unresolved_diagnostic = match (name, source) {
+            (Some(_), Some(source)) => {
+                UnresolvedGoalDiagnostic::Declared(source.clone(), binder.span)
+            }
+            (None, _) if binders.len() > 1 => UnresolvedGoalDiagnostic::NumberedArgument(index + 1),
+            _ => UnresolvedGoalDiagnostic::CannotInfer,
+        };
         Self {
             span,
             role: GoalRole::TypeArgument,
-            source_name: Some(source_name.into()),
+            source_name: name.map(str::to_owned),
+            unresolved_diagnostic,
+        }
+    }
+
+    pub(crate) fn contextual_returned_forall(span: Span, binder: &crate::ast::TypeParam) -> Self {
+        Self {
+            span,
+            role: GoalRole::TypeArgument,
+            source_name: binder.written_name().map(str::to_owned),
             unresolved_diagnostic: UnresolvedGoalDiagnostic::SchemeInMonomorphicPosition,
         }
     }
@@ -1705,7 +1780,10 @@ impl GoalOrigin {
     }
 
     fn unresolved_error(&self, goal: TypeGoalRef) -> Error {
-        if self.unresolved_diagnostic == UnresolvedGoalDiagnostic::SchemeInMonomorphicPosition {
+        if matches!(
+            self.unresolved_diagnostic,
+            UnresolvedGoalDiagnostic::SchemeInMonomorphicPosition
+        ) {
             return super::types::scheme_in_mono_position(self.span)
                 .with_type_failure_origin(crate::error::TypeFailureOrigin::UnresolvedGoal(goal));
         }
@@ -1714,16 +1792,27 @@ impl GoalOrigin {
             GoalRole::LambdaParameter => "lambda parameter",
             GoalRole::Annotation => "type annotation",
         };
-        let name = self
-            .source_name
-            .as_deref()
-            .map(|name| format!(" `{name}`"))
-            .unwrap_or_default();
-        Error::type_(
-            self.span,
-            format!("cannot infer {position}{name} from the available type information"),
-        )
-        .with_type_failure_origin(crate::error::TypeFailureOrigin::UnresolvedGoal(goal))
+        let name = match (&self.source_name, &self.unresolved_diagnostic) {
+            (Some(name), _) => format!(" `{name}`"),
+            (None, UnresolvedGoalDiagnostic::NumberedArgument(n)) => format!(" {n}"),
+            (None, _) => String::new(),
+        };
+        let error = if let UnresolvedGoalDiagnostic::Declared(source, span) =
+            &self.unresolved_diagnostic
+            && let Some(owner) = source.binder_owner()
+        {
+            Error::type_(
+                self.span,
+                format!("cannot infer {position}{name} for `{owner}`"),
+            )
+            .with_inferred_parameter(&source.file, *span, owner)
+        } else {
+            Error::type_(
+                self.span,
+                format!("cannot infer {position}{name} from the available type information"),
+            )
+        };
+        error.with_type_failure_origin(crate::error::TypeFailureOrigin::UnresolvedGoal(goal))
     }
 }
 
@@ -2165,7 +2254,35 @@ pub(crate) struct GoalFreePublicationOutput {
     value: ScopedType,
 }
 
+impl ScopedType {
+    pub(crate) fn require_monomorphic_target(
+        &self,
+        span: Span,
+        ctx: &impl GoalTypeContext,
+    ) -> Result<(), Error> {
+        if super::apply::contains_structural_forall(
+            self.ty.as_type(),
+            self.ty.identity_is_canonical(),
+            &|ty, canonical| ctx.canonicalize_alias_frontier(ty, canonical, &self.scope),
+        ) {
+            return Err(Error::type_(
+                span,
+                "implicit type application requires a monomorphic result. Supply the type argument explicitly",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl GoalFreePublicationOutput {
+    pub(crate) fn require_monomorphic_target(
+        &self,
+        span: Span,
+        ctx: &impl GoalTypeContext,
+    ) -> Result<(), Error> {
+        self.value.require_monomorphic_target(span, ctx)
+    }
+
     pub(crate) fn destination(&self) -> TypeGoalOwner {
         self.destination
     }
@@ -6188,17 +6305,7 @@ impl GoalStore {
         if let Type::Goal { goal, .. } = found.ty
             && self.binding(*goal, Some(delta)).is_some()
         {
-            let resolved = self
-                .zonk_raw(
-                    found.ty,
-                    found.scope,
-                    found.identity_canonical,
-                    Some(delta),
-                    &mut BTreeSet::new(),
-                    false,
-                    None,
-                )?
-                .into_scoped();
+            let resolved = self.zonk_view(found, Some(delta), &mut BTreeSet::new())?;
             return self.constrain_views(
                 delta,
                 ScopedTypeView::from_scoped(&resolved),
@@ -6211,17 +6318,7 @@ impl GoalStore {
         if let Type::Goal { goal, .. } = expected.ty
             && self.binding(*goal, Some(delta)).is_some()
         {
-            let resolved = self
-                .zonk_raw(
-                    expected.ty,
-                    expected.scope,
-                    expected.identity_canonical,
-                    Some(delta),
-                    &mut BTreeSet::new(),
-                    false,
-                    None,
-                )?
-                .into_scoped();
+            let resolved = self.zonk_view(expected, Some(delta), &mut BTreeSet::new())?;
             return self.constrain_views(
                 delta,
                 found,
@@ -6288,11 +6385,11 @@ impl GoalStore {
                 if left_args.len() != right_args.len() {
                     return Err(equation.mismatch(self, delta, ctx, span));
                 }
-                for (left, right) in left_args.iter().zip(right_args) {
+                for (i, (left, right)) in left_args.iter().zip(right_args).enumerate() {
                     self.constrain_views(
                         delta,
-                        found.child(left),
-                        expected.child(right),
+                        found.argument(i, left),
+                        expected.argument(i, right),
                         equation,
                         span,
                         ctx,
@@ -6421,16 +6518,16 @@ impl GoalStore {
             ) => {
                 self.constrain_views(
                     delta,
-                    found.child(found_param),
-                    expected.child(expected_param),
+                    found.component(found_param, super::intern::RequirementSlot::Parameter),
+                    expected.component(expected_param, super::intern::RequirementSlot::Parameter),
                     equation,
                     span,
                     ctx,
                 )?;
                 self.constrain_views(
                     delta,
-                    found.child(found_ret),
-                    expected.child(expected_ret),
+                    found.component(found_ret, super::intern::RequirementSlot::Result),
+                    expected.component(expected_ret, super::intern::RequirementSlot::Result),
                     equation,
                     span,
                     ctx,
@@ -6462,16 +6559,16 @@ impl GoalStore {
             ) => {
                 self.constrain_views(
                     delta,
-                    found.child(found_left),
-                    expected.child(expected_left),
+                    found.component(found_left, super::intern::RequirementSlot::Left),
+                    expected.component(expected_left, super::intern::RequirementSlot::Left),
                     equation,
                     span,
                     ctx,
                 )?;
                 self.constrain_views(
                     delta,
-                    found.child(found_right),
-                    expected.child(expected_right),
+                    found.component(found_right, super::intern::RequirementSlot::Right),
+                    expected.component(expected_right, super::intern::RequirementSlot::Right),
                     equation,
                     span,
                     ctx,
@@ -6496,11 +6593,13 @@ impl GoalStore {
                     expected.scope,
                 ) =>
             {
-                for (found_arg, expected_arg) in found_args.iter().zip(expected_args) {
+                for (i, (found_arg, expected_arg)) in
+                    found_args.iter().zip(expected_args).enumerate()
+                {
                     self.constrain_views(
                         delta,
-                        found.child(found_arg),
-                        expected.child(expected_arg),
+                        found.argument(i, found_arg),
+                        expected.argument(i, expected_arg),
                         equation,
                         span,
                         ctx,
@@ -6508,30 +6607,9 @@ impl GoalStore {
                 }
                 Ok(())
             }
-            (
-                Type::Forall {
-                    param: found_param,
-                    body: found_body,
-                    ..
-                },
-                Type::Forall {
-                    param: expected_param,
-                    body: expected_body,
-                    ..
-                },
-            ) if found_param.effective_kind() == expected_param.effective_kind() => self
-                .constrain_foralls(
-                    delta,
-                    &found.materialize(),
-                    found_param,
-                    found_body,
-                    &expected.materialize(),
-                    expected_param,
-                    expected_body,
-                    equation,
-                    span,
-                    ctx,
-                ),
+            (Type::Forall { .. }, Type::Forall { .. }) => {
+                self.constrain_foralls(delta, found, expected, equation, span, ctx)
+            }
             (Type::Unit { .. }, Type::Unit { .. }) | (Type::Bottom { .. }, Type::Bottom { .. }) => {
                 Ok(())
             }
@@ -6562,6 +6640,39 @@ impl GoalStore {
         self.constrain_views(delta, found, expected, equation, span, ctx)
     }
 
+    fn split_applied_head(
+        other: &ScopedType,
+        arity: usize,
+        span: Span,
+    ) -> Option<(Type<Lowered>, &[Type<Lowered>])> {
+        Some(match other.ty.as_type() {
+            Type::Path { segments, args, .. } if args.len() >= arity => {
+                let split = args.len() - arity;
+                (
+                    Type::synth_path_segments(segments.clone(), args[..split].to_vec(), span),
+                    &args[split..],
+                )
+            }
+            Type::Goal {
+                goal: other_goal,
+                args,
+                ..
+            } if args.len() >= arity => {
+                let split = args.len() - arity;
+                (
+                    Type::Goal {
+                        goal: *other_goal,
+                        args: args[..split].to_vec(),
+                        meta: Meta::new(span),
+                        ext: (),
+                    },
+                    &args[split..],
+                )
+            }
+            _ => return None,
+        })
+    }
+
     #[allow(clippy::too_many_arguments)] // one structural equation plus its goal-policy context
     fn constrain_applied_goal(
         &self,
@@ -6581,33 +6692,11 @@ impl GoalStore {
         else {
             unreachable!("constrain_applied_goal requires an applied goal")
         };
-        let (other_head, other_args) = match other.ty.as_type() {
-            Type::Path { segments, args, .. } if args.len() >= applied_args.len() => {
-                let split = args.len() - applied_args.len();
-                (
-                    Type::synth_path_segments(segments.clone(), args[..split].to_vec(), span),
-                    &args[split..],
-                )
-            }
-            Type::Goal {
-                goal: other_goal,
-                args,
-                ..
-            } if args.len() >= applied_args.len() => {
-                let split = args.len() - applied_args.len();
-                (
-                    Type::Goal {
-                        goal: *other_goal,
-                        args: args[..split].to_vec(),
-                        meta: Meta::new(span),
-                        ext: (),
-                    },
-                    &args[split..],
-                )
-            }
-            _ => return Err(equation.mismatch(self, delta, ctx, span)),
+        let Some((other_head, other_args)) =
+            Self::split_applied_head(&other, applied_args.len(), span)
+        else {
+            return Err(equation.mismatch(self, delta, ctx, span));
         };
-
         let goal_scope = self.owner_state(goal.owner(), span)?.scope.clone();
         let goal_head = ScopedType::from_parts(
             Type::Goal {
@@ -6619,30 +6708,42 @@ impl GoalStore {
             goal_scope,
             applied.ty.identity_is_canonical(),
         );
-        let other_head = ScopedType::from_parts(
-            other_head,
+        let total = match other.ty.as_type() {
+            Type::Path { args, .. } | Type::Goal { args, .. } => args.len(),
+            _ => unreachable!("split applied head requires a path or goal"),
+        };
+        let prefix = total - other_args.len();
+        let requirement = other.ty.requirement_source().map(|source| {
+            source.with_components(
+                (0..prefix)
+                    .map(|i| source.project(RequirementSlot::ArgumentFromEnd(total - 1 - i)))
+                    .collect::<Vec<_>>(),
+            )
+        });
+        let other_head = ScopedType::new(
+            InternedType::fresh_with_identity(other_head, other.ty.identity_is_canonical())
+                .with_requirement_source(requirement),
             other.scope.clone(),
-            other.ty.identity_is_canonical(),
         );
         let (found_head, expected_head) = match applied_side {
             EquationSide::Found => (goal_head, other_head),
             EquationSide::Expected => (other_head, goal_head),
         };
         self.constrain_inner(delta, found_head, expected_head, equation, span, ctx)?;
-        for (left, right) in applied_args.iter().zip(other_args) {
+        for (i, (left, right)) in applied_args.iter().zip(other_args).enumerate() {
             match applied_side {
                 EquationSide::Found => self.constrain_children(
                     delta,
-                    ScopedTypeView::from_scoped(&applied).child(left),
-                    ScopedTypeView::from_scoped(&other).child(right),
+                    ScopedTypeView::from_scoped(&applied).argument(i, left),
+                    ScopedTypeView::from_scoped(&other).argument(prefix + i, right),
                     equation,
                     span,
                     ctx,
                 )?,
                 EquationSide::Expected => self.constrain_children(
                     delta,
-                    ScopedTypeView::from_scoped(&other).child(right),
-                    ScopedTypeView::from_scoped(&applied).child(left),
+                    ScopedTypeView::from_scoped(&other).argument(prefix + i, right),
+                    ScopedTypeView::from_scoped(&applied).argument(i, left),
                     equation,
                     span,
                     ctx,
@@ -6652,20 +6753,47 @@ impl GoalStore {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn constrain_foralls(
         &self,
         delta: &mut GoalDelta,
-        found: &ScopedType,
-        found_param: &TypeParam,
-        found_body: &Type<Lowered>,
-        expected: &ScopedType,
-        expected_param: &TypeParam,
-        expected_body: &Type<Lowered>,
+        found: ScopedTypeView<'_>,
+        expected: ScopedTypeView<'_>,
         equation: EquationProvenance<'_>,
         span: Span,
         ctx: &impl GoalTypeContext,
     ) -> Result<(), Error> {
+        let Some((left, right)) = Self::aligned_forall_bodies(found, expected) else {
+            return Err(equation.mismatch(self, delta, ctx, span));
+        };
+        self.constrain_inner(delta, left, right, equation, span, ctx)
+    }
+
+    /// Both ordinary equations and macro input projections must open a
+    /// matched binder in the same rigid scope. A goal from outside that
+    /// scope cannot acquire a solution mentioning the fresh variable.
+    fn aligned_forall_bodies(
+        found: ScopedTypeView<'_>,
+        expected: ScopedTypeView<'_>,
+    ) -> Option<(ScopedType, ScopedType)> {
+        let Type::Forall {
+            param: found_param,
+            body: found_body,
+            ..
+        } = found.ty
+        else {
+            return None;
+        };
+        let Type::Forall {
+            param: expected_param,
+            body: expected_body,
+            ..
+        } = expected.ty
+        else {
+            return None;
+        };
+        if found_param.effective_kind() != expected_param.effective_kind() {
+            return None;
+        }
         let kind = found_param.effective_kind();
         let mut taken = HashSet::new();
         collect_free_type_vars(found_body, &mut taken);
@@ -6689,18 +6817,10 @@ impl GoalStore {
         let expected_body = subst_type(expected_body, &expected_rename);
         let found_scope = found.scope.clone().with_alpha(shared.clone(), kind.clone());
         let expected_scope = expected.scope.clone().with_alpha(shared, kind);
-        self.constrain_inner(
-            delta,
-            ScopedType::from_parts(found_body, found_scope, found.ty.identity_is_canonical()),
-            ScopedType::from_parts(
-                expected_body,
-                expected_scope,
-                expected.ty.identity_is_canonical(),
-            ),
-            equation,
-            span,
-            ctx,
-        )
+        Some((
+            ScopedType::from_parts(found_body, found_scope, found.identity_canonical),
+            ScopedType::from_parts(expected_body, expected_scope, expected.identity_canonical),
+        ))
     }
 
     fn canonical_scoped(&self, ty: ScopedType, ctx: &impl GoalTypeContext) -> ScopedType {
@@ -6708,9 +6828,229 @@ impl GoalStore {
             ctx.canonicalize(ty.ty.as_type(), ty.ty.identity_is_canonical(), &ty.scope);
         ScopedType::new(
             InternedType::fresh_with_identity(canonical, identity_canonical)
-                .preserving_requirement_from(&ty.ty),
+                .preserving_requirement_from(&ty.ty)
+                .preserving_binders_from(&ty.ty),
             ty.scope,
         )
+    }
+
+    #[cfg(feature = "surface")]
+    fn expose_result_shapes(
+        &self,
+        expected: &mut ScopedType,
+        actual: &mut ScopedType,
+        ctx: &impl GoalTypeContext,
+    ) {
+        for ty in [expected, actual] {
+            if matches!(ty.ty.as_type(), Type::Path { .. }) {
+                *ty = self.canonical_scoped(ty.clone(), ctx);
+                if let Some((body, canonical)) = ctx.canonicalize_alias_frontier(
+                    ty.ty.as_type(),
+                    ty.ty.identity_is_canonical(),
+                    &ty.scope,
+                ) {
+                    ty.ty = InternedType::fresh_with_identity(body, canonical)
+                        .preserving_requirement_from(&ty.ty);
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "surface")]
+    fn result_components(
+        &self,
+        want: ScopedTypeView<'_>,
+        found: ScopedTypeView<'_>,
+        mut push: impl FnMut(ScopedType, ScopedType),
+    ) {
+        let mut pair = |(i, x), (j, y)| {
+            push(
+                want.argument(i, x).materialize(),
+                found.argument(j, y).materialize(),
+            )
+        };
+        match (want.ty, found.ty) {
+            (
+                Type::Product {
+                    left: x, right: y, ..
+                },
+                Type::Product {
+                    left: u, right: v, ..
+                },
+            )
+            | (
+                Type::Sum {
+                    left: x, right: y, ..
+                },
+                Type::Sum {
+                    left: u, right: v, ..
+                },
+            )
+            | (
+                Type::Function {
+                    param: x, ret: y, ..
+                },
+                Type::Function {
+                    param: u, ret: v, ..
+                },
+            ) => {
+                pair((0, x), (0, u));
+                pair((1, y), (1, v));
+            }
+            (
+                Type::Path {
+                    segments: x,
+                    args: a,
+                    ..
+                },
+                Type::Path {
+                    segments: y,
+                    args: b,
+                    ..
+                },
+            ) if a.len() == b.len() && self.path_heads_equal(x, want.scope, y, found.scope) => {
+                for (x, y) in a.iter().enumerate().zip(b.iter().enumerate()) {
+                    pair(x, y);
+                }
+            }
+            // An applied goal can absorb a prefix of a nominal head.
+            // Only its trailing arguments participate positionally.
+            (Type::Goal { args: a, .. }, Type::Path { args: b, .. }) if a.len() <= b.len() => {
+                for (x, y) in a.iter().enumerate().rev().zip(b.iter().enumerate().rev()) {
+                    pair(x, y);
+                }
+            }
+            (Type::Path { args: a, .. }, Type::Goal { args: b, .. }) if a.len() >= b.len() => {
+                for (x, y) in a.iter().enumerate().rev().zip(b.iter().enumerate().rev()) {
+                    pair(x, y);
+                }
+            }
+            (Type::Goal { args: a, .. }, Type::Goal { args: b, .. }) => {
+                for (x, y) in a.iter().enumerate().rev().zip(b.iter().enumerate().rev()) {
+                    pair(x, y);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Repeated occurrences can jointly determine an input even when no
+    /// single occurrence does. Compare the complete public result, then
+    /// replay the facts that can leave the gather. A required input can
+    /// stay linked to a sibling. Keep expansion-supplied slots independent
+    /// of polymorphic and unresolved caller evidence until the final check.
+    #[cfg(feature = "surface")]
+    pub(super) fn constrain_macro_inputs(
+        &self,
+        delta: &mut GoalDelta,
+        output: ScopedType,
+        expected: ScopedType,
+        natural: &BTreeSet<TypeGoalRef>,
+        span: Span,
+        ctx: &impl GoalTypeContext,
+    ) -> Result<(), Error> {
+        self.require_context(ctx);
+        self.require_delta_owner(delta, span)?;
+        assert!(delta.is_empty(), "macro comparison needs a fresh gather");
+        delta.begin_equation();
+        let facts = (|| -> Result<Vec<_>, Error> {
+            self.constrain_in_open_equation(delta, output, expected.into(), span, ctx)?;
+            let mut facts = Vec::new();
+            for (&goal, binding) in &delta.writes {
+                let Some(binding) = self.normalized_wave_binding(goal, binding, delta, ctx)? else {
+                    continue;
+                };
+                let value = binding.value;
+                let remaining = goal_refs(value.ty.as_type());
+                if !remaining.is_disjoint(natural)
+                    || (natural.contains(&goal) && !remaining.is_empty())
+                {
+                    continue;
+                }
+                if natural.contains(&goal)
+                    && super::apply::contains_structural_forall(
+                        value.ty.as_type(),
+                        value.ty.identity_is_canonical(),
+                        &|ty, canonical| {
+                            ctx.canonicalize_alias_frontier(ty, canonical, &value.scope)
+                        },
+                    )
+                {
+                    continue;
+                }
+                let lhs = self.scoped_goal(goal, Vec::new(), binding.span)?;
+                facts.push((lhs, value, binding.span));
+            }
+            Ok(facts)
+        })();
+        delta.finish_equation(false);
+        self.try_constrain_gather_equations(delta, facts?, ctx)?;
+        Ok(())
+    }
+
+    /// Inspect the same component pairs as an ordinary equation, without
+    /// committing any equation or moving a child goal to a different owner.
+    /// A leading forall is a choice for the value call, never evidence that
+    /// it is safe to push a monomorphic result into its arguments.
+    #[cfg(feature = "surface")]
+    pub(super) fn result_head_sources(
+        &self,
+        target: &ResultHead,
+        expected: ScopedType,
+        actual: ScopedType,
+        ctx: &impl GoalTypeContext,
+        inputs: &mut Vec<ResultHead>,
+    ) -> bool {
+        let mut work = vec![(expected, actual, target.slot, target.through.as_slice())];
+        while let Some((mut expected, mut actual, slot, through)) = work.pop() {
+            self.expose_result_shapes(&mut expected, &mut actual, ctx);
+            let want = ScopedTypeView::from_scoped(&expected);
+            let found = ScopedTypeView::from_scoped(&actual);
+            if let Type::Goal { goal, args, .. } = want.ty
+                && args.is_empty()
+            {
+                if *goal != slot {
+                    continue;
+                }
+                if let Some(((next, pattern), tail)) = through.split_last() {
+                    work.push((pattern.clone(), actual, *next, tail));
+                    continue;
+                }
+                match found.ty {
+                    Type::Goal { goal, args, .. } if args.is_empty() => {
+                        if !inputs
+                            .iter()
+                            .any(|h| h.slot == *goal && h.through.is_empty())
+                        {
+                            inputs.push(ResultHead::new(*goal));
+                        }
+                    }
+                    Type::Forall { .. } | Type::Goal { .. } | Type::Infer { .. } => {}
+                    _ => return true,
+                }
+                continue;
+            }
+            if !type_contains_goal(want.ty) {
+                continue;
+            }
+            if let Type::Goal { goal, args, .. } = found.ty
+                && args.is_empty()
+            {
+                let mut relay = through.to_vec();
+                relay.push((slot, expected));
+                inputs.push(ResultHead {
+                    slot: *goal,
+                    through: relay,
+                });
+                continue;
+            }
+            if let Some((x, y)) = Self::aligned_forall_bodies(want, found) {
+                work.push((x, y, slot, through));
+            } else {
+                self.result_components(want, found, |x, y| work.push((x, y, slot, through)));
+            }
+        }
+        false
     }
 
     fn path_heads_equal(
@@ -7228,47 +7568,48 @@ impl GoalStore {
             Type::Goal {
                 goal, args, meta, ..
             } => {
-                if !visiting.insert(*goal) {
-                    return Err(Error::type_(
-                        meta.span,
-                        "cyclic inference-goal solution encountered while checking kinds",
-                    ));
-                }
-                let result = if let Some(solution) = self.binding(*goal, Some(delta)) {
-                    let resolved = self.append_goal_args(
-                        solution,
-                        args,
-                        scoped.identity_canonical,
-                        scoped.scope,
-                        meta.span,
-                    )?;
-                    self.kind_of_view(
-                        ScopedTypeView::from_scoped(&resolved),
+                // A finite annotation can use the same constructor in an argument,
+                // as in F[F[A]]. Only following a solution adds a dependency.
+                let head = if let Some(solution) = self.binding(*goal, Some(delta)) {
+                    if !visiting.insert(*goal) {
+                        return Err(Error::type_(
+                            meta.span,
+                            "cyclic inference-goal solution encountered while checking kinds",
+                        ));
+                    }
+                    solution.scope.merged(scoped.scope).map_err(|()| {
+                        Error::type_(
+                            meta.span,
+                            "inference combined incompatible rigid binder scopes",
+                        )
+                    })?;
+                    let kind = self.kind_of_view(
+                        ScopedTypeView::from_scoped(&solution),
                         delta,
                         ctx,
                         visiting,
                         proofs,
                         false,
                         demand,
-                    )
+                    );
+                    visiting.remove(goal);
+                    kind?
                 } else {
-                    let head = self.goal_state(*goal, meta.span)?.kind.clone();
-                    self.apply_kind(
-                        head,
-                        args,
-                        scoped.scope,
-                        delta,
-                        ctx,
-                        visiting,
-                        proofs,
-                        cacheable,
-                        meta.span,
-                        scoped.identity_canonical,
-                        demand,
-                    )
+                    self.goal_state(*goal, meta.span)?.kind.clone()
                 };
-                visiting.remove(goal);
-                result
+                self.apply_kind(
+                    head,
+                    args,
+                    scoped.scope,
+                    delta,
+                    ctx,
+                    visiting,
+                    proofs,
+                    cacheable,
+                    meta.span,
+                    scoped.identity_canonical,
+                    demand,
+                )
             }
             Type::Function {
                 param, ret, meta, ..
@@ -7293,12 +7634,7 @@ impl GoalStore {
                         cacheable,
                         demand,
                     )?;
-                    if ret_kind != Kind::Star {
-                        return Err(Error::type_(
-                            meta.span,
-                            format!("value type requires kind `*`, found kind `{ret_kind}`"),
-                        ));
-                    }
+                    super::types::require_star_kind_for_value_type(ret_kind, ret, meta.span)?;
                 }
                 Ok(Kind::Star)
             }
@@ -7430,14 +7766,7 @@ impl GoalStore {
         demand: super::kind_scheme::KindDemand,
     ) -> Result<(), Error> {
         let kind = self.kind_of_view(scoped, delta, ctx, visiting, proofs, cacheable, demand)?;
-        if kind == Kind::Star {
-            Ok(())
-        } else {
-            Err(Error::type_(
-                span,
-                format!("value type requires kind `*`, found kind `{kind}`"),
-            ))
-        }
+        super::types::require_star_kind_for_value_type(kind, scoped.ty, span)
     }
 
     fn zonk_with_delta(&self, ty: &ScopedType, delta: &GoalDelta) -> Result<ScopedType, Error> {
@@ -7456,11 +7785,22 @@ impl GoalStore {
                 scoped.scope.clone(),
             ));
         }
-        let mut source = scoped.ty.requirement_source().cloned();
+        let mut result = self.zonk_view(ScopedTypeView::from_scoped(scoped), delta, visiting)?;
+        result.ty = result.ty.preserving_binders_from(&scoped.ty);
+        Ok(result)
+    }
+
+    fn zonk_view(
+        &self,
+        scoped: ScopedTypeView<'_>,
+        delta: Option<&GoalDelta>,
+        visiting: &mut BTreeSet<TypeGoalRef>,
+    ) -> Result<ScopedType, Error> {
+        let mut source = scoped.requirement_source.cloned();
         let raw = self.zonk_raw(
-            scoped.ty.as_type(),
-            &scoped.scope,
-            scoped.ty.identity_is_canonical(),
+            scoped.ty,
+            scoped.scope,
+            scoped.identity_canonical,
             delta,
             visiting,
             false,
@@ -7471,9 +7811,8 @@ impl GoalStore {
         Ok(result)
     }
 
-    /// The caller may retain the source of the whole resolved type. Only a
-    /// bare goal denotes its solution unchanged; structural children and
-    /// applied goal heads retain their own independent locations.
+    /// A solved goal inherits its solution's requirement at the corresponding
+    /// position. A source already attached to that position takes precedence.
     #[allow(clippy::too_many_arguments)]
     fn zonk_raw(
         &self,
@@ -7483,16 +7822,57 @@ impl GoalStore {
         delta: Option<&GoalDelta>,
         visiting: &mut BTreeSet<TypeGoalRef>,
         allow_source_infer: bool,
-        root_source: Option<&mut Option<std::sync::Arc<super::intern::RequirementSource>>>,
+        root_source: Option<&mut Origin>,
     ) -> Result<RawScopedType, Error> {
+        let mut pair = |a: &Type<Lowered>, b: &Type<Lowered>, origin: Option<&mut Origin>| {
+            let mut l = origin
+                .as_deref()
+                .and_then(|s| s.as_ref()?.project(RequirementSlot::Left));
+            let mut r = origin
+                .as_deref()
+                .and_then(|s| s.as_ref()?.project(RequirementSlot::Right));
+            let a = self.zonk_raw(
+                a,
+                scope,
+                identity,
+                delta,
+                visiting,
+                allow_source_infer,
+                origin.is_some().then_some(&mut l),
+            )?;
+            let b = self.zonk_raw(
+                b,
+                scope,
+                identity,
+                delta,
+                visiting,
+                allow_source_infer,
+                origin.is_some().then_some(&mut r),
+            )?;
+            if let Some(origin) = origin
+                && let Some(parent) = origin.clone().or_else(|| l.clone()).or_else(|| r.clone())
+            {
+                *origin = Some(parent.split_origin(l, r));
+            }
+            Ok::<_, Error>((a, b))
+        };
         let rebuilt = match ty {
-            Type::Goal {
-                goal, args, meta, ..
-            } => {
-                let mut zonked_args = Vec::with_capacity(args.len());
-                let mut args_identity = true;
+            // In F[A] the source of A can be supplied by its own solution,
+            // independently of whether the constructor is known yet.
+            Type::Goal { args, meta, .. } | Type::Path { args, meta, .. } => {
+                let mut rebuilt_args = Vec::with_capacity(args.len());
                 let mut combined_scope = scope.clone();
-                for arg in args {
+                let mut args_identity = true;
+                let mut sources = root_source
+                    .as_ref()
+                    .filter(|_| !args.is_empty())
+                    .map(|_| Vec::with_capacity(args.len()));
+                for (i, arg) in args.iter().enumerate() {
+                    let mut source = root_source.as_deref().and_then(|parent| {
+                        parent
+                            .as_ref()?
+                            .project(RequirementSlot::ArgumentFromEnd(args.len() - 1 - i))
+                    });
                     let arg = self.zonk_raw(
                         arg,
                         scope,
@@ -7500,8 +7880,11 @@ impl GoalStore {
                         delta,
                         visiting,
                         allow_source_infer,
-                        None,
+                        sources.is_some().then_some(&mut source),
                     )?;
+                    if let Some(parts) = &mut sources {
+                        parts.push(source);
+                    }
                     args_identity &= arg.identity_canonical;
                     combined_scope = combined_scope.merged(&arg.scope).map_err(|()| {
                         Error::type_(
@@ -7509,20 +7892,19 @@ impl GoalStore {
                             "inference combined incompatible rigid binder scopes",
                         )
                     })?;
-                    zonked_args.push(arg.ty);
+                    rebuilt_args.push(arg.ty);
                 }
-                if let Some(solution) = self.binding(*goal, delta) {
+                if let Type::Goal { goal, .. } = ty
+                    && let Some(solution) = self.binding(*goal, delta)
+                {
                     if !visiting.insert(*goal) {
                         return Err(Error::type_(
                             meta.span,
                             "cyclic inference-goal solution encountered while zonking",
                         ));
                     }
-                    let mut inherited =
-                        root_source.filter(|source| args.is_empty() && source.is_none());
-                    if let Some(source) = inherited.as_deref_mut() {
-                        *source = solution.ty.requirement_source().cloned();
-                    }
+                    let mut head = solution.ty.requirement_source().cloned();
+                    let inherited = root_source.as_ref().map(|_| &mut head);
                     let solution = self.zonk_raw(
                         solution.ty.as_type(),
                         &solution.scope,
@@ -7533,21 +7915,49 @@ impl GoalStore {
                         inherited,
                     )?;
                     visiting.remove(goal);
+                    if let Some(source) = root_source {
+                        if let Some(suffix) = sources {
+                            if let Some(constructor) = head {
+                                *source = Some(constructor.append_arguments(suffix));
+                            } else if let Some(parent) = source
+                                .clone()
+                                .or_else(|| suffix.iter().flatten().next().cloned())
+                            {
+                                *source = Some(parent.with_components(suffix));
+                            }
+                        } else if source.is_none() {
+                            *source = head;
+                        }
+                    }
                     self.append_goal_args_raw(
                         solution,
-                        &zonked_args,
+                        &rebuilt_args,
                         args_identity,
                         &combined_scope,
                         meta.span,
                     )?
                 } else {
-                    RawScopedType {
-                        ty: Type::Goal {
+                    if let (Some(origin), Some(parts)) = (root_source, sources)
+                        && let Some(parent) = origin
+                            .clone()
+                            .or_else(|| parts.iter().flatten().next().cloned())
+                    {
+                        *origin = Some(parent.with_components(parts));
+                    }
+                    let ty = match ty {
+                        Type::Path { segments, .. } => {
+                            Type::synth_path_segments(segments.clone(), rebuilt_args, meta.span)
+                        }
+                        Type::Goal { goal, .. } => Type::Goal {
                             goal: *goal,
-                            args: zonked_args,
+                            args: rebuilt_args,
                             meta: meta.clone(),
                             ext: (),
                         },
+                        _ => unreachable!("only a path or a goal has type arguments"),
+                    };
+                    RawScopedType {
+                        ty,
                         scope: combined_scope,
                         identity_canonical: identity && args_identity,
                     }
@@ -7560,24 +7970,7 @@ impl GoalStore {
                 abi_arity,
                 caps,
             } => {
-                let param = self.zonk_raw(
-                    param,
-                    scope,
-                    identity,
-                    delta,
-                    visiting,
-                    allow_source_infer,
-                    None,
-                )?;
-                let ret = self.zonk_raw(
-                    ret,
-                    scope,
-                    identity,
-                    delta,
-                    visiting,
-                    allow_source_infer,
-                    None,
-                )?;
+                let (param, ret) = pair(param, ret, root_source)?;
                 let scope = param.scope.merged(&ret.scope).map_err(|()| {
                     Error::type_(
                         meta.span,
@@ -7599,24 +7992,7 @@ impl GoalStore {
                 }
             }
             Type::Product { left, right, meta } | Type::Sum { left, right, meta } => {
-                let left = self.zonk_raw(
-                    left,
-                    scope,
-                    identity,
-                    delta,
-                    visiting,
-                    allow_source_infer,
-                    None,
-                )?;
-                let right = self.zonk_raw(
-                    right,
-                    scope,
-                    identity,
-                    delta,
-                    visiting,
-                    allow_source_infer,
-                    None,
-                )?;
+                let (left, right) = pair(left, right, root_source)?;
                 let scope = left.scope.merged(&right.scope).map_err(|()| {
                     Error::type_(
                         meta.span,
@@ -7644,39 +8020,6 @@ impl GoalStore {
                         && right.identity_canonical,
                 }
             }
-            Type::Path {
-                segments,
-                args,
-                meta,
-            } => {
-                let mut rebuilt_args = Vec::with_capacity(args.len());
-                let mut combined_scope = scope.clone();
-                let mut args_identity = true;
-                for arg in args {
-                    let arg = self.zonk_raw(
-                        arg,
-                        scope,
-                        identity,
-                        delta,
-                        visiting,
-                        allow_source_infer,
-                        None,
-                    )?;
-                    args_identity &= arg.identity_canonical;
-                    combined_scope = combined_scope.merged(&arg.scope).map_err(|()| {
-                        Error::type_(
-                            meta.span,
-                            "inference combined incompatible rigid binder scopes",
-                        )
-                    })?;
-                    rebuilt_args.push(arg.ty);
-                }
-                RawScopedType {
-                    ty: Type::synth_path_segments(segments.clone(), rebuilt_args, meta.span),
-                    scope: combined_scope,
-                    identity_canonical: identity && args_identity,
-                }
-            }
             Type::Forall { param, body, meta } => {
                 let nested_scope = scope.clone().with_lexical_forall(param);
                 let body = self.zonk_raw(
@@ -7686,7 +8029,7 @@ impl GoalStore {
                     delta,
                     visiting,
                     allow_source_infer,
-                    None,
+                    root_source,
                 )?;
                 RawScopedType {
                     ty: Type::Forall {
@@ -7919,16 +8262,12 @@ pub(crate) fn solve_isolated_specialization<T>(
     )?;
     let mut goals = Vec::with_capacity(params.len());
     let mut replacements = Vec::with_capacity(params.len());
-    for param in params {
+    for (index, param) in params.iter().enumerate() {
         let goal = store.alloc_goal(
             owner,
             param.effective_kind(),
             GoalSolutionPolicy::PolytypeAllowed,
-            GoalOrigin::named(
-                span,
-                GoalRole::TypeArgument,
-                param.written_name().unwrap_or(&param.name),
-            ),
+            GoalOrigin::type_argument(span, params, index, None),
         )?;
         let occurrence = store.scoped_goal_at(goal, Vec::new(), owner, span)?;
         replacements.push(occurrence.ty().clone());
@@ -9393,7 +9732,7 @@ mod tests {
     }
 
     #[test]
-    fn isolated_specialization_reports_an_underdetermined_binder() {
+    fn isolated_specialization_numbers_an_unwritten_binder() {
         let params = [
             TypeParam {
                 presentation: Default::default(),
@@ -9417,7 +9756,10 @@ mod tests {
             None,
         )
         .expect_err("unused flexible binder must remain underdetermined");
-        assert!(error.diagnostic().message.contains("Unused"));
+        assert_eq!(
+            error.diagnostic().message,
+            "cannot infer type argument 2 from the available type information"
+        );
     }
 
     #[test]
@@ -9655,7 +9997,7 @@ mod tests {
     #[test]
     fn scoped_specialization_retains_unused_parameter_proof_for_diagnostic() {
         let param = TypeParam {
-            presentation: Default::default(),
+            presentation: crate::ast::TypeParamPresentation::written(),
             name: "Unused".to_owned(),
             span: sp(),
             kind: Some(Box::new(Kind::arrow_chain(1))),
@@ -9674,7 +10016,7 @@ mod tests {
             None,
         )
         .expect_err("the unused parameter remains underdetermined, with its original proof");
-        assert!(error.diagnostic().message.contains("Unused"));
+        assert!(error.diagnostic().message.contains("`Unused`"));
     }
 
     #[test]
@@ -13645,6 +13987,7 @@ mod tests {
         let structural_original = Expr::RecOrder {
             occurrence: Default::default(),
             plan: Box::new(crate::ast::RecOrderPlan {
+                source_binding: None,
                 source_call: None,
                 tail_continuation: None,
                 name: "same".to_owned(),
@@ -13748,6 +14091,7 @@ mod tests {
         let original = Expr::RecOrder {
             occurrence: Default::default(),
             plan: Box::new(crate::ast::RecOrderPlan {
+                source_binding: None,
                 source_call: None,
                 tail_continuation: None,
                 name: "same".to_owned(),
@@ -15180,6 +15524,7 @@ mod tests {
         let original = Expr::RecOrder {
             occurrence: Default::default(),
             plan: Box::new(crate::ast::RecOrderPlan {
+                source_binding: None,
                 source_call: None,
                 tail_continuation: None,
                 name: "same".to_owned(),
@@ -16171,10 +16516,10 @@ mod tests {
             crate::pass::parser::parse_type_fragment("A & ([A] (A & m.Box[A]) -> (A | .))")
                 .expect("parse a free A alongside a function that binds its own A");
         let ty = InternedType::fresh(crate::ast::convert_type(&written)).with_requirement_source(
-            Some(Arc::new(RequirementSource {
-                file: PathBuf::from("provider.kio"),
-                span: Span::new(21, 28),
-            })),
+            Some(Arc::new(RequirementSource::new(
+                Path::new("provider.kio"),
+                Span::new(21, 28),
+            ))),
         );
         let input = store.scoped_type(owner, ty, sp()).unwrap();
         let canonical = store.canonical_scoped(input.clone(), &context);
@@ -16286,10 +16631,10 @@ mod tests {
         let expected_hash = InternedType::fresh(written).handle_hash();
         let second = second
             .with_canonical_identity()
-            .with_requirement_source(Some(Arc::new(RequirementSource {
-                file: "provider.kio".into(),
-                span: Span::new(4, 10),
-            })));
+            .with_requirement_source(Some(Arc::new(RequirementSource::new(
+                Path::new("provider.kio"),
+                Span::new(4, 10),
+            ))));
 
         let mut store = GoalStore::new();
         let owner = owner(

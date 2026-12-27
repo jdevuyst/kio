@@ -544,7 +544,7 @@ where
         embedded_binders.is_empty(),
         "annotation kind analysis left an embedded binder open"
     );
-    require_star_kind_for_value_type(kind?, ty.span())
+    require_star_kind_for_value_type(kind?, ty, ty.span())
 }
 
 /// Resolve the kind of a nominal head through the same declaration-identity
@@ -922,14 +922,38 @@ where
     ))
 }
 
-fn require_star_kind_for_value_type(kind: crate::ast::Kind, span: Span) -> Result<(), Error> {
+pub(super) fn require_star_kind_for_value_type<P: crate::ast::Phase>(
+    kind: crate::ast::Kind,
+    ty: &crate::ast::Type<P>,
+    span: Span,
+) -> Result<(), Error> {
     if kind == crate::ast::Kind::Star {
         return Ok(());
     }
-    Err(Error::type_(
-        span,
-        format!("value type requires kind `*`, found kind `{kind}`"),
-    ))
+    let reason = format!("value type requires kind `*`, found kind `{kind}`");
+    // A constructor may be partially applied as an argument. Only a
+    // value position requires all its remaining arguments.
+    if let crate::ast::Type::Path { segments, args, .. } = ty {
+        let name = segments
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join(".");
+        let given = args.len();
+        let required = given + kind.arity();
+        let noun = if required == 1 {
+            "argument"
+        } else {
+            "arguments"
+        };
+        return Err(Error::type_(
+            span,
+            format!(
+                "`{name}` arity mismatch: expected {required} type {noun}, got {given} ({reason})"
+            ),
+        ));
+    }
+    Err(Error::type_(span, reason))
 }
 
 #[allow(clippy::too_many_arguments)] // recursive kind analysis carries one explicit walk state without a second analyzer
@@ -971,7 +995,7 @@ where
                     nominal_scope,
                     validate_source_path,
                 )?;
-                require_star_kind_for_value_type(param_kind, param.span())?;
+                require_star_kind_for_value_type(param_kind, param, param.span())?;
                 let ret_kind = compute_kind_with_embedded_binders(
                     ret,
                     ret.span(),
@@ -987,7 +1011,7 @@ where
                     nominal_scope,
                     validate_source_path,
                 )?;
-                require_star_kind_for_value_type(ret_kind, ret.span())?;
+                require_star_kind_for_value_type(ret_kind, ret, ret.span())?;
             }
             Ok(Kind::Star)
         }
@@ -1009,7 +1033,7 @@ where
                     nominal_scope,
                     validate_source_path,
                 )?;
-                require_star_kind_for_value_type(left_kind, left.span())?;
+                require_star_kind_for_value_type(left_kind, left, left.span())?;
                 let right_kind = compute_kind_with_embedded_binders(
                     right,
                     right.span(),
@@ -1025,7 +1049,7 @@ where
                     nominal_scope,
                     validate_source_path,
                 )?;
-                require_star_kind_for_value_type(right_kind, right.span())?;
+                require_star_kind_for_value_type(right_kind, right, right.span())?;
             }
             Ok(Kind::Star)
         }
@@ -1085,7 +1109,7 @@ where
             infer.exit_forall();
             let kind = result?;
             if demand.validates_tree() {
-                require_star_kind_for_value_type(kind, body.span())?;
+                require_star_kind_for_value_type(kind, body, body.span())?;
                 Ok(Kind::Star)
             } else {
                 Ok(kind)
@@ -1216,7 +1240,7 @@ where
     P: super::DeclarationPhase + crate::ast::Phase + Clone,
 {
     let kind = compute_checked_kind_with_provider(ty, ty.span(), tcx, provider)?;
-    require_star_kind_for_value_type(kind, ty.span())?;
+    require_star_kind_for_value_type(kind, ty, ty.span())?;
     let mut recorder = record_type_binder::<P>;
     publish_checked_type_binders(ty, tcx, provider, &mut recorder);
     Ok(())
@@ -1318,6 +1342,24 @@ pub(crate) fn publish_validated_type_binders<'m, P>(
 }
 
 #[cfg(feature = "surface")]
+pub(super) fn stage_validated_type_parameters(
+    ty: &crate::ast::Type<crate::ast::Lowered>,
+    tcx: &mut super::TypeCtx<'_, '_, crate::ast::Lowered>,
+    publication: &mut crate::pass::typecheck_full::publication::PublicationBuilder,
+) {
+    let kind = super::ResolvedBinderKind::TypeParam;
+    publish_type_binders_inner(ty, tcx, &mut |span, name, record, ctx| match record {
+        TypeBinderRecordKind::Reference => publication.record_position_binder(
+            span,
+            crate::pass::typecheck_full::resolved_binder_for_position(kind, name, None, None, ctx),
+        ),
+        TypeBinderRecordKind::Declaration => {
+            publication.record_local_decl(name.to_owned(), span, kind)
+        }
+    });
+}
+
+#[cfg(feature = "surface")]
 pub(crate) fn stage_validated_nominal_type_binders(
     ty: &crate::ast::Type<crate::ast::Lowered>,
     tcx: &super::TypeCtx<'_, '_, crate::ast::Lowered>,
@@ -1353,7 +1395,7 @@ where
     P: super::DeclarationPhase + crate::ast::Phase + Clone,
 {
     let kind = check_kind_tree_with_binder_recorder(ty, tcx, &mut record_binder)?;
-    require_star_kind_for_value_type(kind, ty.span())?;
+    require_star_kind_for_value_type(kind, ty, ty.span())?;
     Ok(())
 }
 
@@ -1387,6 +1429,26 @@ fn publish_checked_type_binders<'t, 'm, 'e, P>(
 ) where
     P: super::DeclarationPhase + crate::ast::Phase + Clone,
 {
+    publish_type_binders_inner(ty, tcx, record_binder);
+    publish_nominal_type_binders(ty, tcx, provider);
+}
+
+#[cfg(feature = "surface")]
+pub(super) fn publish_validated_nominal_type_binders(
+    ty: &crate::ast::Type<crate::ast::Lowered>,
+    tcx: &mut super::TypeCtx<'_, '_, crate::ast::Lowered>,
+) {
+    let provider = NominalProvider::new(Some(tcx.env.module), tcx.env.package);
+    publish_nominal_type_binders(ty, tcx, &provider);
+}
+
+fn publish_nominal_type_binders<'m, P>(
+    ty: &crate::ast::Type<P>,
+    tcx: &mut super::TypeCtx<'m, '_, P>,
+    provider: &NominalProvider<'m, P>,
+) where
+    P: super::DeclarationPhase + crate::ast::Phase + Clone,
+{
     let nominal = if <P::HeaderRecording as super::HeaderRecording<P>>::RECORD_NOMINAL_TYPE_BINDERS
     {
         let mut records = Vec::new();
@@ -1395,7 +1457,6 @@ fn publish_checked_type_binders<'t, 'm, 'e, P>(
     } else {
         Vec::new()
     };
-    publish_type_binders_inner(ty, tcx, record_binder);
     for record in nominal {
         <P::HeaderRecording as super::HeaderRecording<P>>::record_nominal_type_binder_at(
             record.span,

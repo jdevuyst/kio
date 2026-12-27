@@ -6,6 +6,8 @@ use crate::span::Span;
 
 use super::{PositionIndex, Type, TypeBinderScope};
 
+mod recursion;
+
 impl PositionIndex {
     pub(crate) fn display_let_type(&self, module: &str, span: Span, ty: &Type) -> Type {
         let empty = TypeBinderScope::default();

@@ -100,6 +100,102 @@ pub fn run() { () }
 }
 
 #[test]
+fn mismatches_distinguish_an_import_alias_from_another_types_owner() {
+    let fixture = TempDir::new().unwrap();
+    let root = fixture.path();
+    fs::write(
+        root.join("demo.pkg.kio"),
+        "pkg demo;\nbridge { main; sample; other; third; }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("sample.kio"),
+        "mod sample; pub host type Text; pub host fn greet() -> Text; pub host fn pair() -> Text & Text; pub host fn triple() -> Text & Text & Text; pub fn require(x: Text) { () }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("other.kio"),
+        "mod other; pub host type Text; pub host type Code; pub host fn greet() -> Text; pub host fn pair() -> Text & Text;\n",
+    )
+    .unwrap();
+    fs::write(root.join("third.kio"), "mod third; pub host type Text;\n").unwrap();
+    let selected = "import sample {fn greet; fn require; fn pair}";
+    for (import, declaration, expected, found) in [
+        (
+            selected,
+            "pub fn wrong() -> sample.Text { greet() }",
+            "other.Text",
+            "sample.Text",
+        ),
+        (
+            selected,
+            "pub fn wrong() -> sample.Code { greet() }",
+            "other.Code",
+            "sample.Text",
+        ),
+        (
+            selected,
+            "pub fn wrong() { require(sample.greet()) }",
+            "sample.Text",
+            "other.Text",
+        ),
+        (
+            selected,
+            "pub fn wrong() -> . -> sample.Text { greet }",
+            ". -> other.Text",
+            ". -> sample.Text",
+        ),
+        (
+            selected,
+            "pub fn wrong() -> sample.Text & . { pair() }",
+            "other.Text & .",
+            "sample.Text & sample.Text",
+        ),
+        (
+            selected,
+            "pub fn wrong() -> sample.Text & . { sample.pair() }",
+            "sample.Text & .",
+            "sample.Text & sample.Text",
+        ),
+        (
+            "import sample {fn triple}\nimport third {type Text as Message}",
+            "host type Cash;\npub fn wrong() -> Cash & Message & sample.Text { triple() }",
+            "Cash & Message & other.Text",
+            "sample.Text & sample.Text & sample.Text",
+        ),
+        (
+            "import sample as source;",
+            "pub fn wrong() -> sample.Text { source.greet() }",
+            "sample.Text",
+            "source.Text",
+        ),
+    ] {
+        fs::write(
+            root.join("main.kio"),
+            format!("mod main;\n{import}\nimport other as sample;\n{declaration}\n"),
+        )
+        .unwrap();
+        for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
+            let output = Command::new(binary)
+                .args(["check", "--no-cache"])
+                .current_dir(root)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(output.status.code(), Some(14), "{stderr}");
+            assert!(
+                stderr.contains(&format!("expected `{expected}`, found `{found}`")),
+                "{stderr}"
+            );
+            assert!(
+                stderr.contains(&format!("expected `{expected}` because of this")),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+#[test]
 fn tabbed_type_mismatch_excerpts_align_without_changing_source_columns() {
     for binary in [test_binary!("kio"), test_binary!("kio-prime")] {
         for (annotation, body, expected_column) in [("W", "\t()", 2), ("\tW", " \t\t()", 4)] {

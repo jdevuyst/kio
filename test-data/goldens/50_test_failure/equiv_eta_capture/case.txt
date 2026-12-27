@@ -1,0 +1,3 @@
+The argument of f in the second projection is the identity. The first
+projection passes a constant function capturing x. For f(h) = (a, h(a))
+and x different from a, the two results differ in their second component.

@@ -1,0 +1,5 @@
+The selected branch takes one argument, including when it is Unit.
+Opaque functions, host functions and a parameter whose type is an
+alias for Unit expose a missing application. A curried function with
+an empty parameter list exposes an extra application. Only the first
+list is used when selecting the branch.

@@ -64,14 +64,20 @@ theorem exact (v : View) (t : Ty) :
     have f := h one one
     cases v <;> first | exact absurd c (by decide) | contradiction | simp [knownForall, c, f]
 
+/-- A complete expectation can also contain a universal below its root.
+    Keep the entire type in that case. -/
+def knownPolytype (v : View) : Option Ty :=
+  if closed v && !mono (fill one one v) then some (fill one one v) else none
+
 /-- For the unsolved result of the identity scheme this is exactly the
     context that can reach the quotation before checking its input. -/
 theorem header (v : View) (h : closed v) (g i : Nat → Ty)
     (localArg independentInput : Option Ty) :
     Visibility.header none localArg (some (fill g i v)) independentInput =
-      localArg.or ((knownForall v).or independentInput) := by
+      localArg.or ((knownPolytype v).or independentInput) := by
   rw [independent v h g i]
-  cases v <;> simp_all [closed, knownForall, Visibility.header, Visibility.early, fill]
+  cases m : mono (fill one one v) <;>
+    simp [knownPolytype, h, Visibility.header, Visibility.early, m]
 
 inductive Head where
   | goal | forallType | other
@@ -94,7 +100,7 @@ def offer (s : State) (head : Head) (expected : Option View) : Bool :=
   first s && expected.any fun v =>
     match head with
     | .forallType => false
-    | .goal => (knownForall v).isSome
+    | .goal => (knownPolytype v).isSome
     | .other => true
 
 theorem eligible (s : State) :
@@ -104,13 +110,18 @@ theorem eligible (s : State) :
   simp [first, and_assoc]
 
 theorem unresolved (s : State) (v : View) :
-    offer s .goal (some v) ↔ first s ∧ ∃ k b, ∀ g i, fill g i v = .all k b := by
-  simp only [offer, Option.any, Bool.and_eq_true, Option.isSome_iff_exists, exact]
+    offer s .goal (some v) ↔
+      first s ∧ ∃ t, mono t = false ∧ ∀ g i, fill g i v = t := by
+  simp only [offer, Option.any, Bool.and_eq_true]
   constructor
-  · rintro ⟨a, _, k, b, rfl, h⟩
-    exact ⟨a, k, b, h⟩
-  · rintro ⟨a, k, b, h⟩
-    exact ⟨a, _, k, b, rfl, h⟩
+  · rintro ⟨a, h⟩
+    by_cases c : closed v = true
+    · refine ⟨a, _, ?_, independent v c⟩
+      cases m : mono (fill one one v) <;> simp_all [knownPolytype]
+    · simp [knownPolytype, c] at h
+  · rintro ⟨a, t, poly, h⟩
+    have c := (distinguish v).mp ((h empty empty).trans (h one one).symm)
+    exact ⟨a, by simp [knownPolytype, c, h one one, poly]⟩
 
 theorem rigid (s : State) (v : View) :
     offer s .forallType (some v) = false ∧ offer s .other (some v) = first s := by

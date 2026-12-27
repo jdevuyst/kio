@@ -4,6 +4,7 @@ use std::{collections::BTreeSet, fmt::Write};
 
 pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
     let kio = bins.full;
+    product_probes(w, kio)?;
     faults(&w.build.join("equiv-faults"), kio, &w.table("faults"))?;
     opening(&w.build.join("equiv-opening"), kio)?;
     replay(&w.build.join("equiv-replay"), kio)?;
@@ -14,6 +15,29 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
         root.join("law.kio"),
         r#"mod law;
 import __intrinsics__;
+host type Bool role(bool);
+equiv select[A](l: . -> A, r: . -> A) {
+  __if_then_else__[Bool][A](.t[Bool], l, r);
+  __if_then_else__[Bool][A](.f[Bool], r, l);
+  l(())
+}
+equiv opposite[A](l: . -> A, r: . -> A) {
+  __if_then_else__[Bool][A](.t[Bool], l, r);
+  r(())
+}
+equiv invoke(r: . -> Bool) {
+  __and__[Bool](.t[Bool], r);
+  __or__[Bool](.f[Bool], r);
+  r(())
+}
+equiv bypass(r: . -> Bool) {
+  (__and__[Bool](.f[Bool], r), __or__[Bool](.t[Bool], r));
+  (.f[Bool], .t[Bool])
+}
+equiv wrong(r: . -> Bool) {
+  __and__[Bool](.f[Bool], r);
+  r(())
+}
 fn swap[A](s: A | A) -> A | A {
   __either__[A][A][A | A](s, .(l) { __right__[A][A](l) }, .(r) { __left__[A][A](r) })
 }
@@ -24,6 +48,52 @@ equiv restore[A](p: A & A) {
 }
 equiv different[A](p: A & A, q: A & A) {
   __pair__[A][A](__fst__[A][A](p), __snd__[A][A](q)); p
+}
+equiv closure[A](f: (A -> A) -> (A & A)) {
+  .(x: A) { (__fst__(f(.(_z: A) { x })), __snd__(f(.(y: A) { y }))) };
+  .(x: A) { f(.(_z: A) { x }) }
+}
+equiv weakened[A](f: (A -> A) -> (A & A)) {
+  .(_u: A)(x: A) { (__fst__(f(.(_z: A) { x })), __snd__(f(.(y: A) { y }))) };
+  .(_u: A)(x: A) { f(.(_z: A) { x }) }
+}
+equiv shared[A](f: (A -> A) -> (A & A)) {
+  .(x: A) { (__fst__(f(.(_z: A) { x })), __snd__(f(.(_y: A) { x }))) };
+  .(x: A) { f(.(_z: A) { x }) }
+}
+equiv triple[A](p: A & A & A) {
+  (__fst__(p), __fst__(__snd__(p)), __snd__(__snd__(p))); p
+}
+equiv functions[A](p: (A -> A) & (A -> A)) {
+  p; (.(x: A) { __fst__(p)(x) }, .(y: A) { __snd__(p)(y) })
+}
+equiv reassemble[A](s: (A & A) | A) {
+  __either__[A & A][A][(A & A) | A](s,
+    .(p) { __left__[A & A][A]((__fst__(p), __snd__(p))) },
+    .(y) { __right__[A & A][A](y) }); s
+}
+equiv exchange[A](s: (A & A) | A) {
+  __either__[A & A][A][(A & A) | A](s,
+    .(p) { __left__[A & A][A]((__snd__(p), __fst__(p))) },
+    .(y) { __right__[A & A][A](y) }); s
+}
+equiv delayed[A](s: (A -> A) | A) {
+  __either__[A -> A][A][(A -> A) | A](s,
+    .(f) { __left__[A -> A][A](.(x: A) { f(x) }) },
+    .(y) { __right__[A -> A][A](y) }); s
+}
+host fn action();
+fn step[A](s: A | A) -> A | A { action(); s }
+equiv sequenced[A](s: A | A) {
+  __either__(step[A](s), .(x) { __left__[A][A](x) }, .(y) { __right__[A][A](y) });
+  step[A](s)
+}
+equiv discard[A](s: A | A) {
+  __either__(step[A](s), .(x) { __left__[A][A](x) }, .(y) { __right__[A][A](y) });
+  s
+}
+equiv opaque[A](p: A & A, f: (A & A) -> A) {
+  f(p); f(__fst__(p), __snd__(p))
 }
 equiv nested[A](s: A | A, t: A | A) {
   __either__(s, .(x) { __either__(t, .(_a) { x }, .(b) { b }) }, .(y) { y });
@@ -46,15 +116,131 @@ equiv capture[A](s: A | A, t: A | A) {
     if observed
         != [
             ("fail", "capture"),
+            ("fail", "closure"),
             ("fail", "different"),
+            ("fail", "discard"),
+            ("fail", "exchange"),
             ("fail", "once"),
+            ("fail", "opaque"),
+            ("fail", "opposite"),
+            ("fail", "weakened"),
+            ("fail", "wrong"),
+            ("pass", "bypass"),
+            ("pass", "delayed"),
+            ("pass", "functions"),
+            ("pass", "invoke"),
             ("pass", "nested"),
+            ("pass", "reassemble"),
             ("pass", "restore"),
+            ("pass", "select"),
+            ("pass", "sequenced"),
+            ("pass", "shared"),
+            ("pass", "triple"),
             ("pass", "twice"),
         ]
         .map(|(a, b)| (a.into(), b.into()))
     {
         return Err(format!("incorrect residual verdicts\n{result}").into());
+    }
+    Ok(())
+}
+
+fn product_probes(w: &Workspace<'_>, kio: &Path) -> Result {
+    let grouped = ".(x: A, y: A) { f(x, y) }";
+    let unary = ".(p: A & A) { f(p) }";
+    let rebuilt = ".(p: A & A) { f(__fst__(p), __snd__(p)) }";
+    let reversed = ".(p: A & A) { f(__snd__(p), __fst__(p)) }";
+    let head = "f: (A & A) -> A";
+    let opaque = "f: (A & A) -> A, p: A & A";
+    let mut source = String::from("mod api;\nimport __intrinsics__;\n");
+    let mut expected = BTreeSet::new();
+    for (label, params, arms, verdict) in [
+        ("shape", head, [grouped, unary, rebuilt], "pass"),
+        (
+            "identity",
+            "",
+            [
+                ".(p: A & A) { p }",
+                ".(x: A, y: A) { (x,y) }",
+                "__pair__[A][A]",
+            ],
+            "pass",
+        ),
+        (
+            "result",
+            "f: (A & A) -> (A & A)",
+            [
+                grouped,
+                "f",
+                ".(p: A & A) { (__fst__(f(__fst__(p),__snd__(p))), __snd__(f(p))) }",
+            ],
+            "pass",
+        ),
+        (
+            "higher",
+            "f: (A & A) -> A, k: ((A & A) -> A) -> A",
+            [
+                "k(f)",
+                "k(.(x: A, y: A) { f(x,y) })",
+                "k(.(p: A & A) { f(__fst__(p),__snd__(p)) })",
+            ],
+            "pass",
+        ),
+        (
+            "nested",
+            head,
+            [
+                ".(p: A & A & A) { f(__snd__(p)) }",
+                ".(x: A, y: A, z: A) { f(y,z) }",
+                ".(p: A & A & A) { f(__fst__(__snd__(p)), __snd__(__snd__(p))) }",
+            ],
+            "pass",
+        ),
+        (
+            "tuple",
+            head,
+            [
+                "(f,())",
+                "(.(x: A, y: A) { f(x,y) },())",
+                "(.(p: A & A) { f(__fst__(p),__snd__(p)) },())",
+            ],
+            "pass",
+        ),
+        ("eta", head, [grouped, "f", rebuilt], "pass"),
+        ("swapped", head, [grouped, unary, reversed], "fail"),
+        (
+            "opaque",
+            opaque,
+            ["f(p)", "f(__fst__(p), __snd__(p))", "f(p)"],
+            "fail",
+        ),
+    ] {
+        for [i, j, k] in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let name = format!("{label}{i}{j}{k}");
+            writeln!(
+                source,
+                "equiv {name}[A]({params}) {{ {}; {}; {} }}",
+                arms[i], arms[j], arms[k],
+            )?;
+            expected.insert(format!("  {verdict} equiv `{name}` in api"));
+        }
+    }
+    let case = program(w, "equiv-product-probes", &source)?;
+    let result = observe(kio, &case, TEST, 50, "", &[])?;
+    let observed = result
+        .lines()
+        .filter(|line| line.starts_with("  pass equiv ") || line.starts_with("  fail equiv "))
+        .map(|line| line.split(':').next().unwrap().to_owned())
+        .collect::<BTreeSet<_>>();
+    if observed != expected {
+        return Err(format!("product probe disagreement\n{result}").into());
     }
     Ok(())
 }

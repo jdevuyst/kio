@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::collections::{HashMap, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
-use std::path::PathBuf;
+use std::path::Path;
 #[cfg(feature = "lsp")]
 use std::sync::Mutex;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -573,17 +573,212 @@ where
             node,
             exact: None,
             identity_canonical: false,
+            written_binders: 0,
             requirement_source: None,
         }
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RequirementSlot {
+    Parameter,
+    Result,
+    Left,
+    Right,
+    // A partially applied alias may hide leading arguments. Written
+    // arguments added to it still align with the end of the nominal path.
+    ArgumentFromEnd(usize),
+}
+
 /// A written requirement in the package snapshot being typechecked. This is
 /// diagnostic presentation only; AST conversion and semantic interning omit it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RequirementSource {
-    pub(crate) file: PathBuf,
+    /// Projected requirements share the declaring file.
+    pub(crate) file: Arc<std::path::PathBuf>,
+    binder_owner: Option<Arc<String>>,
     pub(crate) span: crate::span::Span,
+    /// The grouped value before a trailing block, in the caller's file.
+    /// An empty span denotes the absence of a written prefix.
+    block_prefix: crate::span::Span,
+    // Components can point to different parts of a signature or to
+    // different files when the caller supplies a type argument.
+    branches: Option<Arc<RequirementComponents>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct RequirementComponents {
+    // The written constructor supplies any leading arguments hidden by an alias.
+    constructor: Option<Arc<RequirementSource>>,
+    children: Vec<Option<Arc<RequirementSource>>>,
+}
+
+impl RequirementSource {
+    pub(crate) fn new(file: &Path, span: crate::span::Span) -> Self {
+        Self {
+            file: Arc::new(file.to_owned()),
+            binder_owner: None,
+            span,
+            block_prefix: crate::span::Span::new(0, 0),
+            branches: None,
+        }
+    }
+
+    #[cfg(feature = "surface")]
+    pub(super) fn binder_owner(&self) -> Option<&str> {
+        self.binder_owner.as_deref().map(String::as_str)
+    }
+
+    pub(super) fn split_origin(
+        self: &Arc<Self>,
+        left: Option<Arc<Self>>,
+        right: Option<Arc<Self>>,
+    ) -> Arc<Self> {
+        self.with_components([left, right])
+    }
+
+    pub(super) fn with_components(
+        self: &Arc<Self>,
+        children: impl AsRef<[Option<Arc<Self>>]> + Into<Vec<Option<Arc<Self>>>>,
+    ) -> Arc<Self> {
+        let same = |index, new: &Option<Arc<Self>>| match (
+            self.project_ref(RequirementSlot::ArgumentFromEnd(
+                children.as_ref().len() - 1 - index,
+            )),
+            new,
+        ) {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
+        if self
+            .branches
+            .as_ref()
+            .is_none_or(|old| old.children.len() == children.as_ref().len())
+            && children
+                .as_ref()
+                .iter()
+                .enumerate()
+                .all(|(i, x)| same(i, x))
+        {
+            return self.clone();
+        }
+        Arc::new(Self {
+            branches: Some(Arc::new(RequirementComponents {
+                children: children.into(),
+                constructor: None,
+            })),
+            ..self.as_ref().clone()
+        })
+    }
+
+    pub(super) fn append_arguments(
+        self: &Arc<Self>,
+        mut suffix: Vec<Option<Arc<Self>>>,
+    ) -> Arc<Self> {
+        if suffix.is_empty() {
+            return self.clone();
+        }
+        let (constructor, children) = if let Some(prefix) = &self.branches {
+            let mut parts = Vec::with_capacity(prefix.children.len() + suffix.len());
+            parts.extend_from_slice(&prefix.children);
+            parts.append(&mut suffix);
+            (prefix.constructor.clone(), parts)
+        } else {
+            (Some(self.clone()), suffix)
+        };
+        Arc::new(Self {
+            branches: Some(Arc::new(RequirementComponents {
+                constructor,
+                children,
+            })),
+            ..self.as_ref().clone()
+        })
+    }
+
+    fn child_slot(&self, slot: RequirementSlot) -> Option<&Option<Arc<Self>>> {
+        let parts = self.branches.as_ref()?;
+        let index = match slot {
+            RequirementSlot::Parameter | RequirementSlot::Left => 0,
+            RequirementSlot::Result | RequirementSlot::Right => 1,
+            RequirementSlot::ArgumentFromEnd(offset) => {
+                let Some(index) = parts.children.len().checked_sub(offset + 1) else {
+                    return parts.constructor.as_ref().map(|_| &parts.constructor);
+                };
+                index
+            }
+        };
+        parts.children.get(index)
+    }
+
+    pub(super) fn component(&self, slot: RequirementSlot) -> Option<&Self> {
+        self.child_slot(slot).map_or(Some(self), Option::as_deref)
+    }
+
+    pub(super) fn project_ref(self: &Arc<Self>, slot: RequirementSlot) -> Option<&Arc<Self>> {
+        self.child_slot(slot).map_or(Some(self), Option::as_ref)
+    }
+
+    pub(super) fn project(self: &Arc<Self>, slot: RequirementSlot) -> Option<Arc<Self>> {
+        self.project_ref(slot).cloned()
+    }
+
+    fn take_component(
+        current: &mut Option<Arc<Self>>,
+        left: RequirementSlot,
+        right: RequirementSlot,
+    ) -> Option<Arc<Self>> {
+        let whole = current.take()?;
+        *current = whole.project(right);
+        whole.project(left)
+    }
+
+    pub(super) fn take_parameter(current: &mut Option<Arc<Self>>) -> Option<Arc<Self>> {
+        Self::take_component(current, RequirementSlot::Parameter, RequirementSlot::Result)
+    }
+
+    pub(super) fn take_argument(current: &mut Option<Arc<Self>>, last: bool) -> Option<Arc<Self>> {
+        if last {
+            current.take()
+        } else {
+            Self::take_component(current, RequirementSlot::Left, RequirementSlot::Right)
+        }
+    }
+
+    pub(super) fn at_written_span(self: &Arc<Self>, span: crate::span::Span) -> Arc<Self> {
+        if self.span == span {
+            return self.clone();
+        }
+        Arc::new(Self {
+            span,
+            ..self.as_ref().clone()
+        })
+    }
+
+    #[cfg(feature = "surface")]
+    pub(crate) fn with_block_prefix(mut self, prefix: Option<crate::span::Span>) -> Self {
+        if let Some(prefix) = prefix {
+            self.block_prefix = prefix;
+        }
+        self
+    }
+
+    pub(crate) fn is_block_prefix(&self, span: crate::span::Span) -> bool {
+        span.start < span.end && span == self.block_prefix
+    }
+}
+
+#[cfg(feature = "surface")]
+pub(super) struct WrittenBinders {
+    source: Arc<RequirementSource>,
+    remaining: u32,
+}
+
+#[cfg(feature = "surface")]
+impl WrittenBinders {
+    pub(super) fn owner_at(&self, index: usize) -> Option<&Arc<RequirementSource>> {
+        (index < self.remaining as usize).then_some(&self.source)
+    }
 }
 
 #[derive(Debug)]
@@ -602,6 +797,9 @@ where
     // typechecker's phase artifact while the Tree-That-Grows AST remains
     // purely structural.
     identity_canonical: bool,
+    // A result can retain directly written binders even after substitution
+    // changed its parameter types. Stop at the first alias or variable.
+    written_binders: u32,
     // Explanatory source belongs to this occurrence, never the shared semantic
     // node. It cannot grant typing or resolution authority to the type.
     requirement_source: Option<Arc<RequirementSource>>,
@@ -616,6 +814,7 @@ where
             node: Arc::clone(&self.node),
             exact: self.exact.clone(),
             identity_canonical: self.identity_canonical,
+            written_binders: self.written_binders,
             requirement_source: self.requirement_source.clone(),
         }
     }
@@ -634,6 +833,7 @@ where
             }),
             exact: None,
             identity_canonical: false,
+            written_binders: 0,
             requirement_source: None,
         }
     }
@@ -649,6 +849,7 @@ where
             }),
             exact: None,
             identity_canonical: self.identity_canonical,
+            written_binders: self.written_binders,
             requirement_source: self.requirement_source.clone(),
         }
     }
@@ -659,12 +860,14 @@ where
             node,
             exact,
             identity_canonical: false,
+            written_binders: 0,
             requirement_source: None,
         }
     }
 
     pub(crate) fn representation_is_exact(&self, other: &Self) -> bool {
-        self.requirement_source == other.requirement_source
+        self.written_binders == other.written_binders
+            && self.requirement_source == other.requirement_source
             && representation_exact(self.as_type(), other.as_type())
     }
 
@@ -676,23 +879,117 @@ where
         mut self,
         source: Option<Arc<RequirementSource>>,
     ) -> Self {
+        self.written_binders = 0;
         self.requirement_source = source;
         self
+    }
+
+    /// The count follows the written return spine. Instantiating a parameter
+    /// or unfolding an alias may expose more binders in a different file.
+    #[cfg(feature = "surface")]
+    pub(super) fn written_binder_source(&self) -> Option<WrittenBinders> {
+        if self.written_binders == 0 {
+            return None;
+        }
+        Some(WrittenBinders {
+            source: self.requirement_source.clone()?,
+            remaining: self.written_binders,
+        })
+    }
+
+    #[cfg(feature = "surface")]
+    pub(super) fn after_application(
+        mut self,
+        prior: Option<&WrittenBinders>,
+        consumed: usize,
+    ) -> Self {
+        if let Some(previous) = prior
+            && let Some(owner) = &previous.source.binder_owner
+            && let Some(current) = self
+                .requirement_source
+                .as_ref()
+                .and_then(|s| s.binder_owner.as_ref())
+            && Arc::ptr_eq(owner, current)
+        {
+            self.written_binders = previous
+                .remaining
+                .saturating_sub(u32::try_from(consumed).unwrap_or(u32::MAX));
+        }
+        self
+    }
+
+    pub(crate) fn with_callable_signature(
+        self,
+        source: Option<RequirementSource>,
+        name: &str,
+    ) -> Self {
+        let Some(source) = source else {
+            return self;
+        };
+        let mut count = 0;
+        let mut parameter = None;
+        let mut ty = self.as_type();
+        loop {
+            ty = match ty {
+                Type::Forall { param, body, .. } if param.written_name().is_some() => {
+                    count += 1;
+                    body
+                }
+                Type::Function { param, ret, .. } => {
+                    parameter.get_or_insert_with(|| param.span());
+                    ret
+                }
+                _ => break,
+            };
+        }
+        let mut result = self.with_declared_binders(source, name, count);
+        // Only the original signature justifies reading offsets in the
+        // declaring file. Once the callable passes through inference, its
+        // type can contain spans from other files. Keep the parameter's
+        // location with its requirement, even when the binder is solved.
+        if let (Some(span), Some(origin)) = (parameter, &mut result.requirement_source)
+            && span != origin.span
+            && origin.span.start <= span.start
+            && span.start < span.end
+            && span.end <= origin.span.end
+        {
+            *origin = origin.split_origin(Some(origin.at_written_span(span)), Some(origin.clone()));
+        }
+        result
+    }
+
+    pub(super) fn with_declared_binders(
+        self,
+        mut source: RequirementSource,
+        name: &str,
+        count: u32,
+    ) -> Self {
+        if count != 0 {
+            source.binder_owner = Some(Arc::new(name.to_owned()));
+        }
+        let mut result = self.with_requirement_source(Some(Arc::new(source)));
+        result.written_binders = count;
+        result
+    }
+
+    pub(super) fn projecting_requirement_from(self, source: &Self, slot: RequirementSlot) -> Self {
+        self.with_requirement_source(
+            source
+                .requirement_source
+                .as_ref()
+                .and_then(|s| s.project(slot)),
+        )
     }
 
     pub(crate) fn preserving_requirement_from(self, source: &Self) -> Self {
         self.with_requirement_source(source.requirement_source.clone())
     }
 
-    /// Refine only a directly written subtree, before normalization or substitution.
-    pub(crate) fn projecting_written_requirement_from(self, source: &Self) -> Self {
-        let requirement = source.requirement_source.as_ref().map(|source| {
-            Arc::new(RequirementSource {
-                file: source.file.clone(),
-                span: self.as_type().span(),
-            })
-        });
-        self.with_requirement_source(requirement)
+    /// Canonicalizing or solving the same type preserves its written binders.
+    #[cfg(feature = "surface")]
+    pub(super) fn preserving_binders_from(mut self, source: &Self) -> Self {
+        self.written_binders = source.written_binders;
+        self
     }
 
     pub(crate) fn fresh_canonical(ty: Type<P>) -> Self {
@@ -976,11 +1273,9 @@ impl Hash for PresentedTypeMemoKey {
 /// Structural key for one transient type-inference snapshot. Unlike
 /// `TypeMemoKey`, this admits call-local goal identities and must never cross
 /// the owning typecheck frontier.
-#[cfg(all(feature = "surface", test))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TransientTypeKey(TypeKey);
 
-#[cfg(all(feature = "surface", test))]
 impl TransientTypeKey {
     pub(crate) fn from_type<P>(ty: &Type<P>) -> Self
     where
@@ -1213,21 +1508,21 @@ mod tests {
     #[test]
     fn requirement_sources_are_occurrence_local_and_shared_by_clones() {
         let interner = TypeInterner::default();
-        let ty = path_at("W", Span::new(10, 11));
-        let first =
-            interner
-                .intern(&ty)
-                .with_requirement_source(Some(Arc::new(RequirementSource {
-                    file: PathBuf::from("provider.kio"),
-                    span: ty.span(),
-                })));
-        let second =
-            interner
-                .intern(&ty)
-                .with_requirement_source(Some(Arc::new(RequirementSource {
-                    file: PathBuf::from("other.kio"),
-                    span: ty.span(),
-                })));
+        let ty = Type::Function {
+            param: Box::new(path_at("W", Span::new(20, 21))),
+            ret: Box::new(path_at("W", Span::new(26, 27))),
+            meta: Meta::new(Span::new(10, 27)),
+            abi_arity: 1,
+            caps: (),
+        };
+        let first = interner.intern(&ty).with_callable_signature(
+            Some(RequirementSource::new(Path::new("provider.kio"), ty.span())),
+            "f",
+        );
+        let second = interner.intern(&ty).with_callable_signature(
+            Some(RequirementSource::new(Path::new("other.kio"), ty.span())),
+            "f",
+        );
         assert!(first.ptr_eq(&second));
         assert_eq!(first.handle_hash(), second.handle_hash());
         assert!(!first.representation_is_exact(&second));
@@ -1242,16 +1537,36 @@ mod tests {
             first.requirement_source().unwrap(),
             preserved.requirement_source().unwrap()
         ));
-        let projected = interner
-            .intern(&path_at("W", Span::new(20, 21)))
-            .projecting_written_requirement_from(&first);
+        let other = interner.intern(&path_at("W", Span::new(40, 41)));
+        let projected = other.projecting_requirement_from(&preserved, RequirementSlot::Parameter);
+        assert!(Arc::ptr_eq(
+            first
+                .requirement_source()
+                .unwrap()
+                .project_ref(RequirementSlot::Parameter)
+                .unwrap(),
+            projected.requirement_source().unwrap()
+        ));
+        assert_eq!(
+            preserved
+                .requirement_source()
+                .unwrap()
+                .project(RequirementSlot::Result)
+                .unwrap()
+                .span,
+            ty.span()
+        );
         assert!(!Arc::ptr_eq(
             first.requirement_source().unwrap(),
             projected.requirement_source().unwrap()
         ));
+        assert!(Arc::ptr_eq(
+            &first.requirement_source().unwrap().file,
+            &projected.requirement_source().unwrap().file
+        ));
         assert_eq!(
-            projected.requirement_source().unwrap().file,
-            PathBuf::from("provider.kio")
+            projected.requirement_source().unwrap().file.as_ref(),
+            Path::new("provider.kio")
         );
         assert_eq!(
             projected.requirement_source().unwrap().span,
@@ -1262,7 +1577,12 @@ mod tests {
             assert_eq!(std::mem::size_of::<InternedType<Lowered>>(), 32);
             assert_eq!(
                 std::mem::size_of::<RequirementSource>(),
-                std::mem::size_of::<(PathBuf, Span)>()
+                std::mem::size_of::<(
+                    Arc<Path>,
+                    Span,
+                    Span,
+                    Option<Arc<super::RequirementComponents>>
+                )>()
             );
         }
     }

@@ -1,0 +1,18 @@
+mod testapi/main;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+fn retain(_: String, value_: String)(_: String) -> String { value_ }
+
+fn capture(_: String, line_: String) -> . -> String {
+  .() -> String { line_ };
+}
+
+pub fn main() {
+  print(retain("left"[String], "direct\n"[String])("right"[String]));
+  let finish = retain("first"[String], "saved\n"[String]);
+  print(finish("last"[String]));
+  let read = capture("ignored"[String], "captured\n"[String]);
+  print(read());
+}

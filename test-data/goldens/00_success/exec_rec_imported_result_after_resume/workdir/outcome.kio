@@ -1,0 +1,5 @@
+mod outcome;
+
+import testapi { type I32 }
+
+pub type Outcome = I32 | .;

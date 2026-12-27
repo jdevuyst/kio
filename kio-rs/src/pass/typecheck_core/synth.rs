@@ -34,8 +34,8 @@ use crate::span::Span;
 use super::HeaderRecording;
 use super::types::{collect_free_type_vars, fresh_type_var};
 use super::{
-    AliasCtx, Synth, TypeCtx, Typer, TyperPhase, clone_with_span, display_type, subst_type, tp,
-    ty_func, ty_nominal_segments, ty_path, ty_product, ty_sum, vp,
+    AliasCtx, Synth, TypeCtx, Typer, TyperPhase, clone_with_span, subst_type, tp, ty_func,
+    ty_nominal_segments, ty_path, ty_product, ty_sum, vp,
 };
 
 // =========================================================================
@@ -191,19 +191,22 @@ where
     {
         let name = segments[0].name.clone();
         if let Some(existing) = subst.get(&name) {
-            super::aliases::require_type_equiv_state(
+            super::aliases::require_type_equiv_state_with_source(
                 &target,
                 existing,
                 span,
                 ctx,
                 target_is_canonical,
                 true,
+                requirement_source,
             )?;
         } else {
             subst.insert(name, target.clone());
         }
         return Ok(());
     }
+    use super::intern::RequirementSlot;
+    let component = |slot| requirement_source.and_then(|src| src.component(slot));
     // Otherwise recurse structurally where possible; fall back to
     // require_type_equiv for everything else (catches parameterized
     // Path mismatches, Rec boundaries, and so on).
@@ -230,7 +233,7 @@ where
                 ctx,
                 pat_is_canonical,
                 target_is_canonical,
-                requirement_source,
+                component(RequirementSlot::Parameter),
             )?;
             unify_pattern_with_holes_source(
                 p_ret,
@@ -242,7 +245,7 @@ where
                 ctx,
                 pat_is_canonical,
                 target_is_canonical,
-                requirement_source,
+                component(RequirementSlot::Result),
             )
         }
         (
@@ -267,7 +270,7 @@ where
                 ctx,
                 pat_is_canonical,
                 target_is_canonical,
-                requirement_source,
+                component(RequirementSlot::Left),
             )?;
             unify_pattern_with_holes_source(
                 pr,
@@ -279,7 +282,7 @@ where
                 ctx,
                 pat_is_canonical,
                 target_is_canonical,
-                requirement_source,
+                component(RequirementSlot::Right),
             )
         }
         (
@@ -304,7 +307,7 @@ where
                 ctx,
                 pat_is_canonical,
                 target_is_canonical,
-                requirement_source,
+                component(RequirementSlot::Left),
             )?;
             unify_pattern_with_holes_source(
                 pr,
@@ -316,7 +319,7 @@ where
                 ctx,
                 pat_is_canonical,
                 target_is_canonical,
-                requirement_source,
+                component(RequirementSlot::Right),
             )
         }
         (
@@ -336,7 +339,7 @@ where
         {
             // The target's applied head is an unresolved outer hole.
             // Ignore only that head and retain every argument constraint.
-            for (pa, ta) in p_args.iter().zip(t_args) {
+            for (i, (pa, ta)) in p_args.iter().zip(t_args).enumerate() {
                 unify_pattern_with_holes_source(
                     pa,
                     ta,
@@ -347,7 +350,7 @@ where
                     ctx,
                     pat_is_canonical,
                     target_is_canonical,
-                    requirement_source,
+                    component(RequirementSlot::ArgumentFromEnd(p_args.len() - 1 - i)),
                 )?;
             }
             Ok(())
@@ -384,18 +387,19 @@ where
                 meta: crate::ast::Meta::new(span),
             };
             if let Some(existing) = subst.get(&head) {
-                super::aliases::require_type_equiv_state(
+                super::aliases::require_type_equiv_state_with_source(
                     &target_head,
                     existing,
                     span,
                     ctx,
                     true,
                     true,
+                    requirement_source,
                 )?;
             } else {
                 subst.insert(head, target_head);
             }
-            for (pa, ta) in p_args.iter().zip(t_args) {
+            for (i, (pa, ta)) in p_args.iter().zip(t_args).enumerate() {
                 unify_pattern_with_holes_source(
                     pa,
                     ta,
@@ -406,7 +410,7 @@ where
                     ctx,
                     pat_is_canonical,
                     target_is_canonical,
-                    requirement_source,
+                    component(RequirementSlot::ArgumentFromEnd(p_args.len() - 1 - i)),
                 )?;
             }
             Ok(())
@@ -427,7 +431,7 @@ where
         ) if p_segs == t_segs && p_args.len() == t_args.len() => {
             // Same nominal head — recurse into args (each may contain
             // type-param positions).
-            for (pa, ta) in p_args.iter().zip(t_args) {
+            for (i, (pa, ta)) in p_args.iter().zip(t_args).enumerate() {
                 unify_pattern_with_holes_source(
                     pa,
                     ta,
@@ -438,7 +442,7 @@ where
                     ctx,
                     pat_is_canonical,
                     target_is_canonical,
-                    requirement_source,
+                    component(RequirementSlot::ArgumentFromEnd(p_args.len() - 1 - i)),
                 )?;
             }
             Ok(())
@@ -456,14 +460,18 @@ where
             },
         ) => {
             if p_param.effective_kind() != t_param.effective_kind() {
-                return Err(super::aliases::type_mismatch_error_state(
-                    &target,
-                    &pat,
-                    span,
-                    ctx,
-                    target_is_canonical,
-                    pat_is_canonical,
-                ));
+                return Err(
+                    super::aliases::type_mismatch_error_state_with_binder_lookup(
+                        &target,
+                        &pat,
+                        span,
+                        ctx,
+                        target_is_canonical,
+                        pat_is_canonical,
+                        &all_binders,
+                        requirement_source,
+                    ),
+                );
             }
             // Compare under one fresh rigid binder. Reusing either source
             // spelling can capture an outer inference variable with the same
@@ -630,10 +638,10 @@ where
     let source = package
         .and_then(|package| package.module(&declaring_module.path.segments.join("/")))
         .map(|entry| {
-            std::sync::Arc::new(super::intern::RequirementSource {
-                file: entry.file_path.clone(),
-                span: Span::new(d.meta.span.start, d.ret.span().end),
-            })
+            super::intern::RequirementSource::new(
+                &entry.file_path,
+                Span::new(d.meta.span.start, d.ret.span().end),
+            )
         });
     let signature_span = source.as_ref().map_or(span, |source| source.span);
     let has_type_params = sig.has_type_params();
@@ -649,7 +657,7 @@ where
         Synth::canonical_value(ty)
     };
     Synth {
-        ty: result.ty.with_requirement_source(source),
+        ty: result.ty.with_callable_signature(source, &d.name),
         ..result
     }
 }
@@ -741,10 +749,10 @@ where
     let source = package
         .and_then(|package| package.module(&declaring_module.path.segments.join("/")))
         .map(|entry| {
-            std::sync::Arc::new(super::intern::RequirementSource {
-                file: entry.file_path.clone(),
-                span: Span::new(d.meta.span.start, d.ret.span().end),
-            })
+            super::intern::RequirementSource::new(
+                &entry.file_path,
+                Span::new(d.meta.span.start, d.ret.span().end),
+            )
         });
     // Empty value groups synthesize a Unit domain without a written type span.
     // Its explanation belongs to the real header, never to caller offsets in
@@ -813,7 +821,7 @@ where
     };
     let synth = synth.with_canonical_identity();
     Synth {
-        ty: synth.ty.with_requirement_source(source),
+        ty: synth.ty.with_callable_signature(source, &d.name),
         ..synth
     }
 }
@@ -896,7 +904,7 @@ where
     P: crate::ast::Phase + Clone,
 {
     let payload = clone_with_span(&d.payload, span);
-    newtype_member_scheme_with_payload(d, member, nominal_segments, payload, span)
+    newtype_member_scheme_with_payload(d, member, nominal_segments, payload, span, 0)
 }
 
 /// Build a member scheme from a payload whose paths are still written in its
@@ -918,10 +926,12 @@ where
         d,
         member,
         nominal_segments,
-        declaring_module,
+        Some(declaring_module),
         package,
         span,
-        crate::pass::resolve::qualify_contract_type_in_module,
+        |ty, locals| {
+            crate::pass::resolve::qualify_contract_type_in_module(ty, declaring_module, locals)
+        },
     )
 }
 
@@ -937,10 +947,16 @@ pub(crate) fn newtype_member_scheme_in_routed_module(
         d,
         member,
         nominal_segments,
-        declaring_module,
+        None,
         package,
         span,
-        crate::pass::resolve::qualify_routed_contract_type_in_module,
+        |ty, locals| {
+            crate::pass::resolve::qualify_routed_contract_type_in_module(
+                ty,
+                declaring_module,
+                locals,
+            )
+        },
     )
 }
 
@@ -948,12 +964,11 @@ fn newtype_member_scheme_in_module_with<P>(
     d: &crate::ast::Newtype<P>,
     member: &str,
     nominal_segments: &[crate::ast::PathSegment],
-    declaring_module: &crate::ast::Module<P>,
+    source_module: Option<&crate::ast::Module<P>>,
     package: Option<&crate::pass::resolve::Package<P>>,
     span: Span,
     qualify: impl Fn(
         &crate::ast::Type<P>,
-        &crate::ast::Module<P>,
         &std::collections::HashMap<String, crate::ast::Kind>,
     ) -> crate::ast::Type<P>,
 ) -> Result<Synth<P>, Error>
@@ -967,20 +982,58 @@ where
     for tp in d.type_params.iter().chain(d.existential_params.iter()) {
         locals.insert(tp.name.clone(), tp.effective_kind());
     }
-    let payload = qualify(
-        &clone_with_span(&d.payload, span),
-        declaring_module,
-        &locals,
-    );
-    let synth = newtype_member_scheme_with_payload(d, member, nominal_segments, payload, span)?;
-    let inferred_type_arg_suffix = synth.inferred_type_arg_suffix;
+    let payload = qualify(&clone_with_span(&d.payload, span), &locals);
+    // Only the leading parameters come from the declaration. The payload
+    // may return a scheme of its own, and a projector can introduce a
+    // synthetic result binder. Neither belongs to the newtype header.
+    let written = member_type_params(d, member)
+        .take_while(|p| {
+            p.written_name().is_some()
+                && d.name_span.start < d.name_span.end
+                && d.name_span.end <= p.span.start
+                && p.span.start < p.span.end
+        })
+        .count();
+    let source = source_module
+        .filter(|_| written != 0)
+        .and_then(|module| package?.module(&module.path.segments.join("/")))
+        .map(|entry| super::intern::RequirementSource::new(&entry.file_path, d.name_span));
+    let synth = newtype_member_scheme_with_payload(
+        d,
+        member,
+        nominal_segments,
+        payload,
+        span,
+        if source.is_some() { written } else { 0 },
+    )?;
     let ty = super::aliases::follow_type_reexports_deep(synth.ty.as_type(), package);
-    Ok((if synth.is_scheme {
+    let mut result = if synth.is_scheme {
         Synth::canonical_complete_scheme(ty)
     } else {
         Synth::canonical_value(ty)
-    })
-    .with_inferred_type_arg_suffix(inferred_type_arg_suffix))
+    };
+    if let Some(source) = source {
+        result.ty = result.ty.with_declared_binders(
+            source,
+            &d.name,
+            written
+                .try_into()
+                .expect("binder count fits the source span"),
+        );
+    }
+    Ok(result.with_inferred_type_arg_suffix(synth.inferred_type_arg_suffix))
+}
+
+fn member_type_params<'a, P: crate::ast::Phase>(
+    d: &'a crate::ast::Newtype<P>,
+    member: &str,
+) -> impl Iterator<Item = &'a crate::ast::TypeParam> {
+    let extra = if member == d.constructor.name {
+        d.existential_params.as_slice()
+    } else {
+        &[]
+    };
+    d.type_params.iter().chain(extra)
 }
 
 fn newtype_member_scheme_with_payload<P>(
@@ -989,37 +1042,24 @@ fn newtype_member_scheme_with_payload<P>(
     nominal_segments: &[crate::ast::PathSegment],
     payload: crate::ast::Type<P>,
     span: Span,
+    written: usize,
 ) -> Result<Synth<P>, Error>
 where
     P: crate::ast::Phase + Clone,
 {
     let nominal = ty_nominal_segments::<P>(nominal_segments, &d.type_params, span);
+    let mut params: Vec<crate::ast::SignatureParam<P>> = member_type_params(d, member)
+        .enumerate()
+        .map(|(index, param)| {
+            let mut param = param.clone();
+            if index >= written {
+                param.span = span;
+            }
+            crate::ast::SignatureParam::Type(param)
+        })
+        .collect();
 
     if member == d.constructor.name {
-        // Constructor: existentials behave as additional inference-
-        // driven type-params at the call site; the result type carries
-        // only the universals.
-        let mut params: Vec<crate::ast::SignatureParam<P>> = d
-            .type_params
-            .iter()
-            .map(|tp_| {
-                crate::ast::SignatureParam::Type(crate::ast::TypeParam {
-                    presentation: tp_.presentation.clone(),
-                    name: tp_.name.clone(),
-                    span,
-                    kind: tp_.kind.clone(),
-                })
-            })
-            .collect();
-        for tp_ in &d.existential_params {
-            params.push(crate::ast::SignatureParam::Type(crate::ast::TypeParam {
-                presentation: tp_.presentation.clone(),
-                name: tp_.name.clone(),
-                span,
-                // Existential binders are kind-`*` only.
-                kind: None,
-            }));
-        }
         params.push(vp("payload", payload, span));
         let has_type_params = params
             .iter()
@@ -1042,23 +1082,8 @@ where
         ));
     }
 
-    // Projector
-    let universal_signature: Vec<crate::ast::SignatureParam<P>> = d
-        .type_params
-        .iter()
-        .map(|tp_| {
-            crate::ast::SignatureParam::Type(crate::ast::TypeParam {
-                presentation: tp_.presentation.clone(),
-                name: tp_.name.clone(),
-                span,
-                kind: tp_.kind.clone(),
-            })
-        })
-        .collect();
-
     if d.existential_params.is_empty() {
         // Direct-return form for non-existential newtypes.
-        let mut params = universal_signature;
         params.push(vp("value", nominal, span));
         let has_type_params = params
             .iter()
@@ -1118,7 +1143,6 @@ where
     };
 
     // Outer scheme: `[Universals] Name(Universals) -> CPSType`.
-    let mut params = universal_signature;
     params.push(vp("value", nominal, span));
     let has_type_params = params
         .iter()
@@ -1154,6 +1178,27 @@ where
         resolved = subst_type(&resolved, holes.subst);
     }
     super::InternedType::fresh_with_identity(resolved, expected.identity_is_canonical())
+        .preserving_requirement_from(&expected)
+}
+
+pub(super) fn lambda_needs_function<P: crate::ast::Phase>(
+    found: &crate::ast::Type<P>,
+) -> fn(&str) -> String {
+    if matches!(found, crate::ast::Type::Forall { .. }) {
+        |expected| {
+            format!(
+                "the expected type `{expected}` requires a type parameter here, but the lambda takes a value"
+            )
+        }
+    } else {
+        |expected| {
+            format!("a lambda requires a function type here, but the expected type is `{expected}`")
+        }
+    }
+}
+
+pub(super) fn lambda_needs_parameters(expected: &str) -> String {
+    format!("`fn` has no value parameters but the expected function takes `{expected}`")
 }
 
 fn check_planned_fn_shape_annotation<P>(
@@ -1172,10 +1217,11 @@ where
         annotation.plan.holes().is_empty(),
         "the Kio' header plan retained a source placeholder"
     );
+    let source = expected.requirement_source().map(AsRef::as_ref);
     if let Some(holes) = holes {
         let mut protected = binder_names.clone();
         protected.extend(holes.names.iter().cloned());
-        return unify_pattern_with_holes_state(
+        return unify_pattern_with_holes_source(
             expected.as_type(),
             annotation.plan.ty(),
             holes.names,
@@ -1185,15 +1231,17 @@ where
             &tcx.binder_alias_ctx(&protected),
             expected.identity_is_canonical(),
             annotation.plan.identity_is_canonical(),
+            source,
         );
     }
-    super::aliases::require_type_equiv_state(
+    super::aliases::require_type_equiv_state_with_source(
         annotation.plan.ty(),
         expected.as_type(),
         span,
         &tcx.binder_alias_ctx(binder_names),
         annotation.plan.identity_is_canonical(),
         expected.identity_is_canonical(),
+        source,
     )
 }
 
@@ -1235,6 +1283,8 @@ fn fn_shape_against_source_plan<P>(
 where
     P: TyperPhase + crate::ast::Phase + Clone,
 {
+    use super::intern::RequirementSource;
+    let mut origin = expected.requirement_source().cloned();
     let mut expected_layer = expected.clone();
     let mut binder_names = ambient_binders.clone();
     let mut value_param_types = Vec::new();
@@ -1322,13 +1372,13 @@ where
                     ..
                 } = unfolded
                 else {
-                    return Err(Error::type_(
+                    return Err(super::requalify::error_with_type(
                         fn_span,
-                        format!(
-                            "lambda expression used where a function type was expected, but \
-                             the expected type is `{}`",
-                            display_type(&expected_layer)
-                        ),
+                        tcx.env.module,
+                        &binder_names,
+                        expected_layer.as_type(),
+                        expected_layer.identity_is_canonical(),
+                        lambda_needs_function(&unfolded),
                     ));
                 };
                 let param_ty = super::InternedType::fresh_with_identity(*param_ty, canonical);
@@ -1358,15 +1408,21 @@ where
                         crate::ast::Type::Unit { .. }
                     )
                 {
-                    return Err(Error::type_(
+                    return Err(super::requalify::error_with_type(
                         fn_span,
-                        format!(
-                            "`fn` has no value parameters but the expected function takes `{}`",
-                            display_type(param_ty.as_type())
-                        ),
+                        tcx.env.module,
+                        &binder_names,
+                        param_ty.as_type(),
+                        param_ty.identity_is_canonical(),
+                        lambda_needs_parameters,
                     ));
                 }
-                for (param, ty) in value_params.iter().zip(&collected) {
+                let mut param_origin = RequirementSource::take_parameter(&mut origin);
+                for (index, (param, ty)) in value_params.iter().zip(collected).enumerate() {
+                    let ty = ty.with_requirement_source(RequirementSource::take_argument(
+                        &mut param_origin,
+                        index + 1 == value_params.len(),
+                    ));
                     let slot = plan
                         .value_slots
                         .get(source_value_index)
@@ -1375,22 +1431,23 @@ where
                     if let Some(annotation) = &slot.annotation {
                         check_planned_fn_shape_annotation(
                             annotation,
-                            ty,
+                            &ty,
                             param.meta.span,
                             &binder_names,
                             holes.as_mut(),
                             tcx,
                         )?;
                     }
+                    value_param_types.push(ty);
                     source_value_index += 1;
                 }
-                value_param_types.extend(collected);
                 expected_layer = super::InternedType::fresh_with_identity(*ret_ty, canonical);
             }
         }
     }
 
-    expected_layer = normalize_fn_shape_expected(expected_layer, holes.as_ref());
+    expected_layer =
+        normalize_fn_shape_expected(expected_layer, holes.as_ref()).with_requirement_source(origin);
     if let Some(planned) = &plan.return_annotation {
         check_planned_fn_shape_annotation(
             planned,
@@ -1573,10 +1630,10 @@ where
                                     inferred_param_types[index].is_none(),
                                     "an immediate-call parameter hole overrode a written annotation"
                                 );
-                                super::InternedType::fresh_with_identity(
+                                tcx.written_requirement(super::InternedType::fresh_with_identity(
                                     annotation.plan.ty().clone(),
                                     annotation.plan.identity_is_canonical(),
-                                )
+                                ),annotation.written.span())
                             }
                         };
                         tcx.push_value_interned(param.name.clone(), ty.clone());
@@ -1600,9 +1657,12 @@ where
                     "Kio' admitted a source annotation placeholder"
                 );
                 <P::Typer as Typer<P>>::check_value_against(body, annotation.plan.ty(), tcx)?;
-                super::InternedType::fresh_with_identity(
-                    annotation.plan.ty().clone(),
-                    annotation.plan.identity_is_canonical(),
+                tcx.written_requirement(
+                    super::InternedType::fresh_with_identity(
+                        annotation.plan.ty().clone(),
+                        annotation.plan.identity_is_canonical(),
+                    ),
+                    annotation.written.span(),
                 )
             }
             None => synth_value_type(<P::Typer as Typer<P>>::synth_expr(body, tcx)?)?,
@@ -1632,12 +1692,12 @@ where
     }
     let ty = build_fn_type_from_body_type(sig, body_ty, &value_param_types, full.span(), tcx);
     if !sig.has_value_group() {
-        super::types::compute_checked_kind(&ty, full.span(), tcx)?;
+        super::types::compute_checked_kind(ty.as_type(), full.span(), tcx)?;
     }
     for (index, ty) in value_param_types.iter().enumerate() {
         <P::Typer as Typer<P>>::record_fn_param_type(full.site(), index, ty.clone(), tcx);
     }
-    Ok(Synth::canonical_value(ty))
+    Ok(Synth::value_interned(ty))
 }
 
 /// Build the exact anonymous-function type after its body has completed.
@@ -1649,7 +1709,7 @@ pub(crate) fn build_fn_type_from_body_type<P>(
     value_param_types: &[super::InternedType<P>],
     fn_span: Span,
     tcx: &TypeCtx<'_, '_, P>,
-) -> crate::ast::Type<P>
+) -> super::InternedType<P>
 where
     P: TyperPhase + crate::ast::Phase + Clone,
 {
@@ -1694,13 +1754,64 @@ where
     debug_assert!(value_iter.next().is_none());
     let resolved_sig = crate::ast::Signature::from_parts(resolved_params, sig.groups.clone());
     let alias_ctx = tcx.binder_alias_ctx(&binder_names);
+    let origin = tcx
+        .written_requirement_source(&tcx.env.module_path, fn_span)
+        .map(|parent| {
+            use std::sync::Arc;
+            let parent = Arc::new(parent);
+            // Follow the same right fold as synth_scheme_from_signature. The
+            // canonical parameter type can contain spans in an alias owner's
+            // file. Only the written annotation belongs to this lambda.
+            let mut current = body_ty
+                .requirement_source()
+                .cloned()
+                .unwrap_or_else(|| parent.clone());
+            let mut types = value_param_types.iter().rev();
+            for group in sig.canonical_group_refs().rev() {
+                let crate::ast::SignatureGroupRef::Value(params) = group else {
+                    continue;
+                };
+                let mut domain = None;
+                for param in params.iter().rev() {
+                    let crate::ast::SignatureParam::Value(vp) = param else {
+                        unreachable!("value group contains only value parameters")
+                    };
+                    let inferred = types
+                        .next()
+                        .expect("parameter types follow signature order");
+                    let here = match &vp.ty {
+                        Some(written) if !matches!(written, crate::ast::Type::Infer { .. }) => {
+                            parent.at_written_span(written.span())
+                        }
+                        _ => inferred
+                            .requirement_source()
+                            .cloned()
+                            .unwrap_or_else(|| parent.at_written_span(vp.meta.span)),
+                    };
+                    domain = Some(match domain {
+                        None => here,
+                        Some(tail) => parent.split_origin(Some(here), Some(tail)),
+                    });
+                }
+                current = parent.split_origin(domain, Some(current));
+            }
+            if sig.canonical_group_refs().next().is_none() {
+                current = parent.split_origin(None, Some(current));
+            }
+            current
+        });
     let body_ty = super::aliases::canonicalize_for_comparison(
         body_ty.as_type(),
         &alias_ctx,
         body_ty.identity_is_canonical(),
     )
     .0;
-    crate::ast::Type::synth_scheme_from_signature(&resolved_sig, body_ty, fn_span)
+    super::InternedType::fresh_canonical(crate::ast::Type::synth_scheme_from_signature(
+        &resolved_sig,
+        body_ty,
+        fn_span,
+    ))
+    .with_requirement_source(origin)
 }
 
 // =========================================================================
@@ -1746,6 +1857,13 @@ where
     annotation.is_none_or(|ty| matches!(ty, crate::ast::Type::Infer { .. }))
 }
 
+pub(super) fn discarded_value_message(found: &str) -> String {
+    format!(
+        "discarded expression has type `{found}`; expression statements must have type `.`. \
+         Bind the result with `let _ = e;` to discard it deliberately, or `let x = e;` to use it"
+    )
+}
+
 pub(crate) fn statement_type_is_unit<P>(
     ty: &super::InternedType<P>,
     tcx: &TypeCtx<'_, '_, P>,
@@ -1787,14 +1905,13 @@ where
 {
     let value_concrete = <P::Typer as Typer<P>>::synth_expr(value, tcx)?.into_mono_interned()?;
     if !statement_type_is_unit(&value_concrete, tcx) {
-        return Err(Error::type_(
+        return Err(super::requalify::error_with_type(
             value.span(),
-            format!(
-                "discarded expression has type `{}`; expression statements must have type `.`. \
-                 Bind the result with `let _ = e;` to discard it deliberately, or `let x = e;` \
-                 to use it",
-                display_type(value_concrete.as_type())
-            ),
+            tcx.env.module,
+            &tcx.in_scope_type_param_binders(),
+            value_concrete.as_type(),
+            value_concrete.identity_is_canonical(),
+            discarded_value_message,
         ));
     }
     <P::Typer as Typer<P>>::synth_expr(body, tcx)
@@ -2576,6 +2693,23 @@ fn integer_requires_point(
     error
 }
 
+fn publish_literal<'m, P>(
+    site: crate::ast::ExpressionSite,
+    annotation: Option<&crate::ast::Type<P>>,
+    resolved: super::LiteralResolution<P>,
+    tcx: &mut TypeCtx<'m, '_, P>,
+) -> super::InternedType<P>
+where
+    P: TyperPhase + Clone,
+{
+    if let Some(written) = annotation {
+        super::types::publish_validated_type_binders(written, tcx);
+    }
+    let ty = resolved.ty.clone();
+    <P::Typer as Typer<P>>::record_literal_resolution(site, resolved, tcx);
+    ty
+}
+
 /// Synthesize an explicitly annotated literal. An unannotated literal needs
 /// a usable expected type through `resolve_literal_against`; Prime literals
 /// carry explicit annotations and use the annotation checker directly.
@@ -2591,9 +2725,7 @@ where
 {
     let span = site.span;
     let resolved = synth_literal_unrecorded(shape, annotation, span, numeric, tcx)?;
-    let ty = resolved.ty.clone();
-    <P::Typer as Typer<P>>::record_literal_resolution(site, resolved, tcx);
-    Ok(ty)
+    Ok(publish_literal(site, annotation, resolved, tcx))
 }
 
 /// Resolve a literal in synthesis mode without publishing its selected host
@@ -2721,9 +2853,7 @@ where
 {
     let resolved =
         resolve_literal_against_unrecorded(shape, annotation, expected, site.span, numeric, tcx)?;
-    let ty = resolved.ty.clone();
-    <P::Typer as Typer<P>>::record_literal_resolution(site, resolved, tcx);
-    Ok(ty)
+    Ok(publish_literal(site, annotation, resolved, tcx))
 }
 
 pub(crate) fn resolve_literal_against_unrecorded<'m, P>(
@@ -2752,7 +2882,7 @@ where
         let mut error = integer_requires_point(span, numeric);
         if let Some(source) = expected.requirement_source() {
             error = error.with_secondary_in_file(
-                &source.file,
+                source.file.as_ref(),
                 source.span,
                 "a floating-point type is required here",
             );
@@ -2765,13 +2895,19 @@ where
         return Ok(annotated_literal_resolution(expected.clone(), identity)
             .with_numeric_value(check_numeric_value(role, span, numeric)?));
     }
-    Err(Error::type_(
+    Err(super::requalify::error_with_type(
         span,
-        format!(
-            "this {} literal cannot have the expected type `{}`: it requires an admitting role-bearing host type",
-            literal_shape_noun(shape),
-            super::display_type(expected.as_type()),
-        ),
+        tcx.env.module,
+        &tcx.in_scope_type_param_binders(),
+        expected.as_type(),
+        expected.identity_is_canonical(),
+        |shown| {
+            format!(
+                "this {} literal cannot have the expected type `{}`: it requires an admitting role-bearing host type",
+                literal_shape_noun(shape),
+                shown
+            )
+        },
     ))
 }
 
@@ -3596,12 +3732,18 @@ where
     {
         Ok(())
     } else {
-        Err(Error::type_(
+        Err(super::requalify::error_with_type(
             span,
-            format!(
-                "this intrinsic requires a concrete `role(bool)` host type; found `{}`",
-                display_type(ty.as_type()),
-            ),
+            tcx.env.module,
+            &tcx.in_scope_type_param_binders(),
+            ty.as_type(),
+            ty.identity_is_canonical(),
+            |shown| {
+                format!(
+                    "this intrinsic requires a concrete `role(bool)` host type; found `{}`",
+                    shown
+                )
+            },
         ))
     }
 }
@@ -3617,30 +3759,89 @@ pub(crate) fn specialize_boolean_intrinsic_from_expected<P>(
 where
     P: TyperPhase + crate::ast::Phase + Clone,
 {
+    let condition = boolean_carrier_from_slot(name, expected, tcx)
+        .ok_or_else(|| unspecialized_intrinsic_error(span))?;
+    let specialized = specialize_boolean_intrinsic(name, &condition, span);
+    super::aliases::require_interned_type_equiv(
+        &specialized.ty,
+        expected,
+        span,
+        &tcx.binder_alias_ctx(&tcx.in_scope_type_param_binders()),
+    )?;
+    Ok((specialized, condition))
+}
+
+// A call may know the carrier before it knows the full result type.
+// The caller must still check the complete specialized signature.
+pub(super) fn boolean_carrier_from_slot<P>(
+    name: &str,
+    expected: &super::InternedType<P>,
+    tcx: &TypeCtx<'_, '_, P>,
+) -> Option<super::InternedType<P>>
+where
+    P: TyperPhase + crate::ast::Phase + Clone,
+{
     let mut bound = tcx.in_scope_type_param_binders();
-    let (mut head, canonical) = super::aliases::unfold_and_qualify_state(
+    let (mut head, mut canonical) = super::aliases::unfold_and_qualify_state(
         expected.as_type(),
         &tcx.binder_alias_ctx(&bound),
         expected.identity_is_canonical(),
     );
     while let crate::ast::Type::Forall { param, body, .. } = head {
         bound.insert(param.name);
-        head = *body;
+        (head, canonical) = super::aliases::unfold_and_qualify_state(
+            &body,
+            &tcx.binder_alias_ctx(&bound),
+            canonical,
+        );
     }
-    let crate::ast::Type::Function { param, .. } = head else {
-        return Err(unspecialized_intrinsic_error(span));
+    let crate::ast::Type::Function { param, ret, .. } = head else {
+        return None;
     };
-    let arity = if name == "__if_then_else__" { 3 } else { 2 };
-    let condition = crate::ast::Type::right_spine_take(&param, arity)[0];
-    if !tcx
-        .env
-        .role_type_identity_in(condition, canonical, &tcx.binder_alias_ctx(&bound))
-        .is_some_and(|(role, _)| role == crate::ast::Role::Bool)
-    {
-        return Err(unspecialized_intrinsic_error(span));
+    let aliases = tcx.binder_alias_ctx(&bound);
+    let carrier = |ty: &crate::ast::Type<P>, canonical| {
+        (!super::types::type_contains_goal(ty)
+            && tcx
+                .env
+                .role_type_identity_in(ty, canonical, &aliases)
+                .is_some_and(|(role, _)| role == crate::ast::Role::Bool))
+        .then(|| super::InternedType::fresh_with_identity(ty.clone(), canonical))
+    };
+    // AND and OR have type (B & (. -> B)) -> B. Each occurrence
+    // supplies the same evidence. The conditional's branches and
+    // result have an independent type, so only its condition counts.
+    let (packet, packet_canonical) =
+        super::aliases::unfold_and_qualify_state(&param, &aliases, canonical);
+    let crate::ast::Type::Product { left, right, .. } = packet else {
+        return if name == "__if_then_else__" {
+            None
+        } else {
+            carrier(&ret, canonical)
+        };
+    };
+    let condition = carrier(&left, packet_canonical);
+    if condition.is_some() || name == "__if_then_else__" {
+        return condition;
     }
-    let condition = super::InternedType::fresh_with_identity(condition.clone(), canonical);
-    let scheme = intrinsic_scheme(name, span)
+    carrier(&ret, canonical).or_else(|| {
+        let (thunk, canonical) =
+            super::aliases::unfold_and_qualify_state(&right, &aliases, packet_canonical);
+        match thunk {
+            crate::ast::Type::Function { ret, .. } => carrier(&ret, canonical),
+            _ => None,
+        }
+    })
+}
+
+pub(super) fn specialize_boolean_intrinsic<P>(
+    name: &str,
+    condition: &super::InternedType<P>,
+    span: Span,
+) -> Synth<P>
+where
+    P: TyperPhase + crate::ast::Phase + Clone,
+{
+    let scheme = intrinsic_scheme::<P>(name, span)
         .expect("reserved Boolean intrinsic")
         .expect("structural scheme");
     let crate::ast::Type::Forall { param, body, .. } = scheme.ty.as_type() else {
@@ -3650,17 +3851,13 @@ where
         body,
         &HashMap::from([(param.name.clone(), condition.clone_type())]),
     );
-    let specialized = Synth::complete_scheme_interned(super::InternedType::fresh_with_identity(
-        specialized,
-        canonical,
-    ));
-    super::aliases::require_interned_type_equiv(
-        &specialized.ty,
-        expected,
-        span,
-        &tcx.binder_alias_ctx(&tcx.in_scope_type_param_binders()),
-    )?;
-    Ok((specialized, condition))
+    let ty =
+        super::InternedType::fresh_with_identity(specialized, condition.identity_is_canonical());
+    if matches!(ty.as_type(), crate::ast::Type::Forall { .. }) {
+        Synth::complete_scheme_interned(ty)
+    } else {
+        Synth::value_interned(ty)
+    }
 }
 
 #[cfg(test)]
@@ -3705,8 +3902,8 @@ mod tests {
                 let result = synth_env_fn_def_in_module(host, module, owner, caller);
                 let fallback = synth_env_fn_def(host, caller);
                 assert_eq!(
-                    display_type(result.ty.as_type()),
-                    display_type(fallback.ty.as_type())
+                    crate::pass::typecheck_core::display_type(result.ty.as_type()),
+                    crate::pass::typecheck_core::display_type(fallback.ty.as_type())
                 );
                 assert_eq!(result.complete_scheme, fallback.complete_scheme);
                 assert_eq!(
@@ -3718,7 +3915,7 @@ mod tests {
                 let source = result.ty.requirement_source();
                 assert_eq!(source.is_some(), owned);
                 if let Some(source) = source {
-                    assert_eq!(source.file, Path::new("provider.kio"));
+                    assert_eq!(source.file.as_ref(), Path::new("provider.kio"));
                     assert_eq!(source.span, header);
                 }
                 let mut ty = result.ty.as_type();
@@ -4023,7 +4220,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             crate::pretty::pretty_type(&specialize.ty),
-            "(__Comptime__ & __Checked_term__ & __Type__ & __Type__) -> (\n  __Checked_term__ | . | __Diagnostic_text__\n  )"
+            "(__Comptime__ & __Checked_term__ & __Type__ & __Type__) -> (\n  | __Checked_term__\n  | .\n  | __Diagnostic_text__\n  )"
         );
     }
 }

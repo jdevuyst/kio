@@ -31,6 +31,51 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
     if failures > 0 {
         return Err(format!("{failures} failed Prime comparisons").into());
     }
+    // Both payload inspection and call planning can visit aliases before
+    // the declaration checker diagnoses a kind mismatch.
+    for (name, body) in [
+        ("unit", "type { Bad[T]: T & Use[.] { mk; get } }"),
+        ("bottom", "type { Bad: Use[!] { mk; get } }"),
+        (
+            "product",
+            "type Wrap[*G] = Use[G]; type { Bad: Wrap[. & .] { mk; get } }",
+        ),
+        (
+            "function",
+            "type Empty = . -> .; type { Bad: Use[Empty] { mk; get } }",
+        ),
+        ("forall", "type { Bad: Use[[T] T -> T] { mk; get } }"),
+        ("call", "fn f(x: Use[.]) { () } fn call() { f(()) }"),
+        (
+            "indirect",
+            "type Broken = Use[.]; fn f(x: Broken) { () } fn call() { f(()) }",
+        ),
+    ] {
+        let path = program(
+            w,
+            &format!("alias-kind-{name}"),
+            &format!("mod api;\ntype Use[*F] = F[.];\n{body}\n"),
+        )?;
+        for bin in [bins.full, bins.prime] {
+            observe(
+                bin,
+                &path,
+                CHECK,
+                14,
+                "",
+                &["error[type-error]", "has kind `*`", "kind-`*→*`"],
+            )?;
+        }
+    }
+    let valid = program(
+        w,
+        "alias-kind-partial",
+        "mod api;\ntype Use[*F] = F[.];\n\
+         type { Pair[A][B]: A & B { mk; get } } type { Good[T]: T & Use[Pair[T]] { mk; get } }\n",
+    )?;
+    for bin in [bins.full, bins.prime] {
+        observe(bin, &valid, CHECK, 0, "", &[])?;
+    }
     for side in ["left", "right"] {
         let dir = cases.join(format!("sum-{side}"));
         let file = dir.join("api.kio");

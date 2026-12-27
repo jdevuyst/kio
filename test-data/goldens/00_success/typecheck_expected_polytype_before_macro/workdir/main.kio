@@ -7,8 +7,9 @@ type Poly = [A] A -> A;
 fn keep[T](value: T) -> T { value }
 
 pure fn expand(ct: __Comptime__, fills: __Fill_ctx__, target: __Type__, callback: __Checked_term__) ->
-  __Checked_term__ & __Fill_ctx__
-   {
+  & __Checked_term__
+  & __Fill_ctx__
+  {
   let _view = __type_view__(ct, target);
   (__term_call__(ct, __term_type__(ct, callback), callback, __term_unit__(ct)), fills);
 }

@@ -12,18 +12,22 @@ pub type { Echo: . { pub mk; pub get } }
 
 pub type { Foxtrot: . { pub mk; pub get } }
 
-host fn product(value: Alpha & Bravo & Charlie & Delta & Echo) -> & Alpha
-& Bravo
-& Charlie
-& Delta
-& Echo;
+host fn product(value: Alpha & Bravo & Charlie & Delta & Echo) ->
+  & Alpha
+  & Bravo
+  & Charlie
+  & Delta
+  & Echo
+  ;
 
-host fn sum(value: Alpha | Bravo | Charlie | Delta | Echo | Foxtrot) -> | Alpha
-| Bravo
-| Charlie
-| Delta
-| Echo
-| Foxtrot;
+host fn sum(value: Alpha | Bravo | Charlie | Delta | Echo | Foxtrot) ->
+  | Alpha
+  | Bravo
+  | Charlie
+  | Delta
+  | Echo
+  | Foxtrot
+  ;
 
 host fn short(value: [A] A -> A);
 

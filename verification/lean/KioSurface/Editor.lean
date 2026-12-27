@@ -94,6 +94,28 @@ theorem all_bindings {sites : List Site} (resolved : ∀ s ∈ sites, ∃ k, Sit
   obtain ⟨k, original⟩ := resolved s member
   exact ((preserves_iff original).mpr (safe s member k original)).trans original.symm
 
+/-- A recursive header ties together one type parameter in each member.
+    Resolution still gives each declaration its own key. -/
+def groupNames (names : Names) (keys : List Nat) (fresh : String) : Names :=
+  fun i => if i ∈ keys then fresh else names i
+
+def groupWord (names : Names) (keys : List Nat) (fresh : String) (s : Site) :=
+  match s.resolve names with
+  | some k => if k ∈ keys then fresh else s.text
+  | none => s.text
+
+theorem group_bindings {sites : List Site} (resolved : ∀ s ∈ sites, ∃ k, Site.resolve s names = some k)
+    (safe : ∀ s ∈ sites, ∀ k, Site.resolve s names = some k →
+      clear (groupNames names keys fresh) k (groupWord names keys fresh s) s.scope) :
+    ∀ s ∈ sites, lookup (groupNames names keys fresh) (groupWord names keys fresh s) s.scope =
+      s.resolve names := by
+  intro s included
+  obtain ⟨k, original⟩ := resolved s included
+  have seen := member original
+  have old := ((selects seen).mp original).1
+  rw [original, selects seen]
+  exact ⟨by simp [groupNames, groupWord, original, old], safe s included k original⟩
+
 /- Scalar boundaries on a single line. Use positive weights for byte
     offsets or UTF-16 columns. No cut is allowed inside a scalar. -/
 namespace Ranges

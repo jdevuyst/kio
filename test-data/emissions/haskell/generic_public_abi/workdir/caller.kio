@@ -18,5 +18,8 @@ pub fn qualified_nodes() -> trees.Node & other.Node {
 }
 
 pub fn qualified_node_payloads(left: trees.Node, right: other.Node) ->
-  (. | trees.Node) & (. | other.Node)
-   { __pair__[. | trees.Node][. | other.Node](trees.Node.get(left), other.Node.get(right)) }
+  & (. | trees.Node)
+  & (. | other.Node)
+  {
+  __pair__[. | trees.Node][. | other.Node](trees.Node.get(left), other.Node.get(right));
+}

@@ -233,7 +233,7 @@ where
     }
 }
 
-fn enter_signature<P, V>(visitor: &mut V, sig: &mut Signature<P>, scope: Span)
+pub(crate) fn enter_signature<P, V>(visitor: &mut V, sig: &mut Signature<P>, scope: Span)
 where
     P: ExpressionVisitPhase,
     V: TypecheckVisitMut<P> + ?Sized,
@@ -255,7 +255,7 @@ where
     }
 }
 
-fn exit_signature<P, V>(visitor: &mut V, sig: &mut Signature<P>, scope: Span)
+pub(crate) fn exit_signature<P, V>(visitor: &mut V, sig: &mut Signature<P>, scope: Span)
 where
     P: ExpressionVisitPhase,
     V: TypecheckVisitMut<P> + ?Sized,

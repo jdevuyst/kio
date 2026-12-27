@@ -1,0 +1,8 @@
+mod main;
+
+type Drop[X] = .;
+
+rec {
+  type { A: B -> . { mk; get } };
+  type { B: Drop[A] { mk; get } };
+}

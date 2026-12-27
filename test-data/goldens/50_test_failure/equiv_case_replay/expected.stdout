@@ -1,0 +1,5 @@
+  fail equiv `split` in b: arms split into 2 normal-form groups
+    group A (arms 1): case __param_s__ { left(__case_l_n0__) -> __right__(__case_l_n0__), right(__case_r_n1__) -> __left__(__case_r_n1__) }
+    group B (arms 2): __param_s__
+
+result: 1/1 equiv block failed

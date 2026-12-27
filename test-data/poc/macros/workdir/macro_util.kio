@@ -1213,12 +1213,16 @@ pure fn dnf_product_emitter (
     let right_value = __intrinsic_snd__(ct, source, value);
     left_emit (
       , left_value
-      , .(left_branch: __Type__, left_branch_value: __Checked_term__) -> & Comptime_bool
-        & __Checked_term__ {
+      , .(left_branch: __Type__, left_branch_value: __Checked_term__) ->
+          & Comptime_bool
+          & __Checked_term__
+          {
           right_emit (
             , right_value
-            , .(right_branch: __Type__, right_branch_value: __Checked_term__) -> & Comptime_bool
-              & __Checked_term__ {
+            , .(right_branch: __Type__, right_branch_value: __Checked_term__) ->
+                & Comptime_bool
+                & __Checked_term__
+                {
                 mapper (
                   , combine_dnf_branch_type(ct, left_branch, right_branch)
                   , combine_dnf_branch_value (
@@ -1355,8 +1359,12 @@ pub pure fn dnf_eliminate (
         , source
         , result_type
         , value
-        , .(branch_type: __Type__, branch_value: __Checked_term__) -> & Comptime_bool
-          & __Checked_term__ { (__.f__(ct), branch(branch_type, branch_value)) }
+        , .(branch_type: __Type__, branch_value: __Checked_term__) ->
+            & Comptime_bool
+            & __Checked_term__
+            {
+            (__.f__(ct), branch(branch_type, branch_value));
+          }
         )
     );
 }
@@ -2231,8 +2239,9 @@ pub pure fn pick_first_slot (
 
 /// Infers the first available type from a product value.
 pub pure fn first_product_type(ct: __Comptime__, source: __Type__, _value: __Checked_term__) ->
-  __Type__ | .
-   {
+  | __Type__
+  | .
+  {
   __either__[.][__Type__ & Type_list][__Type__ | .] (
     , Type_list.get(product_spine(ct, source))
     , .(_empty: .) -> __Type__ | . { __right__[__Type__][.](()) }
@@ -2244,8 +2253,9 @@ pub pure fn first_product_type(ct: __Comptime__, source: __Type__, _value: __Che
 
 /// Infers the first available type from a sum value.
 pub pure fn first_sum_type(ct: __Comptime__, source: __Type__, _value: __Checked_term__) ->
-  __Type__ | .
-   {
+  | __Type__
+  | .
+  {
   __either__[.][__Type__ & Type_list][__Type__ | .] (
     , Type_list.get(sum_spine(ct, source))
     , .(_empty: .) -> __Type__ | . { __right__[__Type__][.](()) }
