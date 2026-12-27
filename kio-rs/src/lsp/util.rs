@@ -158,6 +158,28 @@ fn decode_hex_digit(byte: u8) -> Option<u8> {
     }
 }
 
+/// A URI produced by the analysis already identifies its file. Rechecking
+/// the live filesystem could redirect a request into a different module.
+pub(crate) fn analysis_path(
+    uri: &Uri,
+    analysis: &crate::cmd::check::LspAnalysis,
+) -> Option<PathBuf> {
+    let path = uri_to_path(uri)?;
+    if analysis.sources.contains_key(&path) {
+        return Some(path);
+    }
+    // File URIs omit the verbatim prefix of canonical Windows paths.
+    #[cfg(windows)]
+    if let Some(found) = analysis
+        .sources
+        .keys()
+        .find(|p| super::diagnostics::path_to_uri(p, Path::new(".")).as_ref() == Some(uri))
+    {
+        return Some(found.clone());
+    }
+    uri_to_source_path(uri)
+}
+
 pub(crate) fn uri_to_path(uri: &Uri) -> Option<PathBuf> {
     match file_uri_path(uri) {
         FileUriPath::Path(path) => Some(path),
@@ -189,13 +211,48 @@ pub(crate) fn filename_from_uri(uri: &Uri) -> String {
         .to_owned()
 }
 
-/// Convert a `file:` URI to the canonical analysis/overlay identity. A
+/// Resolve the package root and parent directories, preserving the name
+/// the walker uses for a linked source file.
+pub(crate) fn source_identity(path: &Path) -> std::io::Result<super::snapshot::SourceIdentity> {
+    let resolved = path.canonicalize()?;
+    if path.is_symlink()
+        && let Some(name) = path.file_name()
+    {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        return Ok(super::snapshot::SourceIdentity {
+            path: parent.canonicalize()?.join(name),
+            link_target: Some(resolved),
+        });
+    }
+    Ok(resolved.into())
+}
+
+pub(crate) fn uri_to_source(uri: &Uri) -> Option<super::snapshot::SourceIdentity> {
+    let raw = uri_to_path(uri)?;
+    source_identity(&raw)
+        .ok()
+        .or_else(|| uri_to_canonical(uri).map(Into::into))
+}
+
+pub(crate) fn uri_to_source_path(uri: &Uri) -> Option<PathBuf> {
+    Some(uri_to_source(uri)?.path)
+}
+
+/// Convert a `file:` URI to its physical target. A
 /// nonexistent file weak-canonicalizes its nearest existing ancestor and
 /// retains the missing suffix, so unsaved and newly created editor buffers
 /// share the provider identity derived below a symlinked source root.
 pub fn uri_to_canonical(uri: &Uri) -> Option<PathBuf> {
     let raw = uri_to_path(uri)?;
     Some(crate::package_collection::canonicalize_with_missing_suffix(&raw).unwrap_or(raw))
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static CURSOR_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Find the smallest (innermost) span among those whose byte range
@@ -210,6 +267,8 @@ pub fn smallest_containing_span<'a, T>(
     byte_offset: u32,
     entries: impl Iterator<Item = (Span, &'a T)>,
 ) -> Option<(Span, &'a T)> {
+    #[cfg(test)]
+    CURSOR_SEARCHES.set(CURSOR_SEARCHES.get() + 1);
     entries
         // A zero-width span covers no source text, so nothing the user can put
         // a cursor on belongs to it. Lowering passes mint generated nodes with

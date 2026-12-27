@@ -59,14 +59,14 @@ fn wrapper(subject: &Subject, expr: &str) -> Result<String> {
         "overlay.insert(module_file.clone(), ordinary_wrap.source.clone());",
         "overlay = ordinary_wrap;",
     )?;
-    let analysis = "analyze_root_typed_with_overlay(root, &overlay)";
+    let analysis = "analyze_prompt_expression(root, &overlay, &module_file)";
     if retry.matches(analysis).count() != 2 {
         return Err("review purity analyses".into());
     }
     retry = retry.replace(analysis, "(if overlay { pure } else { ordinary })");
     retry = once(
         &retry,
-        "ordinary_wrap.classify_failure(&failure, &module_file, session)",
+        "ordinary_wrap.classify_failure(&failure, &module_file, prompt)",
         "failure",
     )?;
     let proof = once(
@@ -121,19 +121,21 @@ fn session(subject: &Subject, expr: &str) -> Result<String> {
     )?
     .to_owned();
     for (old, new) in [
+        ("session.detect_source_changes().is_empty()", "unchanged"),
         ("session.refreshed()", "analysis"),
+        (
+            "let candidate = replacement.as_ref().unwrap_or(session);",
+            "let candidate = replacement.unwrap_or(*session);",
+        ),
         ("candidate.module_file(&key)", "target"),
         ("candidate.plan_load(&key)", "plan"),
-        (
-            "candidate.commit_load(&key, &staged);",
-            "candidate = staged;",
-        ),
+        ("session.commit_load(&key, &staged);", "*session = staged;"),
     ] {
         load = once(&load, old, new)?;
     }
     for (pattern, replacement) in [
         (
-            r"Err\(failure\) => \{\s*return format!\(.*?\n            \);\s*\}",
+            r"Err\(failure\) => \{\s*return format!\(.*?\n                \);\s*\}",
             "Err(_) => return false,",
         ),
         (
@@ -194,6 +196,8 @@ pub(super) fn check(subject: &Subject) -> Result {
                 "if target.is_none() {",
                 "if target.is_none() { *session = candidate;",
             ),
+            ("miss_save", "if unchanged {", "if true {"),
+            ("ignore_reuse", "if unchanged {", "if false {"),
             ("drop_refresh", "*session = next?;", "let _ = next?;"),
             ("stale_owner", "*via = owner;", "let _ = owner;"),
         ],

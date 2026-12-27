@@ -31,7 +31,7 @@ impl Report {
                 "--timings=modules" => View::Modules,
                 "--timings=macros" => View::Macros,
                 value if value.starts_with("--timings=") => {
-                    return Err("use --timings, --timings=modules or --timings=macros");
+                    return Err("expected --timings, --timings=modules or --timings=macros");
                 }
                 _ => {
                     rest.push(arg);
@@ -50,7 +50,7 @@ impl Report {
         Ok((result, rest))
     }
 
-    pub fn print(&self, root: &Path) {
+    pub fn print(&self, root: &Path, prime_only: bool) {
         use std::io::Write as _;
         let elapsed = self.start.elapsed();
         let canonical = root.canonicalize().ok();
@@ -60,6 +60,7 @@ impl Report {
                 data,
                 elapsed,
                 canonical.as_deref().unwrap_or(root),
+                prime_only,
             )
         });
         let _ = std::io::stderr().write_all(text.as_bytes());
@@ -76,7 +77,7 @@ fn time(duration: Duration) -> String {
     }
 }
 
-fn render(view: View, data: &Data, elapsed: Duration, root: &Path) -> String {
+fn render(view: View, data: &Data, elapsed: Duration, root: &Path, prime_only: bool) -> String {
     let mut out = format!("\nCheck timings  {} elapsed\n", time(elapsed));
     if let Some(session) = data.session {
         writeln!(out, "  Session start or connection  {}", time(session)).unwrap();
@@ -100,7 +101,11 @@ fn render(view: View, data: &Data, elapsed: Duration, root: &Path) -> String {
     for (name, duration) in &data.phases {
         writeln!(out, "  {name}  {}", time(*duration)).unwrap();
     }
-    writeln!(out, "  Work can overlap. Module times include macro work.").unwrap();
+    if prime_only {
+        out.push_str("  Work can overlap.\n");
+    } else {
+        out.push_str("  Work can overlap. Module times include macro work.\n");
+    }
     if data.syntax_reused != 0
         || data
             .modules
@@ -114,6 +119,12 @@ fn render(view: View, data: &Data, elapsed: Duration, root: &Path) -> String {
         out.push_str(".\n");
     }
     modules(&mut out, view, &data.modules, root);
+    if prime_only {
+        if view == View::Macros {
+            out.push_str("\nMacros  Kio′ has no macros.\n");
+        }
+        return out;
+    }
     macros(&mut out, view, data);
     if view != View::Macros {
         out.push_str("  Use --timings=macros for every macro and call site.\n");
@@ -353,5 +364,29 @@ impl<'a> ImportTiming<'a> {
             };
             data.modules.insert(module.file_path.clone(), status);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macro_advice_depends_on_the_language_even_when_no_calls_ran() {
+        let timings = |view, prime_only| {
+            render(
+                view,
+                &Data::default(),
+                Duration::ZERO,
+                Path::new("."),
+                prime_only,
+            )
+        };
+        for view in [View::Overview, View::Modules] {
+            assert!(!timings(view, true).contains("macro"));
+            assert!(timings(view, false).contains("--timings=macros"));
+        }
+        assert!(timings(View::Macros, true).contains("Kio′ has no macros"));
+        assert!(timings(View::Macros, false).contains("No calls processed"));
     }
 }

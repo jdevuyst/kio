@@ -2,6 +2,7 @@
 //! coordinates in the display are one-based Unicode scalar positions.
 use super::{Cursor, Document, Palette, printable};
 use crate::lsp::{diagnostics, positions::LineIndex};
+use crate::repl_core::highlight::{BracketEmphasis, bracket_emphasis_at_tokens};
 use crate::{
     path_display::report_path,
     tokens::{self, ClassifiedToken},
@@ -36,7 +37,7 @@ impl Page {
             lines.push(start..end);
             start += row.len() + 1;
         }
-        let colors = tokens::dump(text).unwrap_or_default();
+        let colors = tokens::display_prefix(text);
         Self {
             name: printable(&name),
             index: LineIndex::new(text),
@@ -131,7 +132,21 @@ impl Page {
     }
 
     pub fn row(&self, line: usize, palette: Palette, skip: usize, width: usize) -> String {
-        self.source_row(line, palette, skip, width, "")
+        self.source_row(line, palette, skip, width, "", &BracketEmphasis::default())
+    }
+
+    pub fn pair(&self, at: Cursor, palette: Palette) -> BracketEmphasis {
+        if palette == Palette::Plain {
+            return BracketEmphasis::default();
+        }
+        let Some((byte, _)) = self.line(at.line).char_indices().nth(at.column - 1) else {
+            return BracketEmphasis::default();
+        };
+        bracket_emphasis_at_tokens(
+            self.index.source(),
+            self.lines[at.line - 1].start + byte,
+            &self.colors,
+        )
     }
 
     pub fn source_row(
@@ -141,6 +156,7 @@ impl Page {
         skip: usize,
         width: usize,
         search: &str,
+        pair: &BracketEmphasis,
     ) -> String {
         let mut out = String::new();
         let start = self.lines[line - 1].start;
@@ -191,17 +207,23 @@ impl Page {
             {
                 token += 1;
             }
-            let style = self
-                .colors
-                .get(token)
-                .filter(|t| t.span.start as usize <= start + byte)
-                .and_then(|t| palette.style_for_kind(t.kind));
+            let style = pair.style_at(start + byte).or_else(|| {
+                let t = self
+                    .colors
+                    .get(token)
+                    .filter(|t| t.span.start as usize <= start + byte)?;
+                let spelling = self
+                    .index
+                    .source()
+                    .get(t.span.start as usize..t.span.end as usize)?;
+                palette.style_for_token(t.kind, spelling)
+            });
             let marked = if palette == Palette::Plain {
                 None
             } else if column + 1 < error_until {
-                Some("\x1b[58:5:1m")
+                Some(tokens::style::error_underline().sgr)
             } else if column + 1 < warning_until {
-                Some("\x1b[58:5:3m")
+                Some(tokens::style::WARNING_UNDERLINE)
             } else {
                 None
             };
@@ -214,10 +236,8 @@ impl Page {
                 if let Some(style) = style {
                     out.push_str(style);
                 }
-                if let Some(color) = marked {
-                    // Keep a line on terminals that ignore extended styles.
-                    out.push_str("\x1b[4m\x1b[4:3m");
-                    out.push_str(color);
+                if let Some(underline) = marked {
+                    out.push_str(underline);
                 }
                 if found {
                     out.push_str("\x1b[7m");
@@ -290,14 +310,15 @@ fn message(diagnostic: &Diagnostic) -> String {
     } else {
         "error"
     };
-    let code = match &diagnostic.code {
-        Some(NumberOrString::String(name)) => format!("[{name}]"),
-        Some(NumberOrString::Number(n)) => format!("[{n}]"),
-        None => String::new(),
-    };
-    format!(
-        "{kind}{code}  {}",
-        printable(&diagnostic.message).replace('\n', " ")
+    let code = diagnostic.code.as_ref().map(|code| match code {
+        NumberOrString::String(name) => name.clone(),
+        NumberOrString::Number(n) => n.to_string(),
+    });
+    crate::diagnostic::summary(
+        kind,
+        code.as_deref(),
+        &printable(&diagnostic.message).replace('\n', " "),
+        crate::diagnostic::ColorMode::Never,
     )
 }
 

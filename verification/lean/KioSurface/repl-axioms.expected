@@ -5,9 +5,13 @@
 'Kio.Repl.cycle' does not depend on any axioms
 'Kio.Repl.removal_closed' does not depend on any axioms
 'Kio.Repl.removal_maximal' depends on axioms: [propext, Quot.sound]
+'Kio.Repl.bound_projections' depends on axioms: [propext]
+'Kio.Repl.initializer_once' depends on axioms: [propext]
 'Kio.Repl.unaffected' does not depend on any axioms
 'Kio.Repl.recovery' does not depend on any axioms
 'Kio.Repl.visit_isolated' does not depend on any axioms
+'Kio.Repl.local_revision' does not depend on any axioms
+'Kio.Repl.saved_priority' depends on axioms: [propext, Quot.sound]
 'Kio.Repl.add' depends on axioms: [propext, Quot.sound]
 'Kio.Repl.unload' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Kio.Repl.safe_unload' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -4,15 +4,23 @@
 
 use super::{PositionIndex, ResolvedBinder, Type, TypeBinderScope};
 use crate::span::Span;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 type Position = (String, Span);
+
+#[derive(Debug, Clone)]
+struct ParameterPattern {
+    function: String,
+    label: String,
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct RefactoringFacts {
     complete: bool,
     conflicts: HashSet<Position>,
     public_callees: HashSet<Position>,
+    patterns: HashMap<PathBuf, HashMap<Span, ParameterPattern>>,
 }
 
 impl Default for RefactoringFacts {
@@ -21,6 +29,7 @@ impl Default for RefactoringFacts {
             complete: true,
             conflicts: HashSet::new(),
             public_callees: HashSet::new(),
+            patterns: HashMap::new(),
         }
     }
 }
@@ -95,6 +104,9 @@ impl PositionIndex {
             facts.complete &= incoming.complete;
             facts.conflicts.extend(incoming.conflicts);
             facts.public_callees.extend(incoming.public_callees);
+            for (owner, patterns) in incoming.patterns {
+                facts.patterns.entry(owner).or_default().extend(patterns);
+            }
         } else {
             // Even an empty unobserved shard may have removed earlier facts.
             // Only construction opts in; merging never upgrades coverage.
@@ -162,6 +174,47 @@ impl PositionIndex {
             | ResolvedBinder::NewtypeMember { .. } => Some((ty, scope, binder)),
             _ => None,
         }
+    }
+
+    /// Desugaring retains the outer parameter's span but replaces its
+    /// pattern with a product type. Keep only the spelling lost there.
+    pub(crate) fn record_signature_patterns(&mut self, owner: &Path, module: &crate::ast::Module) {
+        use crate::ast::Item;
+        let Some(facts) = &mut self.refactoring else {
+            return;
+        };
+        let mut record = |function: &str, sig: &crate::ast::Signature| {
+            for param in sig.value_params().filter(|p| p.pattern.is_some()) {
+                facts.patterns.entry(owner.to_owned()).or_default().insert(
+                    param.meta.span,
+                    ParameterPattern {
+                        function: function.to_owned(),
+                        label: crate::pretty::inline_value_param(param),
+                    },
+                );
+            }
+        };
+        for item in &module.items {
+            match item {
+                Item::FnDef(def) => record(&def.name, &def.sig),
+                Item::RecGroup(group, _) => {
+                    for member in &group.members {
+                        record(&member.name, &member.sig);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(crate) fn signature_pattern(
+        &self,
+        owner: &Path,
+        function: &str,
+        span: Span,
+    ) -> Option<&str> {
+        let pattern = self.refactoring.as_ref()?.patterns.get(owner)?.get(&span)?;
+        (pattern.function == function).then_some(pattern.label.as_str())
     }
 
     pub(crate) fn signature_callee_binder(

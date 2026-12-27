@@ -8,26 +8,10 @@
 //! [`crate::tokens::TokenKind`] per token, mapped here to an
 //! ANSI SGR colour.
 //!
-//! Highlighting is opt-in per call site via a [`Palette`]. The REPL
-//! builds one with [`Palette::detect`] at startup: [`Palette::TrueColor`]
-//! when the terminal advertises 24-bit colour via `$COLORTERM`,
-//! [`Palette::Ansi`] for a colour TTY without that advertisement, and
-//! [`Palette::Plain`] otherwise (non-TTY output — a pipe, a file, a CI
-//! capture — `$NO_COLOR`, or a dumb terminal). A plain palette emits
-//! the input verbatim, so call sites never branch on TTY-ness.
-//!
-//! Two colour palettes, one classifier. [`Palette::Ansi`] keeps the
-//! original small 8-colour mapping (legible on any colour terminal,
-//! the universal fallback). [`Palette::TrueColor`] un-collapses the
-//! classifier's finer kinds — declaration / control keywords and macro names
-//! get distinct hues, type names diverge from module paths, bracket
-//! and separator punctuation is de-emphasised rather than left
-//! uncoloured — using a One-Dark-derived 24-bit palette plus italic /
-//! underline attributes. Both share [`Palette::style_for_kind`], the
-//! single kind → SGR source the printed-output [`highlight`] and the
-//! REPL's live input-line highlighter both consult.
+//! Printed output and editable text share the same token styles. Only the
+//! highlighted pair at the cursor is specific to interactive displays.
 
-use crate::tokens::{ClassifiedToken, TokenKind, dump};
+use crate::tokens::{ClassifiedToken, TokenKind, display_prefix, style};
 
 /// ANSI SGR (Select Graphic Rendition) reset sequence. Closes every
 /// open colour / attribute run opened by a [`Palette`] escape; the
@@ -41,364 +25,70 @@ pub const RESET: &str = "\x1b[0m";
 /// Closed by [`RESET`] at the call site.
 pub const DIM: &str = "\x1b[2m";
 
-/// The bracket-match emphasis style: the matched pair, both halves,
-/// rendered in bold gold so the structure pops while the cursor sits
-/// on one of them. Used by the live input-line highlighter.
-pub const BRACKET_MATCH: &str = "\x1b[1m\x1b[38;2;229;192;123m";
+/// Highlight both ends using the user's foreground and background.
+pub const BRACKET_MATCH: &str = "\x1b[1;7m";
+/// Mark an unmatched bracket in bold red.
+pub const BRACKET_MISMATCH: &str = "\x1b[1;31m";
 
-/// The bracket-mismatch warning style: the cursor sits on a bracket
-/// with no matching partner (unbalanced input mid-edit), rendered in
-/// red so the imbalance is visible. Used by the live input-line
-/// highlighter.
-pub const BRACKET_MISMATCH: &str = "\x1b[1m\x1b[38;2;224;108;117m";
-
-/// A highlighting palette: a colour mapping, or the plain (no-op)
-/// palette.
-///
-/// `kio repl` picks the variant with [`Palette::detect`]. The plain
-/// palette makes [`highlight`] an identity function, so call sites
-/// never branch on TTY-ness themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Palette {
-    /// Emit 24-bit truecolor SGR escapes (`\x1b[38;2;R;G;Bm`) plus
-    /// italic / underline attributes around each classified token.
-    /// Chosen when the terminal advertises truecolor via `$COLORTERM`.
+    /// The browser REPL's fixed dark background.
     TrueColor,
-    /// Emit the standard 8-colour ANSI SGR escapes around each
-    /// classified token. The fallback for a colour TTY that does not
-    /// advertise truecolor.
+    /// Colors from the user's terminal theme.
     Ansi,
-    /// Emit the input verbatim — no escapes. Used for non-TTY output
-    /// and dumb terminals.
+    /// Preserve all text without color or emphasis.
     Plain,
 }
 
 impl Palette {
-    /// The truecolor palette.
     pub fn truecolor() -> Self {
-        Palette::TrueColor
+        Self::TrueColor
     }
-
-    /// The ANSI-colour palette.
     pub fn ansi() -> Self {
-        Palette::Ansi
+        Self::Ansi
     }
-
-    /// The plain (no-colour) palette.
     pub fn plain() -> Self {
-        Palette::Plain
+        Self::Plain
     }
 
-    /// Detect the right palette for the current process.
-    ///
-    /// - [`Palette::Plain`] when `stdout` is not a terminal, when
-    ///   `$NO_COLOR` is set, or when `$TERM` is `dumb`.
-    /// - [`Palette::TrueColor`] on a colour TTY whose `$COLORTERM`
-    ///   advertises 24-bit colour (`truecolor` or `24bit`).
-    /// - [`Palette::Ansi`] on any other colour TTY.
-    ///
-    /// Truecolor detection stays strict on `$COLORTERM`: a
-    /// false-negative degrades gracefully to the 8-colour palette,
-    /// whereas a false-positive would emit truecolor escapes a real
-    /// 8-colour terminal renders as garbage.
+    /// A terminal's RGB capability tells us nothing about its background.
     pub fn detect() -> Self {
-        Self::classify_env(
-            stdout_is_terminal(),
-            std::env::var_os("NO_COLOR").as_deref(),
-            std::env::var("TERM").map(|t| t == "dumb").unwrap_or(false),
-            terminal_advertises_truecolor(),
-        )
+        Self::from_mode(crate::diagnostic::ColorMode::for_stdout())
     }
 
-    /// The pure palette decision behind [`Palette::detect`], factored
-    /// out so it can be tested without a real TTY or mutating process
-    /// environment. `is_terminal` is stdout's TTY-ness, `no_color` the
-    /// `$NO_COLOR` value, `dumb` whether `$TERM` is `dumb`, and
-    /// `truecolor` whether `$COLORTERM` advertised 24-bit colour.
-    fn classify_env(
-        is_terminal: bool,
-        no_color: Option<&std::ffi::OsStr>,
-        dumb: bool,
-        truecolor: bool,
-    ) -> Self {
-        if crate::diagnostic::ColorMode::classify(is_terminal, no_color.is_some(), dumb)
-            == crate::diagnostic::ColorMode::Never
-        {
-            return Palette::Plain;
-        }
-        if truecolor {
-            Palette::TrueColor
-        } else {
-            Palette::Ansi
-        }
-    }
-
-    /// The full SGR escape sequence for a [`TokenKind`] under this
-    /// palette — colour plus any attribute codes (italic, underline)
-    /// — or `None` for kinds left uncoloured.
-    ///
-    /// This is the single source of truth for the kind → SGR mapping:
-    /// the printed-output [`highlight`] and the REPL's live input-line
-    /// highlighter both call it, so the two never drift. The returned
-    /// sequence is closed by [`RESET`] at each call site.
-    ///
-    /// `None` covers two cases. [`Palette::Plain`] returns `None` for
-    /// every kind (highlighting is a no-op). The colour palettes
-    /// return `None` for the kinds they leave at the terminal's
-    /// default foreground — plain identifiers, slots,
-    /// and (under [`Palette::Ansi`] only) bracket / separator
-    /// punctuation, matching the semantic-tokens provider's "not a
-    /// semantic token" set.
-    pub fn style_for_kind(self, kind: TokenKind) -> Option<&'static str> {
+    pub(crate) fn mode(self) -> crate::diagnostic::ColorMode {
         match self {
-            Palette::Plain => None,
-            Palette::Ansi => Self::ansi_style(kind),
-            Palette::TrueColor => Self::truecolor_style(kind),
+            Self::Plain => crate::diagnostic::ColorMode::Never,
+            _ => crate::diagnostic::ColorMode::Always,
         }
     }
 
-    /// The kind → [`nu_ansi_term::Style`] mapping for reedline's live
-    /// input-line highlighter, the structured-segment analogue of
-    /// [`style_for_kind`](Self::style_for_kind).
-    ///
-    /// reedline's [`Highlighter`](reedline::Highlighter) returns a
-    /// [`StyledText`](reedline::StyledText) — a list of
-    /// `(nu_ansi_term::Style, String)` segments — rather than a string
-    /// of embedded SGR escapes. The printed-output path keeps emitting
-    /// SGR escapes via [`style_for_kind`](Self::style_for_kind); this
-    /// method mirrors the *same colour decisions* in `Style` form so
-    /// the two surfaces stay in lockstep. The
-    /// `reedline_style_agrees_with_sgr_on_which_kinds_colour` test
-    /// pins that agreement: a kind is `None` here exactly when it is
-    /// `None` there.
-    ///
-    /// `None` means "leave at the terminal default" — the same kinds
-    /// [`style_for_kind`](Self::style_for_kind) leaves uncoloured.
+    pub(crate) fn from_mode(mode: crate::diagnostic::ColorMode) -> Self {
+        match mode {
+            crate::diagnostic::ColorMode::Always => Self::Ansi,
+            crate::diagnostic::ColorMode::Never => Self::Plain,
+        }
+    }
+
+    fn paint(self, kind: TokenKind, text: &str) -> Option<style::Paint> {
+        if self == Self::Plain {
+            return None;
+        }
+        style::token(kind, text, self == Self::TrueColor)
+    }
+
+    pub(crate) fn style_for_token(self, kind: TokenKind, text: &str) -> Option<&'static str> {
+        self.paint(kind, text).map(|style| style.sgr)
+    }
+
+    /// For names with a known role. Use the actual spelling for punctuation.
+    pub fn style_for_kind(self, kind: TokenKind) -> Option<&'static str> {
+        self.style_for_token(kind, "")
+    }
+
     #[cfg(feature = "repl")]
     pub fn style_for_kind_reedline(self, kind: TokenKind) -> Option<nu_ansi_term::Style> {
-        match self {
-            Palette::Plain => None,
-            Palette::Ansi => Self::ansi_reedline_style(kind),
-            Palette::TrueColor => Self::truecolor_reedline_style(kind),
-        }
-    }
-
-    /// The 8-colour reedline `Style` mapping — the structured analogue
-    /// of [`ansi_style`](Self::ansi_style). Same hue choices, expressed
-    /// as `nu_ansi_term` 8-colour names rather than SGR codes.
-    #[cfg(feature = "repl")]
-    fn ansi_reedline_style(kind: TokenKind) -> Option<nu_ansi_term::Style> {
-        use nu_ansi_term::{Color, Style};
-        let style = match kind {
-            TokenKind::CommentDocHeading | TokenKind::CommentDocStrong => Style::new().bold(),
-            TokenKind::CommentDocEmphasis => Style::new().italic(),
-            TokenKind::CommentDocLink => Style::new().fg(Color::Blue).underline(),
-            TokenKind::CommentDocMarker | TokenKind::CommentDocAttribute => {
-                Style::new().fg(Color::Magenta)
-            }
-            // Keywords + boolean literals — magenta.
-            TokenKind::KeywordControl
-            | TokenKind::CommentDocDirective
-            | TokenKind::CommentDocFence
-            | TokenKind::KeywordDeclaration
-            | TokenKind::EntityNameMacro
-            | TokenKind::EntityNameMacroReference
-            | TokenKind::LiteralBool => Style::new().fg(Color::Magenta),
-            // Comments — dim.
-            TokenKind::CommentLine | TokenKind::CommentDoc => Style::new().dimmed(),
-            // Strings — green.
-            TokenKind::LiteralString | TokenKind::CommentDocCode => Style::new().fg(Color::Green),
-            // Numbers — cyan.
-            TokenKind::LiteralNumber => Style::new().fg(Color::Cyan),
-            // Operators — yellow.
-            TokenKind::OperatorBuiltin | TokenKind::OperatorUser => Style::new().fg(Color::Yellow),
-            // Function definition / call names — blue.
-            TokenKind::EntityNameFunction
-            | TokenKind::EntityNameFunctionReference
-            | TokenKind::CommentDocReference => Style::new().fg(Color::Blue),
-            // Type definition names — cyan.
-            TokenKind::EntityNameType => Style::new().fg(Color::Cyan),
-            // Module path segments — cyan.
-            TokenKind::EntityNameModule => Style::new().fg(Color::Cyan),
-            // Parameter binders — red.
-            TokenKind::VariableParameter => Style::new().fg(Color::Red),
-            // Plain identifiers and the unclassified punctuation set
-            // stay uncoloured.
-            TokenKind::Identifier
-            | TokenKind::PunctuationBracket
-            | TokenKind::PunctuationSeparator
-            | TokenKind::Slot => return None,
-        };
-        Some(style)
-    }
-
-    /// The 24-bit reedline `Style` mapping — the structured analogue of
-    /// [`truecolor_style`](Self::truecolor_style). The same
-    /// One-Dark-derived RGB hues and italic / underline attributes,
-    /// expressed as [`nu_ansi_term::Color::Rgb`] + `.italic()` /
-    /// `.underline()` rather than SGR escape strings.
-    #[cfg(feature = "repl")]
-    fn truecolor_reedline_style(kind: TokenKind) -> Option<nu_ansi_term::Style> {
-        use nu_ansi_term::{Color, Style};
-        let style = match kind {
-            TokenKind::CommentDocHeading | TokenKind::CommentDocStrong => Style::new().bold(),
-            TokenKind::CommentDocEmphasis => Style::new().italic(),
-            TokenKind::CommentDocLink => Style::new().fg(Color::Rgb(97, 175, 239)).underline(),
-            TokenKind::CommentDocMarker | TokenKind::CommentDocAttribute => {
-                Style::new().fg(Color::Rgb(198, 120, 221))
-            }
-            // Control keywords — One-Dark purple.
-            TokenKind::KeywordControl
-            | TokenKind::CommentDocDirective
-            | TokenKind::CommentDocFence => Style::new().fg(Color::Rgb(198, 120, 221)),
-            // Declaration keywords — gold.
-            TokenKind::KeywordDeclaration => Style::new().fg(Color::Rgb(229, 192, 123)),
-            // Macro names — teal.
-            TokenKind::EntityNameMacro | TokenKind::EntityNameMacroReference => {
-                Style::new().fg(Color::Rgb(86, 182, 194))
-            }
-            // Boolean literals — orange.
-            TokenKind::LiteralBool => Style::new().fg(Color::Rgb(209, 154, 102)),
-            // String literals — green.
-            TokenKind::LiteralString | TokenKind::CommentDocCode => {
-                Style::new().fg(Color::Rgb(152, 195, 121))
-            }
-            // Number literals — orange.
-            TokenKind::LiteralNumber => Style::new().fg(Color::Rgb(209, 154, 102)),
-            // Comments — comment-grey, italic.
-            TokenKind::CommentLine | TokenKind::CommentDoc => {
-                Style::new().fg(Color::Rgb(92, 99, 112)).italic()
-            }
-            // Operators — coral.
-            TokenKind::OperatorBuiltin | TokenKind::OperatorUser => {
-                Style::new().fg(Color::Rgb(224, 108, 117))
-            }
-            // Function definition / call names — blue.
-            TokenKind::EntityNameFunction
-            | TokenKind::EntityNameFunctionReference
-            | TokenKind::CommentDocReference => Style::new().fg(Color::Rgb(97, 175, 239)),
-            // Type definition names — teal.
-            TokenKind::EntityNameType => Style::new().fg(Color::Rgb(86, 182, 194)),
-            // Module path segments — foreground-grey, underline.
-            TokenKind::EntityNameModule => Style::new().fg(Color::Rgb(171, 178, 191)).underline(),
-            // Parameter binders — coral, italic.
-            TokenKind::VariableParameter => Style::new().fg(Color::Rgb(224, 108, 117)).italic(),
-            // Bracket / separator punctuation — de-emphasised comment-grey.
-            TokenKind::PunctuationBracket | TokenKind::PunctuationSeparator => {
-                Style::new().fg(Color::Rgb(92, 99, 112))
-            }
-            // Plain identifiers and slots stay at the
-            // terminal default.
-            TokenKind::Identifier | TokenKind::Slot => return None,
-        };
-        Some(style)
-    }
-
-    /// The 8-colour mapping. Chosen to be legible on both dark and
-    /// light terminals (the standard 8-colour palette, no bright
-    /// codes). Kept as-is as the truecolor-unsupported fallback.
-    fn ansi_style(kind: TokenKind) -> Option<&'static str> {
-        let code = match kind {
-            TokenKind::CommentDocHeading | TokenKind::CommentDocStrong => "\x1b[1m",
-            TokenKind::CommentDocEmphasis => "\x1b[3m",
-            TokenKind::CommentDocLink => "\x1b[4m\x1b[34m",
-            TokenKind::CommentDocMarker | TokenKind::CommentDocAttribute => "\x1b[35m",
-            // Keywords + boolean literals — magenta.
-            TokenKind::KeywordControl
-            | TokenKind::CommentDocDirective
-            | TokenKind::CommentDocFence
-            | TokenKind::KeywordDeclaration
-            | TokenKind::EntityNameMacro
-            | TokenKind::EntityNameMacroReference
-            | TokenKind::LiteralBool => "\x1b[35m",
-            // Comments — dim.
-            TokenKind::CommentLine | TokenKind::CommentDoc => "\x1b[2m",
-            // Strings — green.
-            TokenKind::LiteralString | TokenKind::CommentDocCode => "\x1b[32m",
-            // Numbers — cyan.
-            TokenKind::LiteralNumber => "\x1b[36m",
-            // Operators — yellow.
-            TokenKind::OperatorBuiltin | TokenKind::OperatorUser => "\x1b[33m",
-            // Function definition / call names — blue.
-            TokenKind::EntityNameFunction
-            | TokenKind::EntityNameFunctionReference
-            | TokenKind::CommentDocReference => "\x1b[34m",
-            // Type definition names — cyan.
-            TokenKind::EntityNameType => "\x1b[36m",
-            // Module path segments — cyan.
-            TokenKind::EntityNameModule => "\x1b[36m",
-            // Parameter binders — red.
-            TokenKind::VariableParameter => "\x1b[31m",
-            // Plain identifiers and the unclassified punctuation set
-            // stay uncoloured.
-            TokenKind::Identifier
-            | TokenKind::PunctuationBracket
-            | TokenKind::PunctuationSeparator
-            | TokenKind::Slot => return None,
-        };
-        Some(code)
-    }
-
-    /// The 24-bit mapping — a One-Dark-derived hue set that
-    /// un-collapses the classifier's finer kinds. Each entry is a
-    /// pre-composed `\x1b[38;2;R;G;Bm` colour escape, optionally
-    /// preceded by an attribute escape (`\x1b[3m` italic, `\x1b[4m`
-    /// underline); the trailing [`RESET`] at the call site closes both.
-    fn truecolor_style(kind: TokenKind) -> Option<&'static str> {
-        let code = match kind {
-            TokenKind::CommentDocHeading | TokenKind::CommentDocStrong => "\x1b[1m",
-            TokenKind::CommentDocEmphasis => "\x1b[3m",
-            TokenKind::CommentDocLink => "\x1b[4m\x1b[38;2;97;175;239m",
-            TokenKind::CommentDocMarker | TokenKind::CommentDocAttribute => {
-                "\x1b[38;2;198;120;221m"
-            }
-            // Control keywords (`if` / `else` / `do`) —
-            // One-Dark purple.
-            TokenKind::KeywordControl
-            | TokenKind::CommentDocDirective
-            | TokenKind::CommentDocFence => "\x1b[38;2;198;120;221m",
-            // Declaration keywords (`fn` / `mod` / `pub` / …) —
-            // gold, distinct from control flow.
-            TokenKind::KeywordDeclaration => "\x1b[38;2;229;192;123m",
-            // Macro names (`iso` / `reorder_*` / `fit` / …) —
-            // teal, distinct again.
-            TokenKind::EntityNameMacro | TokenKind::EntityNameMacroReference => {
-                "\x1b[38;2;86;182;194m"
-            }
-            // Boolean literals — orange.
-            TokenKind::LiteralBool => "\x1b[38;2;209;154;102m",
-            // String literals — green.
-            TokenKind::LiteralString | TokenKind::CommentDocCode => "\x1b[38;2;152;195;121m",
-            // Number literals — orange.
-            TokenKind::LiteralNumber => "\x1b[38;2;209;154;102m",
-            // Comments — comment-grey, italic.
-            TokenKind::CommentLine | TokenKind::CommentDoc => "\x1b[3m\x1b[38;2;92;99;112m",
-            // Operators — coral.
-            TokenKind::OperatorBuiltin | TokenKind::OperatorUser => "\x1b[38;2;224;108;117m",
-            // Function definition / call names — blue.
-            TokenKind::EntityNameFunction
-            | TokenKind::EntityNameFunctionReference
-            | TokenKind::CommentDocReference => "\x1b[38;2;97;175;239m",
-            // Type definition names — teal (paired with macro kinds,
-            // both type-flavoured).
-            TokenKind::EntityNameType => "\x1b[38;2;86;182;194m",
-            // Module path segments — foreground-grey, underline, so a
-            // dotted path reads as a path without competing with the
-            // names around it.
-            TokenKind::EntityNameModule => "\x1b[4m\x1b[38;2;171;178;191m",
-            // Parameter binders — coral, italic.
-            TokenKind::VariableParameter => "\x1b[3m\x1b[38;2;224;108;117m",
-            // Bracket / separator punctuation — de-emphasised in the
-            // comment-grey rather than left at the default foreground,
-            // so structure recedes visually.
-            TokenKind::PunctuationBracket | TokenKind::PunctuationSeparator => {
-                "\x1b[38;2;92;99;112m"
-            }
-            // Plain identifiers and slots stay at the
-            // terminal default.
-            TokenKind::Identifier | TokenKind::Slot => return None,
-        };
-        Some(code)
+        self.paint(kind, "").map(|style| style.editor)
     }
 }
 
@@ -456,23 +146,16 @@ pub fn dim(text: &str, palette: Palette) -> String {
 /// Same token colouring as [`highlight`], plus a **bracket-match
 /// overlay**: when the cursor at byte offset `pos` sits on a paired
 /// bracket (`(` `)` `[` `]` `{` `}`), that bracket and its match
-/// render in [`BRACKET_MATCH`] (bold gold). When the bracket under
+/// render in [`BRACKET_MATCH`] (bold reverse video). When the bracket under
 /// the cursor has no partner — unbalanced input mid-edit — only that
 /// bracket renders, in [`BRACKET_MISMATCH`] (bold red), surfacing the
-/// imbalance. With the cursor off any bracket the result is identical
-/// to [`highlight`].
+/// imbalance. Underline invalid names as soon as the parser can rule
+/// out every spelling allowed at that position.
 ///
-/// As with [`highlight`], a [`Palette::Plain`] palette or a lexer
-/// rejection returns the input unchanged.
+/// Plain output preserves the input. The styled version still highlights
+/// the valid prefix of an unfinished line.
 pub fn highlight_input(src: &str, pos: usize, palette: Palette) -> String {
-    if palette == Palette::Plain {
-        return src.to_owned();
-    }
-    let Ok(tokens) = repl_display_tokens(src, None, None) else {
-        return src.to_owned();
-    };
-    let emphasis = bracket_emphasis_at_tokens(src, pos, &tokens);
-    render_tokens(src, palette, &emphasis, &tokens)
+    render_input(src, pos, palette, None, None)
 }
 
 /// Highlight browser or terminal input in the current session's lexical scope.
@@ -482,55 +165,63 @@ pub fn highlight_input_in_session(
     palette: Palette,
     names: &super::completion::NameSet,
 ) -> String {
+    render_input(
+        src,
+        pos,
+        palette,
+        names.expression_parse_context.as_deref(),
+        names.expression_module.as_deref(),
+    )
+}
+
+fn render_input(
+    src: &str,
+    pos: usize,
+    palette: Palette,
+    context: Option<&crate::pass::parser::ExpressionParseContext>,
+    module: Option<&crate::ast::Module<crate::ast::Surface>>,
+) -> String {
     if palette == Palette::Plain {
         return src.to_owned();
     }
-    let Ok(tokens) = repl_display_tokens(
-        src,
-        names.expression_parse_context.as_deref(),
-        names.expression_module.as_deref(),
-    ) else {
+    let Ok(display) = repl_display_tokens(src, context, module) else {
         return src.to_owned();
     };
-    let emphasis = bracket_emphasis_at_tokens(src, pos, &tokens);
-    render_tokens(src, palette, &emphasis, &tokens)
-}
-
-fn display_tokens(src: &str) -> Result<Vec<ClassifiedToken>, crate::error::Error> {
-    dump(src)
+    let emphasis = bracket_emphasis_at_tokens(src, pos, &display.tokens);
+    let mark = display
+        .invalid_name
+        .map(|span| (span, style::error_underline().sgr));
+    style::render(src, &display.tokens, mark, |t, slice| {
+        emphasis
+            .style_at(t.span.start as usize)
+            .or_else(|| palette.style_for_token(t.kind, slice))
+    })
 }
 
 fn repl_display_tokens(
     src: &str,
     context: Option<&crate::pass::parser::ExpressionParseContext>,
     module: Option<&crate::ast::Module<crate::ast::Surface>>,
-) -> Result<Vec<ClassifiedToken>, crate::error::Error> {
+) -> Result<crate::tokens::PromptDisplay, crate::error::Error> {
     if let Some(expression_start) = super::completion::expression_input_start(src) {
         return crate::tokens::dump_repl_input(src, expression_start, context, module);
     }
-    dump(src)
+    Ok(crate::tokens::PromptDisplay {
+        tokens: crate::tokens::display_prefix(src),
+        invalid_name: super::commands::parse_command(src)
+            .ok()
+            .and_then(|command| command.selector_spelling_error())
+            .and_then(|error| error.argument_span(src)),
+    })
 }
 
-/// Whether a [`BracketEmphasis`] mark style is the match style (bold
-/// gold) rather than the mismatch style (bold red). The reedline
-/// styled-segment path keys on this to pick the right
-/// [`nu_ansi_term::Style`]. Compared by value — the two emphasis
-/// constants are distinct strings.
-#[cfg(feature = "repl")]
-fn mark_is_match(style: &str) -> bool {
-    style == BRACKET_MATCH
-}
-
-/// The reedline `Style` for a bracket the cursor emphasises: bold gold
-/// for a matched pair, bold red for an unmatched bracket — the
-/// structured analogue of [`BRACKET_MATCH`] / [`BRACKET_MISMATCH`].
 #[cfg(feature = "repl")]
 fn bracket_emphasis_style(is_match: bool) -> nu_ansi_term::Style {
     use nu_ansi_term::{Color, Style};
     if is_match {
-        Style::new().fg(Color::Rgb(229, 192, 123)).bold()
+        Style::new().reverse().bold()
     } else {
-        Style::new().fg(Color::Rgb(224, 108, 117)).bold()
+        Style::new().fg(Color::Red).bold()
     }
 }
 
@@ -543,10 +234,8 @@ fn bracket_emphasis_style(is_match: bool) -> nu_ansi_term::Style {
 /// rather than a string with escapes baked in. This walks the same
 /// classifier token stream [`render`] uses and emits one styled
 /// segment per run, applying the same bracket-match overlay
-/// [`highlight_input`] does. A [`Palette::Plain`] palette, or a lexer
-/// rejection, yields a single unstyled segment carrying the raw line —
-/// the structured mirror of the "return the input unchanged"
-/// behaviour.
+/// [`highlight_input`] does. Plain output yields one unstyled segment.
+/// When lexing stops early, the remaining text is unstyled.
 #[cfg(feature = "repl")]
 pub fn styled_input(src: &str, pos: usize, palette: Palette) -> reedline::StyledText {
     styled_input_with_context(src, pos, palette, None, None)
@@ -568,7 +257,10 @@ pub(crate) fn styled_input_with_context(
         styled.push((Style::new(), src.to_owned()));
         return styled;
     }
-    let tokens = match repl_display_tokens(src, context, module) {
+    let crate::tokens::PromptDisplay {
+        tokens,
+        invalid_name,
+    } = match repl_display_tokens(src, context, module) {
         Ok(t) => t,
         // Lexing failed — emit the raw text as one unstyled segment.
         Err(_) => {
@@ -596,9 +288,11 @@ pub(crate) fn styled_input_with_context(
         // A bracket the cursor emphasises overrides its palette colour;
         // otherwise fall back to the kind's reedline style.
         let style = match emphasis.style_at(start) {
-            Some(mark) => bracket_emphasis_style(mark_is_match(mark)),
+            _ if Some(tok.span) == invalid_name => style::error_underline().editor,
+            Some(mark) => bracket_emphasis_style(mark == BRACKET_MATCH),
             None => palette
-                .style_for_kind_reedline(tok.kind)
+                .paint(tok.kind, &slice)
+                .map(|style| style.editor)
                 .unwrap_or_default(),
         };
         styled.push((style, slice));
@@ -616,7 +310,8 @@ pub(crate) fn styled_input_with_context(
 /// At most two offsets are ever set — the bracket under the cursor
 /// and its match (or just the cursor's bracket, for a mismatch). The
 /// offsets index the start byte of a one-byte bracket character.
-struct BracketEmphasis {
+#[derive(Default)]
+pub(crate) struct BracketEmphasis {
     /// `(offset, style)` pairs keyed by bracket start byte.
     marks: Vec<(usize, &'static str)>,
 }
@@ -630,7 +325,7 @@ impl BracketEmphasis {
 
     /// The emphasis style for the bracket starting at byte `offset`,
     /// or `None` if that bracket is not emphasised.
-    fn style_at(&self, offset: usize) -> Option<&'static str> {
+    pub(crate) fn style_at(&self, offset: usize) -> Option<&'static str> {
         self.marks
             .iter()
             .find_map(|(o, style)| (*o == offset).then_some(*style))
@@ -650,11 +345,7 @@ fn render(src: &str, palette: Palette, emphasis: &BracketEmphasis) -> String {
     if palette == Palette::Plain {
         return src.to_owned();
     }
-    let tokens = match display_tokens(src) {
-        Ok(t) => t,
-        // Lexing failed — emit the raw text rather than nothing.
-        Err(_) => return src.to_owned(),
-    };
+    let tokens = display_prefix(src);
     render_tokens(src, palette, emphasis, &tokens)
 }
 
@@ -664,39 +355,11 @@ fn render_tokens(
     emphasis: &BracketEmphasis,
     tokens: &[ClassifiedToken],
 ) -> String {
-    let bytes = src.as_bytes();
-    let mut out = String::with_capacity(src.len() + tokens.len() * 8);
-    let mut cursor: usize = 0;
-    for tok in tokens {
-        let start = tok.span.start as usize;
-        let end = tok.span.end as usize;
-        // Guard against any classifier span that runs past the
-        // source (should not happen; the classifier spans index
-        // `src`). Skip a malformed token rather than panicking.
-        if start > end || end > bytes.len() || start < cursor {
-            continue;
-        }
-        // Emit the gap before this token verbatim.
-        out.push_str(&src[cursor..start]);
-        let slice = &src[start..end];
-        // A bracket the cursor emphasises overrides its palette
-        // colour; otherwise fall back to the kind's style.
-        let style = emphasis
-            .style_at(start)
-            .or_else(|| palette.style_for_kind(tok.kind));
-        match style {
-            Some(code) => {
-                out.push_str(code);
-                out.push_str(slice);
-                out.push_str(RESET);
-            }
-            None => out.push_str(slice),
-        }
-        cursor = end;
-    }
-    // Trailing bytes after the last token.
-    out.push_str(&src[cursor..]);
-    out
+    style::render(src, tokens, None, |t, slice| {
+        emphasis
+            .style_at(t.span.start as usize)
+            .or_else(|| palette.style_for_token(t.kind, slice))
+    })
 }
 
 /// One end of a paired bracket, located by the bracket scanner.
@@ -737,16 +400,7 @@ impl BracketFamily {
     }
 }
 
-/// Compute the bracket-match overlay for cursor offset `pos` in `src`.
-///
-/// Lexes `src`, collects every `punctuation.bracket` token, and finds
-/// the one whose single byte the cursor sits on. Walks the bracket
-/// list with a depth counter to locate the match — forward for an
-/// opener, backward for a closer, counting only same-family brackets
-/// so `([)]`-style interleaving doesn't false-match. On a match both
-/// brackets get [`BRACKET_MATCH`]; with no match the cursor's bracket
-/// alone gets [`BRACKET_MISMATCH`]. The cursor off any bracket (or a
-/// lexer rejection) yields no emphasis.
+/// Check the same classified stream as the interactive highlighter.
 #[cfg(test)]
 fn bracket_emphasis_at(src: &str, pos: usize) -> BracketEmphasis {
     let bytes = src.as_bytes();
@@ -760,14 +414,11 @@ fn bracket_emphasis_at(src: &str, pos: usize) -> BracketEmphasis {
     if BracketFamily::of(at).is_none() {
         return BracketEmphasis::none();
     }
-    let tokens = match display_tokens(src) {
-        Ok(t) => t,
-        Err(_) => return BracketEmphasis::none(),
-    };
+    let tokens = display_prefix(src);
     bracket_emphasis_at_tokens(src, pos, &tokens)
 }
 
-fn bracket_emphasis_at_tokens(
+pub(crate) fn bracket_emphasis_at_tokens(
     src: &str,
     pos: usize,
     tokens: &[ClassifiedToken],
@@ -779,106 +430,93 @@ fn bracket_emphasis_at_tokens(
     if BracketFamily::of(at).is_none() {
         return BracketEmphasis::none();
     }
-    // Collect bracket tokens in source order, reading family/openness
-    // off the source byte at each token's start.
-    let brackets: Vec<Bracket> = tokens
-        .iter()
-        .filter(|t| t.kind == TokenKind::PunctuationBracket)
-        .filter_map(|t| {
-            let offset = t.span.start as usize;
-            let b = *bytes.get(offset)?;
-            let (family, is_open) = BracketFamily::of(b)?;
-            Some(Bracket {
-                offset,
-                family,
-                is_open,
-            })
-        })
-        .collect();
-    // Index of the bracket the cursor sits on.
-    let Some(cursor_idx) = brackets.iter().position(|b| b.offset == pos) else {
+    let Some(index) = tokens
+        .binary_search_by_key(&pos, |t| t.span.start as usize)
+        .ok()
+    else {
         return BracketEmphasis::none();
     };
-    let cursor_bracket = brackets[cursor_idx];
-    match find_match(&brackets, cursor_idx) {
-        Some(match_idx) => BracketEmphasis {
-            marks: vec![
-                (cursor_bracket.offset, BRACKET_MATCH),
-                (brackets[match_idx].offset, BRACKET_MATCH),
-            ],
-        },
-        None => BracketEmphasis {
-            marks: vec![(cursor_bracket.offset, BRACKET_MISMATCH)],
+    let bracket = |t: &ClassifiedToken| {
+        if t.in_documentation || t.kind != TokenKind::PunctuationBracket {
+            return None;
+        }
+        let offset = t.span.start as usize;
+        let (family, is_open) = BracketFamily::of(*bytes.get(offset)?)?;
+        Some(Bracket {
+            offset,
+            family,
+            is_open,
+        })
+    };
+    let Some(start) = bracket(&tokens[index]) else {
+        return BracketEmphasis::none();
+    };
+    // An intervening opener must close in the right order, including when
+    // walking backwards from a closing delimiter.
+    let partner = if start.is_open {
+        find_match(start, tokens[index + 1..].iter().filter_map(bracket))
+    } else {
+        find_match(start, tokens[..index].iter().rev().filter_map(bracket))
+    };
+    BracketEmphasis {
+        marks: match partner {
+            Some(other) => vec![(pos, BRACKET_MATCH), (other, BRACKET_MATCH)],
+            None => vec![(pos, BRACKET_MISMATCH)],
         },
     }
 }
 
-/// Find the index in `brackets` of the partner of `brackets[from]`,
-/// matching within the same [`BracketFamily`] with a depth counter.
-/// `None` when the input is unbalanced and no partner exists.
-fn find_match(brackets: &[Bracket], from: usize) -> Option<usize> {
-    let start = brackets[from];
-    let family = start.family;
-    let mut depth: usize = 0;
-    if start.is_open {
-        // Forward scan for the closer.
-        for (i, b) in brackets.iter().enumerate().skip(from) {
-            if b.family != family {
-                continue;
-            }
-            if b.is_open {
-                depth += 1;
-            } else {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-        }
-    } else {
-        // Backward scan for the opener.
-        for i in (0..=from).rev() {
-            let b = brackets[i];
-            if b.family != family {
-                continue;
-            }
-            if b.is_open {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            } else {
-                depth += 1;
-            }
+fn find_match(start: Bracket, rest: impl Iterator<Item = Bracket>) -> Option<usize> {
+    let mut pending = vec![start.family];
+    for b in rest {
+        if b.is_open == start.is_open {
+            pending.push(b.family);
+        } else if b.family != pending.pop()? {
+            return None;
+        } else if pending.is_empty() {
+            return Some(b.offset);
         }
     }
     None
 }
 
-/// Whether the process's standard output is connected to a terminal.
-///
-/// Wraps `std::io::IsTerminal`; isolated here so the rest of the
-/// module is `IsTerminal`-import-free and the one detection point is
-/// easy to find.
-fn stdout_is_terminal() -> bool {
-    use std::io::IsTerminal;
-    std::io::stdout().is_terminal()
-}
-
-/// Whether the terminal advertises 24-bit truecolor support via
-/// `$COLORTERM`. The two conventional advertisements are
-/// `COLORTERM=truecolor` and `COLORTERM=24bit`; this stays strict on
-/// those two (see [`Palette::detect`] for why a false-positive is
-/// worse than a false-negative).
-fn terminal_advertises_truecolor() -> bool {
-    std::env::var("COLORTERM")
-        .map(|v| v == "truecolor" || v == "24bit")
-        .unwrap_or(false)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pair_cannot_cross_another_pair_or_a_comment() {
+        for pos in 0..4 {
+            let emphasis = bracket_emphasis_at("([)]", pos);
+            assert_eq!(emphasis.style_at(pos), Some(BRACKET_MISMATCH));
+        }
+        let src = "/// ```kio\n/// (\n/// ```\n)";
+        let bracket = src.find('(').unwrap();
+        assert!(display_prefix(src).iter().any(|t| t.in_documentation
+            && t.kind == TokenKind::PunctuationBracket
+            && t.span.start as usize == bracket));
+        assert!(bracket_emphasis_at(src, bracket).marks.is_empty());
+        assert_eq!(
+            bracket_emphasis_at(src, src.len() - 1).style_at(src.len() - 1),
+            Some(BRACKET_MISMATCH)
+        );
+    }
+
+    #[test]
+    fn separators_keep_dots_at_full_contrast() {
+        let src = "(., .);";
+        for (palette, quiet) in [
+            (Palette::ansi(), DIM),
+            (Palette::truecolor(), "\x1b[38;2;154;163;180m"),
+        ] {
+            let out = highlight(src, palette);
+            assert_eq!(
+                out,
+                format!("{quiet}({RESET}.{quiet},{RESET} .{quiet}){RESET}{quiet};{RESET}")
+            );
+            assert_eq!(strip_ansi(&out), src);
+        }
+    }
 
     #[test]
     fn plain_palette_is_identity() {
@@ -950,59 +588,23 @@ mod tests {
     }
 
     #[test]
-    fn truecolor_de_emphasises_bracket_punctuation() {
-        // Brackets are uncoloured under Ansi but de-emphasised (not
-        // None) under truecolor.
-        assert_eq!(
-            Palette::ansi().style_for_kind(TokenKind::PunctuationBracket),
-            None
-        );
-        assert!(
-            Palette::truecolor()
-                .style_for_kind(TokenKind::PunctuationBracket)
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn palette_detect_picks_truecolor_when_colorterm_set() {
-        // The pure decision behind `detect()`: a colour TTY whose
-        // `$COLORTERM` advertises truecolor → TrueColor. (Tested via
-        // `classify_env` because the test harness's stdout is not a
-        // TTY, so `detect()` itself always returns Plain.)
-        assert_eq!(
-            Palette::classify_env(true, None, false, true),
-            Palette::TrueColor
-        );
-    }
-
-    #[test]
-    fn palette_detect_falls_back_to_ansi_without_colorterm() {
-        // Colour TTY, no truecolor advertisement → Ansi.
-        assert_eq!(
-            Palette::classify_env(true, None, false, false),
-            Palette::Ansi
-        );
-    }
-
-    #[test]
-    fn palette_detect_plain_when_no_color_set() {
-        // `$NO_COLOR` forces Plain even on a truecolor TTY.
-        for value in ["", "1"] {
-            assert_eq!(
-                Palette::classify_env(true, Some(std::ffi::OsStr::new(value)), false, true),
-                Palette::Plain
+    fn terminal_colors_respect_output_mode() {
+        use crate::diagnostic::ColorMode;
+        assert_eq!(ColorMode::classify(true, false, false), ColorMode::Always);
+        for (tty, no_color, dumb) in [
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            assert_eq!(ColorMode::classify(tty, no_color, dumb), ColorMode::Never);
+        }
+        for palette in [Palette::ansi(), Palette::truecolor()] {
+            assert!(
+                palette
+                    .style_for_kind(TokenKind::PunctuationBracket)
+                    .is_some()
             );
         }
-        // Non-TTY and dumb terminal are Plain too.
-        assert_eq!(
-            Palette::classify_env(false, None, false, true),
-            Palette::Plain
-        );
-        assert_eq!(
-            Palette::classify_env(true, None, true, true),
-            Palette::Plain
-        );
     }
 
     #[test]
@@ -1035,6 +637,57 @@ mod tests {
         let input = highlight_input(src, 2, Palette::truecolor());
         let output = highlight(src, Palette::truecolor());
         assert_eq!(input, output);
+    }
+
+    #[test]
+    fn spellings_are_marked_on_the_actual_input_token_only() {
+        for src in [
+            "edge__Xyz",
+            "pkg/path.edge__Xyz",
+            "  :which pkg/path.edge__Xyz  ",
+            ":signature demo/edge__Xyz.(op _ + _)",
+            ":source __scratch__.edge__Xyz",
+            "edges(edge__Xyz, \"",
+            ":doc edge__Xyz",
+            "edges(edge__Xyz,",
+            "let a = edges(edge__Xyz,",
+            "fn probe() { edges(edge__Xyz,",
+            ":t edges(\"🧪\", edge__Xyz,",
+        ] {
+            let painted = highlight_input(src, src.len(), Palette::truecolor());
+            assert!(
+                painted.contains("\x1b[4m\x1b[4:3m\x1b[58:5:1medge__Xyz\x1b[0m"),
+                "{src}: {painted:?}"
+            );
+            assert_eq!(highlight_input(src, 0, Palette::plain()), src);
+            #[cfg(feature = "repl")]
+            {
+                let styled = styled_input(src, 0, Palette::ansi());
+                assert_eq!(styled.raw_string(), src);
+                let marked: Vec<_> = styled
+                    .buffer
+                    .iter()
+                    .filter(|(style, _)| {
+                        style.is_underline && style.foreground == Some(nu_ansi_term::Color::Red)
+                    })
+                    .map(|(_, text)| text.as_str())
+                    .collect();
+                assert_eq!(marked, ["edge__Xyz"], "{src}");
+            }
+        }
+        for src in [
+            "edges(edge__",
+            "edges(edge_xyz",
+            "id[m",
+            "edges(T",
+            "edges(\"edge__Xyz\")",
+            "edges( // edge__Xyz",
+        ] {
+            assert!(
+                !highlight_input(src, 0, Palette::truecolor()).contains("\x1b[4:3m"),
+                "{src}"
+            );
+        }
     }
 
     #[test]

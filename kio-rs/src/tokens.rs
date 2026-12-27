@@ -24,6 +24,8 @@
 //! roles, etc.) that doesn't belong on
 //! the parser-facing type.
 
+pub(crate) mod style;
+
 use std::collections::HashMap;
 #[cfg(feature = "lsp")]
 use std::collections::HashSet;
@@ -115,13 +117,32 @@ pub(crate) fn source_uses(raw: &[LexToken], module: &ast::Module) -> SourceUses 
     }
 }
 
+/// Select the module part of written paths. Declaration names, strings
+/// and comments never count as uses of a qualified import.
+#[cfg(feature = "repl-core")]
+pub(crate) fn qualifier_offsets(
+    source: &str,
+    module: &ast::Module,
+    alias: &str,
+) -> Result<std::collections::BTreeSet<usize>, Error> {
+    let (raw, _) = lex_with_trailing(source)?;
+    let mut sites = std::collections::BTreeSet::new();
+    let mut walker = AstOverrides {
+        source_dependencies: true,
+        qualifier: Some((alias, &mut sites)),
+        ..Default::default()
+    };
+    walk_module_items(module, &raw, &mut walker);
+    Ok(sites)
+}
+
 /// Source dependencies share token classification's parsed walk, including
 /// type and declaration-only paths erased before the typed position index.
 #[cfg(all(feature = "cli", any(test, feature = "lsp")))]
 pub(crate) fn source_dependencies(
     source: &str,
     module: &ast::Module<ast::Surface>,
-) -> Result<Vec<SourceReference>, Error> {
+) -> Result<SourceUses, Error> {
     let (raw, _) = lex_with_trailing(source)?;
     let mut overrides = AstOverrides {
         source_references: Some(Vec::new()),
@@ -129,9 +150,14 @@ pub(crate) fn source_dependencies(
         ..AstOverrides::default()
     };
     walk_module(module, &raw, &mut overrides);
-    Ok(overrides
-        .source_references
-        .expect("requested source dependencies"))
+    Ok(SourceUses {
+        references: overrides
+            .source_references
+            .expect("requested source dependencies"),
+        members: overrides.source_members,
+        recursive_members: overrides.rec_members,
+        locals: Vec::new(),
+    })
 }
 
 #[derive(Debug)]
@@ -524,6 +550,22 @@ fn dump_if_module_parses(source: &str) -> Result<Option<Vec<ClassifiedToken>>, E
     Ok(None)
 }
 
+/// A broken token near the cursor must not hide everything up to that point.
+/// Keep the classified prefix for display without accepting a partial parse.
+#[cfg(feature = "repl-core")]
+pub(crate) fn display_prefix(source: &str) -> Vec<ClassifiedToken> {
+    let prefix = crate::pass::lexer::lex_prefix(source);
+    let probe = crate::pass::parser::probe_tooling_source(source, None);
+    dump_with_tooling(&prefix.tokens, &prefix.trailing, &probe)
+}
+
+#[cfg(feature = "repl-core")]
+pub(crate) struct PromptDisplay {
+    pub(crate) tokens: Vec<ClassifiedToken>,
+    /// Only a definite spelling error can be marked before the input is complete.
+    pub(crate) invalid_name: Option<Span>,
+}
+
 /// Classify a live REPL line, parsing only the command's expression slice as
 /// a fragment when the whole `:command ...` line is not Kio syntax. This keeps
 /// compact forall brackets structural without teaching the language-level
@@ -534,16 +576,32 @@ pub(crate) fn dump_repl_input(
     expression_start: usize,
     context: Option<&crate::pass::parser::ExpressionParseContext>,
     module: Option<&ast::Module<ast::Surface>>,
-) -> Result<Vec<ClassifiedToken>, Error> {
+) -> Result<PromptDisplay, Error> {
     let Some(fragment) = source.get(expression_start..) else {
-        return dump(source);
+        return Ok(PromptDisplay {
+            tokens: dump(source)?,
+            invalid_name: None,
+        });
     };
     let prefix = &source[..expression_start];
     let (prefix_raw, prefix_trailing) = lex_with_trailing(prefix)?;
     let mut out = dump_lexical(&prefix_raw, &prefix_trailing, prefix);
-    let (raw, trailing) = lex_with_trailing(fragment)?;
-    let probe = crate::pass::parser::probe_tooling(fragment, None, None, context);
-    let mut tokens = dump_with_tooling(&raw, &trailing, &probe);
+    let fragment_tokens = crate::pass::lexer::lex_prefix(fragment);
+    let probe = if expression_start == 0 {
+        crate::pass::parser::probe_prompt(fragment, None, context)
+    } else {
+        crate::pass::parser::probe_tooling(fragment, None, None, context)
+    };
+    let name_error = crate::repl_core::expr_query::checked_bare_name(&fragment_tokens.tokens).err();
+    let invalid_name =
+        crate::repl_core::expr_query::name_error(&probe, name_error.as_ref()).map(|error| {
+            let span = error.diag().0;
+            Span::new(
+                span.start + expression_start as u32,
+                span.end + expression_start as u32,
+            )
+        });
+    let mut tokens = dump_with_tooling(&fragment_tokens.tokens, &fragment_tokens.trailing, &probe);
     if let (Some(module), Some(crate::pass::parser::ToolingSyntax::Expression(expression))) =
         (module, &probe.syntax)
     {
@@ -559,7 +617,28 @@ pub(crate) fn dump_repl_input(
         token.span.end += expression_start as u32;
         token
     }));
-    Ok(out)
+    Ok(PromptDisplay {
+        tokens: out,
+        invalid_name,
+    })
+}
+
+/// Formatted declarations include their modifiers and can represent just
+/// one member of a group. Rebuild the preceding scope from whole items so
+/// the declaration appears exactly once, with its original macro bindings.
+#[cfg(all(feature = "surface", feature = "cli"))]
+pub(crate) fn dump_item_source(
+    module: &ast::Module,
+    index: usize,
+    source: &str,
+) -> Result<Vec<ClassifiedToken>, Error> {
+    let mut context = module.clone();
+    context.items.truncate(index);
+    let mut text = crate::pretty::pretty_module(&context);
+    text.push('\n');
+    let start = text.len();
+    text.push_str(source);
+    dump_range(&text, start, source.len())
 }
 
 /// Classify an exact display slice in its assembled source context.
@@ -677,9 +756,14 @@ pub(crate) fn recursive_member_facts(
         type_parameters: overrides
             .type_parameters
             .expect("requested recursive type binders"),
+        // Dependency collection records the owner of Fruit.get as a
+        // type use. It always names a nominal, never a type parameter.
         references: overrides
             .source_references
-            .expect("requested recursive references"),
+            .expect("requested recursive references")
+            .into_iter()
+            .filter(|reference| !overrides.source_members.contains_key(&reference.span))
+            .collect(),
     })
 }
 
@@ -921,6 +1005,8 @@ struct AstOverrides<'a> {
     type_parameters: Option<HashMap<Span, Span>>,
     kinds: Option<HashMap<u32, TokenKind>>,
     source_references: Option<Vec<SourceReference>>,
+    #[cfg(feature = "repl-core")]
+    qualifier: Option<(&'a str, &'a mut std::collections::BTreeSet<usize>)>,
     #[cfg(feature = "cli")]
     source_dependencies: bool,
     #[cfg(feature = "cli")]
@@ -998,6 +1084,13 @@ impl AstOverrides<'_> {
     }
 
     fn source_path(&mut self, segments: &[ast::PathSegment], kind: SourceNameKind) {
+        #[cfg(feature = "repl-core")]
+        if let Some((alias, sites)) = &mut self.qualifier
+            && let [head, _, ..] = segments
+            && head.name == *alias
+        {
+            sites.insert(head.span.start as usize);
+        }
         #[cfg(feature = "cli")]
         let (segments, kind) = if self.source_dependencies && kind == SourceNameKind::Value {
             match segments
@@ -2236,35 +2329,20 @@ pub(crate) fn find_last_ident_in_span(raw: &[LexToken], range: Span, name: &str)
 /// `range`. This is the standard "find the name after the
 /// declaration keyword" recovery used when an AST node carries a
 /// `name: String` but no `name_span` field — the parser's position
-/// invariant is "name follows keyword," so walk past the keyword
-/// then find the matching IDENT.
+/// invariant is "name follows keyword." The two tokens must be
+/// adjacent so a visibility path cannot impersonate the declaration.
 pub(crate) fn find_name_after_kw(
     raw: &[LexToken],
     range: Span,
     keyword: &str,
     name: &str,
 ) -> Option<Span> {
-    let mut i = first_token_at_or_after(raw, range.start);
-    // Find the keyword.
-    while i < raw.len() && raw[i].span.start < range.end {
-        if let LexTokenKind::Ident(n) = &raw[i].kind
-            && n == keyword
-        {
-            i += 1;
-            // Find the matching name IDENT past the keyword.
-            while i < raw.len() && raw[i].span.start < range.end {
-                if let LexTokenKind::Ident(m) = &raw[i].kind
-                    && m == name
-                {
-                    return Some(raw[i].span);
-                }
-                i += 1;
-            }
-            return None;
-        }
-        i += 1;
-    }
-    None
+    let start = first_token_at_or_after(raw, range.start);
+    let end = first_token_at_or_after(raw, range.end);
+    raw.get(start..end)?.windows(2).find_map(|pair| {
+        (is_ident_named(&pair[0], keyword) && is_ident_named(&pair[1], name))
+            .then_some(pair[1].span)
+    })
 }
 
 /// Emit `tokens` as a JSON array — one entry per line so goldens
@@ -2340,7 +2418,7 @@ mod tests {
         );
         let dependencies = super::source_dependencies(source, &module).unwrap();
         assert_eq!(
-            names(&dependencies),
+            names(&dependencies.references),
             [
                 ("A", Type, false),
                 ("Thing", Type, false),
@@ -2912,7 +2990,7 @@ type { Reused: .; }; type Alias = Reused;";
         let expression = ".(module: .) { scope { module } }";
         let source = format!(":normalize {expression}");
         let offset = ":normalize ".len();
-        let tokens = dump_repl_input(&source, offset, None, None).unwrap();
+        let tokens = dump_repl_input(&source, offset, None, None).unwrap().tokens;
         let expression_tokens = dump(expression).unwrap();
         let shifted = tokens
             .into_iter()

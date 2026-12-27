@@ -9,12 +9,145 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    CallArg, Expr, Kind, Module, ParamPattern, ParamPatternElem, SignatureParam, Type,
+    CallArg, Expr, ImportItem, ImportKind, ImportNameKind, Kind, Module, ParamPattern,
+    ParamPatternElem, SignatureParam, Type,
 };
 use crate::doc_entry::{DocEntry, documented_items_module};
 use crate::pass::parser::{ScopeSyntax, ToolingProbe};
 use crate::scope_walk::{Candidate, CandidateOrigin};
 use crate::span::Span;
+
+#[cfg(feature = "repl")]
+pub(in crate::lsp) fn known_non_product(
+    probe: &ToolingProbe<'_>,
+    module: &Module,
+    value: &Expr,
+    load: &dyn Fn(&str) -> Option<Module>,
+    bindings: &super::PromptValueTypes,
+) -> bool {
+    let types = CompletionTypes::for_prompt(probe, module, &[], load, bindings);
+    matches!(
+        types.expression(value),
+        TypeEvidence::Unit
+            | TypeEvidence::Nominal(..)
+            | TypeEvidence::Function(..)
+            | TypeEvidence::Sum(..)
+    )
+}
+
+/// Each additional written operand needs one more known product node
+/// down the right side of the current function's domain.
+#[cfg(feature = "repl")]
+pub(in crate::lsp) fn known_input_width(
+    probe: &ToolingProbe<'_>,
+    module: &Module,
+    callee: &Expr,
+    width: usize,
+    load: &dyn Fn(&str) -> Option<Module>,
+    bindings: &super::PromptValueTypes,
+) -> bool {
+    let types = CompletionTypes::for_prompt(probe, module, &[], load, bindings);
+    let domain = types.expression(callee).domain();
+    let mut tail = &domain;
+    for _ in 1..width {
+        let TypeEvidence::Product(_, rest) = tail else {
+            return false;
+        };
+        tail = rest;
+    }
+    true
+}
+
+/// Apply the editor's UFCS decision after lexical shadowing. An ineligible
+/// local still hides its namesake in the module.
+#[cfg(feature = "repl-core")]
+pub(crate) fn prompt_ufcs_rejections(
+    probe: &ToolingProbe<'_>,
+    module: Option<&Module>,
+    load: &dyn Fn(&str) -> Option<Module>,
+    bindings: &super::PromptValueTypes,
+    locals: &[Candidate],
+    providers: &[&Module],
+    qualified: &[crate::scope_walk::QualifiedCandidate],
+) -> HashSet<String> {
+    let mut rejected = HashSet::new();
+    let Some(cursor) = &probe.facts.cursor else {
+        return rejected;
+    };
+    if cursor.ufcs.is_none()
+        || probe.facts.suppression.is_some()
+        || cursor.slot != crate::pass::parser::CursorSlot::Value
+    {
+        return rejected;
+    }
+    // A fresh prompt has a lexical scope even before entering a module.
+    let empty = Module {
+        path: crate::ast::ModulePath {
+            segments: Vec::new(),
+            span: Span::new(0, 0),
+        },
+        items: Vec::new(),
+        imports: Vec::new(),
+        meta: crate::ast::Meta::new(Span::new(0, 0)),
+        doc: None,
+    };
+    let module = module.unwrap_or(&empty);
+    let types = CompletionTypes::for_prompt(probe, module, providers, load, bindings);
+    let Some(accepts) = types.ufcs() else {
+        return rejected;
+    };
+    if cursor.path.is_some() {
+        for candidate in qualified {
+            let owner = providers
+                .iter()
+                .copied()
+                .find(|provider| provider.path.segments.join("/") == candidate.owner)
+                .unwrap_or(module);
+            let ty = types.qualified_type(owner, candidate);
+            if !accepts(ty.as_ref()) {
+                rejected.insert(candidate.label.clone());
+            }
+        }
+    } else {
+        // Only local binders use spans from this fragment. A declaration
+        // in progress still hides an outer name, even without type evidence.
+        let shadowed: HashSet<_> = locals.iter().map(|c| c.label.as_str()).collect();
+        let local = locals
+            .iter()
+            .filter(|c| matches!(c.origin, CandidateOrigin::Local(_)));
+        let outer = types
+            .outer
+            .values()
+            .filter(|c| !shadowed.contains(c.label.as_str()));
+        for entry in local.chain(outer) {
+            if let Some(value) = types.candidate_type(entry)
+                && !accepts(Some(&value.ty))
+            {
+                rejected.insert(entry.label.clone());
+            }
+        }
+    }
+    rejected
+}
+
+#[cfg(all(test, feature = "repl-core"))]
+#[test]
+fn unknown_ufcs_receiver_keeps_the_lexical_list_without_loading_candidates() {
+    let module = crate::pass::parser::parse("mod app; import lib {fn consume}").unwrap();
+    let input = "missing.>";
+    let probe = crate::pass::parser::probe_prompt(input, Some(input.len() as u32), None);
+    assert!(probe.facts.cursor.as_ref().unwrap().ufcs.is_some());
+    let rejected = prompt_ufcs_rejections(
+        &probe,
+        Some(&module),
+        &|name| panic!("no candidate type is needed from {name}"),
+        &Default::default(),
+        &[],
+        &[],
+        &[],
+    );
+    assert!(rejected.is_empty());
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum TypeEvidence {
@@ -121,6 +254,42 @@ impl TypeEvidence {
 pub(super) struct ValueType {
     pub(super) ty: Type,
     pub(super) macro_blocks: Option<Vec<Option<String>>>,
+    import_kind: Option<ImportNameKind>,
+}
+
+pub(super) type ImportKinds = HashMap<Span, ImportNameKind>;
+
+// Candidates carry the local token, including the destination of an alias.
+// Its selector constrains both the offered item and any expression that
+// would use its type to filter other candidates.
+pub(super) fn named_imports(module: &Module) -> ImportKinds {
+    module
+        .imports
+        .iter()
+        .filter_map(|import| match &import.kind {
+            ImportKind::Selective { items, .. } => Some(items),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|item| match item {
+            ImportItem::Name { kind, .. } => Some((item.as_local_name_with_span()?.1, *kind)),
+            ImportItem::OperatorPattern { .. } => None,
+        })
+        .collect()
+}
+
+pub(super) fn declaration_kind(entry: &DocEntry<'_>) -> Option<ImportNameKind> {
+    Some(match entry {
+        DocEntry::Fn(_) | DocEntry::RecFn(_) | DocEntry::HostFn(_) => ImportNameKind::Function,
+        DocEntry::Macro(_) => ImportNameKind::Macro,
+        DocEntry::LiteralAlias(_) => ImportNameKind::Literal,
+        DocEntry::TypeAlias(..)
+        | DocEntry::Newtype(..)
+        | DocEntry::HostType(_)
+        | DocEntry::Labels(..)
+        | DocEntry::LabelNominal { .. } => ImportNameKind::Type,
+        DocEntry::Op(..) | DocEntry::VariadicOperator(..) => return None,
+    })
 }
 
 struct ModuleTypes {
@@ -180,6 +349,7 @@ impl ModuleTypes {
         };
         for entry in documented_items_module(module) {
             let name = entry.name().to_owned();
+            let import_kind = declaration_kind(&entry);
             let mut macro_blocks = None;
             let nominal_params = match &entry {
                 DocEntry::HostType(t) => Some(&t.type_params),
@@ -246,6 +416,7 @@ impl ModuleTypes {
                         ValueType {
                             ty: qualify(&ty),
                             macro_blocks,
+                            import_kind,
                         },
                     ))
                 });
@@ -261,17 +432,40 @@ pub(super) struct CompletionTypes<'a, 's> {
     module: &'a Module,
     owner: String,
     modules: RefCell<HashMap<String, Option<ModuleTypes>>>,
+    import_kinds: ImportKinds,
     load: &'a dyn Fn(&str) -> Option<Module>,
     locals: HashMap<Span, Type>,
     binders: HashMap<String, Kind>,
+    outer: HashMap<String, Candidate>,
+    prompt_values: Option<&'a super::PromptValueTypes>,
 }
 
 impl<'a, 's> CompletionTypes<'a, 's> {
+    #[cfg(feature = "repl-core")]
+    fn for_prompt(
+        probe: &'a ToolingProbe<'s>,
+        module: &'a Module,
+        providers: &[&Module],
+        load: &'a dyn Fn(&str) -> Option<Module>,
+        bindings: &'a super::PromptValueTypes,
+    ) -> Self {
+        Self::new(
+            probe,
+            module,
+            providers,
+            load,
+            named_imports(module),
+            Some(bindings),
+        )
+    }
+
     pub(super) fn new(
         probe: &'a ToolingProbe<'s>,
         module: &'a Module,
         providers: &[&Module],
         load: &'a dyn Fn(&str) -> Option<Module>,
+        import_kinds: ImportKinds,
+        prompt_values: Option<&'a super::PromptValueTypes>,
     ) -> Self {
         let modules = std::iter::once(module)
             .chain(providers.iter().copied())
@@ -288,8 +482,20 @@ impl<'a, 's> CompletionTypes<'a, 's> {
             owner: module.path.segments.join("/"),
             load,
             modules: RefCell::new(modules),
+            import_kinds,
             locals: HashMap::new(),
             binders: HashMap::new(),
+            // Prompt offsets refer only to the edited fragment. Its outer
+            // scope starts after the last declaration of the entered module.
+            outer: prompt_values
+                .map(|_| {
+                    crate::scope_walk::in_scope_candidates(module, u32::MAX)
+                        .into_iter()
+                        .map(|entry| (entry.label.clone(), entry))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            prompt_values,
         };
         for prefix in &probe.facts.scope_prefix {
             match &prefix.syntax {
@@ -361,6 +567,37 @@ impl<'a, 's> CompletionTypes<'a, 's> {
             }
         }
         types
+    }
+
+    /// Select the adjacent written call layer once per cursor. A missing
+    /// receiver type cannot rule out a lexical candidate.
+    pub(super) fn ufcs(&self) -> Option<impl Fn(Option<&Type>) -> bool + '_> {
+        let call = self.probe.facts.cursor.as_ref()?.ufcs.as_ref()?;
+        let receiver = self.expression(&call.receiver);
+        if matches!(receiver, TypeEvidence::Unknown) {
+            return None;
+        }
+        let packet = call.arguments.as_ref().map(|args| {
+            let mut written: Vec<_> = args
+                .iter()
+                .map(|arg| match arg {
+                    CallArg::Value(value) => self.expression(value),
+                    CallArg::Type(_) => TypeEvidence::Unknown,
+                })
+                .collect();
+            call.flavor.insert_receiver(&mut written, receiver.clone());
+            TypeEvidence::packet(written.into_iter())
+        });
+        let arguments = call.type_arguments.iter().collect::<Vec<_>>();
+        Some(move |ty: Option<&Type>| {
+            let applied = self.applied(ty, &arguments);
+            (arguments.is_empty() || self.applied(ty, &[]).allows_brackets(arguments.len()))
+                && applied.accepts_receiver(&receiver, call.flavor, packet.as_ref())
+                && (!matches!(applied, TypeEvidence::Forall(_))
+                    || packet.as_ref().is_none_or(|packet| {
+                        self.allows_generic_call(ty, &arguments, packet, &TypeEvidence::Unknown)
+                    }))
+        })
     }
 
     /// A checked declaration can resolve holes inside a partial annotation
@@ -557,6 +794,9 @@ impl<'a, 's> CompletionTypes<'a, 's> {
     }
 
     fn declaration(&self, owner: &str, label: &str, span: Option<Span>) -> Option<ValueType> {
+        if self.prompt_values.is_some() {
+            self.load_owner(owner);
+        }
         let modules = self.modules.borrow();
         modules
             .get(owner)?
@@ -565,7 +805,17 @@ impl<'a, 's> CompletionTypes<'a, 's> {
             .get(label)
             .and_then(Option::as_ref)
             .filter(|(declaration, _)| span.is_none_or(|selected| selected == *declaration))
-            .map(|(_, ty)| ty.clone())
+            .map(|(_, ty)| {
+                let mut value = ty.clone();
+                if let Some(binding) = self
+                    .prompt_values
+                    .and_then(|values| values.get(owner))
+                    .and_then(|values| values.get(label))
+                {
+                    value.ty = binding.clone();
+                }
+                value
+            })
     }
 
     pub(super) fn qualified_type(
@@ -590,13 +840,20 @@ impl<'a, 's> CompletionTypes<'a, 's> {
             CandidateOrigin::Local(span) => self.locals.get(span).cloned().map(|ty| ValueType {
                 ty,
                 macro_blocks: None,
+                import_kind: None,
             }),
             CandidateOrigin::Declaration(span) => {
                 self.declaration(&self.owner, &candidate.label, Some(*span))
             }
             CandidateOrigin::Import {
-                provider, source, ..
-            } => self.declaration(provider, source, None),
+                provider,
+                source,
+                span,
+            } => {
+                let written = *self.import_kinds.get(span)?;
+                self.declaration(provider, source, None)
+                    .filter(|value| value.import_kind == Some(written))
+            }
             _ => None,
         }
     }
@@ -647,7 +904,16 @@ impl<'a, 's> CompletionTypes<'a, 's> {
             self.probe,
             head.span.start.checked_sub(inserted_bytes)?,
         );
-        let binding = candidates.iter().find(|c| c.label == head.name)?;
+        let binding = if let Some(found) = candidates.iter().find(|c| c.label == head.name) {
+            // A prompt declaration or import span cannot select an item
+            // at the same byte offset in the saved module.
+            if self.prompt_values.is_some() && !matches!(found.origin, CandidateOrigin::Local(_)) {
+                return None;
+            }
+            found
+        } else {
+            self.outer.get(head.as_str())?
+        };
         match segments {
             [_] => self.candidate_type(binding).map(|value| value.ty),
             [_, member] => {

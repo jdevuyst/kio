@@ -2,7 +2,7 @@
 //!
 //! Prints a shell completion script for `bash`, `zsh`, or `fish` to
 //! stdout. The user pipes or installs the output per their shell's
-//! convention (see the quick-start guide linked from `--help`).
+//! convention (see the shell-completions guide).
 //!
 //! The scripts are **static**: they complete the fixed CLI grammar —
 //! command and subcommand names, the `completions` shell names and the
@@ -129,6 +129,10 @@ fn warning_keywords() -> String {
 
 fn operation_flags(command: &str, operation: &str) -> &'static [&'static str] {
     match (command, operation) {
+        ("sig", "stage" | "uncommit") => &["--force", "--stdout", "--ignore-warning"],
+        ("sig", "commit") => &["-m", "--message", "--stdout", "--ignore-warning"],
+        ("sig", "log") => &["--breaking", "--since", "--ignore-warning"],
+        ("sig", "status") => &["--ignore-warning"],
         ("clean", "doc") => &["--dry-run", "--format=html", "--format=md"],
         ("clean", "build") => &["--dry-run", "--package", "--pkg"],
         ("dep", "fetch") | ("clean", "dep") => &["--dry-run", "--ignore-warning"],
@@ -137,12 +141,100 @@ fn operation_flags(command: &str, operation: &str) -> &'static [&'static str] {
     }
 }
 
+/// These options consume even a word that looks like another option.
+/// A warning keyword has candidates of its own.
+fn literal_options<'a>(command: &str, flags: &[&'a str]) -> Vec<&'a str> {
+    let takes_value: fn(&str) -> bool = match command {
+        "build" => super::build::is_value_option,
+        "sig" => super::sig::is_value_option,
+        "init" | "setup" => |flag| matches!(flag, "--target" | "--copyright-holder"),
+        "cache" => |flag| matches!(flag, "--max-age" | "--max-size"),
+        _ => unreachable!("no literal options for {command}"),
+    };
+    flags
+        .iter()
+        .copied()
+        .filter(|flag| *flag != "--ignore-warning" && takes_value(flag))
+        .collect()
+}
+
+/// Bash and zsh can consume the same words once the command and the
+/// current completion prefix have been removed.
+fn scan_operands(command: &str, flags: &[&str], words: &str) -> String {
+    let values = literal_options(command, flags).join("|");
+    // COMP_WORDS can split --pkg=NAME at the equals sign.
+    let inline = if command != "sig" {
+        "                if [[ $operand == value && $word == \"=\" ]]; then continue; fi\n"
+    } else {
+        ""
+    };
+    let mut text = format!(
+        r#"            local word operand='' operation=''
+            for word in "{words}"; do
+                if [[ $word == --no-cache ]]; then continue; fi
+{inline}                if [[ -n $operand ]]; then operand=''; continue; fi
+                case $word in
+                    {values}) operand=value ;;
+"#
+    );
+    if flags.contains(&"--ignore-warning") {
+        text.push_str("                    --ignore-warning) operand=warning ;;\n");
+    }
+    if command == "sig" {
+        text.push_str(&format!(
+            "                    {}) if [[ -z $operation ]]; then operation=$word; fi ;;\n",
+            grammar::SIG_OPERATIONS.join("|")
+        ));
+    }
+    if command == "build" {
+        text.push_str("                    --) operand=end; break ;;\n");
+    }
+    text.push_str("                esac\n            done\n");
+    text
+}
+
+/// An operation name may follow a package selector or a literal message.
+/// Until a verb is selected the flags for all operations remain possible.
+fn sig_choices(flags: &[&str]) -> String {
+    let mut choices = String::from("            local choices\n            case $operation in\n");
+    for op in grammar::SIG_OPERATIONS {
+        choices.push_str(&format!(
+            "                {op}) choices='{} -h --help' ;;\n",
+            operation_flags("sig", op).join(" ")
+        ));
+    }
+    choices.push_str(&format!(
+        "                *) choices='{} {} -h --help' ;;\n            esac\n",
+        grammar::SIG_OPERATIONS.join(" "),
+        flags.join(" ")
+    ));
+    choices
+}
+
 fn timing_views(flags: &[&str]) -> String {
     flags
         .iter()
         .filter_map(|flag| flag.strip_prefix("--timings="))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Paths after the command. Numbered positions count operands only, so
+/// `query --linger hover` and `query hover` both take a file next.
+enum Paths {
+    None,
+    Many,
+    One(usize),
+}
+
+fn paths(command: &str) -> Paths {
+    match command {
+        "check" | "test" | "repl" | "fmt" | "sig" => Paths::Many,
+        "view" => Paths::One(1),
+        "query" => Paths::One(2),
+        // doc chooses its path slots after the operation.
+        _ => Paths::None,
+    }
 }
 
 fn cache_names() -> String {
@@ -166,7 +258,7 @@ fn render_bash() -> String {
     out.push_str("# bash completion for kio. Source this file, or install it where\n");
     out.push_str("# your bash-completion setup loads per-command scripts (commonly\n");
     out.push_str("# /etc/bash_completion.d/ or $XDG_DATA_HOME/bash-completion/completions/kio).\n");
-    out.push_str("_kio() {\n");
+    out.push_str("_kio_candidates() {\n");
     out.push_str("    local cur prev words cword\n");
     out.push_str("    _init_completion 2>/dev/null || {\n");
     out.push_str("        cur=\"${COMP_WORDS[COMP_CWORD]}\"\n");
@@ -178,7 +270,7 @@ fn render_bash() -> String {
         "    local subcommands=\"{}\"\n",
         subcommand_words()
     ));
-    out.push_str("    local sub=\"\"\n");
+    out.push_str("    local sub=\"\" files=\"\"\n");
     out.push_str("    local i\n");
     out.push_str("    for ((i=1; i < cword; i++)); do\n");
     out.push_str("        case \"${words[i]}\" in\n");
@@ -188,10 +280,13 @@ fn render_bash() -> String {
     out.push_str("    done\n\n");
     out.push_str("    if [ -z \"$sub\" ]; then\n");
     out.push_str(
-        "        COMPREPLY=( $(compgen -W \"$subcommands -h --help -V --version\" -- \"$cur\") )\n",
+        "        COMPREPLY=( $(compgen -W \"$subcommands -h --help -V --version --no-cache\" -- \"$cur\") )\n",
     );
     out.push_str("        return 0\n");
     out.push_str("    fi\n\n");
+    out.push_str(
+        "    while (( i+1 < cword )) && [[ ${words[i+1]} == --no-cache ]]; do i=$((i+1)); done\n",
+    );
     out.push_str("    case \"$sub\" in\n");
     for s in grammar::COMMANDS {
         if matches!(s.name, "clean" | "dep") {
@@ -216,9 +311,17 @@ fn render_bash() -> String {
                             choices='html md'
                         fi ;;
                     build)
-                        if [[ $prev = --package || $prev = --pkg ]]; then choices=''; fi ;;
-                esac
 "#);
+                out.push_str(&scan_operands(
+                    "build",
+                    operation_flags("clean", "build"),
+                    "${words[@]:i+2:cword-i-2}",
+                ));
+                out.push_str(
+                    r#"                        if [[ -n $operand ]]; then choices=''; fi ;;
+                esac
+"#,
+                );
             }
             out.push_str("            fi\n            COMPREPLY=( $(compgen -W \"$choices\" -- \"$cur\" || true) )\n            ;;\n");
             continue;
@@ -228,6 +331,7 @@ fn render_bash() -> String {
                 r#"        cache)
             local choices='{} -h --help'
             if (( cword > i + 1 )); then
+{}                if [[ -n $operand ]]; then COMPREPLY=(); return 0; fi
                 choices='{} -h --help'
                 case "${{words[i+1]}}" in
                     gc) choices="$choices --dry-run --max-size --max-age" ;;
@@ -238,6 +342,11 @@ fn render_bash() -> String {
             ;;
 "#,
                 s.subs.join(" "),
+                scan_operands(
+                    "cache",
+                    &["--max-age", "--max-size"],
+                    "${words[@]:i+2:cword-i-2}"
+                ),
                 cache_names()
             ));
             continue;
@@ -247,7 +356,7 @@ fn render_bash() -> String {
             out.push_str("            if (( cword == i + 1 )); then\n");
             out.push_str("                COMPREPLY=( $(compgen -W 'ls tree cat skill export -h --help' -- \"$cur\") )\n");
             out.push_str("            elif [ \"${words[i+1]}\" = export ]; then\n");
-            out.push_str("                if [ \"$prev\" = --format ]; then\n");
+            out.push_str("                if [[ $prev = --format || ( $prev = \"=\" && ${words[cword-2]} = --format ) ]]; then\n");
             out.push_str("                    COMPREPLY=( $(compgen -W 'tar.gz-concat tar tar.gz' -- \"$cur\") )\n");
             out.push_str("                else\n");
             out.push_str("                    COMPREPLY=( $(compgen -W '--format=tar.gz-concat --format=tar --format=tar.gz -h --help' -- \"$cur\") )\n");
@@ -271,8 +380,8 @@ fn render_bash() -> String {
                     else
                         choices='--format=html --format=md --check -h --help'
                     fi ;;
-                fmt) choices='--check -h --help' ;;
-                check) choices='-h --help' ;;
+                fmt) choices='--check -h --help'; files=yes ;;
+                check) choices='-h --help'; files=yes ;;
             esac
             COMPREPLY=( $(compgen -W "$choices" -- "$cur" || true) )
             ;;
@@ -282,6 +391,9 @@ fn render_bash() -> String {
         words.push("-h".to_owned());
         words.push("--help".to_owned());
         out.push_str(&format!("        {})\n", s.name));
+        if s.flags.contains(&"--linger") {
+            out.push_str("            if [[ $prev == \"=\" && ${words[cword-2]} == --linger ]]; then COMPREPLY=(); return 0; fi\n");
+        }
         if s.flags.contains(&"--timings") {
             // Bash normally treats '=' as a word break. A space after the
             // bare flag starts a module selector, never a timing view.
@@ -294,42 +406,88 @@ fn render_bash() -> String {
                 timing_views(s.flags)
             ));
         }
-        if matches!(s.name, "build" | "sig") {
-            out.push_str("            local operand=''\n");
-            out.push_str("            for ((i=i+1; i < cword; i++)); do\n");
-            out.push_str("                if [ -n \"$operand\" ]; then operand=''; continue; fi\n");
-            out.push_str("                case \"${words[i]}\" in\n");
-            if s.name == "build" {
-                out.push_str("                    --) COMPREPLY=(); return 0 ;;\n");
-                out.push_str("                    --package|--pkg) operand=name ;;\n");
-            } else {
-                out.push_str("                    -m|--message|--since) operand=value ;;\n");
-            }
-            out.push_str("                    --ignore-warning) operand=warning ;;\n");
-            out.push_str("                esac\n            done\n");
+        if matches!(s.name, "build" | "sig" | "init" | "setup") {
+            out.push_str(&scan_operands(s.name, s.flags, "${words[@]:i+1:cword-i-1}"));
             out.push_str("            case \"$operand\" in\n");
             out.push_str(&format!("                warning) COMPREPLY=( $(compgen -W '{}' -- \"$cur\" || true) ); return 0 ;;\n", warning_keywords()));
             out.push_str(
-                "                name|value) COMPREPLY=(); return 0 ;;\n            esac\n",
+                "                end|value) COMPREPLY=(); return 0 ;;\n            esac\n",
             );
         } else if s.flags.contains(&"--ignore-warning") {
             out.push_str(&format!("            if [ \"$prev\" = --ignore-warning ]; then COMPREPLY=( $(compgen -W '{}' -- \"$cur\" || true) ); return 0; fi\n", warning_keywords()));
         }
-        // An unmatched target prefix is a valid empty completion under errexit.
-        let empty_match = if s.name == "build" { " || true" } else { "" };
+        if s.name == "sig" {
+            out.push_str(&sig_choices(s.flags));
+            words = vec!["$choices".to_owned()];
+        } else if matches!(s.name, "completions" | "config") {
+            out.push_str("            if (( cword > i + 1 )); then COMPREPLY=( $(compgen -W '-h --help' -- \"$cur\" || true) ); return 0; fi\n");
+        }
+        match paths(s.name) {
+            Paths::None => {}
+            Paths::Many if s.name == "fmt" => out.push_str(
+                r#"            files=yes
+            for ((i=i+1; i < cword; i++)); do
+                if [[ ${words[i]} == - ]]; then files=''; fi
+            done
+"#,
+            ),
+            Paths::Many => out.push_str("            files=yes\n"),
+            Paths::One(slot) => {
+                // Bash normally splits the equals sign out of --linger=5m.
+                out.push_str(
+                    r#"            local position=1
+            for ((i=i+1; i < cword; i++)); do
+                case ${words[i]} in
+                    =) if [[ ${words[i-1]} == --linger ]]; then i=$((i+1)); fi ;;
+                    -*) ;;
+                    *) position=$((position+1)) ;;
+                esac
+            done
+"#,
+                );
+                out.push_str(&format!(
+                    "            if (( position == {slot} )); then files=yes; fi\n"
+                ));
+                out.push_str("            if [[ -z $files && $position != 1 && $cur != -* ]]; then COMPREPLY=(); return 0; fi\n");
+            }
+        }
         out.push_str(&format!(
-            "            COMPREPLY=( $(compgen -W \"{}\" -- \"$cur\"{empty_match}) )\n",
+            "            COMPREPLY=( $(compgen -W \"{}\" -- \"$cur\" || true) )\n",
             words.join(" ")
         ));
         out.push_str("            ;;\n");
     }
     out.push_str("        *)\n");
-    out.push_str("            COMPREPLY=( $(compgen -f -- \"$cur\") )\n");
+    out.push_str("            files=yes; COMPREPLY=()\n");
     out.push_str("            ;;\n");
     out.push_str("    esac\n");
-    out.push_str("    return 0\n");
-    out.push_str("}\n");
-    out.push_str("complete -F _kio kio\n");
+    out.push_str(
+        r#"    if [[ $files && $cur != -* ]]; then
+        if [[ $sub == sig && -n ${COMPREPLY[*]-} ]]; then return 0; fi
+        COMPREPLY=()
+        return 1
+    fi
+    return 0
+}
+
+_kio() {
+    # Let Readline complete only actual path operands. An empty candidate
+    # keeps other slots unchanged, even when there is no matching option.
+    _kio_candidates || return 0
+    if (( ${#COMPREPLY[@]} == 0 )); then
+        COMPREPLY=("")
+        return 0
+    fi
+    local i
+    # Readline may replace only the suffix of a single --option=value word.
+    if [[ ${COMP_WORDS[COMP_CWORD]} == --*=* && ${COMP_WORDBREAKS-} == *=* ]]; then
+        for i in "${!COMPREPLY[@]}"; do COMPREPLY[i]=${COMPREPLY[i]#*=}; done
+    fi
+    if (( ${#COMPREPLY[@]} == 1 )); then COMPREPLY[0]+=' '; fi
+}
+complete -o default -o nospace -F _kio kio
+"#,
+    );
     out
 }
 
@@ -353,10 +511,20 @@ fn render_zsh() -> String {
     }
     out.push_str("    )\n");
     out.push_str("    local curcontext=\"$curcontext\" state line\n");
+    out.push_str(
+        r#"    local -a prior
+    prior=("${(@)words[1,CURRENT-1]:#--no-cache}")
+    words=("${prior[@]}" "${words[@]:$((CURRENT-1))}")
+    CURRENT=$(( ${#prior} + 1 ))
+"#,
+    );
     out.push_str("    local original_current=$CURRENT\n");
     out.push_str("    local -a original_words\n");
     out.push_str("    original_words=(\"${words[@]}\")\n");
-    out.push_str("    _arguments -C \\\n");
+    // After the command word, leave its option and operand indexes intact.
+    out.push_str("    _arguments -C -A '-*' \\\n");
+    out.push_str("        '-h[show help]' '--help[show help]' '-V[show version]' '--version[show version]' \\\n");
+    out.push_str("        '--no-cache[disable persistent caches]' \\\n");
     out.push_str("        '1: :->subcmd' \\\n");
     out.push_str("        '*::arg:->args'\n\n");
     out.push_str("    case $state in\n");
@@ -381,7 +549,14 @@ fn render_zsh() -> String {
                     out.push_str("                                if [[ $original_words[original_current-1] == --format ]]; then compadd -- html md; return; fi\n");
                 }
                 if flags.contains(&"--package") {
-                    out.push_str("                                if [[ $original_words[original_current-1] == --package || $original_words[original_current-1] == --pkg ]]; then return 0; fi\n");
+                    out.push_str(&scan_operands(
+                        "build",
+                        flags,
+                        "${words[@]:2:$((CURRENT-3))}",
+                    ));
+                    out.push_str(
+                        "                                if [[ -n $operand ]]; then return 0; fi\n",
+                    );
                 }
                 if flags.contains(&"--ignore-warning") {
                     out.push_str(&format!("                                if [[ $original_words[original_current-1] == --ignore-warning ]]; then\n                                    _values 'warning keyword' {}\n                                    return\n                                fi\n",warning_keywords()));
@@ -399,6 +574,7 @@ fn render_zsh() -> String {
         if s.name == "cache" {
             out.push_str(&format!(
                 r#"                    local ci=${{original_words[(i)cache]}}
+{}                    if [[ -n $operand ]]; then return 0; fi
                     if (( original_current == ci + 1 )); then
                         compadd -- {} -h --help
                     else
@@ -410,6 +586,11 @@ fn render_zsh() -> String {
                     fi
                     ;;
 "#,
+                scan_operands(
+                    "cache",
+                    &["--max-age", "--max-size"],
+                    "${words[@]:1:$((CURRENT-2))}"
+                ),
                 s.subs.join(" "),
                 cache_names()
             ));
@@ -418,15 +599,15 @@ fn render_zsh() -> String {
         if s.name == "doc" {
             out.push_str(r#"                    local di=${original_words[(i)doc]}
                     if (( original_current == di + 1 )); then
-                        _values 'doc operation' check fmt build
+                        compadd -- check fmt build -h --help
                     elif [[ $original_words[di+1] == build ]]; then
                         words=("${original_words[@]:$di}")
                         CURRENT=$((original_current - di))
                         _arguments '*--format=[select a documentation format]:format:(html md)' '--check[compare generated files]' '-h[show help]' '--help[show help]'
                     elif [[ $original_words[di+1] == fmt ]]; then
-                        _arguments '--check[check formatting]' '*:path:_files'
+                        _arguments '--check[check formatting]' '-h[show help]' '--help[show help]' '*:path:_files'
                     else
-                        _files
+                        _arguments '-h[show help]' '--help[show help]' '*:path:_files'
                     fi
                     ;;
 "#);
@@ -437,9 +618,7 @@ fn render_zsh() -> String {
             out.push_str(
                 "                    if (( original_current == manual_index + 1 )); then\n",
             );
-            out.push_str(
-                "                        _values 'manual operation' ls tree cat skill export\n",
-            );
+            out.push_str("                        compadd -- ls tree cat skill export -h --help\n");
             out.push_str(
                 "                    elif [[ $original_words[manual_index+1] == export ]]; then\n",
             );
@@ -457,52 +636,64 @@ fn render_zsh() -> String {
             out.push_str("                    fi\n                    ;;\n");
             continue;
         }
-        if s.flags.contains(&"--ignore-warning") && s.name != "build" {
+        if matches!(s.name, "build" | "sig" | "init" | "setup") {
+            out.push_str(&scan_operands(
+                s.name,
+                s.flags,
+                "${words[@]:1:$((CURRENT-2))}",
+            ));
+            out.push_str(&format!(
+                "                    case $operand in\n                        warning) compadd -- {}; return ;;\n                        end|value) return 0 ;;\n                    esac\n",
+                warning_keywords()
+            ));
+        } else if s.flags.contains(&"--ignore-warning") {
             out.push_str("                    if [[ $original_words[original_current-1] == --ignore-warning ]]; then\n");
             out.push_str(&format!(
                 "                        _values 'warning keyword' {}\n",
                 warning_keywords()
             ));
             out.push_str("                        return\n                    fi\n");
-            out.push_str(
-                "                    if [[ $original_words[original_current] == -* ]]; then\n",
-            );
-            let flags = s.flags.join(" ");
-            out.push_str(&format!("                        compadd -- {flags} -h --help\n                        return\n                    fi\n"));
         }
-        if s.name == "build" {
-            out.push_str("                    _arguments -S \\\n");
+        if s.name == "sig" {
+            out.push_str(&sig_choices(s.flags));
             out.push_str(
-                "                        '*--package=[select a package by name]:package name:' \\\n",
+                r#"                    compadd -- ${=choices}
+                    if [[ $words[CURRENT] != -* ]]; then _files; fi
+                    ;;
+"#,
             );
-            out.push_str(
-                "                        '*--pkg=[select a package by name]:package name:' \\\n",
-            );
+            continue;
+        }
+        let mut flags = s.flags.join(" ");
+        out.push_str(&format!(
+            "                    if [[ $words[CURRENT] == -* ]]; then\n                        compadd -- {flags} -h --help\n                        return\n                    fi\n"
+        ));
+        if let Paths::One(slot) = paths(s.name) {
+            let operation = if s.subs.is_empty() {
+                String::new()
+            } else {
+                format!(" '1:operation:({})'", s.subs.join(" "))
+            };
+            if s.flags.contains(&"--linger") {
+                flags.push_str(" '--linger=-[reuse analysis]:duration:()'");
+            }
             out.push_str(&format!(
-                "                        '*--ignore-warning[hide a warning kind]:keyword:({})' ",
-                warning_keywords()
+                "                    _arguments {flags} --no-cache{operation} '{slot}:source:_files' '{}:line and column:()'\n",
+                slot + 1
             ));
-            out.push_str("\\\n");
-            out.push_str("                        '--skip-unsupported-targets[skip unavailable backends in default selection]' \\\n");
-            out.push_str("                        '--check[compare generated files without writing them]' \\\n");
-            out.push_str("                        '-h[show help]' '--help[show help]' \\\n");
-            out.push_str("                        '*:target name:'\n");
-        } else if s.subs.is_empty() {
-            // No sub-subcommands: positional slots are paths / ids the
-            // script can't enumerate — fall back to filename
-            // completion (or nothing for the flag-only `-h`).
+        } else if matches!(paths(s.name), Paths::Many) {
+            if s.name == "fmt" {
+                out.push_str("                    if (( ${words[(I)-]} )); then return 0; fi\n");
+            }
             out.push_str("                    _files\n");
-        } else {
-            let listed = s
-                .subs
-                .iter()
-                .map(|w| (*w).to_owned())
-                .collect::<Vec<_>>()
-                .join(" ");
+        } else if !s.subs.is_empty() {
             out.push_str(&format!(
-                "                    _values '{} subcommand' {}\n",
-                s.name, listed
+                "                    if (( CURRENT == 2 )); then _values '{} subcommand' {}; fi\n",
+                s.name,
+                s.subs.join(" ")
             ));
+        } else {
+            out.push_str("                    return 0\n");
         }
         out.push_str("                    ;;\n");
     }
@@ -515,6 +706,38 @@ fn render_zsh() -> String {
     out.push_str("}\n");
     out.push_str("_kio \"$@\"\n");
     out
+}
+
+/// `complete` normally parses a dash-prefixed value as another option.
+/// These commands need to decide the slot before offering any candidates.
+fn fish_value_options(out: &mut String, path: &str, flags: &[&str]) -> String {
+    let command = path.rsplit(' ').next().unwrap();
+    let values = literal_options(command, flags).join(" ");
+    let base = format!("__kio_command_is {path}; and __kio_slot {command} {values}");
+    let when = format!("{base} option");
+    if command == "sig" {
+        out.push_str(&format!(
+            "complete -c kio -n '{when}' -a '{}'\n",
+            grammar::SIG_OPERATIONS.join(" ")
+        ));
+        for op in grammar::SIG_OPERATIONS {
+            out.push_str(&format!(
+                "complete -c kio -n '{base} {op}; and string match -q -- \"-*\" (commandline -ct)' -a '{} -h --help'\n",
+                operation_flags("sig",op).join(" ")
+            ));
+        }
+    }
+    out.push_str(&format!(
+        "complete -c kio -n '{when}; and string match -q -- \"-*\" (commandline -ct)' -a '{} -h --help'\n",
+        flags.join(" ")
+    ));
+    if flags.contains(&"--ignore-warning") {
+        out.push_str(&format!(
+            "complete -c kio -n '{base} warning' -a '{}'\n",
+            warning_keywords()
+        ));
+    }
+    format!("{base} path")
 }
 
 /// Render the fish completion script.
@@ -542,18 +765,59 @@ fn render_fish() -> String {
     end
     return 0
 end
-"#,
+function __kio_slot
+    set -l slot option
+    set -l operation option
+    for word in (commandline -opc)[2..-1]
+        if test "$word" = --no-cache; continue; end
+        if test $slot != option
+            set slot option
+        else if contains -- "$word" $argv[2..-2]
+            set slot value
+        else if test "$word" = --ignore-warning
+            set slot warning
+        else if test "$argv[1]" = sig; and test $operation = option; and contains -- "$word" @SIG_OPERATIONS@
+            set operation $word
+        else if test "$argv[1]" = build; and test "$word" = --
+            return 1
+        end
+    end
+    if test $slot = option
+        if test "$argv[-1]" = path; return 0; end
+        set slot $operation
+    end
+    test $slot = "$argv[-1]"
+end
+complete -c kio -n '__kio_command_is --' -s h -l help
+complete -c kio -n '__kio_command_is --' -s V -l version
+complete -c kio -n '__kio_command_is --' -l no-cache
+"#.replace("@SIG_OPERATIONS@", &grammar::SIG_OPERATIONS.join(" ")).as_str(),
     );
     for s in grammar::COMMANDS {
         out.push_str(&format!(
-            "complete -c kio -n '__fish_use_subcommand' -a '{}'\n",
+            "complete -c kio -n '__kio_command_is --' -a '{}'\n",
             s.name
         ));
     }
     for s in grammar::COMMANDS {
+        if matches!(s.name, "build" | "setup" | "init") {
+            fish_value_options(&mut out, s.name, s.flags);
+            continue;
+        }
+        if !matches!(s.name, "sig" | "cache") {
+            let suffix = if s.name == "clean" {
+                "; and not __kio_command_is clean build"
+            } else {
+                ""
+            };
+            out.push_str(&format!(
+                "complete -c kio -n '__kio_command_is {}{suffix}' -s h -l help\n",
+                s.name
+            ));
+        }
         if s.name == "manual" {
             out.push_str("complete -c kio -n '__kio_command_is manual; and not __fish_seen_subcommand_from ls tree cat skill export' -a 'ls tree cat skill export'\n");
-            out.push_str("complete -c kio -n '__kio_command_is manual; and __fish_seen_subcommand_from export' -l format -r -a 'tar.gz-concat tar tar.gz'\n");
+            out.push_str("complete -c kio -n '__kio_command_is manual; and __fish_seen_subcommand_from export' -l format -r -f -a 'tar.gz-concat tar tar.gz'\n");
             continue;
         }
         if matches!(s.name, "clean" | "dep") {
@@ -564,6 +828,10 @@ end
             ));
             for operation in s.subs {
                 let flags = operation_flags(s.name, operation);
+                if *operation == "build" {
+                    fish_value_options(&mut out, "clean build", flags);
+                    continue;
+                }
                 let (formats, flags): (Vec<&str>, Vec<&str>) = flags
                     .iter()
                     .copied()
@@ -578,10 +846,10 @@ end
                 }
                 for flag in flags {
                     let long = flag.trim_start_matches("--");
-                    let argument = match long {
-                        "ignore-warning" => format!(" -r -f -a '{}'", warning_keywords()),
-                        "package" | "pkg" => " -r -f".to_owned(),
-                        _ => String::new(),
+                    let argument = if long == "ignore-warning" {
+                        format!(" -r -f -a '{}'", warning_keywords())
+                    } else {
+                        String::new()
                     };
                     out.push_str(&format!("complete -c kio -n '__kio_command_is {} {operation}' -l {long}{argument}\n",s.name));
                 }
@@ -589,27 +857,61 @@ end
             continue;
         }
         if s.name == "cache" {
-            let operations = s.subs.join(" ");
-            out.push_str(&format!("complete -c kio -n '__kio_command_is cache; and not __fish_seen_subcommand_from {operations}' -f -a '{operations}'\n"));
-            out.push_str(&format!("complete -c kio -n '__kio_command_is cache; and __fish_seen_subcommand_from {operations}' -f -a '{}'\n",cache_names()));
-            out.push_str("complete -c kio -n '__kio_command_is cache; and __fish_seen_subcommand_from gc clear' -l dry-run\n");
+            let when = "__kio_command_is cache; and __kio_slot cache --max-size --max-age option";
+            out.push_str(&format!("complete -c kio -n '{when}' -s h -l help\n"));
+            out.push_str(&format!(
+                "complete -c kio -n '__kio_command_is cache --' -a '{}'\n",
+                s.subs.join(" ")
+            ));
+            out.push_str(&format!(
+                "complete -c kio -n '{when}; and __fish_seen_subcommand_from {}' -a '{}'\n",
+                s.subs.join(" "),
+                cache_names()
+            ));
+            out.push_str(&format!(
+                "complete -c kio -n '{when}; and __fish_seen_subcommand_from gc clear' -l dry-run\n"
+            ));
             for flag in ["max-size", "max-age"] {
-                out.push_str(&format!("complete -c kio -n '__kio_command_is cache; and __fish_seen_subcommand_from gc' -l {flag} -r -f\n"));
+                out.push_str(&format!("complete -c kio -n '{when}; and __fish_seen_subcommand_from gc' -l {flag} -r -f\n"));
             }
             continue;
         }
+        let mut when = if s.name == "sig" {
+            fish_value_options(&mut out, s.name, s.flags)
+        } else {
+            format!("__kio_command_is {}", s.name)
+        };
+        let path = format!("{when}; and not string match -q -- \"-*\" (commandline -ct)");
+        match paths(s.name) {
+            Paths::Many => {
+                let condition = if s.name == "fmt" {
+                    "; and not contains -- - (commandline -opc)"
+                } else {
+                    ""
+                };
+                out.push_str(&format!("complete -c kio -n '{path}{condition}' -F\n"));
+            }
+            Paths::One(slot) => {
+                // The executable and command precede the first operand.
+                let count = "test (count (string match -rv \"^-\" -- (commandline -opc))) -eq";
+                out.push_str(&format!(
+                    "complete -c kio -n '{path}; and {count} {}' -F\n",
+                    slot + 1
+                ));
+                when.push_str(&format!("; and {count} 2"));
+            }
+            Paths::None => {}
+        }
+        if s.name == "sig" {
+            continue;
+        }
+        if matches!(s.name, "completions" | "config" | "doc") {
+            when = format!("__kio_command_is {} --", s.name);
+        }
         for w in s.subs {
-            out.push_str(&format!(
-                "complete -c kio -n '__kio_command_is {}' -a '{}'\n",
-                s.name, w
-            ));
+            out.push_str(&format!("complete -c kio -n '{when}' -a '{w}'\n"));
         }
         for f in s.flags {
-            // fish `complete` wants a long flag under `-l` (no dashes)
-            // and a short flag under `-s`. The grammar's flags are all
-            // long (`--check`) except `fmt`'s `-` stdin marker, which
-            // is a positional sentinel, not a flag — skip it here so
-            // fish doesn't render a spurious option.
             if let Some(long) = f.strip_prefix("--") {
                 if *f == "--timings" {
                     out.push_str(&format!(
@@ -626,18 +928,24 @@ end
                     out.push_str(&format!("complete -c kio -n '__kio_command_is {}' -l ignore-warning -r -f -a '{}'\n", s.name, warning_keywords()));
                     continue;
                 }
-                let argument = if s.name == "build" && matches!(*f, "--package" | "--pkg") {
-                    " -r"
-                } else {
-                    ""
-                };
                 out.push_str(&format!(
-                    "complete -c kio -n '__kio_command_is {}' -l '{}'{}\n",
-                    s.name, long, argument
+                    "complete -c kio -n '__kio_command_is {}' -l '{}'\n",
+                    s.name, long
+                ));
+            } else if *f != "-" {
+                out.push_str(&format!(
+                    "complete -c kio -n '__kio_command_is {}' -s {}\n",
+                    s.name,
+                    &f[1..]
                 ));
             }
         }
         if s.name == "doc" {
+            for op in ["check", "fmt"] {
+                out.push_str(&format!(
+                    "complete -c kio -n '__kio_command_is doc {op}; and not string match -q -- \"-*\" (commandline -ct)' -F\n"
+                ));
+            }
             for f in grammar::DOC_FMT_FLAGS {
                 let long = f.strip_prefix("--").unwrap_or(f);
                 out.push_str(&format!(
@@ -647,7 +955,7 @@ end
             for f in grammar::DOC_BUILD_FLAGS {
                 let long = f.strip_prefix("--").unwrap_or(f);
                 let argument = if long == "format" {
-                    " -r -a 'html md'"
+                    " -r -f -a 'html md'"
                 } else {
                     ""
                 };
@@ -770,15 +1078,154 @@ mod tests {
         }
     }
 
-    /// The bash script wires the `complete -F _kio kio` registration
+    /// The bash script enables fallback for paths on the `_kio` registration
     /// and the zsh script carries the `#compdef kio` autoload header —
     /// the two load-bearing lines each shell needs to pick the script
     /// up.
     #[test]
     fn scripts_carry_registration_lines() {
-        assert!(render_bash().contains("complete -F _kio kio"));
+        assert!(render_bash().contains("complete -o default -o nospace -F _kio kio"));
         assert!(render_zsh().starts_with("#compdef kio"));
         assert!(render_fish().contains("complete -c kio"));
+    }
+
+    #[test]
+    fn flags_and_source_slots_are_available_in_their_command() {
+        let zsh = render_zsh();
+        let fish = render_fish();
+        for command in grammar::COMMANDS {
+            let marker = format!("                {})", command.name);
+            let arm = zsh
+                .lines()
+                .skip_while(|line| *line != marker)
+                .take_while(|line| *line != "                    ;;")
+                .collect::<Vec<_>>()
+                .join("\n");
+            for &flag in command.flags {
+                assert!(arm.contains(flag), "zsh {} {flag}", command.name);
+                if flag.len() == 2 {
+                    let option = &flag[1..];
+                    assert!(
+                        fish.lines().any(|line| {
+                            line.contains(&format!("'__kio_command_is {}", command.name))
+                                && (line.contains(&format!(" -s {option}"))
+                                    || line
+                                        .split_whitespace()
+                                        .any(|word| word.trim_matches('\'') == flag))
+                        }),
+                        "fish {} {flag}",
+                        command.name
+                    );
+                }
+            }
+            if matches!(
+                command.name,
+                "check" | "test" | "sig" | "doc" | "fmt" | "view" | "repl" | "query"
+            ) {
+                assert!(arm.contains("_files"), "zsh {}", command.name);
+                assert!(
+                    fish.lines().any(|line| {
+                        line.contains(&format!("'__kio_command_is {}", command.name))
+                            && line.ends_with(" -F")
+                    }),
+                    "fish {}",
+                    command.name
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bash_completes_only_path_operands() {
+        let mut script = render_bash();
+        script.push_str(
+            r#"
+set -eu
+expect_kio() {
+    local expected=$1
+    shift
+    COMP_WORDS=(kio "$@")
+    COMP_CWORD=$#
+    _kio
+    case "$expected" in
+        path) test ${#COMPREPLY[@]} -eq 0 ;;
+        none) test ${#COMPREPLY[@]} -eq 1 && test -z "${COMPREPLY[0]}" ;;
+        *) test ${#COMPREPLY[@]} -eq 1 && test "${COMPREPLY[0]}" = "$expected " ;;
+    esac
+}
+expect_kio path fmt sam
+expect_kio path fmt '"sample f'
+expect_kio path fmt 'sample\ f'
+expect_kio path --no-cache check --timings sam
+expect_kio path test --ignore-warning unused-import sam
+expect_kio path doc fmt --check sam
+expect_kio path doc check sam
+expect_kio path sig status sam
+expect_kio --check fmt --ch
+expect_kio -m sig commit -m
+expect_kio --message sig --message stage commit --mes
+expect_kio --force sig app --ignore-warning unused-import uncommit --fo
+expect_kio --since sig log --sin
+expect_kio none sig commit --fo
+expect_kio none sig -m log commit --bre
+expect_kio none sig status --stdo
+expect_kio none sig status log --sin
+expect_kio path sig stage --stdout sta
+expect_kio none init --target --dr
+expect_kio none setup --copyright-holder --def
+expect_kio none cache gc pkg --max-age dep/ch
+expect_kio none cache gc pkg --max-size --dry
+expect_kio --max-age cache --no-cache gc pkg --max-a
+expect_kio none completions bash zs
+expect_kio none config path sh
+expect_kio tar.gz-concat manual export --format = tar.gz-c
+expect_kio --no-cache --no
+expect_kio none sig commit -m sam
+expect_kio path sig commit -m --ignore-warning sam
+expect_kio none build --pkg --ignore-warning unused-im
+expect_kio --check build --pkg -- --ch
+expect_kio none build -- --ch
+expect_kio none clean build -- --dry
+expect_kio --dry-run clean build --pkg --package --dry
+expect_kio none check --ignore-warning sam
+expect_kio none check --linger = sam
+expect_kio none build --pkg = --ignore-warning unused-im
+expect_kio --check build --pkg = --pkg --ch
+expect_kio none doc build sam
+expect_kio none build --pkg sam
+expect_kio none build sam
+expect_kio none fmt - sam
+"#,
+        );
+        #[cfg(feature = "repl")]
+        script.push_str(
+            r#"
+expect_kio -P view -P
+expect_kio path repl sam
+expect_kio path view -P sam
+expect_kio none view file.kio sam
+"#,
+        );
+        #[cfg(feature = "lsp")]
+        script.push_str(
+            r#"
+expect_kio hover query hov
+expect_kio path query --linger hover sam
+expect_kio path query --linger = 5m hover sam
+expect_kio path query hover hov
+expect_kio none query hover file.kio sam
+"#,
+        );
+        let result = std::process::Command::new("bash")
+            .args(["--noprofile", "--norc", "-xc", &script])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
     }
 
     #[test]
@@ -797,14 +1244,18 @@ mod tests {
                 "--ignore-warning"
             ]
         );
-        let bash = render_bash();
-        assert!(bash.contains("--package|--pkg) operand=name ;;"));
-        assert!(bash.contains("name|value) COMPREPLY=(); return 0 ;;"));
-        assert!(bash.contains("--) COMPREPLY=(); return 0 ;;"));
-        assert!(render_zsh().contains("_arguments -S"));
-        assert!(render_zsh().contains("*--package=[select a package by name]:package name:"));
-        assert!(render_zsh().contains("*:target name:'"));
-        assert!(render_fish().contains("-l 'package' -r\n"));
-        assert!(render_fish().contains("-l 'pkg' -r\n"));
+        for script in [render_bash(), render_zsh()] {
+            assert!(script.contains("--package|--pkg) operand=value ;;"));
+            assert!(script.contains("--) operand=end; break ;;"));
+            assert!(script.contains("end|value)"));
+        }
+        let fish = render_fish();
+        for command in ["build", "clean build"] {
+            assert!(fish.contains(&format!(
+                "__kio_command_is {command}; and __kio_slot build --package --pkg option"
+            )));
+        }
+        assert!(fish.contains("__kio_slot sig -m --message --since option"));
+        assert!(fish.contains("test \"$word\" = --"));
     }
 }

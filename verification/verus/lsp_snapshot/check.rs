@@ -64,11 +64,28 @@ fn check_sources(subject: &Subject) -> Result {
             ],
         ),
         (
+            "lsp/live_syntax.rs",
+            &[
+                (
+                    "new",
+                    "40888f05d21225f41d3c7cf0e7bcde7acc0f011dcb406509863862cc49d4f636",
+                ),
+                (
+                    "for_request",
+                    "cab1a571ff0f09a55745210607772754d3aec02fcae5cf8e46d3b5ca683e3218",
+                ),
+                (
+                    "binder",
+                    "8c0bf66deadaf2a0f05dca9987658e80cb4cbcef34a81b1e13728293ef8c6b50",
+                ),
+            ],
+        ),
+        (
             "lsp/state.rs",
             &[
                 (
                     "open_sources",
-                    "b119e660da0e94439deb59b517700b74bd5d37670498c6746ff94e0842b8903c",
+                    "356d34ccef1025e8f9ec57fe5df99808d26751fa945c78329025419acb374ea7",
                 ),
                 (
                     "version",
@@ -84,7 +101,7 @@ fn check_sources(subject: &Subject) -> Result {
                 ),
                 (
                     "entry_sources_are_current",
-                    "c05a3bcaa25f1542cf3312f25099c75599d0064ef7eebf86ea88adac67045c2d",
+                    "84abf01c9896b03117492760d582e9676acdbf486a785eebaf314a338e602e3f",
                 ),
                 (
                     "entry_covers_uri",
@@ -100,11 +117,19 @@ fn check_sources(subject: &Subject) -> Result {
                 ),
                 (
                     "completion_analysis_for_file",
-                    "9359aaf7fb747f5f23886894a1c7fbf3b59a1299e47fc8563721f40101f3da67",
+                    "a692bc211372650593233646225e017f659669450df7d00b4163939adacf7d84",
+                ),
+                (
+                    "completion_entry_for_file",
+                    "d465d9a24122b069f7d41fcfab21d90bd5473de8b4ab56251f4ea946dae835d0",
+                ),
+                (
+                    "block_label_query_is_current",
+                    "db77b72be10b46426dc056a265b4cf35e9e58894473a0bf1140218b7f2eed559",
                 ),
                 (
                     "rename_analysis_for_file",
-                    "11bbf6ae2c6cd3df5557be67efa0e6c6fd6f3963b449e662aaa4d382e72052fe",
+                    "a5d82ac6ce2b9f6fa1e879b230d412997a5d0c56f838dc42c5b081d5ad1325a9",
                 ),
             ],
         ),
@@ -112,8 +137,12 @@ fn check_sources(subject: &Subject) -> Result {
             "lsp/mod.rs",
             &[
                 (
+                    "hover_at",
+                    "65b5f29e39d500dc1a12c6d0a76cad0932056de227d226253337184b71a930df",
+                ),
+                (
                     "schedule_analysis",
-                    "620e1e7d63c9c485272fcc259aa247977d0b0221e90dd3888538db3c06006e05",
+                    "54693d559b60cee7d6dcd749d840c65c138783116e6275ee40f94d95a9f5a291",
                 ),
                 (
                     "analysis_package_root_for",
@@ -124,8 +153,12 @@ fn check_sources(subject: &Subject) -> Result {
                     "5f0e146924200851d963c688be39cc5166db9105c6640f951b8f8b94884d6ea5",
                 ),
                 (
+                    "bind_rename_to_open_buffers",
+                    "62af2b6f283685faa60d9210173f8eaf99eb0298bbfd35a83b9638da795459dc",
+                ),
+                (
                     "rename_edit_sources_match_disk",
-                    "0a3cbb69b42e3381db5418147645c79cc840976d57026a7d513dc32e0a28a06e",
+                    "13c959fcf2169899f38ac4d8eccf456663a3a101c377f3291090859835d3152b",
                 ),
             ],
         ),
@@ -143,11 +176,36 @@ fn check_sources(subject: &Subject) -> Result {
             ],
         ),
         (
+            "lsp/util.rs",
+            &[
+                (
+                    "source_identity",
+                    "bfed00cc4b0eaa2594488cbab3c84ebbed86057a6eeec070b5003f15870f83c5",
+                ),
+                (
+                    "uri_to_source",
+                    "c63ab8f83d35febbf61cfa6a8597374f218801867cb63dd50aea3716a200760a",
+                ),
+                (
+                    "uri_to_source_path",
+                    "de6433737af8e09a9ddb8923097dd788c7fa23fb7064c47420b1e6808d08d01a",
+                ),
+            ],
+        ),
+        (
             "lsp/snapshot.rs",
             &[
                 (
+                    "with_source_identities",
+                    "677dc3131c2c95c24d6f7371e710682140e0e162dab7796a7a99189108fb23a0",
+                ),
+                (
+                    "source_identity",
+                    "14c023bb097c939ec7abcaf41611cb7e0dd935cc15b5bdf2048d27702a4485de",
+                ),
+                (
                     "with_source_paths",
-                    "e8d68037278e82bc4cf94b30af1d94531f7dde2afba792ed9edafc44638e4734",
+                    "4e7ae6f6175924c54702cd563d60b4ad70d214a9c1c101171a5aacfd9ec2e1ce",
                 ),
                 (
                     "same_editor_view",
@@ -159,7 +217,7 @@ fn check_sources(subject: &Subject) -> Result {
                 ),
                 (
                     "source_path",
-                    "1e14e60b3e75fb58b27d55c27671b4c57300edab9d01068b32cae2343432c847",
+                    "b2fb1e61895399b98bd9b90aed474045b244ec837c3af26459f520fae86ec55b",
                 ),
                 (
                     "version",
@@ -211,6 +269,10 @@ fn model(subject: &Subject) -> Result {
         FLAGS,
         POST,
     )?;
+    let retargeted = original
+        .replacen("open[u].target == saved[u].target &&", "", 1)
+        .replacen("saved[u].target == open[u].target &&", "", 1);
+    subject.verify("ignored_link_target", &retargeted, FLAGS, POST)?;
     for (name, test, failure) in [
         (
             "missing_inventory_size",

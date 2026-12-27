@@ -128,8 +128,10 @@ pub(crate) use artifact::{
 use metrics::ReflectionMetricKind;
 pub use metrics::{EvalFunctionHotspot, EvalMetrics, EvalMetricsSnapshot};
 pub use ownership::EvalRef;
-#[cfg(any(feature = "repl-core", test))]
+#[cfg(test)]
 pub(crate) use render::value_to_repl_string;
+#[cfg(feature = "repl-core")]
+pub(crate) use render::value_to_repl_string_with_origins;
 pub use render::value_to_string;
 #[cfg(any(feature = "surface", feature = "cli"))]
 pub(crate) use render::value_to_string_in_module;
@@ -3801,6 +3803,7 @@ pub struct EvalCtx<'m> {
     eval_function_cache: SharedEvalFunctionCache,
     type_view_cache: SharedTypeViewCache,
     exact_call_memo: SharedExactCallMemoCache,
+    initializers: Option<Box<LocalInitializers>>,
     primitive_env: EvalPrimitiveEnv,
     /// Dotted path for flat-map eval contexts. Package-backed eval
     /// carries the current owner module path in the compile state so
@@ -3834,6 +3837,7 @@ impl<'m> EvalCtx<'m> {
             eval_function_cache: SharedEvalFunctionCache::default(),
             type_view_cache: SharedTypeViewCache::default(),
             exact_call_memo: SharedExactCallMemoCache::default(),
+            initializers: None,
             primitive_env: EvalPrimitiveEnv::default(),
             module_path: String::new(),
             metrics: None,
@@ -9498,13 +9502,54 @@ fn private_slot_types_match(function: &EvalFunction, args: &[Value]) -> bool {
     true
 }
 
-fn lookup_exact_call_memo(
+/// Only the owner of a checked expression can designate its generated
+/// initializers. An ordinary function with a similar name has no slot.
+#[derive(Default)]
+struct LocalInitializers {
+    by_owner: HashMap<String, HashMap<String, OnceLock<Value>>>,
+}
+
+enum CallMemo<'a> {
+    Initializer(&'a OnceLock<Value>),
+    Exact(ExactCallMemoKey),
+}
+
+fn lookup_call_memo<'a>(
     function: &EvalRef<EvalFunction>,
     captured: &[Value],
     args: &[Value],
-    ctx: &EvalCtx<'_>,
-) -> Result<Option<ExactCallMemoKey>, Value> {
-    // A cached result cannot replace work performed while a recursion helper
+    ctx: &'a EvalCtx<'_>,
+    exact: bool,
+) -> Result<Option<CallMemo<'a>>, Value> {
+    // A prompt binding denotes one value in this expression, even if a
+    // projection occurs in a recursion step. Its closed initializer cannot
+    // take the caller's recursive callback or fuel as an input.
+    if let Some(bindings) = &ctx.initializers
+        && captured.is_empty()
+        && matches!(args, [] | [Value::Unit])
+        && matches!(
+            &*function.value_groups,
+            [EvalParamGroup {
+                type_arity: None,
+                abi_arity: 0,
+                ..
+            }]
+        )
+        && let Some(slots) = bindings.by_owner.get(function.owner_module_path.as_ref())
+        && let EvalFunctionOrigin::Named { item } = &function.source_origin
+        && let Some(slot) = slots.get(item.as_ref())
+        && !ctx.operation_has_fault()
+    {
+        return match slot.get() {
+            Some(value) => Err(value.clone()),
+            None => Ok(Some(CallMemo::Initializer(slot))),
+        };
+    }
+    if !exact {
+        return Ok(None);
+    }
+
+    // An exact-call cache hit cannot replace work while a recursion helper
     // is active, and a fault already recorded by this operation cannot be
     // hidden by a later cache hit.
     let memo_key = if !function.memo_candidate
@@ -9541,10 +9586,10 @@ fn lookup_exact_call_memo(
     {
         metrics.record_exact_call_memo_miss();
     }
-    Ok(memo_key)
+    Ok(memo_key.map(CallMemo::Exact))
 }
 
-fn insert_exact_call_memo(ctx: &EvalCtx<'_>, ticket: Option<ExactCallMemoKey>, value: Value) {
+fn insert_call_memo(ctx: &EvalCtx<'_>, ticket: Option<CallMemo<'_>>, value: &Value) {
     let Some(ticket) = ticket else {
         return;
     };
@@ -9552,10 +9597,18 @@ fn insert_exact_call_memo(ctx: &EvalCtx<'_>, ticket: Option<ExactCallMemoKey>, v
     // producing an otherwise shareable result. The operation retains that
     // first fault until its public boundary, so never cache the apparent
     // success.
-    if ctx.has_active_structural_recur_helper() || ctx.operation_has_fault() {
+    if ctx.operation_has_fault() {
         return;
     }
-    if !exact_call_memo_result_shareable(&value) {
+    let ticket = match ticket {
+        CallMemo::Initializer(slot) => {
+            slot.get_or_init(|| value.clone());
+            return;
+        }
+        CallMemo::Exact(_) if ctx.has_active_structural_recur_helper() => return,
+        CallMemo::Exact(key) => key,
+    };
+    if !exact_call_memo_result_shareable(value) {
         return;
     }
     let mut memo = ctx
@@ -9566,7 +9619,7 @@ fn insert_exact_call_memo(ctx: &EvalCtx<'_>, ticket: Option<ExactCallMemoKey>, v
     if memo.len() < EXACT_CALL_MEMO_MAX_ENTRIES
         && let std::collections::hash_map::Entry::Vacant(entry) = memo.entry(ticket)
     {
-        entry.insert(value);
+        entry.insert(value.clone());
         if let Some(metrics) = ctx.metrics.as_deref() {
             metrics.record_exact_call_memo_store();
         }

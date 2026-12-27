@@ -344,3 +344,161 @@ fn shadowed_member_names_do_not_get_recursion_repairs() {
     assert_eq!(hover_type(&hover), "A -> A", "{hover}");
     assert_eq!(lsp.shutdown(), 0);
 }
+
+#[test]
+fn matching_member_type_parameters_renames_only_the_bound_uses() {
+    let source = "mod pkg/main; import pkg as host;\nrec(host.drive) {\n  pub fn one[Item](x: Item) -> Item { recur two(x) };\n  fn two[B](x: B) -> B { // B stays in this comment\n    x };\n}\n";
+    assert_parameter_repair(
+        source,
+        &source.replace("two[B](x: B) -> B", "two[Item](x: Item) -> Item"),
+    );
+}
+
+#[test]
+fn matching_parameters_preserves_nominal_member_owners() {
+    let source = "mod pkg/main; import pkg as host;
+type { Fruit: . { mk; get; }; Hero: . { mk; get; }; };
+rec(host.drive) {
+    pub fn one[Hero]() { recur two(()) };
+    fn two[Fruit]() { Fruit.get(Fruit.mk(())) }
+}";
+    assert_parameter_repair(source, &source.replace("two[Fruit]", "two[Hero]"));
+}
+
+fn assert_parameter_repair(source: &str, repaired: &str) {
+    let dir = TempDir::new("recursion-parameter-fix");
+    dir.write_pkg_root_package();
+    dir.write(
+        "pkg.kio",
+        "mod pkg; host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
+    );
+    let file = dir.write("pkg/main.kio", source);
+    let uri = path_to_file_uri(&file);
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    lsp.send_notification(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": source}}),
+    );
+    let publish = wait_for_publish_version(&mut lsp, &uri, 1);
+    let diagnostics = publish["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1, "{publish}");
+    assert_eq!(diagnostics[0]["code"], "parse-error", "{publish}");
+    assert!(
+        diagnostics[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("same type parameters"),
+        "{publish}"
+    );
+    let response = send_code_action(&mut lsp, &uri, &diagnostics[0]);
+    let actions = response["result"].as_array().unwrap();
+    assert_eq!(actions.len(), 1, "{response}");
+    let (edits, version) = action_edits_for_uri(&actions[0], &uri);
+    assert_eq!(version, Some(1), "{response}");
+    let applied = apply_lsp_text_edits(source, edits);
+    assert_eq!(applied, repaired, "{response}");
+    send_full_text_change(&mut lsp, &uri, 2, &applied);
+    let cleared = wait_for_publish_version(&mut lsp, &uri, 2);
+    assert_eq!(cleared["diagnostics"], json!([]), "{cleared}");
+    let stale = send_code_action(&mut lsp, &uri, &diagnostics[0]);
+    assert_eq!(stale["result"], json!([]), "{stale}");
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn recursive_parameter_rename_preserves_nominal_member_owners() {
+    let source = "mod pkg/main; import pkg as host;
+type { Fruit: . { mk; get; }; };
+rec(host.drive) {
+    pub fn one[Fruit]() { recur two(()) };
+    fn two[Fruit]() { Fruit.get(Fruit.mk(())) }
+}";
+    let dir = TempDir::new("recursive-parameter-member-owner");
+    dir.write_pkg_root_package();
+    dir.write(
+        "pkg.kio",
+        "mod pkg; host fn drive[S][R](step: S -> (S | R), state: S) -> R;\n",
+    );
+    let file = dir.write("pkg/main.kio", source);
+    let uri = path_to_file_uri(&file);
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut lsp, &uri, source);
+    let line = source.lines().nth(4).unwrap();
+    for name in ["Fruit.get", "Fruit.mk"] {
+        let col = line.find(name).unwrap() as u64;
+        let definition = send_definition(&mut lsp, &uri, 4, col + 1);
+        assert_eq!(definition["uri"], uri, "{definition}");
+        assert_eq!(
+            definition["range"]["start"],
+            json!({"line":1,"character":7}),
+            "{definition}"
+        );
+    }
+    let column = line.find("[Fruit]").unwrap() as u64 + 1;
+    let rename = send_rename(&mut lsp, &uri, 4, column, "Item");
+    let (edits, version) =
+        workspace_edit_edits_for_uri(&rename["result"], &uri).unwrap_or_else(|| panic!("{rename}"));
+    assert_eq!(version, Some(1), "{rename}");
+    assert_eq!(edits.len(), 2, "{rename}");
+    let applied = apply_lsp_text_edits(source, edits);
+    assert_eq!(applied, source.replace("[Fruit]", "[Item]"));
+    send_full_text_change(&mut lsp, &uri, 2, &applied);
+    wait_for_analysis_event(&lsp.analysis_events, &uri, 2);
+    let line = applied.lines().nth(4).unwrap();
+    let col = line.find("Fruit.get").unwrap() as u64;
+    let owner = send_definition(&mut lsp, &uri, 4, col + 1);
+    assert_eq!(
+        owner["range"]["start"],
+        json!({"line":1,"character":7}),
+        "{owner}"
+    );
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn matching_member_parameters_refuses_a_duplicate_destination() {
+    let source = "mod pkg/main; import pkg as host;
+rec(host.drive) { pub fn one[A][A](x:A) -> A { recur two(x) }; fn two[B][C](x:B) -> B { x } }";
+    recursion_actions(source, |diagnostic, response| {
+        assert!(
+            diagnostic["message"]
+                .as_str()
+                .unwrap()
+                .contains("same type parameters"),
+            "{diagnostic}"
+        );
+        assert!(!diagnostic["data"]["fixes"].is_array(), "{diagnostic}");
+        assert_eq!(response["result"], json!([]), "{response}");
+    });
+}
+
+#[test]
+fn matching_member_parameters_refuses_capture_or_an_incomplete_repair() {
+    for (member, produces_candidate) in [
+        ("fn two[B](x: B, y: A) -> B { x }", false),
+        ("fn two[B](x: [A] B -> A) -> B { () }", false),
+        ("fn two[B][C](x: B) -> B { x }", false),
+        ("fn two[B](x: B) -> B { () }", true),
+    ] {
+        let source = format!(
+            "mod pkg/main; import pkg as host; type A = .; rec(host.drive) {{ pub fn one[A](x: A) -> A {{ recur two(x) }}; {member}; }}"
+        );
+        recursion_actions(&source, |diagnostic, response| {
+            assert!(
+                diagnostic["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("same type parameters"),
+                "{diagnostic}"
+            );
+            assert_eq!(
+                diagnostic["data"]["fixes"].is_array(),
+                produces_candidate,
+                "{member} {diagnostic}"
+            );
+            assert_eq!(response["result"], json!([]), "{response}");
+        });
+    }
+}

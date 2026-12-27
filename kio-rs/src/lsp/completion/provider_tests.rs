@@ -297,6 +297,20 @@ fn invalid_current_provider_headers_never_fall_back_to_old_labels() {
     assert!(fixture.signature().is_none());
 }
 
+#[cfg(unix)]
+#[test]
+fn linked_provider_uses_the_current_buffer_under_its_package_name() {
+    let mut fixture = Fixture::new(false);
+    let target = fixture.root.join("origin.txt");
+    std::fs::rename(&fixture.provider_path, &target).unwrap();
+    std::os::unix::fs::symlink(&target, &fixture.provider_path).unwrap();
+    fixture.replace_provider(&PROVIDER.replace("fallback", "fresh"));
+    assert_eq!(fixture.labels(), ["fresh"]);
+    let other = crate::lsp::diagnostics::path_to_uri(&target, &fixture.root).unwrap();
+    fixture.state.open(other, PROVIDER.into(), 1);
+    assert!(fixture.labels().is_empty());
+}
+
 #[test]
 fn provider_header_uses_one_canonical_overlay_and_rejects_alias_ambiguity() {
     let mut fixture = Fixture::new(false);

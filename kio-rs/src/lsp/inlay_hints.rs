@@ -17,7 +17,7 @@ pub fn handle_inlay_hints(
     analysis: &LspAnalysis,
     overlay_text: Option<&str>,
 ) -> Option<Vec<InlayHint>> {
-    let canonical = crate::lsp::util::uri_to_canonical(uri)?;
+    let canonical = crate::lsp::util::analysis_path(uri, analysis)?;
     let module_path = analysis.file_to_module.get(canonical.as_path())?;
     let source = overlay_text
         .or_else(|| {

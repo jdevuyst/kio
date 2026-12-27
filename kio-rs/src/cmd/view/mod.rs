@@ -3,11 +3,9 @@
 mod page;
 mod screen;
 
-use super::{
-    linger::Linger,
-    query::{describe, printable},
-};
+use super::{linger::Linger, query::describe};
 use crate::{
+    diagnostic::printable,
     exit_code::ExitCode,
     lsp::saved::{Cursor, Document, WalkExtent},
     path_display::report_path,
@@ -36,7 +34,13 @@ Options:
 Example:
   kio view orders.kio 12:8
 
-See {base}/specs/cli.md#kio-view and {base}/specs/exit-codes.md.";
+Exit codes (per {base}/specs/exit-codes.md): 0 if the last check shown
+succeeded. A failed check returns its own status, including 11–16 for
+source errors, 20 for bridge errors and 30 for dependency errors.
+Invalid arguments, files or positions return 2. Display and internal
+errors return 1.
+
+See {base}/specs/cli.md#kio-view for full command behavior.";
 
 pub(crate) fn run(args: &[String]) -> ExitCode {
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
@@ -110,17 +114,8 @@ fn interactive() -> bool {
         && std::env::var_os("TERM").as_deref() != Some(std::ffi::OsStr::new("dumb"))
 }
 
-// Use the terminal's theme for both source and details. Truecolor support
-// alone says nothing about whether the background is light or dark.
-fn viewer_palette() -> Palette {
-    match Palette::detect() {
-        Palette::Plain => Palette::Plain,
-        Palette::Ansi | Palette::TrueColor => Palette::Ansi,
-    }
-}
-
 fn print(page: &Page) -> io::Result<()> {
-    page.print(&mut io::stdout().lock(), viewer_palette())
+    page.print(&mut io::stdout().lock(), Palette::detect())
 }
 
 /// The terminal never owns the checked workspace. A reload replaces the
@@ -284,7 +279,7 @@ impl Source for Reading {
         describe(&mut self.doc, &pos).map(|text| printable(&text))
     }
     fn refresh(&mut self) -> io::Result<bool> {
-        let path = self.file.canonicalize()?;
+        let path = lsp::util::source_identity(&self.file)?.path;
         let same = path == self.doc.path && self.doc.same_package();
         let observed = inventory(
             &self.doc.root,
@@ -318,9 +313,15 @@ impl Source for Visit<'_> {
     }
     fn details(&mut self, at: Cursor) -> Option<String> {
         let file = self.target.path.as_ref()?;
-        let analysis = self.session.analysis()?;
+        let session = if self.target.scratch && self.session.current() == Some(&self.target.name) {
+            self.session.helpers().unwrap_or(self.session)
+        } else {
+            self.session
+        };
+        let analysis = session.analysis()?;
         let source = analysis.sources.get(file)?;
-        let root = self.session.package_root();
+        let root = session.package_root();
+        let mut original = None;
         let uri = lsp::diagnostics::path_to_uri(file, root)?;
         let mut pos = at.position(&self.target.text).ok()?;
         if self.target.scratch {
@@ -328,15 +329,61 @@ impl Source for Visit<'_> {
                 line: pos.line,
                 character: pos.character,
             });
-            let checked = self.session.checked_scratch_offset(offset as usize)?;
-            if let Some(signature) = self.session.scratch_binding_at(checked) {
-                return Some(printable(signature));
+            let checked = session.checked_scratch_offset(offset as usize)?;
+            if let Some(binder) = session.scratch_binder_at(checked)
+                && let crate::pass::typecheck_full::ResolvedBinder::Fn { module_path, name } =
+                    binder
+                && let Some(binding) = session
+                    .binding_signature(module_path, name)
+                    .or_else(|| self.session.binding_signature(module_path, name))
+            {
+                return Some(printable(binding));
+            }
+            // Checking a helper grants it access to private declarations.
+            // Read each provider's signature from its original snapshot.
+            if let Some(saved) = self.session.analysis() {
+                let site = session
+                    .scratch_binder_at(checked)
+                    .and_then(|binder| saved.position_index.declaration_site(binder))
+                    .or_else(|| {
+                        let owner = analysis.file_to_module.get(file)?;
+                        let literal = analysis.import_aliases.literal_at(owner, checked)?;
+                        let span = saved.import_aliases.literal_declaration(literal)?;
+                        Some((literal.provider.as_str(), span))
+                    });
+                if let Some((module, span)) = site
+                    && let Some(path) = self.session.module_file(module)
+                    && let Some(source) = saved.sources.get(&path)
+                {
+                    let index = LineIndex::new(source);
+                    original = Some(match self.session.module(module) {
+                        Some(loaded) => lsp::docs::doc_hover_at_with_module(
+                            source,
+                            &loaded.module,
+                            span.start,
+                            &index,
+                        ),
+                        None => lsp::docs::doc_hover_at(source, span.start, &index),
+                    });
+                }
             }
             let encoded = LineIndex::new(source).to_position(checked);
             pos = lsp_types::Position::new(encoded.line, encoded.character);
         }
-        let hover = lsp::hover::handle_hover(&uri, &pos, analysis, None);
-        super::query::describe_checked(analysis, &uri, root, &pos, hover).map(|s| printable(&s))
+        let hover = lsp::hover::handle_hover_with_declarations(
+            &uri,
+            &pos,
+            analysis,
+            None,
+            true,
+            self.session.analysis(),
+        );
+        let result = if let Some(signature) = original {
+            super::query::describe_with(hover, || signature)
+        } else {
+            super::query::describe_checked(analysis, &uri, root, &pos, hover)
+        };
+        result.map(|s| printable(&s))
     }
 }
 
@@ -751,6 +798,148 @@ build { target js { out "out/js/"; }; target rust { out "out/rs/"; } }
 mod prompt_tests {
     use super::*;
     use crate::repl_core::{Prompt, commands::parse_command};
+
+    #[test]
+    fn prompt_helpers_show_the_private_macro_and_literal() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("billing.kio"),concat!(
+            "mod billing; import __comptime__; host type I32 role(i32); lit rate=1;\n",
+            "pure fn expand(ct: __Comptime__, _unit: __Checked_term__) -> __Checked_term__ { __term_unit__(ct); }\n",
+            "macro unit : . -> . { impl expand }"
+        )).unwrap();
+        let mut session = Session::new(root);
+        let mut prompt = Prompt::default();
+        for input in [
+            ":enter billing",
+            "fn trial() -> I32 { let _x = unit(); rate[I32] }",
+        ] {
+            let out =
+                parse_command(input)
+                    .unwrap()
+                    .run(&mut session, &mut prompt, Palette::plain());
+            assert!(!out.output.contains("error"), "{out:?}");
+        }
+        let target = parse_command(":view trial")
+            .unwrap()
+            .run(&mut session, &mut prompt, Palette::plain())
+            .view
+            .unwrap();
+        let page = Page::new(target.name.clone(), &target.text);
+        let mut visit = Visit {
+            session: prompt.scope(&session),
+            target,
+            page,
+        };
+        let mut hover = |word: &str| {
+            let pos = LineIndex::new(&visit.target.text)
+                .to_position(visit.target.text.find(word).unwrap() as u32);
+            let at = Cursor::at(
+                &LineIndex::new(&visit.target.text),
+                lsp_types::Position::new(pos.line, pos.character),
+            )
+            .unwrap()
+            .0;
+            visit.details(at).unwrap_or_default()
+        };
+        let literal = hover("rate");
+        let head = hover("unit");
+        assert!(
+            literal.starts_with("lit rate")
+                && head.starts_with("macro unit")
+                && head.contains("Result:"),
+            "{literal} / {head}"
+        );
+    }
+
+    #[test]
+    fn prompt_helper_details_show_original_providers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("billing.kio"), "mod billing; fn bang() { () }").unwrap();
+        let mut session = Session::new(root);
+        session.refresh().unwrap();
+        let mut prompt = Prompt::default();
+        for statement in [
+            "let value = ();",
+            ":enter billing",
+            "import __scratch__ as s;",
+            "fn trial() { let unused = s.value; bang() }",
+        ] {
+            let response =
+                parse_command(statement)
+                    .unwrap()
+                    .run(&mut session, &mut prompt, Palette::plain());
+            assert!(!response.output.contains("error"), "{response:?}");
+        }
+        let target = parse_command(":view trial")
+            .unwrap()
+            .run(&mut session, &mut prompt, Palette::plain())
+            .view
+            .unwrap();
+        let page = Page::new(target.name.clone(), &target.text);
+        let at = |word: &str| {
+            Cursor::at(&LineIndex::new(&target.text), {
+                let pos = LineIndex::new(&target.text)
+                    .to_position(target.text.find(word).unwrap() as u32);
+                lsp_types::Position::new(pos.line, pos.character)
+            })
+            .unwrap()
+            .0
+        };
+        let (value, bang) = (at("value"), at("bang"));
+        let parent = prompt.scope(&session);
+        let mut visit = Visit {
+            session: parent,
+            target,
+            page,
+        };
+        let sig = visit.details(value).unwrap();
+        let private = visit.details(bang).unwrap();
+        assert!(
+            private.starts_with("fn bang(") && sig == "let value: .",
+            "{private} / {sig}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checked_hover_ignores_a_retargeted_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("billing.kio");
+        std::fs::write(&path, "mod billing; pure fn amount(x: .) -> . { x }").unwrap();
+        std::fs::write(
+            root.join("another.kio"),
+            "mod another; pure fn refund(x: .) -> . { x }",
+        )
+        .unwrap();
+        let mut session = Session::new(root);
+        let mut prompt = Prompt::default();
+        parse_command(":enter billing")
+            .unwrap()
+            .run(&mut session, &mut prompt, Palette::plain());
+        let target = parse_command(":view amount")
+            .unwrap()
+            .run(&mut session, &mut prompt, Palette::plain())
+            .view
+            .unwrap();
+        let page = Page::new(target.name.clone(), &target.text);
+        let mut visit = Visit {
+            session: prompt.scope(&session),
+            target,
+            page,
+        };
+        let at = Cursor {
+            line: 1,
+            column: 22,
+        };
+        let before = visit.details(at).unwrap();
+        assert!(before.contains("amount"), "{before}");
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("another.kio", &path).unwrap();
+        assert_eq!(visit.details(at).as_ref(), Some(&before));
+    }
 
     #[test]
     fn scratch_hover_has_a_binding_instead_of_a_synthetic_function() {

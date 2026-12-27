@@ -11,10 +11,10 @@ use crate::tokens::source_dependencies;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
-pub(super) struct Binding {
-    pub name: String,
+pub(in crate::repl_core) struct Binding {
+    pub names: Vec<(String, usize)>,
     pub statement: String,
-    pub name_start: usize,
+    pub terminator: &'static str,
 }
 
 pub(super) struct AnnotationImports {
@@ -31,7 +31,9 @@ pub(super) struct DiagnosticOwners<'a>(BTreeMap<&'a str, &'a str>);
 fn type_heads(text: &str) -> impl Iterator<Item = (usize, &str)> {
     let separator = |ch: char| ch != '_' && !ch.is_ascii_alphanumeric();
     text.match_indices('.').filter_map(move |(dot, _)| {
-        let alias = text[..dot].rsplit(separator).next()?;
+        let alias = text[..dot]
+            .rsplit(|ch| separator(ch) && ch != '.' && ch != '/')
+            .next()?;
         let leaf = text[dot + 1..].split(separator).next()?;
         let start = dot - alias.len();
         (!alias.is_empty()
@@ -69,7 +71,7 @@ impl AnnotationImports {
 
 impl<'a> DiagnosticOwners<'a> {
     pub(super) fn with_scratch(mut self, key: &'a str) -> Self {
-        self.0.insert(key, "__scratch__");
+        self.0.insert(key, super::prompt_label(key));
         self
     }
 
@@ -78,7 +80,17 @@ impl<'a> DiagnosticOwners<'a> {
             return;
         }
         let replacements: Vec<_> = type_heads(text)
-            .filter_map(|(start, alias)| Some((start..start + alias.len(), *self.0.get(alias)?)))
+            .filter_map(|(start, alias)| {
+                Some((
+                    start..start + alias.len(),
+                    *self.0.get(alias).or_else(|| {
+                        alias
+                            .contains('.')
+                            .then(|| self.0.get(alias.replace('.', "/").as_str()))
+                            .flatten()
+                    })?,
+                ))
+            })
             .collect();
         for (range, owner) in replacements.into_iter().rev() {
             text.replace_range(range, owner);
@@ -86,49 +98,196 @@ impl<'a> DiagnosticOwners<'a> {
     }
 }
 
-impl Binding {
-    /// A complete statement must occupy exactly one let node. A call such
-    /// as let(()) is still an expression, as it is in a source file.
-    pub(super) fn parse(input: &str, current: Option<&Module>) -> Option<Self> {
-        use crate::pass::parser::{ToolingSyntax, expression_parse_context, probe_tooling};
+pub(super) struct BindingTypes {
+    pub modifier: &'static str,
+    pub ty: Type<Lowered>,
+    shown: Type<Lowered>,
+}
 
-        let prefix = ".() {\n";
-        let wrapped = format!("{prefix}{input}\n()\n}}\n");
+impl BindingTypes {
+    /// The probe returns a right-associated tuple in binding order. Stop at
+    /// its last name even when that value is itself a product.
+    pub fn components(&self, count: usize) -> Vec<(String, String)> {
+        let mut ty = &self.ty;
+        let mut shown = &self.shown;
+        let mut components = Vec::with_capacity(count);
+        for _ in 1..count {
+            let (
+                Type::Product { left, right, .. },
+                Type::Product {
+                    left: label,
+                    right: tail,
+                    ..
+                },
+            ) = (ty, shown)
+            else {
+                unreachable!(
+                    "the checked binding probe returned a shorter tuple than it constructed"
+                )
+            };
+            components.push((display_type(left), display_type(label)));
+            ty = right;
+            shown = tail;
+        }
+        components.push((display_type(ty), display_type(shown)));
+        components
+    }
+}
+
+struct StatementProbe {
+    terminator: &'static str,
+    syntax: Option<crate::pass::parser::ToolingSyntax>,
+    error: Option<crate::error::Error>,
+}
+
+impl Binding {
+    pub(super) fn result(&self) -> String {
+        if self.names.len() == 1 {
+            self.names[0].0.clone()
+        } else {
+            let names = self
+                .names
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>();
+            format!("({})", names.join(", "))
+        }
+    }
+
+    pub(super) fn projection(&self, initializer: &str, index: usize) -> String {
+        let id = &self.names[index].0;
+        let mut pattern = vec!["_"; self.names.len()];
+        pattern[index] = id;
+        format!("let .({}) = {initializer}(); {id}", pattern.join(", "))
+    }
+
+    const PREFIX: &'static str = ".() {\n";
+
+    fn probe(input: &str, current: Option<&Module>) -> Option<StatementProbe> {
+        use crate::pass::lexer::{TokenKind, lex};
+        use crate::pass::parser::{expression_parse_context, probe_tooling};
+
+        // Only the synthetic block needs a terminator. Put it on a separate
+        // line so a trailing comment cannot swallow it. Keep the prompt text
+        // and every source offset unchanged for queries and diagnostics.
+        let tokens = lex(input).ok()?;
+        let terminator = match tokens.last()?.kind {
+            TokenKind::Semicolon => "",
+            _ => "\n;",
+        };
+        let prefix = Self::PREFIX;
+        let wrapped = format!("{prefix}{input}{terminator}\n()\n}}\n");
         let context = current.map(expression_parse_context).transpose().ok()?;
         let probe = probe_tooling(&wrapped, None, None, context.as_ref());
         if probe.lexical_error.is_some() {
             return None;
         }
-        let ToolingSyntax::Expression(Expr::FnExpr { body, .. }) = probe.syntax? else {
+        // Only a statement recognized at the first token can supply a
+        // binding diagnostic. The block itself may have consumed a stray
+        // brace or diagnosed the closing delimiter we added.
+        let error = probe.parse_error.and_then(|e| {
+            let first = tokens.first()?;
+            if !matches!(&first.kind, TokenKind::Ident(name) if name == "let")
+                || !probe.facts.keywords.iter().any(|fact| {
+                    fact.span.start as usize == prefix.len() + first.span.start as usize
+                        && fact.role == crate::pass::parser::KeywordRole::Declaration
+                })
+            {
+                return None;
+            }
+            let mut depth = 0usize;
+            for token in &tokens {
+                match token.kind {
+                    TokenKind::LBrace => depth += 1,
+                    TokenKind::RBrace => depth = depth.checked_sub(1)?,
+                    _ => {}
+                }
+            }
+            let end = (prefix.len() + input.len()) as u32;
+            Some(if e.diag().0.start >= end {
+                crate::error::Error::parse(
+                    crate::span::Span::new(end, end),
+                    "the let binding is incomplete",
+                )
+            } else {
+                e
+            })
+        });
+        Some(StatementProbe {
+            terminator,
+            syntax: probe.syntax,
+            error,
+        })
+    }
+
+    pub(super) fn diagnostic(
+        input: &str,
+        current: Option<&Module>,
+        expression: &expr_query::PromptSyntaxError,
+    ) -> Option<crate::repl_core::expr_query::PromptSyntaxError> {
+        let probe = Self::probe(input, current)?;
+        expression.later_diagnostic(Self::PREFIX.len(), &probe.error?)
+    }
+
+    /// A complete statement must occupy exactly one let node. A call such
+    /// as let(()) is still an expression, as it is in a source file.
+    pub(in crate::repl_core) fn parse(input: &str, current: Option<&Module>) -> Option<Self> {
+        let probe = Self::probe(input, current)?;
+        let crate::pass::parser::ToolingSyntax::Expression(Expr::FnExpr { body, .. }) =
+            probe.syntax?
+        else {
             return None;
         };
+        let prefix = Self::PREFIX;
+        let terminator = probe.terminator;
         let Expr::Let {
             name,
             name_span,
             body,
-            pattern: None,
+            pattern,
             ..
         } = body.as_ref()
         else {
             return None;
         };
-        if name == "_"
+        let names = crate::scope_walk::let_names(name, *name_span, pattern.as_ref());
+        if names.is_empty()
             || !matches!(body.as_ref(), Expr::Unit { .. })
             || (body.span().start as usize) < prefix.len() + input.len()
         {
             return None;
         }
         Some(Self {
-            name: name.clone(),
+            names: names
+                .into_iter()
+                .map(|(name, span)| (name, span.start as usize - prefix.len()))
+                .collect(),
             statement: input.to_owned(),
-            name_start: name_span.start as usize - prefix.len(),
+            terminator,
         })
     }
 
-    /// For ordering purposes the binder introduces one value and its
-    /// initializer is a normal function body. This is never evaluated.
+    fn wrapper(&self) -> String {
+        format!("fn {}() {{\n", self.names[0].0)
+    }
+
+    pub(super) fn statement_start(&self) -> usize {
+        self.wrapper().len()
+    }
+
+    /// Ordering needs one declaration per name and just one copy of the
+    /// initializer. All these declarations map to the same dependency node.
     pub(super) fn declaration(&self) -> String {
-        format!("fn {}() {{\n{}\n()\n}}", self.name, self.statement)
+        let mut text = format!(
+            "{}{}{}\n()\n}}",
+            self.wrapper(),
+            self.statement,
+            self.terminator
+        );
+        for (id, _) in &self.names[1..] {
+            text.push_str(&format!("\nfn {id}() {{ () }}"));
+        }
+        text
     }
 
     pub(super) fn check(
@@ -136,9 +295,11 @@ impl Binding {
         scope: &mut Session,
         probe: &str,
         annotations: &mut AnnotationImports,
-    ) -> Result<(&'static str, String, String), String> {
+        inputs: &super::Inputs,
+    ) -> Result<BindingTypes, String> {
         let render = |mut error: expr_query::ReplExprQueryError| {
-            if let expr_query::ReplExprQueryError::Query(expr_query::ExprQueryError::TypeError(
+            if let expr_query::ReplExprQueryError::Checked { message, .. }
+            | expr_query::ReplExprQueryError::Query(expr_query::ExprQueryError::TypeError(
                 message,
             )) = &mut error
             {
@@ -146,9 +307,9 @@ impl Binding {
                     .diagnostic_owners(message)
                     .project_type_names(message);
             }
-            commands::render_expr_error(&error)
+            commands::render_expr_error(&error, crate::repl_core::highlight::Palette::plain())
         };
-        let result = expr_query::query_expr_for_repl(scope, probe).map_err(render)?;
+        let result = expr_query::query_with_inputs(scope, probe, Some(inputs)).map_err(render)?;
         let purity = expr_query::query_expr_purity_for_repl(scope, probe).map_err(render)?;
         let modifier = match purity {
             expr_query::PurityVerdict::Pure => "pure ",
@@ -199,7 +360,11 @@ impl Binding {
                 annotations.text.push('\n');
             }
         }
-        Ok((modifier, display_type(&ty), display_type(&shown)))
+        Ok(BindingTypes {
+            modifier,
+            ty,
+            shown,
+        })
     }
 }
 
@@ -258,49 +423,58 @@ fn protect_type_binders(ty: &mut Type<Lowered>, project: impl FnMut(&mut Type<Lo
     .visit_type(ty);
 }
 
+pub(in crate::repl_core) fn project_message(
+    key: Option<&str>,
+    diagnostic: &crate::error::Diagnostic,
+    message: &mut String,
+) {
+    if let Some(key) = key
+        && diagnostic
+            .extra
+            .as_ref()
+            .is_some_and(|extra| extra.displayed_type_owners.contains(key))
+    {
+        DiagnosticOwners(BTreeMap::new())
+            .with_scratch(key)
+            .project_type_names(message);
+    }
+}
+
 impl Session {
     pub(in crate::repl_core) fn show_scratch_owner(
         &self,
         diagnostic: &crate::error::Diagnostic,
         message: &mut String,
     ) {
-        if let Some(key) = self.scratch_key()
-            && diagnostic
-                .extra
-                .as_ref()
-                .is_some_and(|extra| extra.displayed_type_owners.contains(key))
-        {
-            DiagnosticOwners(BTreeMap::new())
-                .with_scratch(key)
-                .project_type_names(message);
-        }
+        project_message(self.scratch_key(), diagnostic, message);
     }
 
     /// Preserve the usual canonical paths for saved modules. Only the
     /// scratch key is private to this snapshot and has to be projected.
     pub(in crate::repl_core) fn displayed_type(&self, ty: &Type<Lowered>) -> String {
-        if let Some(key) = self.scratch_key()
-            && let Some(current) = self.current()
-            && let Some(entry) = self.module(current)
-        {
-            let mut shown = ty.clone();
-            protect_type_binders(&mut shown, |path| {
-                respell_type(path, current, &entry.module.imports, Some(key), &mut |_| {
-                    None
-                })
-            });
-            respell_type(
-                &mut shown,
-                current,
-                &entry.module.imports,
-                Some(key),
-                &mut |_| None,
-            );
-            display_type(&shown)
-        } else {
-            display_type(ty)
+        let mut shown = ty.clone();
+        for scope in std::iter::once(self).chain(self.helpers()) {
+            let Some(key) = scope.scratch_key() else {
+                continue;
+            };
+            let current = scope.current().expect("a checked prompt");
+            let entry = scope.module(current).expect("checked input");
+            project_type(&mut shown, current, &entry.module.imports, key);
         }
+        display_type(&shown)
     }
+}
+
+pub(in crate::repl_core) fn project_type(
+    shown: &mut Type<Lowered>,
+    current: &str,
+    imports: &[Import],
+    key: &str,
+) {
+    protect_type_binders(shown, |path| {
+        respell_type(path, current, imports, Some(key), &mut |_| None)
+    });
+    respell_type(shown, current, imports, Some(key), &mut |_| None);
 }
 
 /// User-facing types keep canonical paths when no visible spelling exists.
@@ -383,18 +557,16 @@ fn respell_type(
     }
 }
 
-/// An entered module can refer to a prompt value only through a written
-/// scratch alias. A parameter with that name still shadows the alias.
-pub(super) fn read_imported(module: &Module, body: &str, session: &Session) -> String {
-    let original = crate::pretty::pretty_module(module);
-    expand(&original, body, true, |_, index, reference, _| {
-        session.is_value(&reference.path)
-            && matches!(
-                index.origin(reference),
-                Some(crate::scope_walk::CandidateOrigin::QualifiedImport(_))
-            )
-    })
-    .text
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(in crate::repl_core) struct BindingReads {
+    pub(super) source: String,
+    pub(in crate::repl_core) names: BTreeMap<String, ()>,
+}
+
+impl BindingReads {
+    pub(in crate::repl_core) fn expand(&self, input: &str) -> Expansion {
+        read_bindings(&self.source, input, &self.names, true)
+    }
 }
 
 /// Insert calls only at references to the generated declarations. Lexical
@@ -402,7 +574,7 @@ pub(super) fn read_imported(module: &Module, body: &str, session: &Session) -> S
 pub(super) fn read_bindings(
     original: &str,
     body: &str,
-    bindings: &BTreeMap<String, super::Value>,
+    bindings: &BTreeMap<String, impl Sized>,
     expression: bool,
 ) -> Expansion {
     if bindings.is_empty() {
@@ -415,6 +587,12 @@ pub(super) fn read_bindings(
         |module, index, reference, start| {
             if !bindings.contains_key(&reference.path) {
                 return false;
+            }
+            if reference.path.contains('.') {
+                return matches!(
+                    index.origin(reference),
+                    Some(crate::scope_walk::CandidateOrigin::QualifiedImport(_))
+                );
             }
             let Some((_, target)) = index.scratch_dependency(reference) else {
                 return false;
@@ -443,11 +621,12 @@ fn expand(
     let Ok(module) = parse(&joined) else {
         return Expansion::unchanged(body);
     };
-    let index = SourceBindingIndex::new(&module);
     let Ok(uses) = source_dependencies(&joined, &module) else {
         return Expansion::unchanged(body);
     };
+    let index = SourceBindingIndex::new(&module, &uses.members);
     let sites: BTreeSet<_> = uses
+        .references
         .iter()
         .filter_map(|reference| {
             let end = reference.span.end as usize;

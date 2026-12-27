@@ -1,4 +1,4 @@
-# Trying ideas with `kio repl`
+# Trying ideas in the REPL
 
 Run `kio repl` in any directory, even an empty one. You can define a function,
 try it on sample inputs and change it without creating a file. In a project,
@@ -12,27 +12,47 @@ Try entering these lines one at a time.
 
 ```kio-repl
 kio> let sample = ();
-kio> pure fn current() -> . { sample }
-kio> :normalize current()
+kio> pure fn read() { sample }
+kio> :normalize read()
 ()
-kio> pure fn next() -> . { () }
-kio> pure fn current() -> . { next() }
-kio> :source current
-pure fn current() { next() }
+kio> pure fn next() { () }
+kio> pure fn read() { next() }
+kio> :source read
+pure fn read() { next() }
 ```
 
-A `let` at the prompt lasts until you remove it or end the session.
-A `let` inside a block stays in that block. You can also enter imports,
-types and functions using the same syntax as a source file.
+At the prompt, `let sample = ()` and `let sample = ();` both define
+`sample` for the session. A `let` inside a block stays in that block.
+You can also enter imports, types, functions and literal aliases using
+the same syntax as a source file. For example, `lit fee = 3;` gives the
+number a name. In a module with an integer type called `Num`, use
+`:type fee[Num]` to check it at that type.
 
-To change a definition, enter it again. Here the second `current` uses a
+Try typing `read()` and pausing before you press Enter. The prompt can
+show the type of an expression or point out a type error while you type.
+You can keep editing without running the expression. Some mistakes are
+clear even before you finish a call. In `total(item__count,`, for example,
+the prompt can underline `item__count` because words inside a name need
+a single underscore.
+
+Press Enter to submit your input. To start another line without submitting,
+press Ctrl+J or Shift+Enter. Some terminals send Shift+Enter as Enter.
+Use Ctrl+J in those terminals.
+
+To change a definition, enter it again. Here the second `read` uses a
 helper defined later. Kio puts the declarations in dependency order and
-checks their callers again. Try replacing `next` with a call to `current`.
+checks their callers again. Try replacing `next` with a call to `read`.
 Kio explains the cycle and keeps the working definitions.
 
-Try `:undef next`. Kio tells you that `current` still uses it. You can
-revise `current` first, or use `:undef -r next` to remove `next` and its
+Try `:undef next`. Kio tells you that `read` still uses it. You can
+revise `read` first, or use `:undef -r next` to remove `next` and its
 callers together. Either way, `sample` survives. No command edits your files.
+
+You can name several parts of a value at once. For example,
+`let .(left, right) = ((), ());` adds both names to scratch. They belong
+to one declaration. If you enter `:undef left`, the REPL points out that
+removing the declaration would also remove `right`. Use `:undef -r left`
+to remove both names and any definitions that depend on them.
 
 The REPL simplifies expressions as far as it can without executing host
 code. For example, if a calculation needs a host function, you'll see the
@@ -97,7 +117,7 @@ A `<name>` argument is resolved through the **current scope**: the items the cur
 
 | Command | What it does |
 |---------|--------------|
-| `:enter <module-path>` | Inspect a saved module, including its private names and operators |
+| `:enter <module-path>` | Work in a module with its private names and operators in scope |
 | `:signature <name>` | Print a name's declaration header |
 | `:source <name>` | Print a name's canonical source (header and body) |
 | `:view <name>` | Open the original source at the declaration in the terminal |
@@ -109,12 +129,12 @@ A `<name>` argument is resolved through the **current scope**: the items the cur
 | `:mods` | List loaded modules — `*` marks the current one |
 | `:packages [<package>]` | List the `*.pkg.kio` packages, or view one's contract |
 | `:scope [-v]` | List everything in the current scope (`-v` for full signatures) |
-| `:leave` | Return to scratch and drop temporary imports |
-| `:undef [-r] <name>` | Remove a scratch definition. Include its callers with `-r` |
+| `:leave` | Return to scratch |
+| `:undef [-r] <name>` | Remove a definition entered at the prompt. Include its callers with `-r` |
 | `:which <name>` | Which loaded module declares a name |
 | `:refs <name>` | Every reference to a name across loaded modules |
 | `:help` | List the commands |
-| `:reset` | Clear scratch and leave the current module |
+| `:reset` | Clear all prompt definitions and imports and return to scratch |
 | `:quit` | Leave the REPL (Ctrl-D also works) |
 
 `:signature`, `:source`, and `:t` are the **named-item query trio** — three fixed views of one named item: its declaration header, its full source, and the type of the value it binds. Kiodoc spells the same three as the `@signature` / `@source` / `@type` directives. They share the rendering of a selected declaration; Kiodoc's [directive arguments](../../specs/kiodoc.md#code-embedding-directives) retain their own lookup syntax.
@@ -187,7 +207,7 @@ file. To print the file once with line numbers and error messages, use
 At the terminal REPL, try `:view example_fn1` to see the declaration in
 context. Like `:source`, it uses the version the prompt checked. It shows
 the original spacing and surrounding lines, including your own input
-for scratch declarations. If a save failed to check, you can still read
+for declarations entered at the prompt. If a save failed to check, you can still read
 the previous version. Press `q` to return to the prompt.
 
 Use [`--linger`](settings.md#keep-analysis-available-between-commands) to
@@ -300,9 +320,15 @@ kio> :normalize example_fn1(3, 4)
 mul(3[Int], 4[Int])
 ```
 
-An expression that does not parse, or does not type-check, reports the error and leaves the session unchanged. Invalid syntax keeps the “not a name or a Kio expression” guidance and adds the parser's explanation, with a marker pointing into the expression you submitted. The `<repl>` line and column refer to that expression, without the command prefix. Expression queries resolve names through the current scope, so load a module first; with nothing loaded, queries with short names have nothing to resolve against.
+An expression that does not parse, or does not type-check, reports the error and leaves the session unchanged. A misspelled name gets a spelling diagnostic. If Kio cannot tell what you entered, it explains the syntax error and marks the relevant part of your input. The `<repl>` line and column refer to that expression, without the command prefix. Expression queries use the names in your current scope, including definitions you entered at the prompt.
 
-`:t` and `:pure` accept both categories described above. `:normalize` accepts only an expression; `:enter`, `:undef`, `:ls`, `:signature`, `:source`, `:view`, `:doc`, `:which`, and `:refs` accept a name or fully-qualified item path. A slash-qualified item path is not a Kio expression: source code must import the item selectively or import its module under an alias and use `alias.item`. The REPL can still answer `:pure my_package/examples.example_fn1` without an import because that input uses `:pure`'s separate FQN/name branch. When a single-category command fails and the argument looks like the *other* category — a slash-qualified FQN handed to `:normalize`, or an expression like `1 + 2` handed to `:signature` — the error adds a one-line nudge toward the command that fits. The nudge is only a suggestion: a command that succeeds is never second-guessed, and the REPL never quietly switches commands on you.
+`:t` and `:pure` accept both categories described above. `:normalize` accepts only an expression.
+
+- `:signature`, `:source`, `:view`, `:doc`, `:which` and `:refs` accept a name or a fully qualified item path. `:doc` also accepts a loaded module path or an imported module alias.
+- `:enter` takes a saved module path. `:ls` accepts a module path or an imported module alias. With no argument, it lists the current module.
+- `:undef` takes the name of a definition you entered at the prompt in the current module.
+
+A slash-qualified item path is not a Kio expression: source code must import the item selectively or import its module under an alias and use `alias.item`. The REPL can still answer `:pure my_package/examples.example_fn1` without an import because that input uses `:pure`'s separate FQN/name branch. When a single-category command fails and the argument looks like the *other* category — a slash-qualified FQN handed to `:normalize`, or an expression like `1 + 2` handed to `:signature` — the error adds a one-line nudge toward the command that fits. The nudge is only a suggestion: a command that succeeds is never second-guessed, and the REPL never quietly switches commands on you.
 
 ## Browse, import or enter
 
@@ -315,24 +341,33 @@ Use `:enter my_package/examples` to work in that module's scope. You can
 also start there with `kio repl my_package/examples`. A module path appears
 above `kio>` while you are visiting. In scratch you see just `kio>`.
 
-You can try expressions with the file's private functions and operators.
-The module is read-only. To define or replace a function, use `:leave`
-to return to scratch.
+You can use the file's private functions and operators in expressions
+and in your own definitions. For instance, enter `let sample = ()` here,
+then use `:leave` to return to scratch. Enter the module again and
+`:normalize sample` still gives `()`. Each module remembers what you
+added until you reset the session or quit.
 
-Your scratch work stays intact during a visit. To use it, enter
-`import __scratch__ as s;` and refer to a scratch definition such as
-`s.sample`. This works even if scratch already imports the module you
-entered. Imports made during a visit last only for that visit. Use `:scope`
-to see which imports came from the file and which you added at the prompt.
-If a saved edit takes over an alias, Kio reports the new spelling of
-your temporary alias.
+Nothing you enter changes the file. You can't replace a definition from
+the file at the prompt. If you later save a definition called `sample` in
+the file, the REPL removes your prompt definition and tells you.
+
+To use a definition from scratch, enter `import __scratch__ as s;` and
+refer to it as `s.sample`. This works even if scratch already imports the
+module you entered. Use `:scope` to see which imports came from the file
+and which you added at the prompt. If a saved edit takes an alias, the
+REPL tells you the new spelling and updates uses of that alias in your
+prompt definitions.
 
 A line starting with `:` is a REPL command. If your module defines a prefix
 operator starting with `:`, pass the expression to `:normalize` or `:t`.
 
 ## Tab completion
 
-Press Tab to complete. At the start of a line, completion offers `:command` spellings — both the short and long forms. In an argument position, it offers the names the session knows: package module paths, the item names of loaded modules, and their fully-qualified paths.
+Press Tab to accept a suggested continuation or see the available
+choices. You can press Tab on an empty line to browse commands.
+Editing the line closes the menu.
+
+At the start of a line, completion offers `:command` spellings — both the short and long forms. In an argument position, it offers the names the session knows: package module paths, the item names of loaded modules, and their fully-qualified paths.
 
 Expression completion uses the current module's declarations and explicit imports, together with locals bound in the expression being typed. Loading another module does not make its names available as bare expression names. An inner binding hides an outer binding with the same name. Commands that inspect declared names, such as `:source` and `:doc`, still browse the loaded modules' names and fully-qualified paths.
 
@@ -358,6 +393,12 @@ kio> :sig math/arith.(op _ +<Tab>
 kio> :sig math/arith.(op _ + _)
 ```
 
+While you type a function call in the terminal, the REPL can show its
+signature beside your input. For example, after `example_fn1(2,` it
+highlights `y: Int`. The signature is a hint. Accepting a completion never
+inserts it. If the argument grouping is unclear, use `:signature example_fn1`
+to inspect the whole declaration.
+
 ## Auto-reload
 
 While a REPL session is open, editing any `.kio` file of the package on disk triggers a re-typecheck. The check runs the next time you submit a command, so that command sees the current file contents:
@@ -379,7 +420,7 @@ imported files. If the program fails to check, you get the diagnostic and
 can keep working with the last version that passed. Save a fix and try again.
 
 A valid save takes effect even if it breaks an experiment. For instance, if
-you rename a function that a scratch definition calls, `:scope` shows which
+you rename a function that a prompt definition calls, `:scope` shows which
 definitions are unavailable. Use `:source` to read what you entered. Fix the
 name by entering the definition again, restore the function in your file or
 use `:undef` to remove the experiment. Unrelated work stays available.
@@ -387,6 +428,10 @@ use `:undef` to remove the experiment. Unrelated work stays available.
 ## Highlighting
 
 When `kio repl`'s output goes to an interactive terminal, types, signatures, and source spans are syntax-highlighted. When the output is redirected to a file or a pipe, or the terminal is `dumb`, the REPL falls back to plain text — so capturing a session transcript gives you clean, escape-free text. The `NO_COLOR` convention is honored.
+
+Move the cursor onto a parenthesis, bracket or brace to see its partner.
+If the delimiters do not match, only the one under the cursor is marked.
+An error such as `error[type-error]` has the same label as in `kio view`.
 
 ## Where to go next
 

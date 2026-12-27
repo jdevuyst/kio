@@ -21,7 +21,7 @@ use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position, Range
 
 use crate::cmd::check::LspAnalysis;
 use crate::lsp::docs::{builtin_hover_at, doc_hover_at};
-use crate::lsp::live_syntax::{LiveSyntaxSnapshot, snapshot_for, typed_positions_are_current};
+use crate::lsp::live_syntax::{LiveSyntaxSnapshot, NavigationCursor, typed_positions_are_current};
 use crate::lsp::positions::{LineIndex, LspPosition};
 use crate::lsp::util::smallest_containing_span;
 use crate::pass::typecheck_core::{source_type_spelling_with_bound, write_type};
@@ -94,37 +94,40 @@ pub fn handle_hover(
     analysis: &LspAnalysis,
     overlay: Option<LiveSyntaxSnapshot<'_>>,
 ) -> Option<Hover> {
-    handle_hover_with_current(uri, position, analysis, overlay, true)
+    handle_hover_with_declarations(uri, position, analysis, overlay, true, None)
 }
 
-pub(crate) fn handle_hover_with_current(
+/// Use the saved signature when a REPL helper was checked with broader
+/// visibility. The result at the call still belongs to the helper's analysis.
+pub(crate) fn handle_hover_with_declarations(
     uri: &Uri,
     position: &Position,
     analysis: &LspAnalysis,
     overlay: Option<LiveSyntaxSnapshot<'_>>,
     classification_current: bool,
+    declarations: Option<&LspAnalysis>,
 ) -> Option<Hover> {
-    let canonical = crate::lsp::util::uri_to_canonical(uri)?;
-    let module_path = analysis.file_to_module.get(canonical.as_path())?;
+    let cursor = NavigationCursor::new(uri, position, analysis, overlay)?;
+    hover_at_cursor(&cursor, classification_current, declarations)
+}
 
-    // Build (or reuse) the line index for this file. Prefer the
-    // overlay text (editor buffer) over the analysis snapshot's source
-    // map — the analysis may have run slightly before the buffer was
-    // updated, but position arithmetic is always against the live text.
-    let syntax = snapshot_for(canonical.as_path(), analysis, overlay)?;
+pub(super) fn hover_at_cursor(
+    cursor: &NavigationCursor<'_>,
+    classification_current: bool,
+    declarations: Option<&LspAnalysis>,
+) -> Option<Hover> {
+    let analysis = cursor.analysis;
+    let canonical = &cursor.path;
+    let module_path = cursor.module;
+    let syntax = cursor.syntax;
     let source = syntax.source;
-    let line_index = LineIndex::new(source);
+    let byte_offset = cursor.offset;
+    let line_index = &cursor.lines;
 
-    let lsp_pos = LspPosition {
-        line: position.line,
-        character: position.character,
-    };
-    let byte_offset = line_index.position_to_offset(lsp_pos);
-
-    if let Some(hover) = doc_hover_at(source, byte_offset, &line_index) {
+    if let Some(hover) = doc_hover_at(source, byte_offset, line_index) {
         return Some(hover);
     }
-    if let Some(hover) = builtin_hover_at(source, byte_offset, &line_index) {
+    if let Some(hover) = builtin_hover_at(source, byte_offset, line_index) {
         return Some(hover);
     }
     if !typed_positions_are_current(canonical.as_path(), analysis, syntax) {
@@ -172,14 +175,8 @@ pub(crate) fn handle_hover_with_current(
             exposure,
             ..
         },
-    )) = smallest_containing_span(
-        byte_offset,
-        analysis
-            .position_index
-            .binders_iter()
-            .filter(|((owner, _), _)| owner == module_path)
-            .map(|((_, span), binder)| (*span, binder)),
-    ) {
+    )) = cursor.binder()
+    {
         let kind = match exposure {
             crate::ast::BlockExposure::Product => "product",
             crate::ast::BlockExposure::Thunk => "thunk",
@@ -192,7 +189,7 @@ pub(crate) fn handle_hover_with_current(
                     "```kio\nblock {kind} {name}\n```\n\nContinuation label of `{macro_name}`."
                 ),
             }),
-            range: Some(span_to_lsp_range(span, &line_index)),
+            range: Some(span_to_lsp_range(span, line_index)),
         });
     }
 
@@ -205,7 +202,7 @@ pub(crate) fn handle_hover_with_current(
             .filter(|((mp, _), _)| mp == module_path)
             .map(|((_, span), ty)| (*span, ty)),
     ) else {
-        return nominal_type_hover(byte_offset, module_path, analysis, &line_index);
+        return nominal_type_hover(cursor);
     };
 
     // Format the type as a Markdown fenced code block.
@@ -236,25 +233,15 @@ pub(crate) fn handle_hover_with_current(
         .then(|| {
             analysis
                 .position_index
-                .binders_iter()
-                .find_map(|((owner, binder_span), binder)| {
-                    (owner == module_path && *binder_span == span)
-                        .then(|| declaration_kind(analysis, binder))
-                        .flatten()
-                })
+                .binder_at(module_path, span)
+                .and_then(|binder| declaration_kind(analysis, binder))
         })
         .flatten();
     if classification_current
-        && let Some((head_span, binder)) = smallest_containing_span(
-            byte_offset,
-            analysis
-                .position_index
-                .binders_iter()
-                .filter(|((owner, _), _)| owner == module_path)
-                .map(|((_, head), binder)| (*head, binder)),
-        )
-        && let Some((signature, documentation)) =
-            crate::lsp::docs::macro_presentation(analysis, binder)
+        && let Some((head_span, binder)) = cursor.binder()
+        && let Some((signature, documentation)) = declarations
+            .and_then(|saved| crate::lsp::docs::macro_presentation(saved, binder))
+            .or_else(|| crate::lsp::docs::macro_presentation(analysis, binder))
     {
         let mut value = format!("```kio\n{signature}\n```\n\nResult: `{type_str}`");
         if let Some(documentation) = documentation {
@@ -270,7 +257,7 @@ pub(crate) fn handle_hover_with_current(
                 kind: MarkupKind::Markdown,
                 value,
             }),
-            range: Some(span_to_lsp_range(head_span, &line_index)),
+            range: Some(span_to_lsp_range(head_span, line_index)),
         });
     }
     let header = kind.map_or(type_str.clone(), |kind| format!("{kind}: {type_str}"));
@@ -279,7 +266,7 @@ pub(crate) fn handle_hover_with_current(
         value: format!("```kio\n{header}\n```"),
     });
 
-    let range = span_to_lsp_range(span, &line_index);
+    let range = span_to_lsp_range(span, line_index);
 
     Some(Hover {
         contents,
@@ -316,20 +303,9 @@ pub(crate) fn declaration_kind(
     }
 }
 
-fn nominal_type_hover(
-    byte_offset: u32,
-    module_path: &str,
-    analysis: &LspAnalysis,
-    line_index: &LineIndex,
-) -> Option<Hover> {
-    let (span, binder) = smallest_containing_span(
-        byte_offset,
-        analysis
-            .position_index
-            .binders_iter()
-            .filter(|((owner, _), _)| owner == module_path)
-            .map(|((_, span), binder)| (*span, binder)),
-    )?;
+fn nominal_type_hover(cursor: &NavigationCursor<'_>) -> Option<Hover> {
+    let (span, binder) = cursor.binder()?;
+    let line_index = &cursor.lines;
     let (kind, declaring_module, name) = match binder {
         crate::pass::typecheck_full::ResolvedBinder::TypeAlias { module_path, name } => {
             ("type", module_path, name)

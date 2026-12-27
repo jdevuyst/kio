@@ -223,7 +223,7 @@ fn nominal_reference_fix_survives_unrelated_provider_growth() {
     );
     let initial = send_code_action(&mut lsp, &uri, &diagnostic);
     let initial_actions = initial["result"].as_array().unwrap();
-    assert_eq!(initial_actions.len(), 2, "{initial}");
+    assert_eq!(initial_actions.len(), 1, "{initial}");
     let replacement = initial_actions
         .iter()
         .find(|action| !action["edit"].is_null())
@@ -237,15 +237,6 @@ fn nominal_reference_fix_survives_unrelated_provider_growth() {
         apply_lsp_text_edits(source, edits),
         source.replacen("Heper", "Helper", 1)
     );
-    let scaffold = initial_actions
-        .iter()
-        .find(|action| action["data"]["kind"] == "addStub")
-        .expect("separate lazy declaration scaffold");
-    assert_eq!(scaffold["title"], "Add `Heper` declaration");
-    assert_eq!(scaffold["isPreferred"], false);
-    assert!(scaffold["edit"].is_null());
-    assert_eq!(scaffold["data"]["name"], "Heper");
-    assert_eq!(scaffold["data"]["documentVersion"], 1);
     let provider_uri = path_to_file_uri(&dir.path().join("support.kio"));
     lsp.send_notification(
         "textDocument/didOpen",

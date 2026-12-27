@@ -210,21 +210,20 @@ fn singleflight_waiter_with_different_presentation_returns_its_own_error() {
             .with_result_type(Some(PresentedTypeMemoKey::from_type(&written_type(name))))
     };
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
-    let (finish_tx, finish_rx) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
         let winner = scope.spawn(|| {
             memo.user_macro_template_or_compute(
                 key("A"),
-                move || {
+                || {
                     entered_tx.send(()).unwrap();
-                    finish_rx.recv().unwrap();
+                    memo.user_macro.wait_for_waiters(1);
                     Ok::<_, ()>(Err("target [A] A".into()))
                 },
                 |_| {},
             )
             .unwrap()
         });
-        entered_rx.recv().unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
         let waiter = scope.spawn(|| {
             memo.user_macro_template_or_compute(
                 key("B"),
@@ -233,15 +232,6 @@ fn singleflight_waiter_with_different_presentation_returns_its_own_error() {
             )
             .unwrap()
         });
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while memo.user_macro.waiting.load(Ordering::SeqCst) == 0 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "second caller must enter the singleflight wait"
-            );
-            std::thread::yield_now();
-        }
-        finish_tx.send(()).unwrap();
         assert_eq!(winner.join().unwrap().unwrap_err(), "target [A] A");
         assert_eq!(waiter.join().unwrap().unwrap_err(), "target [B] B");
     });

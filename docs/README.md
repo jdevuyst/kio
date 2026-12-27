@@ -30,7 +30,7 @@ authors, not the starting point for products and sums.
 - [UFCS calls](guides/ufcs.md) — `.>`, `.>>`, `.<`, and `.<<` call splices.
 - [Operators](guides/operators.md) — fixed `op` declarations and the slot vocabulary.
 - [Variadic operators](guides/variadic-operators.md) — four fold modes, compound elements, finalizers, and collection literals.
-- [Error handling](guides/error-handling.md) — `(T | !)` sums and explicit failure flow.
+- [Error handling](guides/error-handling.md) — `T | E` for recoverable errors and `!` for functions that never return.
 - [Dependency injection](guides/dependency-injection.md) — capabilities as product values, nominal field bundles, and open product tails.
 - [Higher-kinded types](guides/higher-kinded-types.md) — kinds, type-constructor application, nominal instance types, and imported `do` sequencing.
 
@@ -45,7 +45,7 @@ authors, not the starting point for products and sums.
 - [Error and warning codes](codes/README.md) — look up a compiler or editor keyword, a warning you can silence, or a command’s exit status.
 - [Testing with `equiv`](guides/equiv.md) — symbolic partial evaluation, residual normal forms, and `kio test`.
 - [Writing Kiodoc](guides/kiodoc.md) — checked Markdown snippets, `///` comments, references, and item directives.
-- [Exploring a package with `kio repl`](guides/repl.md) — try definitions, inspect modules and [query a saved file](guides/repl.md#ask-about-a-saved-file).
+- [Trying ideas in the REPL](guides/repl.md) — try definitions, inspect modules and [query a saved file](guides/repl.md#ask-about-a-saved-file).
 - [Debugging with Kio'](guides/debugging-with-kio-prime.md) — inspect the lowered core when surface behavior is surprising.
 
 ### Compiler-facing material

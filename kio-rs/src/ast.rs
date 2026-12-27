@@ -2647,6 +2647,18 @@ pub struct Import {
     pub trailing_trivia: Vec<crate::pass::lexer::Trivia>,
 }
 
+impl Import {
+    /// Package dependency shared by cycle checking, scheduling and tooling.
+    pub(crate) fn target_module(&self) -> Option<String> {
+        match &self.kind {
+            ImportKind::Selective { from: path, .. } | ImportKind::Qualified { path, .. } => {
+                Some(path.segments.join("/"))
+            }
+            ImportKind::Intrinsics | ImportKind::Comptime => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ImportKind {
     /// `import path/to/module { fn a; type B; op _ + _ }` selects

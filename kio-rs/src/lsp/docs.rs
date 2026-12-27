@@ -74,17 +74,27 @@ fn declaration_doc_at(
     source: &str,
     byte_offset: u32,
 ) -> Option<(Span, String)> {
+    let declaration = |span: Span, keyword: &str, name: &str| {
+        let tokens = crate::pass::lexer::lex_prefix(source);
+        crate::tokens::find_name_after_kw(&tokens.tokens, span, keyword, name)
+    };
     for item in &module.items {
+        if !span_contains(item.span(), byte_offset) {
+            continue;
+        }
         match item {
             Item::FnDef(d) => {
-                let span = find_named_span(source, d.meta.span, &d.name)?;
+                let span = declaration(d.meta.span, "fn", &d.name)?;
                 if span_contains(span, byte_offset) {
                     return Some((span, entry_markdown(module, source, DocEntry::Fn(d))));
                 }
             }
             Item::RecGroup(group, _) => {
                 for member in &group.members {
-                    let span = find_named_span(source, member.meta.span, &member.name)?;
+                    if !span_contains(member.meta.span, byte_offset) {
+                        continue;
+                    }
+                    let span = declaration(member.meta.span, "fn", &member.name)?;
                     if span_contains(span, byte_offset) {
                         return Some((
                             span,
@@ -114,7 +124,7 @@ fn declaration_doc_at(
                 }
             }
             Item::TypeAlias(a) => {
-                let span = find_named_span(source, a.meta.span, &a.name)?;
+                let span = a.name_span;
                 if span_contains(span, byte_offset) {
                     return Some((
                         span,
@@ -123,7 +133,7 @@ fn declaration_doc_at(
                 }
             }
             Item::LiteralAlias(l, _) => {
-                let span = find_named_span(source, l.meta.span, &l.name)?;
+                let span = declaration(l.meta.span, "lit", &l.name)?;
                 if span_contains(span, byte_offset) {
                     return Some((
                         span,
@@ -132,7 +142,7 @@ fn declaration_doc_at(
                 }
             }
             Item::Newtype(n) => {
-                let span = find_named_span(source, n.meta.span, &n.name)?;
+                let span = n.name_span;
                 if span_contains(span, byte_offset) {
                     return Some((
                         span,
@@ -167,13 +177,13 @@ fn declaration_doc_at(
                 }
             }
             Item::HostType(h) => {
-                let span = find_named_span(source, h.meta.span, &h.name)?;
+                let span = declaration(h.meta.span, "type", &h.name)?;
                 if span_contains(span, byte_offset) {
                     return Some((span, entry_markdown(module, source, DocEntry::HostType(h))));
                 }
             }
             Item::HostFn(h) => {
-                let span = find_named_span(source, h.meta.span, &h.name)?;
+                let span = declaration(h.meta.span, "fn", &h.name)?;
                 if span_contains(span, byte_offset) {
                     return Some((span, entry_markdown(module, source, DocEntry::HostFn(h))));
                 }
@@ -285,28 +295,6 @@ fn operator_head_span(source: &str, within: Span) -> Option<Span> {
     Some(Span::new(within.start, within.start + body.span.start))
 }
 
-fn find_named_span(source: &str, within: Span, name: &str) -> Option<Span> {
-    let start = within.start.min(source.len() as u32) as usize;
-    let end = within.end.min(source.len() as u32) as usize;
-    let haystack = source.get(start..end)?;
-    let mut search_from = 0usize;
-    while let Some(relative) = haystack[search_from..].find(name) {
-        let span_start = start + search_from + relative;
-        let span_end = span_start + name.len();
-        if identifier_boundary(source, span_start, span_end) {
-            return Some(Span::new(span_start as u32, span_end as u32));
-        }
-        search_from += relative + 1;
-    }
-    None
-}
-
-fn identifier_boundary(source: &str, start: usize, end: usize) -> bool {
-    let before = source[..start].chars().next_back();
-    let after = source[end..].chars().next();
-    before.is_none_or(|c| !is_identifier_char(c)) && after.is_none_or(|c| !is_identifier_char(c))
-}
-
 fn token_at(source: &str, byte_offset: u32) -> Option<(String, Span)> {
     let mut offset = byte_offset.min(source.len() as u32) as usize;
     while offset > 0 && !source.is_char_boundary(offset) {
@@ -404,6 +392,29 @@ fn span_contains(span: Span, byte_offset: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn declarations_select_the_name_even_after_a_repeated_word() {
+        for (header, suffix) in [
+            ("fn ", "fn() { () }"),
+            ("fn // example\n", "example() { () }"),
+            ("lit ", "lit = 1;"),
+            ("pub fn ", "pub() { () }"),
+        ] {
+            let prefix = format!("mod demo; {header}");
+            let source = format!("{prefix}{suffix}");
+            let index = LineIndex::new(&source);
+            let hover = doc_hover_at(&source, prefix.len() as u32, &index)
+                .unwrap_or_else(|| panic!("{source}"));
+            let range = hover.range.unwrap();
+            assert_eq!(range.start.line, header.matches('\n').count() as u32);
+            assert_eq!(
+                range.start.character,
+                prefix.rsplit('\n').next().unwrap().len() as u32
+            );
+            assert!(doc_hover_at(&source, 10, &index).is_none(), "{source}");
+        }
+    }
 
     #[test]
     fn ordinary_nominal_hover_uses_its_compact_owner() {

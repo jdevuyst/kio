@@ -205,7 +205,11 @@ colors its output:
 - emits no color when the **`NO_COLOR`** environment variable is set
   to any value, honoring <https://no-color.org/>;
 - emits no color when `TERM=dumb` identifies a terminal without styling support,
-- otherwise may style the header, carets, and labels.
+- otherwise may style the header, source excerpts, carets and labels.
+
+In a terminal report, render control characters in file names and source
+lines as visible replacements. Keep line breaks between lines and the tab
+handling above. Use the original source to compute locations.
 
 Inline `` `code` `` spans inside the message, help, note, and label text
 are markup *only for styling*: a coloring implementation may render the

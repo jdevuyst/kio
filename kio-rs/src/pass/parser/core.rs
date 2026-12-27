@@ -33,6 +33,7 @@ use crate::ast::{
     DelimitedTrivia, SignatureTrivia, SignatureTriviaPosition, append_relocated_trivia,
 };
 use crate::error::{Error, Fix, FixEdit};
+use crate::naming::{NameRole, validate_binder};
 use crate::pass::lexer::{Token, TokenKind, Trivia};
 use crate::pass::tree_skeleton::{SkeletonCursor, SkeletonFile, SkeletonNode};
 use crate::span::Span;
@@ -1737,10 +1738,12 @@ impl<'a> Parser<'a> {
                         TokenKind::LBrace => "`{`",
                         _ => "open delimiter",
                     };
-                    return Err(self.err(
-                        group_span,
-                        format!("unterminated {delim} — group is missing its matching closer"),
-                    ));
+                    return Err(self
+                        .err(
+                            group_span,
+                            format!("unterminated {delim} — group is missing its matching closer"),
+                        )
+                        .with_unclosed_group());
                 }
                 Ok(span)
             }
@@ -1969,6 +1972,12 @@ impl<'a> Parser<'a> {
     fn expect_binder(&mut self) -> Result<(String, Span), Error> {
         self.suppress_current_cursor(CursorSuppressionKind::Binder);
         self.expect_ident()
+    }
+
+    fn expect_named_binder(&mut self, role: NameRole) -> Result<(String, Span), Error> {
+        let (name, span) = self.expect_binder()?;
+        validate_binder(&name, role, span)?;
+        Ok((name, span))
     }
 
     /// Consume an `Ident` whose text is exactly `expected`. Used for the
@@ -2333,7 +2342,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn validate_path_segment_name(name: &str, span: Span) -> Result<(), Error> {
+    pub(super) fn validate_path_segment_name(name: &str, span: Span) -> Result<(), Error> {
         if crate::naming::is_compiler_reserved_name(name) {
             Ok(())
         } else {
@@ -2441,6 +2450,44 @@ impl<'a> Parser<'a> {
             peek_item_keyword(self.cursor.remaining_current_frame(), 0).is_some()
         };
         (None, declarations)
+    }
+
+    /// Ask the module grammar whether the cursor can still finish a
+    /// declaration header. This is a display decision after a failed parse.
+    #[cfg(feature = "repl-core")]
+    pub(super) fn pending_item_header(&mut self, source: &str) -> bool {
+        self.enable_tooling(Some(source.len() as u32));
+        if self.item_modifiers().is_err() {
+            return false;
+        }
+        self.take_tooling_facts().cursor.is_some_and(|cursor| {
+            let prefix = cursor.atom.prefix;
+            cursor.slot == CursorSlot::Grammar
+                && prefix.end as usize == source.len()
+                && cursor
+                    .keywords
+                    .iter()
+                    .any(|word| word.starts_with(&source[prefix.start as usize..]))
+        })
+    }
+
+    #[cfg(feature = "repl-core")]
+    pub(super) fn tooling_prompt(&mut self) -> Result<Expr, Error> {
+        // The block parser recognizes a statement by its introducer, so a
+        // call like let(()) still goes through the expression grammar.
+        if self.let_statement_starts_here() {
+            return self.let_statement(self.peek_span().start);
+        }
+        self.complete_expression()
+    }
+
+    #[cfg(feature = "repl-core")]
+    pub(super) fn complete_expression(&mut self) -> Result<Expr, Error> {
+        let expr = self.expr()?;
+        if !self.at_end() {
+            return Err(self.err_here("unexpected token after the expression"));
+        }
+        Ok(expr)
     }
 
     #[cfg(any(test, feature = "cli"))]
@@ -3054,8 +3101,7 @@ impl<'a> Parser<'a> {
     ) -> Result<FnDef<Surface, PurityField>, Error> {
         self.expect_ident_named("fn")?;
         let name_trivia = self.peek_leading_trivia();
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_value_name(&name, name_span)?;
+        let (name, _) = self.expect_named_binder(NameRole::Value)?;
         let mut sig = self.signature(policy)?;
         prepend_signature_trivia(&mut sig.source_trivia, name_trivia);
         let (ret, ret_elided) = if self.at_sym_prefix("->") {
@@ -3093,8 +3139,7 @@ impl<'a> Parser<'a> {
     fn equiv_deferred(&mut self, start: u32) -> Result<crate::ast::Equiv, Error> {
         self.expect_ident_named("equiv")?;
         let leading = self.peek_leading_trivia();
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_value_name(&name, name_span)?;
+        let (name, name_span) = self.expect_named_binder(NameRole::Value)?;
         let sig = if self.peek_starts_signature_group() {
             self.signature(SignaturePolicy::ValueRequired)?
         } else {
@@ -3118,8 +3163,7 @@ impl<'a> Parser<'a> {
         start: u32,
     ) -> Result<UserMacroDef, Error> {
         self.expect_ident_named("macro")?;
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_value_name(&name, name_span)?;
+        let (name, name_span) = self.expect_named_binder(NameRole::Value)?;
         self.expect_kind(TokenKind::sym(":"), "`:` after macro name")?;
         let call_ty = self.type_expr()?;
         let (captures, schedule, implementation, trailing_blocks) = self.parse_macro_body()?;
@@ -5051,8 +5095,7 @@ impl<'a> Parser<'a> {
         let start = owner.start;
         self.expect_ident_named("fn")?;
         let name_trivia = self.peek_leading_trivia();
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_value_name(&name, name_span)?;
+        let (name, name_span) = self.expect_named_binder(NameRole::Value)?;
         self.record_source_name(name_span, SourceNameRole::Function);
         let (groups, mut source_trivia) =
             self.host_fn_param_groups(SignaturePolicy::TypeOrValue)?;
@@ -5238,8 +5281,7 @@ impl<'a> Parser<'a> {
         mut header_trivia: Vec<Trivia>,
     ) -> Result<HostType, Error> {
         let mut header_cursor = self.cursor.clone();
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_type_name(&name, name_span)?;
+        let (name, name_span) = self.expect_named_binder(NameRole::Type)?;
         self.record_source_name(name_span, SourceNameRole::Type);
         let type_params = if self.peek_starts_type_param_list() {
             self.type_param_list()?
@@ -5327,8 +5369,7 @@ impl<'a> Parser<'a> {
     fn host_fn_rest_in(&mut self, start: u32, end: DeclarationEnd) -> Result<HostFn, Error> {
         let owner = self.peek_span();
         let name_trivia = self.peek_leading_trivia();
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_value_name(&name, name_span)?;
+        let (name, name_span) = self.expect_named_binder(NameRole::Value)?;
         self.record_source_name(name_span, SourceNameRole::Function);
         let (groups, mut source_trivia) =
             self.host_fn_param_groups(SignaturePolicy::ValueRequired)?;
@@ -5473,7 +5514,7 @@ impl<'a> Parser<'a> {
             Some(TokenKind::Ident(_)) if self.peek_kind_at(1, &TokenKind::sym(":")) => {
                 let start = self.peek_span().start;
                 let (name, name_span) = self.expect_ident()?;
-                Self::validate_value_name(&name, name_span)?;
+                validate_binder(&name, NameRole::Value, name_span)?;
                 self.record_source_name(name_span, SourceNameRole::Parameter);
                 let mut punctuation = self.peek_leading_trivia();
                 self.expect_sym(":", "`:`")?;
@@ -6351,8 +6392,7 @@ impl<'a> Parser<'a> {
     fn macro_item(&mut self, modifiers: ItemModifiers) -> Result<UserMacroDef, Error> {
         let start = self.peek_span().start;
         self.expect_ident_named("macro")?;
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_value_name(&name, name_span)?;
+        let (name, name_span) = self.expect_named_binder(NameRole::Value)?;
         self.expect_kind(TokenKind::sym(":"), "`:` after macro name")?;
         let call_ty = self.type_expr()?;
         let (captures, schedule, implementation, trailing_blocks) = self.parse_macro_body()?;
@@ -7296,8 +7336,7 @@ impl<'a> Parser<'a> {
         let start = self.peek_span().start;
         self.expect_ident_named("lit")?;
         let mut header_cursor = self.cursor.clone();
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_value_name(&name, name_span)?;
+        let (name, _) = self.expect_named_binder(NameRole::Value)?;
         self.expect_sym("=", "`=`")?;
         let value = self.literal_alias_value()?;
         let semi_end = self
@@ -7727,8 +7766,7 @@ impl<'a> Parser<'a> {
         let start = self.peek_span().start;
         self.expect_ident_named("equiv")?;
         let leading = self.peek_leading_trivia();
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_value_name(&name, name_span)?;
+        let (name, name_span) = self.expect_named_binder(NameRole::Value)?;
         self.record_source_name(name_span, SourceNameRole::Function);
         let sig = if self.peek_starts_signature_group() {
             self.signature(SignaturePolicy::ValueRequired)?
@@ -7830,8 +7868,7 @@ impl<'a> Parser<'a> {
     fn function_header(&mut self, policy: SignaturePolicy) -> Result<FunctionHeader, Error> {
         let owner = self.expect_ident_named("fn")?;
         let name_trivia = self.peek_leading_trivia();
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_value_name(&name, name_span)?;
+        let (name, name_span) = self.expect_named_binder(NameRole::Value)?;
         self.record_source_name(name_span, SourceNameRole::Function);
         let mut sig = self.signature(policy)?;
         prepend_signature_trivia(&mut sig.source_trivia, name_trivia);
@@ -7995,8 +8032,7 @@ impl<'a> Parser<'a> {
     fn type_alias_header(&mut self) -> Result<TypeAliasHeader, Error> {
         let start = self.peek_span().start;
         self.expect_ident_named("type")?;
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_type_name(&name, name_span)?;
+        let (name, name_span) = self.expect_named_binder(NameRole::Type)?;
         self.record_source_name(name_span, SourceNameRole::Type);
         let type_params = if self.peek_starts_type_param_list() {
             self.type_param_list()?
@@ -8286,8 +8322,7 @@ impl<'a> Parser<'a> {
         // jumps straight to `{`. Distinguish by lookahead.
         let (type_alias_name, type_alias_span, type_alias_params) =
             if matches!(self.peek(), Some(TokenKind::Ident(_))) {
-                let (name, name_span) = self.expect_binder()?;
-                Self::validate_type_name(&name, name_span)?;
+                let (name, name_span) = self.expect_named_binder(NameRole::Type)?;
                 self.record_source_name(name_span, SourceNameRole::Type);
                 let params = if self.peek_starts_type_param_list() {
                     self.type_param_list()?
@@ -8528,8 +8563,7 @@ impl<'a> Parser<'a> {
         {
             return Err(self.err_here("expected nominal entry or `}`"));
         }
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_type_name(&name, name_span)?;
+        let (name, name_span) = self.expect_named_binder(NameRole::Type)?;
         self.record_source_name(name_span, SourceNameRole::Type);
         let type_params = if self.peek_starts_type_param_list() {
             self.type_param_list()?
@@ -8600,8 +8634,7 @@ impl<'a> Parser<'a> {
         if self.at_fragment_eof() {
             self.record_unclosed_structural_forall_at_eof();
         }
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_type_name(&name, name_span)?;
+        let (name, name_span) = self.expect_named_binder(NameRole::Type)?;
         self.record_source_name(name_span, SourceNameRole::Parameter);
         if matches!(self.peek(), Some(TokenKind::Comma)) {
             return Err(self.err_here(
@@ -8798,7 +8831,7 @@ impl<'a> Parser<'a> {
         // `_` is the wildcard-discard parameter, admitted here; every
         // other name is validated (letterless names are rejected).
         if name != "_" {
-            Self::validate_value_name(&name, name_span)?;
+            validate_binder(&name, NameRole::Value, name_span)?;
             self.record_source_name(name_span, SourceNameRole::Parameter);
         }
         let mut punctuation = self.peek_leading_trivia();
@@ -8852,7 +8885,7 @@ impl<'a> Parser<'a> {
         // `_` is the wildcard-discard parameter, admitted here; every
         // other name is validated (letterless names are rejected).
         if name != "_" {
-            Self::validate_value_name(&name, name_span)?;
+            validate_binder(&name, NameRole::Value, name_span)?;
             self.record_source_name(name_span, SourceNameRole::Parameter);
         }
         // Optional `: T` annotation, or as-pattern `: (...)`.
@@ -9050,7 +9083,7 @@ impl<'a> Parser<'a> {
         // value-name.
         let (name, name_span) = self.expect_binder()?;
         if name != "_" {
-            Self::validate_value_name(&name, name_span)?;
+            validate_binder(&name, NameRole::Value, name_span)?;
             if parameter_owner {
                 self.record_source_name(name_span, SourceNameRole::Parameter);
             }
@@ -9847,8 +9880,7 @@ impl<'a> Parser<'a> {
     fn angle_binder(&mut self) -> Result<TypeParam, Error> {
         let start = self.peek_span().start;
         self.expect_sym("<", "`<`")?;
-        let (name, name_span) = self.expect_binder()?;
-        Self::validate_type_name(&name, name_span)?;
+        let (name, name_span) = self.expect_named_binder(NameRole::Type)?;
         self.record_source_name(name_span, SourceNameRole::Parameter);
         let end = self.expect_existential_close()?.end;
         Ok(TypeParam {
@@ -11074,7 +11106,7 @@ impl<'a> Parser<'a> {
                 self.expect_binder()?
             };
             if n != "_" {
-                Self::validate_value_name(&n, s)?;
+                validate_binder(&n, NameRole::Value, s)?;
             }
             (n, s, None, None)
         })
@@ -12552,8 +12584,7 @@ impl<'a> Parser<'a> {
     }
 
     fn placeholder_stem(&mut self, dot: Span) -> Result<PathSegment, Error> {
-        let (stem, span) = self.expect_binder()?;
-        Self::validate_value_name(&stem, span)?;
+        let (stem, span) = self.expect_named_binder(NameRole::Value)?;
         if !stem
             .bytes()
             .last()
@@ -12706,7 +12737,7 @@ impl<'a> Parser<'a> {
             self.expect_binder()?
         };
         if name != "_" {
-            Self::validate_value_name(&name, name_span)?;
+            validate_binder(&name, NameRole::Value, name_span)?;
         }
         let ty = None;
         let mut value_leading_trivia = self.peek_leading_trivia();
@@ -12851,7 +12882,7 @@ impl<'a> Parser<'a> {
                 // `_` is the wildcard-discard binder, admitted here; every
                 // other name is validated (letterless names are rejected).
                 if name != "_" {
-                    Self::validate_value_name(&name, name_span)?;
+                    validate_binder(&name, NameRole::Value, name_span)?;
                 }
                 if self.at_sym(":") {
                     return Err(self.err_here(
@@ -13458,7 +13489,17 @@ pub(crate) fn parse_declaration_query(
     let provider = if matches!(parser.peek(), Some(TokenKind::Ident(_)))
         && parser.peek_at(offset).is_some_and(|kind| kind.is_sym("."))
     {
-        let path = parser.module_path()?;
+        // Only inspector selectors can name the REPL's scratch module.
+        // Keep the original token spans for diagnostics after the dot.
+        let path = if source.starts_with("__scratch__.") {
+            let (name, span) = parser.expect_ident()?;
+            ModulePath {
+                segments: vec![PathSegment::new(name, span)],
+                span,
+            }
+        } else {
+            parser.module_path()?
+        };
         parser.expect_sym(".", "`.` before the declaration selector")?;
         Some(path)
     } else {

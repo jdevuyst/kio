@@ -45,7 +45,7 @@ use lsp_types::{DocumentSymbol, Range, SymbolKind};
 
 use crate::ast::{Item, Module, Surface};
 use crate::lsp::positions::LineIndex;
-use crate::pass::lexer::{self, Token, TokenKind};
+use crate::pass::lexer::{self, Token};
 use crate::span::Span;
 
 /// Walk `module`'s items and return a `DocumentSymbol` list in
@@ -81,18 +81,12 @@ fn symbols_for_items(
     source: &str,
     line_index: &LineIndex,
 ) -> Vec<DocumentSymbol> {
-    let tokens = lexer::lex(source).ok();
+    let tokens = lexer::lex_prefix(source).tokens;
     let mut symbols = Vec::new();
     for item in items {
         if let Item::RecGroup(group, _) = item {
             symbols.extend(group.members.iter().map(|member| {
-                function_symbol(
-                    &member.name,
-                    member.meta.span,
-                    source,
-                    line_index,
-                    tokens.as_deref(),
-                )
+                function_symbol(&member.name, member.meta.span, line_index, &tokens)
             }));
         } else if let Item::Labels(labels, _) = item {
             symbols.extend(nominal_symbols(labels, line_index));
@@ -100,7 +94,7 @@ fn symbols_for_items(
             for member in &group.members {
                 let symbol = match member {
                     crate::ast::TypeRecMember::TypeAlias(alias) => {
-                        let selection = find_name_in_source(source, &alias.name, alias.meta.span);
+                        let selection = alias.name_span;
                         named_symbol(
                             alias.name.clone(),
                             SymbolKind::INTERFACE,
@@ -123,7 +117,7 @@ fn symbols_for_items(
                 };
                 symbols.push(symbol);
             }
-        } else if let Some(symbol) = item_to_symbol(item, source, line_index, tokens.as_deref()) {
+        } else if let Some(symbol) = item_to_symbol(item, source, line_index, &tokens) {
             symbols.push(symbol);
         }
     }
@@ -163,24 +157,21 @@ fn item_to_symbol(
     item: &Item<Surface>,
     source: &str,
     line_index: &LineIndex,
-    tokens: Option<&[Token]>,
+    tokens: &[Token],
 ) -> Option<DocumentSymbol> {
+    let declaration = |span, keyword, name| {
+        crate::tokens::find_name_after_kw(tokens, span, keyword, name).unwrap_or(span)
+    };
     let (name, kind, full_span, sel_span) = match item {
         Item::FnDef(f) => {
-            return Some(function_symbol(
-                &f.name,
-                f.meta.span,
-                source,
-                line_index,
-                tokens,
-            ));
+            return Some(function_symbol(&f.name, f.meta.span, line_index, tokens));
         }
         Item::TypeAlias(a) => {
-            let sel = find_name_in_source(source, &a.name, a.meta.span);
+            let sel = a.name_span;
             (a.name.clone(), SymbolKind::INTERFACE, a.meta.span, sel)
         }
         Item::LiteralAlias(l, _) => {
-            let sel = find_name_in_source(source, &l.name, l.meta.span);
+            let sel = declaration(l.meta.span, "lit", &l.name);
             (l.name.clone(), SymbolKind::CONSTANT, l.meta.span, sel)
         }
         Item::Newtype(n) => (n.name.clone(), SymbolKind::STRUCT, n.meta.span, n.name_span),
@@ -212,11 +203,11 @@ fn item_to_symbol(
             (name, SymbolKind::OPERATOR, operator.meta.span, sel)
         }
         Item::HostType(h) => {
-            let sel = find_name_in_source(source, &h.name, h.meta.span);
+            let sel = declaration(h.meta.span, "type", &h.name);
             (h.name.clone(), SymbolKind::INTERFACE, h.meta.span, sel)
         }
         Item::HostFn(h) => {
-            let sel = find_name_in_source(source, &h.name, h.meta.span);
+            let sel = declaration(h.meta.span, "fn", &h.name);
             (h.name.clone(), SymbolKind::FUNCTION, h.meta.span, sel)
         }
     };
@@ -262,13 +253,11 @@ fn named_symbol(
 fn function_symbol(
     name: &str,
     span: Span,
-    source: &str,
     line_index: &LineIndex,
-    tokens: Option<&[Token]>,
+    tokens: &[Token],
 ) -> DocumentSymbol {
-    let selection_span = tokens
-        .and_then(|tokens| find_function_name_in_tokens(tokens, name, span))
-        .unwrap_or_else(|| find_name_in_source(source, name, span));
+    let selection_span =
+        crate::tokens::find_name_after_kw(tokens, span, "fn", name).unwrap_or(span);
     let range = span_to_range(span, line_index);
     let selection_range = span_to_range(clamp_span(selection_span, span), line_index);
 
@@ -283,21 +272,6 @@ fn function_symbol(
         selection_range,
         children: None,
     }
-}
-
-fn find_function_name_in_tokens(tokens: &[Token], name: &str, item_span: Span) -> Option<Span> {
-    let start = tokens.partition_point(|token| token.span.end <= item_span.start);
-    let end = start + tokens[start..].partition_point(|token| token.span.start < item_span.end);
-    tokens[start..end]
-        .windows(2)
-        .find_map(|pair| match (&pair[0].kind, &pair[1].kind) {
-            (TokenKind::Ident(keyword), TokenKind::Ident(candidate))
-                if keyword == "fn" && candidate == name =>
-            {
-                Some(pair[1].span)
-            }
-            _ => None,
-        })
 }
 
 fn op_display_name(op: &crate::ast::Op) -> String {
@@ -393,6 +367,38 @@ mod tests {
         let module = parse_lazy(source).expect("lazy parse");
         let line_index = LineIndex::new(source);
         document_symbols(module.module(), source, &line_index)
+    }
+
+    #[test]
+    fn selection_ignores_scoped_visibility_and_incomplete_siblings() {
+        let source = "mod fn/foo; pub(fn/foo) fn foo() { () }";
+        let name = source.find("foo()").unwrap() as u32;
+        let symbol = &symbols_for(source)[0];
+        for symbols in [
+            symbols_for(source),
+            lazy_symbols_for(source),
+            recovered_document_symbols(source, &LineIndex::new(source)).unwrap(),
+        ] {
+            assert_eq!(symbols[0].selection_range.start.character, name);
+        }
+        let hover =
+            super::super::docs::doc_hover_at(source, name, &LineIndex::new(source)).unwrap();
+        assert_eq!(hover.range, Some(symbol.selection_range));
+    }
+
+    #[test]
+    fn complete_names_survive_a_later_lexical_error() {
+        let source = "mod demo; lit value = 1; host type Num role(i32); fn bad() { \"oops";
+        let symbols = recovered_document_symbols(source, &LineIndex::new(source)).unwrap();
+        for name in ["value", "Num"] {
+            let start = source.find(name).unwrap() as u32;
+            let symbol = symbols.iter().find(|s| s.name == name).unwrap();
+            assert_eq!(symbol.selection_range.start.character, start);
+            assert_eq!(
+                symbol.selection_range.end.character,
+                start + name.len() as u32
+            );
+        }
     }
 
     #[test]

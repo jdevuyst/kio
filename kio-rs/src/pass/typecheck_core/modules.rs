@@ -66,7 +66,7 @@ where
         package,
         elaborations,
         typecheck_scope,
-        TypecheckExecution::AllowParallel,
+        &TypecheckExecution::AllowParallel.into(),
     )
 }
 
@@ -78,7 +78,7 @@ fn check_module_in_package_with_typecheck_scope_collect_errors_with_execution<'m
     package: Option<&'m crate::pass::resolve::Package<P>>,
     elaborations: &mut P::Elaborations,
     typecheck_scope: std::sync::Arc<PackageTypecheckScope<P>>,
-    execution: TypecheckExecution,
+    order: &BodyChecks<P::Elaborations>,
 ) -> Result<(), Vec<Error>>
 where
     P: TyperPhase
@@ -88,6 +88,7 @@ where
     ModuleEnv<'m, P>: Sync,
     P::Elaborations: Send,
 {
+    let execution = order.execution;
     check_module_declarations(
         module,
         package_file,
@@ -100,6 +101,9 @@ where
             let fn_defs: Vec<(usize, &crate::ast::FnDef<P>)> =
                 module_functions(env.module).collect();
             let check_fn = |(idx, d): &(usize, &crate::ast::FnDef<P>)| {
+                if let Some(facts) = order.take(&env.module.path, *idx) {
+                    return (*idx, Ok(facts));
+                }
                 #[cfg(feature = "surface")]
                 let mut local_elaborations = P::new_elaborations(&env.typecheck_scope);
                 #[cfg(not(feature = "surface"))]
@@ -142,7 +146,7 @@ where
         package,
         elaborations,
         typecheck_scope,
-        TypecheckExecution::AllowParallel,
+        &TypecheckExecution::AllowParallel.into(),
     )
 }
 
@@ -154,13 +158,14 @@ fn check_module_in_package_with_typecheck_scope_collect_errors_with_execution<'m
     package: Option<&'m crate::pass::resolve::Package<P>>,
     elaborations: &mut P::Elaborations,
     typecheck_scope: std::sync::Arc<PackageTypecheckScope<P>>,
-    execution: TypecheckExecution,
+    order: &BodyChecks<P::Elaborations>,
 ) -> Result<(), Vec<Error>>
 where
     P: TyperPhase
         + crate::ast::Phase<ItemLabels = crate::ast::Never, ItemOp = crate::ast::Never>
         + Clone,
 {
+    let execution = order.execution;
     check_module_declarations(
         module,
         package_file,
@@ -173,6 +178,9 @@ where
             let fn_results: Vec<(usize, Result<P::Elaborations, Error>)> =
                 module_functions(env.module)
                     .map(|(idx, d)| {
+                        if let Some(facts) = order.take(&env.module.path, idx) {
+                            return (idx, Ok(facts));
+                        }
                         #[cfg(feature = "surface")]
                         let mut local_elaborations = P::new_elaborations(&env.typecheck_scope);
                         #[cfg(not(feature = "surface"))]
@@ -1137,7 +1145,7 @@ pub(crate) fn check_module_sequential_for_test(
         Some(package),
         elaborations,
         typecheck_scope,
-        TypecheckExecution::Sequential,
+        &TypecheckExecution::Sequential.into(),
     )
 }
 
@@ -1152,6 +1160,73 @@ pub(crate) enum TypecheckExecution {
     AllowParallel,
     #[cfg(feature = "surface")]
     Sequential,
+}
+
+/// A focused query can run one body before the rest of its package. Consume
+/// that result in its ordinary slot. Declaration checks, ordered merging and
+/// deferred obligations still see exactly the same function results.
+pub(in crate::pass) struct BodyChecks<E> {
+    execution: TypecheckExecution,
+    first: Option<Box<FirstBody<E>>>,
+}
+
+struct FirstBody<E> {
+    module: crate::ast::ModulePath,
+    index: usize,
+    facts: std::sync::Mutex<Option<E>>,
+}
+
+impl<E> From<TypecheckExecution> for BodyChecks<E> {
+    fn from(execution: TypecheckExecution) -> Self {
+        Self {
+            execution,
+            first: None,
+        }
+    }
+}
+
+impl<E> BodyChecks<E> {
+    #[cfg(feature = "repl-core")]
+    pub(in crate::pass) fn with_first(
+        module: crate::ast::ModulePath,
+        index: usize,
+        facts: E,
+    ) -> Self {
+        Self {
+            execution: TypecheckExecution::AllowParallel,
+            first: Some(Box::new(FirstBody {
+                module,
+                index,
+                facts: std::sync::Mutex::new(Some(facts)),
+            })),
+        }
+    }
+
+    fn take(&self, module: &crate::ast::ModulePath, index: usize) -> Option<E> {
+        let first = self.first.as_ref()?;
+        if first.index != index || &first.module != module {
+            return None;
+        }
+        first.facts.lock().unwrap().take()
+    }
+
+    fn check_completed(&self) {
+        // The package owner observes consumption after all workers join.
+        // A preview can run on another thread from its ordinary body slot.
+        #[cfg(any(debug_assertions, all(test, feature = "repl-core")))]
+        if let Some(first) = &self.first {
+            let consumed = first.facts.lock().unwrap().is_none();
+            #[cfg(debug_assertions)]
+            assert!(
+                consumed,
+                "focused body did not participate in package checking"
+            );
+            #[cfg(all(test, feature = "repl-core"))]
+            if consumed {
+                super::REUSED_BODIES.set(super::REUSED_BODIES.get() + 1);
+            }
+        }
+    }
 }
 
 impl TypecheckExecution {
@@ -1185,11 +1260,11 @@ where
 }
 
 #[cfg(feature = "parallel")]
-pub(crate) fn check_package_modules_cancellable<'m, P>(
+pub(in crate::pass) fn check_package_modules_cancellable<'m, P>(
     package: &'m Package<P>,
     elaborations: &mut P::Elaborations,
     typecheck_scope: std::sync::Arc<PackageTypecheckScope<P>>,
-    execution: TypecheckExecution,
+    order: impl Into<BodyChecks<P::Elaborations>>,
     is_cancelled: impl Fn() -> bool + Sync,
 ) -> Option<Result<(), Vec<LocatedError>>>
 where
@@ -1204,12 +1279,13 @@ where
     crate::ast::Type<P>: Send + Sync,
     P::Elaborations: Send,
 {
+    let order = order.into();
     typecheck_scope.assert_package(package);
     let package_file = package.package_file().map(|e| &e.package_file);
     let package_name = package.package_file().map(|e| e.package_name.as_str());
     let modules = package.module_schedule(|path, entry| (path, entry));
     let completed = modules.check(
-        execution == TypecheckExecution::AllowParallel,
+        order.execution == TypecheckExecution::AllowParallel,
         &is_cancelled,
         |&(path, entry)| {
             check_one_module_in_package_with_typecheck_scope(
@@ -1219,7 +1295,7 @@ where
                 package_name,
                 Some(package),
                 typecheck_scope.clone(),
-                execution,
+                &order,
             )
         },
         |checked| checked.result.is_err(),
@@ -1239,6 +1315,7 @@ where
             P::merge_elaborations(elaborations, local);
         }
     }
+    order.check_completed();
     (!is_cancelled()).then_some(Ok(()))
 }
 
@@ -1259,11 +1336,11 @@ where
 }
 
 #[cfg(not(feature = "parallel"))]
-pub(crate) fn check_package_modules_cancellable<P>(
+pub(in crate::pass) fn check_package_modules_cancellable<P>(
     package: &Package<P>,
     elaborations: &mut P::Elaborations,
     typecheck_scope: std::sync::Arc<PackageTypecheckScope<P>>,
-    execution: TypecheckExecution,
+    order: impl Into<BodyChecks<P::Elaborations>>,
     is_cancelled: impl Fn() -> bool,
 ) -> Option<Result<(), Vec<LocatedError>>>
 where
@@ -1271,6 +1348,7 @@ where
         + crate::ast::Phase<ItemLabels = crate::ast::Never, ItemOp = crate::ast::Never>
         + Clone,
 {
+    let order = order.into();
     typecheck_scope.assert_package(package);
     let package_file = package.package_file().map(|e| &e.package_file);
     let package_name = package.package_file().map(|e| e.package_name.as_str());
@@ -1288,7 +1366,7 @@ where
                     package_name,
                     Some(package),
                     typecheck_scope.clone(),
-                    execution,
+                    &order,
                 )
             })
             .collect::<Vec<_>>();
@@ -1307,6 +1385,7 @@ where
             P::merge_elaborations(elaborations, local);
         }
     }
+    order.check_completed();
     (!is_cancelled()).then_some(Ok(()))
 }
 
@@ -1318,7 +1397,7 @@ fn check_one_module_in_package_with_typecheck_scope<'m, P>(
     package_name: Option<&str>,
     package: Option<&'m Package<P>>,
     typecheck_scope: std::sync::Arc<PackageTypecheckScope<P>>,
-    execution: TypecheckExecution,
+    order: &BodyChecks<P::Elaborations>,
 ) -> ModuleCheckResult<P::Elaborations>
 where
     P: TyperPhase
@@ -1337,7 +1416,7 @@ where
         package,
         &mut local,
         typecheck_scope,
-        execution,
+        order,
     )
     .map(|()| local);
     ModuleCheckResult {
@@ -1355,7 +1434,7 @@ fn check_one_module_in_package_with_typecheck_scope<'m, P>(
     package_name: Option<&str>,
     package: Option<&'m Package<P>>,
     typecheck_scope: std::sync::Arc<PackageTypecheckScope<P>>,
-    execution: TypecheckExecution,
+    order: &BodyChecks<P::Elaborations>,
 ) -> ModuleCheckResult<P::Elaborations>
 where
     P: TyperPhase
@@ -1370,7 +1449,7 @@ where
         package,
         &mut local,
         typecheck_scope,
-        execution,
+        order,
     )
     .map(|()| local);
     ModuleCheckResult {

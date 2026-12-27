@@ -365,7 +365,7 @@ pub(crate) fn module_warnings<'a>(
     let locals = selection.contains(SourceWarningKind::LocalBinding);
     let source_uses = crate::tokens::source_uses(&tokens, module);
     let mut used_locals = HashSet::new();
-    let bindings = SourceBindingIndex::new(module);
+    let bindings = SourceBindingIndex::new(module, &source_uses.members);
     let mut facts = ModuleWarnings::new(file_path, module, &tokens, source, selection);
     let mut used_imports = HashSet::new();
     let mut mark_origin = |reference: &crate::tokens::SourceReference, origin| {
@@ -1137,6 +1137,25 @@ mod tests {
         let warnings = new_warnings(&analysis);
         assert_eq!(warnings.len(), 1, "{:?}", analysis.warnings);
         assert_eq!(warnings[0].0, "type Unused");
+    }
+
+    #[test]
+    fn type_parameters_hide_type_imports_but_leave_member_owners_visible() {
+        let analysis = analyze_sources(&[
+            (
+                "types",
+                "mod types; pub type { Apple: . { pub mk; pub get; }; Other: .; };",
+            ),
+            (
+                "main",
+                "mod main; import types {type Apple as Fruit; type Other}
+                pub fn consume[Fruit]() { Fruit.get(Fruit.mk(())) }
+                pub fn control[Other](x: Other) -> Other { x }",
+            ),
+        ]);
+        let warnings = new_warnings(&analysis);
+        assert_eq!(warnings.len(), 1, "{:?}", analysis.warnings);
+        assert_eq!(warnings[0].0, "type Other");
     }
 
     #[test]

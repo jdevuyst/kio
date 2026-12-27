@@ -77,7 +77,7 @@ The surface forms that must not survive are:
 - Generic trailing block calls to imported macros (including `if`/`else`, `scope`, `do(<receiver>) { … }`, and `match`)
 - Macros (algebraic): `iso`, `into`, `onto`, `align`, `ease`, `atom`
 - Macros (spine): `fit`, `reorder_sum`, `reorder_prod`, `narrow_sum`, `narrow_prod`, `widen_sum`, `widen_prod`, `flatten_sum`, `flatten_prod`, `one_sum`, `one_prod`
-- Macro call with explicit target type (`convert[T](e)`)
+- Macro call with explicit target type (`convert(e)[T]`)
 - UFCS (`r.>m`, `r.>m[T]`)
 - `.stem. { ... }` placeholder lambdas and `.{ ... }` Unit-argument thunk shorthand
 - `lit` declarations

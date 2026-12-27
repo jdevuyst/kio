@@ -216,6 +216,15 @@ fn rec_loop_diagnostic_error_carrier_preserves_operation_identity() {
     }
 }
 
+/// The editor and prompt distinguish incomplete input from errors that
+/// survive a continuation. All of these retain the public parse code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParseCause {
+    UnterminatedString { at_eof: bool },
+    UnclosedGroup,
+    DefiniteName,
+}
+
 /// The optional enrichments of a [`Diagnostic`], boxed off the hot
 /// path. The overwhelming majority of diagnostics are floor-level
 /// (`{span, message}` only); keeping these fields behind an
@@ -226,6 +235,7 @@ fn rec_loop_diagnostic_error_carrier_preserves_operation_identity() {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DiagExtra {
     specific_code: Option<ProblemCode>,
+    parse_cause: Option<ParseCause>,
     #[cfg(feature = "surface")]
     type_failure_origin: Option<TypeFailureOrigin>,
     /// Canonical module paths displayed in a type diagnostic. A client can
@@ -447,6 +457,48 @@ impl Error {
             | Error::Dep(d)
             | Error::Internal(d) => d,
         }
+    }
+
+    pub(crate) fn with_unterminated_string(mut self, at_eof: bool) -> Self {
+        self.diagnostic_mut().extra_mut().parse_cause =
+            Some(ParseCause::UnterminatedString { at_eof });
+        self
+    }
+
+    #[cfg(feature = "lsp")]
+    pub(crate) fn is_unterminated_string(&self) -> bool {
+        matches!(
+            self.diagnostic().extra.as_ref().and_then(|d| d.parse_cause),
+            Some(ParseCause::UnterminatedString { .. })
+        )
+    }
+
+    #[cfg(any(feature = "repl-core", all(feature = "lsp", test)))]
+    pub(crate) fn is_unterminated_string_at_eof(&self) -> bool {
+        self.diagnostic().extra.as_ref().and_then(|d| d.parse_cause)
+            == Some(ParseCause::UnterminatedString { at_eof: true })
+    }
+
+    pub(crate) fn with_unclosed_group(mut self) -> Self {
+        self.diagnostic_mut().extra_mut().parse_cause = Some(ParseCause::UnclosedGroup);
+        self
+    }
+
+    pub(crate) fn with_definite_name_error(mut self) -> Self {
+        self.diagnostic_mut().extra_mut().parse_cause = Some(ParseCause::DefiniteName);
+        self
+    }
+
+    #[cfg(feature = "lsp")]
+    pub(crate) fn is_unclosed_group(&self) -> bool {
+        self.diagnostic().extra.as_ref().and_then(|d| d.parse_cause)
+            == Some(ParseCause::UnclosedGroup)
+    }
+
+    #[cfg(feature = "lsp")]
+    pub(crate) fn is_definite_name_error(&self) -> bool {
+        self.diagnostic().extra.as_ref().and_then(|d| d.parse_cause)
+            == Some(ParseCause::DefiniteName)
     }
 
     #[cfg(feature = "surface")]

@@ -1486,7 +1486,7 @@ fn doc_label_entry(entry: &crate::ast::LabelEntry, terminated: bool) -> Doc {
 /// the binder's kind (`[*F]` for kind `*→*`, `[**G]` for `*→*→*`;
 /// see [Kind grammar](../../specs/grammar.md#kind-grammar)). A binder
 /// of kind `*` needs no prefix.
-fn type_binder_text(p: &TypeParam) -> String {
+pub(crate) fn type_binder_text(p: &TypeParam) -> String {
     let stars = "*".repeat(p.effective_kind().arity());
     format!("[{stars}{}]", p.name)
 }
@@ -1641,19 +1641,50 @@ fn signature_param_trailing_trivia(p: &SignatureParam) -> &[Trivia] {
 fn doc_signature_param(p: &SignatureParam) -> Doc {
     match p {
         SignatureParam::Type(tp) => text(type_binder_text(tp)),
-        SignatureParam::Value(vp) => match &vp.pattern {
-            // Destructuring pattern present — emit the surface
-            // pattern syntax (bare or as-pattern) and ignore the
-            // synthesized `ty` (the desugar pass would have set it
-            // from the pattern's structure, but only after parsing
-            // — the formatter operates on the Surface AST before
-            // desugar runs and so always sees `ty: None` here).
-            Some(pat) if vp.name.starts_with("__pat_param_") => doc_param_pattern_tuple(pat),
-            Some(pat) => concat(text(format!("{}: ", vp.name)), doc_param_pattern_tuple(pat)),
-            None => match &vp.ty {
-                None => text(vp.name.clone()),
-                Some(ty) => concat(text(format!("{}: ", vp.name)), doc_type(ty)),
-            },
+        SignatureParam::Value(vp) => doc_value_param(vp, ParamLayout::Source),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ParamLayout {
+    Source,
+    #[cfg(feature = "lsp")]
+    Inline,
+}
+
+impl ParamLayout {
+    fn ty(self, ty: &Type) -> Doc {
+        match self {
+            Self::Source => doc_type(ty),
+            #[cfg(feature = "lsp")]
+            Self::Inline => text(crate::pass::typecheck_core::display_type(ty)),
+        }
+    }
+}
+
+/// A signature hint retains the written pattern but has no room for its
+/// layout or comments. The whole pattern still occupies one parameter.
+#[cfg(feature = "lsp")]
+pub(crate) fn inline_value_param(vp: &crate::ast::Param) -> String {
+    render(&doc_value_param(vp, ParamLayout::Inline), usize::MAX)
+}
+
+fn doc_value_param(vp: &crate::ast::Param, layout: ParamLayout) -> Doc {
+    match &vp.pattern {
+        // Destructuring pattern present — emit the surface
+        // pattern syntax (bare or as-pattern) and ignore the
+        // synthesized `ty` (the desugar pass would have set it
+        // from the pattern's structure, but only after parsing
+        // — the formatter operates on the Surface AST before
+        // desugar runs and so always sees `ty: None` here).
+        Some(pat) if vp.name.starts_with("__pat_param_") => doc_param_pattern(pat, layout),
+        Some(pat) => concat(
+            text(format!("{}: ", vp.name)),
+            doc_param_pattern(pat, layout),
+        ),
+        None => match &vp.ty {
+            None => text(vp.name.clone()),
+            Some(ty) => concat(text(format!("{}: ", vp.name)), layout.ty(ty)),
         },
     }
 }
@@ -1663,20 +1694,28 @@ fn doc_signature_param(p: &SignatureParam) -> Doc {
 /// signature uses, so the whole layout cascades to multi-line
 /// when its enclosing list does.
 fn doc_param_pattern_tuple(pat: &crate::ast::ParamPattern) -> Doc {
-    let elems: Vec<Doc> = pat.elems.iter().map(doc_param_pattern_elem).collect();
-    match &pat.source_trivia {
-        Some(trivia) => doc_comma_list_with_trivia(
+    doc_param_pattern(pat, ParamLayout::Source)
+}
+
+fn doc_param_pattern(pat: &crate::ast::ParamPattern, layout: ParamLayout) -> Doc {
+    let elems: Vec<Doc> = pat
+        .elems
+        .iter()
+        .map(|elem| doc_param_pattern_elem(elem, layout))
+        .collect();
+    match (layout, &pat.source_trivia) {
+        (ParamLayout::Source, Some(trivia)) => doc_comma_list_with_trivia(
             text("("),
             elems,
             &trivia.elem_leading,
             &trivia.closing,
             text(")"),
         ),
-        None => comma_list(text("("), elems, text(")")),
+        _ => comma_list(text("("), elems, text(")")),
     }
 }
 
-fn doc_param_pattern_elem(e: &crate::ast::ParamPatternElem) -> Doc {
+fn doc_param_pattern_elem(e: &crate::ast::ParamPatternElem, layout: ParamLayout) -> Doc {
     use crate::ast::ParamPatternElem;
     match e {
         ParamPatternElem::Bind {
@@ -1689,13 +1728,14 @@ fn doc_param_pattern_elem(e: &crate::ast::ParamPatternElem) -> Doc {
             if matches!(ty, crate::ast::Type::Infer { .. }) && ty.span() == *name_span {
                 text(name.clone())
             } else {
-                concat(text(format!("{}: ", name)), doc_type(ty))
+                concat(text(format!("{}: ", name)), layout.ty(ty))
             }
         }
-        ParamPatternElem::Tuple(inner) => doc_param_pattern_tuple(inner),
-        ParamPatternElem::BindTuple { name, inner, .. } => {
-            concat(text(format!("{}: ", name)), doc_param_pattern_tuple(inner))
-        }
+        ParamPatternElem::Tuple(inner) => doc_param_pattern(inner, layout),
+        ParamPatternElem::BindTuple { name, inner, .. } => concat(
+            text(format!("{}: ", name)),
+            doc_param_pattern(inner, layout),
+        ),
     }
 }
 
@@ -5402,6 +5442,24 @@ packet; () {suffix} }}"
             );
             assert_eq!(parsed_structure(source), parsed_structure(&formatted));
         }
+    }
+
+    #[test]
+    #[cfg(feature = "lsp")]
+    fn parameter_comments_force_source_breaks_but_keep_the_hint_on_one_line() {
+        let source = "mod demo; fn choose(pair: (left: ., // first component
+            right: .), other: .) { left }";
+        let formatted = roundtrip(source);
+        assert!(
+            formatted.contains("left: .\n      // first component\n      , right: ."),
+            "{formatted}"
+        );
+        let module = parse(&formatted).unwrap();
+        let Item::FnDef(def) = &module.items[0] else {
+            panic!("expected a function");
+        };
+        let param = def.sig.value_params().next().unwrap();
+        assert_eq!(inline_value_param(param), "pair: (left: ., right: .)");
     }
 
     #[test]

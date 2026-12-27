@@ -32,7 +32,7 @@ its diagnostics or authorize an editor action. [Retained source authority](READM
   observed match in the registry. The entry must have a live cancellation
   flag, equal root and optional focus, and the same recorded editor view.
   That view includes a present editor revision, overlay versions and
-  canonical paths. Closing and reopening with the same version changes the
+  package paths and resolved link targets. Closing and reopening with the same version changes the
   revision. A different root, focus or editor view is eligible for a new
   request. The main thread advances its scheduling watermark only when a
   new request entered the work channel. These comparisons describe a

@@ -18,12 +18,13 @@ use lsp_types::{
     Diagnostic, DiagnosticSeverity, NumberOrString, Position, Range, TextEdit, Uri,
 };
 
-use crate::ast::{ImportKind, Module, Surface};
+use crate::ast::{Item, Module, Surface};
 use crate::cmd::check::LspAnalysis;
 use crate::codes::ProblemCode;
 use crate::lsp::positions::{LineIndex, LspPosition};
 use crate::lsp::util::workspace_edit_from_changes;
 use crate::package_collection::SourceOverlay;
+use crate::span::Span;
 
 #[derive(Clone, Copy)]
 pub(crate) struct FixValidationContext<'a> {
@@ -46,7 +47,7 @@ pub(crate) fn handle_code_action(
     if code_action_kind_requested(&params.context, &CodeActionKind::REFACTOR_REWRITE)
         && let (Some(source), Some(module), Some(analysis), Some(version)) =
             (source, module, refactoring_analysis, document_version)
-        && let Some(path) = crate::lsp::util::uri_to_canonical(&params.text_document.uri)
+        && let Some(path) = crate::lsp::util::analysis_path(&params.text_document.uri, analysis)
         && analysis
             .sources
             .get(&path)
@@ -54,6 +55,14 @@ pub(crate) fn handle_code_action(
         && let Some(module_path) = analysis.file_to_module.get(&path)
         && let Some(edit) =
             super::ufcs_refactor::edit(source, module, analysis, module_path, params.range)
+        // The typed guard authenticates open overlays. A closed provider can
+        // change without an editor notification. Check the captured inputs
+        // only when the selection would actually produce a rewrite.
+        && let Some(validation) = fix_validation
+        && analysis.sources.iter().all(|(path, captured)| {
+            validation.overlay.contains(path)
+                || std::fs::read(path).is_ok_and(|bytes| bytes == captured.as_bytes())
+        })
     {
         let uri = params.text_document.uri.clone();
         actions.push(CodeActionOrCommand::CodeAction(CodeAction {
@@ -67,6 +76,7 @@ pub(crate) fn handle_code_action(
         }));
     }
     if code_action_kind_requested(&params.context, &CodeActionKind::QUICKFIX) {
+        let mut name_index = None;
         for diagnostic in &params.context.diagnostics {
             if !diagnostic_matches_document_version(diagnostic, document_version) {
                 continue;
@@ -80,25 +90,41 @@ pub(crate) fn handle_code_action(
                 fix_validation,
                 &mut docs,
             );
-            if let Some(name) = unresolved_name(diagnostic) {
+            // A diagnostic from before a close and reopen can carry the
+            // current version even when its range names something else.
+            if let Some((name, digest)) = unresolved_name(diagnostic)
+                && let (Some(module), Some(source)) = (module, source)
+            {
+                let (index, current) = name_index.get_or_insert_with(|| {
+                    (
+                        LineIndex::new(source),
+                        blake3::hash(source.as_bytes()).to_hex(),
+                    )
+                });
+                if current.as_str() != digest {
+                    continue;
+                }
+                let Some(span) = matching_name_span(index, diagnostic.range, name) else {
+                    continue;
+                };
                 let auto_imports = auto_import_actions(
                     &params.text_document.uri,
                     diagnostic,
                     name,
-                    source,
+                    (source, digest),
                     module,
                     analysis,
                     document_version,
                 );
                 let has_auto_import = !auto_imports.is_empty();
                 actions.extend(auto_imports);
-                if !has_auto_import {
+                if !has_auto_import && stub_location(module, name, span).is_some() {
                     add_stub_action(
                         &mut actions,
                         &params.text_document.uri,
                         diagnostic,
                         name,
-                        source,
+                        digest,
                         document_version,
                     );
                 }
@@ -161,14 +187,12 @@ pub(super) fn handle_code_action_resolve(
     let Some(kind) = data.get("kind").and_then(|v| v.as_str()) else {
         return action;
     };
-    match kind {
-        "autoImport" => {
-            action.edit = resolve_auto_import(&data, state, workspace_root);
-            action
-        }
-        "addStub" => resolve_add_stub(action, &data),
-        _ => action,
-    }
+    action.edit = match kind {
+        "autoImport" => resolve_auto_import(&data, state, workspace_root),
+        "addStub" => resolve_add_stub(&data, state),
+        _ => return action,
+    };
+    action
 }
 
 fn add_eager_fix_actions<'s>(
@@ -364,6 +388,34 @@ struct ByteEdit {
     replacement_len: usize,
 }
 
+/// An unclosed group spans its contents through the last written
+/// token. Replacing one diagnosed name leaves its opener in place and
+/// moves that end point. The repaired analysis must find the same group.
+fn enclosing_group_after_name_edit(
+    group: &crate::pass::resolve::LocatedError,
+    errors: &[crate::pass::resolve::LocatedError],
+    edits: &[ByteEdit],
+) -> Option<crate::span::Span> {
+    use crate::span::Span;
+    let [edit] = edits else { return None };
+    let (span, _) = group.error.diag();
+    if !group.error.is_unclosed_group()
+        || edit.start <= span.start as usize
+        || edit.end > span.end as usize
+        || !errors.iter().any(|name| {
+            let token = name.error.diag().0;
+            name.file_path == group.file_path
+                && name.error.is_definite_name_error()
+                && edit.start == token.start as usize
+                && edit.end == token.end as usize
+        })
+    {
+        return None;
+    }
+    let end = map_unaffected_span(Span::new(span.end, span.end), edits)?;
+    Some(Span::new(span.start, end.end))
+}
+
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum FixCheck {
     Valid,
@@ -413,20 +465,25 @@ fn fix_rechecks<'s>(
         return FixCheck::Invalid;
     }
     let targets_are_warnings = severity == Some(DiagnosticSeverity::WARNING);
-    let original = if targets_are_warnings {
-        crate::cmd::check::analyze_workspace_at_with_overlay_lsp(
-            validation.package_root,
-            validation.overlay,
-        )
-    } else {
-        crate::cmd::check::analyze_module_at_with_overlay_lsp(
-            validation.package_root,
-            validation.overlay,
-            validation.focus_file,
-        )
+    let analyze = |overlay: &SourceOverlay| {
+        if targets_are_warnings {
+            crate::cmd::check::analyze_workspace_at_with_overlay_lsp(
+                validation.package_root,
+                overlay,
+            )
+        } else {
+            crate::cmd::check::analyze_module_at_with_overlay_lsp(
+                validation.package_root,
+                overlay,
+                validation.focus_file,
+            )
+            .map_err(super::diagnostics::recover_spelling)
+        }
     };
+    let original = analyze(validation.overlay);
     let mut matched_targets = vec![false; targets.len()];
     let mut expected = Vec::new();
+    let mut enclosing = None;
     let authenticated_removals = original.as_ref().ok().and_then(|analysis| {
         authenticated_unused_removals(
             source,
@@ -481,12 +538,21 @@ fn fix_rechecks<'s>(
 
                 let mut diagnostic = rechecked_located_diagnostic(validation.package_root, located);
                 if same_path(&diagnostic.file, validation.focus_file) {
-                    let Some(span) = map_unaffected_span(diagnostic.span, &byte_edits) else {
+                    if let Some(span) = map_unaffected_span(diagnostic.span, &byte_edits) {
+                        diagnostic.span = span;
+                    } else if let Some(span) =
+                        enclosing_group_after_name_edit(located, &failure.errors, &byte_edits)
+                    {
+                        if targets.len() != 1 || enclosing.is_some() {
+                            return FixCheck::Invalid;
+                        }
+                        diagnostic.span = span;
+                        enclosing = Some(diagnostic.clone());
+                    } else {
                         // An individual action must not rewrite an independent
                         // diagnostic. A combined fix lists every affected target.
                         return FixCheck::Invalid;
-                    };
-                    diagnostic.span = span;
+                    }
                 }
                 expected.push(diagnostic);
             }
@@ -539,15 +605,17 @@ fn fix_rechecks<'s>(
 
     let mut overlay = validation.overlay.clone();
     overlay.insert(validation.focus_file.to_owned(), repaired_source.clone());
-    let repaired = if targets_are_warnings {
-        crate::cmd::check::analyze_workspace_at_with_overlay_lsp(validation.package_root, &overlay)
-    } else {
-        crate::cmd::check::analyze_module_at_with_overlay_lsp(
-            validation.package_root,
-            &overlay,
-            validation.focus_file,
-        )
-    };
+    let repaired = analyze(&overlay);
+    if let Some(group) = enclosing
+        && !repaired.as_ref().is_err_and(|failure| {
+            failure.errors.iter().any(|located| {
+                located.error.is_unclosed_group()
+                    && rechecked_located_diagnostic(validation.package_root, located) == group
+            })
+        })
+    {
+        return FixCheck::Invalid;
+    }
     let actual = match (original_was_clean, repaired) {
         (false, Ok(_)) => return FixCheck::Valid,
         (false, Err(failure)) => failure
@@ -898,42 +966,101 @@ fn exact_byte_offset(index: &LineIndex, position: Position) -> Option<usize> {
     (index.to_position(offset) == lsp_position).then_some(offset as usize)
 }
 
+fn matching_name_span(index: &LineIndex, range: Range, name: &str) -> Option<Span> {
+    let start = exact_byte_offset(index, range.start)?;
+    let end = exact_byte_offset(index, range.end)?;
+    (index.source().get(start..end) == Some(name)).then_some(Span::new(start as u32, end as u32))
+}
+
+enum ImportStyle {
+    Qualified,
+    Selective,
+}
+
+fn import_style(module: &Module, alias: &str, name: &str) -> Option<ImportStyle> {
+    use crate::scope_walk::module_binds;
+    if !module_binds(module, alias) {
+        Some(ImportStyle::Qualified)
+    } else if !module_binds(module, name) {
+        Some(ImportStyle::Selective)
+    } else {
+        None
+    }
+}
+
+fn dependencies<P: crate::ast::Phase>(module: &Module<P>) -> Vec<String> {
+    module
+        .imports
+        .iter()
+        .filter_map(crate::ast::Import::target_module)
+        .collect()
+}
+
+/// Adding consumer → provider creates a cycle exactly when the provider
+/// already reaches the consumer. Check the candidate snapshot at offer
+/// time and follow the current files and overlays again at resolution.
+fn can_import(
+    consumer: &str,
+    mut pending: Vec<String>,
+    mut lookup: impl FnMut(&str) -> Option<Vec<String>>,
+) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    while let Some(path) = pending.pop() {
+        if path == consumer {
+            return false;
+        }
+        if seen.contains(&path) {
+            continue;
+        }
+        let Some(next) = lookup(&path) else {
+            return false;
+        };
+        seen.insert(path);
+        pending.extend(next);
+    }
+    true
+}
+
 fn auto_import_actions(
     uri: &Uri,
     diagnostic: &Diagnostic,
     name: &str,
-    source: Option<&str>,
-    module: Option<&Module<Surface>>,
+    (source, source_digest): (&str, &str),
+    module: &Module<Surface>,
     analysis: Option<&LspAnalysis>,
     document_version: Option<i32>,
 ) -> Vec<CodeActionOrCommand> {
-    let (Some(module), Some(analysis), Some(source)) = (module, analysis, source) else {
+    let Some(analysis) = analysis else {
         return Vec::new();
     };
     if import_insert_range(module, source).is_none() {
         return Vec::new();
     }
-    let source_digest = blake3::hash(source.as_bytes()).to_hex();
-    let current_path = module_path_string(module);
-    let mut candidates = exported_modules(analysis, name);
-    candidates.retain(|(path, _)| path != &current_path);
-    candidates.sort_by(|(a, _), (b, _)| {
-        a.matches('/')
-            .count()
-            .cmp(&b.matches('/').count())
-            .then_with(|| a.cmp(b))
-    });
+    let current_path = module.path.segments.join("/");
+    let package = &analysis.root_package_lowered;
+    let mut candidates = package
+        .modules()
+        .filter_map(|(path, entry)| {
+            if path == current_path {
+                return None;
+            }
+            let kind = exported_selector_kind(&entry.module, name, &module.path)?;
+            let alias = path.rsplit('/').next()?;
+            let style = import_style(module, alias, name)?;
+            can_import(&current_path, dependencies(&entry.module), |dep| {
+                package.module(dep).map(|entry| dependencies(&entry.module))
+            })
+            .then_some((path, kind, style))
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|(path, ..)| (path.matches('/').count(), *path));
     let is_unique = candidates.len() == 1;
     let mut actions = Vec::with_capacity(candidates.len());
-    for (candidate, selector_kind) in candidates {
-        let alias = candidate.rsplit('/').next().unwrap_or(candidate.as_str());
-        let alias_collision = module.imports.iter().any(|import_| {
-            matches!(&import_.kind, ImportKind::Qualified { alias: existing, .. } if existing == alias)
-        });
-        let title = if alias_collision {
-            format!("Import `{name}` from `{candidate}`")
-        } else {
-            format!("Import `{candidate}` as `{alias}`")
+    for (candidate, selector_kind, style) in candidates {
+        let alias = candidate.rsplit('/').next().unwrap_or(candidate);
+        let title = match style {
+            ImportStyle::Selective => format!("Import `{name}` from `{candidate}`"),
+            ImportStyle::Qualified => format!("Import `{candidate}` as `{alias}`"),
         };
         actions.push(CodeActionOrCommand::CodeAction(CodeAction {
             title,
@@ -948,7 +1075,7 @@ fn auto_import_actions(
                 "selectorKind": selector_kind,
                 "diagnosticRange": diagnostic.range,
                 "documentVersion": document_version,
-                "sourceDigest": source_digest.as_str(),
+                "sourceDigest": source_digest,
             })),
             ..Default::default()
         }));
@@ -961,15 +1088,11 @@ fn add_stub_action(
     uri: &Uri,
     diagnostic: &Diagnostic,
     name: &str,
-    source: Option<&str>,
+    source_digest: &str,
     document_version: Option<i32>,
 ) {
-    let Some(source) = source else {
-        return;
-    };
-    let arity = call_arity_after_name(source, diagnostic.range);
     actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-        title: format!("Add `{name}` declaration"),
+        title: format!("Create function `{name}` with placeholder types"),
         kind: Some(CodeActionKind::QUICKFIX),
         diagnostics: Some(vec![diagnostic.clone()]),
         is_preferred: Some(false),
@@ -977,12 +1100,41 @@ fn add_stub_action(
             "kind": "addStub",
             "uri": uri.as_str(),
             "name": name,
-            "arity": arity,
+            "diagnosticRange": diagnostic.range,
             "documentVersion": document_version,
-            "insertRange": eof_range(source),
+            "sourceDigest": source_digest,
         })),
         ..Default::default()
     }));
+}
+
+// A client can reopen a different document at the same URI and version.
+// Derive lazy edits only from the text on which the action was offered.
+fn current_consumer(
+    data: &serde_json::Value,
+    state: &super::state::ServerState,
+) -> Option<(Uri, Module<Surface>, String)> {
+    let uri = Uri::from_str_lossy(data.get("uri")?.as_str()?)?;
+    let source_digest = data.get("sourceDigest")?.as_str()?;
+    let document = state.document(&uri);
+    if document.map(super::state::OpenDocument::version) != document_version(data) {
+        return None;
+    }
+    let source = if let Some(document) = document {
+        document.text().to_owned()
+    } else {
+        std::fs::read_to_string(super::util::uri_to_path(&uri)?).ok()?
+    };
+    if blake3::hash(source.as_bytes()).to_hex().as_str() != source_digest {
+        return None;
+    }
+    match super::request_syntax_module_direct(&uri, source) {
+        super::RequestSyntaxModule::Contextual { module, source }
+        | super::RequestSyntaxModule::AuthenticatedLazy { module, source } => {
+            Some((uri, module, source))
+        }
+        _ => None,
+    }
 }
 
 fn resolve_auto_import(
@@ -990,54 +1142,33 @@ fn resolve_auto_import(
     state: &super::state::ServerState,
     workspace_root: Option<&Path>,
 ) -> Option<lsp_types::WorkspaceEdit> {
-    let uri = Uri::from_str_lossy(data.get("uri")?.as_str()?)?;
+    let (uri, module, source) = current_consumer(data, state)?;
+    let path = state.request_path(&uri)?;
     let name = data.get("name")?.as_str()?;
     let module_path = data.get("modulePath")?.as_str()?;
     let selector_kind = data.get("selectorKind")?.as_str()?;
-    let source_digest = data.get("sourceDigest")?.as_str()?;
     let diagnostic_range =
         serde_json::from_value::<Range>(data.get("diagnosticRange")?.clone()).ok()?;
-    let lexical_path = match super::util::file_uri_path(&uri) {
-        super::util::FileUriPath::Path(path) => path,
-        _ => return None,
-    };
-    let path = super::util::uri_to_canonical(&uri)?;
-    let document = state.document(&uri);
-    let version = document_version(data);
-    if document.map(super::state::OpenDocument::version) != version {
-        return None;
-    }
-    let source = if let Some(document) = document {
-        document.text().to_owned()
-    } else {
-        std::fs::read_to_string(lexical_path).ok()?
-    };
-    if blake3::hash(source.as_bytes()).to_hex().as_str() != source_digest {
-        return None;
-    }
-    let (module, source) = match super::request_syntax_module_direct(&uri, source) {
-        super::RequestSyntaxModule::Contextual { module, source }
-        | super::RequestSyntaxModule::AuthenticatedLazy { module, source } => (module, source),
-        _ => return None,
-    };
-    let index = LineIndex::new(&source);
-    let start = exact_byte_offset(&index, diagnostic_range.start)?;
-    let end = exact_byte_offset(&index, diagnostic_range.end)?;
-    if source.get(start..end) != Some(name) || module_path_string(&module) == module_path {
+    matching_name_span(&LineIndex::new(&source), diagnostic_range, name)?;
+    let consumer = module.path.segments.join("/");
+    if consumer == module_path {
         return None;
     }
     let provider =
         super::completion::current_provider_module(state, &path, workspace_root, module_path)?;
-    if exported_selector_kind(&provider, name) != Some(selector_kind) {
+    if exported_selector_kind(&provider, name, &module.path) != Some(selector_kind) {
         return None;
     }
     let alias = module_path.rsplit('/').next()?;
-    let alias_collision = module.imports.iter().any(|import_| {
-        matches!(&import_.kind, ImportKind::Qualified { alias: existing, .. } if existing == alias)
-    });
+    if !can_import(&consumer, dependencies(&provider), |dep| {
+        super::completion::current_provider_module(state, &path, workspace_root, dep)
+            .map(|module| dependencies(&module))
+    }) {
+        return None;
+    }
     let insert_range = import_insert_range(&module, &source)?;
     let mut edits = Vec::new();
-    if alias_collision {
+    if let ImportStyle::Selective = import_style(&module, alias, name)? {
         edits.push(TextEdit {
             range: insert_range,
             new_text: format!("\nimport {module_path} {{{selector_kind} {name}}}"),
@@ -1052,46 +1183,110 @@ fn resolve_auto_import(
             new_text: format!("{alias}.{name}"),
         });
     }
-    let versions = document_versions(&uri, version);
+    let versions = document_versions(&uri, document_version(data));
     Some(workspace_edit_from_changes(
         HashMap::from([(uri, edits)]),
         versions.as_ref(),
     ))
 }
 
-fn resolve_add_stub(mut action: CodeAction, data: &serde_json::Value) -> CodeAction {
-    let Some(uri) = data
-        .get("uri")
-        .and_then(|v| v.as_str())
-        .and_then(Uri::from_str_lossy)
-    else {
-        return action;
-    };
-    let Some(name) = data.get("name").and_then(|v| v.as_str()) else {
-        return action;
-    };
-    let arity = data.get("arity").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    let insert_range = data
-        .get("insertRange")
-        .and_then(|v| serde_json::from_value::<Range>(v.clone()).ok())
-        .unwrap_or_default();
+struct StubLocation {
+    caller: usize,
+    arity: usize,
+}
+
+// Offer and resolve use the same syntax and scope checks. A later declaration
+// cannot satisfy this call, but still reserves the name in this module.
+fn stub_location(module: &Module<Surface>, name: &str, span: Span) -> Option<StubLocation> {
+    if !crate::naming::is_value_name(name) {
+        return None;
+    }
+    let arity = super::signature_help::direct_call_arity(module, name, span)?;
+    if crate::scope_walk::module_binds(module, name)
+        || crate::scope_walk::in_scope_candidates(module, span.start)
+            .iter()
+            .any(|c| c.label == name)
+        || module
+            .items
+            .iter()
+            .any(|item| matches!(item,Item::Equiv(claim,_) if claim.name == name))
+    {
+        return None;
+    }
+    let caller = module
+        .items
+        .iter()
+        .position(|item| item.span().start <= span.start && span.end <= item.span().end)?;
+    Some(StubLocation { caller, arity })
+}
+
+fn resolve_add_stub(
+    data: &serde_json::Value,
+    state: &super::state::ServerState,
+) -> Option<lsp_types::WorkspaceEdit> {
+    let (uri, module, source) = current_consumer(data, state)?;
+    let name = data.get("name")?.as_str()?;
+    let range = serde_json::from_value::<Range>(data.get("diagnosticRange")?.clone()).ok()?;
+    let index = LineIndex::new(&source);
+    let span = matching_name_span(&index, range, name)?;
+    let StubLocation { caller, arity } = stub_location(&module, name, span)?;
     let params = (0..arity)
-        .map(|i| format!("arg{i}: ."))
+        .map(|i| format!("_arg{i}: ."))
         .collect::<Vec<_>>()
         .join(", ");
-    let text = format!("\n\nfn {name}({params}) {{ () }}\n");
+    // Item spans may start at `fn`, after visibility and purity. Find the
+    // first token after the preceding declaration, including any modifiers.
+    // A doc comment can start on the previous declaration's last line.
+    use crate::pass::lexer::{TokenKind, Trivia};
+    let start = module.items[..caller]
+        .last()
+        .map(|item| item.span().end)
+        .or_else(|| module.imports.last().map(|import| import.span.end))
+        .unwrap_or(module.path.span.end) as usize;
+    let item = source.get(start..module.items[caller].span().end as usize)?;
+    let tokens = crate::pass::lexer::lex(item).ok()?;
+    let first = tokens
+        .iter()
+        .find(|token| !matches!(token.kind, TokenKind::Semicolon))?;
+    let leading = first
+        .leading_trivia
+        .iter()
+        .find_map(|t| match t {
+            Trivia::DocCommentLine { span, .. } => Some(span.start),
+            _ => None,
+        })
+        .unwrap_or(first.span.start);
+    let caller = start + leading as usize;
+    let prefix = source.get(..caller)?;
+    let newline = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let line = prefix.rfind('\n').map_or(0, |end| end + 1);
+    let (offset, before) = if prefix[line..].trim().is_empty() {
+        let mut offset = line;
+        for comment in prefix[..line].split_inclusive('\n').rev() {
+            if !comment.trim_start().starts_with("//") {
+                break;
+            }
+            offset -= comment.len();
+        }
+        (offset, "")
+    } else {
+        (caller, newline)
+    };
+    let pos = index.to_position(offset as u32);
+    let position = Position::new(pos.line, pos.character);
+    let edit = TextEdit {
+        range: Range::new(position, position),
+        new_text: format!("{before}pure fn {name}({params}) {{ () }}{newline}{newline}"),
+    };
     let versions = document_versions(&uri, document_version(data));
-    action.edit = Some(workspace_edit_from_changes(
-        HashMap::from([(
-            uri,
-            vec![TextEdit {
-                range: insert_range,
-                new_text: text,
-            }],
-        )]),
+    Some(workspace_edit_from_changes(
+        HashMap::from([(uri, vec![edit])]),
         versions.as_ref(),
-    ));
-    action
+    ))
 }
 
 fn document_version(data: &serde_json::Value) -> Option<i32> {
@@ -1237,54 +1432,35 @@ fn materialize_replacement_parts(edit: &serde_json::Value, source: &str) -> Opti
     Some(replacement)
 }
 
-fn unresolved_name(diagnostic: &Diagnostic) -> Option<&str> {
-    diagnostic.data.as_ref()?.get("unresolvedName")?.as_str()
-}
-
-fn exported_modules(analysis: &LspAnalysis, name: &str) -> Vec<(String, &'static str)> {
-    let mut modules = Vec::new();
-    for (module_path, entry) in analysis.root_package_lowered.modules() {
-        if let Some(kind) = exported_selector_kind(&entry.module, name) {
-            modules.push((module_path.to_owned(), kind));
-        }
-    }
-    modules.sort();
-    modules.dedup();
-    modules
+fn unresolved_name(diagnostic: &Diagnostic) -> Option<(&str, &str)> {
+    let data = diagnostic.data.as_ref()?;
+    Some((
+        data.get("unresolvedName")?.as_str()?,
+        data.get("sourceDigest")?.as_str()?,
+    ))
 }
 
 fn exported_selector_kind<P: crate::ast::Phase>(
     module: &Module<P>,
     name: &str,
+    importer: &crate::ast::ModulePath,
 ) -> Option<&'static str> {
     let mut kind = None;
     for item in &module.items {
         crate::pass::resolve::for_each_item_declaration(item, |declaration| {
-            if declaration
-                .fn_def()
-                .is_some_and(|d| d.name == name && d.vis.is_pub())
-                || declaration.host_fn().is_some_and(|h| h.name == name)
+            if declaration.fn_def().is_some_and(|d| {
+                d.name == name && crate::pass::resolve::is_visible(&d.vis, importer)
+            }) || declaration.host_fn().is_some_and(|h| h.name == name)
             {
                 kind = Some("fn");
-            } else if declaration
-                .newtype()
-                .is_some_and(|n| n.name == name && n.vis.is_pub())
-            {
+            } else if declaration.newtype().is_some_and(|n| {
+                n.name == name && crate::pass::resolve::is_visible(&n.vis, importer)
+            }) {
                 kind = Some("type");
             }
         });
     }
     kind
-}
-
-fn module_path_string(module: &Module<Surface>) -> String {
-    module
-        .path
-        .segments
-        .iter()
-        .map(|segment| segment.name.as_str())
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 fn import_insert_range(module: &Module<Surface>, source: &str) -> Option<Range> {
@@ -1316,61 +1492,6 @@ fn import_insert_range(module: &Module<Surface>, source: &str) -> Option<Range> 
             character: pos.character,
         },
     })
-}
-
-fn eof_range(source: &str) -> Range {
-    let index = LineIndex::new(source);
-    let pos = index.to_position(source.len() as u32);
-    Range {
-        start: lsp_types::Position {
-            line: pos.line,
-            character: pos.character,
-        },
-        end: lsp_types::Position {
-            line: pos.line,
-            character: pos.character,
-        },
-    }
-}
-
-fn call_arity_after_name(source: &str, range: Range) -> usize {
-    let index = LineIndex::new(source);
-    let mut offset = index.position_to_offset(LspPosition {
-        line: range.end.line,
-        character: range.end.character,
-    }) as usize;
-    let bytes = source.as_bytes();
-    while bytes.get(offset).is_some_and(u8::is_ascii_whitespace) {
-        offset += 1;
-    }
-    if bytes.get(offset) != Some(&b'(') {
-        return 0;
-    }
-    offset += 1;
-    let mut depth = 0usize;
-    let mut args = 0usize;
-    let mut saw_token = false;
-    while let Some(&b) = bytes.get(offset) {
-        match b {
-            b'(' | b'[' | b'{' => {
-                depth += 1;
-                saw_token = true;
-            }
-            b')' if depth == 0 => break,
-            b')' | b']' | b'}' => {
-                depth = depth.saturating_sub(1);
-                saw_token = true;
-            }
-            b',' if depth == 0 => {
-                args += 1;
-                saw_token = false;
-            }
-            b if b.is_ascii_whitespace() => {}
-            _ => saw_token = true,
-        }
-        offset += 1;
-    }
-    if saw_token { args + 1 } else { 0 }
 }
 
 trait UriFromLossy {

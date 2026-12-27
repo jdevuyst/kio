@@ -1110,10 +1110,15 @@ typed fault neutral.
 Subsequent call-by-value work and symbolic branch probes still terminate under
 the extended interpretation even when ordinary code discards a fault value.
 The outer evaluator operation returns its first such failure; the next
-operation starts clean. Memoization neither replaces evaluation while a fresh
-helper invocation is active nor stores an apparent result after that operation
-has recorded a failure. Returned callbacks do not extend their creator's
-active cache scope, and callback-bearing arguments and results are not shared.
+operation starts clean. Exact-call memoization neither replaces evaluation
+while a fresh helper invocation is active nor stores an apparent result
+after that operation has recorded a failure. Returned callbacks do not
+extend their creator's active cache scope. The exact-call cache excludes
+callback-bearing arguments and results.
+
+Reading a value already bound by a [REPL definition](../cli.md#kio-repl-selector)
+within one expression preserves the binding's identity. Invoking a callback
+obtained from such a value still checks descent against its own bounds.
 
 All callback state is compile-time-local and is removed before Kio',
 serialization, or backend output. No source-origin identity participates in

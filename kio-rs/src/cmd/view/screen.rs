@@ -29,7 +29,7 @@ pub(super) fn run(source: &mut impl Source, at: Cursor) -> io::Result<()> {
     let mut out = io::stdout();
     execute!(out, EnterAlternateScreen, Hide)?;
     let mut state = Navigation::new(at);
-    let palette = super::viewer_palette();
+    let palette = Palette::detect();
     let mut redraw = true;
     let mut details = None;
     let mut described = None;
@@ -346,6 +346,7 @@ impl Navigation {
         } else {
             0
         };
+        let pair = page.pair(pos, palette);
         for (i, n) in (self.top..=page.count()).take(self.height).enumerate() {
             let mark = if n == pos.line {
                 ">"
@@ -360,7 +361,7 @@ impl Navigation {
                 "!" => accent(palette, WARNING, &gutter),
                 _ => gutter,
             };
-            rows[i + 1] = gutter + &page.source_row(n, palette, skip, body, &self.previous);
+            rows[i + 1] = gutter + &page.source_row(n, palette, skip, body, &self.previous, &pair);
         }
         for (i, info) in lines.into_iter().enumerate() {
             rows[self.height + 1 + i] = accent(palette, EMPHASIS, "│ ") + &info;
@@ -440,7 +441,10 @@ fn code_styles(styles: &mut Styles, start: usize, source: &str, palette: Palette
     }
     let before = styles.len();
     for token in tokens {
-        if let Some(style) = palette.style_for_kind(token.kind) {
+        let Some(spelling) = code.get(token.span.start as usize..token.span.end as usize) else {
+            continue;
+        };
+        if let Some(style) = palette.style_for_token(token.kind, spelling) {
             styles.push((
                 written + token.span.start as usize..written + token.span.end as usize,
                 style,
@@ -521,8 +525,9 @@ fn push_wrapped(
     room: usize,
     styles: &[(std::ops::Range<usize>, &'static str)],
 ) {
-    let mut i = styles.partition_point(|(r, _)| r.end <= offset);
     while !line.is_empty() && rows.len() < room {
+        // Wrapping can rewind past multiple tokens to the previous space.
+        let mut i = styles.partition_point(|(r, _)| r.end <= offset);
         let mut row = String::new();
         let mut active = None;
         let mut x = 0;
@@ -618,6 +623,28 @@ mod tests {
     }
 
     #[test]
+    fn earlier_rows_keep_their_colors_after_a_lexical_error() {
+        let page = Page::new("file".into(), "fn ok() { () }\nfn bad() { \"oops");
+        assert!(page.row(1, Palette::ansi(), 0, 25).contains("\x1b[35mfn"));
+        assert_eq!(page.row(2, Palette::plain(), 0, 25), "fn bad() { \"oops");
+    }
+
+    #[test]
+    fn emphasize_only_the_active_pair_across_rows() {
+        let page = Page::new("file".into(), "f(\n [x]\n)");
+        let mut state = Navigation::new(Cursor { line: 1, column: 2 });
+        let mut frame = Vec::new();
+        state
+            .draw(&mut frame, &page, None, 72, 14, Palette::ansi())
+            .unwrap();
+        let text = std::str::from_utf8(&frame).unwrap();
+        for ch in ['(', ')'] {
+            assert!(text.contains(&format!("\x1b[1;7m{ch}")), "{text:?}");
+        }
+        assert!(!text.contains("\x1b[1;7m["));
+    }
+
+    #[test]
     fn typing_a_search_repaints_only_the_footer() {
         let page = Page::new("file".into(), "fn sample(x: .) { x }\n");
         let mut state = Navigation::new(Cursor { line: 1, column: 4 });
@@ -641,6 +668,16 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    #[test]
+    fn wrapping_at_a_space_rewinds_the_styles_too() {
+        let code = "fn longname(x: Foo)";
+        let mut styles = Vec::new();
+        code_styles(&mut styles, 0, code, Palette::ansi());
+        let mut rows = vec![];
+        push_wrapped(&mut rows, code, 0, 13, 4, &styles);
+        assert!(rows[1].contains("\x1b[34mlongname"), "{rows:?}");
     }
 
     #[test]
@@ -699,11 +736,11 @@ mod tests {
     #[test]
     fn search_keeps_both_matches_visible_across_tokens_and_clipping() {
         let page = Page::new("file".into(), "one(鍵) + one(鍵)");
-        let colored = page.source_row(1, Palette::ansi(), 1, 30, "one(鍵");
+        let colored = page.source_row(1, Palette::ansi(), 1, 30, "one(鍵", &Default::default());
         assert!(colored.contains("\x1b[7mne(鍵\x1b[0m"), "{colored:?}");
         assert!(colored.contains("\x1b[7mone(鍵\x1b[0m"), "{colored:?}");
         assert_eq!(
-            page.source_row(1, Palette::plain(), 1, 30, "one(鍵"),
+            page.source_row(1, Palette::plain(), 1, 30, "one(鍵", &Default::default()),
             "ne(鍵) + one(鍵)"
         );
     }
@@ -816,12 +853,15 @@ mod tests {
                 severity,
             });
         }
-        let row = page.source_row(1, Palette::ansi(), 0, 7, "cd");
+        let row = page.source_row(1, Palette::ansi(), 0, 7, "cd", &Default::default());
         assert!(row.contains("\x1b[58:5:3ma\x1b[0m"), "{row:?}");
         assert!(row.contains("\x1b[58:5:1mb\x1b[0m"), "{row:?}");
         assert!(row.contains("\x1b[58:5:1m\x1b[7mcd\x1b[0m"), "{row:?}");
         assert!(row.contains("\x1b[58:5:3mef\x1b[0m"), "{row:?}");
-        assert_eq!(page.source_row(1, Palette::plain(), 0, 7, "cd"), "abcdefg");
+        assert_eq!(
+            page.source_row(1, Palette::plain(), 0, 7, "cd", &Default::default()),
+            "abcdefg"
+        );
     }
 
     #[test]

@@ -154,12 +154,64 @@ pub(crate) fn probe_tooling<'a>(
     cursor: Option<u32>,
     expression_context: Option<&ExpressionParseContext>,
 ) -> ToolingProbe<'a> {
-    probe_tooling_root(source, kind, cursor, expression_context, false)
+    probe_tooling_root(
+        source,
+        kind,
+        cursor,
+        expression_context,
+        RootSelection::Exact,
+    )
 }
 
 #[cfg(any(test, feature = "cli"))]
 pub(crate) fn probe_tooling_source(source: &str, cursor: Option<u32>) -> ToolingProbe<'_> {
-    probe_tooling_root(source, None, cursor, None, true)
+    probe_tooling_root(source, None, cursor, None, RootSelection::Source)
+}
+
+#[cfg(any(test, feature = "cli"))]
+#[derive(PartialEq, Eq)]
+enum RootSelection {
+    #[cfg(any(test, feature = "lsp"))]
+    Exact,
+    Source,
+    #[cfg(feature = "repl-core")]
+    Prompt,
+}
+
+/// Inspect a line at the prompt with the grammar of the active module.
+/// As with editor probes, recovered syntax is for display only.
+#[cfg(feature = "repl-core")]
+pub(crate) fn probe_prompt<'a>(
+    source: &'a str,
+    cursor: Option<u32>,
+    context: Option<&ExpressionParseContext>,
+) -> ToolingProbe<'a> {
+    probe_tooling_root(source, None, cursor, context, RootSelection::Prompt)
+}
+
+#[cfg(feature = "repl-core")]
+pub(crate) fn pending_item_header(source: &str) -> bool {
+    lex_and_build(source)
+        .is_ok_and(|skeleton| Parser::new(&skeleton, source.len()).pending_item_header(source))
+}
+
+#[cfg(feature = "repl-core")]
+pub(crate) fn validate_reference_segment(name: &str, span: crate::span::Span) -> Result<(), Error> {
+    Parser::validate_path_segment_name(name, span)
+}
+
+/// Shared by the parser probe and REPL selectors that need only lexical
+/// information. A final comment has no following token to carry it.
+#[cfg(any(test, feature = "cli"))]
+pub(crate) fn lexical_suppression(
+    tokens: &[crate::pass::lexer::Token],
+    trailing: &[crate::pass::lexer::Trivia],
+    cursor: u32,
+) -> Option<core::CursorSuppression> {
+    tokens
+        .iter()
+        .find_map(|token| core::token_cursor_suppression(token, cursor))
+        .or_else(|| core::trivia_cursor_suppression(trailing, cursor))
 }
 
 #[cfg(any(test, feature = "cli"))]
@@ -168,7 +220,7 @@ fn probe_tooling_root<'a>(
     mut kind: Option<crate::ast::KioFileKind>,
     cursor: Option<u32>,
     expression_context: Option<&ExpressionParseContext>,
-    infer_root: bool,
+    selection: RootSelection,
 ) -> ToolingProbe<'a> {
     use crate::ast::KioFileKind;
     let crate::pass::lexer::LexPrefix {
@@ -178,16 +230,12 @@ fn probe_tooling_root<'a>(
         frontier,
     } = crate::pass::lexer::lex_prefix(source);
     let suppression = cursor.and_then(|cursor| {
-        tokens
-            .iter()
-            .find_map(|token| core::token_cursor_suppression(token, cursor))
-            .or_else(|| core::trivia_cursor_suppression(&trailing, cursor))
-            .or_else(|| {
-                (lexical_error.is_some() && frontier <= cursor).then_some(core::CursorSuppression {
-                    span: crate::span::Span::new(frontier, source.len() as u32),
-                    kind: core::CursorSuppressionKind::LexicalError,
-                })
+        lexical_suppression(&tokens, &trailing, cursor).or_else(|| {
+            (lexical_error.is_some() && frontier <= cursor).then_some(core::CursorSuppression {
+                span: crate::span::Span::new(frontier, source.len() as u32),
+                kind: core::CursorSuppressionKind::LexicalError,
             })
+        })
     });
     let skeleton = crate::pass::tree_skeleton::build_with_trailing(tokens, trailing);
     let mut parser = if kind.is_none() {
@@ -195,12 +243,16 @@ fn probe_tooling_root<'a>(
     } else {
         Parser::new(&skeleton, frontier as usize)
     };
-    let declarations = if infer_root {
-        let root = parser.tooling_source_root();
-        kind = root.0;
-        root.1
-    } else {
-        false
+    let declarations = match selection {
+        #[cfg(any(test, feature = "lsp"))]
+        RootSelection::Exact => false,
+        RootSelection::Source => {
+            let (file, declarations) = parser.tooling_source_root();
+            kind = file;
+            declarations
+        }
+        #[cfg(feature = "repl-core")]
+        RootSelection::Prompt => parser.tooling_source_root().1,
     };
     parser.enable_tooling(
         cursor.filter(|cursor| {
@@ -219,6 +271,10 @@ fn probe_tooling_root<'a>(
         None if declarations => parser
             .tooling_declarations()
             .map(|(imports, items)| ToolingSyntax::Declarations { imports, items }),
+        #[cfg(feature = "repl-core")]
+        None if selection == RootSelection::Prompt => {
+            parser.tooling_prompt().map(ToolingSyntax::Expression)
+        }
         None => parser.expr().map(ToolingSyntax::Expression),
     }
     .and_then(|syntax| parser.expect_eof().map(|()| syntax));
@@ -335,6 +391,18 @@ fn expression_parser<'a>(
         Some(context) => Parser::new_with_expression_parse_context(skeleton, source_len, context),
         None => Parser::new(skeleton, source_len),
     }
+}
+
+/// Check exactly one expression with the same operator grammar as its
+/// module. No surrounding declaration or recovery token can affect its error.
+#[cfg(feature = "repl-core")]
+pub(crate) fn parse_prompt_expression(
+    source: &str,
+    module: Option<&Module>,
+) -> Result<crate::ast::Expr, Error> {
+    let context = module.map(expression_parse_context).transpose()?;
+    let skeleton = lex_and_build(source)?;
+    expression_parser(&skeleton, source.len(), context.as_ref()).complete_expression()
 }
 
 /// Structural square-bracket events committed by one ordinary expression-

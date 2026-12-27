@@ -99,6 +99,20 @@ fn repl_literal_inference_keeps_categories_and_ordinary_default_names() {
     ] {
         package.write(path, source);
     }
+    for line in ["same(1, 2)", ":type same[_](1, 2)"] {
+        let output = run_repl(package.path(), &[":enter app", line, ":quit"]);
+        assert!(
+            output.contains("cannot infer type argument `A` for `same`"),
+            "{output}"
+        );
+        assert_eq!(
+            output
+                .matches("fn same[A](left: A, _right: A) -> A")
+                .count(),
+            1,
+            "{output}"
+        );
+    }
     let queries = [
         "42[Int]",
         "42.0e0[Float]",
@@ -124,7 +138,10 @@ fn repl_literal_inference_keeps_categories_and_ordinary_default_names() {
         &transcript.iter().map(String::as_str).collect::<Vec<_>>(),
     );
     assert!(output.contains("entered app"), "{output}");
-    assert!(!output.contains("does not type-check"), "{output}");
+    assert!(
+        !output.contains("error[") && !output.contains("does not type-check"),
+        "{output}"
+    );
     for query in queries {
         assert!(
             output
@@ -154,7 +171,11 @@ fn repl_literal_inference_keeps_categories_and_ordinary_default_names() {
             &[":enter app", &format!(":type {query}"), ":quit"],
         );
         assert!(
-            output.contains("the expression does not type-check"),
+            output.contains(if matches!(query.trim(), "42" | "42.0" | ".t") {
+                "error[literal-type-needed]  "
+            } else {
+                "error[type-error]  "
+            }),
             "{query}: {output}"
         );
         assert!(!output.contains(&format!("{query} : ")), "{output}");
@@ -186,7 +207,10 @@ fn repl_numbered_bindings_normalize_through_ordinary_patterns() {
         ],
     );
     assert_eq!(out.lines().filter(|line| *line == "()").count(), 2, "{out}");
-    assert!(!out.contains("does not type-check"), "{out}");
+    assert!(
+        !out.contains("error[") && !out.contains("does not type-check"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -1138,6 +1162,7 @@ fn repl_leave_restores_scratch_without_visit_imports() {
             ":enter demo/main",
             ":scope",
             "fn nope() -> . { () }",
+            ":scope",
             ":leave",
             ":ls",
             ":normalize sample()",
@@ -1145,7 +1170,10 @@ fn repl_leave_restores_scratch_without_visit_imports() {
         ],
     );
     assert!(out.contains("helper"), "{out}");
-    assert!(out.contains("read-only") && out.contains(":leave"), "{out}");
+    assert!(
+        out.contains("nope") && out.contains("import __scratch__ as s;"),
+        "{out}"
+    );
     let (_, scratch) = out
         .split_once("back in scratch")
         .unwrap_or_else(|| panic!("{out}"));
@@ -1781,7 +1809,10 @@ fn repl_type_only_named_and_anonymous_types() {
     ] {
         assert!(out.lines().any(|line| line == expected), "{out}");
     }
-    assert!(!out.contains("does not type-check"), "{out}");
+    assert!(
+        !out.contains("error[") && !out.contains("does not type-check"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -1817,7 +1848,10 @@ fn repl_type_only_normalization_preserves_written_applications() {
             .any(|line| line.starts_with("<closure demo/main.nested::<")),
         "{out}"
     );
-    assert!(!out.contains("does not type-check"), "{out}");
+    assert!(
+        !out.contains("error[") && !out.contains("does not type-check"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -1853,7 +1887,10 @@ fn repl_type_only_explicit_unit_residual_query() {
             .any(|line| line.starts_with("<closure demo/main.") && line.ends_with('>')),
         "{out}"
     );
-    assert!(!out.contains("does not type-check"), "{out}");
+    assert!(
+        !out.contains("error[") && !out.contains("does not type-check"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -1962,8 +1999,8 @@ fn repl_query_wrapper_does_not_capture_unresolved_spelling() {
     );
 
     assert!(
-        out.contains("the expression does not type-check: unbound name `_expr0`")
-            && out.contains("the expression does not type-check: unbound name `_expr1`")
+        out.contains("error[name-resolution-error]  unbound name `_expr0`")
+            && out.contains("error[name-resolution-error]  unbound name `_expr1`")
             && !out.lines().any(|line| line == "pure"),
         "unresolved query spellings must remain unresolved:\n{out}"
     );
@@ -2025,7 +2062,9 @@ fn repl_query_wrapper_stays_distinct_from_macro_capture() {
         "the macro's resolved capture must remain distinct from the same-spelled wrapper:\n{out}"
     );
     assert!(
-        !out.contains("duplicate top-level declaration") && !out.contains("does not type-check"),
+        !out.contains("duplicate top-level declaration")
+            && !out.contains("error[")
+            && !out.contains("does not type-check"),
         "the elaborated query must stay valid:\n{out}"
     );
 }
@@ -2261,7 +2300,7 @@ fn scratch_variadic_removal_follows_nested_uses() {
 }
 
 #[test]
-fn selected_operators_use_the_local_spelling_and_visits_stay_read_only() {
+fn selected_operators_use_the_local_spelling_in_each_module() {
     let pkg = TempPackage::new("scratch-selected-op");
     pkg.write(
         "sample.kio",
@@ -2279,7 +2318,12 @@ fn selected_operators_use_the_local_spelling_and_visits_stay_read_only() {
             ":refs op _ %% _",
             ":enter sample",
             r#"pure fn local() -> Text { "a"[Text] + "b"[Text] }"#,
-            r#"let local = "c"[Text] + "d"[Text];"#,
+            r#"let local_value = "c"[Text] + "d"[Text];"#,
+            ":normalize local()",
+            ":leave",
+            ":enter sample",
+            ":normalize local_value",
+            ":undef local",
             ":leave",
             ":normalize result",
             ":q",
@@ -2294,7 +2338,391 @@ fn selected_operators_use_the_local_spelling_and_visits_stay_read_only() {
         out.contains("in fn selected") && out.contains("in let result"),
         "{out}"
     );
-    assert_eq!(out.matches("is read-only. Use :leave").count(), 2, "{out}");
+    for expected in [r#""a""#, r#""c""#, "removed local"] {
+        assert!(out.lines().any(|line| line == expected), "{out}");
+    }
+}
+
+#[test]
+fn pasted_declarations_keep_their_modifiers_and_remain_available_during_a_visit() {
+    let pkg = TempPackage::new("scratch-visibility");
+    pkg.write("prices.kio", "mod prices;");
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "pure pub fn pasted() { () }",
+            "pub pure fn helper() { pasted() }",
+            "fn plain() { () }",
+            ":source pasted",
+            ":source helper",
+            ":source plain",
+            ":enter prices",
+            "import __scratch__ as s;",
+            ":normalize s.plain()",
+            ":normalize s.helper()",
+            ":q",
+        ],
+    );
+    assert!(
+        out.contains("pub pure fn pasted() { () }")
+            && out.contains("pub pure fn helper() { pasted() }")
+            && out.lines().any(|line| line == "fn plain() { () }"),
+        "{out}"
+    );
+    assert_eq!(out.lines().filter(|line| *line == "()").count(), 2, "{out}");
+}
+
+#[test]
+fn inspection_keeps_saved_closure_locations() {
+    let pkg = TempPackage::new("visit-source");
+    pkg.write(
+        "prices.kio",
+        "mod prices;\npure fn make() -> . -> . { .(_x:.) { () } }\n",
+    );
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "let x = ();",
+            ":enter prices",
+            ":normalize make()",
+            "import __scratch__ as s;",
+            ":normalize make()",
+            ":q",
+        ],
+    );
+    let closures = out
+        .lines()
+        .filter(|line| line.starts_with("<closure "))
+        .collect::<Vec<_>>();
+    assert_eq!(closures.len(), 2, "{out}");
+    assert_eq!(closures[0], closures[1], "{out}");
+}
+
+#[test]
+fn inspection_gives_actionable_repair_advice() {
+    let pkg = TempPackage::new("visit-recovery");
+    pkg.write("demo/main.kio", "mod demo/main;");
+    pkg.write("tax.kio", "mod tax; pub pure fn unit() { () }");
+    let mut repl = AutoReloadRepl::with_flags(pkg.path(), &[]);
+    for command in [
+        ":leave",
+        "import tax as t;",
+        "let .(a: ., b: .) = (t.unit(), ());",
+        ":enter tax",
+        "import __scratch__ as s;",
+        ":t s.b",
+    ] {
+        repl.send(command);
+    }
+    repl.wait_for("s.b : .", false);
+    rewrite_with_distinct_mtime(
+        &pkg.path().join("tax.kio"),
+        "mod tax; pub pure fn unit() -> . & . { ((), ()) }",
+    );
+    repl.wait_for("reloaded ", true);
+    let out = repl.finish();
+    let (_, advice) = out
+        .split_once("unavailable in scratch")
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        advice.contains(":leave") && advice.contains(":undef -r a"),
+        "{out}"
+    );
+}
+
+#[test]
+fn inspection_keeps_private_helpers_out_of_source_and_suggestions() {
+    let pkg = TempPackage::new("private-bindings");
+    pkg.write("prices.kio", "mod prices;");
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "let .(a, b) = ((), ());",
+            ":doc __scratch__",
+            "pure fn y() { _group() }",
+            ":q",
+        ],
+    );
+    assert!(
+        !out.contains("_group0") && !out.contains("_scratch0"),
+        "{out}"
+    );
+}
+
+#[test]
+fn scratch_refs_follow_lambda_type_annotations() {
+    let pkg = TempPackage::new("lambda-references");
+    let out = run_repl(
+        pkg.path(),
+        &["type T = .;", "let f = .(u:T) { u };", ":refs T", ":q"],
+    );
+    assert!(out.contains("__scratch__:2:13  in let f"), "{out}");
+}
+
+#[test]
+fn scratch_refs_include_operators_and_literals_in_pattern_initializers() {
+    let pkg = TempPackage::new("initializer-references");
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "pure fn add(x:., y:.) { x }",
+            "op _ + __ { impl add; };",
+            "let .(a, b) = (() + (), ());",
+            "host type I32 role(i32);",
+            "lit x = 123;",
+            "let .(d,e)=(x[I32],x[I32]);",
+            ":refs op _ + __",
+            ":refs x",
+            ":q",
+        ],
+    );
+    for hit in [
+        "3:19  in let a, b",
+        "6:13  in let d, e",
+        "6:20  in let d, e",
+    ] {
+        assert_eq!(
+            out.matches(&format!("__scratch__:{hit}")).count(),
+            1,
+            "{out}"
+        );
+    }
+    assert!(!out.contains("_group"), "{out}");
+}
+
+#[test]
+fn grouped_initializers_run_once_per_expression() {
+    let pkg = TempPackage::new("pattern-sharing");
+    pkg.write("prices.kio", "mod prices;");
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "import __intrinsics__;",
+            "host fn choose() -> . | .;",
+            "fn collapse() { __either__[.][.][.](choose(), .(x:.) {x}, .(y:.) {y}) }",
+            "let .(a,b) = .() { let x = collapse(); (x,x) }();",
+            ":norm (a,b)",
+            ":enter prices",
+            "import __scratch__ as s;",
+            ":norm (s.a,s.b)",
+            ":leave",
+            "host fn other() -> . | .;",
+            "fn collapse() { __either__[.][.][.](other(), .(x:.) {x}, .(y:.) {y}) }",
+            ":norm (a,b)",
+            "let .(c,_) = (collapse(), ());",
+            ":norm (c,c)",
+            "let d = collapse();",
+            ":norm (d,d)",
+            "import __comptime__;",
+            "host fn get() -> __Comptime__;",
+            "fn inside[A](read: . -> A) -> A { __structural_recur__(get())[.][.][A]((), (), .(_next: (. & .) -> A, _fuel: ., _input: .) -> A { read() }) }",
+            ":norm inside(.() { (a,b) })",
+            ":norm (a, inside(.() { b }))",
+            ":norm (inside(.() { a }), b)",
+            ":norm __structural_recur__(get())[.][.][.]((), (), .(next: (. & .) -> ., fuel: ., input: .) { let _ = a; let _ = next(fuel,input); b })",
+            "let saved = __structural_recur__(get())[.][.][. -> .]((), (), .(next: (. & .) -> . -> ., fuel: ., input: .) -> . -> . { .() { next(fuel, input)() } });",
+            ":norm .() { let _ = saved; inside(.() { saved() }) }()",
+            ":q",
+        ],
+    );
+    // Each reduction of the stuck case creates fresh binders. Two uses of
+    // the same binding must see the very same residual case.
+    let pairs = out
+        .lines()
+        .filter_map(|line| line.strip_prefix("__pair__("))
+        .collect::<Vec<_>>();
+    assert_eq!(out.matches("error[totality-error]").count(), 2, "{out}");
+    assert_eq!(out.matches("root=1, current=1, next=1").count(), 2, "{out}");
+    assert_eq!(pairs.len(), 8, "{out}");
+    for pair in &pairs {
+        let (a, b) = pair.strip_suffix(')').unwrap().split_once("}, ").unwrap();
+        assert_eq!(a, b.strip_suffix('}').unwrap(), "{out}");
+    }
+    assert!(pairs[0].starts_with("case choose("), "{out}");
+    assert!(pairs[1].starts_with("case s.choose("), "{out}");
+    assert!(
+        pairs[2..]
+            .iter()
+            .all(|pair| pair.starts_with("case other(")),
+        "{out}"
+    );
+}
+
+#[test]
+fn grouped_initializers_keep_written_locations_across_visits() {
+    let pkg = TempPackage::new("pattern-source");
+    pkg.write("prices.kio", "mod prices;");
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "let base = ();",
+            "let .(a, b) = (.() { base }, .(){ () });",
+            ":refs base",
+            ":normalize a",
+            ":normalize b",
+            ":enter prices",
+            "import __scratch__ as s;",
+            ":normalize s.a",
+            ":leave",
+            "let _group0 = ();",
+            ":normalize a",
+            ":normalize _group0",
+            ":q",
+        ],
+    );
+    assert!(out.contains("__scratch__:2:22  in let a, b"), "{out}");
+    let closures = out
+        .lines()
+        .filter(|line| line.starts_with("<closure "))
+        .collect::<Vec<_>>();
+    assert_eq!(closures.len(), 4, "{out}");
+    assert_eq!(closures[0], closures[2], "{out}");
+    assert_eq!(closures[0], closures[3], "{out}");
+    assert_ne!(closures[0], closures[1], "{out}");
+    assert!(
+        closures
+            .iter()
+            .all(|line| line.contains("__scratch__") && !line.contains("_group")),
+        "{out}"
+    );
+    assert!(out.lines().any(|line| line == "()"), "{out}");
+}
+
+#[test]
+fn a_broken_pattern_explains_how_to_remove_the_whole_declaration() {
+    let pkg = TempPackage::new("scratch-reload-group");
+    pkg.write("demo/main.kio", "mod demo/main;");
+    pkg.write("tax.kio", "mod tax; pub pure fn unit() { () }");
+    let mut repl = AutoReloadRepl::with_flags(pkg.path(), &[]);
+    for command in [
+        ":leave",
+        "import tax as t;",
+        "let .(a: ., b: .) = (t.unit(), ());",
+        "let ok = ();",
+        "pure fn uses() { b }",
+        ":t b",
+    ] {
+        repl.send(command);
+    }
+    repl.wait_for("b : .", false);
+    pkg.write(
+        "tax.kio",
+        "mod tax; pub pure fn unit() -> . & . { ((), ()) }",
+    );
+    for command in [":scope", ":source b", ":undef -r a", ":normalize ok"] {
+        repl.send(command);
+    }
+    let out = repl.finish();
+    assert!(
+        out.contains(":undef -r a")
+            && out.contains("removed a, b, uses")
+            && out.contains("let .(a: ., b: .)")
+            && out.lines().any(|line| line == "()"),
+        "{out}"
+    );
+}
+
+#[test]
+fn prompt_let_accepts_either_ending_and_keeps_the_original_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = run_repl(
+        dir.path(),
+        &[
+            "let b = ();",
+            "let a = b",
+            ":source a",
+            "let .(first, second) = (",
+            "  a, b) // test",
+            ":source first",
+            ":normalize second",
+            "let a = unknown",
+            ":normalize first",
+            "let a = (); // explicit",
+            ":source a",
+            ":quit",
+        ],
+    );
+    for line in [
+        "let a = b",
+        "let .(first, second) = (",
+        "  a, b) // test",
+        "let a = (); // explicit",
+    ] {
+        assert!(out.lines().any(|row| row == line), "{line:?} in {out}");
+    }
+    assert_eq!(out.lines().filter(|line| *line == "()").count(), 2, "{out}");
+    assert!(
+        out.contains("unknown") && !out.contains("not a name or a Kio expression"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_pattern_binding_is_one_scratch_revision() {
+    let pkg = TempPackage::new("scratch-binding-group");
+    pkg.write("prices.kio", "mod prices;");
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "let .(one, two) = ((), ());",
+            ":scope -v",
+            ":normalize (one, two)",
+            ":signature one",
+            ":source two",
+            "let one = ();",
+            "pure fn keep() { two }",
+            ":undef one",
+            ":normalize keep()",
+            ":enter prices",
+            "import __scratch__ as s;",
+            ":normalize s.one",
+            ":leave",
+            ":undef -r one",
+            ":scope -v",
+            ":q",
+        ],
+    );
+    assert!(
+        out.contains("let .(one, two) = ((), ());")
+            && out.contains("let one: .")
+            && out.contains("let two: ."),
+        "{out}"
+    );
+    assert!(
+        out.contains("replace part of a declaration")
+            && out.contains("one, two")
+            && out.contains(":undef -r one"),
+        "{out}"
+    );
+    assert_eq!(out.lines().filter(|line| *line == "()").count(), 2, "{out}");
+    assert!(out.contains("removed one, two, keep"), "{out}");
+    let last_scope = out.rsplit_once("scope of __scratch__:").unwrap().1;
+    assert!(
+        !last_scope.contains("one") && !last_scope.contains("two") && !last_scope.contains("keep"),
+        "{out}"
+    );
+}
+
+#[test]
+fn undef_does_not_silently_retract_another_pattern_name() {
+    let pkg = tempfile::tempdir().unwrap();
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "let .(first, (_, last)) = ((), ((), ()));",
+            ":undef first",
+            ":normalize last",
+            ":undef -r last",
+            ":q",
+        ],
+    );
+    assert!(
+        out.contains("first, last")
+            && out.contains(":undef -r first")
+            && out.lines().any(|line| line == "()")
+            && out.contains("removed first, last"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -3129,6 +3557,53 @@ fn prompt_let_reload_keeps_unrelated_uses_and_restores_callers() {
         assert!(output.lines().any(|l| l == "()"), "{output}");
         assert!(!output.contains("_scratch0"), "{output}");
     }
+}
+
+#[test]
+fn literal_aliases_keep_their_module_and_recheck_their_users() {
+    let pkg = TempPackage::new("literal_aliases");
+    pkg.write("billing.kio", "mod billing; host type Num role(i32);");
+    let out = run_repl(
+        pkg.path(),
+        &[
+            "lit fee = 10;",
+            ":enter billing",
+            "lit fee = 3;",
+            ":type fee",
+            ":type fee[Num]",
+            "fn cost() -> Num { fee[Num] }",
+            ":refs fee",
+            ":undef fee",
+            "lit fee = 4;",
+            ":normalize cost()",
+            ":leave",
+            ":source fee",
+            ":enter billing",
+            ":source fee",
+            ":undef -r fee",
+            ":scope",
+            ":quit",
+        ],
+    );
+    for expected in [
+        "fee[Type]",
+        "fee[Num] : Num",
+        "in fn cost",
+        "cost still depends",
+        "4[Num]",
+        "lit fee = 10;",
+        "lit fee = 4;",
+        "removed fee, cost",
+    ] {
+        assert!(out.contains(expected), "{expected}: {out}");
+    }
+    assert!(
+        !out.split_once("removed fee, cost")
+            .unwrap()
+            .1
+            .contains("fee"),
+        "{out}"
+    );
 }
 
 #[test]

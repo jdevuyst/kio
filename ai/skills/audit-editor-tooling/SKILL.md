@@ -37,12 +37,44 @@ Compare [the viewer](../../../specs/cli.md#kio-view) in interactive and
 unpaged modes. Try a changed import, a line inserted before the cursor,
 a failed check, file replacement and recovery. Compare the same saved
 inputs with and without `--linger`. In the terminal REPL, compare `:view`
-with `:source` on scratch and saved declarations after a failed reload.
+with `:source` on saved declarations and prompt definitions in both scratch
+and an entered module after a failed reload. Check that leaving a module
+and returning restores the right helpers. Save a conflicting declaration
+and verify removal, notices, completion, source lookup and recovery.
 Check the whole display on light and dark backgrounds and with color off.
+Compare the same fragment in both REPLs, the viewer, query answers and
+diagnostic excerpts against the [shared display rules](../../topics/language-surface-tooling.md#displaying-kio-code).
+Try an unfinished line, crossed brackets, punctuation beside a unit type,
+and an error with a source location. Verify that styling preserves the
+text, error code and pointer position.
 Exercise search, typing and cursor movement in a terminal. Inspect the
 output for repeated clearing, stale rows, lost text and broken highlighting
 when details wrap. Check that quitting or cancelling restores the prompt
 and terminal.
+
+In both REPLs, try a malformed declaration and a legal expression whose
+first word can also introduce a declaration. Check the error location
+against the submitted text. Compare entering existing and missing modules
+on an unchanged package, after a save and after a failed check. Reuse
+requires the same checked inputs, including file additions and removals.
+
+Compare a misspelled name on its own, as a qualified lookup and in a
+call before and after closing the argument list. Include a valid prefix,
+a comment, a literal and a non-ASCII character before the error. Check
+the exact highlighted text, the submitted diagnostic, and the language
+server's ranges and handling of an out-of-date fix.
+
+Hold a preview in flight in each REPL. Edit or submit the expression
+and change modules before releasing the reply. Verify that typing can
+continue, the stale reply stays hidden and submission uses the current
+scope. Count the bodies actually checked and reused where the analysis
+can be shared. Test an unchanged input and one with a changed dependency.
+Compare the result with a fresh submission. Count transfers of the same
+source snapshot over several edits and after replacing a worker. Check
+that a failed worker cannot restore a dismissed preview.
+Check the ownership of a
+type parameter in a nested call through the compiler, language server
+and both REPLs, including an imported function with a local namesake.
 
 Build a compact request/consumer matrix from both the public CLI contract and
 `kio-rs/src/lsp/mod.rs` capabilities and dispatch. Include notifications and

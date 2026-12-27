@@ -238,19 +238,44 @@ pub(crate) fn name_repairs(name: &str, role: NameRole) -> Vec<String> {
     candidates
 }
 
-pub(crate) fn validate_source_name(name: &str, role: NameRole, span: Span) -> Result<(), Error> {
-    let Err(violation) = validate_user_name(name, role) else {
-        return Ok(());
-    };
-    let mut error = Error::parse(
+fn spelling_error(name: &str, role: NameRole, span: Span, violation: NameViolation) -> Error {
+    let error = Error::parse(
         span,
         format!(
             "{} name `{name}` {}",
             role.description(),
             violation.explanation(role)
         ),
-    )
-    .with_note(format!(
+    );
+    // A type argument can still grow from `m` into `m.T`, or a value
+    // from `T` into `T.member`. A run of underscores can be a slot.
+    if !name.trim_matches('_').is_empty()
+        && !is_user_value_or_type_name(name)
+        && !is_compiler_reserved_name(name)
+    {
+        error.with_definite_name_error()
+    } else {
+        error
+    }
+}
+
+/// A binder already has a grammatical role. An uppercase value binder,
+/// for instance, cannot become a type qualifier by adding a member.
+pub(crate) fn validate_binder(name: &str, role: NameRole, span: Span) -> Result<(), Error> {
+    validate_source_name(name, role, span).map_err(|error| {
+        if name.trim_matches('_').is_empty() {
+            error
+        } else {
+            error.with_definite_name_error()
+        }
+    })
+}
+
+pub(crate) fn validate_source_name(name: &str, role: NameRole, span: Span) -> Result<(), Error> {
+    let Err(violation) = validate_user_name(name, role) else {
+        return Ok(());
+    };
+    let mut error = spelling_error(name, role, span, violation).with_note(format!(
         "{} names match {}",
         role.description(),
         role.pattern()
@@ -269,21 +294,86 @@ pub(crate) fn validate_reference_name(name: &str, role: NameRole, span: Span) ->
         return validate_source_name(name, role, span);
     }
     validate_shape(name, role).map_err(|violation| {
-        Error::parse(
-            span,
-            format!(
-                "{} name `{name}` {}",
-                role.description(),
-                violation.explanation(role)
-            ),
-        )
-        .with_note("reserved names follow the ordinary word and type/value role rules")
+        spelling_error(name, role, span, violation)
+            .with_note("reserved names follow the ordinary word and type/value role rules")
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "repl-core")]
+    #[test]
+    fn committed_binder_roles_can_rule_out_otherwise_valid_references() {
+        let definite = |input: &str| {
+            crate::pass::parser::probe_prompt(input, None, None)
+                .parse_error
+                .is_some_and(|error| error.is_definite_name_error())
+        };
+        for input in [
+            "fn Foo(",
+            "fn __user(",
+            "type thing =",
+            "host fn Foo(",
+            "host type thing",
+            "host fn run(T: .",
+            "fn run[t]",
+            "fn run(Foo: .",
+            "fn run(__arg: .",
+            "let Foo =",
+            "let __user =",
+            ".Foo. {",
+            "let .Foo. =",
+        ] {
+            assert!(definite(input), "{input}");
+        }
+        for input in [
+            "fn(())",
+            "host(())",
+            "import(())",
+            "import __scratch__ as s;",
+            "import lib {type Item; fn get}",
+            "fn _",
+            "type _",
+            "host fn run(T",
+            "fn run[T]",
+            "fn run(_: .",
+            "fn run(x: m",
+            "fn run() { f(T",
+            "fn run() { f(__user",
+            "id[m",
+            "f(__",
+        ] {
+            assert!(!definite(input), "{input}");
+        }
+    }
+
+    #[cfg(feature = "lsp")]
+    #[test]
+    fn a_live_spelling_error_must_exclude_every_reference_role() {
+        for name in ["edge__Xyz", "edge1x", "Bad__name", "__bad1x"] {
+            for role in [NameRole::Type, NameRole::Value] {
+                let span = Span::new(0, name.len() as u32);
+                assert!(
+                    validate_reference_name(name, role, span)
+                        .unwrap_err()
+                        .is_definite_name_error(),
+                    "{name}"
+                );
+            }
+        }
+        for name in ["m", "T", "_", "__", "_Foo", "__reserved__", "edge___"] {
+            for role in [NameRole::Type, NameRole::Value] {
+                let span = Span::new(0, name.len() as u32);
+                assert!(
+                    !validate_source_name(name, role, span)
+                        .is_err_and(|error| error.is_definite_name_error()),
+                    "{name}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn generated_components_and_indices_preserve_source_roles() {

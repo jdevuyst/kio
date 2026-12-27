@@ -7,15 +7,16 @@ open Kio.Prime Kio.Editor
 /- A path key has the same identity in both inventories. A failed
    read is distinct from a successful read of an empty file. -/
 def needsReload (checked disk : List Nat) (text : Nat → String)
-    (read : Nat → Option String) :=
-  disk.any (fun p => !(checked.contains p) || read p != some (text p)) ||
-    checked.any (fun p => !(disk.contains p))
+    (read : Nat → Option String) (layoutValid : Bool) :=
+  !layoutValid || (disk.any (fun p => !(checked.contains p) || read p != some (text p)) ||
+    checked.any (fun p => !(disk.contains p)))
 
 theorem unchanged {checked disk : List Nat} {text : Nat → String}
-    {read : Nat → Option String} :
-    needsReload checked disk text read = false ↔
+    {read : Nat → Option String} {layoutValid : Bool} :
+    needsReload checked disk text read layoutValid = false ↔
+      layoutValid = true ∧
       (∀ p, p ∈ disk ↔ p ∈ checked) ∧ (∀ p ∈ disk, read p = some (text p)) := by
-  simp [needsReload]
+  cases layoutValid <;> simp [needsReload]
   constructor
   · rintro ⟨forward, backward⟩
     exact ⟨fun p => ⟨fun h => (forward p h).1, backward p⟩, fun p h => (forward p h).2⟩
@@ -43,7 +44,7 @@ theorem least {keep : Nat → Prop} (initial : ∀ r ∈ roots, keep r)
   | here => exact initial r present
   | dependency _ e ih => exact closed _ _ ih e
 
-/- In a scratch plan, each node is one editable declaration. An explicit
+/- In a prompt module, each node is one editable declaration. An explicit
    recursive group is a single node. Edges go from users to prerequisites. -/
 def Ordered (g : Graph) (rank : Nat → Nat) :=
   ∀ a b, g a b → rank b < rank a
@@ -77,6 +78,33 @@ theorem removal_maximal {keep : Nat → Prop} (gone : ¬ keep removed)
   intro path
   apply gone
   exact least (roots := [item]) (by simp [retained]) closed ⟨item, by simp, path⟩
+
+/- Restrict one successful expression to the requests for one prompt let.
+   A request can select a different component each time. Forcing a fresh
+   value can advance the evaluator's supply of residual binder names. -/
+def projections {S V A : Type} (run : S → V × S) (slot : Option V)
+    (state : S) : List (V → A) → List A × S × Nat
+  | [] => ([], state, 0)
+  | get :: rest =>
+    let (v, next, cost) := match slot with
+      | some value => (value, state, 0)
+      | none => let (value, fresh) := run state
+                (value, fresh, 1)
+    let (answers, finalState, more) := projections run (some v) next rest
+    (get v :: answers, finalState, cost + more)
+
+theorem bound_projections {S V A : Type} (run : S → V × S) (v : V)
+    (state : S) (uses : List (V → A)) :
+    projections run (some v) state uses = (uses.map (· v), state, 0) := by
+  induction uses with
+  | nil => rfl
+  | cons get rest ih => simp only [projections, ih, List.map_cons, Nat.zero_add]
+
+theorem initializer_once {S V A : Type} (run : S → V × S) (state : S)
+    (first : V → A) (rest : List (V → A)) :
+    projections run none state (first :: rest) =
+      ((first :: rest).map (· (run state).1), (run state).2, 1) := by
+  simp only [projections, bound_projections, List.map_cons, Nat.add_zero]
 
 /-- An edit leaves the facts for unrelated declarations unchanged if
     checking depends only on local text and selected prerequisites. -/
@@ -158,6 +186,27 @@ theorem visit_isolated (fresh : ∀ a, ¬ g a query) (original : start ≠ query
     induction path with
     | here => exact .here
     | dependency _ edge prev => exact .dependency prev (.inl edge)
+
+/- A draft is grouped by module. Each declaration binds a list of names
+   and is kept or removed as a whole, including after leaving its module. -/
+abbrev Drafts := Nat → List (List Nat)
+
+def reviseDraft (drafts : Drafts) (owner : Nat) (next : List (List Nat)) : Drafts :=
+  fun m => if m = owner then next else drafts m
+
+theorem local_revision (drafts : Drafts) (owner : Nat) (next : List (List Nat)) :
+    reviseDraft drafts owner next owner = next ∧
+    ∀ m, m ≠ owner → reviseDraft drafts owner next m = drafts m := by
+  exact ⟨ite_eq_left rfl, fun _ h => ite_eq_right h⟩
+
+def afterSave (drafts : Drafts) (taken : Nat → Nat → Bool) : Drafts :=
+  fun m => (drafts m).filter fun group => !(group.any (taken m))
+
+theorem saved_priority (drafts : Drafts) (taken : Nat → Nat → Bool)
+    (m : Nat) (group : List Nat) :
+    group ∈ afterSave drafts taken m ↔
+      group ∈ drafts m ∧ ∀ name ∈ group, taken m name = false := by
+  simp [afterSave]
 
 theorem add (g : Graph) (roots : List Nat) (new item : Nat) :
     visible g (new :: roots) item ↔ Needs g new item ∨ visible g roots item := by

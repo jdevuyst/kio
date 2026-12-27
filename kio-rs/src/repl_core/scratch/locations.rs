@@ -7,6 +7,11 @@ use std::ops::Range;
 #[derive(Default)]
 pub(in crate::repl_core) struct Inputs {
     pub text: String,
+    // One generated initializer per let, including a scalar or a pattern
+    // with a single visible name. Only groups need a hidden helper.
+    pub(in crate::repl_core) initializers: Vec<String>,
+    pub(in crate::repl_core) imported: Option<(String, Vec<String>)>,
+    pub(in crate::repl_core) groups: std::collections::BTreeMap<String, (Range<usize>, String)>,
     fragments: Vec<(Range<usize>, usize)>,
 }
 
@@ -38,7 +43,7 @@ impl Inputs {
 
     /// Join adjacent written fragments split by implicit calls. A span
     /// crossing reordered declarations stops at the first discontinuity.
-    fn written_span(&self, span: Span) -> Option<Span> {
+    pub(in crate::repl_core) fn written_span(&self, span: Span) -> Option<Span> {
         if span.start == span.end {
             let at = self.original(span.start)?;
             return Some(Span::new(at, at));
@@ -68,6 +73,21 @@ impl Inputs {
     ) -> &'a str {
         let primary = self.written_span(diag.span);
         if let Some(extra) = &mut diag.extra {
+            // A generated initializer is in scope while checking the draft,
+            // but is never a name that can be used at the prompt.
+            if extra.unresolved_name.is_some() && !self.groups.is_empty() {
+                let private = |s: &str| self.groups.contains_key(s);
+                extra
+                    .fixes
+                    .retain(|f| !f.edits.iter().any(|e| private(&e.replacement)));
+                if extra
+                    .help
+                    .as_deref()
+                    .is_some_and(|text| text.split('`').skip(1).step_by(2).any(private))
+                {
+                    extra.help = None;
+                }
+            }
             let notes = &mut extra.notes;
             extra.secondary.retain_mut(|label| {
                 if label.file.as_deref().is_some_and(|file| file != path) {
@@ -116,13 +136,95 @@ impl Inputs {
     }
 }
 
+impl super::Session {
+    pub(in crate::repl_core) fn written_closure(
+        &self,
+        owner: &str,
+        name: &str,
+        span: Option<Span>,
+    ) -> Option<String> {
+        if let Some(local) = self.helpers()
+            && local.is_scratch(owner)
+        {
+            return local.written_closure(owner, name, span);
+        }
+        let scratch = self.is_scratch(owner);
+        let inputs = self.inputs.as_ref().filter(|_| scratch);
+        let label = inputs
+            .and_then(|i| i.groups.get(name))
+            .map_or(name, |(_, names)| names.as_str());
+        let Some(span) = span else {
+            return scratch.then(|| format!("{}.{label}", self.module_label(owner)));
+        };
+        let source = if let Some(projected) = self.inspection_scope()
+            && (scratch || self.current() == Some(owner))
+        {
+            // Visibility projection reformats the module. Positions change,
+            // but the lowered body contains the same lambdas in tree order.
+            let spans = |scope: &Self| {
+                let module = &scope.analysis()?.root_package_lowered.module(owner)?.module;
+                let body = module.items.iter().find_map(|item| match item {
+                    crate::ast::Item::FnDef(f) if f.name == name => Some(&f.body),
+                    _ => None,
+                })?;
+                Some(lambda_spans(body))
+            };
+            spans(projected).and_then(|projected| {
+                let index = projected.iter().position(|&s| s == span)?;
+                let original = spans(self)?;
+                (projected.len() == original.len()).then(|| original[index])
+            })
+        } else if scratch {
+            Some(span)
+        } else {
+            return None;
+        };
+        let display = self.module_label(owner);
+        let written = source.and_then(|s| match inputs {
+            Some(inputs) => inputs.written_span(s),
+            None => Some(s),
+        });
+        Some(match written {
+            Some(span) => format!("{display}.{label}::<fn@{}-{}>", span.start, span.end),
+            None => format!("{display}.{label}::<fn>"),
+        })
+    }
+}
+
+fn lambda_spans(body: &crate::ast::Expr<crate::ast::Lowered>) -> Vec<Span> {
+    use crate::ast::{Expr, Lowered};
+    use crate::pass::visit_mut::{TypecheckVisitMut, walk_expr};
+    struct Lambdas(Vec<Span>);
+    impl TypecheckVisitMut<Lowered> for Lambdas {
+        fn visit_expr(&mut self, expr: &mut Expr<Lowered>) {
+            if matches!(expr, Expr::FnExpr { .. }) {
+                self.0.push(expr.span());
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let mut spans = Lambdas(Vec::new());
+    spans.visit_expr(&mut body.clone());
+    spans.0
+}
+
 /// Positions of inserted calls are relative to the unexpanded input.
-pub(super) struct Expansion {
+pub(in crate::repl_core) struct Expansion {
     pub text: String,
     pub calls: Vec<usize>,
 }
 
 impl Expansion {
+    pub(in crate::repl_core) fn original_offset(&self, mut offset: usize) -> usize {
+        for &at in &self.calls {
+            if at >= offset {
+                break;
+            }
+            offset = at.max(offset.saturating_sub(2));
+        }
+        offset
+    }
+
     pub(super) fn unchanged(text: &str) -> Self {
         Self {
             text: text.to_owned(),

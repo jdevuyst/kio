@@ -257,17 +257,20 @@ A programmer refining a discount rule should be able to keep a sample order in
 the [REPL](docs/guides/repl.md), edit the rule in a source file, and try the
 same call after each save.
 
-Each session has a scratch module. Users can revise a definition there and see
-the effect on other scratch definitions that use it, even those entered
-earlier. Entering a source module lets users try expressions in its scope,
-including its private names and operators. The module is read-only at the
-prompt. Leaving it returns users to their scratch work.
+The REPL starts in an empty module called scratch. In any module, users can
+try expressions, import names and add definitions for the session. Revising
+a definition rechecks the definitions that depend on it, even those entered
+earlier. Each module remembers its own imports and definitions when users
+leave and return.
 
-The saved program’s validity and meaning are independent of the session. The
-REPL automatically reloads valid changes, even when they break a scratch
-definition or conflict with an import made at the prompt. It preserves the
-user’s work and explains how to repair it. If the saved program itself fails
-to check, the REPL reports the error and keeps the last version that checked.
+Entering a module from a file makes its private names and operators
+available at the prompt. Nothing entered at the prompt changes the program
+on disk or overrides a definition in a file. The REPL automatically reloads
+the program when files change on disk. If a file now defines a name added at
+the prompt, the REPL removes the prompt definition and tells the user. If
+other definitions entered at the prompt break, the REPL explains how to fix
+them. If the program on disk fails to check, the REPL reports the error and
+keeps the last version that checked.
 
 ## Inspection without a host implementation
 

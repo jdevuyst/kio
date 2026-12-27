@@ -638,7 +638,11 @@ fn run_one_with_memos(
                 emit_cancelled_timing(snapshot_id, priority, false, &package_root, start);
                 return None;
             };
-            WorkerOutcome::Full(outcome)
+            if cancel_token.is_cancelled() {
+                emit_cancelled_timing(snapshot_id, priority, false, &package_root, start);
+                return None;
+            }
+            WorkerOutcome::Full(outcome.map_err(super::diagnostics::recover_spelling))
         }
     };
     if crate::timing::lsp_enabled() {
@@ -738,15 +742,10 @@ mod tests {
             .expect("worker result within timeout")
     }
 
-    #[test]
-    fn shutdown_forwards_only_the_latest_debounced_request() {
+    fn debounced_snapshots(requests: &[(&str, SnapshotId, Instant)]) -> Vec<SnapshotId> {
         let (schedule_tx, schedule_rx) = mpsc::unbounded();
         let (work_tx, work_rx) = mpsc::unbounded();
-        let ids = SnapshotIdGen::new();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let earlier = ids.next();
-        let latest = ids.next();
-        for (root, id) in [("/z", earlier), ("/a", latest)] {
+        for &(root, id, deadline) in requests {
             let request = WorkRequest {
                 package_root: root.into(),
                 overlay: SourceOverlay::empty(),
@@ -761,11 +760,48 @@ mod tests {
         }
         schedule_tx.send(ScheduleMessage::Stop).unwrap();
         run_debounce(schedule_rx, work_tx);
-        assert!(
-            matches!(work_rx.try_recv(), Ok(WorkMessage::Work(req)) if req.snapshot.id() == latest)
-        );
-        assert!(matches!(work_rx.try_recv(), Ok(WorkMessage::Stop)));
+        let mut dispatched = Vec::new();
+        while let WorkMessage::Work(request) = work_rx.try_recv().expect("debouncer must send Stop")
+        {
+            dispatched.push(request.snapshot.id());
+        }
         assert!(work_rx.try_recv().is_err());
+        dispatched
+    }
+
+    #[test]
+    fn shutdown_forwards_only_the_latest_debounced_request() {
+        let ids = SnapshotIdGen::new();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let earlier = ids.next();
+        let latest = ids.next();
+        assert_eq!(
+            debounced_snapshots(&[("/z", earlier, deadline), ("/a", latest, deadline)]),
+            [latest]
+        );
+    }
+
+    #[test]
+    fn debounce_dispatches_the_latest_due_edit_before_shutdown() {
+        let ids = SnapshotIdGen::new();
+        let other = ids.next();
+        let old = ids.next();
+        let newer = ids.next();
+        let latest = ids.next();
+        let now = Instant::now();
+        let later = now + Duration::from_secs(60);
+
+        // The due edit must leave the queue before Stop flushes the pending
+        // edit in the other package. No worker can coalesce results here.
+        assert_eq!(
+            debounced_snapshots(&[
+                ("/other", other, later),
+                ("/edited", old, later),
+                ("/edited", newer, later),
+                ("/edited", latest, now),
+            ]),
+            [latest, other]
+        );
     }
 
     #[test]
@@ -881,41 +917,37 @@ mod tests {
         let canonical_main = fs::canonicalize(&main_path).expect("canon");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon");
 
-        // Generous debounce so the burst stays inside it.
-        let (mut scheduler, result_rx) = Scheduler::spawn_with_debounce(Duration::from_millis(150));
-
-        for _ in 0..5 {
-            let mut overlay = SourceOverlay::empty();
-            overlay.insert(
-                canonical_main.clone(),
-                "mod main;\n\npub fn run() -> . { () }\n".to_owned(),
-            );
-            let id = scheduler.next_snapshot_id();
-            scheduler.schedule(WorkRequest {
-                package_root: canonical_root.clone(),
-                overlay,
-                snapshot: Snapshot::new(id, BTreeMap::new()),
-                priority: WorkPriority::Background,
-                focus: None,
-                cancel_token: CancellationToken::new(),
-            });
-            // Tight back-to-back posts; the debounce thread should
-            // collapse them.
-            std::thread::sleep(Duration::from_millis(10));
-        }
-
-        // Exactly one result should arrive after the debounce window.
-        let result = recv_with_timeout(&result_rx, Duration::from_secs(15));
-        assert!(result.outcome.is_ok());
-        // No second result should follow within a short grace period
-        // (give the worker time to publish a hypothetical extra).
-        let extra = result_rx.recv_timeout(Duration::from_millis(300));
-        assert!(
-            extra.is_err(),
-            "debounce should produce exactly one result for a burst; got an extra: {extra:?}",
+        // Only the final request is due. Wait for its actual result before
+        // shutdown, which would otherwise flush even an unexpired request.
+        let (mut scheduler, result_rx) = Scheduler::spawn_with_debounce(Duration::from_secs(60));
+        let mut overlay = SourceOverlay::empty();
+        overlay.insert(
+            canonical_main,
+            "mod main;\n\npub fn run() -> . { () }\n".to_owned(),
         );
+        let request = |id| WorkRequest {
+            package_root: canonical_root.clone(),
+            overlay: overlay.clone(),
+            snapshot: Snapshot::new(id, BTreeMap::new()),
+            priority: WorkPriority::Background,
+            focus: None,
+            cancel_token: CancellationToken::new(),
+        };
+        for _ in 0..4 {
+            scheduler.schedule(request(scheduler.next_snapshot_id()));
+        }
+        scheduler.debounce = Duration::ZERO;
+        let latest = scheduler.next_snapshot_id();
+        scheduler.schedule(request(latest));
 
+        let result = recv_with_timeout(&result_rx, Duration::from_secs(15));
+        assert_eq!(result.snapshot.id(), latest);
+        assert!(result.outcome.is_ok());
         scheduler.shutdown();
+        assert!(
+            matches!(result_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
+            "a burst should publish exactly one result"
+        );
     }
 
     #[test]
@@ -958,11 +990,11 @@ mod tests {
         let result = recv_with_timeout(&result_rx, Duration::from_secs(15));
         assert_eq!(result.snapshot.id(), expected_latest.expect("latest id"));
         assert!(result.outcome.is_ok(), "latest queued work should run");
+        handle.join().expect("worker thread exits");
         assert!(
-            result_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+            matches!(result_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
             "worker should skip older queued jobs and emit one result"
         );
-        handle.join().expect("worker thread exits");
     }
 
     #[test]
@@ -1012,11 +1044,11 @@ mod tests {
             Some(2)
         );
         assert!(result.outcome.is_ok(), "fresh queued work should run");
+        handle.join().expect("worker thread exits");
         assert!(
-            result_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+            matches!(result_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
             "worker should skip lower-id queued jobs even when they arrive later"
         );
-        handle.join().expect("worker thread exits");
     }
 
     #[test]
@@ -1146,7 +1178,7 @@ mod tests {
         let canonical_main = fs::canonicalize(&main_path).expect("canon");
         let canonical_root = fs::canonicalize(dir.path()).expect("canon");
 
-        let (mut scheduler, result_rx) = Scheduler::spawn_with_debounce(Duration::from_secs(10));
+        let (mut scheduler, result_rx) = Scheduler::spawn_with_debounce(Duration::from_secs(60));
 
         let background_id = scheduler.next_snapshot_id();
         let mut background_overlay = SourceOverlay::empty();
@@ -1191,15 +1223,10 @@ mod tests {
             Some(2)
         );
         assert!(result.outcome.is_ok(), "foreground analysis should run");
-        assert!(
-            result_rx.recv_timeout(Duration::from_millis(300)).is_err(),
-            "foreground schedule should cancel the older debounced request"
-        );
-
         scheduler.shutdown();
         assert!(
-            result_rx.recv_timeout(Duration::from_millis(300)).is_err(),
-            "shutdown must not drain an older debounced request after a foreground schedule"
+            matches!(result_rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
+            "the older request must not produce a result before or during shutdown"
         );
     }
 

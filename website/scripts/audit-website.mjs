@@ -338,17 +338,11 @@ function checkReplLazyLoad() {
   if (/import\s+ReplIsland\s+from/.test(theme) || /app\.component\(['"]ReplIsland['"]/.test(theme)) {
     add('website theme entry should not eagerly register the REPL island')
   }
-  if (theme.includes('@xterm/xterm/css/xterm.css')) {
-    add('xterm CSS should load with the lazy REPL island, not the theme entry')
-  }
   if (!landing.includes("import('./ReplIsland.vue')") || /import\s+ReplIsland\s+from/.test(landing)) {
     add('landing page should lazy-load the REPL island')
   }
-  // `?raw`, not `?url`: a `?url` import emits xterm's CSS as a second CSS asset,
-  // and VitePress links the first CSS asset in the Rollup output as the theme
-  // stylesheet, so the real stylesheet is never linked and every page is unstyled.
-  if (!repl.includes("@xterm/xterm/css/xterm.css?raw") || !repl.includes('ensureXtermCss')) {
-    add('REPL island should inline xterm CSS from its lazy mount path')
+  if (!repl.includes('<textarea') || !repl.includes('aria-hidden="true" class="repl-mirror"')) {
+    add('REPL input needs a native editor and a separate, non-interactive syntax layer')
   }
   if (!repl.includes('new Worker') || !repl.includes('replWorker.ts')) {
     add('REPL island should initialize the wasm REPL in a worker')

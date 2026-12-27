@@ -327,6 +327,43 @@ Inside an expression argument, use ordinary Kio syntax. For example,
 `:norm :help` asks Kio to normalize an expression. Keep parsing, completion,
 highlighting and help consistent across the terminal and browser.
 
+Use the active scope snapshot for expression hints, including temporary
+imports during a module visit. Keep display-only text out of the editable
+buffer. Incomplete input can identify a parameter without establishing the
+call's final argument grouping. Omit the highlight where that distinction
+matters.
+
+Keep expensive analysis off the input and repaint paths. Use the
+compiler's existing analysis and prepare likely queries in the background
+when that avoids a stall. Tie a result to the exact input and scope that
+produced it. Discard obsolete replies and reuse completed work on
+submission when the same checks still apply. Display text cannot stand
+in for a checked result. Use work counts and controlled completion order
+to test responsiveness independently of processor speed.
+
+When a diagnostic names a type parameter, identify its callable or
+written type when known. Keep the short message useful on its own.
+Use the resolved declaration for locations and editor links. Give
+repair advice only when it applies to the syntax the user wrote.
+
+When changing the [browser demo selections](../../website/.vitepress/theme/replExamples.ts),
+run the [website audit’s full example check](../skills/audit-website/SKILL.md#5-website-e2e-orchestrator)
+against the rebuilt site.
+
+## Displaying Kio code
+
+Use the shared token roles and styles in `kio-rs/src/tokens/style.rs`
+for the REPL, viewer, query answers and diagnostic excerpts. Use the
+terminal palette on native terminals. Where the background is known,
+choose colors with enough contrast on that background. Keep dots distinct
+from quieter punctuation. Emphasize the active bracket pair only when
+the delimiters nest correctly. Let the editor apply its own theme and
+bracket preferences.
+
+Keep error codes with the diagnostic until presentation. Compare plain
+output with colored output after removing styling. Choose color separately
+for each stream and keep control characters from the input inert.
+
 ## REPL proof obligations
 
 For each new command, alias, session change or other inspector feature,
@@ -351,6 +388,13 @@ definitions back to the original input before displaying positions.
 Check the interactive display and plain output separately. Use the
 terminal's palette for source and details. Preserve the previous frame
 during navigation and repaint only what changed.
+
+Check prompt declarations in scratch and in a module entered from a
+file. Exercise private names, aliases and operators through evaluation,
+completion, signature hints and source inspection. Revisit the module
+after a save. A file can take a prompt name without a helper blocking the
+reload, capturing another provider or changing the saved program. Check
+that unrelated helpers survive and affected inputs can be repaired.
 
 ## Completion currency
 
@@ -392,6 +436,12 @@ declarations for editor navigation and completion. Recovery follows written
 structure, not provider contents or successful typechecking, and never grants
 an incomplete module semantic acceptance. Check valid multiline continuations
 before choosing a resynchronization boundary.
+
+Use the compiler's spelling rules and the same parser evidence in editor
+and prompt diagnostics. Distinguish a name that cannot be legal in its
+current position from a prefix the user can still complete. A missing
+closer can coexist with an error inside its group. Keep a recovered
+location tied to the original text and revalidate repairs after edits.
 
 Use deterministic edit-and-restore traces with expected surviving declarations
 and useful diagnostic ranges. Fresh/incremental parse agreement supplements

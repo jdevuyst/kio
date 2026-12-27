@@ -207,6 +207,18 @@ fn in_scope_origin(module: &Module<Surface>, offset: u32, name: &str) -> Option<
     named_origin(module, offset, name, Namespace::Value)
 }
 
+/// Imports bind at module scope, including names declared after a use.
+/// At the end of the module no function-local binder is active.
+#[cfg(feature = "lsp")]
+pub(crate) fn module_binds(module: &Module, name: &str) -> bool {
+    let ns = if crate::naming::is_type_name(name) {
+        Namespace::Type
+    } else {
+        Namespace::Value
+    };
+    named_origin(module, u32::MAX, name, ns).is_some()
+}
+
 #[cfg(feature = "lsp")]
 pub(crate) fn type_parameter_at(module: &Module, offset: u32, name: &str) -> Option<Span> {
     match named_origin(module, offset, name, Namespace::Type)? {
@@ -650,6 +662,26 @@ fn pattern_scope(
             }
         }
     }
+}
+
+/// The prompt needs exactly the names an ordinary let introduces in its body.
+#[cfg(feature = "repl-core")]
+pub(crate) fn let_names(
+    name: &str,
+    span: Span,
+    pattern: Option<&ParamPattern>,
+) -> Vec<(String, Span)> {
+    let mut candidates = Vec::new();
+    binding_scope(name, span, pattern, &mut candidates);
+    let mut names = candidates
+        .into_iter()
+        .filter_map(|candidate| match candidate.origin {
+            CandidateOrigin::Local(span) => Some((candidate.label, span)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    names.sort_by_key(|(_, span)| span.start);
+    names
 }
 
 fn binding_scope(

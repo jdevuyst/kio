@@ -19,6 +19,8 @@ pub(super) struct Subcommand {
     pub(super) subs: &'static [&'static str],
 }
 
+pub(super) const SIG_OPERATIONS: &[&str] = &["stage", "commit", "uncommit", "status", "log"];
+
 pub(super) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "init",
@@ -105,12 +107,13 @@ pub(super) const COMMANDS: &[Subcommand] = &[
         flags: &[
             "--force",
             "--stdout",
+            "-m",
             "--message",
             "--breaking",
             "--since",
             "--ignore-warning",
         ],
-        subs: &["stage", "commit", "uncommit", "status", "log"],
+        subs: SIG_OPERATIONS,
     },
     Subcommand {
         name: "doc",

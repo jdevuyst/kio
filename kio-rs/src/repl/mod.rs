@@ -1,4 +1,4 @@
-//! Terminal prompt for scratch definitions and read-only module visits.
+//! Terminal prompt for working in scratch and in modules from disk.
 //!
 //! Both interactive and piped commands recheck changed sources before
 //! dispatch. Expressions use the compiler's host-independent evaluator.
@@ -42,6 +42,8 @@
 //! 5. Loop until `:quit`, Ctrl-D, or EOF.
 
 pub mod completion;
+mod menu;
+mod preview;
 pub mod prompt;
 
 use std::io::{BufRead, IsTerminal};
@@ -49,8 +51,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use reedline::{
-    DescriptionMenu, Emacs, FileBackedHistory, KeyCode, KeyModifiers, MenuBuilder, Reedline,
-    ReedlineEvent, ReedlineMenu, Signal, default_emacs_keybindings,
+    Emacs, FileBackedHistory, KeyCode, KeyModifiers, Reedline, ReedlineEvent, ReedlineMenu, Signal,
+    default_emacs_keybindings,
 };
 
 use crate::ExitCode;
@@ -60,6 +62,7 @@ use crate::repl_core::commands::{Command, parse_command};
 use crate::repl_core::highlight::Palette;
 use crate::repl_core::session::Session;
 use completion::{NameSet, ReplCompleter, ReplHighlighter, ReplHinter, ReplValidator};
+use menu::completion_menu;
 use prompt::{CurrentModule, KioPrompt};
 
 /// The capacity (max entries) of the file-backed REPL history, the
@@ -72,21 +75,21 @@ const HISTORY_CAPACITY: usize = 1000;
 /// must agree.
 const COMPLETION_MENU_NAME: &str = "completion_menu";
 
-/// The parser needs the full input and produces absolute replacement spans.
-fn completion_menu() -> DescriptionMenu {
-    DescriptionMenu::default()
-        .with_name(COMPLETION_MENU_NAME)
-        .with_only_buffer_difference(false)
-}
-
 /// The emacs keybindings the REPL runs under: reedline's defaults plus
-/// a `Tab` binding that opens the completion menu (and cycles to the
-/// next candidate once it is open).
+/// Ctrl-J for a literal newline and a `Tab` binding for completion
+/// (which cycles to the next candidate once it is open).
 ///
 /// reedline's default emacs map supplies `Enter` to accept the highlighted
 /// candidate and `Esc` to dismiss the menu. `Tab` is unbound by default.
 fn menu_keybindings() -> reedline::Keybindings {
     let mut keybindings = default_emacs_keybindings();
+    // The default Shift-Enter binding inserts a newline. Ctrl-J works
+    // even in terminals that send plain Enter for Shift-Enter.
+    keybindings.add_binding(
+        KeyModifiers::CONTROL,
+        KeyCode::Char('j'),
+        ReedlineEvent::Edit(vec![reedline::EditCommand::InsertNewline]),
+    );
     keybindings.add_binding(
         KeyModifiers::NONE,
         KeyCode::Tab,
@@ -140,6 +143,14 @@ See {base}/specs/cli.md#kio-repl-selector for the documented surface.";
 /// identical.
 fn current_module_of(session: &Session) -> Option<String> {
     session.current().map(str::to_owned)
+}
+
+fn report_error(message: &str) {
+    let palette = Palette::from_mode(crate::diagnostic::ColorMode::for_stderr());
+    eprintln!(
+        "{}",
+        crate::repl_core::commands::command_error(message, palette)
+    );
 }
 
 /// Entry point for `kio repl`.
@@ -266,18 +277,14 @@ fn run_loop_interactive(
         Some(history) => Reedline::create().with_history(Box::new(history)),
         None => Reedline::create(),
     };
-    // The pop-up completion menu. `DescriptionMenu` renders the
-    // candidate values in columns and the selected candidate's
-    // `Suggestion::description` (the kind / source / summary metadata
-    // the completer fills) in a de-emphasised description block below —
-    // exactly the per-candidate "what it is, where it lives" column this
-    // REPL wants. reedline's `EngineCompleter` wiring drives the menu
-    // from the same `ReplCompleter`, so there is no second candidate
-    // source to keep in sync.
     let completion_menu = Box::new(completion_menu());
 
+    let preview = preview::Preview::start(line_editor.repaint_signal(), palette);
     line_editor = line_editor
+        .use_kitty_keyboard_enhancement(true)
+        .with_ansi_colors(palette != Palette::Plain)
         .with_completer(Box::new(ReplCompleter::new(Arc::clone(&name_set))))
+        .with_partial_completions(true)
         .with_menu(ReedlineMenu::EngineCompleter(completion_menu))
         .with_edit_mode(Box::new(Emacs::new(menu_keybindings())))
         .with_highlighter(Box::new(ReplHighlighter::new(
@@ -285,12 +292,22 @@ fn run_loop_interactive(
             Arc::clone(&name_set),
         )))
         .with_hinter(Box::new(ReplHinter::new(Arc::clone(&name_set))))
-        .with_validator(Box::new(ReplValidator::new(Arc::clone(&name_set))));
+        .with_validator(Box::new(ReplValidator));
 
+    if let Some(status) = preview.clone() {
+        line_editor = line_editor.with_status_line(Box::new(status));
+    }
     let kio_prompt = KioPrompt::new(Arc::clone(&current_module), palette);
 
     loop {
-        match line_editor.read_line(&kio_prompt) {
+        if let Some(status) = &preview {
+            status.begin(prompt.preview_scope(&session));
+        }
+        let signal = line_editor.read_line(&kio_prompt);
+        if let Some(status) = &preview {
+            status.begin(None);
+        }
+        match signal {
             Ok(Signal::Success(line)) => {
                 let keep_running = dispatch_line(
                     &mut session,
@@ -398,15 +415,7 @@ fn run_loop_piped(
                 // buffer (only blank lines so far) is "complete" and
                 // dispatches as the no-op `dispatch_line` already treats
                 // it, so blank lines never wedge the loop open.
-                let complete = {
-                    let context = name_set
-                        .lock()
-                        .expect("name-set mutex not poisoned")
-                        .expression_parse_context
-                        .clone();
-                    completion::input_is_complete_with_context(&gathered, context.as_deref())
-                };
-                if !complete {
+                if !crate::repl_core::expr_query::input_is_complete(&gathered) {
                     continue;
                 }
 
@@ -471,7 +480,7 @@ fn dispatch_line(
             if let Some(target) = outcome.view
                 && let Err(err) = crate::cmd::view::from_prompt(prompt.scope(session), target)
             {
-                eprintln!("error: cannot display source: {err}");
+                report_error(&format!("cannot display source: {err}"));
             }
             if !outcome.output.is_empty() {
                 println!("{}", outcome.output);
@@ -484,7 +493,7 @@ fn dispatch_line(
             }
         }
         Err(e) => {
-            eprintln!("error: {}", e.0);
+            report_error(&e.0);
         }
     }
     true
@@ -542,8 +551,12 @@ fn handle_auto_reload(
                 session.leave();
                 println!("module `{module}` is gone. Back in scratch");
             }
+            let palette = Palette::from_mode(crate::diagnostic::ColorMode::for_stderr());
             for notice in prompt.recheck(session) {
-                eprintln!("{notice}");
+                eprintln!(
+                    "{}",
+                    crate::repl_core::commands::present_error(notice, palette)
+                );
             }
         }
         Err(failure) => {
@@ -670,8 +683,6 @@ fn initial_load(
         chosen
     };
 
-    // Load each target. Each `:enter` re-runs `refresh()`; we already
-    // did that once, so the subsequent ones are mostly cache hits.
     let palette = Palette::plain();
     let mut loaded: Vec<String> = Vec::new();
     for module_path in &targets {
@@ -733,6 +744,25 @@ fn resolve_selector(session: &Session, selector: &str, available: &[String]) -> 
 mod tests {
     use super::*;
     use crate::repl_core::session::StagedModule;
+
+    #[test]
+    fn explicit_newlines_bypass_submission_and_plain_enter_still_submits() {
+        use reedline::EditCommand;
+        let keys = menu_keybindings();
+        for (modifier, key) in [
+            (KeyModifiers::CONTROL, KeyCode::Char('j')),
+            (KeyModifiers::SHIFT, KeyCode::Enter),
+        ] {
+            assert_eq!(
+                keys.find_binding(modifier, key),
+                Some(ReedlineEvent::Edit(vec![EditCommand::InsertNewline]))
+            );
+        }
+        assert_eq!(
+            keys.find_binding(KeyModifiers::NONE, KeyCode::Enter),
+            Some(ReedlineEvent::Enter)
+        );
+    }
 
     #[test]
     fn completion_menu_passes_the_full_line_and_absolute_cursor() {

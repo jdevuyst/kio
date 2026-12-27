@@ -237,7 +237,7 @@ return 1.
 Options:
   --timings          Show elapsed time, reuse, waits and the slowest work.
   --timings=modules  Show what happened to each module.
-  --timings=macros   Show evaluations by macro and call site.
+  --timings=macros   Show evaluations by macro and call site. Kio′ has no macros.
   --linger[=DURATION]  Keep saved-file analysis in memory. Use 30s, 5m or 1h.
                        See {base}/docs/guides/settings.md.
   --ignore-warning KEYWORD  Hide this warning kind and exclude it from --deny-warnings; repeatable.
@@ -290,7 +290,7 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
         report.as_ref().map(|r| &r.recorder),
     );
     if let Some(report) = report {
-        report.print(&cwd);
+        report.print(&cwd, prime_only);
     }
     outcome
 }
@@ -777,7 +777,7 @@ pub struct LspAnalysis {
     pub position_index: crate::pass::typecheck_full::PositionIndex,
     /// Explicit selective aliases have source-local refactoring identities.
     pub(crate) import_aliases: crate::lsp::import_aliases::AliasIndex,
-    /// Canonical file path → slash module-path string.
+    /// Package source path → slash module-path string.
     /// Built from the lowered workspace's `Package::modules()` entries;
     /// the LSP hover / definition / references handlers use this to
     /// convert a URI into the module path key required by the index.
@@ -813,6 +813,9 @@ fn lsp_import_aliases(
             if cancel_token.is_cancelled() {
                 return None;
             }
+            if let Some(source) = sources.get(path) {
+                index.record_literals(module, source);
+            }
             if !surface_tokens.contains_key(path) {
                 continue;
             }
@@ -827,7 +830,7 @@ fn lsp_import_aliases(
             }
         }
     }
-    if providers.is_empty() {
+    if providers.is_empty() && !index.has_literals() {
         return Some(index);
     }
     for (package_key, package) in &parsed.packages {
@@ -853,6 +856,7 @@ fn lsp_import_aliases(
             }
         }
     }
+    index.sort_literal_uses();
     Some(index)
 }
 
@@ -898,6 +902,9 @@ fn lsp_surface_tokens(
             if cancel_token.is_cancelled() {
                 return None;
             }
+            // A focused call can target a provider whose body is not
+            // forced. Its parsed header already contains the pattern.
+            position_index.record_signature_patterns(path, cached_module);
             if only_files.is_some_and(|files| !files.contains(path)) {
                 continue;
             }
@@ -2292,17 +2299,13 @@ pub(crate) fn analyze_workspace_at_with_overlay_lsp_with_declarations(
                     let name = module_path_key(&module.path);
                     // Discovery precedes Package::build's path validation.
                     // A provider edge is usable only under its owning root.
-                    (package.root_dir.join(format!("{name}.kio")) == *path).then(|| {
-                        (
-                            std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()),
-                            name,
-                        )
-                    })
+                    (package.root_dir.join(format!("{name}.kio")) == *path)
+                        .then(|| (path.clone(), name))
                 })
             })
             .collect(),
     );
-    analyze_inspector(parsed_ws, cancel_token, user_macro_memos)
+    analyze_inspector(parsed_ws, cancel_token, user_macro_memos, None)
 }
 
 #[cfg(feature = "lsp")]
@@ -2314,8 +2317,23 @@ pub(crate) fn analyze_saved_session(
         parsed_ws,
         &crate::lsp::cancel::CancellationToken::new(),
         memos,
+        None,
     )
     .expect("a saved-file request has no cancellation source")
+}
+
+#[cfg(feature = "repl-core")]
+pub(crate) fn analyze_prompt(
+    parsed: package_collection::ParsedPackageCollection,
+    file: &Path,
+) -> Result<LspAnalysis, AnalysisFailure> {
+    analyze_inspector(
+        parsed,
+        &crate::lsp::cancel::CancellationToken::new(),
+        &LspUserMacroMemos::default(),
+        Some(file),
+    )
+    .expect("a prompt has no cancellation source")
 }
 
 #[cfg(all(feature = "surface", feature = "lsp"))]
@@ -2323,6 +2341,7 @@ fn analyze_inspector(
     parsed_ws: package_collection::ParsedPackageCollection,
     cancel_token: &crate::lsp::cancel::CancellationToken,
     user_macro_memos: &LspUserMacroMemos,
+    prompt: Option<&Path>,
 ) -> Option<Result<LspAnalysis, AnalysisFailure>> {
     use crate::ast::Lowered;
     use crate::pass::typecheck_full::check_normalized_package_collect_errors_with_scope_cancellable;
@@ -2405,7 +2424,10 @@ fn analyze_inspector(
         if cancel_token.is_cancelled() {
             return None;
         }
-        let normalized = crate::pass::alpha_normalize::normalize_package(&entry.package);
+        let inputs = prompt.and_then(|file| entry.package.prompt_inputs(file));
+        let normalized = crate::pass::alpha_normalize::normalize_package(
+            inputs.as_ref().unwrap_or(&entry.package),
+        );
         let typecheck_scope = user_macro_memos.scope_for(
             key,
             package_fingerprints
@@ -2643,7 +2665,9 @@ pub(crate) fn analyze_module_at_with_overlay_lsp_cancellable_with_memos(
         return None;
     }
 
-    let focus_canonical = std::fs::canonicalize(focus_file).unwrap_or_else(|_| focus_file.into());
+    let focus_path = crate::lsp::util::source_identity(focus_file)
+        .map(|p| p.path)
+        .unwrap_or_else(|_| focus_file.into());
     let cache_state = TypedCacheState::disabled(FullPipeline::CACHE_TAG);
     let mut lowered_workspace = PackageCollection {
         root: parsed_ws.root.clone(),
@@ -2679,9 +2703,7 @@ pub(crate) fn analyze_module_at_with_overlay_lsp_cancellable_with_memos(
             .as_ref()
             .map(|e| PackageName::new(e.package_name.clone()));
         for (file_path, module) in &parsed_pkg.modules {
-            if std::fs::canonicalize(file_path).unwrap_or_else(|_| file_path.clone())
-                == focus_canonical
-            {
+            if file_path == &focus_path {
                 target = Some((
                     key.clone(),
                     package_storage_module_path(module, package_name.as_ref()),
@@ -2956,9 +2978,9 @@ fn lsp_file_to_module<P: crate::ast::Phase>(
     let mut file_to_module = BTreeMap::new();
     for entry in workspace.packages.values() {
         for (module_path, mod_entry) in entry.package.modules() {
-            let file_path = std::fs::canonicalize(&mod_entry.file_path)
-                .unwrap_or_else(|_| mod_entry.file_path.clone());
-            file_to_module.insert(file_path, module_path.to_owned());
+            // Preserve the path that supplied the checked bytes. Following a
+            // source link here would disagree with the package and token maps.
+            file_to_module.insert(mod_entry.file_path.clone(), module_path.to_owned());
         }
     }
     file_to_module
@@ -3019,8 +3041,30 @@ pub fn analyze_root_typed_with_overlay(
     root: &Path,
     overlay: &package_collection::SourceOverlay,
 ) -> Result<RootTypedAnalysis, AnalysisFailure> {
+    analyze_typed_overlay(root, overlay, None)
+}
+
+#[cfg(feature = "repl-core")]
+pub(crate) fn analyze_prompt_expression(
+    root: &Path,
+    overlay: &package_collection::SourceOverlay,
+    file: &Path,
+) -> Result<RootTypedAnalysis, AnalysisFailure> {
+    analyze_typed_overlay(root, overlay, Some(file))
+}
+
+#[cfg(all(feature = "surface", feature = "lsp"))]
+struct LoweredOverlay {
+    workspace: PackageCollection<crate::ast::Lowered>,
+    sources: HashMap<PathBuf, String>,
+}
+
+#[cfg(all(feature = "surface", feature = "lsp"))]
+fn lower_typed_overlay(
+    root: &Path,
+    overlay: &package_collection::SourceOverlay,
+) -> Result<LoweredOverlay, AnalysisFailure> {
     use crate::ast::Lowered;
-    use crate::pass::typecheck_full::check_package_preserving_normalization_collect_errors;
 
     // Phase 1: walk + parse.
     let parsed_ws = match package_collection::walk_with_overlay(root, overlay) {
@@ -3069,18 +3113,116 @@ pub fn analyze_root_typed_with_overlay(
         };
         lowered.insert(key.clone(), lowered_pkg);
     }
-    let lowered_workspace = PackageCollection {
-        root: parsed_ws.root.clone(),
-        packages: lowered,
-    };
+    Ok(LoweredOverlay {
+        workspace: PackageCollection {
+            root: parsed_ws.root,
+            packages: lowered,
+        },
+        sources,
+    })
+}
 
-    // Phase 4: typecheck every package; the root package keeps both
-    // its substituted and validated `Package<Prime>` and its position
-    // index.
+#[cfg(all(test, feature = "repl-core"))]
+thread_local! {
+    pub(crate) static PROMPT_PACKAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The same lowered workspace and normalized root must travel with the
+/// focused result. A position index alone cannot authorize evaluation.
+#[cfg(feature = "repl-core")]
+pub(crate) struct PreparedExpression {
+    lowered: LoweredOverlay,
+    check: crate::pass::typecheck_full::FocusedCheck,
+}
+
+#[cfg(feature = "repl-core")]
+impl PreparedExpression {
+    pub(crate) fn finish(self, file: &Path) -> Result<RootTypedAnalysis, AnalysisFailure> {
+        finish_typed_overlay(self.lowered, Some(file), Some(self.check))
+    }
+}
+
+#[cfg(feature = "repl-core")]
+pub(crate) fn inspect_prompt_expression(
+    root: &Path,
+    overlay: &package_collection::SourceOverlay,
+    file: &Path,
+    wrapper: &str,
+) -> Option<
+    Result<
+        (
+            crate::pass::typecheck_full::PositionIndex,
+            PreparedExpression,
+        ),
+        AnalysisFailure,
+    >,
+> {
+    let lowered = match lower_typed_overlay(root, overlay) {
+        Ok(lowered) => lowered,
+        Err(error) => return Some(Err(error)),
+    };
+    let inputs = lowered.workspace.root_entry().package.prompt_inputs(file)?;
+    Some(
+        match crate::pass::typecheck_full::FocusedCheck::start(&inputs, file, wrapper)? {
+            Ok((index, check)) => Ok((index, PreparedExpression { lowered, check })),
+            Err(error) => Err(AnalysisFailure::from_error(
+                LocatedError::new(file.to_owned(), error),
+                lowered.sources,
+            )),
+        },
+    )
+}
+
+#[cfg(all(feature = "surface", feature = "lsp"))]
+fn analyze_typed_overlay(
+    root: &Path,
+    overlay: &package_collection::SourceOverlay,
+    prompt: Option<&Path>,
+) -> Result<RootTypedAnalysis, AnalysisFailure> {
+    finish_typed_overlay(
+        lower_typed_overlay(root, overlay)?,
+        prompt,
+        #[cfg(feature = "repl-core")]
+        None,
+    )
+}
+
+#[cfg(all(feature = "surface", feature = "lsp"))]
+fn finish_typed_overlay(
+    lowered: LoweredOverlay,
+    prompt: Option<&Path>,
+    #[cfg(feature = "repl-core")] mut focused: Option<crate::pass::typecheck_full::FocusedCheck>,
+) -> Result<RootTypedAnalysis, AnalysisFailure> {
+    use crate::pass::typecheck_full::check_package_preserving_normalization_collect_errors;
+
+    let LoweredOverlay {
+        workspace: lowered_workspace,
+        sources,
+    } = lowered;
+    #[cfg(all(test, feature = "repl-core"))]
+    PROMPT_PACKAGES.set(PROMPT_PACKAGES.get() + 1);
+    // Keep the fully validated package for evaluation and the original
+    // expression locations for tooling.
     let root_key = lowered_workspace.root.clone();
     let mut root_typed: Option<RootTypedAnalysis> = None;
     for (key, entry) in &lowered_workspace.packages {
-        let checked = match check_package_preserving_normalization_collect_errors(&entry.package) {
+        let check_entry = || {
+            let inputs = prompt.and_then(|file| entry.package.prompt_inputs(file));
+            check_package_preserving_normalization_collect_errors(
+                inputs.as_ref().unwrap_or(&entry.package),
+            )
+        };
+        #[cfg(feature = "repl-core")]
+        let checked_package = if *key == root_key {
+            focused
+                .take()
+                .map_or_else(check_entry, |check| check.finish())
+        } else {
+            check_entry()
+        };
+        #[cfg(not(feature = "repl-core"))]
+        let checked_package = check_entry();
+        let checked = match checked_package {
             Ok(checked) => checked,
             Err(errors) => {
                 return Err(AnalysisFailure::from_errors(errors, sources));
@@ -3171,6 +3313,18 @@ impl AnalysisFailure {
     }
 
     pub fn from_error(error: LocatedError, sources: HashMap<PathBuf, String>) -> Self {
+        #[cfg(all(feature = "lsp", feature = "surface"))]
+        let error = {
+            let mut located = error;
+            if let crate::error::Error::Parse(diag) = &located.error
+                && diag.requires_current_fixes()
+                && let Some(source) = sources.get(&located.file_path)
+                && let Some(fix) = crate::pass::rec_headers::parameter_fix(diag.span, source)
+            {
+                located.error = located.error.with_fix(fix);
+            }
+            located
+        };
         Self {
             errors: vec![error],
             sources: Box::new(sources),
@@ -7077,41 +7231,63 @@ pub fn bad() -> . { fail_user[.](()) }
         );
     }
 
+    #[cfg(all(feature = "surface", feature = "lsp"))]
+    fn collect_test_forces<T: Send, E: Send>(
+        targets: &[PackageModuleKey],
+        force: impl Fn(&PackageModuleKey) -> Result<T, E> + Send + Sync,
+    ) -> Vec<Result<T, E>> {
+        let cancel = crate::lsp::cancel::CancellationToken::new();
+        #[cfg(not(feature = "parallel"))]
+        let results = collect_cancellable_focused_forces(targets, &cancel, force);
+        #[cfg(feature = "parallel")]
+        let results = {
+            use std::sync::{Mutex, mpsc};
+            let (entered, first) = mpsc::channel();
+            let (ready, last) = mpsc::channel();
+            let first = Mutex::new(first);
+            let last = Mutex::new(last);
+            let timeout = std::time::Duration::from_secs(10);
+
+            // The first force remains active until the last force has a result.
+            // The second handshake proves overlap even if the last worker starts first.
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(2)
+                .build()
+                .expect("build focused-force test pool")
+                .install(|| {
+                    collect_cancellable_focused_forces(targets, &cancel, |target| {
+                        if target == &targets[0] {
+                            entered.send(()).unwrap();
+                            last.lock()
+                                .unwrap()
+                                .recv_timeout(timeout)
+                                .expect("last force did not overlap the first");
+                        }
+                        if Some(target) == targets.last() {
+                            first
+                                .lock()
+                                .unwrap()
+                                .recv_timeout(timeout)
+                                .expect("first force did not start");
+                            let result = force(target);
+                            ready.send(()).unwrap();
+                            return result;
+                        }
+                        force(target)
+                    })
+                })
+        };
+        results.expect("uncancelled collection should complete")
+    }
+
     #[cfg(all(feature = "surface", feature = "lsp", feature = "parallel"))]
     #[test]
     fn focused_force_collection_overlaps_work_and_preserves_input_order() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
+        let targets = ["a", "b", "c", "d"].map(PackageModuleKey::new);
+        let results = collect_test_forces(&targets, |target| {
+            Ok::<_, &'static str>(target.as_str().to_owned())
+        });
 
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(2)
-            .build()
-            .expect("build focused-force test pool");
-        let targets: Vec<_> = ["a", "b", "c", "d"]
-            .into_iter()
-            .map(PackageModuleKey::new)
-            .collect();
-        let cancel = crate::lsp::cancel::CancellationToken::new();
-        let active = AtomicUsize::new(0);
-        let max_active = AtomicUsize::new(0);
-
-        let results = pool
-            .install(|| {
-                collect_cancellable_focused_forces(&targets, &cancel, |target| {
-                    let now_active = active.fetch_add(1, Ordering::SeqCst) + 1;
-                    max_active.fetch_max(now_active, Ordering::SeqCst);
-                    std::thread::sleep(std::time::Duration::from_millis(
-                        if target.as_str() == "a" { 40 } else { 20 },
-                    ));
-                    active.fetch_sub(1, Ordering::SeqCst);
-                    Ok::<_, &'static str>(target.as_str().to_owned())
-                })
-            })
-            .expect("uncancelled collection should complete");
-
-        assert!(
-            max_active.load(Ordering::SeqCst) > 1,
-            "independent focused module forces should overlap"
-        );
         assert_eq!(
             results.into_iter().collect::<Result<Vec<_>, _>>(),
             Ok(vec![
@@ -7162,21 +7338,12 @@ pub fn bad() -> . { fail_user[.](()) }
     #[cfg(all(feature = "surface", feature = "lsp"))]
     #[test]
     fn focused_force_collection_keeps_first_error_in_input_order() {
-        let targets: Vec<_> = ["a", "b", "c"]
-            .into_iter()
-            .map(PackageModuleKey::new)
-            .collect();
-        let cancel = crate::lsp::cancel::CancellationToken::new();
-        let results =
-            collect_cancellable_focused_forces(&targets, &cancel, |target| match target.as_str() {
-                "a" => {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                    Err("first")
-                }
-                "b" => Err("second"),
-                _ => Ok(()),
-            })
-            .expect("uncancelled collection should complete");
+        let targets = ["a", "b", "c"].map(PackageModuleKey::new);
+        let results = collect_test_forces(&targets, |target| match target.as_str() {
+            "a" => Err("first"),
+            "c" => Err("second"),
+            _ => Ok(()),
+        });
 
         assert_eq!(
             results.into_iter().find_map(Result::err),

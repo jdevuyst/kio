@@ -15,33 +15,9 @@
 //! offers the same candidates; this module only renders that core's
 //! output into the reedline shapes.
 //!
-//! ## Inline hints — ghost-text prediction
-//!
-//! [`ReplHinter`] surfaces a fish-style ghost-text hint: as the user
-//! types `:t fac`, the predicted completion (`torial`) renders in dim
-//! text after the cursor; right-arrow / Tab accepts it, any other key
-//! dismisses it without touching the buffer. The hint reads the same
-//! [`NameSet`] and the same
-//! [`CompletionShape`](crate::repl_core::commands::CompletionShape)
-//! routing the completer consults — [`shape_for_position`] resolves what
-//! the cursor's argument position completes to, [`candidates_for_shape`]
-//! produces the prefix-matching candidate strings, and
-//! [`longest_common_completion`] reduces them to the suffix every
-//! candidate shares. Above
-//! [`HINT_MAX_CANDIDATES`] matches the shared suffix is tiny and noisy,
-//! so the hinter stays silent and lets the popup menu do the work.
-//!
-//! The hint pool is **strict prefix**, deliberately so even though the
-//! completion *menu* fuzzy-matches: ghost text from a fuzzy match is too
-//! speculative to render as a confident prediction the user accepts
-//! blind. The asymmetry — fuzzy completion menu, strict-prefix hints —
-//! is intentional.
-//!
-//! An incomplete input (an unclosed bracket — `:normalize if(true) {`)
-//! suppresses the hint. [`input_is_complete`] is the bracket-balance
-//! predicate; the multi-line session reuses it to drive the validator's
-//! continuation decision, so the two surfaces agree on what "complete"
-//! means.
+//! The terminal and browser share the prefix prediction in
+//! [`crate::repl_core::completion::Completion::inline_suffix`]. The
+//! terminal displays the shortcut separately from the insertable text.
 //!
 //! ## Live input highlighting
 //!
@@ -55,14 +31,11 @@ use std::sync::{Arc, Mutex};
 use reedline::{Completer, Highlighter, Hinter, Span, StyledText, Suggestion, Validator};
 use reedline::{History, ValidationResult};
 
-use crate::error::Error;
-use crate::pass::lexer::{TokenKind, lex};
-use crate::pass::parser::ExpressionParseContext;
-use crate::repl_core::commands::{CompletionShape, all_command_spellings};
-use crate::repl_core::completion::{
-    AstScopeProvider, Candidate, ScopeProvider, complete, expression_target, first_token,
-    shape_for_position, word_start,
-};
+use crate::pass::lexer::TokenKind;
+#[cfg(test)]
+use crate::pass::lexer::lex;
+use crate::repl_core::completion::{AstScopeProvider, Candidate, complete};
+use crate::repl_core::expr_query::input_is_complete;
 use crate::repl_core::highlight::{self, Palette};
 
 pub use crate::repl_core::completion::NameSet;
@@ -104,7 +77,7 @@ impl ReplCompleter {
     fn route(&self, line: &str, pos: usize) -> Vec<Suggestion> {
         let names = self.names.lock().expect("name-set mutex not poisoned");
         let provider = AstScopeProvider::new(&names);
-        let completion = complete(&names, &provider, line, pos);
+        let completion = complete(&names, &provider, line, pos).for_menu(line);
         let span = Span::new(completion.replace.start, completion.replace.end);
         completion
             .candidates
@@ -152,146 +125,7 @@ impl Highlighter for ReplHighlighter {
     }
 }
 
-/// The strict-prefix `:command` spellings (canonical names and short
-/// synonyms) that start with `word` — the value-level line-start pool the
-/// hinter consults. The completion *menu*'s command pool fuzzy-matches;
-/// the hint pool stays strict prefix (see the module docs).
-fn command_candidates(word: &str) -> Vec<String> {
-    all_command_spellings()
-        .into_iter()
-        .filter(|c| c.starts_with(word))
-        .collect()
-}
-
-/// The candidate **strings** a `shape`-position argument completes to,
-/// filtered to those starting with `prefix` — the strict-prefix,
-/// description-free sibling of the core's fuzzy candidate builders the
-/// hinter's ghost-text prediction consults.
-fn candidates_for_shape(
-    names: &NameSet,
-    shape: CompletionShape,
-    command: &str,
-    prefix: &str,
-) -> Vec<String> {
-    if matches!(shape, CompletionShape::None | CompletionShape::Expression) {
-        return Vec::new();
-    }
-    let line = format!(":{command} {prefix}");
-    complete(names, &AstScopeProvider::new(names), &line, line.len())
-        .candidates
-        .into_iter()
-        .map(|candidate| candidate.label)
-        .filter(|label| label.starts_with(prefix))
-        .collect()
-}
-
-/// The ghost-text suffix to predict after `word`, given the
-/// prefix-matched `candidates`:
-///
-/// - exactly one candidate → its suffix after `word`;
-/// - several candidates → the suffix every candidate shares past `word`
-///   (their longest common prefix, minus `word`), so accepting is always
-///   safe;
-/// - no candidate → the empty string.
-fn longest_common_completion(candidates: &[String], word: &str) -> String {
-    let Some((first, rest)) = candidates.split_first() else {
-        return String::new();
-    };
-    let mut common_len = first.len();
-    for cand in rest {
-        common_len = common_prefix_len(&first[..common_len], cand);
-    }
-    first[word.len()..common_len].to_owned()
-}
-
-/// The byte length of the longest common prefix of `a` and `b` that lands
-/// on a `char` boundary.
-fn common_prefix_len(a: &str, b: &str) -> usize {
-    a.bytes()
-        .zip(b.bytes())
-        .take_while(|(x, y)| x == y)
-        .count()
-        .min(a.len())
-        .min(b.len())
-}
-
-/// Whether `line` is a complete input — every structural bracket it opens
-/// is closed, and every string literal is
-/// terminated. The hinter suppresses its ghost text on an incomplete line,
-/// and the multi-line validator reports continuation on one, so the two
-/// surfaces agree on what "complete" means.
-///
-/// Reads the bracket characters off the lexer's token stream, so a closed
-/// string literal (one [`TokenKind::StrLit`] token) keeps any brackets
-/// *inside* it (`:normalize "foo {"`) out of the counter.
-///
-/// Source-local delimiter balance also works before a frame's binding or
-/// an incomplete expression's operator grammar can be resolved.
-///
-/// Lexer rejection splits two ways: an **unterminated string at end of
-/// input** (`:normalize "foo`) is *incomplete* (a closing quote would
-/// complete it); **any other lex rejection** is *complete* (there is no
-/// token stream to reason about, and the parser must get to surface the
-/// error).
-#[cfg(test)]
-pub(crate) fn input_is_complete(line: &str) -> bool {
-    input_is_complete_with_context(line, None)
-}
-
-pub(crate) fn input_is_complete_with_context(
-    line: &str,
-    _context: Option<&ExpressionParseContext>,
-) -> bool {
-    let tokens = match lex(line) {
-        Ok(tokens) => tokens,
-        Err(e) => return !is_unterminated_string_at_eof(&e),
-    };
-    let mut paren: i32 = 0;
-    let mut curly: i32 = 0;
-    let mut square: i32 = 0;
-    for tok in &tokens {
-        match &tok.kind {
-            TokenKind::LParen => paren += 1,
-            TokenKind::RParen => paren -= 1,
-            TokenKind::LBrace => curly += 1,
-            TokenKind::RBrace => curly -= 1,
-            TokenKind::SymbolRun(run) if run == "[" => square += 1,
-            TokenKind::SymbolRun(run) if run == "]" => square -= 1,
-            _ => {}
-        }
-    }
-    paren <= 0 && square <= 0 && curly <= 0
-}
-
-/// Whether a lexer [`Error`] is the *unterminated-string-at-end-of-input*
-/// case — a string literal opened but not yet closed, with no intervening
-/// newline. That input is *incomplete*: a closing quote would complete
-/// it.
-///
-/// The lexer raises two distinct unterminated-string messages: a plain
-/// `"unterminated string literal"` when input runs out mid-literal (the
-/// continuation case), and `"unterminated string literal (newline)"` when
-/// a raw newline breaks the literal (a hard error no continuation fixes).
-/// Only the former is a continuation; distinguishing them on the message
-/// keeps this predicate from stranding the user in a string they can
-/// never close.
-fn is_unterminated_string_at_eof(error: &Error) -> bool {
-    let (_, message) = error.diag();
-    message == "unterminated string literal"
-}
-
-/// The maximum number of prefix-matching candidates for which the hinter
-/// predicts ghost text. Above this the longest common suffix is usually
-/// empty or a single character — too little signal to render as a
-/// confident prediction — so the hinter stays silent and lets the popup
-/// completion menu present the full set.
-const HINT_MAX_CANDIDATES: usize = 5;
-
-/// The reedline [`Hinter`] for the REPL: a fish-style ghost-text
-/// predictor. As the user types in a command-argument position, the
-/// hinter offers the suffix the typed word would gain from the agreed-on
-/// completion, rendered in dim text after the cursor; right-arrow / Tab
-/// accepts it.
+/// Show a dim continuation. Right and Tab accept it. Tab opens the menu when a choice remains.
 pub struct ReplHinter {
     names: Arc<Mutex<NameSet>>,
     /// The unformatted hint computed by the last [`Hinter::handle`] call
@@ -309,100 +143,124 @@ impl ReplHinter {
         }
     }
 
-    /// Recompute the ghost-text hint for the cursor at `pos` in `line`,
-    /// independent of reedline's `&mut self` / history / colouring — the
-    /// pure decision the unit tests pin. Returns the unformatted suffix
-    /// to predict (empty for "no hint").
-    ///
-    /// The pool mirrors the completer's routing so the two stay in
-    /// lockstep, but stays strict-prefix (a fuzzy match is too speculative
-    /// to render as ghost text): the `:command` table at line start,
-    /// [`candidates_for_shape`] in a command argument, and the in-scope
-    /// identifiers at an expression position (a bare line or a
-    /// `:normalize` argument).
-    fn predict(&self, line: &str, pos: usize) -> String {
-        let shape = shape_for_position(line);
-        let declaration = matches!(
-            shape,
-            CompletionShape::NameFqnOrOp | CompletionShape::NameFqnOpOrBuiltin
-        );
-        let context = self
-            .names
-            .lock()
-            .expect("name-set mutex not poisoned")
-            .expression_parse_context
-            .clone();
-        if !declaration && !input_is_complete_with_context(line, context.as_deref()) {
-            return String::new();
-        }
-        let trimmed = line.trim_start();
-        if trimmed.is_empty() {
-            return String::new();
+    fn predict(&self, line: &str, pos: usize) -> Option<String> {
+        if pos != line.len() || line.trim().is_empty() {
+            return None;
         }
         let names = self.names.lock().expect("name-set mutex not poisoned");
-        if !trimmed.starts_with(':') {
-            return identifier_hint(&names, line, pos);
+        complete(&names, &AstScopeProvider::new(&names), line, pos)
+            .inline_suffix(line, pos)
+            .map(str::to_owned)
+    }
+}
+
+/// Supply just the missing delimiters for the parser, retaining every
+/// written byte. The placeholder represents the argument being started.
+fn call_prefix(prefix: &str) -> Option<(String, u32)> {
+    use crate::pass::tree_skeleton::{GroupKind, SkeletonNode};
+    let file = crate::pass::parser::lex_and_build(prefix).ok()?;
+    if file
+        .trailing_trivia
+        .last()
+        .is_some_and(|t| !matches!(t, crate::pass::lexer::Trivia::Newline))
+    {
+        return None;
+    }
+    let mut nodes = file.children.as_slice();
+    let mut closers = Vec::new();
+    let mut paren = None;
+    while let Some(SkeletonNode::Group {
+        open,
+        kind,
+        children,
+        close: None,
+        ..
+    }) = nodes.last()
+    {
+        paren = (*kind == GroupKind::Paren).then_some(open.span.start);
+        closers.push(match kind {
+            GroupKind::Paren => ')',
+            GroupKind::Brace => '}',
+            GroupKind::Square => ']',
+        });
+        nodes = children;
+    }
+    let open = paren?;
+    let mut text = prefix.to_owned();
+    if nodes.is_empty()
+        || matches!(nodes.last(), Some(SkeletonNode::Leaf(t)) if t.kind == TokenKind::Comma)
+    {
+        text.push_str("()");
+    }
+    text.extend(closers.into_iter().rev());
+    Some((text, open))
+}
+
+fn call_hint(names: &NameSet, line: &str, pos: usize, color: bool) -> Option<String> {
+    use crate::pass::parser::{KeywordRole, probe_prompt, probe_tooling};
+
+    let start = crate::repl_core::completion::expression_input_start(line)?;
+    let prefix = line.get(start..pos)?;
+    let (text, open) = call_prefix(prefix)?;
+    let cursor = Some(prefix.len() as u32);
+    let context = names.expression_parse_context.as_deref();
+    let inspect = |source| {
+        if start == 0 {
+            probe_prompt(source, cursor, context)
+        } else {
+            probe_tooling(source, None, cursor, context)
         }
-        if declaration && line[..pos].contains(char::is_whitespace) {
-            let completion = complete(&names, &AstScopeProvider::new(&names), line, pos);
-            let prefix = &line[completion.replace.start..pos];
-            return hint_from(
-                completion
-                    .candidates
-                    .into_iter()
-                    .map(|candidate| candidate.label)
-                    .filter(|label| label.starts_with(prefix))
-                    .collect(),
-                prefix,
-            );
-        }
-        let word_start = word_start(line, pos);
-        let word = &line[word_start..pos];
-        if word.is_empty() {
-            return String::new();
-        }
-        if word_start == 0 {
-            return hint_from(command_candidates(word), word);
-        }
-        if shape == CompletionShape::Expression {
-            return identifier_hint(&names, line, pos);
-        }
-        hint_from(
-            candidates_for_shape(&names, shape, first_token(line), word),
-            word,
+    };
+    let mut statement;
+    let mut probe = inspect(text.as_str());
+    // A let initializer needs a following statement, even in a function
+    // body. Supply it only at the end or a brace added for display.
+    if let Some(at) = probe
+        .parse_error
+        .as_ref()
+        .map(|e| e.diag().0.start as usize)
+        && at >= prefix.len()
+        && (at == text.len() || text.as_bytes().get(at) == Some(&b'}'))
+        && probe.facts.keywords.iter().any(|keyword| {
+            keyword.role == KeywordRole::Declaration
+                && prefix.get(keyword.span.start as usize..keyword.span.end as usize) == Some("let")
+        })
+    {
+        statement = text.clone();
+        statement.insert_str(at, "\n;\n()");
+        probe = inspect(statement.as_str());
+    }
+    let hint = crate::lsp::signature_help::prompt_signature(
+        &probe,
+        open,
+        names.expression_module.as_deref(),
+        &|name| names.expression_provider(name),
+        &names.expression_values,
+        |head| AstScopeProvider::new(names).call_signature(probe.source, head, start == 0),
+    )?;
+    let label = hint.signature.label.as_str();
+    let Some(active) = hint.active else {
+        return Some(if color {
+            format!("  {}", nu_ansi_term::Style::new().dimmed().paint(label))
+        } else {
+            format!("  {label}")
+        });
+    };
+    let before = &label[..active.start];
+    let after = &label[active.end..];
+    let param = &label[active];
+    Some(if color {
+        let faint = nu_ansi_term::Style::new().dimmed();
+        let focus = nu_ansi_term::Style::new().bold().underline();
+        format!(
+            "  {}{}{}",
+            faint.paint(before),
+            focus.paint(param),
+            faint.paint(after)
         )
-    }
-}
-
-/// The strict-prefix ghost-text hint for the in-scope identifier under
-/// the cursor at `pos` — the expression-position sibling of the
-/// command-argument hint pool, drawn through the same
-/// [`AstScopeProvider`] the completer uses.
-fn identifier_hint(names: &NameSet, line: &str, pos: usize) -> String {
-    let provider = AstScopeProvider::new(names);
-    let (expr_start, rel_cursor, replace) = expression_target(line, pos);
-    let prefix = &line[replace];
-    if prefix.is_empty() {
-        return String::new();
-    }
-    let labels: Vec<String> = provider
-        .in_scope(&line[expr_start..], rel_cursor)
-        .into_iter()
-        .filter(|candidate| candidate.label.starts_with(prefix))
-        .map(|candidate| candidate.label)
-        .collect();
-    hint_from(labels, prefix)
-}
-
-/// The ghost-text suffix for `word` given its strict-prefix-matching
-/// `candidates`: the suffix every candidate shares past `word`, or
-/// nothing when there are no candidates or too many to predict
-/// confidently.
-fn hint_from(candidates: Vec<String>, word: &str) -> String {
-    if candidates.is_empty() || candidates.len() > HINT_MAX_CANDIDATES {
-        return String::new();
-    }
-    longest_common_completion(&candidates, word)
+    } else {
+        format!("  {before}⟨{param}⟩{after}")
+    })
 }
 
 impl Hinter for ReplHinter {
@@ -414,14 +272,35 @@ impl Hinter for ReplHinter {
         use_ansi_coloring: bool,
         _cwd: &str,
     ) -> String {
-        self.current_hint = self.predict(line, pos);
-        if use_ansi_coloring && !self.current_hint.is_empty() {
-            nu_ansi_term::Style::new()
-                .dimmed()
-                .paint(&self.current_hint)
-                .to_string()
+        let hint = self.predict(line, pos);
+        let offer_menu = hint.is_some();
+        self.current_hint = hint.unwrap_or_default();
+        // Signature help is display-only. Never put it in the insertion
+        // buffer consumed by complete_hint or next_hint_token.
+        if self.current_hint.is_empty()
+            && line.get(..pos).is_some_and(|s| s.contains('('))
+            && let Some(hint) = call_hint(
+                &self.names.lock().expect("name-set mutex not poisoned"),
+                line,
+                pos,
+                use_ansi_coloring,
+            )
+        {
+            return hint;
+        }
+
+        if !offer_menu {
+            return String::new();
+        }
+        let shown = if self.current_hint.is_empty() {
+            "  [Tab for completions]".to_owned()
         } else {
-            self.current_hint.clone()
+            format!("{}  [Tab to complete]", self.current_hint)
+        };
+        if use_ansi_coloring {
+            nu_ansi_term::Style::new().dimmed().paint(shown).to_string()
+        } else {
+            shown
         }
     }
 
@@ -449,25 +328,11 @@ impl Hinter for ReplHinter {
 /// balanced brackets, so it reports complete and submits on the first
 /// `Enter`; only a command whose argument genuinely opens a bracket —
 /// `:normalize if(true) {` — continues.
-pub struct ReplValidator {
-    names: Arc<Mutex<NameSet>>,
-}
-
-impl ReplValidator {
-    pub fn new(names: Arc<Mutex<NameSet>>) -> Self {
-        Self { names }
-    }
-}
+pub struct ReplValidator;
 
 impl Validator for ReplValidator {
     fn validate(&self, line: &str) -> ValidationResult {
-        let context = self
-            .names
-            .lock()
-            .expect("name-set mutex not poisoned")
-            .expression_parse_context
-            .clone();
-        if input_is_complete_with_context(line, context.as_deref()) {
+        if input_is_complete(line) {
             ValidationResult::Complete
         } else {
             ValidationResult::Incomplete
@@ -645,7 +510,14 @@ mod tests {
             "expected a coloured segment: {:?}",
             styled.buffer
         );
-        let ordinary = hl.highlight("fn x", 0);
+        let declaration = hl.highlight("fn x", 0);
+        assert!(
+            declaration
+                .buffer
+                .iter()
+                .any(|(style, text)| text == "fn" && *style != nu_ansi_term::Style::new())
+        );
+        let ordinary = hl.highlight("fn", 0);
         assert!(
             ordinary
                 .buffer
@@ -658,7 +530,7 @@ mod tests {
                 .iter()
                 .map(|(_, text)| text.as_str())
                 .collect::<String>(),
-            "fn x"
+            "fn"
         );
         let joined: String = styled.buffer.iter().map(|(_, s)| s.as_str()).collect();
         assert_eq!(joined, "scope { () }");
@@ -756,27 +628,11 @@ mod tests {
     }
 
     fn hint_for(hinter: &ReplHinter, line: &str) -> String {
-        hinter.predict(line, line.len())
+        hinter.predict(line, line.len()).unwrap_or_default()
     }
 
     fn validates_complete(line: &str) -> bool {
-        let validator = ReplValidator::new(Arc::new(Mutex::new(NameSet::default())));
-        matches!(validator.validate(line), ValidationResult::Complete)
-    }
-
-    fn validates_complete_with_context(line: &str, context: ExpressionParseContext) -> bool {
-        let names = NameSet {
-            expression_parse_context: Some(Arc::new(context)),
-            ..NameSet::default()
-        };
-        let validator = ReplValidator::new(Arc::new(Mutex::new(names)));
-        matches!(validator.validate(line), ValidationResult::Complete)
-    }
-
-    fn local_expression_context(module_src: &str) -> ExpressionParseContext {
-        let module = crate::pass::parser::parse(module_src).expect("parse context module");
-        crate::pass::parser::expression_parse_context(&module)
-            .expect("build expression parse context")
+        matches!(ReplValidator.validate(line), ValidationResult::Complete)
     }
 
     fn imported_bracket_operator_names() -> NameSet {
@@ -878,25 +734,9 @@ mod tests {
 
     #[test]
     fn validator_square_balance_is_independent_of_operator_context() {
-        let plus = local_expression_context(
-            "mod x; fn add(a: A, b: A) -> A { a } op _ + _ { impl add; };",
-        );
-        assert!(!validates_complete_with_context(":t value + .[A", plus,));
-
-        let dollar = local_expression_context(
-            "mod x; fn apply(a: A, b: A) -> A { a } op _ $ _ { impl apply; };",
-        );
-        assert!(!validates_complete(":t lhs $ .[A"));
-        assert!(!validates_complete_with_context(":t lhs $ .[A", dollar,));
-    }
-
-    #[test]
-    fn validator_uses_imported_operator_context_from_session_names() {
-        let validator = ReplValidator::new(Arc::new(Mutex::new(imported_bracket_operator_names())));
-        assert!(matches!(
-            validator.validate(":t [* .[A"),
-            ValidationResult::Incomplete
-        ));
+        for line in [":t value + .[A", ":t lhs $ .[A", ":t [* .[A"] {
+            assert!(!validates_complete(line), "{line}");
+        }
     }
 
     #[test]
@@ -1172,7 +1012,7 @@ mod tests {
         };
         let mut hinter = hinter_with(set);
         let shown = handle_no_color(&mut hinter, ":t fac");
-        assert_eq!(shown, "torial");
+        assert_eq!(shown, "torial  [Tab to complete]");
         assert_eq!(hinter.complete_hint(), "torial");
         assert_eq!(hinter.next_hint_token(), "torial");
     }
@@ -1210,6 +1050,278 @@ mod tests {
         reedline::FileBackedHistory::new(10).expect("in-memory history")
     }
 
+    fn call_hinter() -> ReplHinter {
+        let root = std::path::PathBuf::from("/kio-repl-tests/signature");
+        let files = std::collections::BTreeMap::from([
+            (
+                root.join("demo.pkg.kio"),
+                "pkg demo; bridge { demo/**; }".to_owned(),
+            ),
+            (
+                root.join("demo/helpers.kio"),
+                "mod demo/helpers; pub fn pick(first: ., second: .) { first }".to_owned(),
+            ),
+            (
+                root.join("demo/main.kio"),
+                "mod demo/main; import demo/helpers as h; import demo/helpers { fn pick as select }
+              fn pair(left: ., right: .) { left }
+              fn triple(first: ., middle: ., last: .) -> . { first }
+              fn packed(value: . & .) -> . & . { value }
+              fn tail(x: ., rest: . & .) { x }
+              fn both(x: . & ., rest: . & .) -> . & . { x }
+              type { Box: . { mk; get; }; };
+              type Alias = Box;
+              fn mk(channel: ., code: .) { channel }
+              fn pattern((left: ., right: .), more: .) { left }
+              fn named(item: (left: ., right: .), more: .) { right }
+              host fn linked[A](value: A, fallback: A) -> A;
+              pub(demo) fn scoped(one: ., two: .) { one }
+              fn noted(first: . // note
+                  , second: .) { first }
+              fn units() -> . & . { ((), ()) }
+              fn longer(first_long_symbol_for_head: ., second_long_symbol_for_body: ., third_long_symbol_for_tail: ., fourth_long_symbol_for_very_last: .) { fourth_long_symbol_for_very_last }
+              fn chain(a: ., b: .)(c: .) -> . { c }
+              fn staged[A](x:A)[B](y:B) -> B { y }
+              fn nested(point: . & ., next: .) { next }"
+                    .to_owned(),
+            ),
+        ]);
+        let mut session = crate::repl_core::session::Session::new_in_memory(root, files);
+        let entered = crate::repl_core::commands::Command::Enter("demo/main".to_owned()).run(
+            &mut session,
+            &mut crate::repl_core::Prompt::default(),
+            crate::repl_core::highlight::Palette::plain(),
+        );
+        assert!(
+            entered.output.contains("entered demo/main"),
+            "{}",
+            entered.output
+        );
+        hinter_with(NameSet::from_session(&session))
+    }
+
+    #[test]
+    fn call_hints_highlight_arguments_without_committing_display_text() {
+        let mut hinter = call_hinter();
+        for (line, label) in [
+            ("pair(", "⟨left: .⟩"),
+            ("longer(", "⟨first_long_symbol_for_head: .⟩"),
+            (
+                "longer((), (), (), ",
+                "⟨fourth_long_symbol_for_very_last: .⟩",
+            ),
+            ("().>chain(())(", "⟨c: .⟩"),
+            ("pair((), ", "⟨right: .⟩"),
+            ("pair // note\n((), ", "⟨right: .⟩"),
+            ("fn examine(input: .) { pair(input, ", "⟨right: .⟩"),
+            ("let selected = pair((), ", "⟨right: .⟩"),
+            ("fn examine(input: .) { let v = pair(input, ", "⟨right: .⟩"),
+            (".() { let v = pair((), ", "⟨right: .⟩"),
+            (":t .() { let v = pair((), ", "⟨right: .⟩"),
+            ("scoped(", "⟨one: .⟩"),
+            ("scoped((), ", "⟨two: .⟩"),
+            ("noted((), ", "⟨second: .⟩"),
+            (":norm pair((), pair(", "⟨left: .⟩"),
+            ("pair(pair((),()),", "⟨right: .⟩"),
+            ("pair(\"a,b\", ", "⟨right: .⟩"),
+            ("staged[.](())[.](", "⟨y: B⟩"),
+            ("nested(((),()), ", "⟨next: .⟩"),
+            ("select((), ", "⟨second: .⟩"),
+            ("h.pick(", "⟨first: .⟩"),
+            ("().>pair(", "⟨right: .⟩"),
+            ("().>>pair(", "⟨left: .⟩"),
+            ("pair((), // argument\n ", "⟨right: .⟩"),
+            ("pair(\"λ,α\", ", "⟨right: .⟩"),
+        ] {
+            let shown = handle_no_color(&mut hinter, line);
+            assert!(shown.contains(label), "{line} gave {shown:?}");
+            assert_eq!(hinter.complete_hint(), "");
+            assert_eq!(hinter.next_hint_token(), "");
+        }
+        let painted = hinter.handle("pair(", 5, &hinter_history(), true, "");
+        assert!(
+            painted.contains("\x1b[") && painted.contains("left: ."),
+            "{painted:?}"
+        );
+        assert!(hinter.complete_hint().is_empty());
+    }
+
+    #[test]
+    fn call_hints_compact_wrapped_parameters_and_stop_at_the_closer() {
+        let mut hinter = call_hinter();
+        assert_eq!(
+            handle_no_color(&mut hinter, "noted((), "),
+            "  fn noted(first: ., ⟨second: .⟩)"
+        );
+        assert_eq!(
+            handle_no_color(&mut hinter, "units("),
+            "  fn units() -> . & ."
+        );
+        assert_eq!(hinter.complete_hint(), "");
+        assert_eq!(hinter.next_hint_token(), "");
+        assert_eq!(handle_no_color(&mut hinter, "units()"), "");
+        assert_eq!(handle_no_color(&mut hinter, "units((), "), "");
+    }
+
+    #[test]
+    fn call_hints_follow_the_selected_declaration_and_its_parameter_groups() {
+        let mut hinter = call_hinter();
+        for (input, expected) in [
+            ("mk(", "fn mk(⟨channel: .⟩, code: .)"),
+            ("pattern(", "fn pattern(⟨(left: ., right: .)⟩, more: .)"),
+            (
+                "pattern(((), ()), ",
+                "fn pattern((left: ., right: .), ⟨more: .⟩)",
+            ),
+            ("named(", "fn named(⟨item: (left: ., right: .)⟩, more: .)"),
+            (
+                "linked[.](",
+                "host fn linked[A](⟨value: A⟩, fallback: A) -> A;",
+            ),
+        ] {
+            assert_eq!(
+                handle_no_color(&mut hinter, input).trim(),
+                expected,
+                "{input}"
+            );
+        }
+        for input in ["Box.mk(", "Alias.mk("] {
+            let hint = handle_no_color(&mut hinter, input);
+            assert!(
+                !hint.contains("channel"),
+                "{input} borrowed the free function: {hint}"
+            );
+        }
+    }
+
+    #[test]
+    fn call_hints_do_not_assign_a_product_tail_to_one_parameter() {
+        let mut hinter = call_hinter();
+        for input in [
+            ".(rest: . & .) { triple((), rest",
+            "fn grouped(rest: . & .) { triple((), rest",
+            "triple((), units()",
+            "triple((), unknown",
+            "().>triple(unknown",
+        ] {
+            let shown = handle_no_color(&mut hinter, input);
+            assert!(shown.contains("triple("), "{input} gave {shown:?}");
+            assert!(!shown.contains('⟨'), "{input} gave {shown:?}");
+            assert_eq!(hinter.complete_hint(), "");
+        }
+        for (input, expected) in [
+            ("triple((), ", "⟨middle: .⟩"),
+            ("triple((), ()", "⟨middle: .⟩"),
+            ("().>triple(", "⟨middle: .⟩"),
+            ("().>>triple(", "⟨first: .⟩"),
+            (".(value: .) { triple((), value", "⟨middle: .⟩"),
+            ("fn separate(value: .) { triple((), value", "⟨middle: .⟩"),
+            ("triple((), triple((), (), ())", "⟨middle: .⟩"),
+            ("triple((), (), unknown", "⟨last: .⟩"),
+            ("().>>triple((), unknown", "⟨middle: .⟩"),
+            ("packed((), ", "⟨value: . & .⟩"),
+            ("tail((), (), ", "⟨rest: . & .⟩"),
+            ("both(((), ()), (), ", "⟨rest: . & .⟩"),
+            ("().>tail((), ", "⟨rest: . & .⟩"),
+        ] {
+            let shown = handle_no_color(&mut hinter, input);
+            assert!(shown.contains(expected), "{input} gave {shown:?}");
+        }
+    }
+
+    #[test]
+    fn call_hints_follow_temporary_imports_and_scratch() {
+        use crate::repl_core::{Prompt, commands::parse_command, session::Session};
+        let root = std::path::PathBuf::from("/kio-repl-tests/signature-visit");
+        let files = std::collections::BTreeMap::from([
+            (
+                root.join("demo.pkg.kio"),
+                "pkg demo; bridge { demo/**; }".to_owned(),
+            ),
+            (
+                root.join("demo/helpers.kio"),
+                "mod demo/helpers; pub fn pick(first: ., second: .) { first }".to_owned(),
+            ),
+            (root.join("demo/main.kio"), "mod demo/main;".to_owned()),
+        ]);
+        let mut session = Session::new_in_memory(root, files);
+        session
+            .refresh()
+            .unwrap_or_else(|e| panic!("{}", e.primary_error().error.diag().1));
+        let mut prompt = Prompt::default();
+        for input in [
+            "fn alpha(one: ., two: .) { one }",
+            "let beta = (((), ()), ());",
+            "let duo = ((), ());",
+            "let single = ();",
+            ":enter demo/main",
+            "import demo/helpers as z;",
+            "import __scratch__ as s;",
+        ] {
+            let response =
+                parse_command(input)
+                    .unwrap()
+                    .run(&mut session, &mut prompt, Palette::plain());
+            assert!(
+                !response.output.contains("error"),
+                "{input}: {}",
+                response.output
+            );
+        }
+        let mut hinter = hinter_with(NameSet::from_session(prompt.scope(&session)));
+        for (input, active) in [("z.pick(", "⟨first: .⟩"), ("s.alpha((), ", "⟨two: .⟩")] {
+            let hint = handle_no_color(&mut hinter, input);
+            assert!(hint.contains(active), "{input} gave {hint:?}");
+        }
+        assert!(!handle_no_color(&mut hinter, "s.beta(").contains('⟨'));
+        let grouped = handle_no_color(&mut hinter, "s.alpha(s.duo");
+        assert!(
+            grouped.contains("alpha(") && !grouped.contains('⟨'),
+            "{grouped}"
+        );
+        assert!(handle_no_color(&mut hinter, "s.alpha(s.single").contains("⟨one: .⟩"));
+        parse_command(":leave")
+            .unwrap()
+            .run(&mut session, &mut prompt, Palette::plain());
+        let mut hinter = hinter_with(NameSet::from_session(prompt.scope(&session)));
+        assert!(!handle_no_color(&mut hinter, "beta(").contains('⟨'));
+        assert!(handle_no_color(&mut hinter, "alpha(").contains("⟨one: .⟩"));
+        let grouped = handle_no_color(&mut hinter, "alpha(duo");
+        assert!(
+            grouped.contains("alpha(") && !grouped.contains('⟨'),
+            "{grouped}"
+        );
+        assert!(handle_no_color(&mut hinter, "alpha(single").contains("⟨one: .⟩"));
+        assert!(!handle_no_color(&mut hinter, "z.pick(").contains('⟨'));
+    }
+
+    #[test]
+    fn call_hints_respect_scope_and_input_boundaries() {
+        let mut hinter = call_hinter();
+        for line in [
+            ":source pair(",
+            "missing(",
+            "pair((),())",
+            "pair((), // pair(",
+            "pair(((), ",
+            "pair(((), ()",
+            "pair(((), ())",
+            ".(pair:. -> .) { pair(",
+            "fn shadow(pair: . -> .) { pair(",
+            ":norm fn examine(input: .) { pair(",
+            "let pair = .(pair: . -> .) { pair(",
+            "\"pair(",
+            "pair(/*",
+            "pair((), (), ",
+            "packed((), (), ",
+            "tail((), (), (), ",
+            "nested(((), ()), (), ",
+        ] {
+            let hint = handle_no_color(&mut hinter, line);
+            assert!(!hint.contains('⟨'), "{line} gave {hint:?}");
+        }
+    }
+
     /// Drive `Hinter::handle` with colour off and return the shown hint.
     fn handle_no_color(hinter: &mut ReplHinter, line: &str) -> String {
         let history = hinter_history();
@@ -1221,8 +1333,19 @@ mod tests {
         // The completion *menu* fuzzy-matches (`:srce` finds `:source`),
         // but the hinter's strict-prefix pool does not — the asymmetry is
         // intentional.
-        assert!(command_candidates(":srce").is_empty());
-        assert!(command_candidates(":en").contains(&":enter".to_owned()));
+        let hinter = hinter_with(NameSet::default());
+        assert_eq!(hint_for(&hinter, ":srce"), "");
+        assert_eq!(hint_for(&hinter, ":en"), "ter");
+    }
+
+    #[test]
+    fn menu_cue_is_display_only_even_without_a_shared_suffix() {
+        let mut hinter = hinter_with(NameSet::default());
+        assert_eq!(handle_no_color(&mut hinter, ":"), "  [Tab for completions]");
+        assert_eq!(hinter.complete_hint(), "");
+        assert_eq!(hinter.next_hint_token(), "");
+        assert_eq!(handle_no_color(&mut hinter, ""), "");
+        assert_eq!(handle_no_color(&mut hinter, "  "), "");
     }
 
     #[test]
@@ -1275,27 +1398,12 @@ mod tests {
     #[test]
     fn is_unterminated_string_at_eof_distinguishes_lex_errors() {
         let eof = lex("\"foo").expect_err("unterminated string at EOF errors");
-        assert!(is_unterminated_string_at_eof(&eof));
+        assert!(eof.is_unterminated_string_at_eof());
+        let (span, message) = eof.diag();
+        assert!(!crate::error::Error::parse(span, message).is_unterminated_string_at_eof());
         let nl = lex("\"foo\nbar").expect_err("newline-broken string errors");
-        assert!(!is_unterminated_string_at_eof(&nl));
+        assert!(!nl.is_unterminated_string_at_eof());
         let other = lex("\x07").expect_err("control byte errors");
-        assert!(!is_unterminated_string_at_eof(&other));
-    }
-
-    #[test]
-    fn longest_common_completion_handles_each_arity() {
-        assert_eq!(longest_common_completion(&[], "fac"), "");
-        assert_eq!(
-            longest_common_completion(&["factorial".to_owned()], "fac"),
-            "torial"
-        );
-        assert_eq!(
-            longest_common_completion(&["add_i32".to_owned(), "add_f32".to_owned()], "add_"),
-            ""
-        );
-        assert_eq!(
-            longest_common_completion(&["fold_left".to_owned(), "fold_right".to_owned()], "fo"),
-            "ld_"
-        );
+        assert!(!other.is_unterminated_string_at_eof());
     }
 }

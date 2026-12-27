@@ -77,7 +77,7 @@ Get the Kio editor extension from the [Visual Studio Marketplace](https://market
 - **`kio sig`** — versioned contract-surface changelog: records a package's host/export interface, classifies a change as compatible or breaking before it ships, and gates CI.
 - **Language server** — LSP implementation with hover, goto, references, completion, symbols, formatting, semantic tokens, rename.
 - **Editor support** — tree-sitter grammar, VS Code extension, TextMate grammar.
-- **REPL** — module inspector with syntax highlighting, completions, inline hints, fuzzy matching, multi-line input, and introspection commands.
+- **REPL** — define functions, evaluate expressions and inspect modules. Features include automatic reloading, syntax highlighting, fuzzy completion, inline hints and multiline input.
 - **Kiodoc** — doc generator with validated embedded Kio snippets.
 
 ## Documentation

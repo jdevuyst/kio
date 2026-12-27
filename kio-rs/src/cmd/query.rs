@@ -2,6 +2,7 @@
 //! translate between terminal coordinates and LSP positions at the edge.
 use super::linger::Linger;
 use crate::{
+    diagnostic::printable,
     exit_code::ExitCode,
     lsp::{
         self,
@@ -41,9 +42,12 @@ Options:
 Example:
   kio query definition orders.kio 12:8
 
-Exit codes: 0 for a completed query, including an empty result, 2 for invalid
-arguments, or the check's exit code for a failed analysis.
-See {base}/specs/cli.md#kio-query and {base}/specs/exit-codes.md.";
+Exit codes (per {base}/specs/exit-codes.md): 0 for a completed query,
+including an empty result. An invalid operation, file or position returns 2.
+A failed check returns its own status, including 11–16 for source errors,
+20 for bridge errors and 30 for dependency errors. Internal errors return 1.
+
+See {base}/specs/cli.md#kio-query for full command behavior.";
 
 pub(crate) fn run(args: &[String]) -> ExitCode {
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
@@ -129,43 +133,45 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     };
     match result.filter(|s| !s.is_empty()) {
         Some(text) => {
-            let text = printable(&text);
-            if crate::diagnostic::ColorMode::for_stdout() == crate::diagnostic::ColorMode::Always {
-                for row in text.lines() {
-                    let (lead, rest) = row.split_once("  ").unwrap_or((row, ""));
-                    if matches!(op.as_str(), "completion" | "definition" | "references")
-                        && !rest.is_empty()
-                    {
-                        println!("\x1b[1;36m{lead}\x1b[0m  {rest}");
-                    } else {
-                        println!(
-                            "{}",
-                            crate::diagnostic::style_inline_code(
-                                row,
-                                crate::diagnostic::ColorMode::Always
-                            )
-                        );
-                    }
-                }
-            } else {
-                println!("{text}");
-            }
+            println!(
+                "{}",
+                display_result(op, &text, crate::diagnostic::ColorMode::for_stdout())
+            );
         }
         None => println!("No {op} result at {}:{at}.", report_path(file)),
     }
     ExitCode::Success
 }
 
-pub(crate) fn printable(text: &str) -> String {
-    text.chars()
-        .map(|ch| {
-            if ch.is_control() && !matches!(ch, '\n' | '\t') {
-                '�'
-            } else {
-                ch
+/// Strip control characters from the answer before adding any terminal styles.
+/// Keep the source intact in redirected output.
+fn display_result(operation: &str, text: &str, color: crate::diagnostic::ColorMode) -> String {
+    use crate::tokens::style::terminal_fragment;
+    let text = printable(text);
+    if color == crate::diagnostic::ColorMode::Never {
+        return text;
+    }
+    let mut leading = true;
+    text.split('\n')
+        .map(|line| {
+            if line.is_empty() {
+                leading = false;
+            }
+            match operation {
+                "completion" | "definition" | "references" => {
+                    if let Some((lead, rest)) = line.split_once("  ") {
+                        format!("\x1b[1;36m{lead}\x1b[0m  {}", terminal_fragment(rest))
+                    } else {
+                        line.to_owned()
+                    }
+                }
+                "signature-help" => terminal_fragment(line),
+                "hover" if leading && !line.contains('`') => terminal_fragment(line),
+                _ => crate::diagnostic::style_inline_code(line, color),
             }
         })
-        .collect()
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn leading_kio(markdown: &str) -> Option<(&str, &str)> {
@@ -233,6 +239,24 @@ pub(crate) fn describe_checked(
     pos: &Position,
     hover: Option<lsp_types::Hover>,
 ) -> Option<String> {
+    describe_with(hover, || {
+        let hits = definitions(analysis, uri, root, pos)?;
+        let [hit] = hits.as_slice() else { return None };
+        let path = source_path(analysis, &hit.uri)?;
+        let source = analysis.sources.get(&path)?;
+        let index = LineIndex::new(source);
+        let offset = index.position_to_offset(LspPosition {
+            line: hit.range.start.line,
+            character: hit.range.start.character,
+        });
+        lsp::docs::doc_hover_at(source, offset, &index)
+    })
+}
+
+pub(crate) fn describe_with(
+    hover: Option<lsp_types::Hover>,
+    get_declaration: impl FnOnce() -> Option<lsp_types::Hover>,
+) -> Option<String> {
     // A macro hover already combines the public signature, the result at
     // this use and any documentation. Looking up the definition again can
     // duplicate the whole entry and expose the implementation signature.
@@ -245,18 +269,8 @@ pub(crate) fn describe_checked(
         return hover.map(hover_text);
     }
     let expression = hover.map(hover_text);
-    let declaration = (|| {
-        let hits = definitions(analysis, uri, root, pos)?;
-        let [hit] = hits.as_slice() else { return None };
-        let path = source_path(analysis, &hit.uri)?;
-        let source = analysis.sources.get(&path)?;
-        let index = LineIndex::new(source);
-        let offset = index.position_to_offset(LspPosition {
-            line: hit.range.start.line,
-            character: hit.range.start.character,
-        });
-        lsp::docs::doc_hover_at(source, offset, &index).map(hover_text)
-    })();
+    let declaration = get_declaration().map(hover_text);
+
     match (declaration, expression) {
         (Some(d), Some(e)) if d != e => Some(format!("{d}\n\nAt this use: {e}")),
         (d, e) => d.or(e),
@@ -267,12 +281,7 @@ fn source_path(
     analysis: &super::check::LspAnalysis,
     uri: &lsp_types::Uri,
 ) -> Option<std::path::PathBuf> {
-    let path = lsp::util::uri_to_path(uri)?;
-    if analysis.sources.contains_key(&path) {
-        Some(path)
-    } else {
-        lsp::util::uri_to_canonical(uri)
-    }
+    lsp::util::analysis_path(uri, analysis)
 }
 
 fn locations(doc: &Document, pos: Position, declaration: bool) -> Option<String> {
@@ -303,4 +312,136 @@ fn locations(doc: &Document, pos: Position, declaration: bool) -> Option<String>
             .collect::<Vec<_>>()
             .join("\n"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn source_link_and_sibling_share_the_walk_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("pkg");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(
+            root.join("other.kio"),
+            "mod other; pure fn refund(x: .) -> . { x }",
+        )
+        .unwrap();
+        std::fs::write(
+            root.parent().unwrap().join("value.txt"),
+            "mod billing; pure fn amount(x: .) -> . { x } fn trial(){amount(())}",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("../value.txt", root.join("billing.kio")).unwrap();
+        for (file, name) in [("other.kio", "refund"), ("billing.kio", "amount")] {
+            let mut doc = Document::read(&root.join(file), None).unwrap();
+            let col = doc.text().find(name).unwrap() as u32;
+            let hover = describe(&mut doc, &Position::new(0, col)).unwrap();
+            assert!(hover.contains(name), "{hover}");
+            if name == "amount" {
+                let call = doc.text().rfind("amount(").unwrap() as u32;
+                assert!(
+                    doc.signature(Position::new(0, call + 7)).is_some(),
+                    "no signature"
+                );
+                let use_hover = describe(&mut doc, &Position::new(0, call));
+                assert!(use_hover.is_some_and(|s| s.contains("amount")));
+            }
+        }
+    }
+
+    #[test]
+    fn literal_highlights_follow_written_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("demo.kio");
+        let source = "mod demo; host type Num role(i32); lit truth=1; fn pick(a:Num,_b:Num) -> Num { a } fn run() -> Num { pick(truth[Num]).<truth[Num] }";
+        std::fs::write(&file, source).unwrap();
+        let doc = Document::read(&file, None).unwrap();
+        let starts = source
+            .match_indices("truth")
+            .map(|(i, _)| i as u32)
+            .collect::<Vec<_>>();
+        let spans = lsp::highlight::handle_document_highlight(
+            &doc.uri,
+            &Position::new(0, starts[0]),
+            doc.analysis().unwrap(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            spans
+                .iter()
+                .map(|s| s.range.start.character)
+                .collect::<Vec<_>>(),
+            starts
+        );
+    }
+
+    #[test]
+    fn style_queried_code_without_interpreting_user_terminal_controls() {
+        use crate::diagnostic::ColorMode;
+        for (op, head) in [
+            ("hover", ""),
+            ("signature-help", ""),
+            ("references", "p.kio:1:1  "),
+            ("definition", "p.kio:1:1  "),
+            ("completion", "f  "),
+        ] {
+            let result = format!("{head}fn f(x: .) -> .\n\n\x1b[2J");
+            assert_eq!(
+                display_result(op, &result, ColorMode::Never),
+                result.replace('\x1b', "�")
+            );
+            let colored = display_result(op, &result, ColorMode::Always);
+            assert!(colored.contains("\x1b[2m(\x1b[0m"), "{op}: {colored:?}");
+            assert!(!colored.contains("\x1b[2J"));
+        }
+    }
+
+    #[test]
+    fn literal_references_respect_aliases_and_shadowing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let provider = root.join("values.kio");
+        let file = root.join("demo.kio");
+        std::fs::write(&provider,"mod values;\npub lit truth = 1;\nhost type Num role(i32);\nfn local() -> Num { truth[Num] }\n").unwrap();
+        std::fs::write(
+            &file,
+            concat!(
+                "mod demo;\n",
+                "import values {lit truth; lit truth as other}\n",
+                "host type Num role(i32);\n",
+                "fn first() -> Num { truth[Num] }\n",
+                "fn second() -> Num { other[Num] }\n",
+                "fn third(truth:.) { truth }\n"
+            ),
+        )
+        .unwrap();
+        let doc = Document::read(&file, None).unwrap();
+        let at = |line, column| lsp_types::Position::new(line - 1u32, column - 1u32);
+        let refs = locations(&doc, at(4, 22), false).unwrap_or_default();
+        assert_eq!(refs.lines().count(), 4, "{refs}");
+        assert!(
+            !refs.contains("second()") && !refs.contains("third("),
+            "{refs}"
+        );
+        for pos in [at(2, 21), at(2, 32), at(4, 22)] {
+            assert_eq!(locations(&doc, pos, false).as_deref(), Some(refs.as_str()));
+            assert!(
+                locations(&doc, pos, true)
+                    .unwrap()
+                    .contains("values.kio:2:9")
+            );
+        }
+        let local = locations(&doc, at(2, 41), false).unwrap();
+        assert_eq!(local.lines().count(), 1);
+        assert!(local.contains("second()"), "{local}");
+        let doc = Document::read(&provider, None).unwrap();
+        assert_eq!(
+            locations(&doc, at(2, 9), false).as_deref(),
+            Some(refs.as_str())
+        );
+    }
 }

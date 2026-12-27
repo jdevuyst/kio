@@ -44,6 +44,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::ast::{FnDef, ImportItem, ImportKind, Item, Module, Surface};
+use crate::codes::ProblemCode;
 
 use super::expr_query::{
     ExprQueryError, ExprQueryResult, InputKind, PromptSyntaxError, ReplExprQueryError,
@@ -201,7 +202,7 @@ const HELP_SECTIONS: &[(&str, &[HelpRow])] = &[
             HelpRow {
                 canonical: "enter",
                 arg: "<module-path>",
-                summary: "inspect a module in read-only mode",
+                summary: "work in a module with its private names in scope",
             },
             HelpRow {
                 canonical: "signature",
@@ -262,7 +263,7 @@ const HELP_SECTIONS: &[(&str, &[HelpRow])] = &[
             HelpRow {
                 canonical: "undef",
                 arg: "[-r] <name>",
-                summary: "remove a scratch definition (-r also removes its callers)",
+                summary: "remove a prompt definition (-r also removes its callers)",
             },
             HelpRow {
                 canonical: "leave",
@@ -287,7 +288,7 @@ const HELP_SECTIONS: &[(&str, &[HelpRow])] = &[
             HelpRow {
                 canonical: "help",
                 arg: "",
-                summary: "this help",
+                summary: "show REPL commands and how to use them",
             },
             HelpRow {
                 canonical: "reset",
@@ -364,6 +365,8 @@ pub enum CompletionShape {
     ModulePath,
     /// The name-discovery shape for dual value queries `:t` and `:pure`.
     NameOrFqn,
+    /// A definition entered at this prompt, optionally preceded by `-r`.
+    PromptDefinition,
     /// A single declaration selector, bare or qualified, including operators.
     NameFqnOrOp,
     /// A declaration selector or builtin name — `:doc` / `:which`.
@@ -383,7 +386,8 @@ pub fn completion_shape(canonical_command: &str) -> CompletionShape {
         // Named-item views that resolve an operator binding too.
         #[cfg(feature = "repl")]
         "view" => CompletionShape::NameFqnOrOp,
-        "undef" | "signature" | "source" | "refs" => CompletionShape::NameFqnOrOp,
+        "signature" | "source" | "refs" => CompletionShape::NameFqnOrOp,
+        "undef" => CompletionShape::PromptDefinition,
         "doc" => CompletionShape::NameFqnOpOrBuiltin,
         // Name / FQN arguments without operators.
         "t" | "pure" => CompletionShape::NameOrFqn,
@@ -582,7 +586,7 @@ fn usage_for(canonical: &str) -> String {
         "enter" => "Usage: :enter <module-path> — load a regular module (and its \
                   import-closure)"
             .to_owned(),
-        "undef" => "Usage: :undef [-r] <name> — remove a scratch definition".to_owned(),
+        "undef" => "Usage: :undef [-r] <name> — remove a prompt definition".to_owned(),
         "which" => "Usage: :which <name> — report which loaded module declares a name".to_owned(),
         "refs" => "Usage: :refs <name> — list every reference to a name across loaded \
                   modules"
@@ -739,6 +743,30 @@ pub fn parse_command(line: &str) -> Result<Command, ParseError> {
 }
 
 impl Command {
+    pub(super) fn selector_spelling_error(&self) -> Option<PromptSyntaxError> {
+        let selector = match self {
+            Command::Doc(name)
+            | Command::Signature(name)
+            | Command::Source(name)
+            | Command::Which(name)
+            | Command::Refs(name) => Some(name),
+            #[cfg(feature = "repl")]
+            Command::View(name) => Some(name),
+            _ => None,
+        }?;
+        // A qualified operator selector is not an expression. Give its
+        // grammar first choice, including the role of each module segment.
+        match declaration_query(selector) {
+            Err(error) if error.is_definite_name_error() => {
+                Some(PromptSyntaxError::direct(selector, error))
+            }
+            Ok(_) => None,
+            Err(_) => classify_input_for_repl(selector)
+                .err()
+                .filter(PromptSyntaxError::is_definite_name_error),
+        }
+    }
+
     /// Run this command against `session`, formatting output with
     /// `palette`. The returned [`Outcome`] carries the text to print
     /// and whether the loop continues.
@@ -748,6 +776,9 @@ impl Command {
         prompt: &mut super::Prompt,
         palette: Palette,
     ) -> Outcome {
+        if let Some(error) = self.selector_spelling_error() {
+            return Outcome::say(error.render(palette.mode()));
+        }
         if matches!(
             self,
             Command::Type(_)
@@ -757,15 +788,15 @@ impl Command {
                 | Command::Ls { module: None, .. }
         ) && let Err(e) = prompt.prepare(saved)
         {
-            return Outcome::say(format!("error: {e}"));
+            return Outcome::say(prompt_failure(e, palette));
         }
-        if saved.current().is_none() {
+        {
             #[cfg(feature = "repl")]
             if let Command::View(name) = self
-                && let Some(source) = prompt.unavailable_source(name)
+                && let Some(source) = prompt.unavailable_source(saved.current(), name)
             {
                 return ViewTarget {
-                    name: "__scratch__".into(),
+                    name: saved.current().unwrap_or("__scratch__").into(),
                     path: None,
                     text: source.to_owned(),
                     offset: 0,
@@ -774,13 +805,13 @@ impl Command {
                 .open();
             }
             if let Command::Source(name) = self
-                && let Some(source) = prompt.unavailable_source(name)
+                && let Some(source) = prompt.unavailable_source(saved.current(), name)
             {
                 return Outcome::say(highlight(source, palette));
             }
             if let Command::Scope { verbose } = self {
                 let mut output = cmd_scope(prompt.scope(saved), *verbose, palette);
-                let advice = prompt.repair_advice();
+                let advice = prompt.active_advice(saved.current());
                 if !advice.is_empty() {
                     output.push('\n');
                     output.push_str(&advice);
@@ -793,35 +824,43 @@ impl Command {
             Command::Enter(path) => {
                 let previous = saved.current().map(str::to_owned);
                 let mut message = cmd_enter(saved, path, palette);
-                if previous.as_deref() != saved.current() {
-                    prompt.leave_visit();
+                let switched = previous.as_deref() != saved.current();
+                let notices = if prompt.needs_recheck(saved) {
+                    prompt.recheck(saved)
+                } else if switched && let Some(key) = saved.current() {
+                    prompt.restore(saved, key)
+                } else {
+                    Vec::new()
+                };
+                for notice in notices {
+                    let _ = writeln!(message);
+                    message.push_str(&present_error(notice, palette));
                 }
-                // A save can land between the terminal's reload check and
-                // the analysis performed by :enter. Never retain experiments
-                // checked against a different program.
-                if prompt.needs_recheck(saved) {
-                    for notice in prompt.recheck(saved) {
-                        let _ = write!(message, "\n{notice}");
-                    }
+                if previous.is_none()
+                    && switched
+                    && let Some(hint) = prompt.entry_hint(saved)
+                {
+                    let _ = writeln!(message);
+                    message.push_str(&hint);
                 }
                 Outcome::say(message)
             }
             Command::Undef { name, recursive } => Outcome::say(
                 prompt
                     .undefine(saved, name, *recursive)
-                    .unwrap_or_else(|e| format!("error: {e}")),
+                    .unwrap_or_else(|e| prompt_failure(e, palette)),
             ),
             Command::Type(arg) => Outcome::say(cmd_type(session, arg, palette)),
-            Command::Pure(arg) => Outcome::say(cmd_pure(session, arg)),
+            Command::Pure(arg) => Outcome::say(cmd_pure_with_palette(session, arg, palette)),
             Command::Signature(name) => Outcome::say(cmd_signature(session, name, palette)),
             Command::Normalize(expr) => Outcome::say(cmd_normalize(session, expr, palette)),
             Command::Expr(input) => match prompt.define(saved, input) {
                 Ok(true) => Outcome::say(String::new()),
                 Ok(false) => match prompt.prepare(saved) {
                     Ok(()) => Outcome::say(cmd_expr(prompt.scope_mut(saved), input, palette)),
-                    Err(e) => Outcome::say(format!("error: {e}")),
+                    Err(e) => Outcome::say(prompt_failure(e, palette)),
                 },
-                Err(e) => Outcome::say(format!("error: {e}")),
+                Err(e) => Outcome::say(prompt_failure(e, palette)),
             },
             Command::Doc(name) => Outcome::say(cmd_doc(session, name, palette)),
             Command::Source(name) => Outcome::say(cmd_source(session, name, palette)),
@@ -838,7 +877,10 @@ impl Command {
                 Outcome::say("back in scratch".into())
             }
             Command::Which(name) => Outcome::say(cmd_which(session, name)),
-            Command::Refs(name) => Outcome::say(cmd_refs(session, name)),
+            Command::Refs(name) => {
+                let (scope, selected) = session.declarations_for(name);
+                Outcome::say(cmd_refs(scope, selected))
+            }
             Command::Scope { verbose } => Outcome::say(cmd_scope(session, *verbose, palette)),
             Command::Help => Outcome::say(help_text()),
             Command::Reset => {
@@ -885,24 +927,29 @@ fn cmd_enter(session: &mut Session, arg: &str, palette: Palette) -> String {
     let key = module_arg_to_key(arg);
     let surface = surface_module_path(&key);
 
-    // Even a valid package can fail the requested load. Publish the
-    // candidate only after checking the target and its local imports.
-    let mut candidate = match session.refreshed() {
-        Ok(candidate) => candidate,
-        Err(failure) => {
-            return format!(
-                "load aborted — the package does not type-check:\n{}",
-                render_failure(
-                    &failure,
-                    if palette == Palette::Plain {
-                        crate::diagnostic::ColorMode::Never
-                    } else {
-                        crate::diagnostic::ColorMode::Always
-                    },
-                )
-            );
+    // Entering a module changes focus. Recheck the program only if the
+    // inputs changed, including a save since the terminal's last scan.
+    let replacement = if session.detect_source_changes().is_empty() {
+        None
+    } else {
+        match session.refreshed() {
+            Ok(candidate) => Some(candidate),
+            Err(failure) => {
+                return format!(
+                    "load aborted — the package does not type-check:\n{}",
+                    render_failure(
+                        &failure,
+                        if palette == Palette::Plain {
+                            crate::diagnostic::ColorMode::Never
+                        } else {
+                            crate::diagnostic::ColorMode::Always
+                        },
+                    )
+                );
+            }
         }
     };
+    let candidate = replacement.as_ref().unwrap_or(session);
 
     // The path must name a regular module.
     if candidate.module_file(&key).is_none() {
@@ -924,8 +971,10 @@ fn cmd_enter(session: &mut Session, arg: &str, palette: Palette) -> String {
         Err(msg) => return msg,
     };
 
-    candidate.commit_load(&key, &staged);
-    *session = candidate;
+    if let Some(candidate) = replacement {
+        *session = candidate;
+    }
+    session.commit_load(&key, &staged);
 
     // Report what was loaded.
     let mut out = format!("entered {}", highlight(&surface, palette));
@@ -964,7 +1013,8 @@ fn cmd_type(session: &mut Session, arg: &str, palette: Palette) -> String {
     }
     let classification = match classify_input_for_repl(arg) {
         Ok(kind) => kind,
-        Err(error) => return invalid_input_with_cause(arg, &error.render()),
+        Err(error) if error.is_definite_name_error() => return error.render(palette.mode()),
+        Err(error) => return invalid_input_with_cause(arg, &error.render(palette.mode())),
     };
     match classification {
         // The lexer classifies alias-qualified value paths (`value.item`),
@@ -975,6 +1025,7 @@ fn cmd_type(session: &mut Session, arg: &str, palette: Palette) -> String {
         // the name-resolution error.
         Some(InputKind::BareName(name))
             if (name.contains('.') || name.contains('/'))
+                && session.declarations_for(&name).1 == name
                 && resolve_name(session, &name).is_none()
                 && resolve_module_arg(session, &name).is_none()
                 && expr_parse(session, &name).is_some() =>
@@ -995,19 +1046,25 @@ fn cmd_type(session: &mut Session, arg: &str, palette: Palette) -> String {
 fn cmd_type_expression(session: &mut Session, expr: &str, palette: Palette) -> String {
     match query_expr_for_repl(session, expr) {
         Ok(result) => render_expr_type(session, expr, &result, palette),
-        Err(ReplExprQueryError::Syntax(error)) => invalid_input_with_cause(expr, &error.render()),
+        Err(ReplExprQueryError::Syntax(error)) => {
+            invalid_input_with_cause(expr, &error.render(palette.mode()))
+        }
         Err(ReplExprQueryError::Query(ExprQueryError::Syntax(message))) => {
-            invalid_input_with_cause(expr, &message)
+            invalid_input_with_cause(
+                expr,
+                &brief_colored(ProblemCode::ParseError, &message, palette.mode()),
+            )
         }
         // A parseable expression that fails to type-check (or a
         // package / no-module failure) reports its own diagnostic.
-        Err(e) => hint_for(render_expr_error(&e), "t", expr),
+        Err(e) => hint_for(render_expr_error(&e, palette), "t", expr),
     }
 }
 
 /// The bare-name branch of `:t`: resolve `name` to a top-level item
 /// and report its type or a kind-aware error.
-fn cmd_type_name(session: &Session, name: &str, palette: Palette) -> String {
+fn cmd_type_name(session: &Session, written: &str, palette: Palette) -> String {
+    let (session, name) = session.declarations_for(written);
     let Some(found) = resolve_name(session, name).or_else(|| resolve_operator(session, name))
     else {
         // A module path (`op/main`) is a `BareName` via the `/`-only
@@ -1085,7 +1142,7 @@ fn cmd_type_name(session: &Session, name: &str, palette: Palette) -> String {
         // error, phrased the same way the Kiodoc `@type` directive is.
         Item::Newtype(_) => type_level_error(&found.display_name, "a nominal type"),
         Item::TypeAlias(_) => type_level_error(&found.display_name, "a type alias"),
-        Item::LiteralAlias(_, _) => literal_alias_type_error(&found.display_name),
+        Item::LiteralAlias(_, _) => literal_alias_type_error(&found.display_name, written),
         Item::Labels(_, _) => type_level_error(&found.display_name, "a type alias"),
 
         Item::Op(_, _) => format!(
@@ -1118,8 +1175,16 @@ fn type_level_error(name: &str, kind: &str) -> String {
     format!("`{name}` is {kind}; `:type` expects a value binding (fn or host fn)")
 }
 
-fn literal_alias_type_error(name: &str) -> String {
-    format!("`{name}` is a literal alias; use an annotated expression such as `{name}(Type)`")
+fn literal_alias_type_error(name: &str, written: &str) -> String {
+    if written.contains(['.', '/']) {
+        format!(
+            "`{name}` is a literal alias; annotate its local name with a type in square brackets"
+        )
+    } else {
+        format!(
+            "`{name}` is a literal alias; use an annotated expression such as `{written}[Type]`"
+        )
+    }
 }
 
 // ── :pure ───────────────────────────────────────────────────────────────────────
@@ -1130,13 +1195,19 @@ fn literal_alias_type_error(name: &str) -> String {
 /// expression is checked in a synthetic `pure fn` body; a structural retry in
 /// an ordinary function distinguishes an impure expression from invalid input.
 /// Neither branch evaluates the queried value.
+#[cfg(test)]
 fn cmd_pure(session: &mut Session, arg: &str) -> String {
+    cmd_pure_with_palette(session, arg, Palette::Plain)
+}
+
+fn cmd_pure_with_palette(session: &mut Session, arg: &str, palette: Palette) -> String {
     if session.is_value(arg) {
-        return cmd_pure_expression(session, arg);
+        return cmd_pure_expression(session, arg, palette);
     }
     let classification = match classify_input_for_repl(arg) {
         Ok(kind) => kind,
-        Err(error) => return invalid_input_with_cause(arg, &error.render()),
+        Err(error) if error.is_definite_name_error() => return error.render(palette.mode()),
+        Err(error) => return invalid_input_with_cause(arg, &error.render(palette.mode())),
     };
     match classification {
         // Keep the same category boundary as `:t`: a declaration that resolves
@@ -1144,32 +1215,39 @@ fn cmd_pure(session: &mut Session, arg: &str) -> String {
         // current parser accepts belongs to the expression branch.
         Some(InputKind::BareName(name))
             if (name.contains('.') || name.contains('/'))
+                && session.declarations_for(&name).1 == name
                 && resolve_name(session, &name).is_none()
                 && resolve_module_arg(session, &name).is_none()
                 && expr_parse(session, &name).is_some() =>
         {
-            cmd_pure_expression(session, &name)
+            cmd_pure_expression(session, &name, palette)
         }
         Some(InputKind::BareName(name)) => cmd_pure_name(session, &name),
-        Some(InputKind::Compound(expr)) => cmd_pure_expression(session, &expr),
+        Some(InputKind::Compound(expr)) => cmd_pure_expression(session, &expr, palette),
         None => invalid_bare_input(arg),
     }
 }
 
 /// The expression branch of [`cmd_pure`].
-fn cmd_pure_expression(session: &mut Session, expr: &str) -> String {
+fn cmd_pure_expression(session: &mut Session, expr: &str, palette: Palette) -> String {
     match query_expr_purity_for_repl(session, expr) {
         Ok(verdict) => verdict.as_str().to_owned(),
-        Err(ReplExprQueryError::Syntax(error)) => invalid_input_with_cause(expr, &error.render()),
-        Err(ReplExprQueryError::Query(ExprQueryError::Syntax(message))) => {
-            invalid_input_with_cause(expr, &message)
+        Err(ReplExprQueryError::Syntax(error)) => {
+            invalid_input_with_cause(expr, &error.render(palette.mode()))
         }
-        Err(error) => hint_for(render_expr_error(&error), "pure", expr),
+        Err(ReplExprQueryError::Query(ExprQueryError::Syntax(message))) => {
+            invalid_input_with_cause(
+                expr,
+                &brief_colored(ProblemCode::ParseError, &message, palette.mode()),
+            )
+        }
+        Err(error) => hint_for(render_expr_error(&error, palette), "pure", expr),
     }
 }
 
 /// The declaration branch of [`cmd_pure`].
 fn cmd_pure_name(session: &Session, name: &str) -> String {
+    let (session, name) = session.declarations_for(name);
     let Some(found) = resolve_name(session, name).or_else(|| resolve_operator(session, name))
     else {
         if !name.contains('.')
@@ -1245,16 +1323,21 @@ fn cmd_normalize(session: &mut Session, expr: &str, palette: Palette) -> String 
         // registered operator and its right operand can be dotted.
         Err(ReplExprQueryError::Syntax(error)) => command_mode("normalize")
             .and_then(|mode| mode_mismatch_hint(mode, expr))
-            .unwrap_or_else(|| invalid_input_with_cause(expr, &error.render())),
+            .unwrap_or_else(|| invalid_input_with_cause(expr, &error.render(palette.mode()))),
         Err(ReplExprQueryError::Query(ExprQueryError::Syntax(message))) => {
             command_mode("normalize")
                 .and_then(|mode| mode_mismatch_hint(mode, expr))
-                .unwrap_or_else(|| invalid_input_with_cause(expr, &message))
+                .unwrap_or_else(|| {
+                    invalid_input_with_cause(
+                        expr,
+                        &brief_colored(ProblemCode::ParseError, &message, palette.mode()),
+                    )
+                })
         }
         // On other failures, a qualified-name argument (which denotes a
         // declared entity, not a value to reduce) suggests the
         // declared-entity views.
-        Err(e) => hint_for(render_expr_error(&e), "normalize", expr),
+        Err(e) => hint_for(render_expr_error(&e, palette), "normalize", expr),
     }
 }
 
@@ -1367,14 +1450,29 @@ fn cmd_expr(session: &mut Session, input: &str, palette: Palette) -> String {
                 render_expr_type(session, input, &result, palette),
                 render_normal_form(&result, palette)
             ),
-            Err(e) => render_expr_error(&e),
+            Err(e) => render_expr_error(&e, palette),
         };
+    }
+    if let Err(error) = classify_input_for_repl(input)
+        && error.is_definite_name_error()
+    {
+        return error.render(palette.mode());
     }
     let expression = expr_parse_result(session, input);
     let kinds = bare_input_kinds(session, input, expression.is_ok());
     if kinds.is_invalid() {
         return match expression {
-            Err(Some(error)) => invalid_input_with_cause(input, &error.render()),
+            Err(Some(error)) if error.is_definite_name_error() => error.render(palette.mode()),
+            Err(Some(error)) => {
+                let current = session.current().and_then(|path| session.module(path));
+                super::scratch::declaration_diagnostic(
+                    current.map(|entry| &entry.module),
+                    input.trim(),
+                    &error,
+                )
+                .map(|error| error.render(palette.mode()))
+                .unwrap_or_else(|| invalid_input_with_cause(input, &error.render(palette.mode())))
+            }
             _ => invalid_bare_input(input),
         };
     }
@@ -1387,7 +1485,7 @@ fn cmd_expr(session: &mut Session, input: &str, palette: Palette) -> String {
                 render_expr_type(session, &expr_src, &result, palette),
                 render_normal_form(&result, palette)
             ),
-            Err(e) => render_expr_error(&e),
+            Err(e) => render_expr_error(&e, palette),
         }
     } else {
         // `is_invalid` is false, so at least one kind matched; the only
@@ -1418,7 +1516,7 @@ fn applicable_commands_footer(kinds: BareInputKinds, palette: Palette) -> String
 /// The bare-input message for input that matches no kind — neither a
 /// name, an expression, nor a module path.
 fn invalid_bare_input(input: &str) -> String {
-    let trimmed = input.trim();
+    let trimmed = crate::diagnostic::printable(input.trim());
     format!("`{trimmed}` is not a name or a Kio expression — type `:help` for the command list")
 }
 
@@ -1439,32 +1537,8 @@ fn doc_parse(input: &str) -> Option<String> {
     }
 }
 
-/// The expression parser behind the `:normalize` / bare-expression
-/// dispatch. Returns `Some(expr_src)` for input that the Kio parser
-/// accepts as an expression inside the current module's body (via the
-/// same synthetic-wrap scheme [`super::expr_query::query_expr`] uses). Returns `None`
-/// when the input fails to parse — that is the signal for the router to
-/// fall through to the invalid-input message.
-///
-/// **Why the current module's body.** A user operator (`op _ + __ { impl add }`)
-/// is module-local, so the parser only accepts `1 + 2` inside
-/// a module that declares `+`. Parsing against a vanilla skeleton
-/// would falsely reject every operator expression in the user's
-/// session. The wrap appends a synthetic fn to the current module's
-/// own source — same shape [`super::expr_query::query_expr`] uses for the typed run.
-///
-/// **No current module.** Without a current module there's nothing
-/// to splice into. Fall back to a vanilla skeleton: an empty wrapper
-/// rejects most expressions (operators won't lex through), but
-/// `:normalize` would have failed anyway — the router's job here is to
-/// decide "fall through or not", and `:normalize`'s own
-/// NoCurrentModule diagnostic is the right output.
-///
-/// The wrap parse is cheap (lex + parse only; no typecheck) and is
-/// what lets the router distinguish "valid expression that may still
-/// fail to type-check" (run `:normalize`, surface the type error) from
-/// "syntactically not even an expression" (fall through to the
-/// invalid-input message).
+/// Decide expression routing with the active module's operator grammar.
+/// Only a fully checked expression can be evaluated.
 fn expr_parse(session: &Session, input: &str) -> Option<String> {
     expr_parse_result(session, input).ok()
 }
@@ -1474,25 +1548,11 @@ fn expr_parse_result(session: &Session, input: &str) -> Result<String, Option<Pr
     if trimmed.is_empty() {
         return Err(None);
     }
-    let prefix = match session.current().and_then(|p| session.module(p)) {
-        Some(entry) => match session.source_of(&entry.file_path) {
-            Some(src) => {
-                // Append the synthetic fn to the current module's source.
-                // Mirrors `super::expr_query::SyntheticWrap::build` shape.
-                format!("{src}\nfn _repl_parse_check_() {{\n  let _v_ = ")
-            }
-            // The current module is loaded but its source isn't in
-            // the analysis cache — fall through to a vanilla wrap.
-            None => "mod _repl_dispatch_;\nfn _repl_parse_check_() {\n  let _v_ = ".to_owned(),
-        },
-        None => "mod _repl_dispatch_;\nfn _repl_parse_check_() {\n  let _v_ = ".to_owned(),
-    };
-    let wrapped = format!("{prefix}{trimmed};\n  ()\n}}\n");
-    match crate::pass::parser::parse(&wrapped) {
-        Ok(_) => Ok(trimmed.to_owned()),
-        Err(error) => Err(((error.diag().0.start as usize) >= prefix.len())
-            .then(|| PromptSyntaxError::new(trimmed, prefix.len(), &error))),
-    }
+    let session = session.expression_scope();
+    let module = session.current().and_then(|key| session.module(key));
+    crate::pass::parser::parse_prompt_expression(trimmed, module.map(|entry| &entry.module))
+        .map(|_| trimmed.to_owned())
+        .map_err(|error| Some(PromptSyntaxError::expression(trimmed, error)))
 }
 
 // ── :signature ──────────────────────────────────────────────────────────────
@@ -1514,6 +1574,7 @@ fn cmd_signature(session: &Session, name: &str, palette: Palette) -> String {
 /// Kiodoc's `@signature` directive, so the three surfaces produce
 /// identical output for the same selected declaration.
 fn signature_of(session: &Session, name: &str, palette: Palette) -> String {
+    let (session, name) = session.declarations_for(name);
     let Some(found) = resolve_declaration(session, name) else {
         return hint_for(unresolved(session, name), "signature", name);
     };
@@ -1556,18 +1617,86 @@ fn render_expr_type(
     let context =
         module.and_then(|module| crate::pass::parser::expression_parse_context(module).ok());
     let expression = crate::tokens::dump_repl_input(expr_src, 0, context.as_ref(), module)
-        .map(|tokens| super::highlight::highlight_classified(expr_src, palette, &tokens))
+        .map(|display| super::highlight::highlight_classified(expr_src, palette, &display.tokens))
         .unwrap_or_else(|_| expr_src.to_owned());
     format!("{} : {}", expression, highlight_type(&ty, palette))
 }
 
+fn brief(code: ProblemCode, message: &str) -> String {
+    brief_colored(code, message, crate::diagnostic::ColorMode::Never)
+}
+fn brief_colored(code: ProblemCode, message: &str, color: crate::diagnostic::ColorMode) -> String {
+    crate::diagnostic::summary("error", Some(code.keyword()), message, color)
+}
+
+pub(super) fn prompt_diagnostic(error: &crate::error::Error) -> String {
+    brief(error.code(), &error.diagnostic().message)
+}
+
+/// Recovery reports may be presented on stdout or stderr. Only
+/// decorate a known label at the start of a summary or in a location header.
+/// The compiler has already determined the code and the command outcome.
+pub(crate) fn present_error(text: String, palette: Palette) -> String {
+    if palette == Palette::Plain {
+        return text;
+    }
+    let Some((start, end)) = label_range(&text) else {
+        return text;
+    };
+    format!(
+        "{}{}{}",
+        &text[..start],
+        crate::diagnostic::style_fail(&text[start..end], crate::diagnostic::ColorMode::Always),
+        &text[end..]
+    )
+}
+
+fn label_range(text: &str) -> Option<(usize, usize)> {
+    let first = text.lines().next()?;
+    let start = first.find("error[")?;
+    if start > 0 && !first[..start].ends_with(": ") {
+        return None;
+    }
+    let code = start + "error[".len();
+    let end = code + first[code..].find(']')?;
+    ProblemCode::from_keyword(&first[code..end])?;
+    Some((start, end + 1))
+}
+
+fn prompt_failure(text: String, palette: Palette) -> String {
+    if label_range(&text).is_some() {
+        return present_error(text, palette);
+    }
+    command_error(&text, palette)
+}
+
+pub(crate) fn command_error(text: &str, palette: Palette) -> String {
+    let label = crate::diagnostic::style_fail("error", palette.mode());
+    format!("{label}: {}", crate::diagnostic::printable(text))
+}
+
 /// Render a command-facing expression-query failure as a user-facing diagnostic.
-pub(super) fn render_expr_error(err: &ReplExprQueryError) -> String {
+pub(super) fn render_expr_error(err: &ReplExprQueryError, palette: Palette) -> String {
+    let color = palette.mode();
+    let brief = |code, message: &str| brief_colored(code, message, color);
     match err {
-        ReplExprQueryError::Syntax(error) => error.render(),
-        ReplExprQueryError::Totality(message) => {
-            format!("compile-time evaluation failed its Totality check: {message}")
+        ReplExprQueryError::Syntax(error) => error.render(color),
+        ReplExprQueryError::Checked {
+            code,
+            message,
+            signature,
+        } => {
+            let mut report = brief(*code, message);
+            if let Some(header) = signature {
+                report.push_str("\n  ");
+                report.push_str(&highlight(&crate::diagnostic::printable(header), palette));
+            }
+            report
         }
+        ReplExprQueryError::Totality(message) => brief(
+            ProblemCode::TotalityError,
+            &format!("compile-time evaluation failed its Totality check: {message}"),
+        ),
         ReplExprQueryError::Query(ExprQueryError::NoCurrentModule) => {
             "no current module — `:enter <module-path>` loads one, \
              so expression queries with short names have something to resolve against"
@@ -1577,10 +1706,10 @@ pub(super) fn render_expr_error(err: &ReplExprQueryError) -> String {
             "the current module's source could not be read".to_owned()
         }
         ReplExprQueryError::Query(ExprQueryError::Syntax(msg)) => {
-            format!("not a valid Kio expression: {msg}")
+            brief(ProblemCode::ParseError, msg)
         }
         ReplExprQueryError::Query(ExprQueryError::TypeError(msg)) => {
-            format!("the expression does not type-check: {msg}")
+            brief(ProblemCode::TypeError, msg)
         }
         ReplExprQueryError::Query(ExprQueryError::PackageError(msg)) => {
             format!("the package does not type-check: {msg}")
@@ -1602,6 +1731,7 @@ pub(super) fn render_expr_error(err: &ReplExprQueryError) -> String {
 /// flatten to code spans. Names without a doc-comment show the
 /// signature alone.
 fn cmd_doc(session: &Session, name: &str, palette: Palette) -> String {
+    let (session, name) = session.declarations_for(name);
     // Module-name takes precedence: `:doc op/main` on a loaded
     // module renders the module summary. A loaded module's path is
     // unambiguous — it can't simultaneously name an item.
@@ -1718,7 +1848,10 @@ fn doc_for_module(session: &Session, module_path: &str, palette: Palette) -> Str
         out,
         "{}",
         highlight(
-            &format!("mod {}", surface_module_path(module_path)),
+            &format!(
+                "mod {}",
+                surface_module_path(session.module_label(module_path))
+            ),
             palette
         )
     );
@@ -1913,6 +2046,7 @@ impl ViewTarget {
 
 #[cfg(feature = "repl")]
 fn cmd_view(session: &Session, name: &str) -> Outcome {
+    let (session, name) = session.declarations_for(name);
     let Some(found) = resolve_declaration(session, name) else {
         return Outcome::say(hint_for(unresolved(session, name), "view", name));
     };
@@ -1963,6 +2097,7 @@ fn cmd_view(session: &Session, name: &str) -> Outcome {
 /// `specs/language.md` § Comments) — the walker is line-comment
 /// only by design.
 fn cmd_source(session: &Session, name: &str, palette: Palette) -> String {
+    let (session, name) = session.declarations_for(name);
     // `:source` is one of the named-item query trio (`:signature` /
     // `:source` / `:t`, specs/cli.md § `kio repl`), so it resolves an
     // operator token to its `op` declaration the same way `:signature`
@@ -1975,17 +2110,19 @@ fn cmd_source(session: &Session, name: &str, palette: Palette) -> String {
     if let Some(value) = session.binding(&found.module_path, &found.short_name) {
         return highlight(&value.statement, palette);
     }
-    let span = found.selected_item().span();
-    let offset = span.start;
-    if session.is_scratch(&found.module_path)
-        && let Some(original) = &session.original_scratch
-        && let Some(index) = found
-            .module
-            .items
-            .iter()
-            .position(|item| item.span() == found.item.span())
-    {
-        found.item = original.items[index].clone();
+    let offset = found.selected_item().span().start;
+    let index = found
+        .module
+        .items
+        .iter()
+        .position(|item| item.span() == found.item.span());
+    let module = session
+        .original_scratch
+        .as_ref()
+        .filter(|_| session.is_scratch(&found.module_path))
+        .unwrap_or(&found.module);
+    if let Some(index) = index {
+        found.item = module.items[index].clone();
     }
     let selected_item = found.selected_item();
     let body = found.doc_entry().map_or_else(
@@ -2000,34 +2137,20 @@ fn cmd_source(session: &Session, name: &str, palette: Palette) -> String {
         .source_of(&found.file_path)
         .map(|src| preceding_comment_block(src, offset as usize))
         .unwrap_or_default();
-    let combined = if prefix.is_empty() {
+    let rendered = if palette == Palette::plain() {
         body
-    } else {
-        format!("{prefix}\n{body}")
-    };
-    if let Some(source) = session.source_of(&found.file_path)
-        && let (Some(before), Some(after)) = (
-            source.get(..span.start as usize),
-            source.get(span.end as usize..),
-        )
+    } else if let Some(index) = index
+        && let Ok(tokens) = crate::tokens::dump_item_source(module, index, &body)
     {
-        let assembled = format!("{before}{combined}{after}");
-        if let Ok(tokens) = crate::tokens::dump(&assembled) {
-            let start = before.len() as u32;
-            let end = start + combined.len() as u32;
-            let tokens = tokens
-                .into_iter()
-                .filter(|token| token.span.start >= start && token.span.end <= end)
-                .map(|mut token| {
-                    token.span.start -= start;
-                    token.span.end -= start;
-                    token
-                })
-                .collect::<Vec<_>>();
-            return super::highlight::highlight_classified(&combined, palette, &tokens);
-        }
+        super::highlight::highlight_classified(&body, palette, &tokens)
+    } else {
+        highlight(&body, palette)
+    };
+    if prefix.is_empty() {
+        rendered
+    } else {
+        format!("{}\n{rendered}", highlight(&prefix, palette))
     }
-    highlight(&combined, palette)
 }
 
 /// Slice the contiguous run of `//` and `///` comment lines
@@ -2118,7 +2241,10 @@ fn cmd_ls(session: &Session, arg: Option<&str>, verbose: bool, palette: Palette)
             Err(message) => return hint_for(message, "ls", arg),
         },
     };
-    if module.items.is_empty() {
+    let local = session
+        .helpers()
+        .filter(|_| session.current() == Some(&module_path));
+    if module.items.is_empty() && local.is_none() {
         return format!("mod `{surface}` declares no items");
     }
     let mut out = format!("{}:", highlight(surface, palette));
@@ -2127,10 +2253,24 @@ fn cmd_ls(session: &Session, arg: Option<&str>, verbose: bool, palette: Palette)
             let _ = write!(out, "\n  {}", highlight(&line, palette));
         }
     }
+    if let Some(local) = local {
+        append_helpers(local, &mut out, verbose, palette);
+    }
     if !verbose && terse_elides_a_signature(&module.items) {
         let _ = write!(out, "\n{}", verbose_footer(palette));
     }
     out
+}
+
+fn append_helpers(local: &Session, out: &mut String, verbose: bool, palette: Palette) {
+    let key = local.current().expect("a prompt module");
+    let entry = local.module(key).expect("a checked prompt");
+    let _ = write!(out, "\n  added at the prompt:");
+    for item in &entry.module.items {
+        for line in listed_lines(local, key, item, verbose) {
+            let _ = write!(out, "\n    {}", highlight(&line, palette));
+        }
+    }
 }
 
 fn listed_lines(
@@ -2582,6 +2722,10 @@ fn cmd_scope(session: &Session, verbose: bool, palette: Palette) -> String {
         }
     }
 
+    if let Some(local) = session.helpers() {
+        append_helpers(local, &mut out, verbose, palette);
+    }
+
     // Keep imports separate by origin, including when a file and a
     // temporary selection bring in names from the same provider.
     let mut selections = std::collections::BTreeMap::<_, Vec<_>>::new();
@@ -2671,13 +2815,19 @@ fn cmd_which(session: &Session, name: &str) -> String {
     let mut hits: Vec<String> = Vec::new();
     if let Ok((provider, selector)) = declaration_query(name) {
         if provider.is_some() {
-            if let Some(found) = resolve_declaration(session, name) {
-                hits.push(found.display_name);
+            let (scope, selected) = session.declarations_for(name);
+            if let Some(found) = resolve_declaration(scope, selected) {
+                hits.push(qualified_selector(
+                    scope.module_label(&found.module_path),
+                    &found.short_name,
+                ));
             }
         } else {
-            for m in session.modules_in_load_order() {
-                if let Some(found) = declaration_in(session, &m.path, &selector) {
-                    hits.push(found.display_name);
+            for (scope, modules) in session.reference_scopes() {
+                for m in modules {
+                    if let Some(found) = declaration_in(scope, &m.path, &selector) {
+                        hits.push(found.display_name);
+                    }
                 }
             }
         }
@@ -2739,69 +2889,111 @@ fn cmd_refs(session: &Session, name: &str) -> String {
     if !found.has_typed_identity() {
         return cmd_source_refs(session, name, &selector, &found);
     }
-    let index = session.analysis().map(|analysis| &analysis.position_index);
-    let target = (|| {
-        let index = index?;
-        let binder = index.binder_at(&found.module_path, found.name_span(session)?)?;
-        index.semantic_declaration_site(&found.module_path, binder)
-    })();
-    if index.is_some() {
-        assert!(
-            target.is_some(),
-            "checked declaration `{name}` has a source binder identity"
-        );
-    }
     let mut hits: Vec<RefHit> = Vec::new();
-    for m in session.modules_in_load_order() {
-        let Some(source) = session.source_of(&m.file_path) else {
+    for (i, (session, modules)) in session.reference_scopes().enumerate() {
+        let primary = i == 0;
+        let index = session.analysis().map(|analysis| &analysis.position_index);
+        let target = (|| {
+            let index = index?;
+            let selected;
+            let target = if primary {
+                &found
+            } else {
+                let query = qualified_selector(&found.module_path, &found.short_name);
+                let (_, selector) = declaration_query(&query).ok()?;
+                selected = declaration_in(session, &found.module_path, &selector)?;
+                &selected
+            };
+            let binder = index.binder_at(&found.module_path, target.name_span(session)?)?;
+            index.semantic_declaration_site(&found.module_path, binder)
+        })();
+        if index.is_some() && target.is_none() && !primary {
             continue;
-        };
-        let Ok(tokens) = dump_with_module(source, &m.module) else {
-            continue;
-        };
-        for tok in tokens {
-            // Only name-bearing token kinds count as references.
-            let counts = matches!(
-                tok.kind,
-                TokenKind::Identifier
-                    | TokenKind::EntityNameFunction
-                    | TokenKind::EntityNameFunctionReference
-                    | TokenKind::EntityNameType
-                    | TokenKind::EntityNameModule
-                    | TokenKind::VariableParameter
+        }
+        if index.is_some() {
+            assert!(
+                target.is_some(),
+                "checked declaration `{name}` has a source binder identity"
             );
-            if !counts {
+        }
+        for m in modules {
+            let Some(source) = session.source_of(&m.file_path) else {
                 continue;
-            }
-            let start = tok.span.start as usize;
-            let end = (tok.span.end as usize).min(source.len());
-            if start > end {
+            };
+            let checked = reference_module(session, m, source);
+            let Ok(tokens) = dump_with_module(source, &checked) else {
                 continue;
-            }
-            if let (Some(index), Some(target)) = (index, target) {
-                let same_identity = index.binders_iter().any(|((module, span), binder)| {
-                    module == &m.path
-                        && span.start <= tok.span.start
-                        && tok.span.end <= span.end
-                        && index.semantic_declaration_site(module, binder) == Some(target)
-                });
-                let selected_import = m.module.imports.iter().any(|import| {
+            };
+            for tok in tokens {
+                // Only name-bearing token kinds count as references.
+                let counts = matches!(
+                    tok.kind,
+                    TokenKind::Identifier
+                        | TokenKind::EntityNameFunction
+                        | TokenKind::EntityNameFunctionReference
+                        | TokenKind::EntityNameType
+                        | TokenKind::EntityNameModule
+                        | TokenKind::VariableParameter
+                );
+                if !counts {
+                    continue;
+                }
+                let start = tok.span.start as usize;
+                let end = (tok.span.end as usize).min(source.len());
+                if start > end {
+                    continue;
+                }
+                if let (Some(index), Some(target)) = (index, target) {
+                    let same_identity = index.binders_iter().any(|((module, span), binder)| {
+                        module == &m.path
+                            && span.start <= tok.span.start
+                            && tok.span.end <= span.end
+                            && index.semantic_declaration_site(module, binder) == Some(target)
+                    });
+                    let selected_import = checked.imports.iter().any(|import| {
                     matches!(&import.kind, ImportKind::Selective { from, items }
                         if module_path_key(from) == found.module_path
                         && items.iter().any(|item| selector_name(item) == found.short_name
                             && (import_item_span(item).start <= tok.span.start && tok.span.end <= import_item_span(item).end
                                 || item.as_local_name_with_span().is_some_and(|(_, span)| span == tok.span))))
                 });
-                if !same_identity && !selected_import {
+                    if !same_identity && !selected_import {
+                        continue;
+                    }
+                } else if &source[start..end] != short {
                     continue;
                 }
-            } else if &source[start..end] != short {
-                continue;
+                hits.extend(RefHit::at(session, m, source, tok.span.start));
             }
-            hits.extend(RefHit::at(session, m, source, tok.span.start));
         }
     }
     render_refs(hits, short, name)
+}
+
+// Name lookup hides the helpers that evaluate grouped initializers. A
+// reference walk needs the expressions inside them, at their checked offsets.
+fn reference_module<'a>(
+    session: &Session,
+    module: &'a super::session::LoadedModule,
+    source: &str,
+) -> std::borrow::Cow<'a, Module<Surface>> {
+    // A prompt import has offsets in the prompt, never in the file.
+    let appended = session.current() == Some(module.path.as_str())
+        && session.temporary(module.module.imports.len().saturating_sub(1))
+        && !module.module.imports.is_empty();
+    if appended
+        || session.is_scratch(&module.path)
+            && session
+                .inputs
+                .as_ref()
+                .is_some_and(|inputs| !inputs.groups.is_empty())
+    {
+        std::borrow::Cow::Owned(
+            crate::pass::parser::parse(source).expect("a loaded module has already parsed"),
+        )
+    } else {
+        std::borrow::Cow::Borrowed(&module.module)
+    }
 }
 
 fn cmd_source_refs(
@@ -2820,54 +3012,58 @@ fn cmd_source_refs(
     };
     let leaf = found.short_name.as_str();
     let mut hits = Vec::new();
-    for module in session.modules_in_load_order() {
-        let Some(source) = session.source_of(&module.file_path) else {
-            continue;
-        };
-        let mut offsets = Vec::new();
-        for reference in source_references(source, &module.module).unwrap_or_default() {
-            if reference.kind == kind
-                && crate::scope_walk::source_binding(&module.module, &reference).is_some_and(
-                    |binding| binding.module == found.module_path && binding.name == leaf,
-                )
-            {
-                offsets.push(reference.span.start);
-            }
-        }
-        for import in &module.module.imports {
-            if let ImportKind::Selective { from, items } = &import.kind
-                && module_path_key(from) == found.module_path
-            {
-                for item in items
-                    .iter()
-                    .filter(|item| selector_name(item) == found.short_name)
+    for (session, modules) in session.reference_scopes() {
+        for module in modules {
+            let Some(source) = session.source_of(&module.file_path) else {
+                continue;
+            };
+            let mut offsets = Vec::new();
+            let checked = reference_module(session, module, source);
+            for reference in source_references(source, &checked).unwrap_or_default() {
+                if reference.kind == kind
+                    && crate::scope_walk::source_binding(&checked, &reference).is_some_and(
+                        |binding| binding.module == found.module_path && binding.name == leaf,
+                    )
                 {
-                    if let ImportItem::Name {
-                        alias: Some(alias), ..
-                    } = item
+                    offsets.push(reference.span.start);
+                }
+            }
+            for import in &checked.imports {
+                if let ImportKind::Selective { from, items } = &import.kind
+                    && module_path_key(from) == found.module_path
+                {
+                    for item in items
+                        .iter()
+                        .filter(|item| selector_name(item) == found.short_name)
                     {
-                        offsets.push(alias.span.start);
-                    }
-                    let span = import_item_span(item);
-                    if let Some(token) = dump_with_module(source, &module.module)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .find(|token| {
-                            span.start <= token.span.start
-                                && token.span.end <= span.end
-                                && source.get(token.span.start as usize..token.span.end as usize)
-                                    == Some(leaf)
-                        })
-                    {
-                        offsets.push(token.span.start);
+                        if let ImportItem::Name {
+                            alias: Some(alias), ..
+                        } = item
+                        {
+                            offsets.push(alias.span.start);
+                        }
+                        let span = import_item_span(item);
+                        if let Some(token) = dump_with_module(source, &checked)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .find(|token| {
+                                span.start <= token.span.start
+                                    && token.span.end <= span.end
+                                    && source
+                                        .get(token.span.start as usize..token.span.end as usize)
+                                        == Some(leaf)
+                            })
+                        {
+                            offsets.push(token.span.start);
+                        }
                     }
                 }
             }
-        }
-        offsets.sort_unstable();
-        offsets.dedup();
-        for offset in offsets {
-            hits.extend(RefHit::at(session, module, source, offset));
+            offsets.sort_unstable();
+            offsets.dedup();
+            for offset in offsets {
+                hits.extend(RefHit::at(session, module, source, offset));
+            }
         }
     }
     render_refs(hits, &short, query)
@@ -2889,46 +3085,49 @@ fn cmd_operator_refs(
     if let Some(found) = found {
         let source_grammar = crate::pass::parser::parse_operator_grammar(&found.short_name)
             .expect("resolved operator has a complete source grammar");
-        for m in session.modules_in_load_order() {
-            let Some(source) = session.source_of(&m.file_path) else {
-                continue;
-            };
-            let mut offsets = Vec::new();
-            let mut local_grammars = Vec::new();
-            if m.path == found.module_path {
-                offsets.push(found.item.span().start);
-                local_grammars.push(&source_grammar);
-            }
-            for import in &m.module.imports {
-                if let ImportKind::Selective { from, items } = &import.kind
-                    && module_path_key(from) == found.module_path
-                {
-                    for item in items {
-                        if let ImportItem::OperatorPattern {
-                            grammar: imported,
-                            alias,
-                            ..
-                        } = item
-                            && imported == &source_grammar
-                        {
-                            local_grammars
-                                .push(alias.as_ref().map_or(imported, |alias| &alias.local));
-                            offsets.push(import_item_span(item).start);
+        for (session, modules) in session.reference_scopes() {
+            for m in modules {
+                let Some(source) = session.source_of(&m.file_path) else {
+                    continue;
+                };
+                let mut offsets = Vec::new();
+                let mut local_grammars = Vec::new();
+                if m.path == found.module_path {
+                    offsets.push(found.item.span().start);
+                    local_grammars.push(&source_grammar);
+                }
+                let checked = reference_module(session, m, source);
+                for import in &checked.imports {
+                    if let ImportKind::Selective { from, items } = &import.kind
+                        && module_path_key(from) == found.module_path
+                    {
+                        for item in items {
+                            if let ImportItem::OperatorPattern {
+                                grammar: imported,
+                                alias,
+                                ..
+                            } = item
+                                && imported == &source_grammar
+                            {
+                                local_grammars
+                                    .push(alias.as_ref().map_or(imported, |alias| &alias.local));
+                                offsets.push(import_item_span(item).start);
+                            }
                         }
                     }
                 }
-            }
-            for local in local_grammars {
-                offsets.extend(
-                    super::operator_refs::uses(&m.module, source, local)
-                        .into_iter()
-                        .map(|span| span.start),
-                );
-            }
-            offsets.sort_unstable();
-            offsets.dedup();
-            for offset in offsets {
-                hits.extend(RefHit::at(session, m, source, offset));
+                for local in local_grammars {
+                    offsets.extend(
+                        super::operator_refs::uses(&checked, source, local)
+                            .into_iter()
+                            .map(|span| span.start),
+                    );
+                }
+                offsets.sort_unstable();
+                offsets.dedup();
+                for offset in offsets {
+                    hits.extend(RefHit::at(session, m, source, offset));
+                }
             }
         }
     }
@@ -2975,9 +3174,16 @@ impl RefHit {
         offset: u32,
     ) -> Option<Self> {
         let label = session.module_label(&entry.path);
+        let mut binding_group = None;
         let (line, col) = if session.is_scratch(&entry.path) {
             let inputs = session.inputs.as_ref()?;
-            line_col(&inputs.text, inputs.original(offset)?)
+            let input = inputs.original(offset)?;
+            binding_group = inputs.groups.values().find_map(|(range, names)| {
+                range
+                    .contains(&(input as usize))
+                    .then(|| format!("in let {names}"))
+            });
+            line_col(&inputs.text, input)
         } else {
             line_col(source, offset)
         };
@@ -2985,18 +3191,17 @@ impl RefHit {
             module: label.to_owned(),
             line,
             col,
-            context: entry
-                .module
-                .items
-                .iter()
-                .find_map(|item| match item {
-                    Item::FnDef(f)
-                        if session.binding(&entry.path, &f.name).is_some()
-                            && (item.span().start..item.span().end).contains(&offset) =>
-                    {
-                        Some(format!("in let {}", f.name))
-                    }
-                    _ => None,
+            context: binding_group
+                .or_else(|| {
+                    entry.module.items.iter().find_map(|item| match item {
+                        Item::FnDef(f)
+                            if session.binding(&entry.path, &f.name).is_some()
+                                && (item.span().start..item.span().end).contains(&offset) =>
+                        {
+                            Some(format!("in let {}", f.name))
+                        }
+                        _ => None,
+                    })
                 })
                 .unwrap_or_else(|| enclosing_item_label(&entry.module, label, offset)),
         })
@@ -3231,7 +3436,7 @@ pub(crate) fn qualified_selector(module: &str, name: &str) -> String {
     }
 }
 
-fn selector_matches(item: &Item<Surface>, selector: &ImportItem) -> bool {
+pub(super) fn selector_matches(item: &Item<Surface>, selector: &ImportItem) -> bool {
     match selector {
         ImportItem::Name { name, .. } => {
             !matches!(item, Item::Op(_, _) | Item::VariadicOperator(_, _))
@@ -3263,21 +3468,7 @@ fn declaration_in(session: &Session, module: &str, selector: &ImportItem) -> Opt
     })
 }
 
-/// Parse the REPL's module label only in the provider position of a
-/// declaration selector. It never becomes a source-language module.
-fn declaration_query(
-    query: &str,
-) -> Result<(Option<crate::ast::ModulePath>, ImportItem), crate::error::Error> {
-    use crate::pass::parser::parse_declaration_query;
-    let Some(rest) = query.strip_prefix("__scratch__.") else {
-        return parse_declaration_query(query);
-    };
-    let (mut path, selector) = parse_declaration_query(&format!("scratch.{rest}"))?;
-    if let Some(path) = &mut path {
-        path.segments[0].name = "__scratch__".into();
-    }
-    Ok((path, selector))
-}
+pub(super) use crate::pass::parser::parse_declaration_query as declaration_query;
 
 fn resolve_declaration(session: &Session, query: &str) -> Option<Resolved> {
     let (provider, selector) = declaration_query(query).ok()?;
@@ -3767,30 +3958,31 @@ fn help_text() -> String {
     }
     out.push_str(
         "\n\
-Start in scratch. Try let sample = (); and then :normalize sample.
+In scratch, try let sample = () and then :normalize sample.
+The final semicolon on a prompt let is optional. Press Ctrl-J to insert
+a newline, or Shift-Enter when your terminal supports it.
 Enter an import, function or type as you would in a module. Revise a
 definition by entering it again. Use :undef name to remove it.
 
 :enter billing lets you try expressions with billing’s private names.
-Keep definitions in scratch. During a visit, import __scratch__ as s;
-makes s.sample available. :leave drops temporary imports and returns
-to scratch. Saved changes reload automatically if they pass checking.
+You can add definitions here too. Use import __scratch__ as s; to
+refer to s.sample. :leave returns to scratch. Each module keeps its
+prompt imports and definitions until you use :reset or quit.
+On submission, the REPL reloads saved changes that pass checking.
+Definitions in files take priority.
 
-A bare name (foo,
-X/a/b.item, an operator) routes to `:doc` — its doc-comment and
-signature. Anything that parses as a Kio expression (42, foo(),
-1 + 2) prints its type and its residual normal form (the `:type` and
-`:normalize` views together). Input that is neither prints what each
-command would have wanted. Use `:normalize foo` to force-reduce a
-name instead of viewing its doc.
+Type a name like foo, demo/a/b.item or an operator to see its signature
+and documentation. Use :normalize foo to reduce it instead.
+Use :scope to see which names are available.
 
-A name is resolved through the current scope, or by fully-qualified
-path (X/a/b.name). `:scope` lists everything in scope.
+As you type an expression, you can see its type or an error.
+Press Enter to show its type and normal form. Try ((), ()) or the
+name of a value you defined with let at the prompt.
 
 Declaration selectors (:signature, :source, :doc, :which, :refs):
-  :sig name                 :sig X/a/b.name
-  :sig op _ + _             :sig X/a/b.(op _ + _)
-  :sig Field                :sig X/a/b.(op_var [* *])
+  :sig name                 :sig demo/a/b.name
+  :sig op _ + _             :sig demo/a/b.(op _ + _)
+  :sig Field                :sig demo/a/b.(op_var [* *])
 Qualified operators require the outer parentheses; inner pattern
 parentheses such as (=) keep their import meaning. Module aliases work too.
 These selectors are not expression syntax.",
@@ -4121,6 +4313,142 @@ mod tests {
     }
 
     #[test]
+    fn command_completion_shows_the_declaration_the_short_name_selects() {
+        use crate::repl_core::completion::{AstScopeProvider, NameSet, complete};
+        let session = session_with(&[
+            (
+                "dep",
+                "mod dep; pub fn read(first: ., second: .) { first } pub fn other_fn() { () } fn hidden() { () }",
+            ),
+            (
+                "main",
+                "mod main; import dep as other; fn read(page: .) { page }",
+            ),
+        ]);
+        let names = NameSet::from_session(&session);
+        let scope = AstScopeProvider::new(&names);
+        for command in ["doc", "signature", "source", "refs", "type", "pure"] {
+            let input = format!(":{command} ");
+            let result = complete(&names, &scope, &input, input.len());
+            let options = &result.candidates;
+            let mut short = options.iter().filter(|c| c.label == "read");
+            let read = short.next().unwrap();
+            assert!(short.next().is_none(), "{command}: {options:?}");
+            assert!(
+                read.description.as_deref().unwrap().contains("page"),
+                "{read:?}"
+            );
+            assert!(!options.iter().any(|c| c.label == "other_fn"), "{command}");
+            assert_eq!(
+                options.iter().any(|c| c.label == "other.hidden"),
+                !matches!(command, "type" | "pure"),
+                "{command}: {options:?}"
+            );
+            for label in ["dep.read", "other.read", "main.read", "other.other_fn"] {
+                assert!(
+                    options.iter().any(|c| c.label == label),
+                    "{command}: {label}"
+                );
+            }
+        }
+        let input = ":which rea";
+        let result = complete(&names, &scope, input, input.len());
+        let mut short = result.candidates.iter().filter(|c| c.label == "read");
+        let card = short.next().unwrap();
+        assert!(short.next().is_none(), "{result:?}");
+        assert!(
+            !card
+                .description
+                .as_deref()
+                .is_some_and(|s| s.contains("fn read"))
+        );
+        assert!(cmd_which(&session, "read").contains("several modules"));
+    }
+
+    #[test]
+    fn command_completion_follows_selective_aliases_and_provider_search() {
+        use crate::repl_core::completion::{AstScopeProvider, NameSet, complete};
+        let session = session_with(&[
+            (
+                "demo/ops",
+                include_str!(
+                    "../../../test-data/goldens/00_success/repl_selective_import_aliases/workdir/demo/ops.kio"
+                ),
+            ),
+            (
+                "demo/main",
+                include_str!(
+                    "../../../test-data/goldens/00_success/repl_selective_import_aliases/workdir/demo/main.kio"
+                ),
+            ),
+        ]);
+        let names = NameSet::from_session(&session);
+        let scope = AstScopeProvider::new(&names);
+        let local = complete(&names, &scope, ":signature ", 11);
+        let global = complete(&names, &scope, ":which ", 7);
+        for (alias, original) in [
+            ("first", "choose"),
+            ("second", "choose"),
+            ("op _ ++ _", "op _ + _"),
+            ("op_var [% %]", "op_var [* *]"),
+        ] {
+            let candidate = local.candidates.iter().find(|c| c.label == alias).unwrap();
+            assert!(
+                !local.candidates.iter().any(|c| c.label == original),
+                "{original}"
+            );
+            assert!(
+                global.candidates.iter().any(|c| c.label == original),
+                "{original}"
+            );
+            assert!(
+                !global.candidates.iter().any(|c| c.label == alias),
+                "{alias}"
+            );
+            let qualified = qualified_selector("demo/ops", original);
+            assert!(
+                local.candidates.iter().any(|c| c.label == qualified),
+                "{qualified}"
+            );
+            let found = resolve_declaration(&session, &candidate.label).unwrap();
+            assert_eq!(found.module_path, "demo/ops");
+            assert_eq!(found.short_name, original);
+        }
+    }
+
+    #[test]
+    fn command_completion_keeps_recursive_undef_and_only_offers_prompt_names() {
+        use crate::repl_core::completion::{AstScopeProvider, NameSet, complete};
+        let (_root, mut saved) = session_with_analysis("main", "mod main; fn edit() { () }");
+        let mut prompt = crate::repl_core::Prompt::default();
+        let entered = parse_command("fn eddy() { () }").unwrap().run(
+            &mut saved,
+            &mut prompt,
+            Palette::plain(),
+        );
+        assert_eq!(entered.output, "");
+        let names = NameSet::from_session(prompt.scope(&saved));
+        for prefix in [":undef ", ":undef -r "] {
+            let mut input = format!("{prefix}ed");
+            let result = complete(&names, &AstScopeProvider::new(&names), &input, input.len());
+            let labels: Vec<_> = result.candidates.iter().map(|c| c.label.as_str()).collect();
+            assert_eq!(labels, ["eddy"], "{input}");
+            input.replace_range(result.replace, labels[0]);
+            assert_eq!(input, format!("{prefix}eddy"));
+        }
+        let flag = complete(&names, &AstScopeProvider::new(&names), ":undef -", 8);
+        assert_eq!(flag.candidates[0].label, "-r");
+        let removed =
+            parse_command(":undef -r eddy")
+                .unwrap()
+                .run(&mut saved, &mut prompt, Palette::plain());
+        assert_eq!(removed.output, "removed eddy");
+        let names = NameSet::from_session(prompt.scope(&saved));
+        let after = complete(&names, &AstScopeProvider::new(&names), ":undef ed", 9);
+        assert!(after.candidates.is_empty(), "{after:?}");
+    }
+
+    #[test]
     fn declaration_selector_completion_replaces_the_whole_argument() {
         use super::super::completion::{AstScopeProvider, NameSet, complete};
         let s = declaration_selector_session();
@@ -4361,9 +4689,9 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
             Palette::plain(),
         );
         assert!(
-            result
-                .output
-                .starts_with("compile-time evaluation failed its Totality check:"),
+            result.output.starts_with(
+                "error[totality-error]  compile-time evaluation failed its Totality check:"
+            ),
             "{}",
             result.output
         );
@@ -4538,6 +4866,68 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
         assert_eq!(
             actual,
             "`left/value` is a module, not a value — `:ls left/value` lists its items"
+        );
+    }
+
+    #[test]
+    fn color_the_reported_label_in_every_expression_command() {
+        let (_root, mut session) = session_with_analysis("pkg/main", "mod pkg/main;");
+        let mut prompt = super::super::Prompt::default();
+        for command in [
+            Command::Type("1e12".into()),
+            Command::Normalize("1e12".into()),
+            Command::Pure("1e12".into()),
+        ] {
+            for palette in [Palette::ansi(), Palette::truecolor()] {
+                let answer = command.run(&mut session, &mut prompt, palette).output;
+                assert!(
+                    answer.contains("\x1b[1;31merror[parse-error]\x1b[0m"),
+                    "{answer:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn control_characters_in_rejected_input_remain_inert() {
+        let (_root, mut session) = session_with_analysis("pkg/main", "mod pkg/main;");
+        let mut prompt = super::super::Prompt::default();
+        for palette in [Palette::plain(), Palette::ansi()] {
+            let answer = Command::Type("\x1b[2J\u{9b}0m".into())
+                .run(&mut session, &mut prompt, palette)
+                .output;
+            assert!(
+                !answer.contains("\x1b[2J") && !answer.contains('\u{9b}'),
+                "{answer:?}"
+            );
+            assert!(answer.contains("error[parse-error]"), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn label_type_errors_like_viewer() {
+        let error = ReplExprQueryError::Query(ExprQueryError::TypeError("type mismatch".into()));
+        assert_eq!(
+            render_expr_error(&error, Palette::plain()),
+            "error[type-error]  type mismatch"
+        );
+    }
+
+    #[test]
+    fn literal_hint_uses_a_local_spelling_for_the_annotation() {
+        let session = session_with(&[
+            ("syntax", "mod syntax; pub lit word = 1;"),
+            ("main", "mod main; import syntax { lit word as message; }"),
+        ]);
+        let hint = cmd_type_name(&session, "message", Palette::plain());
+        assert!(
+            hint.contains("message[Type]") && !hint.contains("syntax.word["),
+            "{hint}"
+        );
+        let qualified = cmd_type_name(&session, "syntax.word", Palette::plain());
+        assert!(
+            qualified.contains("square brackets") && !qualified.contains("syntax.word["),
+            "{qualified}"
         );
     }
 
@@ -4866,8 +5256,10 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
         let error = ReplExprQueryError::Totality(
             "recursive call did not descend (root=1, current=1, next=1)".to_owned(),
         );
-        let rendered = render_expr_error(&error);
-        assert!(rendered.starts_with("compile-time evaluation failed its Totality check:"));
+        let rendered = render_expr_error(&error, Palette::plain());
+        assert!(rendered.starts_with(
+            "error[totality-error]  compile-time evaluation failed its Totality check:"
+        ));
         assert!(!rendered.contains("pkg does not type-check"));
     }
 
@@ -4877,7 +5269,7 @@ pub macro reentrant : [Source] Source -> [Target] Target { impl reentrant_checke
             "compile-time evaluation failed its Totality check: ordinary package failure"
                 .to_owned(),
         ));
-        let rendered = render_expr_error(&error);
+        let rendered = render_expr_error(&error, Palette::plain());
         assert!(rendered.starts_with("the package does not type-check:"));
         assert!(rendered.contains("ordinary package failure"));
     }
@@ -5200,6 +5592,44 @@ type { Second: First { mk; get; }; };
         let out = cmd_source(&s, "run", Palette::plain());
         assert!(out.contains("fn run"));
         assert!(out.contains('{'));
+    }
+
+    #[test]
+    fn source_classifies_the_displayed_declaration_once() {
+        use crate::tokens::TokenKind;
+        let (_root, session) = session_with_analysis(
+            "pkg/a",
+            concat!(
+                "mod pkg/a;\n",
+                "fn local[A](x: A) -> A { x }\n",
+                "/// Return the first argument.\n",
+                "pub pure fn pick[A](x: A, _y: A) -> A { x }\n",
+                "pub fn exposed[A](x: A) -> A { x }\n",
+            ),
+        );
+        for name in ["local", "pick", "exposed"] {
+            let plain = cmd_source(&session, name, Palette::plain());
+            if name == "pick" {
+                assert!(
+                    plain.starts_with("/// Return the first argument.\npub pure fn pick"),
+                    "{plain}"
+                );
+            }
+            for palette in [Palette::ansi(), Palette::truecolor()] {
+                let display = cmd_source(&session, name, palette);
+                for (token, kind) in [
+                    (name, TokenKind::EntityNameFunction),
+                    ("x", TokenKind::VariableParameter),
+                    ("A", TokenKind::EntityNameType),
+                ] {
+                    let style = palette.style_for_kind(kind).unwrap();
+                    assert!(
+                        display.contains(&format!("{style}{token}\x1b[0m")),
+                        "{display:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -6194,6 +6624,1235 @@ pub pure fn probe() -> . { () }"#;
     }
 
     #[test]
+    fn entered_work_is_local_and_rechecks_on_return() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        run(":leave");
+        assert_eq!(run("let base = ()"), "");
+        let entered = run(":enter billing");
+        assert!(entered.contains("import __scratch__ as s;"), "{entered}");
+        assert_eq!(run("import __scratch__ as s;"), "");
+        assert_eq!(
+            run("pure fn helper() -> r.String { let _ = s.base; invoice() }"),
+            ""
+        );
+        assert_eq!(run("let amount = helper()"), "");
+        assert!(run(":normalize amount").contains("USD"));
+        assert!(run(":source helper").contains("invoice()"));
+        assert!(run(":source amount").contains("let amount = helper()"));
+        assert!(run(":scope").contains("amount"));
+        assert!(run(":undef helper").contains("amount"));
+        let conflict = run("fn invoice() { () }");
+        assert!(
+            conflict.contains("invoice") && conflict.contains("file"),
+            "{conflict}"
+        );
+        assert!(run(":normalize invoice()").contains("USD"));
+        run(":leave");
+        assert!(!run(":scope").contains("amount"));
+        run(":enter rates");
+        assert!(!run(":scope").contains("amount"));
+        assert_eq!(run("let amount = ()"), "");
+        run(":leave");
+        std::fs::write(root.path().join("rates.kio"), RATES.replace("USD", "EUR")).unwrap();
+        run(":enter billing");
+        let shown = run(":normalize amount");
+        assert!(shown.contains("EUR"), "{shown}");
+        assert!(run(":scope").contains("s (REPL)") || run(":scope").contains("__scratch__"));
+        std::fs::write(
+            root.path().join("billing.kio"),
+            format!("{BILLING}\npure fn helper() -> r.String {{ \"GBP\"[r.String] }}"),
+        )
+        .unwrap();
+        let notice = run(":enter billing");
+        assert!(
+            notice.contains("removed") && notice.contains("helper"),
+            "{notice}"
+        );
+        assert!(run(":normalize amount").contains("GBP"));
+        assert!(!run(":undef helper").contains("removed"));
+        run(":enter rates");
+        assert_eq!(run(":normalize amount").trim(), "()");
+    }
+
+    #[test]
+    fn entered_import_aliases_follow_file_scope_rules() {
+        let (root, mut session) = reload_fixture();
+        std::fs::write(
+            root.path().join("billing.kio"),
+            format!("{BILLING}\nequiv check {{ (); () }}"),
+        )
+        .unwrap();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        assert!(run(":enter billing").contains("entered billing"));
+        assert_eq!(run("import __scratch__ as check;"), "");
+    }
+
+    #[test]
+    fn entered_helpers_respect_the_files_equiv_names() {
+        let (_root, mut session) =
+            session_with_analysis("main", "mod main; equiv check { (); () }");
+        let mut prompt = crate::repl_core::Prompt::default();
+        let out = parse_command("fn check() { () }")
+            .unwrap()
+            .run(&mut session, &mut prompt, Palette::plain())
+            .output;
+        assert!(out.contains("check") && out.contains("file"), "{out}");
+    }
+
+    #[test]
+    fn live_spelling_errors_use_the_grammar_even_when_the_input_is_unfinished() {
+        let (_root, mut session) =
+            session_with_analysis("main", "mod main; fn edges(_x: .) { () }");
+        let mut prompt = crate::repl_core::Prompt::default();
+        let scope = prompt.preview_scope(&session).unwrap();
+        for input in [
+            "pkg/path.edge__Xyz",
+            "abc_____Xyz",
+            "edges(edge__Xyz, \"",
+            "edges(edge__Xyz",
+            "edges(edge__Xyz, 1",
+            "edges(edge__Xyz, 1, 2, 3)",
+            "let x = edges(edge__Xyz, 1",
+            "fn helper() { edges(edge__Xyz, 1",
+            "fn helper() { edges(edge__Xyz, 1) }",
+        ] {
+            let text =
+                scope.check_with_progress(input, Palette::plain(), || panic!("checked {input}"));
+            assert!(
+                text.as_deref()
+                    .is_some_and(|t| t.contains("must separate internal words")),
+                "{input}: {text:?}"
+            );
+        }
+        for input in [
+            "edges(edge__",
+            "edges(T",
+            "id[m",
+            "edges(_",
+            "Element",
+            "xyz",
+            "edges___",
+            "__intrinsics__",
+            "pub f",
+            "pub pu",
+            "host pub",
+            "host pub t",
+            "edges(\"edge__Xyz",
+            "edges( // edge__Xyz",
+        ] {
+            let text = scope.check(input, Palette::plain());
+            assert!(text.is_none(), "{input}: {text:?}");
+        }
+        let result = parse_command("abc_____Xyz")
+            .unwrap()
+            .run(&mut session, &mut prompt, Palette::plain())
+            .output;
+        assert!(result.contains("must separate internal words"), "{result}");
+        assert!(!result.contains("did not resolve"), "{result}");
+    }
+
+    #[test]
+    fn malformed_names_are_not_failed_lookups() {
+        let (_root, mut session) =
+            session_with_analysis("main", "mod main; fn edges(_x: .) { () }");
+        let mut prompt = crate::repl_core::Prompt::default();
+        for prefix in [
+            "",
+            ":doc ",
+            ":source ",
+            ":which ",
+            ":references ",
+            ":signature ",
+            ":type ",
+            ":pure ",
+        ] {
+            let line = format!("{prefix}edge__Xyz");
+            let answer = parse_command(&line)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output;
+            assert!(
+                answer.contains("must separate internal words"),
+                "{line}: {answer}"
+            );
+            assert!(!answer.contains("did not resolve"), "{line}: {answer}");
+        }
+    }
+
+    #[test]
+    fn distinguish_missing_statement_terminators_from_trailing_prompt_text() {
+        let (_root, mut session) = session_with_analysis("main", "mod main; fn edges() { () }");
+        let mut prompt = crate::repl_core::Prompt::default();
+        let scope = prompt.preview_scope(&session).unwrap();
+        for (input, expected) in [
+            ("pub zzz", "unexpected token after the expression"),
+            ("edges() in", "unexpected token after the expression"),
+            (
+                ".(x){ let y = x z; y }",
+                "expected `;` after the let binding",
+            ),
+        ] {
+            let answer = scope.check(input, Palette::plain()).unwrap();
+            assert!(answer.contains(expected), "{input}: {answer}");
+            let result = parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output;
+            assert!(result.contains(expected), "{input}: {result}");
+        }
+    }
+
+    #[test]
+    fn preview_checks_only_the_submitted_body_and_reuses_its_error() {
+        use crate::cmd::check::PROMPT_PACKAGES;
+        use crate::pass::typecheck_core::{FOCUSED_BODIES, REUSED_BODIES};
+        let (_root, mut session) = session_with_analysis(
+            "main",
+            "mod main; fn pair(a: ., b: .) { () } fn another() { pair((), ()) }",
+        );
+        let mut prompt = crate::repl_core::Prompt::default();
+        let scope = prompt.preview_scope(&session).unwrap();
+        FOCUSED_BODIES.set(0);
+        PROMPT_PACKAGES.set(0);
+        REUSED_BODIES.set(0);
+        assert_eq!(
+            scope.check("pair() foo", Palette::plain()).as_deref(),
+            Some("error[parse-error]  unexpected token after the expression")
+        );
+        for input in [
+            "pair(",
+            ":help",
+            "pair",
+            "let a = ()",
+            "let x =",
+            "fn helper()",
+            "fn helper(x: .)",
+            "let .(a, b) =",
+            "pair((), ()) // done\n.>",
+        ] {
+            assert!(scope.check(input, Palette::plain()).is_none(), "{input}");
+        }
+        assert_eq!(FOCUSED_BODIES.get(), 0);
+        let bad = "pair(())";
+        let error = scope.check(bad, Palette::plain()).unwrap();
+        assert!(error.starts_with("error[type-error]"), "{error}");
+        assert_eq!(FOCUSED_BODIES.get(), 1);
+        assert_eq!(PROMPT_PACKAGES.get(), 0);
+        let submitted = parse_command(bad)
+            .unwrap()
+            .run(&mut session, &mut prompt, Palette::plain())
+            .output;
+        assert_eq!(submitted.lines().next(), Some(error.as_str()));
+        assert_eq!(FOCUSED_BODIES.get(), 1);
+        assert_eq!(PROMPT_PACKAGES.get(), 0);
+        let valid = "pair((), ())";
+        let fresh = prompt.preview_scope(&session).unwrap();
+        assert_eq!(
+            fresh.check(valid, Palette::plain()).as_deref(),
+            Some("type  .")
+        );
+        assert_eq!(FOCUSED_BODIES.get(), 2);
+        let output = parse_command(valid)
+            .unwrap()
+            .run(&mut session, &mut prompt, Palette::plain())
+            .output;
+        assert!(output.contains("pair((), ()) : ."), "{output}");
+        assert_eq!(PROMPT_PACKAGES.get(), 1);
+        assert_eq!(REUSED_BODIES.get(), 1);
+        assert_eq!(FOCUSED_BODIES.get(), 2);
+    }
+
+    #[test]
+    fn inference_error_shows_the_written_private_signature() {
+        let (_root, mut session) = session_with_analysis("main", "mod main;");
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        run(":leave");
+        assert_eq!(run("fn need_type[A]() { () }"), "");
+        assert_eq!(run("let .(x, y) = ((), ())"), "");
+        for call in ["need_type()", ":pure need_type()"] {
+            let text = run(call);
+            assert!(
+                text.contains("cannot infer type argument `A` for `need_type`"),
+                "{text}"
+            );
+            assert!(text.contains("\n  fn need_type[A]()"), "{text}");
+            assert!(!text.contains("_scratch"), "{text}");
+        }
+    }
+
+    #[test]
+    fn preview_is_consumed_only_for_the_matching_input_and_checked_tree() {
+        use crate::pass::typecheck_core::FOCUSED_BODIES;
+        let (root, mut session) =
+            session_with_analysis("main", "mod main; fn f(a: ., b: .) { () }");
+        let mut prompt = crate::repl_core::Prompt::default();
+        let check = |session: &Session, prompt: &crate::repl_core::Prompt, input: &str| {
+            prompt
+                .preview_scope(session)
+                .unwrap()
+                .check(input, Palette::plain())
+                .unwrap()
+        };
+        let submit = |session: &mut Session, prompt: &mut crate::repl_core::Prompt, input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(session, prompt, Palette::plain())
+                .output
+        };
+        // The same generation can see a last-second edit before the worker
+        // starts again, including a change from an invalid to a valid call.
+        assert!(check(&session, &prompt, "f(())").starts_with("error["));
+        assert!(submit(&mut session, &mut prompt, "f((), ())").contains(" : ."));
+        assert!(check(&session, &prompt, "f(())").starts_with("error["));
+        std::fs::write(root.path().join("main.kio"), "mod main; fn f(a: .) { () }").unwrap();
+        session.refresh().unwrap();
+        let answer = submit(&mut session, &mut prompt, "f(())");
+        assert!(answer.contains(" : ."), "{answer}");
+
+        // The first turn in scratch materializes a module lazily. Its
+        // wrapper counter starts over even after queries in a saved module.
+        submit(&mut session, &mut prompt, ":leave");
+        FOCUSED_BODIES.set(0);
+        assert_eq!(check(&session, &prompt, "()"), "type  .");
+        assert!(submit(&mut session, &mut prompt, "()").contains(" : ."));
+        assert_eq!(
+            FOCUSED_BODIES.get(),
+            1,
+            "the first scratch turn checked its body twice"
+        );
+    }
+
+    #[test]
+    fn previews_use_the_same_prompt_bindings_as_submission() {
+        let (_root, mut session) = session_with_analysis("main", "mod main;");
+        let mut prompt = crate::repl_core::Prompt::default();
+        for (command, expression) in [
+            (":leave", "() // trailing comment"),
+            ("let .(a,b) = ((),())", "(a,b)"),
+            (":enter main", "((),())"),
+            ("import __scratch__ as s;", "s.a"),
+            ("let .(a,b) = (s.a, s.b)", "(a,s.b)"),
+        ] {
+            let answer = parse_command(command)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output;
+            assert!(!answer.contains("error"), "{command}: {answer}");
+            let scope = prompt.preview_scope(&session).unwrap();
+            let feedback = scope
+                .check(expression, Palette::plain())
+                .unwrap_or_else(|| panic!("{command}: {expression}"));
+            let expected = if expression.contains(',') {
+                ". & ."
+            } else {
+                "."
+            };
+            assert_eq!(feedback, format!("type  {expected}"), "{expression}");
+            let submitted = parse_command(expression)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output;
+            assert_eq!(
+                submitted.lines().next().unwrap(),
+                format!("{expression} : {expected}"),
+                "{submitted}"
+            );
+        }
+    }
+
+    #[test]
+    fn entered_helpers_keep_both_binding_owners() {
+        let (_root, mut session) = session_with_analysis("main", "mod main;");
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        run(":leave");
+        for line in [
+            "import __intrinsics__;",
+            "let x = ()",
+            "host fn choose() -> . | .;",
+            "fn collapse() { __either__[.][.][.](choose(), .(x:.) {x}, .(y:.) {y}) }",
+            "let .(a,b) = .() { let x = collapse(); (x,x) }();",
+        ] {
+            assert_eq!(run(line), "", "{line}");
+        }
+        assert!(run(":enter main").contains("entered main"));
+        for line in [
+            "import __scratch__ as s;",
+            "let x = ((),())",
+            "let .(a,b) = .() { let x = s.collapse(); (x,x) }();",
+        ] {
+            assert_eq!(run(line), "", "{line}");
+        }
+        assert_eq!(
+            run(":normalize (s.x,x)").trim(),
+            "__pair__((), __pair__((), ()))"
+        );
+        for expr in [":normalize (s.a,s.b)", ":normalize (a,b)"] {
+            let out = run(expr);
+            let pair = out
+                .trim()
+                .strip_prefix("__pair__(")
+                .and_then(|v| v.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("{out}"));
+            let (a, b) = pair.split_once("}, ").unwrap();
+            assert_eq!(a, b.strip_suffix('}').unwrap(), "{out}");
+        }
+    }
+
+    #[test]
+    fn entered_helpers_are_available_to_the_prompt_editor() {
+        use crate::repl_core::completion::{AstScopeProvider, NameSet, ScopeProvider};
+        let (_root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        for line in [
+            "pure fn from_prompt(amount: .) {amount}",
+            "let .(first,second) = ((),())",
+        ] {
+            let result =
+                parse_command(line)
+                    .unwrap()
+                    .run(&mut session, &mut prompt, Palette::plain());
+            assert_eq!(result.output, "");
+        }
+        let names = NameSet::from_session(prompt.scope(&session));
+        let provider = AstScopeProvider::new(&names);
+        let items = provider.in_scope("", 0);
+        for name in ["from_prompt", "invoice", "first", "second"] {
+            assert!(
+                items.iter().any(|v| v.label == name),
+                "{name} missing from {items:?}"
+            );
+        }
+        assert!(!items.iter().any(|item| item.label.starts_with("_group")));
+        assert!(
+            names.signatures[&("billing".into(), "from_prompt".into())]
+                .as_ref()
+                .unwrap()
+                .label()
+                .contains("amount")
+        );
+    }
+
+    #[test]
+    fn entered_type_errors_identify_the_module() {
+        let (_root, mut session) = session_with_analysis("main", "mod main;");
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        for line in [
+            "host type Cash role(str);",
+            r#"pure fn money() -> Cash { "local"[Cash] }"#,
+            "let d = money();",
+        ] {
+            assert_eq!(run(line), "", "{line}");
+        }
+        for line in [
+            ":t .[Cash](x: Cash) -> Cash { d }",
+            "fn bad[Cash]() -> Cash { d }",
+        ] {
+            let shown = run(line);
+            assert!(
+                shown.contains("Cash")
+                    && !shown.contains("_visit")
+                    && !shown.contains("__scratch__"),
+                "{shown}"
+            );
+        }
+    }
+
+    #[test]
+    fn entered_alias_rename_keeps_the_previous_provider() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        run(":leave");
+        assert_eq!(run("import rates as r;"), "");
+        assert_eq!(
+            run(r#"pure fn currency() -> r.String { "local"[r.String] }"#),
+            ""
+        );
+        run(":enter billing");
+        assert_eq!(run("import __scratch__ as s;"), "");
+        assert_eq!(run("pure fn sample() -> r.String { s.currency() }"), "");
+        assert!(run(":normalize sample()").contains("local"));
+        assert_eq!(run("let sample_value = s.currency()"), "");
+        assert_eq!(
+            run(r#"pure fn text() -> r.String { "s.currency()"[r.String] }"#),
+            ""
+        );
+        std::fs::write(root.path().join("other.kio"),r#"mod other; import rates as r; pub pure fn currency() -> r.String { "file"[r.String] }"#).unwrap();
+        std::fs::write(
+            root.path().join("billing.kio"),
+            BILLING.replace(
+                "import rates as r;",
+                "import rates as r; import other as s;",
+            ),
+        )
+        .unwrap();
+        let msg = run(":enter billing");
+        assert!(msg.contains("renamed") && msg.contains("s_"), "{msg}");
+        let result = run(":normalize sample()");
+        assert!(result.contains("local"), "{result}");
+        assert!(run(":normalize sample_value").contains("local"));
+        assert!(run(":source sample_value").contains("s_.currency()"));
+        assert!(run(":normalize text()").contains("s.currency()"));
+        assert!(run(":normalize s.currency()").contains("file"));
+    }
+
+    #[test]
+    fn entered_retraction_survives_the_loss_of_an_operator() {
+        let (root, mut session) = session_with_analysis(
+            "main",
+            "mod main; pure fn left(x:., _y:.) {x} op _ + _ { impl left };",
+        );
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        for line in [
+            "fn helper() { () + () }",
+            "fn caller() { helper() }",
+            "let independent = ()",
+        ] {
+            assert_eq!(run(line), "", "{line}");
+        }
+        std::fs::write(
+            root.path().join("main.kio"),
+            "mod main; pure fn left(x:., _y:.) {x} op _ * _ { impl left };",
+        )
+        .unwrap();
+        let msg = run(":enter main");
+        assert!(msg.contains("helper") && msg.contains("caller"), "{msg}");
+        assert_eq!(run(":norm independent").trim(), "()");
+        assert!(run(":source helper").contains("() + ()"));
+        assert_eq!(run("fn fresh() { () * () }"), "");
+        let removed = run(":undef -r helper");
+        assert!(
+            removed.contains("helper") && removed.contains("caller"),
+            "{removed}"
+        );
+    }
+
+    #[test]
+    fn entered_and_scratch_nominals_keep_their_internal_references() {
+        let (_root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        for switch in [":leave", ":enter billing"] {
+            run(switch);
+            assert_eq!(run("rec type { List: . | List; };"), "");
+            assert_eq!(run("type { First: .; Second: First; };"), "");
+            assert_eq!(run("fn keep(x: List) -> List {x}"), "");
+            assert!(run(":undef List").contains("keep"));
+        }
+    }
+
+    #[test]
+    fn entered_missing_prompt_import_does_not_hide_independent_users() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        let file = root.path().join("aux.kio");
+        let source = "mod aux; pub fn run() { () }";
+        std::fs::write(&file, source).unwrap();
+        run(":enter billing");
+        for line in [
+            "import aux as a;",
+            "fn dependent() { a.run() }",
+            "let independent = ()",
+        ] {
+            assert_eq!(run(line), "", "{line}");
+        }
+        std::fs::remove_file(&file).unwrap();
+        let shown = run(":enter billing");
+        assert!(
+            shown.contains("aux") && shown.contains("dependent"),
+            "{shown}"
+        );
+        assert_eq!(run(":norm independent").trim(), "()");
+        assert!(run(":source dependent").contains("a.run()"));
+        assert_eq!(run("let another = ()"), "");
+        std::fs::write(&file, source).unwrap();
+        run(":enter billing");
+        assert_eq!(run(":norm dependent()").trim(), "()");
+    }
+
+    #[test]
+    fn entered_local_selector_uses_the_displayed_module_name() {
+        let (_root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        assert_eq!(run("fn from_prompt(x: .) { x }"), "");
+        assert_eq!(run("fn dependant() -> r.String { invoice() }"), "");
+        let hits = run(":refs invoice");
+        assert!(hits.contains("in fn dependant"), "{hits}");
+        for command in [":source", ":sig", ":t", ":pure", ":which", ":doc", ":refs"] {
+            let bare = run(&format!("{command} from_prompt"));
+            let qualified = run(&format!("{command} billing.from_prompt"));
+            assert_eq!(bare, qualified, "{command}");
+        }
+    }
+
+    #[test]
+    fn entered_rename_cannot_reuse_a_removed_import_still_in_a_helper() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        let file = root.path().join("billing.kio");
+        std::fs::write(&file, "mod billing; import rates as s_;").unwrap();
+        run(":enter billing");
+        assert_eq!(run("import __scratch__ as s;"), "");
+        assert_eq!(run("fn helper() { s_.probe() }"), "");
+        std::fs::write(&file, "mod billing; import rates as s;").unwrap();
+        let msg = run(":enter billing");
+        assert!(msg.contains("s__") && msg.contains("helper"), "{msg}");
+    }
+
+    #[test]
+    fn entered_missing_import_keeps_its_local_name_reserved() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        std::fs::write(
+            root.path().join("other.kio"),
+            "mod other; pub fn pick() { () }",
+        )
+        .unwrap();
+        let file = root.path().join("provider.kio");
+        std::fs::write(&file, "mod provider; pub fn pick() { () }").unwrap();
+        run(":enter billing");
+        assert_eq!(run("import provider {fn pick}"), "");
+        assert_eq!(run("fn helper() { pick() }"), "");
+        std::fs::write(&file, "mod provider;").unwrap();
+        assert!(run(":enter billing").contains("helper"));
+        let err = run("import other {fn pick}");
+        assert!(err.contains("pick") && err.contains("error"), "{err}");
+        assert!(run(":scope").contains("unavailable"));
+    }
+
+    #[test]
+    fn entered_rename_updates_the_positions_of_later_binding_names() {
+        let (root, mut session) = reload_fixture();
+        std::fs::write(root.path().join("billing.kio"), "mod billing;").unwrap();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        run(":enter billing");
+        assert_eq!(run("import rates as r;"), "");
+        assert_eq!(
+            run("let .(a: r.String, b: r.String) = (r.currency(), r.currency())"),
+            ""
+        );
+        std::fs::write(
+            root.path().join("billing.kio"),
+            "mod billing; fn r() { () }",
+        )
+        .unwrap();
+        let msg = run(":enter billing");
+        assert!(msg.contains("r_"), "{msg}");
+        let local = prompt.scope(&session).helpers().unwrap();
+        let inputs = local.inputs.as_ref().unwrap();
+        let owner = local.current().unwrap();
+        let found = resolve_declaration(local, "b").unwrap();
+        let offset = inputs
+            .original(found.name_span(local).unwrap().start)
+            .unwrap() as usize;
+        assert_eq!(owner.rsplit_once('/').unwrap().0, "billing");
+        assert!(
+            inputs.text[offset..].starts_with("b:"),
+            "{offset} {}",
+            inputs.text
+        );
+    }
+
+    #[test]
+    fn entered_selectors_preserve_syntax_and_provider_identity() {
+        let (_root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        run(":leave");
+        assert_eq!(run("let x = ()"), "");
+        run(":enter billing");
+        assert_eq!(run("import __scratch__ as s;"), "");
+        assert_eq!(run("let x = ((),())"), "");
+        assert!(!run(":source billing.(x)").contains("let x"));
+        assert_eq!(run(":which billing.x"), "billing.x");
+        let all = run(":which x");
+        assert!(
+            all.contains("billing.x")
+                && all.contains("__scratch__.x")
+                && !all.contains("_scratch0"),
+            "{all}"
+        );
+        assert_eq!(run(":which s.x"), "__scratch__.x");
+    }
+
+    #[test]
+    fn entered_hint_avoids_unavailable_imports() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        let file = root.path().join("aux.kio");
+        std::fs::write(&file, "mod aux;").unwrap();
+        run(":enter billing");
+        assert_eq!(run("import aux as s;"), "");
+        run(":leave");
+        assert_eq!(run("let x = ()"), "");
+        std::fs::remove_file(&file).unwrap();
+        let shown = run(":enter billing");
+        assert!(shown.contains("import __scratch__ as s_;"), "{shown}");
+        assert_eq!(run("import __scratch__ as s_;"), "");
+        assert_eq!(run(":norm s_.x").trim(), "()");
+    }
+
+    #[test]
+    fn entered_import_does_not_become_scratch_after_deletion() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let file = root.path().join("_scratch0.kio");
+        std::fs::write(&file, "mod _scratch0; pub fn saved() {()}").unwrap();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        run(":enter billing");
+        for input in [
+            "import _scratch0 as a;",
+            "import __scratch__ as s;",
+            "let ok = ()",
+            "fn helper(){a.saved()}",
+        ] {
+            assert_eq!(run(input), "", "{input}");
+        }
+        std::fs::remove_file(file).unwrap();
+        let out = run(":enter billing");
+        assert!(out.contains("helper"), "{out}");
+        assert_eq!(run(":norm ok").trim(), "()");
+        assert!(!run(":norm helper()").trim().eq("()"));
+    }
+
+    #[test]
+    fn entered_operator_cannot_change_provider_while_suspended() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        std::fs::write(
+            root.path().join("a.kio"),
+            "mod a; pub fn left(x:., _y:.) {x} pub op _ + _ {impl left};",
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("b.kio"),
+            "mod b; pub fn right(_x:., y:.) {y} pub op _ ++ _ {impl right};",
+        )
+        .unwrap();
+        run(":enter billing");
+        for input in [
+            "import a {op _ + _ as _ ++ _}",
+            "fn helper() { () ++ () }",
+            "let ok = ()",
+        ] {
+            assert_eq!(run(input), "", "{input}");
+        }
+        std::fs::write(
+            root.path().join("billing.kio"),
+            "mod billing; import b {op _ ++ _}",
+        )
+        .unwrap();
+        let out = run(":enter billing");
+        assert!(out.contains("helper"), "{out}");
+        assert_ne!(run(":norm helper()").trim(), "()");
+        assert_eq!(run(":norm ok").trim(), "()");
+        assert_eq!(run(":norm () ++ ()").trim(), "()");
+        assert_eq!(run("fn fresh() { () ++ () }"), "");
+        assert_eq!(run(":norm fresh()").trim(), "()");
+        std::fs::write(root.path().join("billing.kio"), BILLING).unwrap();
+        let changed = run(":enter billing");
+        assert_eq!(run(":norm helper()").trim(), "()");
+        assert!(
+            changed.contains("fresh") && run(":norm fresh()").trim() != "()",
+            "{changed}"
+        );
+    }
+
+    #[test]
+    fn entered_operator_reservation_uses_its_local_grammar() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        let a = root.path().join("a.kio");
+        std::fs::write(
+            &a,
+            "mod a; pub fn left(x:., _y:.) {x} pub op _ + _ {impl left};",
+        )
+        .unwrap();
+        std::fs::write(root.path().join("b.kio"),"mod b; pub fn left(x:., _y:.) {x} pub op _ ++ _ {impl left}; pub op _ + _ {impl left};").unwrap();
+        run(":enter billing");
+        assert_eq!(run("import a {op _ + _ as _ ++ _}"), "");
+        assert_eq!(run("fn helper() { () ++ () }"), "");
+        std::fs::write(&a, "mod a;").unwrap();
+        let shown = run(":enter billing");
+        assert!(shown.contains("helper"), "{shown}");
+        let taken = run("import b {op _ ++ _}");
+        assert!(
+            taken.contains("reserved") && taken.contains("++"),
+            "{taken}"
+        );
+        assert_eq!(run("import b {op _ + _}"), "");
+    }
+
+    #[test]
+    fn entered_alias_follows_its_selective_import_after_reload() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        assert_eq!(run("import rates {fn currency as get}"), "");
+        assert_eq!(run("fn helper() -> r.String { get() }"), "");
+        assert_eq!(run("fn other(get:.) { get }"), "");
+        std::fs::write(
+            root.path().join("rates.kio"),
+            RATES.replace("currency()", "renamed()"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("billing.kio"),
+            "mod billing; import rates as r;",
+        )
+        .unwrap();
+        let lost = run(":enter billing");
+        assert!(lost.contains("helper"), "{lost}");
+        std::fs::write(root.path().join("rates.kio"), RATES).unwrap();
+        std::fs::write(
+            root.path().join("billing.kio"),
+            format!(r#"{BILLING} fn get() -> r.String {{ "file"[r.String] }}"#),
+        )
+        .unwrap();
+        let msg = run(":enter billing");
+        let result = run(":norm helper()");
+        assert!(
+            result.contains("USD") && msg.contains("get_"),
+            "{msg}\n{result}"
+        );
+        assert!(run(":source helper").contains("get_()"));
+        assert!(!run(":source other").contains("get_"));
+    }
+
+    #[test]
+    fn entered_suspended_operator_preserves_two_import_renames() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        let file = root.path().join("billing.kio");
+        let binary = "mod billing; fn left(x:., _y:.) {x} op _ ? _ { impl left };";
+        std::fs::write(root.path().join("a.kio"), "mod a; pub fn pick() {()}").unwrap();
+        std::fs::write(&file, binary).unwrap();
+        run(":enter billing");
+        assert_eq!(run("import a {fn pick as get}"), "");
+        assert_eq!(run("fn helper() { get() ? () }"), "");
+        std::fs::write(&file,"mod billing; fn get(){()} fn choose(x:., _y:., _z:.) { x } op _ ? _ : __ { impl choose };").unwrap();
+        let out = run(":enter billing");
+        assert!(out.contains("helper") && out.contains("get_"), "{out}");
+        std::fs::write(&file, format!("{binary} fn get(){{()}} fn get_(){{()}}")).unwrap();
+        let notice = run(":enter billing");
+        let body = run(":source helper");
+        assert!(body.contains("get__()"), "{notice} / {body}");
+    }
+
+    #[test]
+    fn entered_operator_arity_change_keeps_other_inputs() {
+        let (root, mut session) = session_with_analysis(
+            "main",
+            "mod main; fn left(x:., _y:.) { x } op _ ? _ { impl left };",
+        );
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        std::fs::write(root.path().join("aux.kio"), "mod aux; pub fn unit() { () }").unwrap();
+        run(":enter main");
+        assert_eq!(run("import aux as s;"), "");
+        assert_eq!(run("fn support() { s.unit() }"), "");
+        assert_eq!(run("fn helper() { support() ? () }"), "");
+        assert_eq!(run("let ok = ()"), "");
+        std::fs::write(
+            root.path().join("main.kio"),
+            "mod main; fn choose(x:., _y:., _z:.) { x } op _ ? _ : __ { impl choose };",
+        )
+        .unwrap();
+        let msg = run(":enter main");
+        assert!(msg.contains("helper"), "{msg}");
+        assert_eq!(run(":norm ok").trim(), "()");
+        assert_eq!(run("fn now() { () ? () : () }"), "");
+        std::fs::write(
+            root.path().join("main.kio"),
+            "mod main; fn s(){()} fn choose(x:., _y:., _z:.) { x } op _ ? _ : __ { impl choose };",
+        )
+        .unwrap();
+        let moved = run(":enter main");
+        assert!(moved.contains("s_"), "{moved}");
+        assert_eq!(run(":norm ok").trim(), "()");
+        assert!(run(":source support").contains("s_.unit"));
+        let blocked = run(":undef support");
+        assert!(
+            blocked.contains("helper") && !blocked.contains("removed"),
+            "{blocked}"
+        );
+        assert!(run(":undef helper").contains("removed"));
+        assert_eq!(run(":norm now()").trim(), "()");
+    }
+
+    #[test]
+    fn entered_references_never_treat_prompt_imports_as_file_text() {
+        let (root, mut session) = reload_fixture();
+        std::fs::write(root.path().join("billing.kio"), "mod billing; // 1234λ").unwrap();
+        std::fs::write(
+            root.path().join("a.kio"),
+            "mod a; pub fn first(x:., _y:.) {x} pub op _ + _ {impl first};",
+        )
+        .unwrap();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        run(":enter billing");
+        assert_eq!(run("import a {op _ + _}"), "");
+        let out = run(":refs op _ + _");
+        assert!(!out.contains("billing:") && out.contains("a:1:"), "{out}");
+    }
+
+    #[test]
+    fn entered_view_shares_the_saved_analysis_until_scratch_is_imported() {
+        let (_root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let output = parse_command("pure fn helper() -> r.String { invoice() }")
+            .unwrap()
+            .run(&mut session, &mut prompt, Palette::plain())
+            .output;
+        assert_eq!(output, "");
+        assert!(std::ptr::eq(
+            prompt.scope(&session).analysis().unwrap(),
+            session.analysis().unwrap()
+        ));
+    }
+
+    #[test]
+    fn entered_view_reuses_only_an_unchanged_visit() {
+        let (_root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let inputs = |saved: &Session, prompt: &crate::repl_core::Prompt| {
+            prompt
+                .scope(saved)
+                .inspection_scope()
+                .unwrap()
+                .inputs
+                .clone()
+                .expect("checked helper inputs")
+        };
+        let mut submit = |text: &str| {
+            parse_command(text)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        submit(":leave");
+        assert_eq!(submit("let x = ()"), "");
+        submit(":enter billing");
+        assert_eq!(submit("import __scratch__ as s;"), "");
+        assert_eq!(submit("let copy = s.x"), "");
+        let initial = inputs(&session, &prompt);
+        let mut submit = |text: &str| {
+            parse_command(text)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        submit(":leave");
+        assert!(!submit(":scope").contains("copy"));
+        submit(":enter billing");
+        assert!(std::sync::Arc::ptr_eq(&initial, &inputs(&session, &prompt)));
+    }
+
+    #[test]
+    fn entered_view_tracks_saved_files_and_revised_scratch() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut submit = |text: &str| {
+            parse_command(text)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        submit(":leave");
+        assert_eq!(submit("pure fn sample() { () }"), "");
+        submit(":enter billing");
+        assert_eq!(submit("import __scratch__ as s;"), "");
+        assert_eq!(submit("pure fn helper() -> r.String { invoice() }"), "");
+        assert_eq!(submit("pure fn copy() { s.sample() }"), "");
+        // The file never entered scratch's import closure.
+        let hits = submit(":refs rates.currency");
+        assert!(hits.contains("in fn invoice"), "{hits}");
+        assert_eq!(submit(":normalize copy()").trim(), "()");
+        submit(":leave");
+        assert_eq!(submit("pure fn sample() -> . & . { ((), ()) }"), "");
+        let notice = submit(":enter billing");
+        assert!(notice.contains("copy"), "{notice}");
+        assert_eq!(submit("pure fn copy() -> . & . { s.sample() }"), "");
+        assert_eq!(submit(":normalize copy()").trim(), "__pair__((), ())");
+        submit(":leave");
+        std::fs::write(root.path().join("rates.kio"), RATES.replace("USD", "EUR")).unwrap();
+        submit(":enter billing");
+        assert!(submit(":normalize helper()").contains("EUR"));
+    }
+
+    #[test]
+    fn entered_view_never_counts_a_generated_file_as_a_saved_input() {
+        let root = tempfile::tempdir().unwrap();
+        let mut session = Session::new(root.path().canonicalize().unwrap());
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut submit = |text: &str| {
+            parse_command(text)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        std::fs::write(root.path().join("a.kio"), "mod a;").unwrap();
+        let b = root.path().join("b.kio");
+        std::fs::write(&b, "mod b; pub fn old() { () }").unwrap();
+        assert!(submit(":enter a").contains("entered a"));
+        assert_eq!(submit("import __scratch__ as s;"), "");
+        assert!(submit(":ls b").contains("old"));
+        submit(":leave");
+        std::fs::remove_file(&b).unwrap();
+        std::fs::write(root.path().join("_scratch0.kio"), "mod _scratch0;\n").unwrap();
+        assert!(submit(":enter a").contains("entered a"));
+        let listing = submit(":ls b");
+        assert!(!listing.contains("old"), "{listing}");
+    }
+
+    #[test]
+    fn entered_helpers_use_private_operators() {
+        let (_root, mut session) = session_with_analysis(
+            "main",
+            "mod main;
+            pure fn left(x:., _y:.) { x }
+            op _ + _ { impl left };
+        ",
+        );
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        assert_eq!(run("fn helper() { () + () }"), "");
+        let removed = run(":undef helper");
+        assert!(removed.contains("removed helper"), "{removed}");
+    }
+
+    #[test]
+    fn entered_helpers_show_the_written_module_and_declaration() {
+        let (_root, mut session) = session_with_analysis("main", "mod main;");
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        assert_eq!(run("let .(f, g) = (.() { () }, .() { () });"), "");
+        let shown = run(":normalize f");
+        assert!(
+            shown.contains("main.f, g::<fn@") && !shown.contains("_visit"),
+            "{shown}"
+        );
+        assert_eq!(run("type { Price: .; };"), "");
+        let price = run(":t Price.mk(())");
+        assert!(
+            !price.contains("_visit") && price.contains("Price"),
+            "{price}"
+        );
+    }
+
+    #[test]
+    fn entered_helpers_cannot_access_a_siblings_subtree() {
+        let (root, mut session) = reload_fixture();
+        let sub = root.path().join("billing/_visit0");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(
+            sub.join("detail.kio"),
+            "mod billing/_visit0/detail; pub(billing/_visit0) fn secret() { () }",
+        )
+        .unwrap();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        let reloaded = run(":enter billing");
+        assert!(reloaded.contains("entered billing"), "{reloaded}");
+        assert_eq!(run("import billing/_visit0/detail as d;"), "");
+        let hidden = run("fn helper() { d.secret() }");
+        assert!(hidden.contains("secret"), "{hidden}");
+    }
+
+    #[test]
+    fn entered_helpers_accept_local_operators_in_bare_expressions() {
+        let (_root, mut session) = session_with_analysis("main", "mod main;");
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        assert_eq!(run("pure fn left(x:., _y:.) {x}"), "");
+        assert_eq!(run("op _ + _ { impl left };"), "");
+        let shown = run("() + ()");
+        assert!(!shown.contains("error") && shown.contains("()"), "{shown}");
+    }
+
+    #[test]
+    fn entered_definitions_survive_independent_repairs() {
+        let (root, mut session) = reload_fixture();
+        let mut prompt = crate::repl_core::Prompt::default();
+        let mut run = |input: &str| {
+            parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::plain())
+                .output
+        };
+        for line in [
+            "let price = invoice()",
+            "let copy = price",
+            "let separate = ()",
+        ] {
+            assert_eq!(run(line), "", "{line}");
+        }
+        std::fs::write(
+            root.path().join("billing.kio"),
+            "mod billing; fn new_code() { () }",
+        )
+        .unwrap();
+        let notices = run(":enter billing");
+        assert!(
+            notices.contains("price") && notices.contains(":source"),
+            "{notices}"
+        );
+        assert!(run(":source price").contains("invoice()"));
+        assert_eq!(run(":normalize separate").trim(), "()");
+        assert_eq!(run(":normalize new_code()").trim(), "()");
+        assert!(run(":scope").contains("copy"));
+        assert_eq!(run("let price = ()"), "");
+        assert_eq!(run(":normalize copy").trim(), "()");
+    }
+
+    #[test]
     fn reload_missing_import_cannot_rebind_a_suspended_caller() {
         let (root, mut session) = reload_fixture();
         session.leave();
@@ -6240,6 +7899,50 @@ pub pure fn probe() -> . { () }"#;
         std::fs::write(root.path().join("broken.kio"), "mod broken; fn incomplete(").unwrap();
         assert!(session.refresh().is_err());
         assert_eq!(inspect_billing(&mut session), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn entering_rechecks_output_aliases_even_with_unchanged_sources() {
+        let (root, mut session) = reload_fixture();
+        std::fs::write(
+            root.path().join("billing.pkg.kio"),
+            r#"pkg billing; build { target js { out "out/js"; }; target ts { out "out/ts"; } }"#,
+        )
+        .unwrap();
+        session.refresh().unwrap();
+        assert!(session.detect_source_changes().is_empty());
+        std::fs::create_dir_all(root.path().join("out/js")).unwrap();
+        std::os::unix::fs::symlink("js", root.path().join("out/ts")).unwrap();
+        assert!(session.refreshed().is_err());
+        let message = cmd_enter(&mut session, "rates", Palette::plain());
+        assert!(message.contains("load aborted"), "{message}");
+        assert_eq!(session.current(), Some("billing"));
+        std::fs::remove_file(root.path().join("out/ts")).unwrap();
+        cmd_enter(&mut session, "rates", Palette::plain());
+        assert_eq!(session.current(), Some("rates"));
+    }
+
+    #[test]
+    fn entering_a_module_follows_the_checked_inventory() {
+        let (root, mut session) = reload_fixture();
+        assert!(session.detect_source_changes().is_empty());
+        let before = inspect_billing(&mut session);
+        let enter = |s: &mut Session| cmd_enter(s, "new_module", Palette::plain());
+        assert!(enter(&mut session).contains("no regular module"));
+        assert_eq!(inspect_billing(&mut session), before);
+
+        let path = root.path().join("new_module.kio");
+        std::fs::write(&path, "mod new_module; fn bad(").unwrap();
+        assert!(enter(&mut session).contains("load aborted"));
+        assert_eq!(inspect_billing(&mut session), before);
+        std::fs::write(&path, "mod new_module;").unwrap();
+        assert!(enter(&mut session).starts_with("entered new_module"));
+        assert_eq!(session.current(), Some("new_module"));
+        assert!(session.detect_source_changes().is_empty());
+        std::fs::remove_file(&path).unwrap();
+        assert!(enter(&mut session).contains("no regular module"));
+        assert_eq!(session.current(), Some("new_module"));
     }
 
     #[test]
@@ -6518,6 +8221,56 @@ fn second(value: .) -> . { recur first(value) }
     }
 
     #[test]
+    fn command_completion_respects_exact_module_precedence_and_expression_fallback() {
+        use crate::repl_core::completion::{AstScopeProvider, CandidateKind, NameSet, complete};
+        let session = single_component_fqn_session();
+        let names = NameSet::from_session(&session);
+        let scope = AstScopeProvider::new(&names);
+        for view in [
+            "doc",
+            "source",
+            "signature",
+            "which",
+            "refs",
+            "type",
+            "pure",
+        ] {
+            let input = format!(":{view} list.");
+            let options = complete(&names, &scope, &input, input.len()).candidates;
+            let mut exact = options.iter().filter(|c| c.label == "list.item");
+            let card = exact.next().unwrap();
+            assert!(exact.next().is_none(), "{input}: {options:?}");
+            assert!(
+                card.description.as_deref().unwrap().contains("value: ."),
+                "{input}: {card:?}"
+            );
+            assert_eq!(
+                options.iter().any(|c| c.label == "list.alias_only"),
+                matches!(view, "type" | "pure"),
+                "{input}: {options:?}"
+            );
+        }
+        let session = session_with(&[
+            ("read", "mod read; pub fn item() { () }"),
+            (
+                "main",
+                "mod main; import read as api; fn read(page: .) { page }",
+            ),
+        ]);
+        let names = NameSet::from_session(&session);
+        let scope = AstScopeProvider::new(&names);
+        let options = complete(&names, &scope, ":doc rea", 8);
+        let card = options
+            .candidates
+            .iter()
+            .find(|c| c.label == "read")
+            .unwrap();
+        assert_eq!(card.kind, CandidateKind::Module);
+        assert!(cmd_doc(&session, "read", Palette::plain()).starts_with("mod read"));
+        assert!(cmd_signature(&session, "read", Palette::plain()).contains("page: ."));
+    }
+
+    #[test]
     fn single_component_fqn_completion_executes_named_views() {
         use crate::repl_core::completion::{AstScopeProvider, NameSet, complete};
 
@@ -6658,7 +8411,7 @@ fn second(value: .) -> . { recur first(value) }
         // A canonical command yields its one-line summary.
         assert_eq!(
             command_summary("enter"),
-            Some("inspect a module in read-only mode")
+            Some("work in a module with its private names in scope")
         );
         assert_eq!(command_summary("quit"), Some("leave the REPL"));
         // A synonym is not a canonical name — the caller folds it first.
@@ -6714,6 +8467,35 @@ fn second(value: .) -> . { recur first(value) }
     }
 
     #[test]
+    fn malformed_declarations_point_into_the_signature() {
+        let (_root, mut session) = session_with_analysis("demo/main", "mod demo/main;\n");
+        let mut prompt = crate::repl_core::Prompt::default();
+        for (input, position) in [
+            (
+                "fn abcde(a: (), b: () & (), c: () | () | ()) -> (() | ()) { () }",
+                "1:13",
+            ),
+            ("pub pure fn foo(\n  a: ()\n) -> . { a }", "2:6"),
+            ("type Pair = . & ();", "1:17"),
+            ("let .(bad: ()) = ()", "1:12"),
+        ] {
+            let answer = parse_command(input)
+                .unwrap()
+                .run(&mut session, &mut prompt, Palette::Plain)
+                .output;
+            assert!(
+                answer.contains(&format!("<repl>:{position}: error[parse-error]")),
+                "{answer}"
+            );
+            assert!(answer.contains("write `.` for the unit type"), "{answer}");
+            assert!(
+                !answer.contains("not a name") && !answer.contains("mod scratch"),
+                "{answer}"
+            );
+        }
+    }
+
+    #[test]
     fn invalid_prompt_reports_parser_cause_in_every_expression_view() {
         let (_root, mut session) = session_with_analysis("demo/main", "mod demo/main;\n");
         for input in ["index(x., 0)", "index(\r\n\t\"é\", x.)"] {
@@ -6743,6 +8525,50 @@ fn second(value: .) -> . { recur first(value) }
                     "{output}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn stray_braces_do_not_turn_expressions_into_statements() {
+        let (_root, mut session) = session_with_analysis("demo/main", "mod demo/main;\n");
+        for input in [
+            "() }",
+            "let(()) }",
+            "let x = (); () } extra",
+            "recur foo() } extra",
+        ] {
+            let result = parse_command(input)
+                .unwrap()
+                .run(
+                    &mut session,
+                    &mut crate::repl_core::Prompt::default(),
+                    Palette::Plain,
+                )
+                .output;
+            assert!(
+                result.contains("not a name") && !result.contains("after module"),
+                "{result}"
+            );
+        }
+    }
+
+    #[test]
+    fn incomplete_bindings_report_the_end_of_the_input() {
+        let (_root, mut session) = session_with_analysis("demo/main", "mod demo/main;\n");
+        for input in ["let x =", "let .(x, y) =", "let x"] {
+            let output = parse_command(input)
+                .unwrap()
+                .run(
+                    &mut session,
+                    &mut crate::repl_core::Prompt::default(),
+                    Palette::Plain,
+                )
+                .output;
+            assert!(
+                output.contains("the let binding is incomplete")
+                    && output.contains(&format!("<repl>:1:{}:", input.len() + 1)),
+                "{output}"
+            );
         }
     }
 
@@ -6791,12 +8617,23 @@ fn second(value: .) -> . { recur first(value) }
     }
 
     #[test]
-    fn parse_probe_keeps_its_trailing_comment_boundary() {
-        let session = Session::new(std::path::PathBuf::new());
-        // The dispatch probe's terminator is on the same line; typed queries
-        // separately authenticate their newline-terminated expression wrapper.
-        assert!(expr_parse(&session, "() // trailing comment").is_none());
-        assert!(expr_parse(&session, "( // comment\n())").is_some());
+    fn trailing_comments_do_not_change_expression_dispatch_or_submission() {
+        let (_root, mut session) = session_with_analysis("main", "mod main;");
+        let mut prompt = crate::repl_core::Prompt::default();
+        for input in ["() // trailing comment", "( // comment\n())"] {
+            assert!(expr_parse(&session, input).is_some());
+            for prefix in ["", ":t ", ":normalize "] {
+                let text = parse_command(&format!("{prefix}{input}"))
+                    .unwrap()
+                    .run(&mut session, &mut prompt, Palette::plain())
+                    .output;
+                assert!(
+                    text.contains("()") && !text.contains("error[") && !text.contains("not a name"),
+                    "{text}"
+                );
+            }
+        }
+        assert!(expr_parse(&session, "(); ()").is_none());
     }
 
     #[test]

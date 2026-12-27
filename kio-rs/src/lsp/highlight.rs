@@ -14,10 +14,8 @@
 use lsp_types::{DocumentHighlight, DocumentHighlightKind, Position, Range, Uri};
 
 use crate::cmd::check::LspAnalysis;
-use crate::lsp::live_syntax::{LiveSyntaxSnapshot, snapshot_for, typed_positions_are_current};
-use crate::lsp::positions::{LineIndex, LspPosition};
+use crate::lsp::live_syntax::{LiveSyntaxSnapshot, NavigationCursor, typed_positions_are_current};
 use crate::lsp::references::{binder_key_pub, binder_matches_key_pub};
-use crate::lsp::util::{smallest_containing_span, uri_to_canonical};
 use crate::span::Span;
 
 /// Handle one `textDocument/documentHighlight` request.
@@ -32,21 +30,21 @@ pub fn handle_document_highlight(
     analysis: &LspAnalysis,
     overlay: Option<LiveSyntaxSnapshot<'_>>,
 ) -> Option<Vec<DocumentHighlight>> {
-    let canonical = uri_to_canonical(uri)?;
-    let module_path = analysis.file_to_module.get(canonical.as_path())?;
+    let cursor = NavigationCursor::new(uri, position, analysis, overlay)?;
+    highlights_at(&cursor)
+}
 
-    let syntax = snapshot_for(canonical.as_path(), analysis, overlay)?;
+pub(super) fn highlights_at(cursor: &NavigationCursor<'_>) -> Option<Vec<DocumentHighlight>> {
+    let analysis = cursor.analysis;
+    let canonical = &cursor.path;
+    let module_path = cursor.module;
+    let syntax = cursor.syntax;
     let source = syntax.source;
-    let line_index = LineIndex::new(source);
-
-    let lsp_pos = LspPosition {
-        line: position.line,
-        character: position.character,
-    };
-    let byte_offset = line_index.position_to_offset(lsp_pos);
+    let byte_offset = cursor.offset;
+    let line_index = &cursor.lines;
 
     if let Some((alias, _)) = analysis.import_aliases.at(module_path, byte_offset) {
-        if analysis.sources.get(&canonical).map(String::as_str) != Some(source) {
+        if analysis.sources.get(canonical).map(String::as_str) != Some(source) {
             return None;
         }
         return Some(
@@ -61,19 +59,29 @@ pub fn handle_document_highlight(
         );
     }
 
+    if let Some(literal) = analysis.import_aliases.literal_at(module_path, byte_offset) {
+        if analysis.sources.get(canonical).map(String::as_str) != Some(source) {
+            return None;
+        }
+        return Some(
+            literal
+                .occurrences
+                .iter()
+                .filter(|(owner, _)| owner == module_path)
+                .map(|(_, span)| DocumentHighlight {
+                    range: to_lsp_range(line_index.to_range(*span)),
+                    kind: Some(DocumentHighlightKind::TEXT),
+                })
+                .collect(),
+        );
+    }
+
     if !typed_positions_are_current(canonical.as_path(), analysis, syntax) {
         return None;
     }
 
     // Find the binder at the cursor, restricting to the current module.
-    let (_cursor_span, cursor_binder) = smallest_containing_span(
-        byte_offset,
-        analysis
-            .position_index
-            .binders_iter()
-            .filter(|((mp, _), _)| mp == module_path)
-            .map(|((_, span), binder)| (*span, binder)),
-    )?;
+    let (_cursor_span, cursor_binder) = cursor.binder()?;
 
     let key = binder_key_pub(cursor_binder, module_path);
 

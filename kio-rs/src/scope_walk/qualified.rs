@@ -134,6 +134,15 @@ pub(crate) struct QualifiedCandidate {
     pub(crate) doc: Option<crate::ast::DocComment>,
 }
 
+impl QualifiedCandidate {
+    /// Only a module declaration can borrow its signature by owner and name.
+    /// A constructor or projector belongs to the nominal type instead.
+    #[cfg(feature = "repl-core")]
+    pub(crate) fn declaration_name(&self) -> Option<&str> {
+        self.member_type.is_none().then_some(self.label.as_str())
+    }
+}
+
 pub(crate) fn qualified_candidates(
     current: &Module,
     head: &[crate::ast::PathSegment],
@@ -242,21 +251,21 @@ pub(crate) fn qualified_candidates(
             if terminal_owner != current_path && !is_visible(&member.vis, &current.path) {
                 return None;
             }
+            let scheme = crate::pass::typecheck_core::newtype_member_scheme(
+                newtype,
+                &member.name,
+                &[crate::ast::PathSegment::new(
+                    newtype.name.clone(),
+                    newtype.name_span,
+                )],
+                newtype.name_span,
+            )
+            .expect("the selected member is the newtype's own constructor or projector");
             Some(QualifiedCandidate {
                 label: member.name.clone(),
                 kind: CandidateKind::Function,
                 owner: terminal_owner.clone(),
-                member_type: crate::pass::typecheck_core::newtype_member_scheme(
-                    newtype,
-                    &member.name,
-                    &[crate::ast::PathSegment::new(
-                        newtype.name.clone(),
-                        newtype.name_span,
-                    )],
-                    newtype.name_span,
-                )
-                .ok()
-                .map(|scheme| scheme.ty.as_type().clone()),
+                member_type: Some(scheme.ty.as_type().clone()),
                 detail: None,
                 doc: entry.doc().cloned(),
             })

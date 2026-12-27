@@ -921,9 +921,125 @@ body {
 
 .repl-terminal {
   box-sizing: content-box;
-  overflow: hidden;
+  overflow: auto;
+  overscroll-behavior: contain;
   height: 350px;
   padding: 10px;
+  color: var(--kio-terminal-text);
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-ligatures: none;
+  cursor: text;
+}
+
+.repl-row,
+.repl-mirror,
+.repl-edit textarea,
+.repl-lead {
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  min-height: 1.4em;
+}
+
+.repl-row::selection,
+.repl-terminal ::selection {
+  background: var(--kio-terminal-selection);
+}
+
+.repl-error {
+  color: #f18c91;
+}
+
+.repl-input {
+  display: flex;
+}
+
+.repl-preview {
+  padding-inline-start: 5ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--kio-terminal-text);
+}
+
+.repl-lead {
+  flex: none;
+  color: var(--kio-terminal-accent);
+  user-select: none;
+}
+
+.repl-edit {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.repl-mirror {
+  position: relative;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Reserve a line for the caret after a trailing newline. */
+.repl-mirror::after {
+  content: '\200b';
+}
+
+.repl-mirror[data-suffix]::after {
+  position: absolute;
+  content: attr(data-suffix) "  [Tab to complete]";
+  white-space: pre;
+  color: var(--kio-terminal-muted);
+}
+
+.repl-mirror[data-suffix=""]::after {
+  content: "  [Tab for completions]";
+}
+
+.repl-edit textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  resize: none;
+  overflow: hidden;
+  font: inherit;
+  letter-spacing: inherit;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--kio-terminal-accent);
+}
+
+.repl-edit textarea:focus {
+  outline: 0;
+}
+
+.repl-terminal:focus-within {
+  box-shadow: inset 0 0 0 1px var(--kio-terminal-ready);
+}
+
+.repl-edit textarea::selection {
+  color: var(--kio-terminal-text);
+  background-color: var(--kio-terminal-selection);
+}
+
+.composing .repl-mirror {
+  visibility: hidden;
+}
+
+.composing textarea {
+  color: var(--kio-terminal-text);
+}
+
+@media (forced-colors: active) {
+  .repl-mirror { visibility: hidden; }
+  .repl-edit textarea { color: CanvasText; }
 }
 
 .repl-completion {
@@ -933,7 +1049,7 @@ body {
   padding: 4px;
   list-style: none;
   min-width: 180px;
-  max-width: 340px;
+  max-width: min(340px, 100%);
   max-height: 168px;
   overflow-y: auto;
   border: 1px solid var(--kio-terminal-border);

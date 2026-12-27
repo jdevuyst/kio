@@ -29,7 +29,7 @@ pub(crate) fn value_to_string_in_module(v: &Value, module: Option<&Module<EvalPh
     ValueRenderer {
         diagnostic_module: module,
         reference_heads: None,
-        render_closure_origins: false,
+        closure_origin: None,
         remaining_capture_depth: None,
     }
     .render(v)
@@ -65,7 +65,11 @@ fn selective_name<'a, P: crate::ast::Phase>(
 /// through the current scope and introduce ordinary qualified imports only
 /// when the scope has no spelling for their owner module.
 #[cfg(any(feature = "repl-core", test))]
-pub(crate) fn value_to_repl_string<P>(v: &Value, module: &Module<P>) -> String
+pub(crate) fn value_to_repl_string_with_origins<P>(
+    v: &Value,
+    module: &Module<P>,
+    origin: &ClosureOrigin<'_>,
+) -> String
 where
     P: crate::pass::resolve::ResolvePhase,
 {
@@ -97,7 +101,7 @@ where
     let expression = ValueRenderer {
         diagnostic_module: None,
         reference_heads: Some(&reference_heads),
-        render_closure_origins: true,
+        closure_origin: Some(origin),
         remaining_capture_depth: None,
     }
     .render(v);
@@ -218,11 +222,24 @@ fn scan_repl_value(v: &Value, enclosing_bound: &[String], scan: &mut ReplReferen
     }
 }
 
+#[cfg(test)]
+pub(crate) fn value_to_repl_string<P: crate::pass::resolve::ResolvePhase>(
+    v: &Value,
+    module: &Module<P>,
+) -> String {
+    value_to_repl_string_with_origins(v, module, &|_, _, _| None)
+}
+
+// Map checked declaration identities to the source visible to the reader.
+// No transformation ever touches a rendered string, literal or opaque atom.
+type ClosureOrigin<'a> =
+    dyn Fn(&str, Option<&str>, Option<crate::span::Span>) -> Option<String> + 'a;
+
 #[derive(Clone, Copy)]
 struct ValueRenderer<'a> {
     diagnostic_module: Option<&'a Module<EvalPhase>>,
     reference_heads: Option<&'a BTreeMap<(String, String), String>>,
-    render_closure_origins: bool,
+    closure_origin: Option<&'a ClosureOrigin<'a>>,
     remaining_capture_depth: Option<usize>,
 }
 
@@ -370,8 +387,8 @@ impl ValueRenderer<'_> {
                 format!("{}({})", self.render(c), arg_strs.join(", "))
             }
             Value::EvalClosure { function, captured } => {
-                if self.render_closure_origins {
-                    return render_closure_origin(function);
+                if let Some(origin) = self.closure_origin {
+                    return render_closure_origin(function, origin);
                 }
                 let source = render_closure_source(function);
                 if captured.is_empty() {
@@ -497,7 +514,15 @@ fn render_eval_expr(expr: &EvalAstExpr) -> String {
     }
 }
 
-fn render_closure_origin(function: &EvalFunction) -> String {
+fn render_closure_origin(function: &EvalFunction, project: &ClosureOrigin<'_>) -> String {
+    let (item, span) = match &function.source_origin {
+        EvalFunctionOrigin::Named { item } => (Some(item.as_ref()), None),
+        EvalFunctionOrigin::Anonymous { enclosing, span } => (enclosing.as_deref(), Some(*span)),
+    };
+    let params = render_closure_stages(function);
+    if let Some(identity) = project(&function.owner_module_path, item, span) {
+        return format!("<closure {identity}{params}>");
+    }
     let owner = if function.owner_module_path.is_empty() {
         String::new()
     } else {
@@ -512,6 +537,5 @@ fn render_closure_origin(function: &EvalFunction) -> String {
             format!("{owner}{enclosing}<fn@{}-{}>", span.start, span.end)
         }
     };
-    let params = render_closure_stages(function);
     format!("<closure {identity}{params}>")
 }

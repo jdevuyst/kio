@@ -84,6 +84,7 @@ type OriginMap = HashMap<String, Vec<IndexedOrigin>>;
 #[cfg(feature = "cli")]
 pub(crate) struct SourceBindingIndex<'a> {
     module: &'a Module,
+    members: &'a HashMap<Span, String>,
     declarations: [OriginMap; 2],
     imports: [OriginMap; 2],
 }
@@ -115,9 +116,10 @@ impl CandidateSink for IndexSink<'_> {
 
 #[cfg(feature = "cli")]
 impl<'a> SourceBindingIndex<'a> {
-    pub(crate) fn new(module: &'a Module) -> Self {
+    pub(crate) fn new(module: &'a Module, members: &'a HashMap<Span, String>) -> Self {
         let mut index = Self {
             module,
+            members,
             declarations: std::array::from_fn(|_| HashMap::new()),
             imports: std::array::from_fn(|_| HashMap::new()),
         };
@@ -234,7 +236,11 @@ impl<'a> SourceBindingIndex<'a> {
             SourceNameKind::Equiv => return None,
         };
         let active = self.active_item(offset);
-        if let Some(item) = active {
+        // A constructor or projector selects a nominal owner. A type
+        // parameter of the same name has no members and cannot hide it.
+        if let Some(item) = active
+            && !self.members.contains_key(&reference.span)
+        {
             let mut out = NamedOrigin {
                 name: &reference.path,
                 origin: None,
@@ -274,8 +280,9 @@ mod tests {
             pure fn helper(value: .) -> . { value }
             macro build : [Hidden] Hidden -> Hidden { captures Hidden; impl helper; };";
         let module = crate::pass::parser::parse(source).unwrap();
-        let references = crate::tokens::source_dependencies(source, &module).unwrap();
-        let index = SourceBindingIndex::new(&module);
+        let uses = crate::tokens::source_dependencies(source, &module).unwrap();
+        let references = uses.references;
+        let index = SourceBindingIndex::new(&module, &uses.members);
         let types = references
             .iter()
             .filter(|reference| reference.kind == SourceNameKind::Type)
@@ -333,8 +340,9 @@ mod tests {
             fn nested() -> . { let marker = marker; .(marker: .) { marker }(marker) }
             fn placeholders() -> . { .x. { x1 } }";
         let module = crate::pass::parser::parse(source).unwrap();
-        let references = crate::tokens::source_dependencies(source, &module).unwrap();
-        let index = SourceBindingIndex::new(&module);
+        let uses = crate::tokens::source_dependencies(source, &module).unwrap();
+        let references = uses.references;
+        let index = SourceBindingIndex::new(&module, &uses.members);
         let mut declarations = 0;
         let mut locals = 0;
         let mut placeholders = 0;
@@ -381,8 +389,9 @@ mod tests {
             fn run() -> . { let _ = Tag.mk(()); let _ = Local.mk(()); let _ = Forwarded.mk(());
                 let _ = expand(()); let _ = build(()); let _ = __pair__((), ()); __term_unit__(()) }";
         let module = crate::pass::parser::parse(source).unwrap();
-        let references = crate::tokens::source_dependencies(source, &module).unwrap();
-        let index = SourceBindingIndex::new(&module);
+        let uses = crate::tokens::source_dependencies(source, &module).unwrap();
+        let references = uses.references;
+        let index = SourceBindingIndex::new(&module, &uses.members);
         let tokens = crate::pass::lexer::lex(source).unwrap();
         let warning_uses = crate::tokens::source_uses(&tokens, &module);
         let origins = |references: &[SourceReference]| {
@@ -462,7 +471,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["driver", "value"]
         );
-        let references = crate::tokens::source_dependencies(source, &module).unwrap();
+        let uses = crate::tokens::source_dependencies(source, &module).unwrap();
+        let references = uses.references;
         assert_eq!(
             references
                 .iter()
@@ -470,7 +480,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["driver", "driver", "q.driver", "value"]
         );
-        let index = SourceBindingIndex::new(&module);
+        let index = SourceBindingIndex::new(&module, &uses.members);
         let ImportKind::Selective { items, .. } = &module.imports[0].kind else {
             panic!("driver import")
         };
@@ -564,13 +574,14 @@ mod tests {
             eprintln!(
                 "source dependency scope: uses={count} legacy tokens done; begin dependency token walk"
             );
-            let references = crate::tokens::source_dependencies(&source, &module).unwrap();
+            let uses = crate::tokens::source_dependencies(&source, &module).unwrap();
+            let references = uses.references;
             assert_eq!(references.len(), count);
             assert_eq!(references, legacy_references);
             eprintln!(
                 "source dependency scope: uses={count} dependency tokens done; begin index construction"
             );
-            let index = SourceBindingIndex::new(&module);
+            let index = SourceBindingIndex::new(&module, &uses.members);
             let ImportKind::Selective { items, .. } = &module.imports[0].kind else {
                 panic!("fixture has one selective import");
             };

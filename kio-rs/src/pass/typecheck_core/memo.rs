@@ -613,6 +613,11 @@ impl UserMacroArtifactMemo {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn wait_for_waiters(&self, count: usize) {
+        self.entries.wait_for_waiters(count);
+    }
+
     #[cfg(any(feature = "cli", test))]
     pub(crate) fn snapshot(&self) -> CacheSnapshot {
         self.stats.snapshot()
@@ -835,6 +840,20 @@ where
     K: Clone + Eq + Hash,
     V: Clone,
 {
+    // A test with one cold key holds its first result until every other
+    // caller has entered the wait path for that key.
+    #[cfg(test)]
+    fn wait_for_waiters(&self, count: usize) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while self.waiting.load(Ordering::SeqCst) < count {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "expected {count} callers in the singleflight wait"
+            );
+            std::thread::yield_now();
+        }
+    }
+
     fn get_or_try_compute<E, F, Verify>(
         &self,
         key: K,
@@ -1020,11 +1039,9 @@ mod tests {
     use crate::pass::typecheck_core::TypeInterner;
     use crate::span::Span;
     #[cfg(feature = "surface")]
+    use std::sync::Arc;
+    #[cfg(feature = "surface")]
     use std::sync::atomic::{AtomicUsize, Ordering};
-    #[cfg(feature = "surface")]
-    use std::sync::{Arc, Barrier};
-    #[cfg(feature = "surface")]
-    use std::time::Duration;
 
     fn unit() -> Type<Lowered> {
         Type::Unit {
@@ -1348,20 +1365,18 @@ mod tests {
         let memo = Arc::new(MemoCtx::<Lowered>::default());
         let key = user_macro_key();
         let compute_calls = Arc::new(AtomicUsize::new(0));
-        let start = Arc::new(Barrier::new(8));
-        let handles: Vec<_> = (0..8)
+        const CALLERS: usize = 8;
+        let handles: Vec<_> = (0..CALLERS)
             .map(|_| {
                 let memo = Arc::clone(&memo);
                 let key = key.clone();
                 let compute_calls = Arc::clone(&compute_calls);
-                let start = Arc::clone(&start);
                 std::thread::spawn(move || {
-                    start.wait();
                     memo.user_macro_template_or_compute(
                         key,
                         || {
-                            compute_calls.fetch_add(1, Ordering::SeqCst);
-                            std::thread::sleep(Duration::from_millis(50));
+                            assert_eq!(compute_calls.fetch_add(1, Ordering::SeqCst), 0);
+                            memo.user_macro.wait_for_waiters(CALLERS - 1);
                             Ok::<UserMacroTemplateResult, ()>(Err("cached".to_owned()))
                         },
                         |_| {},
@@ -1390,18 +1405,16 @@ mod tests {
         let memo = Arc::new(MemoCtx::<Lowered>::default());
         let key = user_macro_prepared_key();
         let compute_calls = Arc::new(AtomicUsize::new(0));
-        let start = Arc::new(Barrier::new(8));
-        let handles: Vec<_> = (0..8)
+        const CALLERS: usize = 8;
+        let handles: Vec<_> = (0..CALLERS)
             .map(|_| {
                 let memo = Arc::clone(&memo);
                 let key = key.clone();
                 let compute_calls = Arc::clone(&compute_calls);
-                let start = Arc::clone(&start);
                 std::thread::spawn(move || {
-                    start.wait();
                     memo.user_macro_prepared_or_try_compute(key, || {
-                        compute_calls.fetch_add(1, Ordering::SeqCst);
-                        std::thread::sleep(Duration::from_millis(50));
+                        assert_eq!(compute_calls.fetch_add(1, Ordering::SeqCst), 0);
+                        memo.user_macro_prepared.wait_for_waiters(CALLERS - 1);
                         Ok::<_, ()>(PreparedUserMacro::new(
                             crate::normalization::Value::Unit,
                             crate::normalization::SharedFnClosureCache::default(),

@@ -115,6 +115,11 @@ Members must have the same type-parameter list and return type shape. Their
 value parameters can differ, but every member returns through the group's one
 result type. This also applies when calls use `recur(cont)`.
 
+If the first member declares `[A]` and a later one declares `[B]`, the
+diagnostic points to both. The editor can offer a Quick Fix to rename
+`B` and its uses to `A`. If the members have different numbers of type
+parameters, decide which parameters each one needs before renaming them.
+
 ## Call annotations
 
 The default recursive call is monomorphic and tail-position:

@@ -525,7 +525,7 @@ struct Machine<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserve
     frames: Stack<Pending<'code>, 4>,
     values: Values,
     records: Stack<CallRecord<'code>, 1>,
-    memos: Vec<ExactCallMemoKey>,
+    memos: Vec<CallMemo<'ctx>>,
     tasks: Vec<Task<'code>>,
     branches: Vec<Branch<'code>>,
     folds: Vec<reflection::Fold<'code>>,
@@ -1106,12 +1106,13 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
         let exact = self.values.len - args == definition.slot_arity()
             && private_slots_saturate_groups(definition)
             && private_slot_types_match(definition, &self.values.as_slice()[args..]);
-        let memo = if exact {
-            match lookup_exact_call_memo(
+        let memo = if exact || self.ctx.initializers.is_some() {
+            match lookup_call_memo(
                 definition,
                 self.capture_slice(&captures),
                 &self.values.as_slice()[args..],
                 self.ctx,
+                exact,
             ) {
                 Ok(memo) => memo,
                 Err(value) => {
@@ -1240,7 +1241,7 @@ impl<'code, 'slots, 'values, 'ctx, 'artifact, Observer: StorageObserver>
         let memo = activation
             .memo
             .then(|| self.memos.pop().expect("memo owner"));
-        insert_exact_call_memo(self.ctx, memo, value.clone());
+        insert_call_memo(self.ctx, memo, value);
         if let (Some(metrics), Some(elapsed)) = (self.ctx.metrics.as_deref(), elapsed) {
             if let Some(label) = &activation.function.get().label {
                 metrics.record_function_apply(label, elapsed);

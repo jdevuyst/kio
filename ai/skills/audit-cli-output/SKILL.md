@@ -113,6 +113,11 @@ fixes with no application/reanalysis evidence. Do not infer an action from a
 help string or require a fix for every error. A focused review states its
 diagnostic families and does not claim this skill's full CLI coverage.
 
+For recursive group parameter mismatches, compare the highlighted pair
+and the proposed edit with the complete group. Exercise reordered parameters,
+unrelated nominal member paths, capture and differing arities. Check the
+applied result and refusal on an outdated diagnostic.
+
 For unused-code diagnostics, check both a documented private declaration and an
 unrelated declaration in the same module. Verify that a documentation note points
 to a link to the warned binding in the CLI and editor, including across imports.
@@ -211,6 +216,11 @@ try a command name that is also a valid operand of a `:` prefix operator.
 Check that the command keeps its meaning before and after the operator
 comes into scope. Exercise the same text as an expression with `:norm`
 and `:normalize`. An unknown command should give a command diagnostic.
+
+For terminal argument hints, try a wrapped signature, a shadowed function,
+a temporary import, a staged call and a tuple with ambiguous grouping.
+Check the highlighted parameter, the plain display under `NO_COLOR` and
+the text actually submitted after accepting a completion.
 
 ### B4. Terminal behavior and redirected streams
 
@@ -376,6 +386,11 @@ documentation footer is present and the options include `--no-cache`,
 `-h` / `--help` and `-V` / `--version`. Internal/debug
 subcommands stay undocumented in both `--help` and `cli.md` — confirm they
 did not leak.
+
+In a build containing both compilers, try `-h` and `--help` on commands
+that only the full compiler offers. Prime must reject them. Check the
+suggested next steps in shared commands too. A reference to the full
+compiler's manual is appropriate even in Prime.
 
 ## D. Goldens pin output quality
 

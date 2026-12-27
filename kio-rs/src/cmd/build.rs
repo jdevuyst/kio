@@ -109,7 +109,7 @@ const HELP_TEMPLATE: &str =
 Transpile package(s) to one or more compilation targets.
 A rebuild replaces everything in each selected output directory, including edits.
 
-Phase 1 runs the same checks `kio check` runs. Phase 2 reads the
+Phase 1 runs the same checks as the `check` command. Phase 2 reads the
 `build { ... }` block from each package's <name>.pkg.kio and
 dispatches to the backend(s). With no target names, every
 target block in the build block is built; the
@@ -141,8 +141,9 @@ Exit codes (per {base}/specs/exit-codes.md): 0 on success, 2 for invalid
 options or a missing package name after --package. Source errors return
 11–16 and bridge errors return 20. A missing package file or build block,
 unknown or ambiguous package, unknown target, invalid setting, code
-generation failure or runtime audit failure returns 40. I/O and
-internal errors return 1.
+generation failure or runtime audit failure returns 40. With --check,
+missing, changed or extra output files return 41. I/O and internal
+errors return 1.
 
 See {base}/specs/cli.md#kio-build for full command behavior.";
 

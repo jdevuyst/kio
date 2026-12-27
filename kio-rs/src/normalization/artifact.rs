@@ -253,6 +253,27 @@ impl<'m> AuthenticatedEvalCtx<'m> {
         ctx
     }
 
+    /// Values are scoped to this expression. In particular a stuck case may
+    /// be shared by projections here but must never enter the shared cache.
+    #[cfg(feature = "repl-core")]
+    pub(crate) fn with_initializers<'a>(
+        mut self,
+        owner: &str,
+        names: impl Iterator<Item = &'a str>,
+    ) -> Self {
+        let slots = self
+            .inner
+            .initializers
+            .get_or_insert_default()
+            .by_owner
+            .entry(owner.to_owned())
+            .or_default();
+        for name in names {
+            slots.entry(name.to_owned()).or_default();
+        }
+        self
+    }
+
     pub(crate) fn with_metrics(mut self, metrics: Arc<EvalMetrics>) -> Self {
         self.inner = self.inner.with_metrics(metrics);
         self

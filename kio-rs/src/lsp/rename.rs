@@ -56,7 +56,7 @@ use crate::lsp::diagnostics::path_to_uri;
 use crate::lsp::live_syntax::{LiveSyntaxSnapshot, snapshot_for};
 use crate::lsp::positions::{LineIndex, LspPosition};
 use crate::lsp::references::{binder_key_pub, binder_matches_key_pub};
-use crate::lsp::util::{smallest_containing_span, uri_to_canonical, workspace_edit_from_changes};
+use crate::lsp::util::{analysis_path, smallest_containing_span, workspace_edit_from_changes};
 use crate::pass::parser::parse_module_file;
 use crate::pass::typecheck_full::ResolvedBinder;
 use crate::span::Span;
@@ -88,7 +88,7 @@ pub(crate) fn handle_prepare_rename_with_module(
     overlay: Option<LiveSyntaxSnapshot<'_>>,
     current_module: Option<&Module<Surface>>,
 ) -> Option<PrepareRenameResponse> {
-    let canonical = uri_to_canonical(uri)?;
+    let canonical = analysis_path(uri, analysis)?;
     let module_path = analysis.file_to_module.get(canonical.as_path())?;
 
     let syntax = snapshot_for(canonical.as_path(), analysis, overlay)?;
@@ -242,7 +242,7 @@ fn handle_rename_inner(
         package_root,
         current_module,
     } = parse_context;
-    let canonical = uri_to_canonical(uri).ok_or_else(|| "cannot resolve URI".to_owned())?;
+    let canonical = analysis_path(uri, analysis).ok_or_else(|| "cannot resolve URI".to_owned())?;
     let module_path = analysis
         .file_to_module
         .get(canonical.as_path())

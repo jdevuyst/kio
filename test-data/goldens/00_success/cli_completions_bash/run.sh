@@ -9,23 +9,28 @@ fail() {
 script=$("$KIO_BIN" completions bash) || fail "kio completions bash: non-zero exit"
 [ -n "$script" ] || fail "kio completions bash: empty stdout"
 
-printf '%s\n' "$script" | grep -q 'complete -F _kio kio' \
-  || fail "kio completions bash: missing 'complete -F _kio kio' registration"
+printf '%s\n' "$script" | grep -Eq '^complete( -o [a-z]+)* -F _kio kio$' \
+  || fail "kio completions bash: missing completion registration"
 
-# Every subcommand the bare `kio` usage names must be completable.
-# Derive the set from `kio --help` so the assertion tracks the
-# binary's actual surface (the feature-gated `lsp` / `repl` lines
-# appear only when compiled in).
-"$KIO_BIN" --help | sed -n '/^Subcommands:/,/^Options:/p' \
-  | grep -oE '^  [a-z][a-z-]*' | tr -d ' ' | while IFS= read -r cmd; do
-  [ -n "$cmd" ] || continue
-  printf '%s\n' "$script" | grep -q "$cmd" \
-    || fail "kio completions bash: script does not complete subcommand '$cmd'"
-done
-
-# Syntax-check with bash when available; skip cleanly otherwise.
 if command -v bash >/dev/null 2>&1; then
   printf '%s\n' "$script" > comp.bash
-  bash -n comp.bash || fail "kio completions bash: generated script has a bash syntax error"
+  bash -n comp.bash || fail "kio completions bash: syntax error"
+  offered=$(bash --noprofile --norc -c '
+    . ./comp.bash || exit 1
+    COMP_WORDS=(kio "")
+    COMP_CWORD=1
+    _kio || exit 1
+    printf "%s\n" "${COMPREPLY[@]}"
+  ') || fail "kio completions bash: could not complete the first word"
   rm -f comp.bash
+else
+  offered=$(printf '%s\n' "$script" | sed -n 's/^ *local subcommands="\([^"]*\)"$/\1/p' | tr ' ' '\n')
 fi
+
+commands=$("$KIO_BIN" --help | sed -n '/^Subcommands:/,/^Options:/p' \
+  | grep -oE '^  [a-z][a-z-]*' | tr -d ' ')
+[ -n "$commands" ] || fail "no subcommands found in kio --help"
+for cmd in $commands; do
+  printf '%s\n' "$offered" | grep -Fxq "$cmd" \
+    || fail "kio completions bash: missing subcommand '$cmd'"
+done

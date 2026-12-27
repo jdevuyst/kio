@@ -8,7 +8,7 @@ use std::path::PathBuf;
 pub type Uri = u8;
 mod owner;
 mod snapshot;
-use snapshot::{Snapshot, SnapshotId};
+use snapshot::{Snapshot, SnapshotId, SourceIdentity};
 
 const CONSUMER: Uri = 0;
 const PROVIDER: Uri = 1;
@@ -37,14 +37,19 @@ enum Provider {
     Absent,
     Unresolved,
     AnalyzedPath,
+    LinkedPath,
     UnanalyzedPath,
 }
 
 impl Provider {
-    fn path(self) -> Option<PathBuf> {
+    fn path(self) -> Option<SourceIdentity> {
         match self {
-            Self::AnalyzedPath => Some(PROVIDER_PATH.into()),
-            Self::UnanalyzedPath => Some(OTHER_PATH.into()),
+            Self::AnalyzedPath => Some(PathBuf::from(PROVIDER_PATH).into()),
+            Self::LinkedPath => Some(SourceIdentity {
+                path: PROVIDER_PATH.into(),
+                link_target: Some(OTHER_PATH.into()),
+            }),
+            Self::UnanalyzedPath => Some(PathBuf::from(OTHER_PATH).into()),
             Self::Absent | Self::Unresolved => None,
         }
     }
@@ -54,10 +59,11 @@ impl Provider {
     }
 }
 
-const PROVIDERS: [Provider; 4] = [
+const PROVIDERS: [Provider; 5] = [
     Provider::Absent,
     Provider::Unresolved,
     Provider::AnalyzedPath,
+    Provider::LinkedPath,
     Provider::UnanalyzedPath,
 ];
 const ROOTS: [Option<&str>; 4] = [
@@ -79,7 +85,7 @@ fn check(
     let (captured_version, live_version) = versions;
     let (snapshot_id, scheduled_id) = ids;
     let mut versions = BTreeMap::from([(CONSUMER, 5)]);
-    let mut paths = BTreeMap::from([(CONSUMER, CONSUMER_PATH.into())]);
+    let mut paths = BTreeMap::from([(CONSUMER, PathBuf::from(CONSUMER_PATH).into())]);
     if captured.is_open() {
         versions.insert(PROVIDER, captured_version);
     }
@@ -88,7 +94,7 @@ fn check(
     }
     let entry = StoredAnalysis {
         snapshot: Snapshot::new(SnapshotId::from_pilot(snapshot_id), versions)
-            .with_source_paths(paths),
+            .with_source_identities(paths),
         analysis: LspAnalysis {
             sources: BTreeMap::from([
                 (CONSUMER_PATH.into(), "consumer".to_owned()),
@@ -126,7 +132,10 @@ fn check(
     }
     let mut open = BTreeMap::from([(
         &CONSUMER,
-        (&state.documents[&CONSUMER], Some(CONSUMER_PATH.into())),
+        (
+            &state.documents[&CONSUMER],
+            Some(PathBuf::from(CONSUMER_PATH).into()),
+        ),
     )]);
     if live.is_open() {
         open.insert(&PROVIDER, (&state.documents[&PROVIDER], live.path()));
@@ -138,8 +147,10 @@ fn check(
     let same_version = captured_version == live_version;
     let provider_compatible = match (captured, live) {
         (Provider::Unresolved, _) => false,
-        (Provider::AnalyzedPath, Provider::AnalyzedPath) => same_version && same_text,
-        (Provider::AnalyzedPath, _) | (_, Provider::AnalyzedPath) => false,
+        (Provider::AnalyzedPath, Provider::AnalyzedPath)
+        | (Provider::LinkedPath, Provider::LinkedPath) => same_version && same_text,
+        (Provider::AnalyzedPath | Provider::LinkedPath, _)
+        | (_, Provider::AnalyzedPath | Provider::LinkedPath) => false,
         _ => true,
     };
     let scheduled_after = scheduled_id > snapshot_id;

@@ -1,5 +1,83 @@
 use super::*;
 
+#[test]
+fn unclosed_call_preserves_the_name_diagnostic_and_versioned_repair() {
+    let dir = TempDir::new("unclosed-call-spelling");
+    let source = concat!(
+        "mod pkg/main;\n",
+        "host type String role(str);\n",
+        "fn edges(_text: String, x: .) -> . { x }\n",
+        "pub fn run(edge_xyz: .) -> . { edges(\"🧪\"[String], edge__Xyz }\n",
+    );
+    let path = dir.write("pkg/main.kio", source);
+    dir.write_pkg_root_package();
+    let uri = path_to_file_uri(&path);
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    lsp.send_notification(
+        "textDocument/didOpen",
+        json!({ "textDocument": {
+            "uri": uri, "languageId": "kio", "version": 1, "text": source,
+        }}),
+    );
+    let first = wait_for_publish_version(&mut lsp, &uri, 1);
+    let diagnostics = first["diagnostics"].as_array().expect("diagnostics");
+    let unclosed = |diagnostic: &Value| {
+        diagnostic["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("unterminated `(`"))
+    };
+    assert!(diagnostics.iter().any(unclosed), "{first}");
+    let spelling = diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("edge__Xyz"))
+        })
+        .unwrap_or_else(|| panic!("missing name diagnostic: {first}"));
+    assert_eq!(diagnostics.len(), 2, "{first}");
+    let (line, character) = source_position(source, source.find("edge__Xyz").unwrap());
+    assert_eq!(
+        spelling["range"],
+        json!({
+            "start": { "line": line, "character": character },
+            "end": { "line": line, "character": character + 9 },
+        })
+    );
+    let mut forged = spelling.clone();
+    forged["data"]["fixes"][0]["edits"][0]["replacement"] = json!("another");
+    assert_eq!(
+        send_code_action(&mut lsp, &uri, &forged)["result"],
+        json!([])
+    );
+    let response = send_code_action(&mut lsp, &uri, spelling);
+    assert_eq!(
+        response["result"].as_array().unwrap().len(),
+        1,
+        "{response}"
+    );
+    let (edits, version) = action_edits_for_uri(&response["result"][0], &uri);
+    assert_eq!(version, Some(1));
+    let repaired = apply_lsp_text_edits(source, edits);
+    assert_eq!(repaired, source.replace("edge__Xyz", "edge_xyz"));
+    send_full_text_change(&mut lsp, &uri, 2, &repaired);
+    let second = wait_for_publish_version(&mut lsp, &uri, 2);
+    let diagnostics = second["diagnostics"].as_array().expect("diagnostics");
+    assert_eq!(diagnostics.len(), 1, "{second}");
+    assert!(unclosed(&diagnostics[0]), "{second}");
+    assert_eq!(
+        send_code_action(&mut lsp, &uri, spelling)["result"],
+        json!([])
+    );
+
+    let closed = repaired.replace("edge_xyz }", "edge_xyz) }");
+    send_full_text_change(&mut lsp, &uri, 3, &closed);
+    let final_result = wait_for_publish_version(&mut lsp, &uri, 3);
+    assert_eq!(final_result["diagnostics"], json!([]));
+    assert_eq!(lsp.shutdown(), 0);
+}
+
 fn symbols(lsp: &mut LspProcess, uri: &str) -> Value {
     let id = lsp.send_request(
         "textDocument/documentSymbol",

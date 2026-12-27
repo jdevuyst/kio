@@ -57,9 +57,6 @@ export default defineConfig({
     }
   },
   vite: {
-    publicDir,
-    optimizeDeps: {
-      exclude: ['@xterm/xterm', '@xterm/addon-fit']
-    }
+    publicDir
   }
 })

@@ -1,6 +1,234 @@
 use super::*;
 
 #[test]
+fn ufcs_checks_the_written_stage_in_prompt_scope() {
+    let names = NameSet {
+        current_module_src: Some(
+            concat!(
+                "mod app; host type A; host type B; pub type Alias = A; ",
+                "host fn get_a() -> A; host fn get_b() -> B; ",
+                "host fn take_a(x: Alias) -> B; host fn take_b(x: B) -> A; ",
+                "host fn first(x: A, y: B) -> A; host fn last(x: B, y: A) -> A; ",
+                "fn same[T](x: T, y: T) -> T { x }"
+            )
+            .to_owned(),
+        ),
+        ..Default::default()
+    };
+    let cases: &[(&str, &[&str], &[&str])] = &[
+        ("get_a().>|", &["take_a", "first"], &["take_b", "last"]),
+        (
+            ":normalize get_a().>>|",
+            &["take_a", "last"],
+            &["take_b", "first"],
+        ),
+        ("get_a().>fi|zz(get_b())", &["first"], &[]),
+        ("get_a().>fi|zz(get_a())", &[], &["first"]),
+        ("get_a().>sa|zz(get_a())", &["same"], &[]),
+        ("get_a().>sa|zz(get_b())", &[], &["same"]),
+        ("get_a().>take_a.>|", &["take_b"], &["take_a"]),
+        (".(get_a: . -> B) { get_a().>|", &["take_b"], &["take_a"]),
+        (".(take_a: B -> B) { get_a().>|", &["first"], &["take_a"]),
+        ("mystery.>|", &["first", "last", "take_a", "take_b"], &[]),
+    ];
+    for (marked, accepted, rejected) in cases {
+        let cursor = marked.find('|').unwrap();
+        let input = marked.replace('|', "");
+        let result = complete(&names, &AstScopeProvider::new(&names), &input, cursor);
+        for &name in *accepted {
+            assert!(
+                result.candidates.iter().any(|c| c.label == name),
+                "{marked} missing {name}: {result:?}"
+            );
+        }
+        for &name in *rejected {
+            assert!(
+                !result.candidates.iter().any(|c| c.label == name),
+                "{marked} offered {name}: {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ufcs_does_not_identify_fragment_declarations_by_saved_offsets() {
+    let prefix = "mod app; host type A; host type B; host fn get_a() -> A; host fn get_b() -> B; ";
+    let saved = "fn take(x: B) { () } fn get() -> B { get_b() }";
+    let edited = "fn take(x: A) { () } fn get() -> A { get_a() }";
+    let names = NameSet {
+        current_module_src: Some(format!("{prefix}{saved} fn only_a(x: A) {{ () }}")),
+        ..Default::default()
+    };
+    // The prompt can contain several items while editing, even though Enter
+    // accepts a single declaration. Both fragment spans match saved ones.
+    let fragment = format!("{}{edited} ", " ".repeat(prefix.len()));
+    let later = format!("}} {edited}");
+    for (input, label) in [
+        ("fn inspect(x: A) { x.>ta", "take"),
+        ("fn inspect() { get().>on", "only_a"),
+    ] {
+        for (before, after, expected) in [
+            ("", "", false),
+            (fragment.as_str(), "", true),
+            ("", later.as_str(), false),
+        ] {
+            let text = format!("{before}{input}{after}");
+            let pos = before.len() + input.len();
+            let result = complete(&names, &AstScopeProvider::new(&names), &text, pos);
+            assert_eq!(
+                result.candidates.iter().any(|c| c.label == label),
+                expected,
+                "{text} {label}: {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ufcs_does_not_read_saved_imports_through_fragment_aliases() {
+    let prefix = "mod app; ";
+    let names = NameSet {
+        current_module_src: Some(format!(
+            "{prefix}import old as q; fn only_unit(x: .) {{ x }}"
+        )),
+        expression_provider_sources: std::collections::BTreeMap::from([(
+            "old".into(),
+            Arc::from("mod old; pub fn get() -> . & . { ((), ()) }"),
+        )]),
+        ..Default::default()
+    };
+    let fragment = format!("{}import alt as q; ", " ".repeat(prefix.len()));
+    for (before, saved) in [("", true), (fragment.as_str(), false), ("", true)] {
+        for (call, label, expected) in [("q.get().>on", "only_unit", !saved), ("q.", "get", saved)]
+        {
+            let input = format!("{before}fn inspect() {{ {call}");
+            let result = complete(&names, &AstScopeProvider::new(&names), &input, input.len());
+            assert_eq!(
+                result.candidates.iter().any(|c| c.label == label),
+                expected,
+                "{input} {label}: {result:?}"
+            );
+        }
+        #[cfg(feature = "repl")]
+        {
+            let input = format!("{before}fn inspect() {{ q.get(()) }}");
+            let pos = input.find("q.get").unwrap() + "q.get".len();
+            let scope = AstScopeProvider::new(&names).prompt_scope(&input, pos);
+            assert_eq!(
+                scope.iter().any(|item| item.label == "get"),
+                saved,
+                "{input}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ufcs_uses_prompt_values_without_their_initializer_functions() {
+    use crate::repl_core::{Prompt, commands::parse_command, highlight::Palette};
+    let root = std::path::PathBuf::from("/kio-repl-tests/ufcs-values");
+    let files = std::collections::BTreeMap::from([
+        (
+            root.join("demo.pkg.kio"),
+            "pkg demo; bridge { demo/**; }".to_owned(),
+        ),
+        (root.join("demo/main.kio"), "mod demo/main;".to_owned()),
+    ]);
+    let mut session = Session::new_in_memory(root, files);
+    session
+        .refresh()
+        .unwrap_or_else(|e| panic!("{}", e.primary_error().error.diag().1));
+    let mut prompt = Prompt::default();
+    let offers = |names: &NameSet, input: &str, label: &str, expected: bool| {
+        let response = complete(names, &AstScopeProvider::new(names), input, input.len());
+        assert_eq!(
+            response.candidates.iter().any(|c| c.label == label),
+            expected,
+            "{input} {label}: {response:?}"
+        );
+    };
+    offers(&NameSet::default(), ".(x: .) { ().>", "x", false);
+    for (lines, qualified) in [
+        (
+            &[
+                "fn consume(x: .) { x }",
+                "let single = ();",
+                "let both = ((), ());",
+                "let unary = .(x: .) { x };",
+            ][..],
+            false,
+        ),
+        (
+            &[
+                ":enter demo/main",
+                "import __scratch__ as s;",
+                "let single = ((), ());",
+            ][..],
+            true,
+        ),
+    ] {
+        for &input in lines {
+            let response =
+                parse_command(input)
+                    .unwrap()
+                    .run(&mut session, &mut prompt, Palette::plain());
+            assert!(
+                !response.output.contains("error"),
+                "{input}: {}",
+                response.output
+            );
+        }
+        let names = NameSet::from_session(prompt.scope(&session));
+        let qualifier = if qualified { "s." } else { "" };
+        for (receiver, accepts) in [("single", true), ("both", false)] {
+            let input = format!("{qualifier}{receiver}.>{qualifier}");
+            offers(&names, &input, "consume", accepts);
+            offers(&names, &input, "unary", accepts);
+            offers(&names, &input, "single", false);
+        }
+        if qualified {
+            offers(&names, "single.>s.", "consume", false);
+        }
+    }
+}
+
+#[test]
+fn ufcs_keeps_unavailable_imports_and_uses_the_current_provider() {
+    let mut names = NameSet {
+        current_module_src: Some(
+            "mod app; import lib as ext; import lib {fn consume as selected}".to_owned(),
+        ),
+        ..Default::default()
+    };
+    for (annotation, eligible) in [(None, true), (Some(". -> ."), false), (Some("."), true)] {
+        if let Some(annotation) = annotation {
+            names.expression_provider_sources.insert(
+                "lib".to_owned(),
+                Arc::from(format!(
+                    "mod lib; pub fn consume(x: {annotation}) -> . {{ () }}"
+                )),
+            );
+        }
+        let input = "().>sel";
+        let result = complete(&names, &AstScopeProvider::new(&names), input, input.len());
+        assert_eq!(
+            result.candidates.iter().any(|c| c.label == "selected"),
+            eligible,
+            "{annotation:?}: {result:?}"
+        );
+        if annotation.is_some() {
+            let input = "().>ext.con";
+            let result = complete(&names, &AstScopeProvider::new(&names), input, input.len());
+            assert_eq!(
+                result.candidates.iter().any(|c| c.label == "consume"),
+                eligible,
+                "{annotation:?}: {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn block_ufcs_labels_complete_before_the_receiver_suffix() {
     let source = "mod provider; pub macro choose : (. & . & .) -> . { block product; block product otherwise; impl implementation }";
     let mut names = NameSet {
@@ -102,6 +330,23 @@ fn names() -> NameSet {
             "mod app; type Item = .; fn identity[A](x: A) -> A { x }".to_owned(),
         ),
         ..Default::default()
+    }
+}
+
+#[test]
+fn declaration_body_finds_its_parameter_before_the_closing_brace() {
+    let names = names();
+    let provider = AstScopeProvider::new(&names);
+    for input in [
+        "fn helper(local_name: .) { loc",
+        "pub pure fn helper(local_name: .) { identity(loc",
+    ] {
+        let result = complete(&names, &provider, input, input.len());
+        assert!(
+            result.candidates.iter().any(|c| c.label == "local_name"),
+            "{input}: {result:?}"
+        );
+        assert_eq!(input.get(result.replace), Some("loc"));
     }
 }
 
@@ -321,7 +566,11 @@ fn parser_context_repl_argument_uses_the_written_delimiter() {
         "(+",
     ] {
         assert_eq!(
-            shape_for_position(&format!(":type {argument}")),
+            argument_completion(
+                &format!(":type {argument}"),
+                ":type ".len() + argument.len()
+            )
+            .0,
             CompletionShape::NameOrFqn,
             "{argument}"
         );

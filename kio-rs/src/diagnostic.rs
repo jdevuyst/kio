@@ -78,7 +78,7 @@ pub(crate) struct GroupedSecondaryLabels<'a> {
 pub(crate) fn group_secondary_labels<'a>(
     labels: &'a [SecondaryLabel],
     primary_file: Option<&Path>,
-    display_root: Option<&Path>,
+    display: impl Fn(&Path) -> String,
 ) -> GroupedSecondaryLabels<'a> {
     let mut primary = Vec::new();
     let mut foreign: BTreeMap<&Path, Vec<&SecondaryLabel>> = BTreeMap::new();
@@ -98,7 +98,7 @@ pub(crate) fn group_secondary_labels<'a>(
             #[cfg(test)]
             update_workspace_render_work(|work| work.display_path_derivations += 1);
             SecondaryLabelFileGroup {
-                display_file: display_path_from_root(file, display_root),
+                display_file: display(file),
                 file,
                 labels,
             }
@@ -110,6 +110,30 @@ pub(crate) fn group_secondary_labels<'a>(
             .then_with(|| left.file.cmp(right.file))
     });
     GroupedSecondaryLabels { primary, foreign }
+}
+
+/// Keep line breaks and tabs in multi-line text. Apply this to content
+/// before adding terminal styling, never to source used for positions.
+pub(crate) fn printable(text: &str) -> String {
+    let mut chars = text.chars().peekable();
+    let mut out = String::with_capacity(text.len());
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' if chars.peek() == Some(&'\n') => continue,
+            '\n' | '\t' => out.push(ch),
+            c if c.is_control() => out.push('�'),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn display_field(text: Cow<'_, str>) -> Cow<'_, str> {
+    if text.chars().any(char::is_control) {
+        Cow::Owned(text.replace(char::is_control, "�"))
+    } else {
+        text
+    }
 }
 
 /// Whether the renderer should emit ANSI color.
@@ -150,6 +174,25 @@ impl ColorMode {
     pub fn for_stdout() -> Self {
         Self::for_stream(std::io::stdout())
     }
+}
+
+/// Compact diagnostic for interactive tools. Longer reports also include
+/// the file, position and source excerpt.
+#[cfg(feature = "repl-core")]
+pub(crate) fn summary(
+    severity: &str,
+    code: Option<&str>,
+    message: &str,
+    color: ColorMode,
+) -> String {
+    let mut label = match code {
+        Some(code) => format!("{severity}[{code}]"),
+        None => severity.to_owned(),
+    };
+    if severity == "error" {
+        label = style_fail(&label, color);
+    }
+    format!("{label}  {}", printable(message))
 }
 
 /// Style the inline `` `code` `` spans in a line of CLI prose — the
@@ -247,10 +290,14 @@ fn render_diagnostic(
 
     // Reopen bold after each cyan inline code span in the primary message.
     let (line, col) = line_col(source, diag.span.start);
+    let path = display_field(Cow::Borrowed(path));
     let message = if c.on {
-        format!("{BOLD}{}{RESET}", c.style_code_within(&diag.message, BOLD))
+        format!(
+            "{BOLD}{}{RESET}",
+            c.style_code_within(&printable(&diag.message), BOLD)
+        )
     } else {
-        diag.message.clone()
+        printable(&diag.message)
     };
     out.push_str(&format!(
         "{path}:{line}:{col}: {}error[{}]{}: {message}",
@@ -261,7 +308,10 @@ fn render_diagnostic(
 
     // The gutter width is sized to the widest line number any block
     // prints, so every `N |` rail aligns.
-    let mut grouped = group_secondary_labels(diag.secondary(), primary_file, related_display_root);
+    let mut grouped = group_secondary_labels(diag.secondary(), primary_file, |file| {
+        let display = display_path_from_root(file, related_display_root);
+        display_field(Cow::Owned(display)).into_owned()
+    });
     let max_line = std::iter::once(diag.span)
         .chain(grouped.primary.iter().map(|label| label.span))
         .map(|s| line_col(source, s.start).0)
@@ -328,7 +378,7 @@ fn render_diagnostic(
                 out.push('\n');
                 out.push_str(&format!(
                     "  --> {display_file}: source unavailable: {}",
-                    c.style_code(&label.text),
+                    c.style_code(&printable(&label.text)),
                 ));
                 continue;
             };
@@ -363,7 +413,7 @@ fn render_diagnostic(
             "{rail}{}help{}: {}",
             c.help,
             c.reset,
-            c.style_code(help)
+            c.style_code(&printable(help))
         ));
     }
     for note in diag.notes() {
@@ -372,7 +422,7 @@ fn render_diagnostic(
             "{rail}{}note{}: {}",
             c.note,
             c.reset,
-            c.style_code(note)
+            c.style_code(&printable(note))
         ));
     }
     if let Some(fix) = diag.fixes().iter().find(|fix| {
@@ -387,7 +437,7 @@ fn render_diagnostic(
             "{rail}{}suggestion{}: replace with `{}`",
             c.help,
             c.reset,
-            c.bold(&edit.replacement)
+            c.bold(&printable(&edit.replacement))
         ));
     }
 
@@ -449,6 +499,12 @@ fn snippet_block(
         end_col.saturating_sub(1),
     );
     let underline_len = underline_end.saturating_sub(pad).max(1);
+    // Compute columns and expand tabs before adding display attributes.
+    let line_text = if c.on {
+        Cow::Owned(crate::tokens::style::terminal_fragment(&line_text))
+    } else {
+        line_text
+    };
 
     let (mark, paint): (char, &str) = match kind {
         Underline::Primary => ('^', c.error),
@@ -480,7 +536,7 @@ fn snippet_block(
     if let Some(label) = label {
         block.push_str(&format!(
             " {paint}{}{}",
-            c.style_code_within(label, paint),
+            c.style_code_within(&printable(label), paint),
             c.reset
         ));
     }
@@ -488,7 +544,7 @@ fn snippet_block(
 }
 
 fn snippet_columns(line: &str, start: usize, end: usize) -> (Cow<'_, str>, usize, usize) {
-    if !line.contains('\t') {
+    if !line.chars().any(char::is_control) {
         return (Cow::Borrowed(line), start, end);
     }
     // Explicit spaces keep source and underline aligned independently of the
@@ -512,7 +568,12 @@ fn snippet_columns(line: &str, start: usize, end: usize) -> (Cow<'_, str>, usize
         if character == '\t' {
             expanded.extend(std::iter::repeat_n(' ', width));
         } else {
-            expanded.push(character);
+            // An excerpt must not send a source control byte to the terminal.
+            expanded.push(if character.is_control() {
+                '�'
+            } else {
+                character
+            });
         }
         display_column += width;
     }
@@ -726,11 +787,66 @@ mod tests {
     }
 
     #[test]
+    fn related_files_sort_by_their_visible_spelling() {
+        let err = type_err(Span::new(0, 1), "problem")
+            .with_secondary_in_file("a\t.kio", Span::new(0, 1), "last")
+            .with_secondary_in_file("az.kio", Span::new(0, 1), "first");
+        let out = render("m.kio", "x", &err, ColorMode::Never);
+        assert!(
+            out.find("az.kio").unwrap() < out.find("a�.kio").unwrap(),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn terminal_text_preserves_line_endings_without_exposing_controls() {
+        assert_eq!(printable("first\r\nsecond\rthird"), "first\nsecond�third");
+    }
+
+    #[test]
+    fn control_characters_in_context_remain_inert() {
+        let related = PathBuf::from("other\u{9b}3m.kio");
+        let err = type_err(Span::new(0, 1), "missing \x1b[2J").with_secondary_in_file(
+            related.clone(),
+            Span::new(0, 1),
+            "found \x1b[2J",
+        );
+        for color in [ColorMode::Never, ColorMode::Always] {
+            let out = render_with_sources(
+                Path::new("file\n\x1b[2J.kio"),
+                "x",
+                &HashMap::from([(related.clone(), "y".into())]),
+                None,
+                &err,
+                color,
+            );
+            assert!(out.starts_with("file��[2J.kio:1:1:"), "{out:?}");
+            assert!(out.contains("other�3m.kio:1:1"), "{out:?}");
+            assert!(!out.contains("\x1b[2J"), "{out:?}");
+        }
+    }
+
+    #[test]
+    fn control_characters_in_source_cannot_clear_the_screen() {
+        let src = "fn x() {} // \x1b[2J\t\u{9b}0m";
+        let error = type_err(Span::new(3, 4), "boom");
+        for color in [ColorMode::Never, ColorMode::Always] {
+            let text = render("m.kio", src, &error, color);
+            assert!(
+                !text.contains("\x1b[2J") && !text.contains('\u{9b}'),
+                "{text:?}"
+            );
+            assert!(text.contains("�[2J") && text.contains("�0m"), "{text:?}");
+        }
+    }
+
+    #[test]
     fn color_render_has_escapes() {
         let src = "fn x() {}\n";
         let err = type_err(Span::new(3, 4), "boom");
         let out = render("m.kio", src, &err, ColorMode::Always);
         assert!(out.contains('\x1b'), "colored render must carry ANSI");
+        assert!(out.contains("\x1b[2m(\x1b[0m"), "{out:?}");
     }
 
     #[test]

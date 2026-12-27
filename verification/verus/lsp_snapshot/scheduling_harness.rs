@@ -6,9 +6,15 @@ struct WorkRequest {
     snapshot: Snapshot,
 }
 
-fn view(id: &SnapshotIdGen, version: i32, path: &str, generation: u64) -> Snapshot {
+fn view(id: &SnapshotIdGen, version: i32, path: &str, generation: u64, linked: bool) -> Snapshot {
     Snapshot::new(id.next(), BTreeMap::from([(1, version)]))
-        .with_source_paths(BTreeMap::from([(1, path.into())]))
+        .with_source_identities(BTreeMap::from([(
+            1,
+            crate::snapshot::SourceIdentity {
+                path: path.into(),
+                link_target: linked.then(|| "/other.kio".into()),
+            },
+        )]))
         .with_editor_revision(generation)
 }
 
@@ -21,9 +27,9 @@ pub fn check() {
     let initial = WorkRequest {
         package_root: "/a".into(),
         focus: Some(default_focus()),
-        snapshot: view(&ids, 1, "/a/m.kio", 1),
+        snapshot: view(&ids, 1, "/a/m.kio", 1, false),
     };
-    for combination in 0u32..256 {
+    for combination in 0u32..512 {
         let differs = |bit: u32| combination & (1u32 << bit) != 0u32;
         let token = CancellationToken::new();
         if differs(0) {
@@ -51,6 +57,7 @@ pub fn check() {
                 if differs(5) { 2 } else { 1 },
                 if differs(6) { "/a/n.kio" } else { "/a/m.kio" },
                 if differs(7) { 2 } else { 1 },
+                differs(8),
             ),
         };
         // Any actual changed dimension invalidates admission under this lease.
@@ -65,5 +72,5 @@ pub fn check() {
             "substitution disagrees with the scope cases at {combination}"
         );
     }
-    println!("256 extracted LSP scope and editor-view cases passed");
+    println!("512 extracted LSP scope and editor-view cases passed");
 }

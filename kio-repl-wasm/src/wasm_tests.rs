@@ -17,7 +17,8 @@ export function exerciseLiteralInference(repl) {
     }
     for (const query of ['42', '42.0', '.t', 'same(42.0, 42)', 'same(42, 42.0)', '42[Float]']) {
       const output = turn(':type ' + query);
-      check(output.includes('the expression does not type-check'), `${query}: ${output}`);
+      const code = ['42', '42.0', '.t'].includes(query) ? 'literal-type-needed' : 'type-error';
+      check(output.startsWith('error[' + code + ']  '), `${query}: ${output}`);
     }
     for (const literal of ['1e12', '42e0', '42E+3', '-4_2E-0']) {
       check(turn(':type ' + literal).includes('exponent notation is not supported for integer literals'), `integer exponent: ${literal}`);
@@ -122,7 +123,8 @@ export function exerciseTrailingBlocks(repl) {
       ['.() { let .x. = (); x3; let .x. = (); x', 'x1', 'x3', 'x'],
     ]) {
       const result = repl.complete(input, input.length);
-      check(Object.keys(result).sort().join(',') === 'candidates,replaceEnd,replaceStart', 'completion keys');
+      check(Object.keys(result).sort().join(',') === 'candidates,replaceEnd,replaceStart,suffix', 'completion keys');
+      check(result.suffix === undefined, 'unfinished block has no inline suggestion');
       check(result.replaceStart === input.length - prefix.length, 'replacement start');
       check(result.replaceEnd === input.length, 'replacement end');
       check(Array.isArray(result.candidates), 'candidate array');
@@ -134,6 +136,7 @@ export function exerciseTrailingBlocks(repl) {
     const continuation = 'two { () } fall';
     const labels = repl.complete(continuation, continuation.length);
     check(labels.replaceStart === continuation.length - 4 && labels.replaceEnd === continuation.length, 'label replacement');
+    check(labels.suffix === 'back', 'label continuation');
     check(labels.candidates.length === 1 && labels.candidates[0].label === 'fallback' && labels.candidates[0].kind === 'keyword', 'selected label');
     for (const input of ['recur(', 'recur(cont, ', '.() { recur(', ':normalize recur(']) {
       check(repl.complete(input, input.length).candidates.length === 0, `${input}: recursive group required`);

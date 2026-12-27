@@ -35,6 +35,7 @@ struct PocInfo {
 /// offsets into the input line an accepted candidate replaces.
 #[derive(Serialize)]
 struct CompletionResult {
+    suffix: Option<String>,
     #[serde(rename = "replaceStart")]
     replace_start: usize,
     #[serde(rename = "replaceEnd")]
@@ -49,6 +50,39 @@ struct CandidateInfo {
     label: String,
     kind: String,
     detail: Option<String>,
+}
+
+#[wasm_bindgen]
+extern "C" {
+    pub type PreviewProgress;
+    #[wasm_bindgen(method)]
+    fn checking(this: &PreviewProgress);
+}
+
+/// A preview worker owns one frozen view of the prompt. Only source inputs
+/// cross the worker boundary, so each check still starts without typed facts.
+#[wasm_bindgen]
+pub struct Preview {
+    scope: kio_lang::repl_core::expr_query::PreviewScope,
+}
+
+#[wasm_bindgen]
+impl Preview {
+    #[wasm_bindgen(constructor)]
+    pub fn new(scope: JsValue) -> Result<Preview, JsValue> {
+        let scope = serde_wasm_bindgen::from_value(scope).map_err(|e| js_error(e.to_string()))?;
+        Ok(Self { scope })
+    }
+
+    pub fn check(&self, input: &str, progress: Option<PreviewProgress>) -> Option<String> {
+        self.scope
+            .check_with_progress(input, browser_palette(), || {
+                if let Some(progress) = progress {
+                    progress.checking();
+                }
+                true
+            })
+    }
 }
 
 #[wasm_bindgen]
@@ -91,6 +125,12 @@ impl Repl {
         Ok(self.init_banner())
     }
 
+    /// Interactive Enter may continue the line. A direct eval request
+    /// always submits its input, including incomplete syntax.
+    pub fn input_is_complete(&self, input: &str) -> bool {
+        kio_lang::repl_core::expr_query::input_is_complete(input)
+    }
+
     pub fn eval(&mut self, input: &str) -> Result<JsValue, JsValue> {
         let trimmed = input.trim();
         if trimmed.is_empty() {
@@ -110,6 +150,10 @@ impl Repl {
         }))
     }
 
+    pub fn preview_scope(&self) -> JsValue {
+        to_js(self.prompt.preview_scope(&self.session))
+    }
+
     /// Highlight input using the current loaded module's lexical scope.
     pub fn highlight(&self, input: &str, pos: usize) -> String {
         kio_lang::repl_core::highlight::highlight_input_in_session(
@@ -125,8 +169,9 @@ impl Repl {
     /// `kio repl`'s completion. Requests share the current session's
     /// name set until a command replaces that session snapshot.
     pub fn complete(&self, input: &str, pos: usize) -> JsValue {
-        let completion = self.complete_core(input, pos);
+        let completion = self.complete_core(input, pos).for_menu(input);
         to_js(CompletionResult {
+            suffix: completion.inline_suffix(input, pos).map(str::to_owned),
             replace_start: completion.replace.start,
             replace_end: completion.replace.end,
             candidates: completion
@@ -175,12 +220,11 @@ impl Repl {
         session
             .refresh()
             .map_err(|failure| render_failure(&failure))?;
-        let output = load_startup_commands(id, &mut session)?;
         Ok(Self {
             poc_id: id.to_owned(),
             session,
             prompt: Prompt::default(),
-            init_banner: format!("Kio REPL\nExample: {id}\n{output}"),
+            init_banner: format!("Kio REPL\nExample: {id}"),
             completion_names: OnceCell::new(),
         })
     }
@@ -223,71 +267,6 @@ fn source_map_for(id: &str, root: &Path) -> Result<BTreeMap<PathBuf, String>, St
     } else {
         Ok(files)
     }
-}
-
-fn load_startup_commands(id: &str, session: &mut Session) -> Result<String, String> {
-    let mut output = load_startup_module(id, session)?;
-    if id == "list" {
-        append_startup_command(&mut output, session, Command::Source("filter".to_owned()))?;
-    }
-    Ok(output)
-}
-
-fn append_startup_command(
-    output: &mut String,
-    session: &mut Session,
-    command: Command,
-) -> Result<(), String> {
-    let outcome = command.run(session, &mut Prompt::default(), browser_palette());
-    if !outcome.keep_running {
-        return Err("startup command stopped the REPL".to_owned());
-    }
-    if !outcome.output.trim().is_empty() {
-        output.push_str("\n\n");
-        output.push_str(outcome.output.trim_end());
-    }
-    Ok(())
-}
-
-fn load_startup_module(id: &str, session: &mut Session) -> Result<String, String> {
-    let modules = session.package_module_paths();
-    let Some(module) = startup_module(id, &modules) else {
-        return Ok("no modules available".to_owned());
-    };
-    let outcome =
-        Command::Enter(module.clone()).run(session, &mut Prompt::default(), browser_palette());
-    if session.module(&module).is_none() {
-        return Err(outcome.output);
-    }
-    Ok(outcome.output)
-}
-
-fn startup_module(id: &str, modules: &[String]) -> Option<String> {
-    if modules.iter().any(|module| module == id) {
-        return Some(id.to_owned());
-    }
-
-    if id == "macros" && modules.iter().any(|module| module == "spine_macros") {
-        return Some("spine_macros".to_owned());
-    }
-
-    let demo_testapi_main = "demo/testapi/main";
-    if modules.iter().any(|module| module == demo_testapi_main) {
-        return Some(demo_testapi_main.to_owned());
-    }
-
-    modules
-        .iter()
-        .filter(|module| module.ends_with("/main"))
-        .min_by(|left, right| {
-            (left.matches('/').count(), left.len(), left.as_str()).cmp(&(
-                right.matches('/').count(),
-                right.len(),
-                right.as_str(),
-            ))
-        })
-        .or_else(|| modules.first())
-        .cloned()
 }
 
 fn browser_palette() -> Palette {
@@ -662,6 +641,24 @@ mod tests {
     }
 
     #[test]
+    fn browser_prompt_accepts_multiline_let_with_or_without_a_semicolon() {
+        let mut repl = declaration_selectors_repl();
+        repl.session.refresh().unwrap();
+        for line in [
+            "let one = ();",
+            "let two =\n  one",
+            "let .(a, b) = (one, two)",
+        ] {
+            let out = repl.run_command(parse_command(line).unwrap());
+            assert!(out.output.is_empty(), "{line} produced {}", out.output);
+        }
+        for (line, expected) in [(":source two", "let two =\n  one"), (":normalize b", "()")] {
+            let answer = repl.run_command(parse_command(line).unwrap());
+            assert_eq!(strip_ansi(&answer.output).trim(), expected);
+        }
+    }
+
+    #[test]
     fn scratch_declarations_and_bindings_use_selected_operator_grammar() {
         let mut repl = declaration_selectors_repl();
         repl.session.refresh().unwrap();
@@ -808,10 +805,30 @@ mod tests {
                     .output,
             );
             assert!(
-                output.contains("the expression does not type-check"),
+                output.contains(if matches!(expression.trim(), "42" | "42.0" | ".t") {
+                    "error[literal-type-needed]  "
+                } else {
+                    "error[type-error]  "
+                }),
                 "{expression}: {output}"
             );
         }
+        let missing = strip_ansi(
+            &repl
+                .run_command(Command::Type("same(1, 2)".to_owned()))
+                .output,
+        );
+        assert!(
+            missing.contains("cannot infer type argument `A` for `same`"),
+            "{missing}"
+        );
+        assert_eq!(
+            missing
+                .matches("fn same[A](left: A, _right: A) -> A")
+                .count(),
+            1,
+            "{missing}"
+        );
         for literal in ["1e12", "42e0", "42E+3", "-4_2E-0"] {
             let output = repl.run_command(Command::Type(literal.to_owned())).output;
             assert!(
@@ -902,6 +919,32 @@ mod tests {
                 .iter()
                 .any(|item| item.label == "packet")
         );
+    }
+
+    #[test]
+    fn each_browser_module_keeps_its_own_literal_aliases() {
+        let mut repl = literal_types_repl();
+        repl.session.refresh().unwrap();
+        for (input, expected) in [
+            ("lit fee = 10;", ""),
+            (":enter app", "entered app"),
+            ("lit fee = 3;", ""),
+            (":type fee", "fee[Type]"),
+            ("fn cost() -> Int { fee[Int] }", ""),
+            ("lit fee = 4;", ""),
+            (":normalize cost()", "4[Int]"),
+            (":leave", "back in scratch"),
+            (":source fee", "lit fee = 10;"),
+            (":enter app", "entered app"),
+            (":undef -r fee", "removed fee, cost"),
+        ] {
+            let out = strip_ansi(&repl.run_command(parse_command(input).unwrap()).output);
+            if expected.is_empty() {
+                assert!(out.trim().is_empty(), "{input}: {out}");
+            } else {
+                assert!(out.contains(expected), "{input}: {out}");
+            }
+        }
     }
 
     #[test]
@@ -1076,18 +1119,19 @@ mod tests {
     }
 
     #[test]
-    fn list_startup_prints_filter_source() {
+    fn list_starts_in_scratch_until_the_demo_enters_it() {
         std::thread::Builder::new()
             .stack_size(64 * 1024 * 1024)
             .spawn(|| {
-                let repl = Repl::try_for_poc("list").expect("list POC loads");
-                // `browser_palette()` colours the banner, so anchor on the
-                // declaration the `:source filter` startup command renders,
-                // not on comment prose that ordinary edits churn.
+                let mut repl = Repl::try_for_poc("list").expect("list POC loads");
                 let banner = strip_ansi(&repl.init_banner);
-                assert!(banner.contains("Example: list"), "banner: {banner}");
-                assert!(banner.contains("fn filter"), "banner: {banner}");
-                assert!(!banner.contains("unresolved"), "banner: {banner}");
+                assert_eq!(banner, "Kio REPL\nExample: list");
+                let entered = repl.run_command(parse_command(":enter list").unwrap());
+                assert!(strip_ansi(&entered.output).starts_with("entered list"));
+                let listing = repl.run_command(parse_command(":ls -v").unwrap());
+                let signatures = strip_ansi(&listing.output);
+                assert!(signatures.contains("pub fn filter[A]"), "{signatures}");
+                assert!(!signatures.contains("keep(x)"), "{signatures}");
             })
             .expect("spawn startup test")
             .join()
@@ -1115,49 +1159,12 @@ mod tests {
     }
 
     #[test]
-    fn startup_module_prefers_the_shallowest_main_module() {
-        let modules = vec![
-            "core".to_owned(),
-            "demo/macros/main".to_owned(),
-            "demo/testapi/main".to_owned(),
-            "testapi/text".to_owned(),
-        ];
-        assert_eq!(
-            startup_module("hkt", &modules),
-            Some("demo/testapi/main".to_owned())
-        );
-    }
-
-    #[test]
-    fn startup_module_prefers_root_library_matching_the_poc_id() {
-        let modules = vec![
-            "demo/testapi/main".to_owned(),
-            "list".to_owned(),
-            "core".to_owned(),
-        ];
-        assert_eq!(startup_module("list", &modules), Some("list".to_owned()));
-    }
-
-    #[test]
-    fn startup_module_prefers_macro_library_module() {
-        let modules = vec![
-            "demo/macros/main".to_owned(),
-            "spine_macros".to_owned(),
-            "testapi".to_owned(),
-        ];
-        assert_eq!(
-            startup_module("macros", &modules),
-            Some("spine_macros".to_owned())
-        );
-    }
-
-    #[test]
     fn browser_palette_enables_ansi_highlighting() {
         let highlighted =
             kio_lang::repl_core::highlight::highlight("fn run() -> . { () }", browser_palette());
         assert!(
             highlighted.contains("\x1b["),
-            "browser palette should emit ANSI escapes for xterm"
+            "browser palette should emit ANSI escapes for the highlighted browser transcript"
         );
     }
 }

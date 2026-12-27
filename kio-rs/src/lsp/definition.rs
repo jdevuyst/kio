@@ -28,9 +28,8 @@ use lsp_types::{GotoDefinitionResponse, Location, Position, Range, Uri};
 
 use crate::cmd::check::LspAnalysis;
 use crate::lsp::diagnostics::path_to_uri;
-use crate::lsp::live_syntax::{LiveSyntaxSnapshot, snapshot_for, typed_positions_are_current};
-use crate::lsp::positions::{LineIndex, LspPosition};
-use crate::lsp::util::{smallest_containing_span, uri_to_canonical};
+use crate::lsp::live_syntax::{LiveSyntaxSnapshot, NavigationCursor, typed_positions_are_current};
+use crate::lsp::positions::LineIndex;
 
 /// Handle one `textDocument/definition` request.
 ///
@@ -44,25 +43,27 @@ pub fn handle_definition(
     overlay: Option<LiveSyntaxSnapshot<'_>>,
     package_root: &std::path::Path,
 ) -> Option<GotoDefinitionResponse> {
-    let canonical = uri_to_canonical(uri)?;
-    let module_path = analysis.file_to_module.get(canonical.as_path())?;
+    let cursor = NavigationCursor::new(uri, position, analysis, overlay)?;
+    definition_at(&cursor, package_root)
+}
 
-    let syntax = snapshot_for(canonical.as_path(), analysis, overlay)?;
+pub(super) fn definition_at(
+    cursor: &NavigationCursor<'_>,
+    package_root: &std::path::Path,
+) -> Option<GotoDefinitionResponse> {
+    let analysis = cursor.analysis;
+    let canonical = &cursor.path;
+    let module_path = cursor.module;
+    let syntax = cursor.syntax;
     let source = syntax.source;
-    let line_index = LineIndex::new(source);
-
-    let lsp_pos = LspPosition {
-        line: position.line,
-        character: position.character,
-    };
-    let byte_offset = line_index.position_to_offset(lsp_pos);
+    let byte_offset = cursor.offset;
 
     let alias_definition = if let Some((alias, _)) = analysis
         .import_aliases
         .at(module_path, byte_offset)
         .or_else(|| analysis.import_aliases.source_at(module_path, byte_offset))
     {
-        if analysis.sources.get(&canonical).map(String::as_str) != Some(source) {
+        if analysis.sources.get(canonical).map(String::as_str) != Some(source) {
             return None;
         }
         analysis.import_aliases.definition(alias)
@@ -75,15 +76,7 @@ pub fn handle_definition(
     }
 
     // Find the innermost binder at the cursor.
-    let binder = smallest_containing_span(
-        byte_offset,
-        analysis
-            .position_index
-            .binders_iter()
-            .filter(|((mp, _), _)| mp == module_path)
-            .map(|((_, span), binder)| (*span, binder)),
-    )
-    .map(|(_, binder)| binder);
+    let binder = cursor.binder().map(|(_, binder)| binder);
 
     if matches!(
         binder,
@@ -101,7 +94,16 @@ pub fn handle_definition(
                 .position_index
                 .semantic_declaration_site(module_path, binder)
         })
-        .or(alias_definition)?;
+        .or(alias_definition)
+        .or_else(|| {
+            if analysis.sources.get(canonical)?.as_str() != source {
+                return None;
+            }
+            let lit = analysis
+                .import_aliases
+                .literal_at(module_path, byte_offset)?;
+            Some((lit.provider.as_str(), lit.declaration))
+        })?;
     let declaration_file = analysis
         .file_to_module
         .iter()

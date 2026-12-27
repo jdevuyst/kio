@@ -56,6 +56,17 @@ identities from the checked headers is a premise. The handler tests
 exercise that choice from both declarations and their uses, with an
 unrelated parameter of the same name.
 
+An inconsistent group has no checked rename target. The
+[header check](../../../kio-rs/src/pass/rec_headers.rs) proposes a repair
+from the written declarations and the scope of each use. It excludes
+nominal member owners and refuses ambiguous or capturing changes. The
+[code action](../../../kio-rs/src/lsp/code_actions.rs) checks the current
+diagnostic and edits, then checks the edited program. The range argument
+below applies to each token. The rename theorem assumes a checked input
+and does not establish the intent of a repair. The
+[protocol tests](../../../kio-rs/tests/lsp_smoke/recursion_fixes.rs)
+exercise the selection, refusal, stale version and recheck paths.
+
 [Rename](../../../kio-rs/src/lsp/rename.rs) checks conflicts at the
 declaration and use sites. If a nearer `y` hides an outer `x` after
 renaming `x` to `y`, the check at the use refuses it. In the other
@@ -77,6 +88,21 @@ guarantee for unresolved sites or an incomplete index. The server may
 decline even a safe edit.
 
 ## Completion
+
+For a selective import, the [scope walk](../../../kio-rs/src/scope_walk.rs)
+identifies the local name by its token, including the destination of an
+alias. [Completion](../../../kio-rs/src/lsp/completion.rs) uses that same
+token to recover the written provider, original name and selector kind.
+A current, unambiguous provider must expose that name with that kind to
+the importing module. The [eligibility check](../../../kio-rs/src/lsp/completion/eligibility.rs)
+and the displayed item share this selection. A literal cannot supply the
+signature of a selected function. A function with the name of a selected
+macro cannot constrain completion inside a call to that macro.
+If the provider is unavailable, the written name can still be in
+scope, but its metadata is unknown and the list is incomplete. The
+[protocol tests](../../../kio-rs/tests/lsp_smoke/completion_calls.rs) change
+only the provider and check the alias and its arguments before, during
+and after the edit.
 
 Take the visible candidates for this namespace, prefix and source version
 after shadowing. Use the public types at the cursor. In
@@ -119,10 +145,24 @@ above. They are covered by protocol tests.
   the entire domain or its first component for `.>`. For `.>>` the
   receiver can occupy a whole remaining right suffix. This includes
   product-valued receivers. With a written group, the
-  [caller](../../../kio-rs/src/lsp/completion.rs) inserts the receiver
+  [shared filter](../../../kio-rs/src/lsp/completion/eligibility.rs) inserts the receiver
   at that endpoint and constructs one packet. `packet_eligible` compares
   that packet with the whole domain. `in_scope` prevents adding names.
   `lexical` retains the input list for an unknown receiver.
+
+The [language server](../../../kio-rs/src/lsp/completion.rs) and
+[REPL](../../../kio-rs/src/repl_core/completion.rs) use
+`CompletionTypes::ufcs` for this decision. When the receiver type is
+unknown, neither surface excludes any name on that basis. In the
+prompt, the [scope walk](../../../kio-rs/src/scope_walk/tooling.rs)
+collects names visible at the cursor in the edited fragment. They hide
+names in the entered module, whose outer scope is read at the end of
+that module. Only local binder spans in the fragment can supply local
+types. A declaration or import in the fragment cannot select a saved
+declaration at the same byte offset. A saved prompt binding contributes
+the checked result type of its initializer, indexed by owner and name.
+The [prompt tests](../../../kio-rs/src/repl_core/completion/context_tests.rs)
+vary the receiver position, provider, shadowing and matching offsets.
 
 These equivalences give both inclusion directions for the indicated
 filters. They assume correct candidate collection, type projection and
@@ -199,6 +239,21 @@ no references. Equality of the inputs gives equality for a deterministic
 analysis over those inputs. Each other caller must establish its own
 freshness premises.
 
+For a continuation label, the [index](../../../kio-rs/src/lsp/block_labels.rs)
+records the declaring module on both the declaration and each use.
+Hover, definition, references and document highlights check the same
+[entry](../../../kio-rs/src/lsp/state.rs) they use for the answer. The
+guard and the handlers select the same module and interpret the cursor
+in the open document's text when present. Reopening at the same version
+can move a line break without changing the indexed byte spans. The
+overlay check above covers an open provider. For a closed provider, the
+server finds its file by that module identity and compares its current
+bytes with the captured source. A changed or unreadable provider withholds
+the answer. This step assumes unique module paths and stable reads. The
+[protocol tests](../../../kio-rs/tests/lsp_smoke/block_calls.rs) distinguish
+an external save from an open buffer that overrides the saved text.
+[Saved queries and views](Saved.md) inspect their own fixed snapshots.
+
 Within a package, [state](../../../kio-rs/src/lsp/state.rs) records the
 latest scheduled identity. `newer_request_rejects_older` in the
 [guard](../../verus/lsp_snapshot/guard.rs) excludes every smaller
@@ -224,7 +279,63 @@ a scalar or a line terminator, overlapping ranges and a client that
 has already changed the document. [Binding tests](../../../kio-rs/tests/lsp_smoke/binding_edits.rs)
 exercise versioned edits, CRLF, an emoji, aliasing and capture.
 
+For an unresolved name, [the server](../../../kio-rs/src/lsp/code_actions.rs)
+checks the document version, source digest and spelling at the reported
+UTF-16 range. It repeats the checks before returning an edit and includes
+the open document's version. This assumes the diagnostic came from the
+server, equal digests identify equal text and the client respects the
+version. A close and reopen can reuse a version number.
+
+An import binds a name for the whole module. The server checks even
+declarations after the use. A qualified import introduces a free alias
+and replaces the name at the diagnostic range. A selective import
+introduces the name directly. Both insertions precede the caller and
+neither overlaps the use. Starting with an acyclic package, an edge
+from the caller to the provider creates a cycle exactly when a path
+already leads back to the caller. The server checks reachability again
+using the provider and its dependencies on disk or in open documents.
+This argument assumes the files stay fixed during the request.
+
+Function creation requires an unqualified call with value arguments.
+The server finds that call again and inserts a private declaration
+before the caller and its documentation. The declaration has one
+placeholder parameter per written argument. The [client tests](../../../kio-rs/tests/lsp_smoke.rs)
+apply the edits and ask the server to check the result. The range proof
+does not imply that placeholder types or a proposed body are correct.
+
+An unfinished call can have a spelling error inside the range of an
+unclosed group. [Diagnostic recovery](../../../kio-rs/src/lsp/diagnostics.rs)
+uses the failed analysis's source for that file and checks the parsed
+header against its path. It keeps the unclosed group and adds the
+parser's first error only if the spelling is invalid in every role
+still open at that position. For example, a reference `T` can become
+`T.member`, while a function name following `fn` already needs a value
+name.
+
+For an open document, [the quick fix](../../../kio-rs/src/lsp/code_actions.rs)
+rechecks the current diagnostic and its offered edits. A single edit of
+the diagnosed name may overlap the enclosing group. If the group's byte
+range is `[a, b)` and the name occupies `[s, t)` with `a < s < t ≤ b`,
+replacing it with `n` bytes leaves the opener at `a` and moves the end to
+`b + n − (t − s)`. Analysis of the edited overlay must report the same
+unclosed group at that range, with the same file, code and message.
+The [protocol test](../../../kio-rs/tests/lsp_smoke/recovery.rs)
+applies a versioned replacement after an emoji, rejects altered and
+stale requests and checks that closing the group clears the remaining
+diagnostic. The replacement repairs the spelling. The programmer still
+chooses the intended name.
+
 ## Converting nested calls to UFCS
+
+The [request handler](../../../kio-rs/src/lsp/mod.rs) obtains the typed
+snapshot through the overlay check described above. Open files use the
+editor's text, even if their saved copies differ. An external save can
+change a closed provider without sending any editor notification. Before
+offering a rewrite, [code actions](../../../kio-rs/src/lsp/code_actions.rs)
+compare each captured closed source with its current bytes. A missing,
+unreadable or changed source withholds the edit. This establishes the
+disk-freshness premise for the captured inputs, assuming a stable filesystem
+during the read and that the analysis captured every dependency.
 
 The [refactoring](../../../kio-rs/src/lsp/ufcs_refactor.rs) identifies
 the resolved callable at each step and checks that the selected argument

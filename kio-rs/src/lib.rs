@@ -695,18 +695,23 @@ mod tests {
         assert_eq!(run(&argv(&["nonexistent"]), true), ExitCode::Usage);
     }
 
-    /// `kio-prime` mode rejects `test` as an unknown subcommand
-    /// (the kio-prime binary's slice excludes the test driver). The
-    /// kio binary, on the other hand, accepts `test` and routes
-    /// through `cmd::test::run`. Smoke-checks the cfg-gated dispatch
-    /// without exercising the test driver itself.
-    #[cfg(feature = "surface")]
     #[test]
-    fn prime_only_mode_rejects_test_subcommand() {
-        // No package on disk to test, so the full-mode call would
-        // exit with whatever `cmd::test::run` returns for an empty
-        // cwd — we don't assert on that. We only assert that the
-        // prime-only path takes the "unknown subcommand" branch.
+    fn prime_rejects_help_for_commands_only_the_full_compiler_offers() {
+        let prime = cmd::grammar::names(true);
+        for name in cmd::grammar::names(false) {
+            if !prime.contains(&name) {
+                for flag in ["-h", "--help"] {
+                    assert_eq!(
+                        run(&argv(&[name, flag]), true),
+                        ExitCode::Usage,
+                        "{name} {flag}"
+                    );
+                }
+            }
+        }
+        for flag in ["-h", "--help"] {
+            assert_eq!(run(&argv(&["clean", "doc", flag]), true), ExitCode::Usage);
+        }
         assert_eq!(run(&argv(&["test"]), true), ExitCode::Usage);
     }
 }

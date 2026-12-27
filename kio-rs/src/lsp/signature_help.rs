@@ -12,7 +12,7 @@ use lsp_types::{
 
 use crate::ast::{
     CallArg, Expr, HostFnParam, Item, Module, OpChainKind, SignatureGroupRef, SignatureParam,
-    Surface, TypeParam, UfcsFlavor,
+    Surface, UfcsFlavor,
 };
 use crate::cmd::check::LspAnalysis;
 use crate::lsp::positions::{LineIndex, LspPosition};
@@ -29,7 +29,7 @@ pub fn handle_signature_help(
 ) -> Option<SignatureHelp> {
     let analysis = analysis?;
     let uri = &params.text_document.uri;
-    let canonical = crate::lsp::util::uri_to_canonical(uri)?;
+    let canonical = crate::lsp::util::analysis_path(uri, analysis)?;
     let module_path = analysis.file_to_module.get(canonical.as_path())?;
     let line_index = LineIndex::new(source);
     let offset = line_index.position_to_offset(LspPosition {
@@ -160,14 +160,18 @@ fn declaration_signature_label(
                 if matches!(callable, CallableResolution::Fn { .. })
                     && def.name == name.as_str() =>
             {
-                return Some(fn_signature_label(def));
+                return Some(fn_signature_label(
+                    def,
+                    &entry.file_path,
+                    &analysis.position_index,
+                ));
             }
             Item::RecGroup(_, ext) => match *ext {},
             Item::HostFn(host)
                 if matches!(callable, CallableResolution::HostEnvFn { .. })
                     && host.name == name.as_str() =>
             {
-                return Some(host_signature_label(host));
+                return Some(host_signature_label(host, Some(&host.ret)));
             }
             _ => {}
         }
@@ -175,13 +179,15 @@ fn declaration_signature_label(
     None
 }
 
+#[derive(Debug, PartialEq, Eq)]
 struct RenderedValueGroup {
     parameters: Vec<std::ops::Range<usize>>,
     empty: std::ops::Range<usize>,
 }
 
-struct RenderedSignature {
-    label: String,
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RenderedSignature {
+    pub(crate) label: String,
     values: Vec<RenderedValueGroup>,
     result: std::ops::Range<usize>,
 }
@@ -265,121 +271,166 @@ thread_local! {
     static LABEL_OFFSET_CHARACTERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn fn_signature_label(def: &crate::ast::FnDef<crate::ast::Lowered>) -> RenderedSignature {
+/// The same writer records the parameter regions used for UTF-16 editor
+/// offsets and for the terminal's active substring.
+impl RenderedSignature {
+    fn new(label: String) -> Self {
+        Self {
+            label,
+            values: Vec::new(),
+            result: 0..0,
+        }
+    }
+
+    fn value_group<T>(&mut self, params: &[T], mut write: impl FnMut(&T, &mut String)) {
+        let mut parameters = Vec::with_capacity(params.len());
+        let start = self.label.len();
+        self.label.push('(');
+        for (i, param) in params.iter().enumerate() {
+            if i > 0 {
+                self.label.push_str(", ");
+            }
+            let first = self.label.len();
+            write(param, &mut self.label);
+            parameters.push(first..self.label.len());
+        }
+        self.label.push(')');
+        self.values.push(RenderedValueGroup {
+            parameters,
+            empty: start..self.label.len(),
+        });
+    }
+
+    fn finish<P: crate::ast::Phase>(mut self, ret: Option<&crate::ast::Type<P>>) -> Self {
+        if let Some(ty) = ret {
+            self.label.push_str(" -> ");
+            let first = self.label.len();
+            write_type(ty, &mut self.label);
+            self.result = first..self.label.len();
+        }
+        self
+    }
+}
+
+fn fn_signature_label(
+    def: &crate::ast::FnDef<crate::ast::Lowered>,
+    owner: &std::path::Path,
+    index: &crate::pass::typecheck_full::PositionIndex,
+) -> RenderedSignature {
     let (sig, ret) = crate::pass::binder_presentation::display_signature(def);
-    let modifier = if def.purity == crate::ast::Purity::Pure {
-        "pure "
-    } else {
-        ""
-    };
-    let mut out = format!("{modifier}fn {}", def.name);
-    let mut values = Vec::new();
-    for group in sig.canonical_groups() {
+    render_function(
+        String::new(),
+        &def.name,
+        def.purity.is_pure(),
+        &sig,
+        Some(&ret),
+        |param, out| {
+            if let Some(pattern) = index.signature_pattern(owner, &def.name, param.meta.span) {
+                out.push_str(pattern);
+                return;
+            }
+            out.push_str(&param.name);
+            out.push_str(": ");
+            if let Some(ty) = &param.ty {
+                write_type(ty, out);
+            } else {
+                out.push('.');
+            }
+        },
+    )
+}
+
+fn render_function<P: crate::ast::Phase>(
+    mut prefix: String,
+    name: &str,
+    pure: bool,
+    sig: &crate::ast::Signature<P>,
+    ret: Option<&crate::ast::Type<P>>,
+    mut write: impl FnMut(&crate::ast::Param<P>, &mut String),
+) -> RenderedSignature {
+    if pure {
+        prefix.push_str("pure ");
+    }
+    prefix.push_str("fn ");
+    prefix.push_str(name);
+    let mut rendered = RenderedSignature::new(prefix);
+    for group in sig.canonical_group_refs() {
         match group {
             SignatureGroupRef::Type(params) => {
                 for param in params {
                     let SignatureParam::Type(param) = param else {
-                        continue;
+                        unreachable!("type group contains only type parameters")
                     };
-                    out.push_str(&type_binder_text(param));
+                    rendered
+                        .label
+                        .push_str(&crate::pretty::type_binder_text(param));
                 }
             }
-            SignatureGroupRef::Value(params) => {
-                let start = out.len();
-                let mut parameters = Vec::new();
-                out.push('(');
-                let mut first = true;
-                for param in params {
-                    let SignatureParam::Value(param) = param else {
-                        continue;
-                    };
-                    if !first {
-                        out.push_str(", ");
-                    }
-                    first = false;
-                    let parameter_start = out.len();
-                    out.push_str(&param.name);
-                    out.push_str(": ");
-                    if let Some(ty) = &param.ty {
-                        write_type(ty, &mut out);
-                    } else {
-                        out.push('.');
-                    }
-                    parameters.push(parameter_start..out.len());
-                }
-                out.push(')');
-                values.push(RenderedValueGroup {
-                    parameters,
-                    empty: start..out.len(),
-                });
-            }
+            SignatureGroupRef::Value(params) => rendered.value_group(params, |param, out| {
+                let SignatureParam::Value(param) = param else {
+                    unreachable!("value group contains only value parameters")
+                };
+                write(param, out);
+            }),
         }
     }
-    out.push_str(" -> ");
-    let result_start = out.len();
-    write_type(&ret, &mut out);
-    let result = result_start..out.len();
-    RenderedSignature {
-        label: out,
-        values,
-        result,
-    }
+    rendered.finish(ret)
 }
 
-fn host_signature_label(host: &crate::ast::HostFn<crate::ast::Lowered>) -> RenderedSignature {
-    let mut out = format!("host fn {}", host.name);
-    let mut values = Vec::new();
+fn host_signature_label<P: crate::ast::Phase>(
+    host: &crate::ast::HostFn<P>,
+    ret: Option<&crate::ast::Type<P>>,
+) -> RenderedSignature {
+    let mut rendered = RenderedSignature::new(format!("host fn {}", host.name));
     for group in crate::ast::host_fn_group_refs(&host.params, &host.param_groups) {
         match group {
             crate::ast::HostFnGroupRef::Type(params) => {
                 for param in params {
                     let HostFnParam::Type(param) = param else {
-                        continue;
+                        unreachable!("host type group contains only type parameters")
                     };
-                    out.push_str(&type_binder_text(param));
+                    rendered
+                        .label
+                        .push_str(&crate::pretty::type_binder_text(param));
                 }
             }
             crate::ast::HostFnGroupRef::Value(params) => {
-                let start = out.len();
-                let mut parameters = Vec::new();
-                out.push('(');
-                let mut first = true;
-                for param in params {
+                rendered.value_group(params, |param, out| {
                     let HostFnParam::Value(param) = param else {
-                        continue;
+                        unreachable!("host value group contains only value parameters")
                     };
-                    if !first {
-                        out.push_str(", ");
-                    }
-                    first = false;
-                    let parameter_start = out.len();
                     out.push_str(param.name.as_deref().unwrap_or("_"));
                     out.push_str(": ");
-                    write_type(&param.ty, &mut out);
-                    parameters.push(parameter_start..out.len());
-                }
-                out.push(')');
-                values.push(RenderedValueGroup {
-                    parameters,
-                    empty: start..out.len(),
-                });
+                    write_type(&param.ty, out);
+                })
             }
         }
     }
-    out.push_str(" -> ");
-    let result_start = out.len();
-    write_type(&host.ret, &mut out);
-    let result = result_start..out.len();
-    RenderedSignature {
-        label: out,
-        values,
-        result,
-    }
+    rendered.finish(ret)
 }
 
-fn type_binder_text(param: &TypeParam) -> String {
-    let stars = "*".repeat(param.effective_kind().arity());
-    format!("[{stars}{}]", param.name)
+#[cfg(feature = "repl-core")]
+pub(crate) fn source_function_label(
+    def: &crate::ast::FnDef<Surface, impl crate::ast::FnPurityExt>,
+) -> RenderedSignature {
+    let result =
+        (!def.ret_elided && !matches!(def.ret, crate::ast::Type::Unit { .. })).then_some(&def.ret);
+    render_function(
+        crate::pretty::pretty_visibility(&def.vis),
+        &def.name,
+        def.purity.is_pure_fn(),
+        &def.sig,
+        result,
+        |param, out| out.push_str(&crate::pretty::inline_value_param(param)),
+    )
+}
+
+#[cfg(feature = "repl-core")]
+pub(crate) fn source_host_label(host: &crate::ast::HostFn) -> RenderedSignature {
+    let result = (!matches!(host.ret, crate::ast::Type::Unit { .. })).then_some(&host.ret);
+    let mut rendered = host_signature_label(host, result);
+    rendered.label.push(';');
+    rendered
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -394,6 +445,23 @@ pub(super) fn nearest_call_start(module: &Module<Surface>, offset: u32) -> Optio
     nearest_call(module, offset).map(|call| call.span.start)
 }
 
+/// Only a direct call describes the parameters of a missing function.
+/// Do not count a receiver, type arguments or a later call on its result.
+pub(super) fn direct_call_arity(module: &Module<Surface>, name: &str, span: Span) -> Option<usize> {
+    let call = nearest_call(module, span.start)?;
+    let Expr::Path { segments, .. } = call.callee else {
+        return None;
+    };
+    let [segment] = segments.as_slice() else {
+        return None;
+    };
+    (segment.span == span
+        && segment.name == name
+        && call.receiver.is_none()
+        && call.args.iter().all(|arg| matches!(arg, CallArg::Value(_))))
+    .then_some(call.args.len())
+}
+
 fn nearest_call(module: &Module<Surface>, offset: u32) -> Option<CallSite<'_>> {
     let mut best: Option<CallSite<'_>> = None;
     for item in &module.items {
@@ -406,11 +474,134 @@ fn nearest_call(module: &Module<Surface>, offset: u32) -> Option<CallSite<'_>> {
     best
 }
 
+impl CallSite<'_> {
+    fn value_spans(&self) -> Vec<Span> {
+        let mut values: Vec<_> = self
+            .args
+            .iter()
+            .filter_map(|argument| match argument {
+                CallArg::Value(value) => Some(value.span()),
+                CallArg::Type(_) => None,
+            })
+            .collect();
+        if let Some((receiver, flavor)) = self.receiver {
+            flavor.insert_receiver(&mut values, receiver);
+        }
+        values
+    }
+}
+
+#[cfg(feature = "repl")]
+pub(crate) struct PromptSignature {
+    pub(crate) signature: std::sync::Arc<RenderedSignature>,
+    pub(crate) active: Option<std::ops::Range<usize>>,
+}
+
+/// A prompt has no checked call projection yet. Only highlight a single
+/// parameter if the written operand cannot also supply the product tail.
+#[cfg(feature = "repl")]
+pub(crate) fn prompt_signature<'a>(
+    probe: &'a crate::pass::parser::ToolingProbe<'_>,
+    open: u32,
+    outer: Option<&Module>,
+    load: &dyn Fn(&str) -> Option<Module>,
+    bindings: &super::completion::PromptValueTypes,
+    signature_for: impl FnOnce(&crate::ast::PathSegment) -> Option<std::sync::Arc<RenderedSignature>>,
+) -> Option<PromptSignature> {
+    use crate::pass::parser::ToolingSyntax;
+    let mut best: Option<CallSite<'a>> = None;
+    let mut consider = |candidate: CallSite<'a>| {
+        if candidate.callee.span().end <= open
+            && candidate.span.end > open
+            && best.is_none_or(|current| span_len(candidate.span) < span_len(current.span))
+        {
+            best = Some(candidate);
+        }
+    };
+    match probe.syntax.as_ref()? {
+        ToolingSyntax::Expression(expr) => visit_expr(expr, Some(open), &mut consider),
+        ToolingSyntax::Declarations { items, .. } => {
+            for item in items {
+                visit_item(item, Some(open), &mut consider);
+            }
+        }
+        _ => return None,
+    }
+    let call = best?;
+    // Only trivia can intervene. A significant token (for example the
+    // first '(' in a nested group) belongs to a different call site.
+    let gap = probe
+        .source
+        .get(call.callee.span().end as usize..open as usize)?;
+    if !gap.trim().is_empty() && !crate::pass::lexer::lex(gap).ok()?.is_empty() {
+        return None;
+    }
+    let (head, stage) = named_call_head(call.callee)?;
+    let Expr::Path { segments, .. } = head else {
+        return None;
+    };
+    let CallArg::Value(value) = call.args.last()? else {
+        return None;
+    };
+    let signature = signature_for(segments.last()?)?;
+    let parameters = &signature.values.get(stage)?.parameters;
+    let values = call.value_spans();
+    let index = values.iter().position(|span| *span == value.span())?;
+    let Some(last) = parameters.len().checked_sub(1) else {
+        // An empty parameter group takes unit. Show its declaration
+        // without selecting a nonexistent binder.
+        return (values.len() == 1 && matches!(value, Expr::Unit { .. })).then_some(
+            PromptSignature {
+                signature,
+                active: None,
+            },
+        );
+    };
+    if values.len() > parameters.len()
+        && !outer.is_some_and(|module| {
+            super::completion::known_input_width(
+                probe,
+                module,
+                call.callee,
+                values.len(),
+                load,
+                bindings,
+            )
+        })
+    {
+        return None;
+    }
+
+    // A receiver inserted after this operand fixes it to one position.
+    // The last displayed binder already owns any remaining components.
+    let single = index + 1 < values.len()
+        || index >= last
+        || match value {
+            Expr::Unit { .. }
+            | Expr::StrLit { .. }
+            | Expr::IntLit { .. }
+            | Expr::FloatLit { .. }
+            | Expr::BoolLit { .. } => true,
+            Expr::Tuple { .. } => false,
+            _ => outer.is_some_and(|module| {
+                super::completion::known_non_product(probe, module, value, load, bindings)
+            }),
+        };
+    Some(PromptSignature {
+        active: single.then(|| parameters[index.min(last)].clone()),
+        signature,
+    })
+}
+
 fn named_call_head(mut callee: &Expr<Surface>) -> Option<(&Expr<Surface>, usize)> {
     let mut stage = 0;
     loop {
         match callee {
             Expr::Path { .. } => return Some((callee, stage)),
+            Expr::Ufcs { callee: inner, .. } => {
+                stage += 1;
+                callee = inner;
+            }
             Expr::Call {
                 callee: inner,
                 args,
@@ -432,18 +623,7 @@ pub(crate) fn written_call_arguments(
     let mut calls = std::collections::HashMap::new();
     for item in &module.items {
         visit_item(item, None, &mut |call| {
-            let mut values: Vec<_> = call
-                .args
-                .iter()
-                .filter_map(|argument| match argument {
-                    CallArg::Value(value) => Some(value.span()),
-                    CallArg::Type(_) => None,
-                })
-                .collect();
-            if let Some((receiver, flavor)) = call.receiver {
-                flavor.insert_receiver(&mut values, receiver);
-            }
-            calls.insert(call.span, values);
+            calls.insert(call.span, call.value_spans());
         });
     }
     calls
@@ -820,6 +1000,115 @@ mod tests {
                             start.elapsed()
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "repl-core")]
+    fn signature_regions_preserve_recursive_member_patterns() {
+        let source = "mod demo; rec(loop) {
+            pub(demo) fn choose[A](pair: (left: A, // inside the first parameter
+                right: A), other: A) -> A { other }
+        }";
+        let parsed = parse_lazy(source).unwrap().force_all().unwrap();
+        let Item::RecGroup(group, _) = &parsed.items[0] else {
+            panic!("expected recursive member")
+        };
+        let rendered = source_function_label(&group.members[0]);
+        assert_eq!(
+            rendered.label,
+            "pub(demo) fn choose[A](pair: (left: A, right: A), other: A) -> A"
+        );
+        let regions = &rendered.values[0].parameters;
+        assert_eq!(regions.len(), 2);
+        assert_eq!(
+            &rendered.label[regions[0].clone()],
+            "pair: (left: A, right: A)"
+        );
+        assert_eq!(&rendered.label[regions[1].clone()], "other: A");
+    }
+
+    #[test]
+    fn signature_help_uses_written_patterns_in_local_and_imported_functions() {
+        use crate::cmd::check::{
+            LspUserMacroMemos, analyze_module_at_with_overlay_lsp_cancellable_with_memos,
+            analyze_workspace_at_with_overlay_lsp_cancellable_with_memos,
+        };
+        use crate::package_collection::SourceOverlay;
+        use std::collections::BTreeMap;
+        let root = crate::lsp::util::test_file_path(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("signature-pattern-fixture"),
+        );
+        let file = root.join("main.kio");
+        let source = "mod main; import records as r;
+fn pick((left: ., right: .), more: .) { left }
+pub fn run() { pick(((), ()), ()); r.pick(((), ()), ()) }";
+        let provider = "mod records;
+/// Pick one.
+pub fn pick(entry: (a: ., b: .), more: .) { b }";
+        // Both functions have the same name and parameter span. Only
+        // the selected provider distinguishes their pattern labels.
+        let range = |text: &str, pattern: &str| {
+            let start = text.find(pattern).unwrap();
+            start..start + pattern.len()
+        };
+        assert_eq!(
+            range(source, "(left: ., right: .)"),
+            range(provider, "entry: (a: ., b: .)")
+        );
+        let overlay = SourceOverlay::complete(
+            root.clone(),
+            BTreeMap::from([
+                (
+                    root.join("probe.pkg.kio"),
+                    "pkg probe; bridge { main; }".into(),
+                ),
+                (file.clone(), source.into()),
+                (root.join("records.kio"), provider.into()),
+            ]),
+        );
+        let module = parse_lazy(source).unwrap().force_all().unwrap();
+        let token = crate::lsp::cancel::CancellationToken::new();
+        let memos = LspUserMacroMemos::for_editor();
+        for analysis in [
+            analyze_workspace_at_with_overlay_lsp_cancellable_with_memos(
+                &root, &overlay, &token, &memos,
+            ),
+            analyze_module_at_with_overlay_lsp_cancellable_with_memos(
+                &root, &overlay, &file, &token, &memos,
+            ),
+        ] {
+            let analysis = analysis.unwrap().unwrap();
+            for (marker, expected) in [
+                (" pick((", "(left: ., right: .)"),
+                ("r.pick((", "entry: (a: ., b: .)"),
+            ] {
+                let at = source.rfind(marker).unwrap_or_else(|| panic!("{marker}"));
+                let pos = LineIndex::new(source).to_position((at + marker.len()) as u32);
+                let params = TextDocumentPositionParams {
+                    text_document: lsp_types::TextDocumentIdentifier {
+                        uri: crate::lsp::util::test_file_uri(file.clone()),
+                    },
+                    position: lsp_types::Position::new(pos.line, pos.character),
+                };
+                for offsets in [false, true] {
+                    let help =
+                        handle_signature_help(&params, source, &module, Some(&analysis), offsets)
+                            .unwrap();
+                    let signature = &help.signatures[0];
+                    let active = help.active_parameter.unwrap() as usize;
+                    let label = &signature.parameters.as_ref().unwrap()[active].label;
+                    let parameter = match label {
+                        ParameterLabel::Simple(name) => name.as_str(),
+                        ParameterLabel::LabelOffsets([start, end]) => {
+                            &signature.label[*start as usize..*end as usize]
+                        }
+                    };
+                    assert_eq!(parameter, expected, "{marker}: {}", signature.label);
                 }
             }
         }

@@ -1,8 +1,8 @@
 # Retained LSP source authority
 
 The strict source check in `ServerState::entry_sources_are_current` rejects
-both an analyzed overlay that is no longer the same open URI, canonical path,
-version and bytes, and a newly opened analyzed file that was previously read
+both an analyzed overlay that is no longer the same open URI, package path,
+resolved target, version and bytes, and a newly opened analyzed file that was previously read
 from disk. Its scheduled-root check also rejects an analysis superseded by a
 newer request affecting one of its recorded source paths. Completion metadata,
 rename, and block-label authority use this check; ordinary navigation has a
@@ -15,7 +15,8 @@ and equality of an abstract deterministic computation when the full source
 domains agree. It also checks the elementary watermark ordering law. The model represents only captured overlays with a canonical path; the
 production predicate rejects any captured version missing that path. An open
 URI without a canonical path is outside the modeled map. Identity atoms stand
-for exact URI, canonical-path and byte equality, not hashes. The proof does **not** establish that the real analysis captured every
+for exact URI, package path, target and byte equality. A link to a different
+target changes the identity even if both files contain the same bytes. The proof does **not** establish that the real analysis captured every
 semantic dependency, that disk state was unchanged, that the workspace and
 package identities match, or that analysis is deterministic. It also does not
 establish publication scheduling, caller selection, concurrency, diagnostics,
@@ -34,9 +35,9 @@ monotonic snapshot IDs and lifecycle ownership remain premises.
 
 `controls.rs` extracts the production bidirectional source predicate,
 its helpers, and snapshot implementation into an ordinary Rust control. The
-control enumerates 1,024 two-document scenarios against an independent case
+control enumerates 1,600 two-document scenarios against an independent case
 table, including dependency-only edits, same-version different text,
-closed/reopened buffers, irrelevant buffers and root watermarks. Two controls
+retargeted links, closed/reopened buffers, irrelevant buffers and root watermarks. Two controls
 remove one direction each and must fail. This native finite check exercises
 real standard maps but is not a proof over all source sets; the Verus overlay
 proof is an abstract model, not verification of the production iterators.
@@ -63,7 +64,9 @@ After the overlay check, the server uses the [same file discovery](../../../kio-
 as full package analysis. Every disk entry must occur in the stored source
 map. Directory traversal lists each path once, so equal counts imply equal
 domains. A closed source must match byte for byte. Open text comes from
-the editor, even if its disk copy differs. If any check fails, the server
+the editor, even if its disk copy differs. A source link keeps its package
+name for lookup. Rename requires one package path per target and rejects
+a second buffer opened through a different path. If any check fails, the server
 withholds the answer and schedules analysis. The [rename handler](../../../kio-rs/src/lsp/mod.rs)
 also rechecks closed edit targets before returning them.
 
@@ -108,8 +111,8 @@ The worker can absorb a repeated foreground demand while a live request
 covers the same package and focus. A focus includes the stable editor URI
 and canonical file path. The captured editor revision changes on open,
 edit, save and close, including when a client reuses a document version.
-The admitting decision also checks the captured URI versions and canonical
-paths. It absorbs demands against foreground work queued, running, or
+The admitting decision also checks the captured URI versions, package paths
+and link targets. It absorbs demands against foreground work queued, running, or
 waiting for main-thread publication. The main thread assigns a publication
 watermark only when a request enters the queue, and releases its admission
 record when receiving the result. Dropped or canceled work releases its
@@ -117,7 +120,7 @@ record without publishing.
 
 `controls.rs` extracts both the admission and queue replacement
 decisions and compiles them with the actual snapshot comparison and atomic
-cancellation token. A native control checks 256 combinations of scope,
+cancellation token. A native control checks 512 combinations of scope,
 focus, version, path, revision and lease state. Five mutations remove the
 guards for root separation, focus separation, revision changes, canceled
 work and cross-root replacement; each must produce a disagreement. The

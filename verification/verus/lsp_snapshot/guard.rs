@@ -2,16 +2,18 @@ use vstd::prelude::*;
 
 verus! {
 
-// Identity atoms stand for canonical paths, exact source bytes and LSP URIs.
+// Identity atoms stand for package paths, resolved targets, exact bytes and URIs.
 // This models the strictly current-source guard, not stale-good navigation.
 pub struct Open {
     pub path: int,
+    pub target: int,
     pub version: int,
     pub text: int,
 }
 
 pub struct Saved {
     pub path: int,
+    pub target: int,
     pub version: int,
 }
 
@@ -23,11 +25,13 @@ pub open spec fn relevant_source_agreement(
     (forall |u: int| saved.contains_key(u) ==>
         (!sources.contains_key(saved[u].path) ||
             (open.contains_key(u) && open[u].path == saved[u].path &&
+            open[u].target == saved[u].target &&
              open[u].version == saved[u].version && open[u].text == sources[saved[u].path])))
     // Conversely every currently open source read by the analysis must have
     // been the same overlay when that analysis was scheduled.
     && (forall |u: int| open.contains_key(u) && sources.contains_key(open[u].path) ==>
         saved.contains_key(u) && saved[u].path == open[u].path &&
+            saved[u].target == open[u].target &&
         saved[u].version == open[u].version && sources[open[u].path] == open[u].text)
 }
 
@@ -40,9 +44,11 @@ pub proof fn accepted_overlay_is_exact(
     ensures
         saved.contains_key(u) && sources.contains_key(saved[u].path) ==>
             open.contains_key(u) && open[u].path == saved[u].path &&
+            open[u].target == saved[u].target &&
             open[u].version == saved[u].version && open[u].text == sources[saved[u].path],
         open.contains_key(u) && sources.contains_key(open[u].path) ==>
             saved.contains_key(u) && saved[u].path == open[u].path &&
+            saved[u].target == open[u].target &&
             saved[u].version == open[u].version && sources[open[u].path] == open[u].text,
 {}
 

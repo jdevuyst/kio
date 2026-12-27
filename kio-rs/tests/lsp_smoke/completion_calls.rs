@@ -64,6 +64,105 @@ fn lsp_protocol_completion_argument_slot_follows_its_delimiter() {
 }
 
 #[test]
+fn lsp_protocol_selected_completion_requires_the_written_import_kind() {
+    let dir = TempDir::new("completion-selector-kind");
+    dir.write_pkg_root_package();
+    let provider = "mod pkg/api;\n/// Selected function.\npub fn selected() -> . { () }";
+    let source =
+        "mod pkg/main; import pkg/api {fn selected as chosen} pub fn run() -> . { chosen() }";
+    let api = path_to_file_uri(&dir.write("pkg/api.kio", provider));
+    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut lsp, &uri, source);
+    let (line, character) = source_position(source, source.rfind("chosen").unwrap() + 2);
+    let baseline = send_completion(&mut lsp, &uri, line, character);
+    let item = &baseline["items"][0];
+    assert_eq!(completion_labels(&baseline), ["chosen"]);
+    assert_eq!(baseline["isIncomplete"], false);
+    assert_eq!(item["kind"], 3);
+    assert_eq!(item["documentation"]["value"], "Selected function.");
+    assert_eq!(
+        apply_lsp_text_edits(source, std::slice::from_ref(&item["textEdit"])),
+        source
+    );
+
+    lsp.send_notification(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": api, "languageId": "kio", "version": 1, "text":
+            "mod pkg/api;\n/// Unrelated literal.\npub lit selected = \"x\";"}}),
+    );
+    let different = send_completion(&mut lsp, &uri, line, character);
+    assert!(completion_labels(&different).is_empty(), "{different}");
+    send_full_text_change(&mut lsp, &api, 2, "mod pkg/api; pub fn selected(");
+    let partial = send_completion(&mut lsp, &uri, line, character);
+    assert_eq!(completion_labels(&partial), ["chosen"]);
+    assert_eq!(partial["isIncomplete"], true);
+    assert!(partial["items"][0]["detail"].is_null());
+    assert!(partial["items"][0]["documentation"].is_null());
+    lsp.send_notification(
+        "textDocument/didClose",
+        json!({"textDocument": {"uri": api}}),
+    );
+    let closed = send_completion(&mut lsp, &uri, line, character);
+    assert_eq!(closed, baseline);
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn lsp_protocol_selected_completion_checks_import_kind_before_argument_filtering() {
+    let dir = TempDir::new("completion-imported-argument");
+    dir.write_pkg_root_package();
+    let provider = concat!(
+        "mod pkg/api; import __comptime__; ",
+        "pure fn implementation(_ct: __Comptime__, value: __Checked_term__) -> __Checked_term__ { value } ",
+        "pub macro selected : . -> . { impl implementation }",
+    );
+    let source = concat!(
+        "mod pkg/main; import pkg/api {macro selected as chosen} ",
+        "pub fn run(pick_unit: ., pick_pair: . & .) -> . { chosen(pick_unit) }",
+    );
+    let api = path_to_file_uri(&dir.write("pkg/api.kio", provider));
+    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut lsp, &uri, source);
+    let start = source.rfind("pick_unit").unwrap();
+    let (line, character) = source_position(source, start + 5);
+    let check_arguments = |lsp: &mut LspProcess, expected: &[&str]| {
+        let result = send_completion(lsp, &uri, line, character);
+        assert_eq!(completion_labels(&result), expected);
+        assert_eq!(result["isIncomplete"], false);
+        for (item, label) in result["items"].as_array().unwrap().iter().zip(expected) {
+            assert_eq!(item["kind"], 6);
+            let mut applied = source.to_owned();
+            applied.replace_range(start..start + "pick_unit".len(), label);
+            assert_eq!(
+                apply_lsp_text_edits(source, std::slice::from_ref(&item["textEdit"])),
+                applied
+            );
+        }
+    };
+    check_arguments(&mut lsp, &["pick_unit"]);
+
+    // A function cannot supply the argument type of the selected macro.
+    lsp.send_notification(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": api, "languageId": "kio", "version": 1, "text":
+            "mod pkg/api; pub fn selected(_value: . & .) -> . { () }"}}),
+    );
+    check_arguments(&mut lsp, &["pick_pair", "pick_unit"]);
+    send_full_text_change(&mut lsp, &api, 2, "mod pkg/api;");
+    check_arguments(&mut lsp, &["pick_pair", "pick_unit"]);
+    lsp.send_notification(
+        "textDocument/didClose",
+        json!({"textDocument": {"uri": api}}),
+    );
+    check_arguments(&mut lsp, &["pick_unit"]);
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
 fn lsp_protocol_completion_filters_values_by_the_current_checking_position() {
     let dir = TempDir::new("completion-expected-value");
     dir.write_pkg_root_package();

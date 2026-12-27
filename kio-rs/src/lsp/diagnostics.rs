@@ -16,7 +16,7 @@ use lsp_types::{
     NumberOrString, Position, Range, Uri,
 };
 
-use crate::cmd::check::{LspWarning, LspWarningKind};
+use crate::cmd::check::{AnalysisFailure, LspWarning, LspWarningKind};
 use crate::codes::ProblemCode;
 use crate::diagnostic::group_secondary_labels;
 use crate::error::Applicability;
@@ -28,6 +28,53 @@ use crate::pass::resolve::LocatedError;
 /// editors group Kio diagnostics under one provider. Editors render
 /// this in their problem panel ("kio: type mismatch …").
 pub const DIAG_SOURCE: &str = "kio";
+
+/// An unfinished group can mask a spelling error inside it. An unfinished
+/// string can mask one earlier in the file. Retain the primary error and
+/// ask the tooling parser only about names in the affected input.
+pub(super) fn recover_spelling(mut failure: AnalysisFailure) -> AnalysisFailure {
+    let mut regions = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for located in &failure.errors {
+        let (span, _) = located.error.diag();
+        let region = if located.error.is_unclosed_group() {
+            span
+        } else if located.error.is_unterminated_string() {
+            crate::span::Span::new(0, span.start)
+        } else {
+            continue;
+        };
+        regions.entry(&located.file_path).or_default().push(region);
+    }
+    let mut recovered = Vec::new();
+    for (path, spans) in regions {
+        let Some(source) = failure.sources.get(path) else {
+            continue;
+        };
+        let probe = crate::pass::parser::probe_tooling_source(source, None);
+        if !probe.file_identity_matches(path) {
+            continue;
+        }
+        let Some(error) = probe.parse_error.filter(Error::is_definite_name_error) else {
+            continue;
+        };
+        let (span, _) = error.diag();
+        if spans
+            .iter()
+            .any(|region| region.start <= span.start && span.end <= region.end)
+            && !failure
+                .errors
+                .iter()
+                .any(|old| &old.file_path == path && old.error.diag() == error.diag())
+        {
+            recovered.push(LocatedError::new(
+                path.clone(),
+                error.requiring_current_fixes(),
+            ));
+        }
+    }
+    failure.errors.extend(recovered);
+    failure
+}
 
 /// Map one `LocatedError` to an LSP `Diagnostic` plus the file URI
 /// the diagnostic publishes against.
@@ -158,7 +205,9 @@ fn related_information(
 ) -> (Option<Vec<DiagnosticRelatedInformation>>, usize) {
     let mut related = Vec::new();
     let display_root = related_sources.map(|(package_root, _)| package_root);
-    let grouped = group_secondary_labels(secondary, Some(primary_file), display_root);
+    let grouped = group_secondary_labels(secondary, Some(primary_file), |file| {
+        crate::path_display::display_path_from_root(file, display_root)
+    });
     for label in grouped.primary {
         related.push(DiagnosticRelatedInformation {
             location: Location {
@@ -231,6 +280,15 @@ fn diagnostic_data(error: &Error, line_index: &LineIndex) -> Option<serde_json::
         data.insert(
             "unresolvedName".to_owned(),
             serde_json::Value::String(name.to_owned()),
+        );
+        // A document can be closed and reopened at the same version.
+        data.insert(
+            "sourceDigest".to_owned(),
+            serde_json::json!(
+                blake3::hash(line_index.source().as_bytes())
+                    .to_hex()
+                    .as_str()
+            ),
         );
     }
     if let Some(fixes) = fixes_data(diag.fixes(), line_index) {
@@ -425,6 +483,64 @@ mod tests {
     use crate::lsp::util::test_file_uri;
     use crate::span::Span;
     use std::str::FromStr;
+
+    #[test]
+    fn a_later_unfinished_string_preserves_only_established_spelling_errors() {
+        let path = crate::lsp::util::test_file_path("pkg/main.kio");
+        for (expr, expected) in [
+            ("call(edge__Xyz, \"", Some("edge__Xyz")),
+            ("call(edge__Xyz, \"\n}\n", Some("edge__Xyz")),
+            ("call(edge_xyz, \"edge__Xyz\n}\n", None),
+            ("call(edge_xyz, \"edge__Xyz", None),
+            ("call(\"edge__Xyz", None),
+        ] {
+            let source = format!("mod pkg/main; fn run() {{ {expr}");
+            let error = crate::pass::parser::parse(&source).unwrap_err();
+            let failure = AnalysisFailure::from_error(
+                LocatedError::new(path.clone(), error),
+                HashMap::from([(path.clone(), source.clone())]),
+            );
+            let recovered = recover_spelling(failure);
+            assert_eq!(
+                recovered.errors[0].error.is_unterminated_string_at_eof(),
+                !expr.contains('\n')
+            );
+            assert_eq!(
+                recovered.errors.len(),
+                1 + usize::from(expected.is_some()),
+                "{expr}"
+            );
+            if let Some(name) = expected {
+                let spelling = &recovered.errors[1].error;
+                let span = spelling.diag().0;
+                assert!(spelling.is_definite_name_error());
+                assert_eq!(&source[span.start as usize..span.end as usize], name);
+            }
+        }
+    }
+
+    #[test]
+    fn an_unclosed_group_does_not_turn_a_prefix_into_a_spelling_error() {
+        let path = crate::lsp::util::test_file_path("pkg/main.kio");
+        for expr in [
+            "id[m",
+            "edges(T",
+            "edges(_",
+            "edges(__reserved",
+            "edges(edge___",
+            "edges(\"edge__Xyz\"",
+            "edges( // edge__Xyz\n",
+        ] {
+            let source = format!("mod pkg/main; fn run() {{ {expr} }}");
+            let error = crate::pass::parser::parse(&source).unwrap_err();
+            let failure = AnalysisFailure::from_error(
+                LocatedError::new(path.clone(), error),
+                HashMap::from([(path.clone(), source)]),
+            );
+            let recovered = recover_spelling(failure);
+            assert_eq!(recovered.errors.len(), 1, "{expr}: {:?}", recovered.errors);
+        }
+    }
 
     #[test]
     fn source_warning_codes_and_unnecessary_tags() {

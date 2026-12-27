@@ -32,7 +32,12 @@ pub(crate) fn tooling_path_allowed(probe: &ToolingProbe<'_>, outer: Option<&Modu
     };
     let mut visible = namespace_candidates(probe, cursor.atom.prefix.end, ns);
     if let Some(outer) = outer {
-        visible.extend(candidates(outer, u32::MAX, ns));
+        // Qualified lookup will read the entered module. A name introduced
+        // in the prompt cannot select that module's import or type.
+        if visible.iter().any(|entry| entry.label == head.as_str()) {
+            return false;
+        }
+        visible = candidates(outer, u32::MAX, ns);
     }
     visible
         .into_iter()
@@ -411,19 +416,12 @@ pub(super) fn namespace_candidates(
                 })
         })
     };
-    if let Some(ToolingSyntax::Module(module)) = &probe.syntax {
-        let active = active_item(&module.items);
-        preceding_items_scope(&module.items, offset, active, ns, &mut out);
-        imports_scope(&module.imports, offset, ns, &mut out);
-    } else {
-        preceding_items_scope(
-            &probe.facts.prefix_items,
-            offset,
-            active_item(&probe.facts.prefix_items),
-            ns,
-            &mut out,
-        );
-        imports_scope(&probe.facts.prefix_imports, offset, ns, &mut out);
-    }
+    let (items, imports) = match &probe.syntax {
+        Some(ToolingSyntax::Module(module)) => (&module.items, &module.imports),
+        Some(ToolingSyntax::Declarations { items, imports }) => (items, imports),
+        _ => (&probe.facts.prefix_items, &probe.facts.prefix_imports),
+    };
+    preceding_items_scope(items, offset, active_item(items), ns, &mut out);
+    imports_scope(imports, offset, ns, &mut out);
     deduplicate(out)
 }

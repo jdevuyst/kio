@@ -419,7 +419,7 @@ mod tests {
             None,
         );
         let module = crate::scope_walk::tooling_module(&probe).unwrap();
-        let types = CompletionTypes::new(&probe, &module, &[], &|_| None);
+        let types = CompletionTypes::new(&probe, &module, &[], &|_| None, Default::default(), None);
         let span = Span::new(0, 1);
         let variable = |name: &str| Type::synth_path(vec![name.to_owned()], vec![], span);
         let domain = Type::Product {

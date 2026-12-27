@@ -3488,10 +3488,97 @@ fn check_normalized_package_with_scope_and_execution(
         .expect("package check without cancellation runs to completion")
 }
 
+/// Keep the body, its occurrence identities and its type interner together.
+/// Only the normal package checker can turn this into a checked package.
+#[cfg(feature = "repl-core")]
+pub(crate) struct FocusedCheck {
+    normalized: crate::pass::alpha_normalize::AlphaNormalizedPackage<Lowered>,
+    scope: std::sync::Arc<crate::pass::typecheck_core::PackageTypecheckScope<Lowered>>,
+    order: crate::pass::typecheck_core::BodyChecks<Elaborations>,
+}
+
+#[cfg(feature = "repl-core")]
+impl FocusedCheck {
+    pub(crate) fn start(
+        package: &Package,
+        file: &std::path::Path,
+        wrapper: &str,
+    ) -> Option<Result<(PositionIndex, Self), Error>> {
+        use crate::pass::typecheck_core::{
+            BodyChecks, DeclarationPhase, ModuleEnv, PackageTypecheckScope, TypecheckExecution,
+            Typer, check_fn_def,
+        };
+        let normalized = crate::pass::alpha_normalize::normalize_package(package);
+        let package = normalized.package();
+        let (_, entry) = package
+            .modules()
+            .find(|(_, entry)| entry.file_path == file)?;
+        let (index, crate::ast::Item::FnDef(def)) =
+            entry.module.items.iter().enumerate().next_back()?
+        else {
+            return None;
+        };
+        if def.name != wrapper {
+            return None;
+        }
+        let scope =
+            PackageTypecheckScope::fresh_for_normalized_package(&normalized, Default::default());
+        let manifest = package.package_file();
+        let env = ModuleEnv::build_with_typecheck_scope(
+            &entry.module,
+            manifest.map(|m| &m.package_file),
+            manifest.map(|m| m.package_name.as_str()),
+            Some(package),
+            scope.clone(),
+        )
+        .ok()?;
+        let mut facts = Lowered::new_elaborations(&scope);
+        #[cfg(test)]
+        {
+            use crate::pass::typecheck_core::FOCUSED_BODIES;
+            FOCUSED_BODIES.set(FOCUSED_BODIES.get() + 1);
+        }
+        if let Err(error) = check_fn_def(def, index, &env, &mut facts) {
+            return Some(Err(error));
+        }
+        // An isolated discharge is useful for display, but its mutated facts
+        // cannot enter the ordinary pre-discharge merge.
+        let deferred = !facts.deferred.is_empty();
+        if facts.rec_quote.is_some()
+            || (deferred && LoweredTyper::discharge_module_deferrals(&env, &mut facts).is_err())
+        {
+            // Recursive quotation and deferred diagnostics can depend on
+            // facts from other bodies. Use the ordinary module result.
+            return None;
+        }
+        let mut positions = facts.position_index().clone();
+        positions.present_binder_names(normalized.presentation_arc());
+        let order = if deferred {
+            TypecheckExecution::AllowParallel.into()
+        } else {
+            BodyChecks::with_first(entry.module.path.clone(), index, facts)
+        };
+        drop(env);
+        Some(Ok((
+            positions,
+            Self {
+                normalized,
+                scope,
+                order,
+            },
+        )))
+    }
+
+    pub(crate) fn finish(self) -> Result<CheckedLoweredPackage, Vec<LocatedError>> {
+        check_normalized_package_cancellable(self.normalized, self.scope, self.order, || false)
+            .expect("package check without cancellation runs to completion")
+    }
+}
+
 fn check_normalized_package_cancellable(
     normalized: crate::pass::alpha_normalize::AlphaNormalizedPackage<Lowered>,
     typecheck_scope: std::sync::Arc<crate::pass::typecheck_core::PackageTypecheckScope<Lowered>>,
-    execution: crate::pass::typecheck_core::TypecheckExecution,
+    execution: impl Into<crate::pass::typecheck_core::BodyChecks<Elaborations>>,
     is_cancelled: impl Fn() -> bool + Sync,
 ) -> Option<Result<CheckedLoweredPackage, Vec<LocatedError>>> {
     // A canceled check must not publish any of its elaborations.
@@ -18529,7 +18616,8 @@ fn generic_last() -> . {
             &package,
             persistent.clone(),
         );
-        let artifacts = (0..8)
+        const CALLERS: usize = 8;
+        let handles: Vec<_> = (0..CALLERS)
             .map(|_| {
                 let builds = builds.clone();
                 let package = first_package.clone();
@@ -18539,8 +18627,11 @@ fn generic_last() -> . {
                         .get_or_try_compute(
                             key("_q0"),
                             || {
-                                builds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                std::thread::sleep(std::time::Duration::from_millis(20));
+                                assert_eq!(
+                                    builds.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                                    0
+                                );
+                                package.user_macro_artifacts().wait_for_waiters(CALLERS - 1);
                                 Ok::<_, ()>(empty_artifact("first"))
                             },
                             |_| {},
@@ -18548,6 +18639,9 @@ fn generic_last() -> . {
                         .expect("package artifact")
                 })
             })
+            .collect();
+        let artifacts = handles
+            .into_iter()
             .map(|thread| thread.join().expect("artifact thread"))
             .collect::<Vec<_>>();
         assert_eq!(builds.load(std::sync::atomic::Ordering::Relaxed), 1);

@@ -911,11 +911,11 @@ done
 COMP_WORDS=(kio doc build --format m)
 COMP_CWORD=4
 _kio
-test "${COMPREPLY[*]}" = md
+test "${COMPREPLY[*]}" = "md "
 COMP_WORDS=(kio doc build --format = h)
 COMP_CWORD=5
 _kio
-test "${COMPREPLY[*]}" = html
+test "${COMPREPLY[*]}" = "html "
 COMP_WORDS=(kio doc build --for)
 COMP_CWORD=3
 _kio
@@ -923,7 +923,7 @@ test "${COMPREPLY[*]}" = "--format=html --format=md"
 COMP_WORDS=(kio clean doc --format m)
 COMP_CWORD=4
 _kio
-test "${COMPREPLY[*]}" = md
+test "${COMPREPLY[*]}" = "md "
 COMP_WORDS=(kio clean build --pkg "")
 COMP_CWORD=4
 _kio
@@ -947,7 +947,7 @@ test -z "${COMPREPLY[*]-}"
 COMP_WORDS=(kio build --ignore-warning unused-import)
 COMP_CWORD=3
 _kio
-test "${COMPREPLY[*]}" = unused-import
+test "${COMPREPLY[*]}" = "unused-import "
 COMP_WORDS=(kio build -- --ignore-warning unused-import)
 COMP_CWORD=4
 _kio
@@ -959,7 +959,7 @@ test -z "${COMPREPLY[*]-}"
 COMP_WORDS=(kio dep update --ignore-warning breaking-dep)
 COMP_CWORD=4
 _kio
-test "${COMPREPLY[*]}" = breaking-dependency-update
+test "${COMPREPLY[*]}" = "breaking-dependency-update "
 COMP_WORDS=(kio build --pkg app web --p)
 COMP_CWORD=5
 _kio

@@ -664,6 +664,97 @@ fn lsp_block_label_repairs_and_missing_block_scaffolds_reanalyse() {
     assert_eq!(lsp.shutdown(), 0);
 }
 
+fn trailing_label_responses(
+    lsp: &mut LspProcess,
+    uri: &str,
+    label_pos: (u64, u64),
+) -> Vec<(&'static str, Value)> {
+    [
+        "textDocument/hover",
+        "textDocument/definition",
+        "textDocument/references",
+        "textDocument/documentHighlight",
+        "textDocument/prepareRename",
+        "textDocument/rename",
+    ]
+    .into_iter()
+    .map(|method| {
+        let id = lsp.send_request(
+            method,
+            json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": label_pos.0, "character": label_pos.1 },
+                "context": { "includeDeclaration": true },
+                "newName": "replacement",
+            }),
+        );
+        (method, lsp.recv_matching(|v| v["id"].as_i64() == Some(id)))
+    })
+    .collect()
+}
+
+#[test]
+fn lsp_trailing_labels_check_the_closed_provider_and_prefer_its_open_text() {
+    let dir = TempDir::new("trailing-label-disk-change");
+    dir.write("app.pkg.kio", "pkg app; bridge { app; provider; }");
+    let provider = include_str!("../fixtures/trailing-blocks/provider.kio");
+    let provider_file = dir.write("provider.kio", provider);
+    let provider_uri = path_to_file_uri(&provider_file);
+    let source =
+        "mod app; import provider {macro two} fn run(value: .) { two { value } fallback { () } }";
+    let uri = path_to_file_uri(&dir.write("app.kio", source));
+    let label = source_position(source, source.find("fallback").unwrap());
+    let declared = provider.find("fallback").unwrap();
+    let check_label = |lsp: &mut LspProcess, file: &str, pos| {
+        for (method, response) in trailing_label_responses(lsp, file, pos) {
+            assert!(
+                response.get("error").is_none() && !response["result"].is_null(),
+                "{method}: {response}"
+            );
+            if method == "textDocument/definition" {
+                assert_eq!(response["result"]["uri"], provider_uri);
+                assert_eq!(
+                    json_range(&response["result"]["range"]),
+                    source_range(provider, declared, "fallback".len())
+                );
+            }
+        }
+    };
+
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut lsp, &uri, source);
+    check_label(&mut lsp, &uri, label);
+    std::fs::write(
+        &provider_file,
+        provider.replace("product fallback;", "product alternate;"),
+    )
+    .unwrap();
+    let stale: Vec<_> = trailing_label_responses(&mut lsp, &uri, label)
+        .into_iter()
+        .filter(|(_, r)| r.get("error").is_some() || !r["result"].is_null())
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "stale continuation-label answers: {stale:#?}"
+    );
+    let value = source_position(source, source.find("{ value }").unwrap() + 2);
+    assert_eq!(
+        hover_type(&send_hover(&mut lsp, &uri, value.0, value.1)),
+        "."
+    );
+    assert_eq!(lsp.shutdown(), 0);
+
+    // The provider buffer still declares fallback, even though its saved copy does not.
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    open_and_wait_for_analysis(&mut lsp, &provider_uri, provider);
+    open_and_wait_for_analysis(&mut lsp, &uri, source);
+    check_label(&mut lsp, &uri, label);
+    check_label(&mut lsp, &provider_uri, source_position(provider, declared));
+    assert_eq!(lsp.shutdown(), 0);
+}
+
 #[test]
 fn lsp_trailing_labels_retract_after_provider_only_edits() {
     let dir = TempDir::new("trailing-label-provider-edit");
@@ -685,26 +776,6 @@ fn lsp_trailing_labels_retract_after_provider_only_edits() {
         hover_type(&wait_for_hover(&mut lsp, &uri, label_pos.0, label_pos.1))
             .contains("block product fallback")
     );
-    let methods = [
-        "textDocument/hover",
-        "textDocument/definition",
-        "textDocument/references",
-        "textDocument/documentHighlight",
-        "textDocument/prepareRename",
-        "textDocument/rename",
-    ];
-    let query = |lsp: &mut LspProcess, method: &str| {
-        let id = lsp.send_request(
-            method,
-            json!({
-                "textDocument": { "uri": uri },
-                "position": { "line": label_pos.0, "character": label_pos.1 },
-                "context": { "includeDeclaration": true },
-                "newName": "replacement",
-            }),
-        );
-        lsp.recv_matching(|v| v["id"].as_i64() == Some(id))
-    };
     let mut stale = Vec::new();
     for (version, changed) in [
         (
@@ -723,8 +794,7 @@ fn lsp_trailing_labels_retract_after_provider_only_edits() {
                 .any(|d| d["severity"] == 1),
             "the unchanged consumer must reject the changed descriptor: {diagnostic}"
         );
-        for method in methods {
-            let response = query(&mut lsp, method);
+        for (method, response) in trailing_label_responses(&mut lsp, &uri, label_pos) {
             if response.get("error").is_some() || !response["result"].is_null() {
                 stale.push((version, method, response));
             }
@@ -737,8 +807,7 @@ fn lsp_trailing_labels_retract_after_provider_only_edits() {
         send_full_text_change(&mut lsp, &provider_uri, version + 1, provider);
         let restored = wait_for_dependent_publish(&mut lsp, &provider_uri, version + 1, &uri, 1);
         assert_unused_private_diagnostics(&restored["diagnostics"], &[("function", "run")]);
-        for method in methods {
-            let response = query(&mut lsp, method);
+        for (method, response) in trailing_label_responses(&mut lsp, &uri, label_pos) {
             assert!(response.get("error").is_none(), "{method}: {response}");
             assert!(!response["result"].is_null(), "{method}: {response}");
         }

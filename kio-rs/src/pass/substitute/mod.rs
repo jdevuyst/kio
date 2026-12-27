@@ -19,13 +19,10 @@
 //! private `LoweredToPrePrime` visitor trait; this
 //! module's [`SubstituteVisitor`] supplies the rewrite rules:
 //!
-//! - `rewrite_expr_elaborator`: consult `Elaborations`. If present,
-//!   substitute the elaboration; if absent, fall through to the inner
-//!   expression for structural passthrough cases.
-//! - `rewrite_expr_user_macro`: consult `Elaborations`; absent ⇒
-//!   typer-pipeline invariant violation.
-//! - `rewrite_expr_if_else`: consult `Elaborations`; absent ⇒ typer
-//!   pipeline invariant violation.
+//! - `rewrite_expr_user_macro`: substitute the recorded expansion and apply
+//!   the remaining written stages or contextual type arguments to its result.
+//!   The typechecker records the boundary so substitution cannot mistake
+//!   arguments to the result for inputs to the macro.
 //! - `visit_expr_call`: canonical-slot infer-arg insertion using
 //!   `Elaborations::type_resolution_for`.
 //! - `rewrite_type_infer`: an unresolved `Type::Infer` is a

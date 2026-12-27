@@ -43,6 +43,19 @@ pub(super) fn uses(module: &Module<Surface>, source: &str, grammar: &OperatorGra
     hits
 }
 
+pub(super) fn changed_provider(
+    item: &Item,
+    before: &std::collections::HashSet<crate::ast::OperatorDispatchKey>,
+    now: &std::collections::HashSet<crate::ast::OperatorDispatchKey>,
+) -> bool {
+    let mut found = false;
+    visit(item, |grammar, _, _| {
+        let key = grammar.dispatch_key();
+        found |= before.contains(&key) != now.contains(&key);
+    });
+    found
+}
+
 pub(super) fn local_dependencies(module: &Module, mut edge: impl FnMut(usize, usize)) {
     use crate::ast::OperatorDispatchKey;
     let mut locals = std::collections::HashMap::new();

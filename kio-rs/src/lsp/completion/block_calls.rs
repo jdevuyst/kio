@@ -113,7 +113,7 @@ pub(crate) fn handle_signature_request(
     workspace_root: Option<&std::path::Path>,
     state: &crate::lsp::state::ServerState,
 ) -> Option<SignatureHelp> {
-    let path = crate::lsp::util::uri_to_canonical(uri)?;
+    let path = state.request_path(uri)?;
     if !crate::file_kind::is_module_file(&filename_from_uri(uri)) {
         return None;
     }

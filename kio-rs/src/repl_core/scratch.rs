@@ -1,7 +1,7 @@
 //! Scratch declarations are checked in dependency order. A recursive group
 //! is one declaration for ordering, revision and removal.
 
-mod bindings;
+pub(super) mod bindings;
 mod locations;
 pub(super) use locations::Inputs;
 mod recovery;
@@ -28,6 +28,9 @@ use std::collections::BTreeSet;
 /// imports or splits a declaration that binds more than one name.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Scratch {
+    // Keep the same grammar when revising or removing a helper as when
+    // checking it. Inherited imports have no prompt source locations.
+    inherited: Vec<String>,
     imports: Vec<String>,
     items: Vec<Definition>,
 }
@@ -38,27 +41,39 @@ struct Definition {
     source: String,
     binding: Option<Binding>,
     operator: bool,
+    // A change to an operator in a file can leave an input unparseable.
+    // Keep its last edges for recovery and :undef, never for checking it.
+    suspended: Option<visit::Suspended>,
+    // If a prompt operator was unavailable, a new definition can use
+    // the file's operator. Restoring the import must not rebind that use.
+    inactive_operators: visit::Operators,
 }
 
 impl Definition {
     fn from_item(item: &Item, source: &str) -> Self {
-        let names = match item {
-            Item::Equiv(e, _) => BTreeSet::from([e.name.clone()]),
-            _ => crate::doc_entry::documented_entries_for_item(item)
-                .into_iter()
-                .map(|entry| entry.name().to_owned())
-                .collect(),
-        };
+        let names = declared_names(item);
         Self {
             names,
             source: source.to_owned(),
             binding: None,
+            suspended: None,
+            inactive_operators: Default::default(),
             operator: matches!(item, Item::Op(..) | Item::VariadicOperator(..)),
         }
     }
 
     fn label(&self) -> String {
         self.names.iter().cloned().collect::<Vec<_>>().join(", ")
+    }
+}
+
+pub(super) fn declared_names(item: &Item) -> BTreeSet<String> {
+    match item {
+        Item::Equiv(e, _) => BTreeSet::from([e.name.clone()]),
+        _ => crate::doc_entry::documented_entries_for_item(item)
+            .into_iter()
+            .map(|entry| entry.name().to_owned())
+            .collect(),
     }
 }
 
@@ -70,7 +85,7 @@ pub struct Prompt {
     checked: Option<Session>,
     unavailable: recovery::Unavailable,
     visiting: Option<Session>,
-    imports: Vec<visit::VisitImport>,
+    modules: std::collections::BTreeMap<String, visit::Workspace>,
 }
 
 fn names_in(module: &Module) -> BTreeSet<String> {
@@ -79,6 +94,14 @@ fn names_in(module: &Module) -> BTreeSet<String> {
         .chain(crate::scope_walk::type_candidates(module, u32::MAX))
         .map(|c| c.label)
         .collect()
+}
+
+fn reserved_declarations(module: &Module) -> BTreeSet<String> {
+    // Names of claims reserve declarations, without adding an expression
+    // binding that could conflict with an import alias.
+    let mut names = names_in(module);
+    names.extend(module.items.iter().flat_map(declared_names));
+    names
 }
 
 impl Prompt {
@@ -102,14 +125,20 @@ impl Prompt {
     /// asking for help never needs a second package analysis.
     pub(super) fn prepare(&mut self, saved: &Session) -> Result<(), String> {
         if saved.current().is_none() && self.checked.is_none() && saved.analysis().is_some() {
-            self.checked = Some(self.draft.check(saved)?);
+            let first = self.draft.check(saved)?;
+            // A preview can precede lazy creation of scratch. Only this first
+            // turn can inherit it, subject to the usual complete input check.
+            saved
+                .prepared()
+                .transfer_to(first.expression_scope().prepared());
+            self.checked = Some(first);
         }
         Ok(())
     }
 
     pub(super) fn define(&mut self, saved: &Session, line: &str) -> Result<bool, String> {
-        if saved.current().is_some() && self.try_import(saved, line)? {
-            return Ok(true);
+        if let Some(key) = saved.current() {
+            return self.define_here(saved, key, line);
         }
         let session = self.scope(saved);
         let current = session.current().and_then(|path| session.module(path));
@@ -129,28 +158,54 @@ impl Prompt {
         name: &str,
         recursive: bool,
     ) -> Result<String, String> {
+        if let Some(key) = saved.current() {
+            return self.undefine_here(saved, key, name, recursive);
+        }
         let next = self.draft.without(name, recursive)?;
-        let removed = self
-            .draft
-            .items
-            .iter()
-            .filter(|old| !next.items.iter().any(|d| d.names == old.names))
-            .map(Definition::label)
-            .collect::<Vec<_>>();
+        let removed = self.draft.removed(&next);
         self.apply(saved, next)?;
         Ok(format!("removed {}", removed.join(", ")))
     }
+}
+
+const DECLARATION_PREFIX: &str = "mod scratch;\n";
+
+pub(super) fn parse_declaration(
+    input: &str,
+) -> Result<crate::pass::parser::LazyModule, crate::error::Error> {
+    crate::pass::parser::parse_lazy(&format!("{DECLARATION_PREFIX}{input}\n"))
+}
+
+// Only compare failures after the input has failed as a query too. A name
+// such as fn can start a legal call, so its spelling cannot decide the parse.
+pub(super) fn declaration_diagnostic(
+    current: Option<&Module>,
+    input: &str,
+    expression: &super::expr_query::PromptSyntaxError,
+) -> Option<crate::repl_core::expr_query::PromptSyntaxError> {
+    let error = parse_declaration(input).err()?;
+    expression
+        .later_diagnostic(DECLARATION_PREFIX.len(), &error)
+        .or_else(|| Binding::diagnostic(input, current, expression))
 }
 
 impl Scratch {
     /// A proposed revision remains separate from the session until the
     /// checker has accepted its complete program.
     fn propose(&self, input: &str, current: Option<&Module>) -> Result<Option<Self>, String> {
-        let source = format!("mod scratch;\n{input}\n");
+        self.propose_with(input, current, Default::default())
+    }
+
+    fn propose_with(
+        &self,
+        input: &str,
+        current: Option<&Module>,
+        inactive: visit::Operators,
+    ) -> Result<Option<Self>, String> {
         let mut next = self.clone();
         // A revised body can use an operator entered later. Read only its
         // header here, then parse all bodies with the draft's grammar.
-        let definition = match crate::pass::parser::parse_lazy(&source) {
+        let mut definition = match parse_declaration(input) {
             Ok(parsed) => match (
                 parsed.module().imports.as_slice(),
                 parsed.module().items.as_slice(),
@@ -168,13 +223,16 @@ impl Scratch {
                     return Ok(None);
                 };
                 Definition {
-                    names: BTreeSet::from([binding.name.clone()]),
+                    names: binding.names.iter().map(|(name, _)| name.clone()).collect(),
                     source: binding.declaration(),
                     binding: Some(binding),
                     operator: false,
+                    suspended: None,
+                    inactive_operators: Default::default(),
                 }
             }
         };
+        definition.inactive_operators = inactive;
         if definition.names.is_empty() {
             return Err("the declaration has no name to revise".into());
         }
@@ -198,8 +256,9 @@ impl Scratch {
     fn source(&self, name: &str, order: impl IntoIterator<Item = usize>) -> String {
         let mut source = format!("mod {name};\n");
         for input in self
-            .imports
+            .inherited
             .iter()
+            .chain(&self.imports)
             .map(String::as_str)
             .chain(order.into_iter().map(|i| self.items[i].source.as_str()))
         {
@@ -213,6 +272,21 @@ impl Scratch {
     /// inputs. A prompt cannot satisfy a missing import in the saved program.
     pub(super) fn check(&self, saved: &Session) -> Result<Session, String> {
         let (root, files) = saved.saved_sources()?;
+        let (name, occupied) = self.fresh_name(&files);
+        self.check_at(
+            root,
+            files,
+            name,
+            Default::default(),
+            occupied.into_iter().collect(),
+            None,
+        )
+    }
+
+    pub(super) fn fresh_name(
+        &self,
+        files: &std::collections::BTreeMap<std::path::PathBuf, String>,
+    ) -> (String, std::collections::HashSet<String>) {
         let mut occupied = std::collections::HashSet::new();
         for input in files
             .values()
@@ -227,9 +301,30 @@ impl Scratch {
             .map(|i| format!("_scratch{i}"))
             .find(|candidate| !occupied.contains(candidate))
             .expect("more candidate names than identifiers");
-        let mut values = std::collections::BTreeMap::new();
+        (name, occupied)
+    }
+
+    fn check_at(
+        &self,
+        root: std::path::PathBuf,
+        files: std::collections::BTreeMap<std::path::PathBuf, String>,
+        name: String,
+        mut values: std::collections::BTreeMap<String, Value>,
+        occupied: BTreeSet<String>,
+        imported: Option<&Session>,
+    ) -> Result<Session, String> {
         let mut inputs = Inputs::default();
+        if let Some(session) = imported
+            && let Some(key) = session.scratch_key()
+            && let Some(shared) = &session.inputs
+        {
+            inputs.imported = Some((key.to_owned(), shared.initializers.clone()));
+        }
         let mut source = format!("mod {name};\n");
+        for line in &self.inherited {
+            source.push_str(line);
+            source.push('\n');
+        }
         for import in &self.imports {
             let offset = inputs.append(import);
             inputs.record(source.len(), offset, import.len());
@@ -237,9 +332,9 @@ impl Scratch {
             source.push('\n');
         }
         let mut annotations = bindings::AnnotationImports {
-            written: self.imports.len(),
+            written: self.inherited.len() + self.imports.len(),
             insertion: source.len(),
-            reserved: occupied.into_iter().collect(),
+            reserved: occupied,
             owners: Default::default(),
             aliases: Default::default(),
             text: String::new(),
@@ -268,15 +363,36 @@ impl Scratch {
                     &mut inputs,
                 )?;
                 let open = ".() {\n";
-                let probe = format!("{open}{}\n{}\n}}()", binding.statement, binding.name);
+                let probe = format!(
+                    "{open}{}{}\n{}\n}}()",
+                    binding.statement,
+                    binding.terminator,
+                    binding.result()
+                );
                 let probe = bindings::read_bindings(&source, &probe, &values, true);
-                let (modifier, ty, shown) =
-                    binding.check(&mut prefix, &probe.text, &mut annotations)?;
-                let id = &binding.name;
-                source.push_str(modifier);
-                source.push_str("fn ");
-                inputs.record(source.len(), starts[i] + binding.name_start, id.len());
-                source.push_str(&format!("{id}() -> {ty} {{\n"));
+                let types = binding.check(&mut prefix, &probe.text, &mut annotations, &inputs)?;
+                let modifier = types.modifier;
+                let grouped = binding.names.len() > 1;
+                let ty = crate::pass::typecheck_core::display_type(&types.ty);
+                let function = if grouped {
+                    let helper = (0..)
+                        .map(|n| format!("_group{n}"))
+                        .find(|id| annotations.reserved.insert(id.clone()))
+                        .expect("a finite scratch session leaves a fresh initializer name");
+                    inputs.groups.insert(
+                        helper.clone(),
+                        (starts[i]..starts[i] + binding.statement.len(), item.label()),
+                    );
+                    helper
+                } else {
+                    binding.names[0].0.clone()
+                };
+                inputs.initializers.push(function.clone());
+                source.push_str(&format!("{modifier}fn "));
+                if !grouped {
+                    inputs.record(source.len(), starts[i] + binding.names[0].1, function.len());
+                }
+                source.push_str(&format!("{function}() -> {ty} {{\n"));
                 probe.record(
                     &mut inputs,
                     source.len(),
@@ -285,14 +401,27 @@ impl Scratch {
                 );
                 source.push_str(&probe.text);
                 source.push_str("\n}");
-                values.insert(
-                    id.clone(),
-                    Value {
-                        statement: binding.statement.clone(),
-                        signature: format!("let {id}: {shown}"),
-                        ty: shown,
-                    },
-                );
+                for (index, ((id, start), (ty, shown))) in binding
+                    .names
+                    .iter()
+                    .zip(types.components(binding.names.len()))
+                    .enumerate()
+                {
+                    if grouped {
+                        source.push_str(&format!("\n{modifier}fn "));
+                        inputs.record(source.len(), starts[i] + start, id.len());
+                        let body = binding.projection(&function, index);
+                        source.push_str(&format!("{id}() -> {ty} {{ {body} }}"));
+                    }
+                    values.insert(
+                        id.clone(),
+                        Value {
+                            statement: binding.statement.clone(),
+                            signature: format!("let {id}: {shown}"),
+                            ty: shown,
+                        },
+                    );
+                }
             } else {
                 let expanded = bindings::read_bindings(&source, &item.source, &values, false);
                 expanded.record(&mut inputs, source.len(), starts[i], 0..item.source.len());
@@ -302,15 +431,18 @@ impl Scratch {
         }
         let mut checked = check_program(&name, root, files, source, &annotations, &mut inputs)?;
         inputs.shift_after(annotations.insertion, annotations.text.len());
+        let hide_initializers = !inputs.groups.is_empty();
         checked.inputs = Some(inputs.into());
         if !values.is_empty() {
             let original = self.source(&name, order);
-            checked.original_scratch =
-                Some(crate::pass::parser::parse(&original).map_err(|e| e.diag().1.to_owned())?);
+            checked.original_scratch = Some(
+                crate::pass::parser::parse(&original)
+                    .map_err(|e| crate::repl_core::commands::prompt_diagnostic(&e))?,
+            );
         }
         checked.bindings = values;
-        if !annotations.text.is_empty() {
-            // Generated qualifiers may occur in signatures but must never be
+        if hide_initializers || !annotations.text.is_empty() {
+            // Generated names may occur in checked code but must never be
             // in scope for a later expression, even if its author guesses one.
             let query = visit::scratch_query(&checked)?;
             checked.attach_inspection(&name, std::iter::empty(), query);
@@ -336,20 +468,58 @@ impl Scratch {
         Ok(self.source(name, self.order()?))
     }
     fn dependencies(&self) -> Result<Dependencies, String> {
+        match self.parsed_dependencies(false) {
+            Err(_) if self.items.iter().any(|item| item.suspended.is_some()) => {
+                let mut graph = self.parsed_dependencies(true)?;
+                graph.edges.resize_with(self.items.len(), Vec::new);
+                for (row, item) in graph.edges.iter_mut().zip(&self.items) {
+                    if let Some(previous) = &item.suspended {
+                        row.extend(self.items.iter().enumerate().filter_map(|(i, d)| {
+                            previous.dependencies.contains(&d.label()).then_some(i)
+                        }));
+                    }
+                }
+                Ok(graph)
+            }
+            result => result,
+        }
+    }
+
+    fn parsed_dependencies(&self, omit_suspended: bool) -> Result<Dependencies, String> {
         // Grammar must precede every body for this syntactic walk. The
         // checked module still places each implementation before its operator.
-        let mut indices: Vec<_> = (0..self.items.len()).collect();
+        let mut indices: Vec<_> = (0..self.items.len())
+            .filter(|&i| !omit_suspended || self.items[i].suspended.is_none())
+            .collect();
         indices.sort_by_key(|&i| !self.items[i].operator);
         let source = self.source("scratch", indices.iter().copied());
-        let module = crate::pass::parser::parse(&source).map_err(|e| e.diag().1.to_owned())?;
-        if module.items.len() != self.items.len() || module.imports.len() != self.imports.len() {
+        let module = crate::pass::parser::parse(&source)
+            .map_err(|e| crate::repl_core::commands::prompt_diagnostic(&e))?;
+        let indices = indices
+            .into_iter()
+            .flat_map(|i| {
+                let width = self.items[i].binding.as_ref().map_or(1, |b| b.names.len());
+                std::iter::repeat_n(i, width)
+            })
+            .collect::<Vec<_>>();
+        if module.items.len() != indices.len()
+            || module.imports.len() != self.inherited.len() + self.imports.len()
+        {
             return Err(
                 "the declarations could not be read separately. Check their endings".into(),
             );
         }
-        Dependencies::collect(&source, &module, &indices).map_err(|e| e.diag().1.to_owned())
+        Dependencies::collect(&source, &module, &indices)
+            .map_err(|e| crate::repl_core::commands::prompt_diagnostic(&e))
     }
 
+    fn removed(&self, next: &Self) -> Vec<String> {
+        self.items
+            .iter()
+            .filter(|old| !next.items.iter().any(|d| d.names == old.names))
+            .map(Definition::label)
+            .collect()
+    }
     pub(super) fn without(&self, name: &str, recursive: bool) -> Result<Self, String> {
         let Some(root) = self.items.iter().position(|item| item.names.contains(name)) else {
             return Err(format!(
@@ -357,6 +527,17 @@ impl Scratch {
             ));
         };
         let affected = self.dependencies()?.affected(root);
+        if !recursive && self.items[root].names.len() > 1 {
+            let removed = affected
+                .iter()
+                .map(|&i| self.items[i].label())
+                .collect::<Vec<_>>();
+            return Err(format!(
+                "{} belong to one declaration. Use `:undef -r {name}` to remove {}",
+                self.items[root].label(),
+                removed.join(", ")
+            ));
+        }
         if !recursive && affected.len() > 1 {
             let users = affected
                 .iter()
@@ -384,9 +565,15 @@ impl Scratch {
             .collect();
         Ok(Self {
             items,
+            inherited: self.inherited.clone(),
             imports: self.imports.clone(),
         })
     }
+}
+
+pub(super) fn prompt_label(key: &str) -> &str {
+    key.rsplit_once('/')
+        .map_or("__scratch__", |(module, _)| module)
 }
 
 fn check_program(
@@ -403,7 +590,7 @@ fn check_program(
         return Err("scratch module would mask an existing file".into());
     }
     let mut next = Session::new_in_memory(root, files);
-    next.refresh().map_err(|failure| {
+    next.check_prompt(&path).map_err(|failure| {
         let located = failure.primary_error();
         if located.file_path == path {
             let mut error = located.error.clone();
@@ -427,7 +614,7 @@ fn check_program(
             let source =
                 inputs.diagnostic_source(error.diagnostic_mut(), &path, &failure.sources[&path]);
             crate::diagnostic::render_with_sources(
-                std::path::Path::new("__scratch__"),
+                std::path::Path::new(prompt_label(name)),
                 source,
                 &failure.sources,
                 None,
@@ -446,6 +633,9 @@ fn check_program(
 
 impl Session {
     pub(super) fn is_value(&self, name: &str) -> bool {
+        if let Some(local) = self.helpers() {
+            return local.is_value(name);
+        }
         if self.bindings.is_empty() {
             return false;
         }
@@ -463,22 +653,46 @@ impl Session {
                 if alias==provider && self.binding(&super::commands::module_path_key(path),key).is_some())
         }))
     }
-    pub(super) fn binding_expression(&self, input: &str) -> String {
-        if self.bindings.is_empty() {
-            return input.to_owned();
+    /// Read prompt bindings in the module that defines them, even when
+    /// the final expression runs in a separate inspection scope.
+    pub(super) fn binding_reads(&self) -> bindings::BindingReads {
+        let session = self.helpers().unwrap_or(self);
+        if session.bindings.is_empty() {
+            return bindings::BindingReads::default();
         }
-        let module = self
+        let module = session
             .current()
-            .and_then(|name| self.module(name))
+            .and_then(|name| session.module(name))
             .expect("scratch bindings require a checked module");
-        let source = self
-            .source_of(&module.file_path)
-            .expect("checked scratch source");
-        if self.is_scratch(&module.path) {
-            bindings::read_bindings(source, input, &self.bindings, true).text
+        let mut reads = bindings::BindingReads::default();
+        if session.is_scratch(&module.path) {
+            reads.source = session
+                .source_of(&module.file_path)
+                .expect("checked scratch source")
+                .to_owned();
+            reads
+                .names
+                .extend(session.bindings.keys().map(|name| (name.clone(), ())));
         } else {
-            bindings::read_imported(&module.module, input, self)
+            for import in &module.module.imports {
+                if let crate::ast::ImportKind::Qualified { path, alias } = &import.kind
+                    && session.is_scratch(&super::commands::module_path_key(path))
+                {
+                    reads.names.extend(
+                        session
+                            .bindings
+                            .keys()
+                            .map(|name| (format!("{alias}.{name}"), ())),
+                    );
+                }
+            }
+            reads.source = crate::pretty::pretty_module(&module.module);
         }
+        reads
+    }
+
+    pub(super) fn binding_expression(&self, input: &str) -> locations::Expansion {
+        self.binding_reads().expand(input)
     }
 }
 
@@ -495,9 +709,10 @@ impl Dependencies {
         module: &Module,
         indices: &[usize],
     ) -> Result<Self, crate::error::Error> {
-        let bindings = SourceBindingIndex::new(module);
-        let mut edges = vec![Vec::new(); module.items.len()];
-        for reference in source_dependencies(source, module)? {
+        let uses = source_dependencies(source, module)?;
+        let bindings = SourceBindingIndex::new(module, &uses.members);
+        let mut edges = vec![Vec::new(); indices.iter().max().map_or(0, |i| i + 1)];
+        for reference in uses.references {
             if let Some((caller, helper)) = dependency(module, &bindings, &reference) {
                 edges[indices[caller]].push(indices[helper]);
             }
@@ -544,7 +759,7 @@ fn dependency(
     if caller == helper
         && matches!(
             module.items[caller],
-            Item::RecGroup(..) | Item::TypeRecGroup(..)
+            Item::RecGroup(..) | Item::TypeRecGroup(..) | Item::Labels(..) | Item::Newtype(..)
         )
     {
         return None;
@@ -555,6 +770,23 @@ fn dependency(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_a_recursive_declaration_requires_the_whole_group() {
+        let draft = Scratch::default()
+            .propose(
+                "rec(loop) { fn a(x: .) -> . { recur b(x) }; fn b(x: .) -> . { x } }",
+                None,
+            )
+            .unwrap()
+            .unwrap();
+        let error = draft.without("a", false).unwrap_err();
+        assert!(
+            error.contains("a, b") && error.contains(":undef -r a"),
+            "{error}"
+        );
+        assert!(draft.without("a", true).unwrap().items.is_empty());
+    }
 
     #[test]
     fn revision_is_atomic_and_retraction_follows_users_only() {
@@ -655,6 +887,16 @@ mod tests {
         let module = crate::pass::parser::parse(&source).unwrap();
         let indices: Vec<_> = (0..module.items.len()).collect();
         Dependencies::collect(&source, &module, &indices).unwrap()
+    }
+
+    #[test]
+    fn nominal_member_uses_keep_the_owner_edge() {
+        let graph = plan(
+            "type { Fruit: . { mk; get; }; };
+            fn consume[Fruit]() { Fruit.get(Fruit.mk(())) }
+            fn identity[Fruit](x: Fruit) -> Fruit { x }",
+        );
+        assert_eq!(graph.affected(0), BTreeSet::from([0, 1]));
     }
 
     #[test]

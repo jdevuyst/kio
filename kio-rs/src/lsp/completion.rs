@@ -55,6 +55,14 @@ mod doc_comments;
 mod eligibility;
 mod expected;
 pub(crate) use block_calls::handle_signature_request as handle_block_signature_request;
+#[cfg(feature = "repl-core")]
+pub(crate) use eligibility::prompt_ufcs_rejections;
+#[cfg(feature = "repl")]
+pub(super) use eligibility::{known_input_width, known_non_product};
+
+/// Types of checked prompt bindings keyed by their defining module and name.
+pub(crate) type PromptValueTypes =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, crate::ast::Type>>;
 #[cfg(test)]
 mod context_tests;
 #[cfg(test)]
@@ -124,7 +132,7 @@ pub(crate) fn handle_completion_request(
             crate::lsp::util::FileUriPath::NonFile => return None,
         }
     };
-    let path = crate::lsp::util::uri_to_canonical(uri);
+    let path = state.request_path(uri);
     let catalog = path
         .as_deref()
         .and_then(|path| state.analysis_for_file(path))
@@ -184,6 +192,10 @@ thread_local! {
 }
 
 impl<'a> CompletionSources<'a> {
+    fn live_providers(&self) -> Option<&'a crate::lsp::state::ServerState> {
+        self.state.filter(|state| !state.snapshot_providers)
+    }
+
     fn provider(&self, name: &str) -> Option<(std::borrow::Cow<'a, str>, Module<Surface>)> {
         let path = self.provider_path(name)?;
         self.provider_at(path, name)
@@ -194,18 +206,9 @@ impl<'a> CompletionSources<'a> {
         path: &std::path::Path,
         name: &str,
     ) -> Option<(std::borrow::Cow<'a, str>, Module<Surface>)> {
-        let source = self.current_provider_source(path, name)?;
+        let (source, original) = self.current_provider_source(path, name)?;
         let module = Self::parse_provider(path, name, &source)?;
-        if let Some(state) = self.state
-            && let Some(uri) = state
-                .open_documents()
-                .find(|uri| crate::lsp::util::uri_to_canonical(uri).as_deref() == Some(path))
-        {
-            let crate::lsp::util::FileUriPath::Path(original_path) =
-                crate::lsp::util::file_uri_path(uri)
-            else {
-                return None;
-            };
+        if let Some(original_path) = original {
             crate::package_collection::ModuleFileParserContext::from_module(
                 &original_path,
                 &module,
@@ -222,7 +225,7 @@ impl<'a> CompletionSources<'a> {
     fn provider_catalog(
         &self,
     ) -> Option<&'a std::collections::BTreeMap<std::path::PathBuf, String>> {
-        if self.state.is_some() {
+        if self.live_providers().is_some() {
             self.declarations
         } else {
             self.catalog.map(|catalog| &catalog.file_to_module)
@@ -264,21 +267,28 @@ impl<'a> CompletionSources<'a> {
         &self,
         path: &std::path::Path,
         name: &str,
-    ) -> Option<std::borrow::Cow<'a, str>> {
-        if let Some(state) = self.state {
+    ) -> Option<(std::borrow::Cow<'a, str>, Option<std::path::PathBuf>)> {
+        if let Some(state) = self.live_providers() {
+            let target = crate::package_collection::canonicalize_with_missing_suffix(path)?;
             let mut overlays = state
                 .open_documents()
-                .filter(|uri| crate::lsp::util::uri_to_canonical(uri).as_deref() == Some(path));
+                .filter(|uri| crate::lsp::util::uri_to_canonical(uri).as_ref() == Some(&target));
             if let Some(uri) = overlays.next() {
-                // Two editor buffers for one file have no authoritative ordering.
-                if overlays.next().is_some() {
+                // A different package name for the same target is not
+                // evidence for this module, nor can we prefer disk to it.
+                if overlays.next().is_some() || state.request_path(uri).as_deref() != Some(path) {
                     return None;
                 }
-                return Some(std::borrow::Cow::Borrowed(state.document(uri)?.text()));
+                let original = crate::lsp::util::uri_to_path(uri)?;
+                return Some((
+                    std::borrow::Cow::Borrowed(state.document(uri)?.text()),
+                    Some(original),
+                ));
             }
-            return std::fs::read_to_string(path)
-                .ok()
-                .map(std::borrow::Cow::Owned);
+            return Some((
+                std::borrow::Cow::Owned(std::fs::read_to_string(path).ok()?),
+                None,
+            ));
         }
         let analysis = self.catalog?;
         if analysis.file_to_module.get(path).map(String::as_str) != Some(name) {
@@ -287,7 +297,7 @@ impl<'a> CompletionSources<'a> {
         analysis
             .sources
             .get(path)
-            .map(|source| std::borrow::Cow::Borrowed(source.as_str()))
+            .map(|source| (std::borrow::Cow::Borrowed(source.as_str()), None))
     }
 
     fn provider_names(&self) -> Option<(Vec<&'a str>, bool)> {
@@ -430,13 +440,20 @@ fn complete_source(
     });
     let mut metadata = CompletionMetadata::empty();
     let mut imported_modules = Vec::new();
-    if let Some(path) = &probe.facts.module_path {
+    let import_kinds = module.map(eligibility::named_imports).unwrap_or_default();
+    if let Some(module) = module {
         if let Some(local) = sources.local
-            && let Some(typed) = CompletionMetadata::new(uri, source, path, local)
+            && let Some(typed) = CompletionMetadata::new(uri, source, &module.path, local)
         {
             metadata = typed;
         }
-        imported_modules = metadata.add_imports(path, &entries, &sources);
+        imported_modules = metadata.add_imports(
+            module,
+            &entries,
+            &import_kinds,
+            &sources,
+            &mut result.is_incomplete,
+        );
     }
     let (qualified, incomplete) = if let Some(path) = &cursor.path
         && let Some(module) = module
@@ -459,57 +476,28 @@ fn complete_source(
     let types = module
         .filter(|_| cursor.slot == crate::pass::parser::CursorSlot::Value)
         .map(|module| {
-            let mut types = eligibility::CompletionTypes::new(&probe, module, &modules, &load);
+            let mut types = eligibility::CompletionTypes::new(
+                &probe,
+                module,
+                &modules,
+                &load,
+                import_kinds,
+                None,
+            );
             types.refine_local_types(&metadata, &entries);
             types
         });
-    let receiver = types
-        .as_ref()
-        .zip(cursor.ufcs.as_ref())
-        .map(|(types, call)| {
-            let receiver = types.expression(&call.receiver);
-            let packet = call.arguments.as_ref().map(|args| {
-                let mut written: Vec<_> = args
-                    .iter()
-                    .map(|arg| match arg {
-                        crate::ast::CallArg::Value(value) => types.expression(value),
-                        crate::ast::CallArg::Type(_) => eligibility::TypeEvidence::Unknown,
-                    })
-                    .collect();
-                call.flavor.insert_receiver(&mut written, receiver.clone());
-                eligibility::TypeEvidence::packet(written.into_iter())
-            });
-            (
-                receiver,
-                call.flavor,
-                packet,
-                call.type_arguments.iter().collect::<Vec<_>>(),
-            )
-        });
+    let receiver = types.as_ref().and_then(eligibility::CompletionTypes::ufcs);
     let expectation = types
         .as_ref()
         .zip(module)
-        .filter(|_| receiver.is_none())
+        .filter(|_| cursor.ufcs.is_none())
         .and_then(|(types, module)| expected::at_cursor(&probe, module, types));
     let eligible = |types: &eligibility::CompletionTypes,
                     ty: Option<&crate::ast::Type>,
                     slot: Option<&eligibility::TypeEvidence>| {
-        if let Some((receiver, flavor, packet, arguments)) = &receiver {
-            if matches!(receiver, eligibility::TypeEvidence::Unknown) {
-                return true;
-            }
-            let applied = types.applied(ty, arguments);
-            (arguments.is_empty() || types.applied(ty, &[]).allows_brackets(arguments.len()))
-                && applied.accepts_receiver(receiver, *flavor, packet.as_ref())
-                && (!matches!(applied, eligibility::TypeEvidence::Forall(_))
-                    || packet.as_ref().is_none_or(|packet| {
-                        types.allows_generic_call(
-                            ty,
-                            arguments,
-                            packet,
-                            &eligibility::TypeEvidence::Unknown,
-                        )
-                    }))
+        if let Some(accepts) = &receiver {
+            accepts(ty)
         } else {
             expectation
                 .as_ref()
@@ -566,13 +554,10 @@ fn complete_source(
             .as_ref()
             .and_then(|goal| goal.numbered_type(&entry));
         let is_macro = macro_blocks.is_some();
-        let mut item = if let CandidateOrigin::Import {
-            provider, source, ..
-        } = &entry.origin
-            && let Some(items) = metadata.imports.get(provider)
+        let mut item = if let CandidateOrigin::Import { source, span, .. } = &entry.origin
+            && let Some(item) = metadata.imports.get(span)
         {
-            let item = items.get(source).and_then(Option::as_ref)?;
-            imported_completion(item, source, &entry.label)
+            imported_completion(item.as_ref()?, source, &entry.label)
         } else {
             entry_to_lsp(entry, Some(source), module, Some(&metadata))
         };
@@ -894,16 +879,6 @@ fn entry_to_lsp(
     module: Option<&Module<Surface>>,
     metadata: Option<&CompletionMetadata<'_>>,
 ) -> CompletionItem {
-    if let CandidateOrigin::Import {
-        provider, source, ..
-    } = &entry.origin
-        && let Some(imported) = metadata
-            .and_then(|metadata| metadata.imports.get(provider))
-            .and_then(|items| items.get(source))
-            .and_then(Option::as_ref)
-    {
-        return imported_completion(imported, source, &entry.label);
-    }
     let mut detail = metadata.and_then(|metadata| metadata.type_detail(&entry));
     let mut documentation = module
         .zip(source)
@@ -1013,10 +988,9 @@ struct DeclarationType<'a> {
 struct CompletionMetadata<'a> {
     positions: Option<(&'a crate::pass::typecheck_full::PositionIndex, &'a str)>,
     declarations: std::collections::HashMap<&'a str, Vec<DeclarationType<'a>>>,
-    imports: std::collections::HashMap<
-        String,
-        std::collections::HashMap<String, Option<CompletionItem>>,
-    >,
+    // An unavailable provider leaves its lexical selection unconfirmed.
+    // A present key with no item means a current provider ruled it out.
+    imports: std::collections::HashMap<crate::span::Span, Option<CompletionItem>>,
 }
 
 impl<'a> CompletionMetadata<'a> {
@@ -1035,7 +1009,7 @@ impl<'a> CompletionMetadata<'a> {
         analysis: &'a LspAnalysis,
     ) -> Option<Self> {
         use crate::pass::typecheck_full::ResolvedBinder;
-        let canonical = crate::lsp::util::uri_to_canonical(uri)?;
+        let canonical = crate::lsp::util::analysis_path(uri, analysis)?;
         if analysis.sources.get(&canonical).map(String::as_str) != Some(source) {
             return None;
         }
@@ -1108,52 +1082,60 @@ impl<'a> CompletionMetadata<'a> {
 
     fn add_imports(
         &mut self,
-        importer: &crate::ast::ModulePath,
+        importer: &Module,
         candidates: &[CompletionEntry],
+        written: &eligibility::ImportKinds,
         sources: &CompletionSources<'_>,
+        incomplete: &mut bool,
     ) -> Vec<Module> {
+        use crate::ast::ImportNameKind;
+        use crate::doc_entry::DocEntry;
         let mut modules = Vec::new();
-        let providers: std::collections::HashSet<_> = candidates
-            .iter()
-            .filter_map(|candidate| {
-                if let CandidateOrigin::Import { provider, .. } = &candidate.origin {
-                    Some(provider)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        for provider_name in providers {
+        let mut providers = std::collections::HashMap::<_, Vec<_>>::new();
+        for candidate in candidates {
+            if let CandidateOrigin::Import {
+                provider,
+                source,
+                span,
+            } = &candidate.origin
+                && let Some(kind) = written.get(span)
+            {
+                providers
+                    .entry(provider)
+                    .or_default()
+                    .push((*span, source, *kind));
+            }
+        }
+        for (provider_name, requested) in providers {
             let Some((provider_source, provider)) = sources.provider(provider_name) else {
+                *incomplete = true;
                 continue;
             };
-            let items = self.imports.entry(provider_name.clone()).or_default();
-            for entry in crate::doc_entry::documented_items_module(&provider) {
-                use crate::doc_entry::DocEntry;
-                if !crate::pass::resolve::is_visible(entry.visibility(), importer) {
+            let entries = crate::doc_entry::documented_items_module(&provider);
+            let by_name: std::collections::HashMap<_, _> =
+                entries.iter().map(|entry| (entry.name(), entry)).collect();
+            for (span, name, written) in requested {
+                let slot = self.imports.entry(span).or_default();
+                let Some(&entry) = by_name.get(name.as_str()) else {
+                    continue;
+                };
+                if !crate::pass::resolve::is_visible(entry.visibility(), &importer.path) {
                     continue;
                 }
-                let (label, kind) = match &entry {
-                    DocEntry::Fn(_) | DocEntry::RecFn(_) | DocEntry::HostFn(_) => {
-                        (entry.name().to_owned(), CompletionItemKind::FUNCTION)
+                if eligibility::declaration_kind(entry) != Some(written) {
+                    continue;
+                }
+                let kind = match written {
+                    ImportNameKind::Function | ImportNameKind::Macro => {
+                        CompletionItemKind::FUNCTION
                     }
-                    DocEntry::Macro(_) => (entry.name().to_owned(), CompletionItemKind::FUNCTION),
-                    DocEntry::LiteralAlias(_) => {
-                        (entry.name().to_owned(), CompletionItemKind::CONSTANT)
-                    }
-                    DocEntry::TypeAlias(..)
-                    | DocEntry::Newtype(..)
-                    | DocEntry::HostType(_)
-                    | DocEntry::Labels(..)
-                    | DocEntry::LabelNominal { .. } => {
-                        (entry.name().to_owned(), CompletionItemKind::STRUCT)
-                    }
-                    DocEntry::Op(..) | DocEntry::VariadicOperator(..) => continue,
+                    ImportNameKind::Literal => CompletionItemKind::CONSTANT,
+                    ImportNameKind::Type => CompletionItemKind::STRUCT,
                 };
                 let mut item = CompletionItem {
-                    label,
+                    label: entry.name().to_owned(),
                     kind: Some(kind),
-                    detail: match &entry {
+                    detail: match entry {
                         DocEntry::Fn(def) => Some(crate::pretty::pretty_fn_signature(def)),
                         DocEntry::RecFn(def) => Some(crate::pretty::pretty_rec_fn_signature(def)),
                         DocEntry::TypeAlias(_, Some(_))
@@ -1169,13 +1151,10 @@ impl<'a> CompletionMetadata<'a> {
                     documentation: doc_comment_documentation(&provider_source, entry.doc()),
                     ..Default::default()
                 };
-                if let DocEntry::Macro(declaration) = &entry {
+                if let DocEntry::Macro(declaration) = entry {
                     block_calls::enrich(&mut item, declaration);
                 }
-                items
-                    .entry(entry.name().to_owned())
-                    .and_modify(|ambiguous| *ambiguous = None)
-                    .or_insert(Some(item));
+                *slot = Some(item);
             }
             modules.push(provider);
         }

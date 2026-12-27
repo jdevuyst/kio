@@ -136,6 +136,8 @@ pub(crate) struct Document {
     pub path: PathBuf,
     #[cfg(feature = "repl")]
     has_manifest: bool,
+    #[cfg(feature = "repl")]
+    root_matches_source: bool,
     pub uri: Uri,
     pub failure: Option<AnalysisFailure>,
     state: ServerState,
@@ -147,9 +149,14 @@ fn usage(message: impl std::fmt::Display) -> ExitCode {
 }
 
 impl Document {
+    fn standalone_root(path: &Path, source: &str) -> Option<PathBuf> {
+        let parsed = crate::pass::parser::parse_module_file_lazy(source).ok()?;
+        package_collection::source_root_from_module_path(path, &parsed.module.path).ok()
+    }
+
     pub(crate) fn read(file: &Path, linger: Option<Linger>) -> Result<Self, ExitCode> {
-        let path = file
-            .canonicalize()
+        let path = super::util::source_identity(file)
+            .map(|p| p.path)
             .map_err(|e| usage(format!("cannot open {}: {e}", report_path(file))))?;
         if !path.is_file()
             || !path
@@ -168,8 +175,7 @@ impl Document {
         let root = package
             .or_else(|| {
                 let source = std::fs::read_to_string(&path).ok()?;
-                let parsed = crate::pass::parser::parse_module_file_lazy(&source).ok()?;
-                package_collection::source_root_from_module_path(&path, &parsed.module.path).ok()
+                Self::standalone_root(&path, &source)
             })
             .unwrap_or_else(|| path.parent().expect("absolute file path").to_owned());
         let uri = super::diagnostics::path_to_uri(&path, &root).ok_or_else(|| {
@@ -205,7 +211,15 @@ impl Document {
                     .map_err(|e| usage(format!("cannot read {}: {e}", report_path(file))))?,
             },
         };
-        let mut state = ServerState::new();
+        // An atomic save between the header read and the walk can change
+        // the inferred root even though the walk has the newest bytes.
+        #[cfg(feature = "repl")]
+        let root_matches_source = has_manifest
+            || Self::standalone_root(&path, &text)
+                .as_deref()
+                .or_else(|| path.parent())
+                == Some(root.as_path());
+        let mut state = ServerState::for_saved_document();
         state.open(uri.clone(), text, 1);
         let failure = match result {
             Ok(analysis) => {
@@ -225,6 +239,8 @@ impl Document {
             path,
             #[cfg(feature = "repl")]
             has_manifest,
+            #[cfg(feature = "repl")]
+            root_matches_source,
             root,
             uri,
             failure,
@@ -235,8 +251,9 @@ impl Document {
     // without changing any source under the previously inferred root.
     #[cfg(feature = "repl")]
     pub(crate) fn same_package(&self) -> bool {
-        package_collection::find_package_root(&self.path).as_ref()
-            == self.has_manifest.then_some(&self.root)
+        self.root_matches_source
+            && package_collection::find_package_root(&self.path).as_ref()
+                == self.has_manifest.then_some(&self.root)
     }
 
     pub(crate) fn text(&self) -> &str {
@@ -282,6 +299,54 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_requests_keep_the_provider_that_was_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("pkg.pkg.kio"), "pkg pkg;\n").unwrap();
+        let provider = root.join("provider.kio");
+        let declarations = concat!(
+            "mod provider; import __comptime__;\n",
+            "pure fn build(ct: __Comptime__, _input: __Checked_term__) -> __Checked_term__ { __term_unit__(ct) }\n",
+            "pub macro choose : (. -> .) -> . { block thunk; impl build }\n",
+        );
+        std::fs::write(&provider, declarations).unwrap();
+        let path = root.join("pkg.kio");
+        let source = "mod pkg; import provider { macro choose; } fn run() { choose { () } } fn bare(chosen: .) -> . { chosen }";
+        std::fs::write(&path, source).unwrap();
+        let mut document = Document::read(&path, None).unwrap();
+        assert!(document.analysis().is_some(), "{:?}", document.failure);
+        let at = |s| Position::new(0, source.rfind(s).unwrap() as u32);
+        let signature = at("() }");
+        let completion = at("ose {");
+        let ask = |doc: &mut Document| {
+            let labels = doc
+                .completions(&completion)
+                .unwrap()
+                .items
+                .into_iter()
+                .map(|item| item.label)
+                .collect::<Vec<_>>();
+            let help = doc
+                .signature(signature)
+                .map(|s| s.signatures[0].label.clone());
+            (labels, help)
+        };
+        let bare = document.completions(&at("osen }")).unwrap();
+        assert!(bare.items.iter().any(|item| item.label == "chosen"));
+        assert!(!bare.items.iter().any(|item| item.label == "choose"));
+        let before = ask(&mut document);
+        assert!(before.0.iter().any(|s| s == "choose"), "{before:?}");
+        assert!(
+            before.1.as_ref().is_some_and(|s| s.contains("thunk block")),
+            "{before:?}"
+        );
+        std::fs::write(&provider, declarations.replace("choose", "other")).unwrap();
+        assert_eq!(ask(&mut document), before);
+        std::fs::remove_file(provider).unwrap();
+        assert_eq!(ask(&mut document), before);
+    }
 
     #[test]
     fn terminal_and_editor_positions_round_trip_across_surrogate_pairs() {

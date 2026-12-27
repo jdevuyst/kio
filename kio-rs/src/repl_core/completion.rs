@@ -44,8 +44,13 @@
 //! positions in `match_indices`, so the popup menu underlines exactly
 //! the characters the query landed on.
 
-use std::{ops::Range, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    sync::Arc,
+};
 
+use crate::lsp::signature_help::RenderedSignature;
 use crate::pass::parser::{ExpressionParseContext, expression_parse_context};
 use crate::repl_core::commands::{
     CommandMode, CompletionShape, all_command_spellings, canonical_name, command_mode,
@@ -87,11 +92,13 @@ pub enum CandidateKind {
     Module,
     /// A declared item, by its declaration kind.
     Item(ItemKind),
+    /// A declaration name without a unique kind or provider to display.
+    Declaration,
     /// An operator token binding a function.
     Operator,
     /// A compiler-provided builtin name.
     Builtin,
-    /// The `-v` flag of `:ls` / `:scope`.
+    /// A command flag such as `-v` or `-r`.
     Flag,
     /// An in-scope identifier at an expression position, by its scope
     /// kind.
@@ -108,6 +115,7 @@ impl CandidateKind {
             CandidateKind::Command => "command",
             CandidateKind::Module => "module",
             CandidateKind::Item(kind) => kind.tag(),
+            CandidateKind::Declaration => "declaration",
             CandidateKind::Operator => "op",
             CandidateKind::Builtin => "builtin",
             CandidateKind::Flag => "flag",
@@ -127,6 +135,68 @@ pub struct Completion {
     pub replace: Range<usize>,
     /// The ranked candidates, best match first.
     pub candidates: Vec<Candidate>,
+}
+
+impl Completion {
+    /// An exact match can still carry useful information for a lookup.
+    /// A menu containing just that match would consume Enter for no edit.
+    pub fn for_menu(mut self, line: &str) -> Self {
+        if let [only] = self.candidates.as_slice()
+            && line.get(self.replace.clone()) == Some(only.label.as_str())
+        {
+            self.candidates.clear();
+        }
+        self
+    }
+
+    /// Only predict a shared continuation of literal prefixes. The popup
+    /// can also offer fuzzy matches and replace text after the cursor.
+    /// An empty suffix still advertises Tab. No hint means that the
+    /// menu would have nothing to add at this position.
+    pub fn inline_suffix(&self, line: &str, pos: usize) -> Option<&str> {
+        inline_suffix(
+            line,
+            pos,
+            self.replace.clone(),
+            self.candidates.iter().map(|item| item.label.as_str()),
+        )
+    }
+}
+
+pub(crate) fn inline_suffix<'a>(
+    line: &str,
+    pos: usize,
+    replace: Range<usize>,
+    labels: impl Iterator<Item = &'a str> + Clone,
+) -> Option<&'a str> {
+    if pos != line.len() || replace.end != pos || replace.is_empty() {
+        return None;
+    }
+    let word = line.get(replace.clone())?;
+    if labels.clone().all(|label| label == word) {
+        return None;
+    }
+    let selector = line.trim_start().starts_with(':')
+        && is_declaration_selector(completion_shape(canonical_name(first_token(line))));
+    if !selector && !super::expr_query::input_is_complete(line) {
+        return None;
+    }
+    let mut matches = labels.filter_map(|label| label.strip_prefix(word));
+    let mut suffix = matches.next().unwrap_or_default();
+    for (index, other) in matches.enumerate() {
+        // With more than five choices a prediction is usually noise.
+        if index >= 4 || suffix.is_empty() {
+            return Some("");
+        }
+        let common = suffix
+            .chars()
+            .zip(other.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum::<usize>();
+        suffix = &suffix[..common];
+    }
+    Some(suffix)
 }
 
 /// The kind of an in-scope identifier. Mirrors the shared scope-walk's
@@ -188,6 +258,47 @@ pub struct ScopeCandidate {
     pub detail: Option<String>,
 }
 
+/// Keep a callable's label and ranges together through lexical shadowing.
+/// Only the public scope and menu projections need plain text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SignatureDetail {
+    Text(String),
+    Callable(Arc<RenderedSignature>),
+}
+
+impl SignatureDetail {
+    pub(crate) fn label(&self) -> &str {
+        match self {
+            Self::Text(text) => text,
+            Self::Callable(signature) => &signature.label,
+        }
+    }
+
+    fn into_label(self) -> String {
+        match self {
+            Self::Text(text) => text,
+            Self::Callable(signature) => signature.label.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ScopedBinding {
+    label: String,
+    kind: ScopeKind,
+    detail: Option<SignatureDetail>,
+}
+
+impl ScopedBinding {
+    fn into_candidate(self) -> ScopeCandidate {
+        ScopeCandidate {
+            label: self.label,
+            kind: self.kind,
+            detail: self.detail.map(SignatureDetail::into_label),
+        }
+    }
+}
+
 /// The source of in-scope identifier candidates for an expression-shaped
 /// completion position — the completion feature draws source (2), the
 /// identifiers in scope, through this seam, never against a concrete
@@ -202,6 +313,11 @@ pub trait ScopeProvider {
     /// Complete one expression, retaining its parser-owned replacement range.
     fn completion(&self, expr: &str, cursor: usize) -> Completion {
         scope_completion(self, expr, cursor)
+    }
+
+    /// A bare prompt can also introduce declarations or a binding.
+    fn prompt_completion(&self, input: &str, cursor: usize) -> Completion {
+        self.completion(input, cursor)
     }
 }
 
@@ -260,6 +376,13 @@ pub struct AstScopeProvider<'a> {
 /// Session scope uses the current module and the same lexical input walk.
 pub type SessionScopeProvider<'a> = AstScopeProvider<'a>;
 
+/// A signature hint looks up an existing callee even if its temporary
+/// argument placeholder would rule it out as an insertion candidate.
+enum ScopeQuery {
+    Lookup,
+    Completion,
+}
+
 impl<'a> AstScopeProvider<'a> {
     /// A provider over `names`, walking against its
     /// [`NameSet::current_module_src`] when a module is loaded.
@@ -270,11 +393,53 @@ impl<'a> AstScopeProvider<'a> {
 
 impl ScopeProvider for AstScopeProvider<'_> {
     fn in_scope(&self, expr: &str, cursor: usize) -> Vec<ScopeCandidate> {
-        self.context_scope(expr, cursor).1
+        self.context_scope(expr, cursor, false, ScopeQuery::Lookup)
+            .1
+            .into_iter()
+            .map(ScopedBinding::into_candidate)
+            .collect()
     }
 
     fn completion(&self, expr: &str, cursor: usize) -> Completion {
-        let (probe, candidates, block_label, comptime_literals) = self.context_scope(expr, cursor);
+        self.complete_fragment(expr, cursor, false)
+    }
+
+    fn prompt_completion(&self, input: &str, cursor: usize) -> Completion {
+        self.complete_fragment(input, cursor, true)
+    }
+}
+
+impl AstScopeProvider<'_> {
+    #[cfg(feature = "repl")]
+    fn prompt_scope(&self, input: &str, cursor: usize) -> Vec<ScopedBinding> {
+        self.context_scope(input, cursor, true, ScopeQuery::Lookup)
+            .1
+    }
+
+    #[cfg(feature = "repl")]
+    pub(crate) fn call_signature(
+        &self,
+        input: &str,
+        head: &crate::ast::PathSegment,
+        prompt: bool,
+    ) -> Option<Arc<RenderedSignature>> {
+        let cursor = head.span.end as usize;
+        let scope = if prompt {
+            self.prompt_scope(input, cursor)
+        } else {
+            self.context_scope(input, cursor, false, ScopeQuery::Lookup)
+                .1
+        };
+        let callee = scope.into_iter().find(|item| item.label == head.name)?;
+        match (callee.kind, callee.detail) {
+            (ScopeKind::Function, Some(SignatureDetail::Callable(signature))) => Some(signature),
+            _ => None,
+        }
+    }
+
+    fn complete_fragment(&self, expr: &str, cursor: usize, prompt: bool) -> Completion {
+        let (probe, candidates, block_label, comptime_literals) =
+            self.context_scope(expr, cursor, prompt, ScopeQuery::Completion);
         let Some(context) = probe
             .facts
             .cursor
@@ -313,6 +478,7 @@ impl ScopeProvider for AstScopeProvider<'_> {
                     description: Some(
                         candidate
                             .detail
+                            .map(SignatureDetail::into_label)
                             .unwrap_or_else(|| candidate.kind.description().to_owned()),
                     ),
                     match_indices: fm.indices,
@@ -402,121 +568,157 @@ impl AstScopeProvider<'_> {
         &self,
         expr: &'a str,
         cursor: usize,
+        prompt: bool,
+        query: ScopeQuery,
     ) -> (
         crate::pass::parser::ToolingProbe<'a>,
-        Vec<ScopeCandidate>,
+        Vec<ScopedBinding>,
         Option<String>,
         &'static [&'static str],
     ) {
         use crate::pass::parser::{CursorSlot, probe_tooling};
-        let module = self
-            .names
-            .current_module_src
-            .as_deref()
-            .and_then(|source| crate::pass::parser::parse_module_file_lazy(source).ok());
+        // Interactive imports are in the current snapshot, even when
+        // the saved file contains no imports at all.
+        let parsed;
+        let module = if let Some(module) = self.names.expression_module.as_deref() {
+            Some(module)
+        } else {
+            parsed = self
+                .names
+                .current_module_src
+                .as_deref()
+                .and_then(|source| crate::pass::parser::parse_module_file_lazy(source).ok());
+            parsed.as_ref().map(|file| &file.module)
+        };
         let fallback_context = self
             .names
             .expression_parse_context
             .is_none()
-            .then(|| {
-                module
-                    .as_ref()
-                    .and_then(|module| expression_parse_context(&module.module).ok())
-            })
+            .then(|| module.and_then(|module| expression_parse_context(module).ok()))
             .flatten();
-        let probe = probe_tooling(
-            expr,
-            None,
-            Some(cursor as u32),
-            self.names
-                .expression_parse_context
-                .as_deref()
-                .or(fallback_context.as_ref()),
-        );
-        let mut candidates: Vec<_> = crate::scope_walk::tooling_candidates(&probe)
-            .into_iter()
-            .map(scope_candidate_from_walk)
-            .collect();
+        let context = self
+            .names
+            .expression_parse_context
+            .as_deref()
+            .or(fallback_context.as_ref());
+        let probe = if prompt {
+            crate::pass::parser::probe_prompt(expr, Some(cursor as u32), context)
+        } else {
+            probe_tooling(expr, None, Some(cursor as u32), context)
+        };
+        let entries = crate::scope_walk::tooling_candidates(&probe);
+        let rejected =
+            |providers: &[&crate::ast::Module],
+             qualified: &[crate::scope_walk::QualifiedCandidate]| {
+                if matches!(query, ScopeQuery::Lookup) {
+                    return std::collections::HashSet::new();
+                }
+                crate::lsp::completion::prompt_ufcs_rejections(
+                    &probe,
+                    module,
+                    &|name| self.names.expression_provider(name),
+                    &self.names.expression_values,
+                    &entries,
+                    providers,
+                    qualified,
+                )
+            };
+        let mut candidates = Vec::new();
         if let Some(context) = &probe.facts.cursor
             && let Some(path) = &context.path
             && probe.facts.suppression.is_none()
-            && let Some(module) = &module
-            && crate::scope_walk::tooling_path_allowed(&probe, Some(&module.module))
+            && let Some(module) = module
+            && crate::scope_walk::tooling_path_allowed(&probe, Some(module))
         {
             let (providers, _) = crate::scope_walk::qualified_providers(
-                &module.module,
+                module,
                 &path.prefix,
                 context.slot,
-                |name| {
-                    let source = self.names.expression_provider_sources.get(name)?;
-                    let parsed = crate::pass::parser::parse_module_file_lazy(source).ok()?;
-                    (parsed.module.path.segments.join("/") == name).then_some(((), parsed.module))
-                },
+                |name| Some(((), self.names.expression_provider(name)?)),
             );
             let modules: Vec<_> = providers.values().map(|(_, module)| module).collect();
-            candidates.extend(
-                crate::scope_walk::qualified_candidates(
-                    &module.module,
-                    &path.prefix,
-                    context.slot,
-                    &modules,
-                )
-                .into_iter()
-                .map(|candidate| ScopeCandidate {
-                    label: candidate.label.clone(),
-                    kind: scope_kind_from_walk(candidate.kind),
-                    detail: self
-                        .names
-                        .signatures
-                        .get(&(candidate.owner.clone(), candidate.label.clone()))
-                        .and_then(Clone::clone)
-                        .or(candidate.detail),
-                }),
-            );
-        }
-        if let Some(context) = &probe.facts.cursor
-            && probe.facts.suppression.is_none()
-            && context.path.is_none()
-            && matches!(
+            let qualified = crate::scope_walk::qualified_candidates(
+                module,
+                &path.prefix,
                 context.slot,
-                CursorSlot::Value | CursorSlot::Type | CursorSlot::Capture
-            )
-        {
-            let fallback_bindings;
-            let bindings = if let Some(bindings) = &self.names.expression_bindings {
-                bindings.as_ref()
-            } else {
-                fallback_bindings = module
-                    .as_ref()
-                    .map(|module| {
-                        let mut bindings =
-                            crate::scope_walk::in_scope_candidates(&module.module, u32::MAX);
-                        bindings
-                            .extend(crate::scope_walk::type_candidates(&module.module, u32::MAX));
-                        bindings
-                            .into_iter()
-                            .map(scope_candidate_from_walk)
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                &fallback_bindings
-            };
-            candidates.extend(
-                bindings
-                    .iter()
-                    .filter(|candidate| match context.slot {
-                        CursorSlot::Value => {
-                            !matches!(candidate.kind, ScopeKind::Type | ScopeKind::TypeParameter)
-                        }
-                        CursorSlot::Type => matches!(
-                            candidate.kind,
-                            ScopeKind::Type | ScopeKind::TypeParameter | ScopeKind::Module
-                        ),
-                        CursorSlot::Capture => true,
-                        _ => unreachable!("only identifier contexts have outer bindings"),
-                    })
-                    .cloned(),
+                &modules,
             );
+            let rejected = rejected(&modules, &qualified);
+            candidates.extend(
+                qualified
+                    .into_iter()
+                    .filter(|candidate| !rejected.contains(&candidate.label))
+                    .map(|candidate| {
+                        let detail = candidate
+                            .declaration_name()
+                            .and_then(|name| {
+                                let owner = if self.names.scratch_owner.as_ref()
+                                    == Some(&candidate.owner)
+                                {
+                                    "__scratch__"
+                                } else {
+                                    &candidate.owner
+                                };
+                                self.names
+                                    .signatures
+                                    .get(&(owner.to_owned(), name.to_owned()))
+                                    .and_then(Clone::clone)
+                            })
+                            .or_else(|| candidate.detail.map(SignatureDetail::Text));
+                        ScopedBinding {
+                            label: candidate.label,
+                            kind: scope_kind_from_walk(candidate.kind),
+                            detail,
+                        }
+                    }),
+            );
+        } else {
+            let rejected = rejected(&[], &[]);
+            candidates.extend(entries.into_iter().map(scope_candidate_from_walk));
+            if let Some(context) = &probe.facts.cursor
+                && probe.facts.suppression.is_none()
+                && context.path.is_none()
+                && matches!(
+                    context.slot,
+                    CursorSlot::Value | CursorSlot::Type | CursorSlot::Capture
+                )
+            {
+                let fallback_bindings;
+                let bindings = if let Some(bindings) = &self.names.expression_bindings {
+                    bindings.as_ref()
+                } else {
+                    fallback_bindings = module
+                        .map(|module| {
+                            let mut bindings =
+                                crate::scope_walk::in_scope_candidates(module, u32::MAX);
+                            bindings.extend(crate::scope_walk::type_candidates(module, u32::MAX));
+                            bindings
+                                .into_iter()
+                                .map(scope_candidate_from_walk)
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    &fallback_bindings
+                };
+                candidates.extend(
+                    bindings
+                        .iter()
+                        .filter(|candidate| match context.slot {
+                            CursorSlot::Value => !matches!(
+                                candidate.kind,
+                                ScopeKind::Type | ScopeKind::TypeParameter
+                            ),
+                            CursorSlot::Type => matches!(
+                                candidate.kind,
+                                ScopeKind::Type | ScopeKind::TypeParameter | ScopeKind::Module
+                            ),
+                            CursorSlot::Capture => true,
+                            _ => unreachable!("only identifier contexts have outer bindings"),
+                        })
+                        .cloned(),
+                );
+            }
+            candidates.retain(|candidate| !rejected.contains(&candidate.label));
         }
         let mut seen = std::collections::HashSet::new();
         candidates.retain(|candidate| seen.insert(candidate.label.clone()));
@@ -530,26 +732,19 @@ impl AstScopeProvider<'_> {
             let crate::pass::parser::BlockCursorRegion::Label(index) = fact.region else {
                 return None;
             };
-            let module = &module.as_ref()?.module;
+            let module = module?;
             let header = crate::scope_walk::selected_block_header(
                 module,
                 fact.head.as_str(),
                 u32::MAX,
-                |name| {
-                    let source = self.names.expression_provider_sources.get(name)?;
-                    let parsed = crate::pass::parser::parse_module_file_lazy(source).ok()?;
-                    (parsed.module.path.segments.join("/") == name).then_some(parsed.module)
-                },
+                |name| self.names.expression_provider(name),
             )?;
             if !header.matches_prefix(&fact.labels) {
                 return None;
             }
             header.blocks.get(index)?.1.clone()
         })();
-        let comptime_literals = crate::scope_walk::tooling_comptime_literals(
-            &probe,
-            module.as_ref().map(|module| &module.module),
-        );
+        let comptime_literals = crate::scope_walk::tooling_comptime_literals(&probe, module);
         (probe, candidates, block_label, comptime_literals)
     }
 }
@@ -565,10 +760,10 @@ fn language_match(query: &str, target: &str) -> Option<FuzzyMatch> {
     fuzzy_match(query, target)
 }
 
-/// Map a scope-walk candidate onto the seam's [`ScopeCandidate`] shape.
+/// Keep the scope walk's lexical order while attaching declaration detail.
 /// The kinds correspond 1:1.
-fn scope_candidate_from_walk(candidate: crate::scope_walk::Candidate) -> ScopeCandidate {
-    ScopeCandidate {
+fn scope_candidate_from_walk(candidate: crate::scope_walk::Candidate) -> ScopedBinding {
+    ScopedBinding {
         label: candidate.label,
         kind: scope_kind_from_walk(candidate.kind),
         detail: None,
@@ -684,8 +879,7 @@ pub struct ModuleEntry {
     pub is_loaded: bool,
 }
 
-/// One declared item — a [`CompletionShape::NameOrFqn`] candidate. Both
-/// the bare `short_name` and the `fqn` are offered.
+/// One declared item. Its local spelling depends on the current imports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemEntry {
     /// The item's short (un-qualified) name.
@@ -719,11 +913,29 @@ pub struct BuiltinEntry {
     pub module: crate::builtin_docs::BuiltinModule,
 }
 
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct SelectorScope {
+    current: Option<String>,
+    loaded_modules: BTreeSet<String>,
+    /// Provider, source selector and the local spellings introduced for it.
+    imports: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+    /// Expression aliases by declaration, after exact FQNs have taken priority.
+    value_aliases: BTreeMap<String, Vec<String>>,
+    definitions: BTreeSet<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NameLookup {
+    Declaration,
+    Value,
+    AllProviders,
+}
+
 /// The completion name set: the structured catalogue of everything the
 /// REPL can offer in a command-argument position, split by what each
-/// command shape consumes. The terminal front end rebuilds it after each
-/// state-changing command; the browser wrapper rebuilds it per
-/// completion request.
+/// command shape consumes. The terminal refreshes it when a command
+/// changes the session. The browser builds it on demand and reuses it
+/// until a command replaces the session snapshot.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct NameSet {
     /// Every module the package defines, loaded or not — the
@@ -734,11 +946,10 @@ pub struct NameSet {
     pub items: Vec<ItemEntry>,
     /// Every loaded module's operator bindings.
     pub operators: Vec<OperatorEntry>,
-    /// Explicit module aliases in the current module, used only for query spelling.
+    /// Declaration selectors accept aliases unless an exact module path wins.
     pub(crate) aliases: std::collections::BTreeMap<String, String>,
-    /// Exact provider/selector pairs admitted by the current module's declarations
-    /// and selective imports. `None` is an unscoped standalone catalogue.
-    pub(crate) selector_scope: Option<std::collections::BTreeSet<(String, String)>>,
+    /// `None` is an unscoped standalone catalogue.
+    pub(crate) selector_scope: Option<SelectorScope>,
     /// Compiler-provided names brought in by builtin module imports.
     pub builtins: Vec<BuiltinEntry>,
     /// The current module's source text, when the session has one — the
@@ -754,14 +965,25 @@ pub struct NameSet {
     pub(crate) expression_parse_context: Option<Arc<ExpressionParseContext>>,
     /// Current lexical module bindings with import kind and visibility resolved
     /// against the session's exact loaded providers.
-    pub(crate) expression_bindings: Option<Arc<[ScopeCandidate]>>,
-    pub(crate) signatures: std::collections::BTreeMap<(String, String), Option<String>>,
+    pub(crate) expression_bindings: Option<Arc<[ScopedBinding]>>,
+    /// Prompt values keep their checked type when a module-level function
+    /// holds the initializer on their behalf.
+    pub(crate) expression_values: crate::lsp::completion::PromptValueTypes,
+    pub(crate) signatures: std::collections::BTreeMap<(String, String), Option<SignatureDetail>>,
+    /// Internal owner of the prompt's public scratch label.
+    pub(crate) scratch_owner: Option<String>,
     /// Exact loaded source snapshots reachable through current-module imports.
     pub(crate) expression_provider_sources: std::collections::BTreeMap<String, Arc<str>>,
     pub(crate) expression_operators: Option<Arc<[crate::ast::OperatorGrammar]>>,
 }
 
 impl NameSet {
+    pub(crate) fn expression_provider(&self, name: &str) -> Option<crate::ast::Module> {
+        let source = self.expression_provider_sources.get(name)?;
+        let parsed = crate::pass::parser::parse_module_file_lazy(source).ok()?;
+        (parsed.module.path.segments.join("/") == name).then_some(parsed.module)
+    }
+
     /// The completion name set for `session`: every package-defined
     /// module (loaded or not, with counts + loaded status) plus each
     /// loaded module's items, operator bindings, the builtin names its
@@ -770,13 +992,45 @@ impl NameSet {
     pub fn from_session(session: &Session) -> NameSet {
         let loaded_paths: std::collections::BTreeSet<&str> = session.loaded_paths().collect();
 
+        // The editor sees the file and the user's declarations together.
+        // Keep the private imports and functions generated to check prompt
+        // bindings out of suggestions, signature hints and highlighting.
+        let extended = session.helpers().and_then(|local| {
+            let mut active = session.module(session.current()?)?.clone();
+            let declarations = local
+                .original_scratch
+                .as_ref()
+                .unwrap_or(&local.module(local.current()?)?.module);
+            active
+                .module
+                .items
+                .extend(declarations.items.iter().cloned());
+            Some(active)
+        });
+        let lookup = |path: &str| {
+            extended
+                .as_ref()
+                .filter(|m| m.path == path)
+                .or_else(|| session.module(path))
+        };
+        let binding = |path: &str, name: &str| {
+            session.binding(path, name).or_else(|| {
+                let local = session.helpers()?;
+                if Some(path) == session.current() {
+                    local.binding(local.current()?, name)
+                } else {
+                    None
+                }
+            })
+        };
+
         let modules: Vec<ModuleEntry> = session
             .package_module_paths()
             .into_iter()
             .filter(|path| !session.is_scratch(path))
             .map(|path| {
                 let is_loaded = loaded_paths.contains(path.as_str());
-                let (item_count, import_count) = match session.module(&path) {
+                let (item_count, import_count) = match lookup(&path) {
                     Some(m) => (m.module.items.len(), m.module.imports.len()),
                     None => (0, 0),
                 };
@@ -795,10 +1049,10 @@ impl NameSet {
         let mut imports_intrinsics = false;
         let mut imports_comptime = false;
         for m in session.modules_in_load_order() {
+            let m = lookup(&m.path).expect("loaded module");
             for entry in crate::doc_entry::documented_items_module(&m.module) {
-                let Some(signature) = session
-                    .binding(&m.path, entry.name())
-                    .map(|v| v.signature.clone())
+                let Some(signature) = binding(&m.path, entry.name())
+                    .map(|v| SignatureDetail::Text(v.signature.clone()))
                     .or_else(|| inspection_signature(&entry))
                 else {
                     continue;
@@ -814,7 +1068,7 @@ impl NameSet {
             }
             for item in &m.module.items {
                 if let crate::ast::Item::FnDef(f) = item
-                    && session.binding(&m.path, &f.name).is_some()
+                    && binding(&m.path, &f.name).is_some()
                 {
                     items.push(ItemEntry {
                         short_name: f.name.clone(),
@@ -868,7 +1122,10 @@ impl NameSet {
         }
 
         let current_module_src = session.current().and_then(|current| {
-            let entry = session.module(current)?;
+            let entry = lookup(current)?;
+            if extended.is_some() {
+                return Some(crate::pretty::pretty_module(&entry.module));
+            }
             if session.is_scratch(current)
                 && let Some(original) = &session.original_scratch
             {
@@ -877,21 +1134,21 @@ impl NameSet {
             session.source_of(&entry.file_path).map(str::to_owned)
         });
         let expression_parse_context = session.current().and_then(|current| {
-            let module = &session.module(current)?.module;
+            let module = &lookup(current)?.module;
             expression_parse_context(module).ok().map(Arc::new)
         });
         let expression_module = session
             .current()
-            .and_then(|current| Some(Arc::new(session.module(current)?.module.clone())));
+            .and_then(|current| Some(Arc::new(lookup(current)?.module.clone())));
         let expression_operators = session.current().and_then(|current| {
-            let module = &session.module(current)?.module;
+            let module = &lookup(current)?.module;
             Some(Arc::from(crate::scope_walk::expression_operators(
                 module,
                 u32::MAX,
             )))
         });
         let expression_bindings = session.current().and_then(|current| {
-            let module = &session.module(current)?.module;
+            let module = &lookup(current)?.module;
             let mut bindings = crate::scope_walk::in_scope_candidates(module, u32::MAX);
             bindings.extend(crate::scope_walk::type_candidates(module, u32::MAX));
             let bindings: Vec<_> = bindings
@@ -901,7 +1158,7 @@ impl NameSet {
                         provider, source, ..
                     } = &candidate.origin
                     {
-                        let provider = &session.module(provider)?.module;
+                        let provider = &lookup(provider)?.module;
                         let mut entries = crate::doc_entry::documented_items_module(provider)
                             .into_iter()
                             .filter(|entry| entry.name() == source);
@@ -918,7 +1175,7 @@ impl NameSet {
                     if matches!(
                         candidate.origin,
                         crate::scope_walk::CandidateOrigin::Declaration(_)
-                    ) && session.binding(current, &candidate.label).is_some()
+                    ) && binding(current, &candidate.label).is_some()
                     {
                         candidate.kind = crate::scope_walk::CandidateKind::Variable;
                     }
@@ -943,6 +1200,38 @@ impl NameSet {
                 .collect();
             Some(Arc::from(bindings))
         });
+        let mut expression_values = crate::lsp::completion::PromptValueTypes::new();
+        let mut record_values = |scope: &Session, owner: &str| {
+            let Some(key) = scope.scratch_key() else {
+                return;
+            };
+            let Some(loaded) = scope.module(key) else {
+                return;
+            };
+            for item in &loaded.module.items {
+                if let crate::ast::Item::FnDef(f) = item
+                    && scope.binding(key, &f.name).is_some()
+                {
+                    let ty = crate::pass::resolve::qualify_contract_type_in_module(
+                        &f.ret,
+                        &loaded.module,
+                        &Default::default(),
+                    );
+                    expression_values
+                        .entry(owner.to_owned())
+                        .or_default()
+                        .insert(f.name.clone(), ty);
+                }
+            }
+        };
+        if let Some(key) = session.scratch_key() {
+            record_values(session, key);
+        }
+        if let Some(local) = session.helpers()
+            && let Some(current) = session.current()
+        {
+            record_values(local, current);
+        }
         let mut expression_provider_sources = std::collections::BTreeMap::new();
         let mut pending = session
             .current()
@@ -954,7 +1243,7 @@ impl NameSet {
             if !visited.insert(path.clone()) {
                 continue;
             }
-            let Some(loaded) = session.module(&path) else {
+            let Some(loaded) = lookup(&path) else {
                 continue;
             };
             for import in &loaded.module.imports {
@@ -968,37 +1257,97 @@ impl NameSet {
                     _ => {}
                 }
             }
+            // The checked inspection snapshot makes private scratch
+            // declarations visible through the temporary import, without
+            // exposing generated initializers.
+            let provider = if session.is_scratch(&path) {
+                session.expression_scope()
+            } else {
+                session
+            };
             if session.current() != Some(path.as_str())
-                && let Some(source) = session.source_of(&loaded.file_path)
+                && let Some(source) = provider.source_of(&loaded.file_path)
             {
                 expression_provider_sources.insert(path, Arc::from(source));
             }
         }
 
         let mut aliases = std::collections::BTreeMap::new();
-        let mut selector_scope = std::collections::BTreeSet::new();
-        if let Some(current) = session.current().and_then(|path| session.module(path)) {
-            for op in &operators {
-                if op.source_module == session.module_label(&current.path) {
-                    selector_scope.insert((op.source_module.clone(), op.grammar.clone()));
-                }
+        let mut selector_scope = SelectorScope {
+            loaded_modules: loaded_paths
+                .iter()
+                .map(|path| session.module_label(path).to_owned())
+                .collect(),
+            ..SelectorScope::default()
+        };
+        if let Some(current) = session.current().and_then(lookup) {
+            selector_scope.current = Some(session.module_label(&current.path).to_owned());
+            let prompt = session
+                .helpers()
+                .or_else(|| session.is_scratch(&current.path).then_some(session));
+            if let Some(local) = prompt.and_then(|s| s.module(s.current()?)) {
+                selector_scope.definitions.extend(
+                    local
+                        .module
+                        .items
+                        .iter()
+                        .flat_map(super::scratch::declared_names)
+                        .filter(|name| !name.contains(char::is_whitespace)),
+                );
             }
+            let exact: BTreeSet<_> = items.iter().map(|it| it.fqn.as_str()).collect();
             for import in &current.module.imports {
                 match &import.kind {
                     crate::ast::ImportKind::Qualified { path, alias, .. } => {
-                        aliases.insert(
-                            alias.clone(),
-                            session.module_label(&path.segments.join("/")).to_owned(),
-                        );
+                        let key = path.segments.join("/");
+                        let owner = session.module_label(&key);
+                        if !selector_scope.loaded_modules.contains(alias) {
+                            aliases.insert(alias.clone(), owner.to_owned());
+                        }
+                        // Unlike declaration queries, :t and :pure fall back to
+                        // the ordinary expression scope when no exact item exists.
+                        let Some(provider) = session
+                            .expression_scope()
+                            .module(&key)
+                            .or_else(|| lookup(&key))
+                        else {
+                            continue;
+                        };
+                        for value in crate::scope_walk::qualified_candidates(
+                            &current.module,
+                            &[crate::ast::PathSegment::new(alias.clone(), import.span)],
+                            crate::pass::parser::CursorSlot::Value,
+                            &[&provider.module],
+                        ) {
+                            let label = format!("{alias}.{}", value.label);
+                            if !exact.contains(label.as_str()) {
+                                selector_scope
+                                    .value_aliases
+                                    .entry(format!("{owner}.{}", value.label))
+                                    .or_default()
+                                    .push(label);
+                            }
+                        }
                     }
                     crate::ast::ImportKind::Selective { from, items } => {
+                        let provider = session.module_label(&from.segments.join("/")).to_owned();
+                        let selectors = selector_scope.imports.entry(provider).or_default();
                         for item in items {
-                            if matches!(item, crate::ast::ImportItem::OperatorPattern { .. }) {
-                                selector_scope.insert((
-                                    from.segments.join("/"),
-                                    super::commands::selector_name(item),
-                                ));
-                            }
+                            let local = match item {
+                                crate::ast::ImportItem::Name { .. } => {
+                                    item.as_local_name().unwrap().to_owned()
+                                }
+                                crate::ast::ImportItem::OperatorPattern {
+                                    grammar, alias, ..
+                                } => alias
+                                    .as_ref()
+                                    .map_or(grammar, |alias| &alias.local)
+                                    .render(),
+                            };
+                            selectors
+                                .entry(super::commands::selector_name(item))
+                                .or_default()
+                                .insert(local);
                         }
                     }
                     _ => {}
@@ -1016,7 +1365,9 @@ impl NameSet {
             expression_module,
             expression_parse_context,
             expression_bindings,
+            expression_values,
             signatures,
+            scratch_owner: session.scratch_key().map(str::to_owned),
             expression_provider_sources,
             expression_operators,
         }
@@ -1052,43 +1403,72 @@ impl NameSet {
         rank(scored)
     }
 
+    /// `:which` searches declarations by their original spelling. The
+    /// other views resolve a short name in the current module.
+    fn short_selectors<'a>(
+        &'a self,
+        owner: &str,
+        source: &'a str,
+        global: bool,
+    ) -> impl Iterator<Item = &'a str> {
+        let scope = self.selector_scope.as_ref().filter(|_| !global);
+        let declared = scope.is_none_or(|scope| scope.current.as_deref() == Some(owner));
+        let imported = scope.and_then(|scope| scope.imports.get(owner)?.get(source));
+        declared
+            .then_some(source)
+            .into_iter()
+            .chain(imported.into_iter().flatten().map(String::as_str))
+    }
+
     /// Name / FQN candidates fuzzy-matching `query`, sorted best match
     /// first — the `:t` / `:pure` pool. Operators are **not**
     /// included.
     fn name_candidates(&self, query: &str) -> Vec<Candidate> {
-        rank(self.name_scored(query))
+        rank(self.name_scored(query, NameLookup::Value))
     }
 
     /// The scored (unsorted) name / FQN candidates — shared with the
     /// operator- and builtin-aware pools, which append their extra
     /// candidates before the single final sort so the kinds interleave
     /// by score rather than trailing as separate blocks.
-    fn name_scored(&self, query: &str) -> Vec<ScoredCandidate> {
+    fn name_scored(&self, query: &str, lookup: NameLookup) -> Vec<ScoredCandidate> {
         let mut scored: Vec<ScoredCandidate> = Vec::new();
         for it in &self.items {
             let desc = self
                 .signatures
                 .get(&(it.source_module.clone(), it.short_name.clone()))
                 .and_then(|value| value.as_ref())
-                .map_or_else(|| kind_label(it.kind, it.vis_pub).to_owned(), Clone::clone);
+                .map_or_else(
+                    || kind_label(it.kind, it.vis_pub).to_owned(),
+                    |signature| signature.label().to_owned(),
+                );
             let desc = format!("{desc} — {}", it.source_module);
-            if let Some(fm) = fuzzy_match(query, &it.short_name) {
-                scored.push(ScoredCandidate {
-                    score: fm.score,
-                    candidate: Candidate {
-                        label: it.short_name.clone(),
-                        kind: CandidateKind::Item(it.kind),
-                        description: Some(desc.clone()),
-                        match_indices: fm.indices,
-                    },
-                });
-            }
-            for label in std::iter::once(it.fqn.clone()).chain(
-                self.aliases
-                    .iter()
-                    .filter(|(_, provider)| *provider == &it.source_module)
-                    .map(|(alias, _)| format!("{alias}.{}", it.short_name)),
-            ) {
+            let values = self
+                .selector_scope
+                .as_ref()
+                .filter(|_| lookup == NameLookup::Value);
+            for label in self
+                .short_selectors(
+                    &it.source_module,
+                    &it.short_name,
+                    lookup == NameLookup::AllProviders,
+                )
+                .map(str::to_owned)
+                .chain(std::iter::once(it.fqn.clone()))
+                .chain(
+                    self.aliases
+                        .iter()
+                        .filter(|(_, provider)| values.is_none() && *provider == &it.source_module)
+                        .map(|(alias, _)| format!("{alias}.{}", it.short_name)),
+                )
+                .chain(
+                    values
+                        .and_then(|scope| scope.value_aliases.get(&it.fqn))
+                        .into_iter()
+                        .flatten()
+                        .cloned(),
+                )
+            {
                 if let Some(fm) = fuzzy_match(query, &label) {
                     scored.push(ScoredCandidate {
                         score: fm.score,
@@ -1108,16 +1488,56 @@ impl NameSet {
     /// Name / FQN / operator candidates for `:signature` / `:source`,
     /// sorted best match first.
     fn name_fqn_op_candidates(&self, query: &str) -> Vec<Candidate> {
-        let mut scored = self.name_scored(query);
+        let mut scored = self.name_scored(query, NameLookup::Declaration);
         scored.extend(self.operator_scored(query, false));
         rank(scored)
     }
 
     /// Name / FQN / operator / builtin candidates for `:doc`.
     fn name_fqn_op_builtin_candidates(&self, query: &str, global: bool) -> Vec<Candidate> {
-        let mut scored = self.name_scored(query);
+        let mut scored = self.name_scored(
+            query,
+            if global {
+                NameLookup::AllProviders
+            } else {
+                NameLookup::Declaration
+            },
+        );
         scored.extend(self.operator_scored(query, global));
         scored.extend(self.builtin_scored(query));
+        if global {
+            // A single insertion searches every declaring module. Showing
+            // any one signature would attribute the selection to that owner.
+            let mut seen = BTreeMap::new();
+            let mut unique: Vec<ScoredCandidate> = Vec::new();
+            for item in scored {
+                match seen.entry(item.candidate.label.clone()) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(unique.len());
+                        unique.push(item);
+                    }
+                    std::collections::btree_map::Entry::Occupied(entry) => {
+                        let candidate = &mut unique[*entry.get()].candidate;
+                        candidate.kind = CandidateKind::Declaration;
+                        candidate.description = Some("declared by several modules".to_owned());
+                    }
+                }
+            }
+            return rank(unique);
+        }
+        // :doc resolves a loaded module or its alias before a declaration.
+        if let Some(scope) = &self.selector_scope {
+            for item in &mut scored {
+                let label = &item.candidate.label;
+                if scope.loaded_modules.contains(label) || self.aliases.contains_key(label) {
+                    item.candidate.kind = CandidateKind::Module;
+                    item.candidate.description = Some(format!(
+                        "module {}",
+                        self.aliases.get(label).unwrap_or(label)
+                    ));
+                }
+            }
+        }
         rank(scored)
     }
 
@@ -1134,13 +1554,10 @@ impl NameSet {
                     .filter(|(_, provider)| *provider == &op.source_module)
                     .map(|(alias, _)| super::commands::qualified_selector(alias, &op.grammar)),
             );
-            if global
-                || self.selector_scope.as_ref().is_none_or(|scope| {
-                    scope.contains(&(op.source_module.clone(), op.grammar.clone()))
-                })
-            {
-                labels.push(op.grammar.clone());
-            }
+            labels.extend(
+                self.short_selectors(&op.source_module, &op.grammar, global)
+                    .map(str::to_owned),
+            );
             for label in labels {
                 if let Some(fm) = fuzzy_match(query, &label) {
                     let desc = op.signature.clone();
@@ -1157,6 +1574,41 @@ impl NameSet {
             }
         }
         scored
+    }
+
+    fn prompt_definitions(&self, word: &str, before: &str, after: &str) -> Vec<Candidate> {
+        if before.is_empty() && word.starts_with('-') && "-r".starts_with(word) {
+            return vec![Candidate {
+                label: "-r".to_owned(),
+                kind: CandidateKind::Flag,
+                description: Some("also remove dependent definitions".to_owned()),
+                match_indices: Vec::new(),
+            }];
+        }
+        let Some(scope) = &self.selector_scope else {
+            return Vec::new();
+        };
+        if !matches!(before, "" | "-r") || !after.is_empty() {
+            return Vec::new();
+        }
+        rank(
+            scope
+                .definitions
+                .iter()
+                .filter_map(|name| {
+                    let matched = fuzzy_match(word, name)?;
+                    Some(ScoredCandidate {
+                        score: matched.score,
+                        candidate: Candidate {
+                            label: name.clone(),
+                            kind: CandidateKind::Declaration,
+                            description: Some("prompt definition".to_owned()),
+                            match_indices: matched.indices,
+                        },
+                    })
+                })
+                .collect(),
+        )
     }
 
     fn builtin_scored(&self, query: &str) -> Vec<ScoredCandidate> {
@@ -1191,12 +1643,16 @@ fn builtin_completion_label(module: crate::builtin_docs::BuiltinModule) -> &'sta
     }
 }
 
-fn inspection_signature(entry: &crate::doc_entry::DocEntry<'_>) -> Option<String> {
+fn inspection_signature(entry: &crate::doc_entry::DocEntry<'_>) -> Option<SignatureDetail> {
     use crate::doc_entry::DocEntry;
-    match entry {
-        DocEntry::Fn(def) => Some(crate::pretty::pretty_fn_signature(def)),
-        DocEntry::RecFn(def) => Some(crate::pretty::pretty_rec_fn_signature(def)),
-        DocEntry::Macro(def) => Some(format!(
+    use crate::lsp::signature_help::{source_function_label, source_host_label};
+    use SignatureDetail::{Callable, Text};
+
+    Some(match entry {
+        DocEntry::Fn(def) => Callable(Arc::new(source_function_label(def))),
+        DocEntry::RecFn(def) => Callable(Arc::new(source_function_label(def))),
+        DocEntry::HostFn(def) => Callable(Arc::new(source_host_label(def))),
+        DocEntry::Macro(def) => Text(format!(
             "macro {}: {}",
             def.name,
             crate::pretty::pretty_type(&def.call_ty)
@@ -1204,9 +1660,9 @@ fn inspection_signature(entry: &crate::doc_entry::DocEntry<'_>) -> Option<String
         DocEntry::TypeAlias(_, Some(_))
         | DocEntry::Newtype(_, Some(_))
         | DocEntry::Labels(..)
-        | DocEntry::LabelNominal { .. } => None,
-        _ => Some(entry.signature()),
-    }
+        | DocEntry::LabelNominal { .. } => return None,
+        _ => Text(entry.signature()),
+    })
 }
 
 /// Classify one Surface item into the structured completion entries it
@@ -1466,9 +1922,8 @@ fn rank(mut scored: Vec<ScoredCandidate>) -> Vec<Candidate> {
 /// the cursor's word is the first on the line.
 pub(crate) fn word_start(line: &str, pos: usize) -> usize {
     line[..pos]
-        .rfind(char::is_whitespace)
-        .map(|i| i + 1)
-        .unwrap_or(0)
+        .rsplit_once(char::is_whitespace)
+        .map_or(0, |(_, word)| pos - word.len())
 }
 
 /// The first whitespace-delimited token on `line`, with any leading `:`
@@ -1507,15 +1962,39 @@ fn command_candidates_ranked(word: &str) -> Vec<Candidate> {
     rank(scored)
 }
 
-/// The [`CompletionShape`] an argument-position word on `line` completes
-/// to — the shared shape lookup the completer and the hinter both
-/// consult so neither offers a candidate set the other wouldn't.
-pub(crate) fn shape_for_position(line: &str) -> CompletionShape {
+fn is_declaration_selector(shape: CompletionShape) -> bool {
+    matches!(
+        shape,
+        CompletionShape::NameFqnOrOp | CompletionShape::NameFqnOpOrBuiltin
+    )
+}
+
+/// Return the argument kind and the furthest byte a replacement can
+/// touch. Even without intervening spaces, a comment ends the name.
+fn argument_completion(line: &str, pos: usize) -> (CompletionShape, usize) {
     let shape = completion_shape(canonical_name(first_token(line)));
-    if shape == CompletionShape::NameOrFqn && !may_be_bare_name(&line[expression_start(line)..]) {
-        return CompletionShape::Expression;
+    if shape != CompletionShape::NameOrFqn {
+        return (shape, line.len());
     }
-    shape
+    let start = expression_start(line);
+    let Ok((tokens, trailing)) = crate::pass::lexer::lex_with_trailing(&line[start..]) else {
+        return (CompletionShape::Expression, line.len());
+    };
+    if !may_be_bare_name(&tokens) {
+        return (CompletionShape::Expression, line.len());
+    }
+    let cursor = pos.saturating_sub(start) as u32;
+    if crate::pass::parser::lexical_suppression(&tokens, &trailing, cursor).is_some() {
+        return (CompletionShape::None, pos);
+    }
+    let mut end = cursor;
+    for token in tokens.iter().skip_while(|t| t.span.end <= cursor) {
+        if token.span.start > end {
+            break;
+        }
+        end = token.span.end;
+    }
+    (shape, start + end as usize)
 }
 
 /// Whether `canonical_command` accepts the `-v` (verbose-signature)
@@ -1546,7 +2025,7 @@ pub fn complete(names: &NameSet, scope: &dyn ScopeProvider, line: &str, pos: usi
     // reedline's `only_buffer_difference` menu can call back with an
     // empty `line` paired with the full cursor offset on a no-change
     // repaint, so `pos > line.len()` is within contract. Clamp first.
-    let pos = pos.min(line.len());
+    let pos = line.floor_char_boundary(pos.min(line.len()));
     let trimmed = line.trim_start();
 
     // An empty prompt offers the `:command` table for discovery; any
@@ -1567,17 +2046,14 @@ pub fn complete(names: &NameSet, scope: &dyn ScopeProvider, line: &str, pos: usi
     if pos <= command_end {
         let start = command_start.min(pos);
         return Completion {
-            replace: start..pos,
+            replace: start..command_end,
             candidates: command_candidates_ranked(&line[start..pos]),
         };
     }
 
     let mut word_start = word_start(line, pos);
-    let shape = shape_for_position(line);
-    let declaration = matches!(
-        shape,
-        CompletionShape::NameFqnOrOp | CompletionShape::NameFqnOpOrBuiltin
-    );
+    let (shape, limit) = argument_completion(line, pos);
+    let declaration = is_declaration_selector(shape);
     if declaration && pos > command_end {
         word_start =
             command_end + line[command_end..].len() - line[command_end..].trim_start().len();
@@ -1587,7 +2063,9 @@ pub fn complete(names: &NameSet, scope: &dyn ScopeProvider, line: &str, pos: usi
     let replace = word_start..if declaration && word_start > 0 {
         line.trim_end().len().max(pos)
     } else {
-        pos
+        line[pos..limit]
+            .find(char::is_whitespace)
+            .map_or(limit, |end| pos + end)
     };
 
     // The `-v` flag of `:ls` / `:scope`.
@@ -1604,6 +2082,11 @@ pub fn complete(names: &NameSet, scope: &dyn ScopeProvider, line: &str, pos: usi
         CompletionShape::Expression => return identifier_completion(scope, line, pos),
         CompletionShape::None => Vec::new(),
         CompletionShape::ModulePath => names.module_candidates(word),
+        CompletionShape::PromptDefinition => names.prompt_definitions(
+            word,
+            line[command_end..word_start].trim(),
+            line[replace.end..].trim(),
+        ),
         CompletionShape::NameOrFqn => names.name_candidates(word),
         CompletionShape::NameFqnOrOp => names.name_fqn_op_candidates(word),
         CompletionShape::NameFqnOpOrBuiltin => {
@@ -1623,7 +2106,11 @@ pub fn complete(names: &NameSet, scope: &dyn ScopeProvider, line: &str, pos: usi
 fn identifier_completion(scope: &dyn ScopeProvider, line: &str, pos: usize) -> Completion {
     let (expr_start, rel_cursor, _) = expression_target(line, pos);
     let expr = &line[expr_start..];
-    let mut completion = scope.completion(expr, rel_cursor);
+    let mut completion = if expr_start == 0 {
+        scope.prompt_completion(expr, rel_cursor)
+    } else {
+        scope.completion(expr, rel_cursor)
+    };
     completion.replace = completion.replace.start + expr_start..completion.replace.end + expr_start;
     completion
 }
@@ -1891,10 +2378,60 @@ mod tests {
     }
 
     #[test]
+    fn inline_suffix_uses_the_shared_prefix_and_respects_unicode() {
+        let predict = |word: &str, labels: &[&str]| {
+            Completion {
+                replace: 0..word.len(),
+                candidates: labels
+                    .iter()
+                    .map(|label| Candidate {
+                        label: (*label).to_owned(),
+                        kind: CandidateKind::Command,
+                        description: None,
+                        match_indices: Vec::new(),
+                    })
+                    .collect(),
+            }
+            .inline_suffix(word, word.len())
+            .unwrap_or_default()
+            .to_owned()
+        };
+        let input = "doc (fo";
+        assert_eq!(
+            inline_suffix(input, input.len(), 5..7, ["foo"].into_iter()),
+            None
+        );
+        assert_eq!(predict("fac", &[]), "");
+        assert_eq!(predict("fac", &["factorial", "fancy"]), "torial");
+        assert_eq!(predict("add_", &["add_i32", "add_f32"]), "");
+        assert_eq!(predict("fo", &["fold_left", "fold_right"]), "ld_");
+        assert_eq!(predict("f", &["fé", "fê"]), "");
+    }
+
+    #[test]
     fn complete_command_at_line_start() {
         let completion = run(&NameSet::default(), ":en", 3);
         assert_eq!(completion.replace, 0..3);
         assert!(completion.candidates.iter().any(|c| c.label == ":enter"));
+    }
+
+    #[test]
+    fn command_edits_replace_the_whole_word_without_eating_other_arguments() {
+        for (line, cursor, label, expected) in [
+            (":entex pkg/a", 3, ":enter", ":enter pkg/a"),
+            (":ls pkg/c -v", 8, "pkg/a", ":ls pkg/a -v"),
+            (":ls　pkg/c -v", 10, "pkg/a", ":ls　pkg/a -v"),
+            (":ls -verbose pkg/a", 5, "-v", ":ls -v pkg/a"),
+        ] {
+            let result = run(&sample_set(), line, cursor);
+            assert!(
+                result.candidates.iter().any(|item| item.label == label),
+                "{line}: {result:?}"
+            );
+            let mut edited = line.to_owned();
+            edited.replace_range(result.replace, label);
+            assert_eq!(edited, expected);
+        }
     }
 
     #[test]
@@ -1941,6 +2478,32 @@ mod tests {
         assert!(vals.iter().any(|v| v == "bar"), "got: {vals:?}");
         assert!(vals.iter().any(|v| v == "pkg/a.foo"), "got: {vals:?}");
         assert!(!vals.iter().any(|v| v == "pkg/b"), "got: {vals:?}");
+    }
+
+    #[test]
+    fn name_or_expression_completion_respects_comment_boundaries() {
+        let set = sample_set();
+        for line in [":t fo// note", ":pure fo/// note", ":type pkg/a.fo// note"] {
+            let at = line.find("fo").unwrap() + 1;
+            let result = run(&set, line, at);
+            assert!(
+                result.candidates.iter().any(|c| c.label.ends_with("foo")),
+                "{line}"
+            );
+            assert_eq!(result.replace.end, at + 1, "{line}");
+        }
+        for line in [":t foo // fo", ":pure // fo", ":type // fo\nfoo"] {
+            let at = line.find("// fo").unwrap() + 5;
+            assert!(run(&set, line, at).candidates.is_empty(), "{line}");
+        }
+        for line in [":t // note\nfo", ":pure pkg/a.fo", ":type fo // note"] {
+            let at = line.rfind("fo").unwrap() + 2;
+            let result = run(&set, line, at);
+            assert!(
+                result.candidates.iter().any(|c| c.label.ends_with("foo")),
+                "{line}"
+            );
+        }
     }
 
     #[test]
@@ -2117,7 +2680,7 @@ mod tests {
         let set = NameSet::default();
         assert_eq!(
             description_for(&set, ":", ":enter"),
-            Some("inspect a module in read-only mode".to_owned())
+            Some("work in a module with its private names in scope".to_owned())
         );
         assert_eq!(
             description_for(&set, ":", ":leave"),

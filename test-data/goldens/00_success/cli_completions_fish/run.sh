@@ -10,19 +10,22 @@ script=$("$KIO_BIN" completions fish) || fail "kio completions fish: non-zero ex
 [ -n "$script" ] || fail "kio completions fish: empty stdout"
 
 printf '%s\n' "$script" | grep -q '^complete -c kio' \
-  || fail "kio completions fish: missing 'complete -c kio' directive"
-
-"$KIO_BIN" --help | sed -n '/^Subcommands:/,/^Options:/p' \
-  | grep -oE '^  [a-z][a-z-]*' | tr -d ' ' | while IFS= read -r cmd; do
-  [ -n "$cmd" ] || continue
-  printf '%s\n' "$script" \
-    | grep -q "__fish_use_subcommand' -a '$cmd'" \
-    || fail "kio completions fish: script does not offer subcommand '$cmd'"
-done
+  || fail "kio completions fish: missing completion registration"
 
 if command -v fish >/dev/null 2>&1; then
   printf '%s\n' "$script" > kio.fish
-  fish --no-execute kio.fish \
-    || fail "kio completions fish: generated script has a fish syntax error"
+  fish --no-config --no-execute kio.fish || fail "kio completions fish: syntax error"
+  offered=$(fish --no-config -c 'source ./kio.fish; and complete -C "kio "') \
+    || fail "kio completions fish: could not complete the first word"
   rm -f kio.fish
+else
+  offered=$(printf '%s\n' "$script" | sed -n "s/^complete -c kio -n '__kio_command_is --' -a '\\([^']*\\)'$/\\1/p")
 fi
+
+commands=$("$KIO_BIN" --help | sed -n '/^Subcommands:/,/^Options:/p' \
+  | grep -oE '^  [a-z][a-z-]*' | tr -d ' ')
+[ -n "$commands" ] || fail "no subcommands found in kio --help"
+for cmd in $commands; do
+  printf '%s\n' "$offered" | grep -Fxq "$cmd" \
+    || fail "kio completions fish: missing subcommand '$cmd'"
+done

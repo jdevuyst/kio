@@ -198,11 +198,7 @@ fn classified_source(
             .map(|entry| (index, entry))
     })?;
     let source = entry.source();
-    let mut prefix_module = module.clone();
-    prefix_module.items.truncate(index);
-    let prefix = format!("{}\n", crate::pretty::pretty_module(&prefix_module));
-    let assembled = format!("{prefix}{source}");
-    let tokens = crate::tokens::dump_range(&assembled, prefix.len(), source.len()).ok()?;
+    let tokens = crate::tokens::dump_item_source(module, index, &source).ok()?;
     Some((source, tokens))
 }
 

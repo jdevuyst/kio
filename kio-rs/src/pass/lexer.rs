@@ -594,7 +594,9 @@ impl<'a> Lexer<'a> {
         let mut value = String::new();
         loop {
             let Some(b) = self.peek() else {
-                return Err(self.parse_err(start, "unterminated string literal"));
+                return Err(self
+                    .parse_err(start, "unterminated string literal")
+                    .with_unterminated_string(true));
             };
             match b {
                 b'"' => {
@@ -606,13 +608,17 @@ impl<'a> Lexer<'a> {
                     });
                 }
                 b'\n' => {
-                    return Err(self.parse_err(start, "unterminated string literal (newline)"));
+                    return Err(self
+                        .parse_err(start, "unterminated string literal (newline)")
+                        .with_unterminated_string(false));
                 }
                 b'\\' => {
                     let escape_start = self.pos;
                     self.bump();
                     let Some(esc) = self.peek() else {
-                        return Err(self.parse_err(start, "unterminated string literal"));
+                        return Err(self
+                            .parse_err(start, "unterminated string literal")
+                            .with_unterminated_string(true));
                     };
                     match esc {
                         b'"' => {

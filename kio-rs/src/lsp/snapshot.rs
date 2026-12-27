@@ -103,10 +103,26 @@ pub struct Snapshot {
     /// had an overlay open at scheduling time appear here; disk-source
     /// URIs are absent.
     versions: BTreeMap<Uri, i32>,
-    /// Canonical overlay identities captured alongside versions at scheduling.
-    /// Re-canonicalizing a URI later cannot recover a retargeted symlink's
-    /// analyzed identity.
-    source_paths: BTreeMap<Uri, PathBuf>,
+    /// Overlay identities captured alongside versions at scheduling.
+    source_paths: BTreeMap<Uri, SourceIdentity>,
+}
+
+/// An overlay belongs to the module at its package path. A change to the
+/// destination of a source link invalidates its authority even when the
+/// editor preserves both the buffer version and its contents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceIdentity {
+    pub path: PathBuf,
+    pub link_target: Option<PathBuf>,
+}
+
+impl From<PathBuf> for SourceIdentity {
+    fn from(path: PathBuf) -> Self {
+        Self {
+            path,
+            link_target: None,
+        }
+    }
 }
 
 impl Snapshot {
@@ -133,7 +149,19 @@ impl Snapshot {
             && self.source_paths == other.source_paths
     }
 
-    pub(crate) fn with_source_paths(mut self, source_paths: BTreeMap<Uri, PathBuf>) -> Self {
+    pub(crate) fn with_source_paths(self, source_paths: BTreeMap<Uri, PathBuf>) -> Self {
+        self.with_source_identities(
+            source_paths
+                .into_iter()
+                .map(|(u, p)| (u, p.into()))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn with_source_identities(
+        mut self,
+        source_paths: BTreeMap<Uri, SourceIdentity>,
+    ) -> Self {
         assert!(
             source_paths
                 .keys()
@@ -145,7 +173,11 @@ impl Snapshot {
     }
 
     pub(crate) fn source_path(&self, uri: &Uri) -> Option<&Path> {
-        self.source_paths.get(uri).map(PathBuf::as_path)
+        self.source_identity(uri).map(|p| p.path.as_path())
+    }
+
+    pub(crate) fn source_identity(&self, uri: &Uri) -> Option<&SourceIdentity> {
+        self.source_paths.get(uri)
     }
 
     /// The allocated id. Used for ordering against other snapshots

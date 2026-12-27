@@ -32,7 +32,9 @@ use crate::ast::{Module, Surface};
 use crate::cmd::check::LspAnalysis;
 use crate::error::Error;
 use crate::lsp::positions::{LineIndex, LspPosition};
+use crate::lsp::snapshot::SourceIdentity;
 use crate::lsp::snapshot::{Snapshot, SnapshotId};
+#[cfg(test)]
 use crate::lsp::util::uri_to_canonical;
 use crate::package_collection::{ModuleFileParserContext, SourceOverlay};
 use crate::pass::parser::LazyModule;
@@ -384,6 +386,9 @@ struct FocusedAnalysisState {
 /// results used by hover / goto-definition / references queries.
 #[derive(Debug, Default)]
 pub struct ServerState {
+    /// Saved-file commands answer from one analysis, even if another file
+    /// changes before the command has finished rendering the answer.
+    pub(super) snapshot_providers: bool,
     pub(super) completion_snippets: bool,
     pub(super) signature_label_offsets: bool,
     pub(super) diagnostic_code_descriptions: bool,
@@ -424,6 +429,26 @@ impl ServerState {
     /// Construct an empty server state.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(super) fn for_saved_document() -> Self {
+        Self {
+            snapshot_providers: true,
+            ..Self::default()
+        }
+    }
+
+    /// A saved inspection keeps its walk path for the lifetime of the
+    /// request. Live editor requests still authenticate the current URI.
+    pub(super) fn request_path(&self, uri: &Uri) -> Option<PathBuf> {
+        if self.snapshot_providers {
+            return self
+                .analyses
+                .values()
+                .find_map(|e| e.snapshot.source_path(uri).map(Path::to_owned))
+                .or_else(|| super::util::uri_to_path(uri));
+        }
+        super::util::uri_to_source_path(uri)
     }
 
     /// Record that the editor opened a document, seeding the overlay
@@ -482,7 +507,7 @@ impl ServerState {
     pub fn source_overlay(&self) -> SourceOverlay {
         let mut overlay = SourceOverlay::empty();
         for (uri, document) in &self.documents {
-            if let Some(path) = uri_to_canonical(uri) {
+            if let Some(path) = self.request_path(uri) {
                 overlay.insert(path, document.text.clone());
             }
         }
@@ -571,16 +596,17 @@ impl ServerState {
             {
                 return true;
             }
-            let Some(path) = crate::lsp::util::uri_to_path(uri) else {
+            let Some(identity) = super::util::uri_to_source(uri) else {
                 return true;
             };
+            let path = identity.path.clone();
             let Some(source) = sources.get(&path) else {
                 return true;
             };
             let matches_snapshot = match documents.get(uri) {
                 Some(document) => {
                     snapshot.version(uri) == Some(document.version())
-                        && snapshot.source_path(uri) == Some(path.as_path())
+                        && snapshot.source_identity(uri) == Some(&identity)
                         && document.text() == source
                 }
                 None => {
@@ -837,6 +863,15 @@ impl ServerState {
         file_path: &Path,
         uri: &Uri,
     ) -> Option<&LspAnalysis> {
+        self.completion_entry_for_file(file_path, uri)
+            .map(StoredAnalysis::analysis)
+    }
+
+    pub(crate) fn completion_entry_for_file(
+        &self,
+        file_path: &Path,
+        uri: &Uri,
+    ) -> Option<&StoredAnalysis> {
         let open_sources = self.open_sources();
         let current =
             |entry: &StoredAnalysis| self.entry_sources_are_current(entry, uri, &open_sources);
@@ -848,7 +883,7 @@ impl ServerState {
             && !self.worker_result_is_obsolete(root, entry.snapshot.id())
             && current(entry)
         {
-            return Some(entry.analysis());
+            return Some(entry);
         }
         self.focused_by_uri
             .get(uri)
@@ -858,7 +893,6 @@ impl ServerState {
                     entry.snapshot.id() >= focused.freshness_watermark && current(entry)
                 })
             })
-            .map(StoredAnalysis::analysis)
     }
 
     pub(crate) fn rename_analysis_for_file(
@@ -885,23 +919,47 @@ impl ServerState {
         if paths.len() != sources.len() {
             return None;
         }
-        let overlays: BTreeSet<_> = open
-            .values()
-            .filter_map(|(_, path)| path.as_deref())
-            .collect();
+        // A versioned edit must name the only open buffer for this
+        // target. An alias opened outside the package matters too.
+        let mut buffers = BTreeMap::new();
+        for (_, source) in open.values() {
+            if let Some(source) = source {
+                let target = source.link_target.as_ref().unwrap_or(&source.path);
+                buffers
+                    .entry(target)
+                    .and_modify(|only| *only = None)
+                    .or_insert(Some(&source.path));
+            }
+        }
+        let mut targets = BTreeSet::new();
         paths
             .iter()
             .all(|path| {
-                sources.contains_key(path)
-                    && (overlays.contains(path.as_path()) || entry.source_matches_disk(path))
+                let Ok(target) = path.canonicalize() else {
+                    return false;
+                };
+                if !sources.contains_key(path) || !targets.insert(target.clone()) {
+                    return false;
+                }
+                match buffers.get(&target) {
+                    Some(only) => *only == Some(path),
+                    None => entry.source_matches_disk(path),
+                }
             })
             .then_some(entry)
     }
 
-    fn open_sources(&self) -> BTreeMap<&Uri, (&OpenDocument, Option<PathBuf>)> {
+    fn open_sources(&self) -> BTreeMap<&Uri, (&OpenDocument, Option<SourceIdentity>)> {
         self.documents
             .iter()
-            .map(|(uri, document)| (uri, (document, uri_to_canonical(uri))))
+            .map(|(uri, document)| {
+                let identity = if self.snapshot_providers {
+                    self.request_path(uri).map(Into::into)
+                } else {
+                    super::util::uri_to_source(uri)
+                };
+                (uri, (document, identity))
+            })
             .collect()
     }
 
@@ -909,7 +967,7 @@ impl ServerState {
         &self,
         entry: &StoredAnalysis,
         uri: &Uri,
-        open_sources: &BTreeMap<&Uri, (&OpenDocument, Option<PathBuf>)>,
+        open_sources: &BTreeMap<&Uri, (&OpenDocument, Option<SourceIdentity>)>,
     ) -> bool {
         self.entry_covers_uri(entry, uri)
             && !self.latest_scheduled.iter().any(|(root, latest)| {
@@ -921,16 +979,16 @@ impl ServerState {
                         .any(|path| path.starts_with(root))
             })
             && entry.snapshot.versions().iter().all(|(uri, version)| {
-                let Some(path) = entry.snapshot.source_path(uri) else {
+                let Some(path) = entry.snapshot.source_identity(uri) else {
                     return false;
                 };
-                let Some(source) = entry.analysis.sources.get(path) else {
+                let Some(source) = entry.analysis.sources.get(&path.path) else {
                     return true;
                 };
                 open_sources
                     .get(uri)
                     .is_some_and(|(document, current_path)| {
-                        current_path.as_deref() == Some(path)
+                        current_path.as_ref() == Some(path)
                             && document.version() == *version
                             && document.text() == source
                     })
@@ -939,9 +997,9 @@ impl ServerState {
                 let Some(path) = path else {
                     return true;
                 };
-                entry.analysis.sources.get(path).is_none_or(|source| {
+                entry.analysis.sources.get(&path.path).is_none_or(|source| {
                     entry.snapshot.version(uri) == Some(document.version())
-                        && entry.snapshot.source_path(uri) == Some(path.as_path())
+                        && entry.snapshot.source_identity(uri) == Some(path)
                         && source == document.text()
                 })
             })
@@ -953,40 +1011,36 @@ impl ServerState {
         &self,
         entry: &StoredAnalysis,
         uri: &Uri,
-        position: &lsp_types::Position,
+        binder: Option<(
+            crate::span::Span,
+            &crate::pass::typecheck_full::ResolvedBinder,
+        )>,
     ) -> bool {
-        let Some(path) = uri_to_canonical(uri) else {
-            return false;
-        };
         let analysis = entry.analysis();
-        let Some(module) = analysis.file_to_module.get(&path) else {
-            return false;
+        let Some((_, crate::pass::typecheck_full::ResolvedBinder::BlockLabel { module_path, .. })) =
+            binder
+        else {
+            return true;
         };
-        let Some(source) = analysis.sources.get(&path) else {
+        let open = self.open_sources();
+        if !self.entry_sources_are_current(entry, uri, &open) {
             return false;
-        };
-        let offset = LineIndex::new(source).position_to_offset(LspPosition {
-            line: position.line,
-            character: position.character,
-        });
-        let binder = crate::lsp::util::smallest_containing_span(
-            offset,
-            analysis
-                .position_index
-                .binders_iter()
-                .filter(|((owner, _), _)| owner == module)
-                .map(|((_, span), binder)| (*span, binder)),
-        );
-        if !matches!(
-            binder,
-            Some((
-                _,
-                crate::pass::typecheck_full::ResolvedBinder::BlockLabel { .. }
-            ))
-        ) {
+        }
+        // Saved queries inspect their fixed snapshot. A live editor can
+        // miss a disk change to the module declaring this descriptor.
+        if self.snapshot_providers {
             return true;
         }
-        self.entry_sources_are_current(entry, uri, &self.open_sources())
+        let Some((provider, _)) = analysis
+            .file_to_module
+            .iter()
+            .find(|(_, owner)| *owner == module_path)
+        else {
+            return false;
+        };
+        open.values()
+            .any(|(_, source)| source.as_ref().is_some_and(|s| &s.path == provider))
+            || entry.source_matches_disk(provider)
     }
 
     /// Return a full-package analysis only when it covers the exact current
@@ -1315,6 +1369,61 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn overlay_preserves_the_source_link_in_its_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let target = root.join("code.txt");
+        let file = root.join("main.kio");
+        std::fs::write(&target, "mod main;").unwrap();
+        std::os::unix::fs::symlink("code.txt", &file).unwrap();
+        let uri = crate::lsp::diagnostics::path_to_uri(&file, &root).unwrap();
+        let text = "mod main; fn unsaved(){()}";
+        let mut state = ServerState::new();
+        state.open(uri.clone(), text.to_owned(), 1);
+        assert_eq!(state.source_overlay().read(&file).unwrap(), text);
+        assert_eq!(state.request_path(&uri), Some(file));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_second_buffer_or_a_retargeted_link_cannot_authorize_an_edit() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let file = root.join("main.kio");
+        let text = "mod pkg/main;\n";
+        let uri = crate::lsp::diagnostics::path_to_uri(&file, &root).unwrap();
+        for name in ["a.txt", "z.txt"] {
+            let other = root.join(name);
+            std::fs::write(&other, text).unwrap();
+            symlink(name, &file).unwrap();
+            let mut state = ServerState::new();
+            state.open(uri.clone(), text.into(), 1);
+            let id = crate::lsp::snapshot::SnapshotIdGen::new().next();
+            let identity = crate::lsp::util::uri_to_source(&uri).unwrap();
+            state.store_analysis(
+                &root,
+                Snapshot::new(id, BTreeMap::from([(uri.clone(), 1)]))
+                    .with_source_identities(BTreeMap::from([(uri.clone(), identity)])),
+                analysis_for_files(std::slice::from_ref(&file)),
+            );
+            assert!(state.rename_analysis_for_file(&file, &uri).is_some());
+            let alias = crate::lsp::diagnostics::path_to_uri(&other, &root).unwrap();
+            state.open(alias.clone(), text.into(), 1);
+            assert!(state.rename_analysis_for_file(&file, &uri).is_none());
+            state.close(&alias);
+            assert!(state.completion_analysis_for_file(&file, &uri).is_some());
+            std::fs::remove_file(&file).unwrap();
+            std::fs::write(root.join("other.txt"), text).unwrap();
+            symlink("other.txt", &file).unwrap();
+            assert!(state.completion_analysis_for_file(&file, &uri).is_none());
+            assert!(state.rename_analysis_for_file(&file, &uri).is_none());
+            std::fs::remove_file(&file).unwrap();
+        }
+    }
+
     fn absolute_test_path(path: &str) -> PathBuf {
         crate::lsp::util::test_file_path(path)
     }
@@ -1485,6 +1594,68 @@ mod tests {
             range: None,
             range_length: None,
             text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn reopened_continuation_label_uses_the_live_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let app = root.join("app.kio");
+        let provider = root.join("provider.kio");
+        let u = crate::lsp::diagnostics::path_to_uri(&app, &root).unwrap();
+        let source = include_str!("../../tests/fixtures/trailing-blocks/provider.kio");
+        std::fs::write(
+            root.join("app.pkg.kio"),
+            "pkg app; bridge { app; provider; }",
+        )
+        .unwrap();
+
+        // Swapping spaces and line breaks preserves both token offsets. The
+        // same position now picks the other token in the retained index.
+        let call = "mod app; import provider {macro two} fn run(value: .) { two { value } fallback { () } }";
+        let value = call.replace("{ value }", "{\nvalue }");
+        let label = call.replace("} fallback", "}\nfallback");
+        let cursor = Position::new(1, 0);
+        for (before, after, ordinary) in [(&value, &label, false), (&label, &value, true)] {
+            std::fs::write(&app, before).unwrap();
+            std::fs::write(&provider, source).unwrap();
+            let analysis = crate::cmd::check::analyze_workspace_at_with_overlay_lsp(
+                &root,
+                &SourceOverlay::empty(),
+            )
+            .unwrap();
+            let mut state = ServerState::new();
+            state.open(u.clone(), before.clone(), 1);
+            let id = crate::lsp::snapshot::SnapshotIdGen::new().next();
+            state.store_analysis(
+                &root,
+                Snapshot::new(id, BTreeMap::from([(u.clone(), 1)]))
+                    .with_source_paths(BTreeMap::from([(u.clone(), app.clone())])),
+                analysis,
+            );
+            let searches = &crate::lsp::util::CURSOR_SEARCHES;
+            searches.set(0);
+            assert!(crate::lsp::hover_at(&u, &cursor, &mut state).is_some());
+            if before == &label {
+                assert_eq!(
+                    searches.get(),
+                    1,
+                    "freshness and hover share the selected label"
+                );
+            }
+            std::fs::write(
+                &provider,
+                source.replace("product fallback;", "product alternate;"),
+            )
+            .unwrap();
+            state.close(&u);
+            state.open(u.clone(), after.clone(), 1);
+            assert_eq!(
+                crate::lsp::hover_at(&u, &cursor, &mut state).is_some(),
+                ordinary,
+                "{after}"
+            );
         }
     }
 

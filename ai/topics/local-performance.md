@@ -213,7 +213,7 @@ bypasses, and package hits. Compare with an independent invocation on
 the same inputs, accounting for the separate on-disk cache. A matching
 process ID alone does not demonstrate reuse.
 
-`KIO_DEBUG_TIMING=<list>` enables timing output for comma-, space-, or semicolon-separated categories. Accepted category tokens are `frontend`, `build`, `lsp`, `eval`, `derive`, and `all` (also `1`, `true`, or `yes`). Category-specific aliases exist when a single boolean switch is easier to pass through a tool: `KIO_DEBUG_FRONTEND_TIMING=1`, `KIO_DEBUG_BUILD_TIMING=1`, `KIO_DEBUG_LSP_TIMING=1`, `KIO_DEBUG_EVAL_TIMING=1`, and `KIO_DEBUG_DERIVE_MEMO=1`.
+`KIO_DEBUG_TIMING=<list>` enables timing output for comma-, space-, or semicolon-separated categories. Accepted category tokens are `frontend`, `build`, `lsp`, `eval`, and `all` (also `1`, `true`, or `yes`). Category-specific aliases exist when a single boolean switch is easier to pass through a tool: `KIO_DEBUG_FRONTEND_TIMING=1`, `KIO_DEBUG_BUILD_TIMING=1`, `KIO_DEBUG_LSP_TIMING=1`, and `KIO_DEBUG_EVAL_TIMING=1`.
 
 Cache and memo probes are deliberately opt-in because they write extra stderr:
 

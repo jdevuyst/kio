@@ -16,15 +16,99 @@ pub(crate) struct AliasBinding {
     original: String,
 }
 
+/// Literal declarations disappear before typing. Keep their exact source
+/// identity, including the source selector of a locally renamed import.
+#[derive(Debug)]
+pub(crate) struct Literal {
+    #[cfg(feature = "repl")]
+    name: String,
+    pub provider: String,
+    pub declaration: Span,
+    pub occurrences: Vec<(String, Span)>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct AliasIndex {
     modules: HashMap<String, Vec<AliasBinding>>,
     occurrences: HashMap<String, HashMap<Span, usize>>,
     source_selectors: HashMap<String, HashMap<Span, usize>>,
     definitions: HashMap<(String, String), Span>,
+    literals: HashMap<String, HashMap<String, Literal>>,
 }
 
 impl AliasIndex {
+    pub(crate) fn record_literals(&mut self, module: &Module, source: &str) {
+        let names = module
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                crate::ast::Item::LiteralAlias(l, _) => Some(l.name.as_str()),
+                _ => None,
+            })
+            .collect::<std::collections::HashSet<_>>();
+        if names.is_empty() {
+            return;
+        }
+        let provider = module.path.segments.join("/");
+        let Ok(refs) = crate::tokens::source_references(source, module) else {
+            return;
+        };
+        for r in refs {
+            if r.declaration
+                && r.kind == crate::tokens::SourceNameKind::Value
+                && names.contains(r.path.as_str())
+            {
+                #[cfg(feature = "repl")]
+                let name = r.path.clone();
+                self.literals.entry(provider.clone()).or_default().insert(
+                    r.path,
+                    Literal {
+                        #[cfg(feature = "repl")]
+                        name,
+                        provider: provider.clone(),
+                        declaration: r.span,
+                        occurrences: Vec::new(),
+                    },
+                );
+            }
+        }
+    }
+
+    pub(crate) fn sort_literal_uses(&mut self) {
+        for literal in self
+            .literals
+            .values_mut()
+            .flat_map(|items| items.values_mut())
+        {
+            literal
+                .occurrences
+                .sort_unstable_by(|(a, x), (b, y)| (a, x.start, x.end).cmp(&(b, y.start, y.end)));
+            literal.occurrences.dedup();
+        }
+    }
+
+    #[cfg(feature = "repl")]
+    pub(crate) fn literal_declaration(&self, literal: &Literal) -> Option<Span> {
+        Some(
+            self.literals
+                .get(&literal.provider)?
+                .get(&literal.name)?
+                .declaration,
+        )
+    }
+
+    pub(crate) fn has_literals(&self) -> bool {
+        !self.literals.is_empty()
+    }
+
+    pub(crate) fn literal_at(&self, module: &str, offset: u32) -> Option<&Literal> {
+        self.literals.values().flat_map(|m| m.values()).find(|lit| {
+            lit.occurrences
+                .iter()
+                .any(|(owner, span)| owner == module && span.start <= offset && offset < span.end)
+        })
+    }
+
     pub(crate) fn record_definitions(&mut self, module: &Module<Surface>, source: &str) {
         let Ok(references) = crate::tokens::source_references(source, module) else {
             return;
@@ -43,13 +127,25 @@ impl AliasIndex {
     }
 
     pub(crate) fn record_module(&mut self, module: &Module<Surface>, source: &str) {
+        let owner = module.path.segments.join("/");
+        let mut literal_scope = self.literals.contains_key(&owner);
         let mut aliases = Vec::new();
         let mut source_selectors = HashMap::new();
         for import in &module.imports {
+            if let ImportKind::Qualified { path, .. } = &import.kind {
+                literal_scope |= self.literals.contains_key(&path.segments.join("/"));
+            }
             let ImportKind::Selective { from, items } = &import.kind else {
                 continue;
             };
+            let mut literals = self.literals.get_mut(&from.segments.join("/"));
             for item in items {
+                if let ImportItem::Name { name, span, .. } = item
+                    && let Some(lit) = literals.as_deref_mut().and_then(|m| m.get_mut(name))
+                {
+                    literal_scope = true;
+                    lit.occurrences.push((owner.clone(), *span));
+                }
                 let ImportItem::Name {
                     name,
                     span,
@@ -69,7 +165,7 @@ impl AliasIndex {
                 });
             }
         }
-        if aliases.is_empty() {
+        if aliases.is_empty() && !literal_scope {
             return;
         }
         let by_declaration: HashMap<_, _> = aliases
@@ -77,11 +173,25 @@ impl AliasIndex {
             .enumerate()
             .map(|(index, alias)| (alias.declaration, index))
             .collect();
-        let Ok(references) = crate::tokens::source_dependencies(source, module) else {
+        let Ok(uses) = crate::tokens::source_dependencies(source, module) else {
             return;
         };
-        let scope = SourceBindingIndex::new(module);
+        let scope = SourceBindingIndex::new(module, &uses.members);
+        let references = uses.references;
         for reference in references {
+            if literal_scope
+                && reference.kind == crate::tokens::SourceNameKind::Value
+                && let Some(target) = crate::scope_walk::source_binding(module, &reference)
+                && !target
+                    .import_span
+                    .is_some_and(|span| by_declaration.contains_key(&span))
+                && let Some(literal) = self
+                    .literals
+                    .get_mut(&target.module)
+                    .and_then(|m| m.get_mut(&target.name))
+            {
+                literal.occurrences.push((owner.clone(), reference.span));
+            }
             let Some(CandidateOrigin::Import {
                 provider,
                 source,

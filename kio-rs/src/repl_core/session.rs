@@ -36,8 +36,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use crate::ast::{ImportKind, Module, Surface};
+use crate::ast::{Module, Surface};
 use crate::cmd::check::{AnalysisFailure, LspAnalysis, analyze_saved_session};
 use crate::cmd::linger::{Linger, Request};
 use crate::error::Error;
@@ -91,6 +92,7 @@ impl LoadedModule {
 struct CheckedTree {
     root: PathBuf,
     analysis: LspAnalysis,
+    prepared: super::expr_query::Prepared,
 }
 
 /// The REPL session: loaded modules, the current pointer, the
@@ -118,8 +120,8 @@ pub struct Session {
     /// A temporary import affects queries, never a saved or scratch source.
     inspection: Option<Box<Session>>,
     file_imports: Option<usize>,
-    /// Most recent successful whole-tree analysis.
-    checked: Option<CheckedTree>,
+    /// Immutable results. Loaded modules and prompt imports stay local.
+    checked: Option<Arc<CheckedTree>>,
     /// Monotonic counter for naming the synthetic functions the
     /// expression-query path appends to a module overlay. Per-session
     /// (not per-turn) so a synthetic name is unique across the whole
@@ -203,10 +205,24 @@ impl Session {
         self.scratch.as_deref() == Some(key)
     }
 
+    #[cfg(feature = "repl")]
+    pub(crate) fn binding_signature(&self, module: &str, name: &str) -> Option<&str> {
+        self.binding(module, name)
+            .map(|value| value.signature.as_str())
+    }
+
     pub(super) fn binding(&self, module: &str, name: &str) -> Option<&super::scratch::Value> {
         self.is_scratch(module)
             .then(|| self.bindings.get(name))
             .flatten()
+    }
+
+    pub(super) fn is_initializer(&self, module: &str, name: &str) -> bool {
+        self.is_scratch(module)
+            && self
+                .inputs
+                .as_ref()
+                .is_some_and(|inputs| inputs.groups.contains_key(name))
     }
 
     pub(super) fn attach_inspection(
@@ -217,7 +233,9 @@ impl Session {
     ) {
         // The child checks expressions in a separate scope but diagnostics
         // must still identify the same private module as scratch.
-        query.scratch.clone_from(&self.scratch);
+        if query.scratch_key().is_none() {
+            query.scratch.clone_from(&self.scratch);
+        }
         let module = &mut self
             .loaded
             .get_mut(key)
@@ -230,16 +248,65 @@ impl Session {
             && let Some(scratch) = self.loaded.get_mut(key)
         {
             scratch.module.imports.truncate(original.imports.len());
+            if let Some(inputs) = &self.inputs {
+                scratch.module.items.retain(|item| !matches!(item, crate::ast::Item::FnDef(f) if inputs.groups.contains_key(&f.name)));
+            }
         }
         self.inspection = Some(Box::new(query));
     }
 
-    pub(super) fn expression_scope(&mut self) -> &mut Self {
-        if let Some(ref mut inspection) = self.inspection {
-            inspection.as_mut()
-        } else {
-            self
+    pub(super) fn inspection_scope(&self) -> Option<&Self> {
+        self.inspection.as_deref()
+    }
+
+    pub(super) fn expression_scope(&self) -> &Self {
+        self.inspection_scope()
+            .map_or(self, Session::expression_scope)
+    }
+
+    pub(crate) fn helpers(&self) -> Option<&Session> {
+        self.inspection_scope().filter(|s| s.inputs.is_some())
+    }
+
+    pub(super) fn declarations_for<'a>(&'a self, name: &'a str) -> (&'a Session, &'a str) {
+        if let Some(local) = self.helpers()
+            && let Some(current) = self.current()
+            && let Some(entry) = local.current().and_then(|key| local.module(key))
+            && let Ok((provider, selector)) = super::commands::declaration_query(name)
+            && provider
+                .as_ref()
+                .is_none_or(|path| super::commands::module_path_key(path) == current)
+            && entry
+                .module
+                .items
+                .iter()
+                .any(|item| super::commands::selector_matches(item, &selector))
+        {
+            let short = name
+                .strip_prefix(current)
+                .and_then(|suffix| suffix.strip_prefix('.'))
+                .map(|short| {
+                    short
+                        .strip_prefix('(')
+                        .and_then(|s| s.strip_suffix(')'))
+                        .unwrap_or(short)
+                })
+                .unwrap_or(name);
+            return (local, short);
         }
+        (self, name)
+    }
+
+    /// The projection also contains rewritten providers. Only the child
+    /// contains additional source typed by the user.
+    pub(super) fn reference_scopes(&self) -> impl Iterator<Item = (&Self, Vec<&LoadedModule>)> {
+        std::iter::once((self, self.modules_in_load_order())).chain(self.helpers().map(|local| {
+            let active = local
+                .current()
+                .and_then(|path| local.module(path))
+                .expect("local declarations");
+            (local, vec![active])
+        }))
     }
 
     pub(super) fn temporary(&self, i: usize) -> bool {
@@ -256,7 +323,7 @@ impl Session {
 
     pub(super) fn module_label<'a>(&self, key: &'a str) -> &'a str {
         if self.scratch.as_deref() == Some(key) {
-            "__scratch__"
+            super::scratch::prompt_label(key)
         } else {
             key
         }
@@ -275,8 +342,10 @@ impl Session {
     /// Show the prompt binding at its declaration and uses. A local of the
     /// same name has a different binder and keeps its ordinary hover.
     #[cfg(feature = "repl")]
-    pub(crate) fn scratch_binding_at(&self, offset: u32) -> Option<&str> {
-        use crate::pass::typecheck_full::ResolvedBinder;
+    pub(crate) fn scratch_binder_at(
+        &self,
+        offset: u32,
+    ) -> Option<&crate::pass::typecheck_full::ResolvedBinder> {
         let module = self.scratch_key()?;
         let index = &self.analysis()?.position_index;
         let (_, binder) = crate::lsp::util::smallest_containing_span(
@@ -286,11 +355,7 @@ impl Session {
                 .filter(|((owner, _), _)| owner == module)
                 .map(|((_, span), binder)| (*span, binder)),
         )?;
-        let ResolvedBinder::Fn { module_path, name } = binder else {
-            return None;
-        };
-        self.binding(module_path, name)
-            .map(|value| value.signature.as_str())
+        Some(binder)
     }
 
     pub(super) fn saved_sources(&self) -> Result<(PathBuf, BTreeMap<PathBuf, String>), String> {
@@ -305,6 +370,82 @@ impl Session {
             .map(|(path, source)| (path.clone(), source.clone()))
             .collect();
         Ok((tree.root.clone(), files))
+    }
+
+    /// Compare exactly the saved inventory. A new file can even have
+    /// the same name and contents as the private scratch module.
+    pub(super) fn matches_saved_program(&self, saved: &Self) -> bool {
+        let (Some(view), Some(program)) = (&self.checked, &saved.checked) else {
+            return false;
+        };
+        if Arc::ptr_eq(view, program) {
+            return true;
+        }
+        let files = &program.analysis.sources;
+        if let Some(key) = self.scratch_key()
+            && self
+                .module_file(key)
+                .is_none_or(|path| files.contains_key(&path))
+        {
+            return false;
+        }
+        let sources = &view.analysis.sources;
+        view.root == program.root
+            && sources.len() == files.len() + usize::from(self.scratch_key().is_some())
+            && files
+                .iter()
+                .all(|(path, text)| sources.get(path) == Some(text))
+    }
+
+    /// Stage a visit with fresh loads and the original declaration sites.
+    /// A scratch check covers only its imports. For the combined sources
+    /// we need a complete index, including uses in unrelated saved files.
+    pub(super) fn declaration_view(
+        &self,
+        scratch: Option<&Self>,
+        previous: Option<&Self>,
+    ) -> Result<Self, String> {
+        let original = scratch.unwrap_or(self);
+        let (root, files) = original.saved_sources()?;
+        let mut view = Self::new_in_memory(root, files);
+        if let Some(scratch) = scratch {
+            let inputs = scratch.checked.as_ref().expect("checked scratch");
+            if let Some(tree) = previous.and_then(|view| view.checked.as_ref())
+                && tree.root == inputs.root
+                && tree.analysis.sources == inputs.analysis.sources
+            {
+                view.checked = Some(Arc::clone(tree));
+            } else {
+                view.refresh()
+                    .map_err(|e| super::commands::prompt_diagnostic(&e.primary_error().error))?;
+            }
+            view.set_scratch(scratch.current().expect("checked scratch").to_owned());
+            view.bindings.clone_from(&scratch.bindings);
+            view.original_scratch.clone_from(&scratch.original_scratch);
+            view.inputs.clone_from(&scratch.inputs);
+        } else {
+            view.checked.clone_from(&self.checked);
+        }
+        Ok(view)
+    }
+
+    pub(super) fn restart_queries(&mut self) {
+        self.next_expr_counter = 0;
+        if let Some(child) = self.inspection.as_mut() {
+            child.restart_queries();
+        }
+    }
+
+    pub(super) fn prepared(&self) -> &super::expr_query::Prepared {
+        &self
+            .checked
+            .as_ref()
+            .expect("queries require a checked module")
+            .prepared
+    }
+
+    pub(super) fn upcoming_expression(&self) -> u64 {
+        self.next_expr_counter
     }
 
     /// Replace one checked file without asking the disk for either the
@@ -384,6 +525,24 @@ impl Session {
         Ok(())
     }
 
+    /// Check a private prompt module added to the complete saved snapshot.
+    /// The ordinary disk and editor refresh paths always check every module.
+    pub(super) fn check_prompt(&mut self, file: &Path) -> Result<(), AnalysisFailure> {
+        let root = self
+            .source_overlay
+            .complete_root_for(&self.package_root)
+            .expect("complete in-memory prompt inputs");
+        let parsed = crate::package_collection::walk_inputs(&root, &self.source_overlay, None)
+            .map_err(|(error, sources)| AnalysisFailure::from_walk_error(error, sources))?;
+        let analysis = crate::cmd::check::analyze_prompt(parsed, file)?;
+        self.checked = Some(Arc::new(CheckedTree {
+            root,
+            analysis,
+            prepared: Default::default(),
+        }));
+        Ok(())
+    }
+
     /// Recompute the implicit modules from the new imports. Replaying
     /// explicit loads in order preserves the current module and gives a
     /// shared dependency its most recent remaining owner.
@@ -412,7 +571,11 @@ impl Session {
         candidate.original_scratch = self.original_scratch.clone();
         candidate.inputs = self.inputs.clone();
         candidate.next_expr_counter = self.next_expr_counter;
-        candidate.checked = Some(CheckedTree { root, analysis });
+        candidate.checked = Some(Arc::new(CheckedTree {
+            root,
+            analysis,
+            prepared: Default::default(),
+        }));
         for entry in self
             .modules_in_load_order()
             .into_iter()
@@ -495,9 +658,8 @@ impl Session {
     /// A directory notification can arrive after the command, and a save
     /// can preserve the old timestamp. Use the compiler's inventory and
     /// the exact text it checked, including manifests and other inputs.
-    #[cfg(feature = "repl")]
     pub(crate) fn detect_source_changes(&self) -> BTreeSet<String> {
-        let Some(CheckedTree { root, analysis }) = &self.checked else {
+        let Some(CheckedTree { root, analysis, .. }) = self.checked.as_deref() else {
             // An initially broken tree can become valid while the prompt is open.
             return BTreeSet::from(["package".into()]);
         };
@@ -521,6 +683,15 @@ impl Session {
             }
         }
         changed.extend(missing.into_iter().map(|path| source_label(root, path)));
+        // A symlink can make two declared outputs overlap without a source edit.
+        // The checked manifest suffices while the inventory and text still agree.
+        if changed.is_empty()
+            && let Some(entry) = analysis.root_package_lowered.package_file()
+            && let Some(build) = &entry.package_file.build
+            && crate::output_layout::Layout::check(root, build).is_err()
+        {
+            changed.insert(source_label(root, &entry.file_path));
+        }
         changed
     }
 
@@ -713,24 +884,11 @@ pub struct StagedModule {
 /// resolves each path against the package's actual module set and
 /// only auto-loads modules in the current package.
 pub fn import_clause_targets(module: &Module<Surface>) -> Vec<String> {
-    let mut out = Vec::new();
-    for u in &module.imports {
-        match &u.kind {
-            ImportKind::Selective { from, .. } => out.push(module_key(from)),
-            ImportKind::Qualified { path, .. } => out.push(module_key(path)),
-            ImportKind::Intrinsics => {}
-            ImportKind::Comptime => {}
-        }
-    }
-    out
-}
-
-fn module_key(path: &crate::ast::ModulePath) -> String {
-    path.segments
+    module
+        .imports
         .iter()
-        .map(|s| s.name.as_str())
-        .collect::<Vec<_>>()
-        .join("/")
+        .filter_map(crate::ast::Import::target_module)
+        .collect()
 }
 
 /// Look up a file's source text in an [`LspAnalysis`] source map,
@@ -749,7 +907,6 @@ fn analysis_source<'a>(analysis: &'a LspAnalysis, file_path: &Path) -> Option<&'
 }
 
 /// A new or removed input need not have a declaration in the checked tree.
-#[cfg(feature = "repl")]
 fn source_label(root: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(root).unwrap_or(path);
     let name = relative

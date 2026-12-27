@@ -204,7 +204,15 @@ pub use env::{
 #[cfg(feature = "surface")]
 pub(crate) use env::{PreparedRecOrderCommit, RetainedTypeBinder};
 
+#[cfg(all(test, feature = "repl-core"))]
+thread_local! {
+    pub(crate) static FOCUSED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static REUSED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 mod modules;
+#[cfg(feature = "surface")]
+pub(in crate::pass) use modules::BodyChecks;
 pub(crate) use modules::TypecheckExecution;
 pub(crate) use modules::check_host_type_parameters;
 #[cfg(any(feature = "surface", feature = "prime"))]
@@ -215,7 +223,7 @@ pub(crate) use modules::check_module_sequential_for_test;
 pub(crate) use modules::check_module_signatures;
 pub(crate) use modules::check_no_alias_only_cycles;
 #[cfg(feature = "surface")]
-pub(crate) use modules::check_package_modules_cancellable;
+pub(in crate::pass) use modules::check_package_modules_cancellable;
 pub(crate) use modules::check_package_modules_with_typecheck_scope_collect_errors_with_execution;
 pub use modules::{check_equiv, check_fn_def, check_package_signatures};
 

@@ -36,9 +36,8 @@ use lsp_types::{Location, Position, Range, Uri};
 
 use crate::cmd::check::LspAnalysis;
 use crate::lsp::diagnostics::path_to_uri;
-use crate::lsp::live_syntax::{LiveSyntaxSnapshot, snapshot_for, typed_positions_are_current};
-use crate::lsp::positions::{LineIndex, LspPosition};
-use crate::lsp::util::{smallest_containing_span, uri_to_canonical};
+use crate::lsp::live_syntax::{LiveSyntaxSnapshot, NavigationCursor, typed_positions_are_current};
+use crate::lsp::positions::LineIndex;
 use crate::pass::typecheck_full::ResolvedBinder;
 use crate::span::Span;
 
@@ -55,21 +54,26 @@ pub fn handle_references(
     overlay: Option<LiveSyntaxSnapshot<'_>>,
     package_root: &std::path::Path,
 ) -> Option<Vec<Location>> {
-    let canonical = uri_to_canonical(uri)?;
-    let module_path = analysis.file_to_module.get(canonical.as_path())?;
+    let cursor = NavigationCursor::new(uri, position, analysis, overlay)?;
+    references_at(uri, &cursor, include_declaration, package_root)
+}
 
-    let syntax = snapshot_for(canonical.as_path(), analysis, overlay)?;
+pub(super) fn references_at(
+    uri: &Uri,
+    cursor: &NavigationCursor<'_>,
+    include_declaration: bool,
+    package_root: &std::path::Path,
+) -> Option<Vec<Location>> {
+    let analysis = cursor.analysis;
+    let canonical = &cursor.path;
+    let module_path = cursor.module;
+    let syntax = cursor.syntax;
     let source = syntax.source;
-    let line_index = LineIndex::new(source);
-
-    let lsp_pos = LspPosition {
-        line: position.line,
-        character: position.character,
-    };
-    let byte_offset = line_index.position_to_offset(lsp_pos);
+    let byte_offset = cursor.offset;
+    let line_index = &cursor.lines;
 
     if let Some((alias, _)) = analysis.import_aliases.at(module_path, byte_offset) {
-        if analysis.sources.get(&canonical).map(String::as_str) != Some(source) {
+        if analysis.sources.get(canonical).map(String::as_str) != Some(source) {
             return None;
         }
         return Some(
@@ -91,18 +95,32 @@ pub fn handle_references(
         );
     }
 
+    if let Some(literal) = analysis.import_aliases.literal_at(module_path, byte_offset) {
+        if analysis.sources.get(canonical).map(String::as_str) != Some(source) {
+            return None;
+        }
+        let locations = literal
+            .occurrences
+            .iter()
+            .filter(|(owner, span)| {
+                include_declaration || owner != &literal.provider || *span != literal.declaration
+            })
+            .filter_map(|(owner, span)| {
+                let file = analysis
+                    .file_to_module
+                    .iter()
+                    .find_map(|(path, m)| (m == owner).then_some(path))?;
+                Some((file.clone(), *span))
+            })
+            .collect();
+        return source_locations(analysis, package_root, locations);
+    }
+
     if !typed_positions_are_current(canonical.as_path(), analysis, syntax) {
         return None;
     }
 
-    let (_, cursor_binder) = smallest_containing_span(
-        byte_offset,
-        analysis
-            .position_index
-            .binders_iter()
-            .filter(|((mp, _), _)| mp == module_path)
-            .map(|((_, span), binder)| (*span, binder)),
-    )?;
+    let (_, cursor_binder) = cursor.binder()?;
     // The cursor module qualifies local and type-parameter identities.
     let key = binder_key(cursor_binder, module_path);
     let declaration_site = analysis
@@ -166,6 +184,14 @@ pub fn handle_references(
         locations.push((declaration_file, declaration_span));
     }
 
+    source_locations(analysis, package_root, locations)
+}
+
+fn source_locations(
+    analysis: &LspAnalysis,
+    package_root: &std::path::Path,
+    mut locations: Vec<(PathBuf, Span)>,
+) -> Option<Vec<Location>> {
     // Sort by file path then span start for stable output.
     locations.sort_by(|(fa, sa), (fb, sb)| {
         fa.cmp(fb)

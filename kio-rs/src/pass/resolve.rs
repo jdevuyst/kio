@@ -4013,6 +4013,28 @@ mod located_error_tests {
     }
 }
 
+#[cfg(all(feature = "surface", feature = "lsp"))]
+impl Package<Lowered> {
+    /// A prompt checks one module in an already checked snapshot. Preserve
+    /// every import, including providers of macros and private helpers.
+    /// Resolve the complete package before selecting the evaluation inputs.
+    pub(crate) fn prompt_inputs(&self, file: &std::path::Path) -> Option<Self> {
+        let (key, _) = self.modules().find(|(_, entry)| entry.file_path == file)?;
+        let needed = self.import_closure(vec![key]);
+        Some(Self {
+            modules: needed
+                .into_iter()
+                .map(|key| {
+                    let entry = self.modules[&key].clone();
+                    (key, entry)
+                })
+                .collect(),
+            package_file: self.package_file.clone(),
+            boundary_presentation: self.boundary_presentation.clone(),
+        })
+    }
+}
+
 /// Phase-generic accessors and constructors. Available at every [`Phase`], from
 /// frontend phases through `Prime`, `Enriched`, and `Routed`.
 /// These are pure container operations with no resolution logic, so
@@ -4036,7 +4058,6 @@ impl<P: Phase> Package<P> {
     /// package, independent of what else happens to sit on disk.
     pub fn bridge_reachable_modules(&self) -> Option<BTreeSet<String>> {
         let bridge = self.package_file.as_ref()?.package_file.bridge.as_ref()?;
-        let mut reachable: BTreeSet<&str> = BTreeSet::new();
         let mut stack: Vec<&str> = Vec::new();
         for glob in &bridge.globs {
             for path in self.modules.keys() {
@@ -4045,6 +4066,11 @@ impl<P: Phase> Package<P> {
                 }
             }
         }
+        Some(self.import_closure(stack))
+    }
+
+    fn import_closure<'a>(&'a self, mut stack: Vec<&'a str>) -> BTreeSet<String> {
+        let mut reachable = BTreeSet::new();
         while let Some(path) = stack.pop() {
             if !reachable.insert(path) {
                 continue;
@@ -4063,7 +4089,7 @@ impl<P: Phase> Package<P> {
                 }
             }
         }
-        Some(reachable.into_iter().map(str::to_owned).collect())
+        reachable.into_iter().map(str::to_owned).collect()
     }
 
     /// Restrict the package to its bridge-reachable closure, dropping
@@ -5014,12 +5040,8 @@ impl<P: ResolvePhase> Package<P> {
         for (path, entry) in &self.modules {
             let mut out = Vec::new();
             for u in &entry.module.imports {
-                let target_path = match &u.kind {
-                    ImportKind::Selective { from, .. } => module_path_str(from),
-                    ImportKind::Qualified { path, .. } => module_path_str(path),
-                    ImportKind::Intrinsics | ImportKind::Comptime => {
-                        continue;
-                    }
+                let Some(target_path) = u.target_module() else {
+                    continue;
                 };
                 if let Some((target_key, _)) = self.modules.get_key_value(&target_path) {
                     out.push((target_key.as_str(), u.span, entry));
@@ -5099,12 +5121,8 @@ impl<P: ResolvePhase> Package<P> {
         for (path, entry) in &self.modules {
             let mut out = BTreeSet::new();
             for u in &entry.module.imports {
-                let target_path = match &u.kind {
-                    ImportKind::Selective { from, .. } => module_path_str(from),
-                    ImportKind::Qualified { path, .. } => module_path_str(path),
-                    ImportKind::Intrinsics | ImportKind::Comptime => {
-                        continue;
-                    }
+                let Some(target_path) = u.target_module() else {
+                    continue;
                 };
                 if let Some((target_key, _)) = self.modules.get_key_value(&target_path) {
                     out.insert(target_key.as_str());

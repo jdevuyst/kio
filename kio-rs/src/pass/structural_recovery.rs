@@ -13,7 +13,7 @@
 //! nest of `__either__` dispatch wrappers.
 //!
 //! This pass collapses those chains into the **enriched IR** — the
-//! seven `Expr::Enriched*` variants — for backend-neutral optimization and
+//! `Expr::Enriched*` variants — for backend-neutral optimization and
 //! later routing. Host emitters consume the resulting `Module<Routed>`;
 //! `backends::kio_prime` bypasses recovery and consumes `Module<Prime>` because
 //! its job is to re-emit Kio' source.
@@ -65,7 +65,7 @@
 //! The pass is **total over saturated, directly recoverable structural
 //! roots**: every matching `__pair__`, `__fst__` / `__snd__`, `__left__` /
 //! `__right__`, `__either__`, `__if_then_else__`, `__and__`, or `__or__` root collapses to one of
-//! the seven `Enriched*` nodes. Residual applications — including partially
+//! the `Enriched*` nodes. Residual applications — including partially
 //! applied and type-only application stages — and indirect uses do not match
 //! that root shape. They retain their generic core shape as children recover
 //! recursively. `__absurd__` has no structural form and likewise remains for

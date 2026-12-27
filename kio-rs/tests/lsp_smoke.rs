@@ -900,7 +900,7 @@ fn lsp_diagnostic_suggestion_produces_quickfix_code_action() {
     assert_eq!(lsp.shutdown(), 0);
 }
 
-fn assert_auto_import_reanalysis(lsp: &mut LspProcess, uri: &str, source: &str, edits: &[Value]) {
+fn assert_action_reanalysis(lsp: &mut LspProcess, uri: &str, source: &str, edits: &[Value]) {
     let repaired = apply_lsp_text_edits(source, edits);
     send_full_text_change(lsp, uri, 3, &repaired);
     let publish = wait_for_publish_version(lsp, uri, 3);
@@ -911,7 +911,7 @@ fn assert_auto_import_reanalysis(lsp: &mut LspProcess, uri: &str, source: &str, 
         diagnostics
             .iter()
             .all(|diagnostic| diagnostic["severity"].as_i64() != Some(1)),
-        "resolved auto-import must parse and resolve after application: {publish:?}\n{repaired}"
+        "resolved edit must check after application: {publish:?}\n{repaired}"
     );
 }
 
@@ -952,9 +952,9 @@ fn lsp_code_action_resolve_auto_import_inserts_use_and_qualifies_call() {
         .and_then(Value::as_array)
         .expect("code actions");
     assert!(
-        actions.iter().all(|action| {
-            action.get("title").and_then(Value::as_str) != Some("Add `helper` declaration")
-        }),
+        actions
+            .iter()
+            .all(|action| { action["data"]["kind"] != "addStub" }),
         "auto-import candidate should suppress add-stub action: {action_resp:?}"
     );
     let action = actions
@@ -968,7 +968,16 @@ fn lsp_code_action_resolve_auto_import_inserts_use_and_qualifies_call() {
         Some(true)
     );
     let resolved = send_code_action_resolve(&mut lsp, action);
-    let edits = resolved_edits_for_uri(&resolved, &uri);
+    let (edits, version) = action_edits_for_uri(&resolved["result"], &uri);
+    assert_eq!(version, Some(2));
+    // The provider can change on disk while this action is on screen.
+    dir.write(
+        "pkg/util.kio",
+        "mod pkg/util; import pkg/main as main; pub fn helper() { () }",
+    );
+    let changed = send_code_action_resolve(&mut lsp, action);
+    assert!(changed["result"]["edit"].is_null(), "{changed}");
+    dir.write("pkg/util.kio", "mod pkg/util; pub fn helper() { () }");
     assert!(
         edits
             .iter()
@@ -983,9 +992,117 @@ fn lsp_code_action_resolve_auto_import_inserts_use_and_qualifies_call() {
         "resolved auto-import must qualify the use site: {resolved:?}"
     );
 
-    assert_auto_import_reanalysis(&mut lsp, &uri, broken, edits);
+    assert_action_reanalysis(&mut lsp, &uri, broken, edits);
+
+    // The old range still spells "helper", even when the token has grown
+    // or other text has changed at the same version.
+    for text in [
+        broken.replace("helper()", "helper_else()"),
+        format!("{broken}// Another edit\n"),
+    ] {
+        lsp.send_notification("textDocument/didClose", json!({"textDocument":{"uri":uri}}));
+        lsp.send_notification(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"languageId":"kio","version":2,"text":text}}),
+        );
+        let replay = send_code_action(&mut lsp, &uri, diagnostic);
+        assert_eq!(replay["result"], json!([]), "{text}\n{replay}");
+    }
 
     assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn lsp_auto_import_checks_module_visibility_before_suppressing_creation() {
+    for (scope, expected) in [("pkg/util", "addStub"), ("pkg", "autoImport")] {
+        let dir = TempDir::new("scoped-import");
+        let clean = "mod pkg/main;\n\npub fn run() { () }\n";
+        let broken = "mod pkg/main;\n\npub fn run() { helper() }\n";
+        let uri = path_to_file_uri(&dir.write("pkg/main.kio", clean));
+        dir.write(
+            "pkg/util.kio",
+            &format!("mod pkg/util;\npub({scope}) fn helper() {{ () }}\n"),
+        );
+        dir.write_pkg_root_package();
+        let mut lsp = LspProcess::spawn();
+        lsp.initialize(&path_to_file_uri(dir.path()));
+        open_and_wait_for_analysis(&mut lsp, &uri, clean);
+        send_full_text_change(&mut lsp, &uri, 2, broken);
+        let publish = wait_for_publish_version(&mut lsp, &uri, 2);
+        let response = send_code_action(&mut lsp, &uri, &publish["diagnostics"][0]);
+        let actions = response["result"].as_array().expect("code actions");
+        let lazy = actions
+            .iter()
+            .filter(|a| matches!(a["data"]["kind"].as_str(), Some("addStub" | "autoImport")))
+            .collect::<Vec<_>>();
+        assert_eq!(lazy.len(), 1, "{response}");
+        assert_eq!(lazy[0]["data"]["kind"], expected, "{response}");
+        let resolved = send_code_action_resolve(&mut lsp, lazy[0]);
+        assert_action_reanalysis(
+            &mut lsp,
+            &uri,
+            broken,
+            resolved_edits_for_uri(&resolved, &uri),
+        );
+        assert_eq!(lsp.shutdown(), 0);
+    }
+}
+
+#[test]
+fn lsp_auto_import_uses_only_available_names_and_acyclic_providers() {
+    for (before, after, dependency, selective) in [
+        ("fn util() { () }", "", "", true),
+        ("", "fn util() { () }", "", true),
+        ("import pkg/other { fn util }", "", "", true),
+        ("import pkg/other as util;", "fn helper() { () }", "", false),
+        ("", "", "import pkg/main as caller;", false),
+        ("", "", "import pkg/middle { fn relay }", false),
+    ] {
+        let dir = TempDir::new("import-candidates");
+        let clean = format!("mod pkg/main;\n{before}\npub fn run() {{ () }}\n{after}\n");
+        let broken = clean.replace("run() { () }", "run() { helper() }");
+        let uri = path_to_file_uri(&dir.write("pkg/main.kio", &clean));
+        dir.write("pkg/other.kio", "mod pkg/other; pub fn util() { () }");
+        dir.write(
+            "pkg/middle.kio",
+            "mod pkg/middle; import pkg/main as caller; pub fn relay() { caller.run() }",
+        );
+        dir.write(
+            "pkg/util.kio",
+            &format!("mod pkg/util; {dependency} pub fn helper() {{ () }}"),
+        );
+        dir.write_pkg_root_package();
+        let mut lsp = LspProcess::spawn();
+        lsp.initialize(&path_to_file_uri(dir.path()));
+        open_and_wait_for_analysis(&mut lsp, &uri, &clean);
+        send_full_text_change(&mut lsp, &uri, 2, &broken);
+        let publish = wait_for_publish_version(&mut lsp, &uri, 2);
+        let error = publish["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["severity"] == 1)
+            .expect("unresolved helper");
+        let response = send_code_action(&mut lsp, &uri, error);
+        let action = response["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["data"]["kind"] == "autoImport");
+        assert_eq!(
+            action.is_some(),
+            selective,
+            "{broken} {dependency} {response}"
+        );
+        if let Some(action) = action {
+            let resolved = send_code_action_resolve(&mut lsp, action);
+            let edits = resolved_edits_for_uri(&resolved, &uri);
+            assert_eq!(edits.len(), 1, "{resolved}");
+            assert_eq!(edits[0]["newText"], "\nimport pkg/util {fn helper}");
+            assert_action_reanalysis(&mut lsp, &uri, &broken, edits);
+        }
+        assert_eq!(lsp.shutdown(), 0);
+    }
 }
 
 #[test]
@@ -1040,7 +1157,7 @@ fn lsp_auto_import_finds_public_recursive_type_group_members() {
             .any(|edit| { edit.get("newText").and_then(Value::as_str) == Some("types.Node") })
     );
 
-    assert_auto_import_reanalysis(&mut lsp, &uri, broken, edits);
+    assert_action_reanalysis(&mut lsp, &uri, broken, edits);
 
     assert_eq!(lsp.shutdown(), 0);
 }
@@ -1118,15 +1235,158 @@ fn lsp_code_action_resolve_auto_import_alias_collision_uses_selective_import() {
         "selective import fallback must not rewrite the use site: {resolved:?}"
     );
 
-    assert_auto_import_reanalysis(&mut lsp, &uri, broken, edits);
+    assert_action_reanalysis(&mut lsp, &uri, broken, edits);
 
     assert_eq!(lsp.shutdown(), 0);
 }
 
 #[test]
-fn lsp_code_action_resolve_add_stub_inserts_eof_stub() {
-    let dir = TempDir::new("add-stub");
+fn lsp_add_stub_rejects_changed_text_after_reopening_at_the_same_version() {
+    let dir = TempDir::new("stale-add-stub");
     let source = "mod pkg/main;\n\npub fn run() -> . { missing(()) }\n";
+    let uri = path_to_file_uri(&dir.write("pkg/main.kio", source));
+    dir.write_pkg_root_package();
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    let open = |lsp: &mut LspProcess, text: &str| {
+        lsp.send_notification(
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": text}}),
+        );
+    };
+    open(&mut lsp, source);
+    let publish = wait_for_publish_version(&mut lsp, &uri, 1);
+    let response = send_code_action(&mut lsp, &uri, &publish["diagnostics"][0]);
+    let action = response["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["data"]["kind"] == "addStub")
+        .expect("add-stub action");
+    let fresh = send_code_action_resolve(&mut lsp, action);
+    assert_eq!(resolved_edits_for_uri(&fresh, &uri).len(), 1);
+    let reopen = |lsp: &mut LspProcess, text: &str| {
+        lsp.send_notification(
+            "textDocument/didClose",
+            json!({"textDocument": {"uri": uri}}),
+        );
+        open(lsp, text);
+    };
+    // An unchanged name at the original range cannot validate an old edit
+    // if the rest of the document has changed.
+    reopen(&mut lsp, &format!("{source}// later\n"));
+    let stale = send_code_action_resolve(&mut lsp, action);
+    assert_eq!(stale["result"]["title"], action["title"]);
+    assert!(stale["result"]["edit"].is_null(), "{stale}");
+
+    // A fresh request can still carry a diagnostic from before the reopen.
+    let diagnostic = &publish["diagnostics"][0];
+    for text in [
+        source.replace("missing", "another"),
+        source.replace("missing", "missing_else"),
+        source.replace("pkg/main", "pkg/else"),
+        source.replace(" missing(()) ", "\n  missing(())\n"),
+    ] {
+        reopen(&mut lsp, &text);
+        let replay = send_code_action(&mut lsp, &uri, diagnostic);
+        assert_eq!(replay["result"], json!([]), "{text}\n{replay}");
+    }
+
+    // Even a matching version and digest cannot authorize a different name.
+    reopen(&mut lsp, source);
+    let mut wrong_name = action.clone();
+    wrong_name["data"]["name"] = json!("another");
+    let resolved = send_code_action_resolve(&mut lsp, &wrong_name);
+    assert_eq!(resolved["result"]["title"], action["title"]);
+    assert!(resolved["result"]["edit"].is_null(), "{resolved}");
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn lsp_add_stub_rechecks_what_it_inserts_before_the_caller() {
+    for (body, definition) in [
+        ("missing(())", "pure fn missing(_arg0: .) { () }"),
+        ("missing()", "pure fn missing() { () }"),
+    ] {
+        let dir = TempDir::new("create-fn");
+        let source = format!("mod pkg/main; /// Runs the example.\npub fn run() {{ {body} }}\n");
+        let uri = path_to_file_uri(&dir.write("pkg/main.kio", &source));
+        dir.write_pkg_root_package();
+        let mut lsp = LspProcess::spawn();
+        lsp.initialize(&path_to_file_uri(dir.path()));
+        lsp.send_notification(
+            "textDocument/didOpen",
+            json!({"textDocument": {"uri": uri, "languageId": "kio", "version": 1, "text": source}}),
+        );
+        let publish = wait_for_publish_version(&mut lsp, &uri, 1);
+        let response = send_code_action(&mut lsp, &uri, &publish["diagnostics"][0]);
+        let action = response["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|action| action["data"]["kind"] == "addStub")
+            .expect("create function");
+        assert_eq!(action["isPreferred"], false);
+        let resolved = send_code_action_resolve(&mut lsp, action);
+        let edits = resolved_edits_for_uri(&resolved, &uri);
+        assert_action_reanalysis(&mut lsp, &uri, &source, edits);
+        assert!(
+            apply_lsp_text_edits(&source, edits).contains(&format!(
+                "{definition}\n\n/// Runs the example.\npub fn run"
+            )),
+            "{resolved}"
+        );
+        assert_eq!(lsp.shutdown(), 0);
+    }
+}
+
+#[test]
+fn lsp_add_stub_requires_a_direct_call_and_an_available_name() {
+    for body in [
+        "missing",
+        "missing[.](())",
+        "().>missing",
+        "missing() }\nfn missing() { ()",
+    ] {
+        let dir = TempDir::new("no-stub");
+        let source = format!("mod pkg/main;\npub fn run() {{ {body} }}\n");
+        let uri = path_to_file_uri(&dir.write("pkg/main.kio", &source));
+        dir.write_pkg_root_package();
+        let mut lsp = LspProcess::spawn();
+        lsp.initialize(&path_to_file_uri(dir.path()));
+        lsp.send_notification(
+            "textDocument/didOpen",
+            json!({"textDocument":{"uri":uri,"languageId":"kio","version":1,"text":source}}),
+        );
+        let publish = wait_for_publish_version(&mut lsp, &uri, 1);
+        let diagnostic = publish["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["severity"] == 1)
+            .unwrap_or_else(|| panic!("{source}\n{publish}"));
+        let response = send_code_action(&mut lsp, &uri, diagnostic);
+        assert!(
+            response["result"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|a| a["data"]["kind"] != "addStub"),
+            "{source}\n{response}"
+        );
+        assert_eq!(lsp.shutdown(), 0);
+    }
+}
+
+#[test]
+fn lsp_code_action_resolve_add_stub_keeps_the_callers_documentation() {
+    let dir = TempDir::new("add-stub");
+    let source = concat!(
+        "mod pkg/main;\r\n\r\n",
+        "// Keep this with run.\r\n",
+        "/// Run the example.\r\n",
+        "pub pure fn run() -> . { missing((), // a comma, not an argument\r\n  ()) }\r\n",
+    );
     let main_path = dir.write("pkg/main.kio", source);
     dir.write_pkg_root_package();
 
@@ -1156,37 +1416,23 @@ fn lsp_code_action_resolve_add_stub_inserts_eof_stub() {
         .and_then(Value::as_array)
         .and_then(|actions| {
             actions.iter().find(|action| {
-                action.get("title").and_then(Value::as_str) == Some("Add `missing` declaration")
+                action.get("title").and_then(Value::as_str)
+                    == Some("Create function `missing` with placeholder types")
             })
         })
         .expect("add-stub action");
     let resolved = send_code_action_resolve(&mut lsp, action);
-    let edits = resolved_edits_for_uri(&resolved, &uri);
+    let (edits, version) = action_edits_for_uri(&resolved["result"], &uri);
+    assert_eq!(version, Some(1));
     assert_eq!(edits.len(), 1, "{resolved:?}");
     assert_eq!(
-        edits[0].get("newText").and_then(Value::as_str),
-        Some("\n\nfn missing(arg0: .) { () }\n")
+        apply_lsp_text_edits(source, edits),
+        source.replace(
+            "// Keep",
+            "pure fn missing(_arg0: ., _arg1: .) { () }\r\n\r\n// Keep"
+        )
     );
-    assert_ne!(
-        edits[0]
-            .get("range")
-            .and_then(|range| range.get("start"))
-            .and_then(|start| start.get("line"))
-            .and_then(Value::as_u64),
-        Some(u32::MAX as u64),
-        "add-stub must use a real EOF range"
-    );
-
-    let repaired = apply_lsp_text_edits(source, edits);
-    let parsed = kio_lang::pass::parser::parse(&repaired).expect("applied stub parses");
-    let kio_lang::ast::Item::FnDef(stub) = parsed.items.last().expect("inserted declaration")
-    else {
-        panic!("inserted item must be a function");
-    };
-    assert_eq!(stub.name, "missing");
-    assert!(stub.ret_elided);
-    assert!(matches!(stub.ret, kio_lang::ast::Type::Unit { .. }));
-
+    assert_action_reanalysis(&mut lsp, &uri, source, edits);
     assert_eq!(lsp.shutdown(), 0);
 }
 
@@ -11058,5 +11304,60 @@ fn declared_output_conflict_in_unsaved_package_clears_on_repair() {
     let fixed = wait_for_publish_version(&mut lsp, &uri, 2);
     assert_eq!(fixed["diagnostics"], json!([]), "{fixed:?}");
     assert!(!dir.path().join("out").exists());
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
+fn lsp_unresolved_call_identifies_the_parameter_in_the_imported_declaration() {
+    let dir = TempDir::new("inferred-parameter-source");
+    dir.write_pkg_root_package();
+    let provider = "mod pkg/provider;\npub fn pick[A](x: A, _y: A) -> A { x }\n";
+    let path = dir.write("pkg/provider.kio", provider);
+    let source = "mod pkg/main;\nimport pkg/provider as p;\nfn pick[A](x: A) -> A { x }\nfn use_it() { let x = p.pick(1, 2); () }\n";
+    let caller = dir.write("pkg/main.kio", source);
+    let uri = path_to_file_uri(&caller);
+    let provider_uri = path_to_file_uri(&path);
+    let mut lsp = LspProcess::spawn();
+    lsp.initialize(&path_to_file_uri(dir.path()));
+    for (uri, text) in [(&provider_uri, provider), (&uri, source)] {
+        lsp.send_notification(
+            "textDocument/didOpen",
+            json!({"textDocument": {
+                "uri": uri, "languageId": "kio", "version": 1, "text": text,
+            }}),
+        );
+    }
+    let verify = |publish: &Value, text: &str| {
+        let error = &publish["diagnostics"][0];
+        assert_eq!(error["code"], "type-error", "{publish}");
+        assert_eq!(
+            error["message"], "cannot infer type argument `A` for `pick`",
+            "{publish}"
+        );
+        assert_eq!(
+            json_range(&error["range"]),
+            source_range(
+                source,
+                source.find("p.pick(").unwrap(),
+                "p.pick(1, 2)".len()
+            )
+        );
+        let links = error["relatedInformation"]
+            .as_array()
+            .expect("type parameter declaration");
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0]["location"]["uri"], provider_uri);
+        assert_eq!(
+            json_range(&links[0]["location"]["range"]),
+            source_range(text, text.find("[A]").unwrap(), 3)
+        );
+    };
+    verify(&wait_for_publish_version(&mut lsp, &uri, 1), provider);
+    let shifted = provider.replace("pub fn", "// Moved in the editor\n\npub fn");
+    send_full_text_change(&mut lsp, &provider_uri, 2, &shifted);
+    verify(
+        &wait_for_dependent_publish(&mut lsp, &provider_uri, 2, &uri, 1),
+        &shifted,
+    );
     assert_eq!(lsp.shutdown(), 0);
 }

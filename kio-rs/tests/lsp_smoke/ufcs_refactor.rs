@@ -150,6 +150,36 @@ fn ufcs_refactor_imported_host_calls_require_current_provider_and_open_version()
 }
 
 #[test]
+fn ufcs_refactor_rechecks_a_closed_provider_after_an_external_save() {
+    let dir = TempDir::new("ufcs-refactor-closed-provider");
+    let provider = "mod pkg/provider; pub fn f(a: ., b: .) -> . { let _ = a; b }";
+    dir.write("pkg/provider.kio", provider);
+    let body = "f((), f((), ()))";
+    let source =
+        format!("mod pkg/main; import pkg/provider {{fn f}} pub fn run() -> . {{ {body} }}");
+    let (mut lsp, uri) = open(&dir, &source);
+    let before = actions(&mut lsp, &uri, &source, body, Some("refactor.rewrite"));
+    let (edits, version) = action_edits_for_uri(&before["result"][0], &uri);
+    assert_eq!(version, Some(1));
+    let edited = apply_lsp_text_edits(&source, edits);
+    assert_eq!(edited, source.replace(body, "(().>>f(()).>>f(()))"));
+
+    // No editor notification accompanies an external save.
+    dir.write(
+        "pkg/provider.kio",
+        "mod pkg/provider; pub fn f(a: .) -> . { a }",
+    );
+    let stale = actions(&mut lsp, &uri, &source, body, Some("refactor.rewrite"));
+    assert_eq!(stale["result"], json!([]), "{stale}");
+    dir.write("pkg/provider.kio", provider);
+    let restored = actions(&mut lsp, &uri, &source, body, Some("refactor.rewrite"));
+    assert_eq!(restored["result"], before["result"]);
+    send_full_text_change(&mut lsp, &uri, 2, &edited);
+    ready(&mut lsp, &uri, &edited);
+    assert_eq!(lsp.shutdown(), 0);
+}
+
+#[test]
 fn ufcs_refactor_ambiguous_selection_and_gap_comments_withhold() {
     for body in [
         "f(f((), ()), f((), ()))",

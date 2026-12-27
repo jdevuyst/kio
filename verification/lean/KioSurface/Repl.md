@@ -26,15 +26,22 @@ root. Its input for the *next* refresh can change independently.
    last explicit root becomes current again. If any step fails the
    original remains usable.
 2. The [terminal](../../../kio-rs/src/repl/mod.rs) calls `refresh` on a change,
-   which assigns only a successful result. Explicit `:enter` must also
-   find the requested module and stage its local closure. The assignment
-   in `cmd_enter` follows all three checks. Lean's `failure` covers any
+   which assigns only a successful result. Explicit `:enter` compares the
+   inputs again. It uses the checked session when they match and checks
+   a replacement otherwise. A complete in-memory tree has immutable inputs.
+   Both paths must find the requested module and stage its local closure
+   before changing the session. Lean's `failure` covers any
    observation of the old view when analysis or subsequent planning fails.
 3. [Expression queries](../../../kio-rs/src/repl_core/expr_query.rs)
    replace just the checked current file. `query_sources` iterates the
    saved files. The [walker](../../../kio-rs/src/package_collection.rs)
    enumerates a complete overlay from its entries. It therefore cannot
    discover a new file on disk or read new bytes for a saved provider.
+   The compiler resolves names against that complete input. For a prompt
+   query, it then checks the active module and follows its imports
+   transitively. A macro's implementation and private helpers stay in
+   scope through the same import graph. The smaller set is temporary.
+   Opening a package or refreshing it still checks all saved modules.
    The purity retry replaces the same entry in the same overlay.
    Declaration views use the retained module and source directly.
 
@@ -54,7 +61,11 @@ of the loaded declarations.
 Lean's `unchanged` characterizes when a terminal command can reuse a
 checked tree. Both inventories must contain the same paths and every read
 must return the checked text. An unreadable file differs even from an empty
-one. Timestamps play no part in this decision.
+one. The output directories must still satisfy the package layout rules.
+A symbolic link can change their relationship without changing a single
+source file. The model takes the read-only layout check as an input and
+assumes that the filesystem operations report the current paths accurately.
+A complete in-memory session uses only its supplied snapshot.
 
 `detect_source_changes` starts with the checked paths. The compiler's
 `package_source_paths` visits each current path once. Removing it from
@@ -83,9 +94,58 @@ new graph, so switching an import also replaces its implicit dependency.
 
 The low-level `unload` operation assumes the target is explicit and no
 remaining root reaches it. Verus checks retention and ownership given a
-map from shared dependencies to their remaining owners. The prompt's
-`:leave` ends inspection altogether. It drops every inspected root and
-temporary import without changing scratch definitions.
+map from shared dependencies to their remaining owners.
+
+### Returning to a module
+
+At the prompt, `:leave` returns directly to scratch. Only scratch is in
+scope there. The [prompt](../../../kio-rs/src/repl_core/scratch/visit.rs)
+can retain one checked view for a return to the same module. Consider
+what could make a fresh visit give a different answer.
+
+- The saved program could change. After the input check described above,
+  `matches_saved_program` accepts the same immutable tree or compares the
+  checked roots and every saved path and text. The only extra source
+  allowed is the private scratch file. Its path must be absent from the
+  saved inventory, so even a new file identical to it cannot stand in for
+  a deleted input. With that exclusion, equal counts and inclusion give
+  equality of the saved inventories.
+- Prompt inputs could change. A successful scratch edit or reload clears
+  the view. Edits in the module replace its view only on success.
+  Entering another module drops the previous view. A reset drops all
+  prompt state. Rejected edits change none of these inputs.
+- A fresh visit could report a problem. A module with suspended inputs
+  goes through recovery again. An unchanged successful visit has the same
+  imports, declarations and checked inputs. Leaving resets the expression
+  name counters, so even the next fresh name starts from the same point.
+
+For a new declaration or import, the session stages the loads again and
+checks the private child anew. Declaration lookup uses the complete index
+of the original files. When the module imports scratch, scratch's own
+check may omit uses in unrelated files. The combined view therefore
+requires a full check or a complete index for exactly that root and source
+map. Loaded modules and prompt aliases are private to the new view.
+
+This is a written argument assuming deterministic checking of fixed
+inputs. The [command tests](../../../kio-rs/src/repl_core/commands.rs)
+exercise reuse, scratch replacement, saved file changes and reference
+lookup outside scratch's import closure.
+
+### Definitions in each module
+
+A module has a list of prompt declarations. Each declaration carries
+all the names it binds. For example, `let .(a, b) = pair;` contributes
+one group. Lean's `local_revision` proves that replacing one module's
+list leaves every other module's list unchanged. After a successful
+save, `saved_priority` proves that a group remains exactly when it was
+present before and none of its names is taken in that module. A saved
+definition of `a` also removes the grouped definition of `b`.
+
+The [session](../../../kio-rs/src/repl_core/scratch/visit.rs) reports
+these removals. It checks the remaining definitions separately from
+the saved program. The model assumes accurate module identity, grouping
+and detection of names taken by a file. Import resolution, alias edits
+and diagnostic positions are checked by Rust tests.
 
 ## Scratch dependencies
 
@@ -95,7 +155,8 @@ The choice of which way to follow an edge matters.
 
 In the [scratch graph](../../../kio-rs/src/repl_core/scratch.rs), a node
 represents one editable declaration, including all members of an explicit
-recursive group. Edges point to prerequisites. A binding inside a function
+recursive group or all names bound by a single `let` pattern. Edges point
+to prerequisites. A binding inside a function
 can shadow a declaration. The [lexical walk](../../../kio-rs/src/scope_walk/source_references.rs)
 selects that local before the planner looks for later declarations.
 
@@ -140,6 +201,39 @@ to the edit. This assumes the same binding graph for the comparison.
 It does not establish which edges the compiler discovers or justify
 reusing answers after an import or binding changes.
 
+### Reading a scratch binding
+
+The first use of a scratch `let` in an expression evaluates its initializer.
+A second use can select a different component of the same result. Even
+when the initializer leaves a symbolic case behind, both projections
+should see the same fresh names.
+
+In Lean, `projections` follows the requests for one binding in a successful
+evaluation. The initializer can change the evaluator state. For any
+nonempty list of projections, `initializer_once` proves that the state
+advances exactly as in one evaluation, the initializer runs once and
+every projection receives that result. The empty list does no work.
+
+The [scratch builder](../../../kio-rs/src/repl_core/scratch.rs) allocates
+one initializer per declaration. The [query](../../../kio-rs/src/repl_core/expr_query.rs)
+creates fresh slots for that expression, keyed by both the module and
+the initializer. A scratch binding and a binding with the same spelling
+in another module must have distinct slots, even in one expression.
+The slots live for that query only.
+
+[Slot lookup](../../../kio-rs/src/normalization.rs) requires a named
+initializer with no captures and only the Unit input. A projection inside
+a structural recursion step therefore reads the same binding as one
+outside it. The initializer receives neither the step's fuel nor its
+callback. Each [recursive callback](../../../specs/formal/macro-termination.md#the-recursive-helper)
+carries its own bounds and checks descent when called, even if a binding
+holds the callback. The evaluator disables the separate exact-call cache
+while a fresh helper invocation is active. A recorded fault prevents
+a lookup or insertion in either store. The model assumes correct slot
+selection and successful reduction.
+The [terminal tests](../../../kio-rs/tests/repl_smoke.rs) check those
+names across projections, module visits and replacement of a dependency.
+
 ### Repair after a valid save
 
 Consider a saved edit that removes a function. A scratch definition
@@ -162,8 +256,8 @@ cannot change an earlier verdict.
 
 If scratch imports `billing`, adding an import of scratch to `billing`
 would form a cycle. The [query builder](../../../kio-rs/src/repl_core/scratch/visit/projection.rs)
-places the expression in a fresh child of `billing`. It imports both
-modules. The new edges all start at the child. Lean's `visit_isolated`
+checks the prompt definitions and expression in a fresh child of
+`billing`. It imports both modules. The new edges all start at the child. Lean's `visit_isolated`
 proves that no pair of existing modules gains or loses a dependency path.
 The file inventory and successful analysis must exclude references to
 the new module before the visit.
@@ -173,7 +267,7 @@ prompt keeps the original definitions for inspection. The graph proof
 does not establish parser fidelity, visibility or binding identity.
 The [terminal tests](../../../kio-rs/tests/repl_smoke.rs) exercise a call
 to a private function with a scratch value of a type declared in the
-inspected module, and a saved edit that takes a temporary alias.
+inspected module, and a saved edit that takes a prompt alias.
 
 ### Inferred scratch types
 
@@ -250,6 +344,64 @@ its guard before a second analysis. If that analysis fails, its own
 diagnostic is returned. Each error token stands for the result of
 classifying that failure. The projection does not verify diagnostic
 wording, parsing or the compiler judgments themselves.
+
+### Checking an expression while typing
+
+A preview can display an answer without accepting a submission. The
+[preview worker](../../../kio-rs/src/repl_core/expr_query/preview.rs)
+receives frozen source text. Its input includes the prompt definitions
+and imports visible in the selected module. It has no operation for
+committing a declaration or changing the loaded program. The browser
+worker receives only serialized inputs. Deserialization does not
+establish that those inputs have passed a previous check. Its displayed
+answer cannot supply facts for evaluation.
+
+Each snapshot parses the selected module and derives its expression
+grammar on the first query that needs it. Both steps depend only on
+the selected source in that immutable snapshot. Assuming deterministic
+parsing, reusing their result, including failure, is equivalent to doing
+both steps again. Serialization omits this result. A receiving worker
+derives the grammar from its own copy of the source.
+
+The [browser prompt](../../../website/.vitepress/theme/components/ReplIsland.vue)
+can reuse a snapshot while editing because only submission or switching
+examples can change its sources, imports or bindings. Both operations
+invalidate the snapshot before changing the session. The
+[preview worker](../../../website/.vitepress/theme/replWorker.ts) receives
+the full snapshot on first use and after a change. Checking borrows the
+decoded inputs immutably, so a later edit sees the same inputs as a fresh
+decode. Interrupting a check discards its worker. A replacement starts
+with a full snapshot. The prompt accepts replies only for the current
+edit, its active worker and its pending request.
+
+The [terminal](../../../kio-rs/src/repl/preview.rs) advances its revision
+when the input changes or a new prompt starts. Only progress and replies
+for the current revision can update the display.
+
+Each checked tree in the terminal owns one pending result. Submission
+takes that result at most once and compares the selected file and
+complete source overlay, including the generated wrapper. A different
+wrapper for the purity retry therefore needs a separate check. An
+unrelated edit cannot authorize reuse simply because the expression
+text stayed the same. A diagnostic from the focused check can terminate
+that attempt only for the expression in the matching wrapper.
+
+For success, consider the ordinary check as a sequence of body results
+indexed by module and item. The [focused check](../../../kio-rs/src/pass/typecheck_full.rs)
+uses the same normalized package, typechecking scope and function
+checker. The [module checker](../../../kio-rs/src/pass/typecheck_core/modules.rs)
+can take those facts only at that index. The other bodies and the merge
+order are unchanged. This substitution preserves the merged result
+assuming independent body checks in that scope. Facts changed by an
+isolated discharge and facts requiring recursive quotation are excluded
+from the substitution. The ordinary completion and Prime validation
+steps are still required before reduction.
+
+This is a written argument about the implementation. Tests observe the
+body handoff and delayed replies. The formal results below concern
+binding and evaluation, and do not verify worker scheduling.
+
+### Binding and evaluation
 
 - `insert_fresh` proves that inserting a declaration with a different
   name anywhere in lookup order leaves that lookup unchanged.

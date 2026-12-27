@@ -125,6 +125,13 @@ impl EquivDischargeResult {
 }
 
 pub fn run(args: &[String], prime_only: bool) -> ExitCode {
+    if prime_only {
+        eprintln!(
+            "error: `kio test` is not available under `kio-prime` — `equiv` is a surface-only \
+             declaration form, not part of the Kio' grammar"
+        );
+        return ExitCode::Usage;
+    }
     let (policy, args) = match WarningPolicy::extract(args) {
         Ok(parsed) => parsed,
         Err(code) => return code,
@@ -132,13 +139,6 @@ pub fn run(args: &[String], prime_only: bool) -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         crate::help::print(HELP_TEMPLATE, false);
         return ExitCode::Success;
-    }
-    if prime_only {
-        eprintln!(
-            "error: `kio test` is not available under `kio-prime` — `equiv` is a surface-only \
-             declaration form, not part of the Kio' grammar"
-        );
-        return ExitCode::Usage;
     }
     // `--include-deps` opts the dependency modules' equiv blocks back
     // into the run (default skips them). Any other flag-looking arg is

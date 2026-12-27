@@ -127,9 +127,11 @@ the changes you want `kio check` to verify.
 - **Fix a problem.** Check live diagnostics and request quick fixes. Some
   actions include their edits immediately. For example, **Use `()` for the
   unit value** replaces `{}` in expression position and preserves comments
-  inside the braces. Resolve other actions, such as adding an import or a
-  declaration, to see the edits. **Fix all Kio diagnostics** combines
-  compatible fixes.
+  inside the braces. If an unfinished call reports both a malformed name
+  and a missing `)`, a spelling fix changes just the name. Close the call
+  separately. Resolve actions such as adding an import or creating a
+  function to see the edits. A new function has placeholder types and a
+  body to fill in. **Fix all Kio diagnostics** combines compatible fixes.
 - **Refactor and format.** Request code actions for a selection even when
   there are no diagnostics. **Convert nested calls to UFCS** can rewrite a
   chain of calls. Review edits before applying them. Document formatting

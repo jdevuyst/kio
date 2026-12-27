@@ -54,7 +54,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 use crate::ast::{Expr, Item, Lowered, Prime, Purity, Type};
-use crate::cmd::check::analyze_root_typed_with_overlay;
+use crate::cmd::check::analyze_prompt_expression;
 use crate::normalization::{
     AuthenticatedEvalCtx, ComptimeFault, Env, EvalMetrics, EvalMetricsSnapshot, Value,
     comptime_fault, eval_authenticated,
@@ -63,6 +63,50 @@ use crate::pass::lexer::{TokenKind, lex};
 use crate::pass::substitute::substitute_expr_for_eval;
 
 use super::session::Session;
+
+mod preview;
+pub(super) use preview::Prepared;
+pub use preview::PreviewScope;
+
+/// Whether `line` is a complete input — every structural bracket it opens
+/// is closed, and every string literal is
+/// terminated. The hinter suppresses its ghost text on an incomplete line,
+/// and the multi-line validator reports continuation on one, so the two
+/// surfaces agree on what "complete" means.
+///
+/// Reads the bracket characters off the lexer's token stream, so a closed
+/// string literal (one [`TokenKind::StrLit`] token) keeps any brackets
+/// *inside* it (`:normalize "foo {"`) out of the counter.
+///
+/// Source-local delimiter balance also works before a frame's binding or
+/// an incomplete expression's operator grammar can be resolved.
+///
+/// Lexer rejection splits two ways: an **unterminated string at end of
+/// input** (`:normalize "foo`) is *incomplete* (a closing quote would
+/// complete it); **any other lex rejection** is *complete* (there is no
+/// token stream to reason about, and the parser must get to surface the
+/// error).
+pub fn input_is_complete(line: &str) -> bool {
+    let tokens = match lex(line) {
+        Ok(tokens) => tokens,
+        Err(e) => return !e.is_unterminated_string_at_eof(),
+    };
+    let mut paren: i32 = 0;
+    let mut curly: i32 = 0;
+    let mut square: i32 = 0;
+    for tok in &tokens {
+        match &tok.kind {
+            TokenKind::LParen => paren += 1,
+            TokenKind::RParen => paren -= 1,
+            TokenKind::LBrace => curly += 1,
+            TokenKind::RBrace => curly -= 1,
+            TokenKind::SymbolRun(run) if run == "[" => square += 1,
+            TokenKind::SymbolRun(run) if run == "]" => square -= 1,
+            _ => {}
+        }
+    }
+    paren <= 0 && square <= 0 && curly <= 0
+}
 
 /// What a non-`:` REPL input line is, syntactically.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,22 +157,45 @@ pub(super) fn classify_input_for_repl(input: &str) -> Result<Option<InputKind>, 
     // Strip trivia (comments) — only the significant tokens decide the
     // shape. A lexer failure means the input is not even tokenizable.
     let tokens = lex(trimmed).map_err(|error| PromptSyntaxError::new(trimmed, 0, &error))?;
-    let kinds: Vec<&TokenKind> = tokens.iter().map(|t| &t.kind).collect();
-
-    if let Some(name) = bare_name_of(&kinds) {
-        Ok(Some(InputKind::BareName(name)))
-    } else {
-        Ok(Some(InputKind::Compound(trimmed.to_owned())))
+    match checked_bare_name(&tokens).map_err(|error| PromptSyntaxError::direct(trimmed, error))? {
+        Some(name) => Ok(Some(InputKind::BareName(name))),
+        None => Ok(Some(InputKind::Compound(trimmed.to_owned()))),
     }
+}
+
+/// A later lexical failure (for example, the start of a string) must
+/// not mask an earlier spelling error already established by the parser.
+pub(crate) fn name_error<'a>(
+    probe: &'a crate::pass::parser::ToolingProbe<'_>,
+    selector_error: Option<&'a crate::error::Error>,
+) -> Option<&'a crate::error::Error> {
+    selector_error
+        .into_iter()
+        .chain(probe.parse_error.as_ref())
+        .find(|e| e.is_definite_name_error())
+}
+
+/// A qualified prompt name may include a slash that the expression
+/// parser interprets as an operator. Validate the whole selector.
+pub(crate) fn checked_bare_name(
+    tokens: &[crate::pass::lexer::Token],
+) -> Result<Option<String>, crate::error::Error> {
+    let kinds: Vec<_> = tokens.iter().map(|t| &t.kind).collect();
+    let name = bare_name_of(&kinds);
+    if name.is_some() {
+        for token in tokens {
+            if let TokenKind::Ident(segment) = &token.kind {
+                crate::pass::parser::validate_reference_segment(segment, token.span)?;
+            }
+        }
+    }
+    Ok(name)
 }
 
 /// Whether an unfinished dual-query argument can still select a bare name.
 /// Use the same token shapes as the submitted query, allowing an open path
 /// or parenthesized operator to finish.
-pub(super) fn may_be_bare_name(input: &str) -> bool {
-    let Ok(tokens) = lex(input) else {
-        return false;
-    };
+pub(super) fn may_be_bare_name(tokens: &[crate::pass::lexer::Token]) -> bool {
     let mut kinds: Vec<_> = tokens.iter().map(|token| &token.kind).collect();
     if kinds.is_empty() || bare_name_of(&kinds).is_some() {
         return true;
@@ -154,18 +221,52 @@ pub(super) struct PromptSyntaxError {
 }
 
 impl PromptSyntaxError {
+    pub(super) fn direct(source: &str, error: crate::error::Error) -> Self {
+        Self {
+            source: source.to_owned(),
+            error,
+        }
+    }
+
+    pub(super) fn is_definite_name_error(&self) -> bool {
+        self.error.is_definite_name_error()
+    }
+
     pub(super) fn new(source: &str, start: usize, error: &crate::error::Error) -> Self {
         let (span, message) = error.diag();
-        let relative =
-            |offset: u32| (offset as usize).saturating_sub(start).min(source.len()) as u32;
         let at_end = (span.start as usize) >= start + source.len();
         let message = if at_end {
             "the input is incomplete — it ends before it is a whole Kio expression"
-        } else if message == "expected `;` after the let binding" {
-            "unexpected token after the expression"
         } else {
             message
         };
+        Self::relative(source, start, span, message)
+    }
+
+    pub(super) fn expression(source: &str, error: crate::error::Error) -> Self {
+        if (error.diag().0.start as usize) >= source.len() {
+            Self::new(source, 0, &error)
+        } else {
+            Self::direct(source, error)
+        }
+    }
+
+    pub(super) fn later_diagnostic(
+        &self,
+        start: usize,
+        error: &crate::error::Error,
+    ) -> Option<Self> {
+        let (span, message) = error.diag();
+        let offset = (span.start as usize)
+            .saturating_sub(start)
+            .min(self.source.len());
+        (offset > self.error.diag().0.start as usize)
+            .then(|| Self::relative(&self.source, start, span, message))
+    }
+
+    fn relative(source: &str, start: usize, span: crate::span::Span, message: &str) -> Self {
+        let relative =
+            |offset: u32| (offset as usize).saturating_sub(start).min(source.len()) as u32;
         Self {
             source: source.to_owned(),
             error: crate::error::Error::parse(
@@ -175,13 +276,18 @@ impl PromptSyntaxError {
         }
     }
 
-    pub(super) fn render(&self) -> String {
-        crate::diagnostic::render(
-            "<repl>",
-            &self.source,
-            &self.error,
-            crate::diagnostic::ColorMode::Never,
-        )
+    /// Command arguments retain exactly the trimmed suffix of the input.
+    pub(super) fn argument_span(&self, input: &str) -> Option<crate::span::Span> {
+        let offset = input.trim_end().strip_suffix(&self.source)?.len() as u32;
+        let span = self.error.diag().0;
+        Some(crate::span::Span::new(
+            span.start + offset,
+            span.end + offset,
+        ))
+    }
+
+    pub(super) fn render(&self, color: crate::diagnostic::ColorMode) -> String {
+        crate::diagnostic::render("<repl>", &self.source, &self.error, color)
     }
 }
 
@@ -348,6 +454,13 @@ pub(super) enum ReplExprQueryError {
     Query(ExprQueryError),
     /// A parser failure located in the prompt rather than its synthetic module.
     Syntax(PromptSyntaxError),
+    /// The checked expression's original diagnostic code survives projection
+    /// out of the prompt wrapper, even when its message needs adjusting.
+    Checked {
+        code: crate::codes::ProblemCode,
+        message: String,
+        signature: Option<String>,
+    },
     /// An executed structural-recursion edge failed its Totality check.
     Totality(String),
 }
@@ -378,6 +491,17 @@ impl ReplExprQueryError {
     fn into_public(self) -> ExprQueryError {
         match self {
             Self::Query(error) => error,
+            Self::Checked {
+                mut message,
+                signature,
+                ..
+            } => {
+                if let Some(signature) = signature {
+                    message.push_str("\n  ");
+                    message.push_str(&signature);
+                }
+                ExprQueryError::TypeError(message)
+            }
             Self::Syntax(error) => ExprQueryError::Syntax(error.error.diag().1.to_owned()),
             Self::Totality(message) => ExprQueryError::PackageError(format!(
                 "compile-time evaluation failed its Totality check: {message}"
@@ -409,8 +533,19 @@ pub(super) fn query_expr_for_repl(
     session: &mut Session,
     expr_src: &str,
 ) -> Result<ExprQueryResult, ReplExprQueryError> {
+    let inputs = session.helpers().unwrap_or(session).inputs.clone();
+    query_with_inputs(session, expr_src, inputs.as_deref())
+}
+
+pub(super) fn query_with_inputs(
+    session: &mut Session,
+    expr_src: &str,
+    inputs: Option<&super::scratch::Inputs>,
+) -> Result<ExprQueryResult, ReplExprQueryError> {
     let expanded = session.binding_expression(expr_src);
-    let expr_src = expanded.trim();
+    let expr_src = expanded.text.trim();
+    let n = session.next_expr_counter();
+    let prompt = &*session;
     let session = session.expression_scope();
 
     let current = session
@@ -427,15 +562,17 @@ pub(super) fn query_expr_for_repl(
         .to_owned();
     let original_item_count = entry.module.items.len();
 
-    let n = session.next_expr_counter();
     let wrap = SyntheticWrap::build(&original, expr_src, n);
     wrap.authenticate_parse_shape(original_item_count)?;
 
     let (root, overlay) = session.query_sources(&module_file, &wrap.source);
 
-    let analysis = match analyze_root_typed_with_overlay(root, &overlay) {
+    let analysis = match session
+        .prepared()
+        .submit(root, &overlay, &module_file, &wrap)
+    {
         Ok(a) => a,
-        Err(failure) => return Err(wrap.classify_failure(&failure, &module_file, session)),
+        Err(failure) => return Err(wrap.classify_failure(&failure, &module_file, prompt)),
     };
 
     // Find the synthetic function in the current module and read its
@@ -497,8 +634,32 @@ pub(super) fn query_expr_for_repl(
     // the host-independent partial evaluator: pure expressions collapse to
     // ground values, host items stay as opaque `Value::Atom`s,
     // applications that can't be reduced residualize as `Value::Stuck`.
-    let value = reduce_lowered(&lowered_expr, analysis.completed.source(), &current)?;
-    let rendered_value = crate::normalization::value_to_repl_string(&value, &lowered_module.module);
+    let value = reduce_lowered(
+        &lowered_expr,
+        analysis.completed.source(),
+        &current,
+        prompt.helpers().unwrap_or(prompt).scratch_key().zip(inputs),
+    )?;
+    let rendered_value = crate::normalization::value_to_repl_string_with_origins(
+        &value,
+        &lowered_module.module,
+        &|owner, item, span| {
+            if owner == current
+                && item.is_none_or(|name| name == wrap.fn_name)
+                && let Some(span) = span
+                && span.start as usize >= wrap.expr_start
+                && span.end as usize <= wrap.expr_end
+            {
+                let leading = expanded.text.len() - expanded.text.trim_start().len();
+                let offset =
+                    |pos: u32| expanded.original_offset(leading + pos as usize - wrap.expr_start);
+                let (start, end) = (offset(span.start), offset(span.end));
+                let module = prompt.module_label(prompt.current()?);
+                return Some(format!("{module}.<fn@{start}-{end}>"));
+            }
+            prompt.written_closure(owner, item?, span)
+        },
+    );
 
     Ok(ExprQueryResult {
         typed_expr: typed_expr.into_owned(),
@@ -521,7 +682,9 @@ pub(super) fn query_expr_purity_for_repl(
     expr_src: &str,
 ) -> Result<PurityVerdict, ReplExprQueryError> {
     let expanded = session.binding_expression(expr_src);
-    let expr_src = expanded.trim();
+    let expr_src = expanded.text.trim();
+    let n = session.next_expr_counter();
+    let prompt = &*session;
     let session = session.expression_scope();
 
     let current = session
@@ -537,21 +700,20 @@ pub(super) fn query_expr_purity_for_repl(
         .ok_or(ExprQueryError::NoModuleSource)?
         .to_owned();
     let original_item_count = entry.module.items.len();
-    let n = session.next_expr_counter();
 
     let pure_wrap = SyntheticWrap::build_pure(&original, expr_src, n);
     pure_wrap.authenticate_parse_shape(original_item_count)?;
     let (root, mut overlay) = session.query_sources(&module_file, &pure_wrap.source);
-    if analyze_root_typed_with_overlay(root, &overlay).is_ok() {
+    if analyze_prompt_expression(root, &overlay, &module_file).is_ok() {
         return Ok(PurityVerdict::Pure);
     }
 
     let ordinary_wrap = SyntheticWrap::build(&original, expr_src, n);
     ordinary_wrap.authenticate_parse_shape(original_item_count)?;
     overlay.insert(module_file.clone(), ordinary_wrap.source.clone());
-    match analyze_root_typed_with_overlay(root, &overlay) {
+    match analyze_prompt_expression(root, &overlay, &module_file) {
         Ok(_) => Ok(PurityVerdict::Impure),
-        Err(failure) => Err(ordinary_wrap.classify_failure(&failure, &module_file, session)),
+        Err(failure) => Err(ordinary_wrap.classify_failure(&failure, &module_file, prompt)),
     }
 }
 
@@ -563,6 +725,7 @@ fn reduce_lowered(
     expr: &Expr<Lowered>,
     source: &crate::pass::typecheck_full::CompletedLoweredSource,
     module_path: &str,
+    scratch: Option<(&str, &super::scratch::Inputs)>,
 ) -> Result<Value, ReplExprQueryError> {
     let checked = source.checked();
     let package = checked.package();
@@ -586,6 +749,18 @@ fn reduce_lowered(
         .prepare_module(module_path)
         .map_err(|error| ExprQueryError::PackageError(error.diagnostic().message.clone()))?;
     let mut ctx = AuthenticatedEvalCtx::for_module(prepared);
+    if let Some((owner, inputs)) = scratch {
+        for (key, names) in std::iter::once((owner, &inputs.initializers)).chain(
+            inputs
+                .imported
+                .as_ref()
+                .map(|(module, names)| (module.as_str(), names)),
+        ) {
+            if !names.is_empty() {
+                ctx = ctx.with_initializers(key, names.iter().map(String::as_str));
+            }
+        }
+    }
     if let Some(metrics) = &metrics {
         ctx = ctx.with_metrics(metrics.clone());
     }
@@ -662,6 +837,11 @@ struct SyntheticWrap {
     purity: Purity,
 }
 
+enum WrapperParse {
+    Expression,
+    Failed(crate::error::Error),
+}
+
 impl SyntheticWrap {
     /// Build the wrapped source for `expr_src` against `original`,
     /// starting the synthetic name search at counter `n`.
@@ -711,10 +891,10 @@ impl SyntheticWrap {
     fn authenticate_parse_shape(
         &self,
         original_item_count: usize,
-    ) -> Result<(), ReplExprQueryError> {
+    ) -> Result<WrapperParse, ReplExprQueryError> {
         let parsed = match crate::pass::parser::parse(&self.source) {
             Ok(module) => module,
-            Err(_) => return Ok(()),
+            Err(error) => return Ok(WrapperParse::Failed(error)),
         };
 
         let Some(Item::FnDef(fndef)) = parsed.items.last() else {
@@ -754,7 +934,7 @@ impl SyntheticWrap {
             return Err(invalid_single_expression());
         }
 
-        Ok(())
+        Ok(WrapperParse::Expression)
     }
 
     /// Find the synthetic function among `items` and return its
@@ -867,15 +1047,51 @@ impl SyntheticWrap {
 
         if in_appended_region {
             if is_parse {
-                ReplExprQueryError::Syntax(PromptSyntaxError::new(
-                    &self.source[self.expr_start..self.expr_end],
-                    self.expr_start,
-                    &located.error,
-                ))
+                let source = &self.source[self.expr_start..self.expr_end];
+                let scope = session.expression_scope();
+                let module = scope.current().and_then(|key| scope.module(key));
+                let error = match crate::pass::parser::parse_prompt_expression(
+                    source,
+                    module.map(|item| &item.module),
+                ) {
+                    Err(error) => PromptSyntaxError::expression(source, error),
+                    Ok(_) => PromptSyntaxError::new(source, self.expr_start, &located.error),
+                };
+                ReplExprQueryError::Syntax(error)
             } else {
                 let mut message = self.scrub_wrapper_framing(message, span.start);
-                session.show_scratch_owner(located.error.diagnostic(), &mut message);
-                ExprQueryError::TypeError(message).into()
+                let diagnostic = located.error.diagnostic();
+                session
+                    .expression_scope()
+                    .show_scratch_owner(diagnostic, &mut message);
+                // The inspection copy can widen visibility for an injected
+                // binding. Show the declaration in its original scope.
+                let signature = diagnostic
+                    .extra
+                    .as_ref()
+                    .and_then(|d| d.inference_declaration.as_ref())
+                    .and_then(|(file, name)| {
+                        session
+                            .reference_scopes()
+                            .flat_map(|(_, modules)| modules)
+                            .filter(|m| &m.file_path == file)
+                            .flat_map(|m| &m.module.items)
+                            .find_map(|item| crate::doc_entry::doc_entry_for_name(item, name))
+                    })
+                    .map(|entry| {
+                        use crate::{doc_entry::DocEntry, pretty};
+                        match entry {
+                            DocEntry::Fn(def) => pretty::pretty_fn_signature(def),
+                            DocEntry::RecFn(def) => pretty::pretty_rec_fn_signature(def),
+                            DocEntry::Macro(def) => pretty::pretty_macro_public_signature(def),
+                            _ => entry.signature(),
+                        }
+                    });
+                ReplExprQueryError::Checked {
+                    code: located.error.code(),
+                    message,
+                    signature,
+                }
             }
         } else {
             // The package itself does not type-check — render a
@@ -1023,7 +1239,7 @@ mod tests {
         .with_secondary(crate::span::Span::new(0, 6), "wrapper-only label")
         .with_help("wrapper-only help");
         let prompt = PromptSyntaxError::new(source, original.len(), &error);
-        let rendered = prompt.render();
+        let rendered = prompt.render(crate::diagnostic::ColorMode::Never);
         assert!(
             rendered.contains("<repl>:1:8: error[parse-error]: expected identifier"),
             "{rendered}"
@@ -1126,7 +1342,7 @@ pure fn main(ct: __Comptime__) -> . {
                 _ => None,
             })
             .expect("main definition");
-        let error = reduce_lowered(body, &source, "main")
+        let error = reduce_lowered(body, &source, "main", None)
             .expect_err("the actual REPL reduction seam must surface Totality");
         let ReplExprQueryError::Totality(message) = error else {
             panic!("structural fault lost its private Totality category");
@@ -1290,7 +1506,10 @@ pure fn main(ct: __Comptime__) -> . {
         let wrap = SyntheticWrap::build(original, "() // trailing comment", 0);
 
         assert!(
-            wrap.authenticate_parse_shape(1).is_ok(),
+            matches!(
+                wrap.authenticate_parse_shape(1),
+                Ok(WrapperParse::Expression)
+            ),
             "one expression plus trailing trivia must be authentic"
         );
     }
@@ -1317,6 +1536,54 @@ pure fn main(ct: __Comptime__) -> . {
 
         assert_eq!(wrap.fn_name, "_expr1");
         assert!(wrap.source.contains("fn _expr1()"));
+    }
+
+    #[test]
+    fn expression_check_keeps_transitive_imports_without_rechecking_other_modules() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_path_buf();
+        let main = root.join("main.kio");
+        let mut session = Session::new_in_memory(
+            root.clone(),
+            [
+                (
+                    root.join("demo.pkg.kio"),
+                    "pkg demo; bridge { unrelated; }".to_owned(),
+                ),
+                (
+                    root.join("base.kio"),
+                    "mod base; pub pure fn make() -> . { () }".to_owned(),
+                ),
+                (
+                    root.join("middle.kio"),
+                    "mod middle; import base as b; pub pure fn value() -> . { b.make() }"
+                        .to_owned(),
+                ),
+                (
+                    main.clone(),
+                    "mod main; import middle { fn value; }".to_owned(),
+                ),
+                (
+                    root.join("unrelated.kio"),
+                    "mod unrelated; pub fn other() { () }".to_owned(),
+                ),
+            ]
+            .into(),
+        );
+        session.refresh().unwrap();
+        let closure = session.plan_load("main").unwrap();
+        session.commit_load("main", &closure);
+        let wrap = SyntheticWrap::build(session.source_of(&main).unwrap(), "value()", 0);
+        let (root, overlay) = session.query_sources(&main, &wrap.source);
+        let checked = analyze_prompt_expression(root, &overlay, &main).unwrap();
+        let package = checked.root_package();
+        for key in ["main", "middle", "base"] {
+            assert!(package.module(key).is_some(), "{key}");
+        }
+        assert!(package.module("unrelated").is_none());
+        assert!(session.module_file("unrelated").is_some());
+        assert!(query_expr_for_repl(&mut session, "value()").is_ok());
+        assert!(query_expr_for_repl(&mut session, "other()").is_err());
     }
 
     #[test]

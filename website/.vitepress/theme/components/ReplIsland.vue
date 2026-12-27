@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useData, withBase } from 'vitepress'
-// Inlined as a string, not `?url`: a `?url` import emits xterm's CSS as a
-// second CSS asset, and VitePress links the *first* CSS asset in the Rollup
-// output as the theme stylesheet, which would leave every page unstyled.
-import xtermCss from '@xterm/xterm/css/xterm.css?raw'
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
+import { withBase } from 'vitepress'
+import { highlightRuns, replacement, runs, type Run } from '../replPrompt'
+import { examples } from '../replExamples'
 
 type ReplResult = {
   output: string
@@ -23,12 +21,14 @@ type CompletionCandidate = {
 }
 
 type CompletionResult = {
+  suffix?: string
   replaceStart: number
   replaceEnd: number
   candidates: CompletionCandidate[]
 }
 
 type ReplInitResponse = {
+  compiled: WebAssembly.Module
   banner: ReplResult
   pocs: PocInfo[]
   activePoc: string
@@ -46,6 +46,7 @@ type WorkerResponse =
 type WorkerPending = {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
+  submitted?: () => void
 }
 
 const props = withDefaults(defineProps<{
@@ -62,12 +63,15 @@ const status = ref('loading')
 const loadError = ref('')
 const pocs = ref<PocInfo[]>([])
 const activePoc = ref('')
+const listingCommand = ':ls -v'
+const showingExample = ref(false)
 const switchingPoc = ref('')
 const panelEl = ref<HTMLElement | null>(null)
 const isExpanded = ref(false)
 const expandVisible = ref(false)
-const { isDark } = useData()
 
+const completionId = useId()
+const suffix = ref<string>()
 const completionOpen = ref(false)
 const completionItems = ref<CompletionCandidate[]>([])
 const completionIndex = ref(0)
@@ -83,109 +87,86 @@ const completionStyle = computed(() => ({
     : { top: `${completionTop.value}px` })
 }))
 
-let term: import('@xterm/xterm').Terminal | undefined
-let fit: import('@xterm/addon-fit').FitAddon | undefined
-let line = ''
-let cursor = 0
+const entry = ref<HTMLTextAreaElement | null>(null)
+const mirror = ref<HTMLElement | null>(null)
+type Row = { id: number, parts: Run[], error: boolean }
+const transcript = shallowRef<Row[]>([])
+let rowId = 0
+const line = ref('')
+const highlighted = shallowRef<Run[]>([])
+const composing = ref(false)
 const history: string[] = []
 let historyIndex = 0
 let draft = ''
 let resizeObserver: ResizeObserver | undefined
 let worker: Worker | undefined
+let compiled: WebAssembly.Module | undefined
 let workerMessageId = 0
-let commandPending = false
 let completionReplace = { start: 0, end: 0 }
 let highlightSeq = 0
 let highlightPending = false
 let completionSeq = 0
-let completionNavigated = false
+let tabLeavesPrompt = false
+let cursor = 0
 const workerPending = new Map<number, WorkerPending>()
-
 const textEncoder = new TextEncoder()
-const textDecoder = new TextDecoder()
 
-// The maximum menu height, matching the CSS `max-height`, so the
-// dropdown flips above the cursor when it would not fit below.
-const COMPLETION_MAX_HEIGHT = 168
+function append(text: string, error = false) {
+  if (!text) return
+  const rows = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n')
+  transcript.value = transcript.value.concat(rows.map(row => ({ id: rowId++, parts: runs(row), error }))).slice(-5000)
+}
 
-function ensureXtermCss(): void {
-  const id = 'kio-xterm-css'
-  if (document.getElementById(id)) return
-
-  const style = document.createElement('style')
-  style.id = id
-  style.textContent = xtermCss
-  document.head.appendChild(style)
+function scrollToEnd() {
+  const terminal = terminalEl.value
+  if (terminal) terminal.scrollTop = terminal.scrollHeight
 }
 
 function writePrompt(input = '') {
-  term?.write('\r\nkio> ')
-  line = input
+  closeCompletion()
+  tabLeavesPrompt = false
   cursor = input.length
-  if (input.length > 0) {
-    term?.write(input)
-    highlightSeq++
-    void highlightLine()
-  }
+  line.value = input
+  highlighted.value = [{ text: input }]
+  void nextTick(() => {
+    entry.value?.setSelectionRange(cursor, cursor)
+    scrollToEnd()
+    requestHighlight()
+  })
 }
 
-// Redraw the current input line and place the terminal cursor at
-// `cursor`. The prompt line is single-row, so `\r\x1b[K` clears it and a
-// cursor-back sequence moves in from the end.
-function renderLine() {
-  if (!term) return
-  term.write(`\r\x1b[Kkio> ${line}`)
-  const back = line.length - cursor
-  if (back > 0) term.write(`\x1b[${back}D`)
+function requestHighlight() {
   highlightSeq++
-  void highlightLine()
+  if (!highlightPending && canHighlight()) void highlightLine()
+}
+
+function canHighlight() {
+  return status.value === 'ready' && !composing.value && line.value.length > 0
 }
 
 async function highlightLine() {
-  if (highlightPending || status.value !== 'ready' || commandPending) return
   highlightPending = true
   try {
-    for (;;) {
+    while (canHighlight()) {
       const seq = highlightSeq
-      const input = line, position = cursor
-      const pos = textEncoder.encode(input.slice(0, position)).length
+      const input = line.value
+      const pos = textEncoder.encode(input.slice(0, cursor)).length
       const painted = await callWorker<string>('highlight', { input, pos })
-      if (!term || status.value !== 'ready' || commandPending) return
-      if (seq !== highlightSeq || line !== input || cursor !== position) continue
-      term.write(`\r\x1b[Kkio> ${painted}\x1b[0m`)
-      const back = input.length - position
-      if (back > 0) term.write(`\x1b[${back}D`)
+      if (seq !== highlightSeq || input !== line.value || !canHighlight()) continue
+      highlighted.value = highlightRuns(input, painted)
       return
     }
   } catch (error) {
-    console.error('REPL input highlighting failed', error)
+    if (worker) console.error('REPL input highlighting failed', error)
   } finally { highlightPending = false }
 }
 
-function setLine(next: string) {
-  closeCompletion()
-  line = next
-  cursor = next.length
-  renderLine()
-}
-
-function historyPrev() {
-  if (historyIndex === 0) return
-  if (historyIndex === history.length) draft = line
-  historyIndex -= 1
-  setLine(history[historyIndex] ?? '')
-}
-
-function historyNext() {
-  if (historyIndex === history.length) return
-  historyIndex += 1
-  setLine(historyIndex === history.length ? draft : (history[historyIndex] ?? ''))
-}
-
-function writeOutput(output: string, isError = false) {
-  if (!term || output.length === 0) return
-  const normalized = output.replace(/\r?\n/g, '\r\n')
-  term.write(isError ? `\x1b[31m${normalized}\x1b[0m` : normalized)
+function recall(delta: -1 | 1) {
+  const index = historyIndex + delta
+  if (index < 0 || index > history.length) return
+  if (historyIndex === history.length) draft = line.value
+  historyIndex = index
+  writePrompt(history[index] ?? draft)
 }
 
 function errorMessage(error: unknown): string {
@@ -201,33 +182,39 @@ function errorMessage(error: unknown): string {
   return String(error)
 }
 
-function cssVar(name: string, fallback: string): string {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
-}
-
-function termTheme() {
-  return {
-    background: cssVar('--kio-terminal-bg', '#062632'),
-    foreground: cssVar('--kio-terminal-text', '#e8f8fb'),
-    cursor: cssVar('--kio-terminal-accent', '#f2c766'),
-    selectionBackground: cssVar('--kio-terminal-selection', '#245b6b')
-  }
-}
-
-function rejectWorkerPending(error: Error) {
+function disconnectWorker(error: Error) {
+  const active = worker
+  worker = undefined
+  compiled = undefined
+  active?.terminate()
+  stopChecker()
+  closeCompletion()
   for (const pending of workerPending.values()) {
     pending.reject(error)
   }
   workerPending.clear()
 }
 
-function ensureWorker(): Worker {
-  if (worker) return worker
+function sessionUnavailable(error: unknown) {
+  if (loadError.value) return
+  loadError.value = errorMessage(error) || 'REPL worker failed'
+  status.value = 'unavailable'
+  disconnectWorker(new Error(loadError.value))
+}
 
-  worker = new Worker(new URL('../replWorker.ts', import.meta.url), { type: 'module' })
-  worker.addEventListener('message', (event: MessageEvent<WorkerResponse>) => {
+// Only startup creates a session. A replacement could not recover the
+// previous bindings or tell whether an interrupted submission ran.
+function startWorker() {
+  const active = new Worker(new URL('../replWorker.ts', import.meta.url), { type: 'module' })
+  worker = active
+  active.addEventListener('message', (event: MessageEvent<WorkerResponse | { id: number, submitted: true }>) => {
+    if (worker !== active) return
     const pending = workerPending.get(event.data.id)
     if (!pending) return
+    if ('submitted' in event.data) {
+      pending.submitted?.()
+      return
+    }
     workerPending.delete(event.data.id)
 
     if (event.data.ok) {
@@ -236,60 +223,206 @@ function ensureWorker(): Worker {
       pending.reject(new Error(event.data.error))
     }
   })
-  worker.addEventListener('error', (event) => {
-    rejectWorkerPending(new Error(event.message || 'REPL worker failed'))
+  active.addEventListener('error', (event) => {
+    if (worker === active) sessionUnavailable(event.message)
   })
-  return worker
 }
 
-function callWorker<T>(type: string, payload: unknown = {}): Promise<T> {
+function callWorker<T>(type: string, payload: unknown = {}, submitted?: () => void): Promise<T> {
+  const active = worker
+  if (!active) return Promise.reject(new Error(loadError.value || 'REPL unavailable'))
   const id = ++workerMessageId
   return new Promise((resolve, reject) => {
     workerPending.set(id, {
       resolve: (value) => resolve(value as T),
-      reject
+      reject,
+      submitted
     })
-    ensureWorker().postMessage({ id, type, payload })
+    active.postMessage({ id, type, payload })
   })
 }
 
-async function runLine(input: string) {
-  if (status.value !== 'ready' || commandPending) return
-  commandPending = true
-  status.value = 'running'
-  try {
-    const result = await callWorker<ReplResult>('eval', { input })
-    if (result.output.trim().length > 0) {
-      term?.write('\r\n')
-      writeOutput(result.output, result.is_error)
-    }
-    if (result.keep_running) {
-      writePrompt()
-    } else {
-      status.value = 'closed'
-    }
-  } catch (error) {
-    term?.write('\r\n')
-    writeOutput(errorMessage(error), true)
-    writePrompt()
-    status.value = 'ready'
-  } finally {
-    commandPending = false
-    if (status.value === 'running') {
-      status.value = 'ready'
-    }
-  }
+function wasmUrl(file: string) {
+  return new URL(withBase('/wasm/' + file), window.location.href).href
 }
 
-function writeBanner(result: ReplResult) {
-  line = ''
+// Keep checking off the worker that owns the prompt. A slow check must
+// never queue a keystroke, a completion or Enter behind it.
+const feedback = shallowRef<Run[]>([])
+let checker: Worker | undefined
+let previewScope: Promise<unknown> | undefined
+let installedScope: unknown
+
+function stopChecker() {
+  checker?.terminate()
+  checker = undefined
+  installedScope = undefined
+}
+
+watch([line, status, composing], ([input, state, ime], _, invalidate) => {
+  feedback.value = []
+  if (state !== 'ready') {
+    previewScope = undefined
+    installedScope = undefined
+  }
+  if (state !== 'ready' || ime || !input.trim() || input.trimStart().startsWith(':')) return
+
+  let current = true
+  let checking = false
+  let progress: ReturnType<typeof setTimeout> | undefined
+  function display(message: string) {
+    if (!current) return
+    const el = terminalEl.value
+    const atEnd = el && el.scrollTop + el.clientHeight >= el.scrollHeight - 2
+    feedback.value = runs(message)
+    void nextTick(() => {
+      if (current && atEnd) {
+        scrollToEnd()
+        if (document.activeElement === entry.value) revealCursor()
+      }
+    })
+  }
+  const start = setTimeout(async () => {
+    try {
+      const scope = await (previewScope ??= callWorker('scope'))
+      if (!current || !scope) return
+      checker ??= new Worker(new URL('../replWorker.ts', import.meta.url), { type: 'module' })
+      const active = checker
+      const id = ++workerMessageId
+      checking = true
+      active.onmessage = ({ data }: MessageEvent<WorkerResponse | { id: number, checking: true }>) => {
+        if (!current || !checking || checker !== active || data.id !== id) return
+        if ('checking' in data) {
+          progress = setTimeout(() => display('Checking…'), 500)
+          return
+        }
+        checking = false
+        clearTimeout(progress)
+        display(data.ok && typeof data.payload === 'string' ? data.payload : '')
+        if (!data.ok) {
+          console.error('REPL preview failed', data.error)
+          stopChecker()
+        }
+      }
+      active.onerror = (event) => {
+        if (checker !== active) return
+        stopChecker()
+        checking = false
+        clearTimeout(progress)
+        display('')
+        console.error('REPL preview worker failed', event.message)
+      }
+      // A busy worker is replaced on edit. Its replacement needs a full
+      // copy even when the prompt itself still has the same frozen scope.
+      const payload = installedScope === scope ? { input } : { wasmJs: wasmUrl('kio_repl_wasm.js'), compiled, scope, input }
+      active.postMessage({ id, type: 'preview', payload })
+      installedScope = scope
+    } catch (error) {
+      if (!current) return
+      previewScope = undefined
+      clearTimeout(progress)
+      stopChecker()
+      display('')
+      console.error('REPL preview failed', error)
+    }
+  }, 300)
+  invalidate(() => {
+    current = false
+    clearTimeout(start)
+    clearTimeout(progress)
+    if (checking) stopChecker()
+  })
+}, { flush: 'sync' })
+
+function echoLine(input: string) {
+  const echo = highlighted.value.map(run => run.text).join('') === input
+    ? highlighted.value : [{ text: input }]
+  const parts: Run[] = [{ text: 'kio> ' }, ...echo]
+  transcript.value = [...transcript.value, { id: rowId++, parts, error: false }].slice(-5000)
+  line.value = ''
+  highlighted.value = []
   cursor = 0
+  highlightSeq++
+  void nextTick(scrollToEnd)
+}
+
+async function executeLine(input: string, interactive = false) {
+  const result = await callWorker<ReplResult | null>('eval', { input, interactive }, () => {
+    if (interactive) {
+      rememberLine(input)
+      showingExample.value = false
+    }
+    echoLine(input)
+  })
+  if (!result) return null
+  if (result.output.trim()) append(result.output, result.is_error)
+  return result.keep_running
+}
+
+async function submitLine() {
   closeCompletion()
-  historyIndex = history.length
-  draft = ''
-  term?.reset()
-  writeOutput(result.output, result.is_error)
-  term?.write('\r\nkio> ')
+  const editor = entry.value
+  if (!editor) return
+  const input = line.value
+  const { selectionStart, selectionEnd } = editor
+  status.value = 'running'
+  try {
+    const keepRunning = await executeLine(input, true)
+    if (keepRunning === null) {
+      status.value = 'ready'
+      await nextTick()
+      if (entry.value !== editor || line.value !== input || composing.value) return
+      editor.setSelectionRange(selectionStart, selectionEnd)
+      insert('\n')
+      return
+    }
+    if (!keepRunning) {
+      status.value = 'closed'
+      void nextTick(scrollToEnd)
+      return
+    }
+  } catch (error) {
+    if (!worker) return
+    append(errorMessage(error), true)
+  }
+  status.value = 'ready'
+  writePrompt()
+}
+
+async function openExample(result: ReplInitResponse | ReplSwitchResponse) {
+  if (!terminalEl.value || !worker) return
+  closeCompletion()
+  showingExample.value = false
+  activePoc.value = result.activePoc
+  transcript.value = []
+  writePrompt()
+  append(result.banner.output, result.banner.is_error)
+  const { module, fn } = examples[result.activePoc]
+  const animate = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  for (const command of [':enter ' + module, listingCommand, ':source ' + fn]) {
+    if (animate && !document.hidden) {
+      for (const char of command) {
+        writePrompt(line.value + char)
+        await new Promise(resolve => setTimeout(resolve, 42))
+        if (!terminalEl.value || !worker) return
+      }
+    }
+    if (!await executeLine(command)) {
+      status.value = 'closed'
+      return
+    }
+    if (!terminalEl.value || !worker) return
+    rememberLine(command)
+    if (animate && !document.hidden && command === listingCommand) {
+      await nextTick()
+      scrollToEnd()
+      await new Promise(resolve => setTimeout(resolve, 450))
+      if (!terminalEl.value || !worker) return
+    }
+  }
+  showingExample.value = true
+  status.value = 'ready'
+  writePrompt(props.initialInput)
 }
 
 function waitForPaint(): Promise<void> {
@@ -302,7 +435,7 @@ async function focusTerminal() {
   if (!props.autofocus) return
   await nextTick()
   await waitForPaint()
-  term?.focus()
+  entry.value?.focus({ preventScroll: true })
 }
 
 let collapseTimer: ReturnType<typeof setTimeout> | undefined
@@ -322,18 +455,20 @@ function setExpanded(next: boolean) {
       // browser can collapse the two style changes and the expand feels instant.
       void panelEl.value?.offsetHeight
       expandVisible.value = true
-      fit?.fit()
-      term?.focus()
+      revealCursor()
+      entry.value?.focus({ preventScroll: true })
     })
   } else {
     expandVisible.value = false
+    if (document.activeElement === panelEl.value?.querySelector('.repl-expand')) {
+      entry.value?.focus({ preventScroll: true })
+    }
     collapseTimer = setTimeout(() => {
       collapseTimer = undefined
       isExpanded.value = false
       document.body.style.overflow = ''
       void waitForPaint().then(() => {
-        fit?.fit()
-        term?.focus()
+        if (document.activeElement === entry.value) revealCursor()
       })
     }, 180)
   }
@@ -343,10 +478,17 @@ function toggleExpanded() {
   setExpanded(!isExpanded.value)
 }
 
+function inputMethodKey(event: KeyboardEvent) {
+  // A conversion key can arrive just before compositionstart or just after compositionend.
+  return event.isComposing || composing.value || event.keyCode === 229
+}
+
 function onExpandKeydown(event: KeyboardEvent) {
+  if (inputMethodKey(event)) return
   if (event.key !== 'Escape') return
-  const wasOpen = completionOpen.value
+  const wasOpen = completionOpen.value || suffix.value !== undefined
   closeCompletion()
+  tabLeavesPrompt = event.target === entry.value
   if (wasOpen) {
     event.preventDefault()
     event.stopPropagation()
@@ -356,12 +498,6 @@ function onExpandKeydown(event: KeyboardEvent) {
     setExpanded(false)
   }
 }
-
-watch(isDark, () => {
-  void nextTick().then(() => {
-    if (term) term.options.theme = termTheme()
-  })
-})
 
 onMounted(() => {
   window.addEventListener('keydown', onExpandKeydown, true)
@@ -374,7 +510,7 @@ onBeforeUnmount(() => {
 })
 
 async function selectPoc(id: string) {
-  if (!term || status.value !== 'ready' || id === activePoc.value || switchingPoc.value) return
+  if (!terminalEl.value || status.value !== 'ready' || id === activePoc.value || switchingPoc.value) return
   closeCompletion()
   switchingPoc.value = id
   status.value = 'loading'
@@ -382,13 +518,11 @@ async function selectPoc(id: string) {
   await waitForPaint()
   try {
     const result = await callWorker<ReplSwitchResponse>('switchPoc', { id })
-    activePoc.value = result.activePoc
-    writeBanner(result.banner)
-    status.value = 'ready'
+    await openExample(result)
   } catch (error) {
-    term.write('\r\n')
-    writeOutput(errorMessage(error), true)
-    term.write('\r\nkio> ')
+    if (!worker) return
+    append(errorMessage(error), true)
+    writePrompt()
     status.value = 'ready'
   } finally {
     switchingPoc.value = ''
@@ -397,6 +531,7 @@ async function selectPoc(id: string) {
 
 function closeCompletion() {
   completionSeq++
+  suffix.value = undefined
   completionOpen.value = false
   completionItems.value = []
   completionIndex.value = 0
@@ -406,7 +541,6 @@ function moveCompletion(delta: number) {
   const count = completionItems.value.length
   if (count === 0) return
   completionIndex.value = (completionIndex.value + delta + count) % count
-  completionNavigated = true
   void nextTick(() => {
     completionListEl.value?.querySelector('.repl-completion-item.active')?.scrollIntoView({ block: 'nearest' })
   })
@@ -414,56 +548,84 @@ function moveCompletion(delta: number) {
 
 // Place the dropdown at the terminal cursor, flipping above when it would
 // not fit below. Offsets are relative to the terminal wrapper.
-function positionCompletion() {
-  if (!term || !terminalWrapEl.value) return
-  const screen = term.element?.querySelector('.xterm-screen') as HTMLElement | null
-  if (!screen) return
-  const screenRect = screen.getBoundingClientRect()
-  const wrapRect = terminalWrapEl.value.getBoundingClientRect()
-  const cellW = screenRect.width / term.cols
-  const cellH = screenRect.height / term.rows
-  const cx = term.buffer.active.cursorX
-  const cy = term.buffer.active.cursorY
-  const originX = screenRect.left - wrapRect.left
-  const originY = screenRect.top - wrapRect.top
-  completionLeft.value = Math.max(0, Math.min(originX + cx * cellW, wrapRect.width - 8))
-  const cursorRowTop = originY + cy * cellH
-  const belowTop = cursorRowTop + cellH
-  const fitsBelow = belowTop + COMPLETION_MAX_HEIGHT <= wrapRect.height
-  completionFlipUp.value = !fitsBelow
-  if (fitsBelow) {
-    completionTop.value = belowTop
-  } else {
-    completionBottom.value = Math.max(0, wrapRect.height - cursorRowTop)
+// Use the mirror's actual line boxes, including soft wraps and wide text.
+function caretRect() {
+  const node = mirror.value
+  if (!node) return
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+  let offset = cursor
+  for (let part = walker.nextNode(); part; part = walker.nextNode()) {
+    const length = part.nodeValue?.length ?? 0
+    if (offset < length || (offset === length && cursor === line.value.length)) {
+      const range = document.createRange()
+      range.setStart(part, offset)
+      range.collapse(true)
+      const rect = range.getBoundingClientRect()
+      if (rect.height && !line.value.slice(0, cursor).endsWith('\n')) return rect
+      if (rect.height && offset < length) return rect
+      break
+    }
+    offset -= length
   }
+  const box = node.getBoundingClientRect()
+  const height = parseFloat(getComputedStyle(node).lineHeight)
+  return new DOMRect(box.left, box.bottom - height, 0, height)
 }
 
-// The byte offset of the cursor within `line`, since the wasm completion
-// entry works in UTF-8 byte offsets.
-function cursorByteOffset(): number {
-  return textEncoder.encode(line.slice(0, cursor)).length
+function positionCompletion() {
+  if (!completionOpen.value || !terminalWrapEl.value || !completionListEl.value) return
+  const rect = caretRect()
+  if (!rect) return
+  const bounds = terminalWrapEl.value.getBoundingClientRect()
+  if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) {
+    closeCompletion()
+    return
+  }
+  const list = completionListEl.value
+  completionLeft.value = Math.max(0, Math.min(rect.left - bounds.left, bounds.width - list.offsetWidth))
+  completionFlipUp.value = bounds.bottom - rect.bottom < list.offsetHeight && rect.top - bounds.top > bounds.bottom - rect.bottom
+  completionTop.value = rect.bottom - bounds.top
+  completionBottom.value = bounds.bottom - rect.top
 }
 
-async function requestCompletion() {
-  if (status.value !== 'ready' || commandPending) return
-  const forLine = line
-  const forCursor = cursor
-  const pos = cursorByteOffset()
+function revealCursor() {
+  const root = terminalEl.value
+  const rect = caretRect()
+  if (!root || !rect) return
+  const bounds = root.getBoundingClientRect()
+  if (rect.bottom > bounds.bottom - 8) root.scrollTop += rect.bottom - bounds.bottom + 8
+  else if (rect.top < bounds.top + 8) root.scrollTop += rect.top - bounds.top - 8
+  positionCompletion()
+}
+
+async function requestCompletion(mode: 'hint' | 'menu') {
+  const input = entry.value
+  if (status.value !== 'ready' || composing.value || !input || input.selectionStart !== input.selectionEnd) return
+  const forLine = input.value
+  const forCursor = input.selectionStart
+  const pos = textEncoder.encode(forLine.slice(0, forCursor)).length
   closeCompletion()
   const seq = completionSeq
   try {
     const result = await callWorker<CompletionResult>('complete', { input: forLine, pos })
-    // Drop a stale response: a newer request superseded it, or the line /
-    // cursor moved on while it was in flight.
-    if (seq !== completionSeq || line !== forLine || cursor !== forCursor) return
-    if (result.candidates.length === 0) {
-      closeCompletion()
+    if (seq !== completionSeq || input.value !== forLine ||
+        input.selectionStart !== forCursor || input.selectionEnd !== forCursor ||
+        document.activeElement !== input || !result.candidates.length) return
+    const edit = replacement(forLine, result.replaceStart, result.replaceEnd)
+    if (!edit) return
+    if (mode === 'hint') {
+      if (forCursor === forLine.length) suffix.value = result.suffix
+      return
+    }
+    // Tab may arrive before the hint reply. Decide against the same
+    // input and cursor even when the first worker reply became stale.
+    if (result.suffix && forCursor === forLine.length) {
+      insert(result.suffix)
       return
     }
     completionItems.value = result.candidates
-    completionReplace = { start: result.replaceStart, end: result.replaceEnd }
+    completionReplace = { start: edit[0], end: edit[1] }
     completionIndex.value = 0
-    completionNavigated = false
     completionOpen.value = true
     void nextTick(positionCompletion)
   } catch {
@@ -471,180 +633,139 @@ async function requestCompletion() {
   }
 }
 
+function trackSelection() {
+  const input = entry.value
+  if (!input || document.activeElement !== input || status.value !== 'ready') return
+  const next = input.selectionDirection === 'backward' ? input.selectionStart : input.selectionEnd
+  if (input.selectionStart !== input.selectionEnd) closeCompletion()
+  if (cursor === next) return
+  closeCompletion()
+  cursor = next
+  requestHighlight()
+  void nextTick(revealCursor)
+}
+
+function onEdit() {
+  tabLeavesPrompt = false
+  const input = entry.value
+  if (!input) return
+  closeCompletion()
+  line.value = input.value
+  cursor = input.selectionEnd
+  highlighted.value = [{ text: line.value }]
+  requestHighlight()
+  if (!composing.value && line.value.trim() && input.selectionEnd === line.value.length) {
+    void requestCompletion('hint')
+  }
+  void nextTick(revealCursor)
+}
+
+// Keep completions and Ctrl+J in the native undo history where supported.
+function insert(text: string) {
+  const input = entry.value
+  if (!input) return
+  if (document.activeElement !== input || !document.execCommand('insertText', false, text)) {
+    input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end')
+    onEdit()
+  }
+  closeCompletion()
+}
+
 function acceptCompletion(index: number) {
   const item = completionItems.value[index]
-  closeCompletion()
-  if (!item) return
-  const bytes = textEncoder.encode(line)
-  const head = textDecoder.decode(bytes.slice(0, completionReplace.start))
-  const tail = textDecoder.decode(bytes.slice(completionReplace.end))
-  line = head + item.label + tail
-  cursor = head.length + item.label.length
-  renderLine()
-  term?.focus()
+  const input = entry.value
+  if (!input || !item) return
+  input.focus({ preventScroll: true })
+  input.setSelectionRange(completionReplace.start, completionReplace.end)
+  insert(item.label)
 }
 
-function insertText(text: string) {
-  line = line.slice(0, cursor) + text + line.slice(cursor)
-  cursor += text.length
-  renderLine()
+function onKey(event: KeyboardEvent) {
+  if (inputMethodKey(event)) return
+  // Keep the site's search shortcut from intercepting native editing.
+  if ((event.ctrlKey || event.metaKey) && event.key === 'k') event.stopPropagation()
+  if (tabLeavesPrompt && event.key !== 'Escape') {
+    tabLeavesPrompt = false
+    if (event.key === 'Tab') return
+  }
+  if (status.value !== 'ready' || event.altKey || event.metaKey) return
+  const input = entry.value
+  if (!input || event.shiftKey) return
+  if (event.ctrlKey) {
+    if (event.key === 'j') {
+      event.preventDefault()
+      insert('\n')
+    }
+    return
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    if (completionOpen.value) acceptCompletion(completionIndex.value)
+    else void submitLine()
+  } else if (event.key === 'Tab') {
+    if (input.selectionStart !== input.selectionEnd) return
+    event.preventDefault()
+    revealCursor()
+    if (completionOpen.value) moveCompletion(1)
+    else if (suffix.value && input.selectionStart === input.value.length) insert(suffix.value)
+    else void requestCompletion('menu')
+  } else if (event.key === 'ArrowRight' && suffix.value &&
+      input.selectionStart === input.value.length) {
+    event.preventDefault()
+    insert(suffix.value)
+  } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    if (input.selectionStart !== input.selectionEnd) return
+    const delta = event.key === 'ArrowUp' ? -1 : 1
+    if (completionOpen.value) {
+      event.preventDefault()
+      moveCompletion(delta)
+    } else {
+      const rect = caretRect()
+      const box = mirror.value?.getBoundingClientRect()
+      if (!rect || !box || (delta < 0 ? rect.top - box.top : box.bottom - rect.bottom) > rect.height / 2) return
+      event.preventDefault()
+      recall(delta)
+    }
+  } else if (['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) {
+    closeCompletion()
+  }
 }
 
-// JavaScript indexes text by UTF-16 code units. Skip the boundary
-// inside a surrogate pair when moving or removing one character.
-function adjacentCursor(direction: -1 | 1) {
-  const next = cursor + direction
-  const insidePair = (line.codePointAt(next - 1) ?? 0) > 0xffff
-  return insidePair ? next + direction : next
+function clickTerminal(event: MouseEvent) {
+  if (status.value !== 'ready' || event.target === entry.value || !window.getSelection()?.isCollapsed) return
+  entry.value?.focus({ preventScroll: true })
+  revealCursor()
 }
 
-function backspace() {
-  if (cursor === 0) return
-  const start = adjacentCursor(-1)
-  line = line.slice(0, start) + line.slice(cursor)
-  cursor = start
-  renderLine()
-}
-
-function deleteForward() {
-  if (cursor >= line.length) return
-  line = line.slice(0, cursor) + line.slice(adjacentCursor(1))
-  renderLine()
-}
-
-function setCursor(next: number) {
-  cursor = Math.max(0, Math.min(line.length, next))
-  renderLine()
-}
-
-function submitLine() {
-  const current = line
-  line = ''
-  cursor = 0
-  closeCompletion()
+function rememberLine(current: string) {
   if (current.trim().length > 0 && current !== history[history.length - 1]) {
     history.push(current)
   }
   historyIndex = history.length
   draft = ''
-  void runLine(current)
-}
-
-// Backspace arrives as DEL (0x7f) or BS (0x08) depending on the platform.
-function isBackspace(char: string): boolean {
-  const code = char.charCodeAt(0)
-  return code === 0x7f || code === 0x08
-}
-
-function handleEscapeSequence(data: string) {
-  switch (data) {
-    case '\x1b[A':
-    case '\x1bOA':
-      if (completionOpen.value) moveCompletion(-1)
-      else historyPrev()
-      return
-    case '\x1b[B':
-    case '\x1bOB':
-      if (completionOpen.value) moveCompletion(1)
-      else historyNext()
-      return
-    case '\x1b[C':
-    case '\x1bOC':
-      closeCompletion()
-      setCursor(adjacentCursor(1))
-      return
-    case '\x1b[D':
-    case '\x1bOD':
-      closeCompletion()
-      setCursor(adjacentCursor(-1))
-      return
-    case '\x1b[H':
-    case '\x1bOH':
-    case '\x1b[1~':
-      closeCompletion()
-      setCursor(0)
-      return
-    case '\x1b[F':
-    case '\x1bOF':
-    case '\x1b[4~':
-      closeCompletion()
-      setCursor(line.length)
-      return
-    case '\x1b[3~':
-      deleteForward()
-      void requestCompletion()
-      return
-    case '\x1b':
-      closeCompletion()
-  }
-}
-
-function handleInput(data: string) {
-  if (!term || status.value !== 'ready' || commandPending) return
-  if (data.charCodeAt(0) === 0x1b) {
-    handleEscapeSequence(data)
-    return
-  }
-  for (const char of data) {
-    if (char === '\t') {
-      if (completionOpen.value) acceptCompletion(completionIndex.value)
-      else void requestCompletion()
-    } else if (char === '\r') {
-      if (completionOpen.value && completionNavigated) acceptCompletion(completionIndex.value)
-      else submitLine()
-    } else if (isBackspace(char)) {
-      backspace()
-      void requestCompletion()
-    } else if (char >= ' ') {
-      insertText(char)
-      void requestCompletion()
-    }
-  }
 }
 
 onMounted(async () => {
   try {
-    ensureXtermCss()
-    await waitForPaint()
-    const [{ Terminal }, { FitAddon }] = await Promise.all([
-      import('@xterm/xterm'),
-      import('@xterm/addon-fit')
-    ])
-
-    await nextTick()
+    document.addEventListener('selectionchange', trackSelection)
     if (!terminalEl.value) return
-
-    term = new Terminal({
-      cursorBlink: true,
-      convertEol: true,
-      cols: 100,
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-      fontSize: 12,
-      rows: 16,
-      theme: termTheme()
+    startWorker()
+    const init = await callWorker<ReplInitResponse>('init', {
+      wasmJs: wasmUrl('kio_repl_wasm.js'),
+      wasmBin: wasmUrl('kio_repl_wasm_bg.wasm')
     })
-    fit = new FitAddon()
-    term.loadAddon(fit)
-    term.open(terminalEl.value)
-    fit.fit()
-    term.onData(handleInput)
-    await waitForPaint()
-
-    const wasmJs = new URL(withBase('/wasm/kio_repl_wasm.js'), window.location.href).href
-    const wasmBin = new URL(withBase('/wasm/kio_repl_wasm_bg.wasm'), window.location.href).href
-    const init = await callWorker<ReplInitResponse>('init', { wasmJs, wasmBin })
+    compiled = init.compiled
     pocs.value = init.pocs
-    activePoc.value = init.activePoc
-    status.value = 'ready'
-    writeOutput(init.banner.output, init.banner.is_error)
-    writePrompt(props.initialInput)
+    await openExample(init)
     void focusTerminal()
 
-    resizeObserver = new ResizeObserver(() => fit?.fit())
+    resizeObserver = new ResizeObserver(() => {
+      if (document.activeElement === entry.value) revealCursor()
+      else if (showingExample.value) scrollToEnd()
+    })
     resizeObserver.observe(terminalEl.value)
   } catch (error) {
-    status.value = 'unavailable'
-    loadError.value = errorMessage(error)
+    sessionUnavailable(error)
   }
 })
 
@@ -654,10 +775,9 @@ onActivated(() => {
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
-  closeCompletion()
-  rejectWorkerPending(new Error('REPL unmounted'))
-  worker?.terminate()
-  term?.dispose()
+  disconnectWorker(new Error('REPL unmounted'))
+  document.removeEventListener('selectionchange', trackSelection)
+  highlightSeq++
 })
 </script>
 
@@ -683,9 +803,50 @@ onBeforeUnmount(() => {
       <code>{{ loadError }}</code>
     </div>
     <div ref="terminalWrapEl" class="repl-terminal-wrap">
-      <div ref="terminalEl" class="repl-terminal" />
+      <div ref="terminalEl" class="repl-terminal" @click="clickTerminal" @scroll="positionCompletion">
+        <div role="log" aria-label="REPL transcript" aria-relevant="additions">
+          <div v-for="row in transcript" :key="row.id" class="repl-row" :class="{ 'repl-error': row.error }"><span
+            v-for="(part, i) in row.parts" :key="i" :style="part.style"
+          >{{ part.text }}</span></div>
+        </div>
+        <div v-if="status !== 'closed' && !loadError" class="repl-input" :class="{ composing }">
+          <span v-if="status !== 'running'" aria-hidden="true" class="repl-lead">kio&gt; </span>
+          <div class="repl-edit">
+            <div ref="mirror" aria-hidden="true" class="repl-mirror" :data-suffix="suffix"><span
+              v-for="(part, i) in highlighted" :key="i" :style="part.style"
+            >{{ part.text }}</span></div>
+            <textarea
+              ref="entry"
+              aria-label="Kio input"
+              aria-description="Tab for completions. Press Escape, then Tab to move out of the input."
+              aria-autocomplete="list"
+              :aria-controls="completionOpen ? completionId : undefined"
+              :aria-activedescendant="completionOpen ? completionId + '-' + completionIndex : undefined"
+              rows="1"
+              :value="line"
+              :readonly="status !== 'ready'"
+              spellcheck="false"
+              autocapitalize="off"
+              autocomplete="off"
+              autocorrect="off"
+              @input="onEdit"
+              @keydown="onKey"
+              @select="trackSelection"
+              @keyup="trackSelection"
+              @click="trackSelection"
+              @blur="tabLeavesPrompt = false; closeCompletion()"
+              @compositionstart="composing = true; closeCompletion()"
+              @compositionend="composing = false; onEdit()"
+            />
+          </div>
+        </div>
+        <div role="status" class="repl-preview"><span
+          v-for="(part, i) in feedback" :key="i" :style="part.style"
+        >{{ part.text }}</span></div>
+      </div>
       <ul
         v-if="completionOpen"
+        :id="completionId"
         ref="completionListEl"
         class="repl-completion"
         role="listbox"
@@ -697,6 +858,7 @@ onBeforeUnmount(() => {
           :key="index"
           class="repl-completion-item"
           :class="{ active: index === completionIndex }"
+          :id="completionId + '-' + index"
           role="option"
           :aria-selected="index === completionIndex"
           @mousedown.prevent="acceptCompletion(index)"

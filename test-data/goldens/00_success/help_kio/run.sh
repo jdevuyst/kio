@@ -60,8 +60,10 @@ check_surface() {
     fmt) cs_codes='1 2' ;;
     'doc build') cs_codes='0 2 40 41 70' ;;
     check) cs_codes='1 2 20 90' ;;
+    query | view) cs_codes='0 1 2 11–16 20 30' ;;
     config | 'config '*) cs_codes='0 1 2' ;;
-    build | sig | 'sig '*) cs_codes='1 2 20 40' ;;
+    build) cs_codes='1 2 20 40 41' ;;
+    sig | 'sig '*) cs_codes='1 2 20 40' ;;
     test)
       cs_codes='1 2 16 20 50'
       case "$cs_first" in

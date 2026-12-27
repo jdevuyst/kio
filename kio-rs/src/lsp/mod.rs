@@ -100,19 +100,15 @@ use crate::lsp::cancel::CancellationToken;
 use crate::lsp::code_actions::{
     FixValidationContext, handle_code_action, handle_code_action_resolve,
 };
-use crate::lsp::definition::handle_definition;
 use crate::lsp::diagnostics::{
     locate_to_diagnostic_with_sources_counted, path_to_uri, warning_to_diagnostic,
 };
 use crate::lsp::docs::doc_hover_at_with_module;
 use crate::lsp::folding::folding_ranges;
 use crate::lsp::formatting::{handle_formatting_with_file_context, try_handle_formatting};
-use crate::lsp::highlight::handle_document_highlight;
-use crate::lsp::hover::handle_hover_with_current;
 use crate::lsp::inlay_hints::handle_inlay_hints;
-use crate::lsp::live_syntax::LiveSyntaxSnapshot;
+use crate::lsp::live_syntax::{LiveSyntaxSnapshot, NavigationCursor};
 use crate::lsp::positions::LineIndex;
-use crate::lsp::references::handle_references;
 use crate::lsp::rename::{
     RenameParseContext, handle_prepare_rename_with_module, handle_rename_versioned_with_context,
 };
@@ -120,7 +116,7 @@ use crate::lsp::semantic_tokens::{semantic_tokens, semantic_tokens_with_module};
 use crate::lsp::signature_help::handle_signature_help;
 use crate::lsp::state::ServerState;
 use crate::lsp::symbols::document_symbols;
-use crate::lsp::util::{FileUriPath, file_uri_path, uri_to_canonical, uri_to_path};
+use crate::lsp::util::{FileUriPath, file_uri_path, uri_to_path, uri_to_source_path};
 use crate::lsp::worker::{
     FocusedAnalysis, Scheduler, WorkPriority, WorkRequest, WorkerOutcome, WorkerResult,
 };
@@ -504,23 +500,17 @@ fn dispatch_request_inner(
             let position = &params.text_document_position_params.position;
             schedule_foreground_analysis_if_stale(state, scheduler, workspace_root, uri, true);
             let overlay_parsed = with_overlay_parsed_module(state, uri, |_, _| ()).is_some();
-            let overlay_text = state.document(uri).map(|d| d.text());
-            let overlay = overlay_text.map(|source| LiveSyntaxSnapshot {
-                source,
-                parsed: overlay_parsed,
-            });
             let pkg_root = workspace_root.map(Path::to_path_buf).unwrap_or_else(|| {
-                uri_to_canonical(uri)
+                uri_to_source_path(uri)
                     .and_then(|p| p.parent().map(Path::to_path_buf))
                     .unwrap_or_else(|| PathBuf::from("."))
             });
-            let result = uri_to_canonical(uri)
+            let result = uri_to_source_path(uri)
                 .and_then(|canonical| state.best_analysis_entry_for_file(&canonical, uri))
-                .filter(|entry| state.block_label_query_is_current(entry, uri, position))
-                .map(|entry| entry.analysis())
-                .and_then(|analysis| {
-                    handle_definition(uri, position, analysis, overlay, &pkg_root)
-                });
+                .and_then(|entry| {
+                    NavigationCursor::for_request(state, entry, uri, position, overlay_parsed)
+                })
+                .and_then(|cursor| definition::definition_at(&cursor, &pkg_root));
             let json = serde_json::to_value(result).unwrap_or(serde_json::Value::Null);
             lsp_server::Response {
                 id,
@@ -544,23 +534,19 @@ fn dispatch_request_inner(
             let position = &params.text_document_position.position;
             schedule_foreground_analysis_if_stale(state, scheduler, workspace_root, uri, false);
             let overlay_parsed = with_overlay_parsed_module(state, uri, |_, _| ()).is_some();
-            let overlay_text = state.document(uri).map(|d| d.text());
-            let overlay = overlay_text.map(|source| LiveSyntaxSnapshot {
-                source,
-                parsed: overlay_parsed,
-            });
             let include_decl = params.context.include_declaration;
             let pkg_root = workspace_root.map(Path::to_path_buf).unwrap_or_else(|| {
-                uri_to_canonical(uri)
+                uri_to_source_path(uri)
                     .and_then(|p| p.parent().map(Path::to_path_buf))
                     .unwrap_or_else(|| PathBuf::from("."))
             });
-            let result = uri_to_canonical(uri)
+            let result = uri_to_source_path(uri)
                 .and_then(|canonical| state.current_full_analysis_entry_for_file(&canonical, uri))
-                .filter(|entry| state.block_label_query_is_current(entry, uri, position))
-                .map(|entry| entry.analysis())
-                .and_then(|analysis| {
-                    handle_references(uri, position, include_decl, analysis, overlay, &pkg_root)
+                .and_then(|entry| {
+                    NavigationCursor::for_request(state, entry, uri, position, overlay_parsed)
+                })
+                .and_then(|cursor| {
+                    references::references_at(uri, &cursor, include_decl, &pkg_root)
                 });
             let json = serde_json::to_value(result).unwrap_or(serde_json::Value::Null);
             lsp_server::Response {
@@ -585,16 +571,12 @@ fn dispatch_request_inner(
             let position = &params.text_document_position_params.position;
             schedule_foreground_analysis_if_stale(state, scheduler, workspace_root, uri, false);
             let overlay_parsed = with_overlay_parsed_module(state, uri, |_, _| ()).is_some();
-            let overlay_text = state.document(uri).map(|d| d.text());
-            let overlay = overlay_text.map(|source| LiveSyntaxSnapshot {
-                source,
-                parsed: overlay_parsed,
-            });
-            let result = uri_to_canonical(uri)
+            let result = uri_to_source_path(uri)
                 .and_then(|canonical| state.current_full_analysis_entry_for_file(&canonical, uri))
-                .filter(|entry| state.block_label_query_is_current(entry, uri, position))
-                .map(|entry| entry.analysis())
-                .and_then(|analysis| handle_document_highlight(uri, position, analysis, overlay));
+                .and_then(|entry| {
+                    NavigationCursor::for_request(state, entry, uri, position, overlay_parsed)
+                })
+                .and_then(|cursor| highlight::highlights_at(&cursor));
             let json = serde_json::to_value(result).unwrap_or(serde_json::Value::Null);
             lsp_server::Response {
                 id,
@@ -617,7 +599,7 @@ fn dispatch_request_inner(
             let uri = &params.text_document.uri;
             schedule_foreground_analysis_if_stale(state, scheduler, workspace_root, uri, false);
             let overlay_text = state.document(uri).map(|d| d.text());
-            let result = uri_to_canonical(uri)
+            let result = uri_to_source_path(uri)
                 .and_then(|canonical| state.current_full_analysis_for_file(&canonical, uri))
                 .and_then(|analysis| {
                     handle_inlay_hints(uri, &params.range, analysis, overlay_text)
@@ -707,7 +689,7 @@ fn dispatch_request_inner(
             };
             let uri = &params.text_document_position.text_document.uri;
             let position = &params.text_document_position.position;
-            let analysis = uri_to_canonical(uri)
+            let analysis = uri_to_source_path(uri)
                 .and_then(|path| state.completion_analysis_for_file(&path, uri));
             let stale = analysis.is_none();
             let result = completion::handle_completion_request(
@@ -805,7 +787,7 @@ fn dispatch_request_inner(
                 source,
                 parsed: overlay_parsed,
             });
-            let entry = uri_to_canonical(uri)
+            let entry = uri_to_source_path(uri)
                 .and_then(|canonical| state.rename_analysis_for_file(&canonical, uri));
             let result = if let Some(entry) = entry {
                 handle_prepare_rename_with_module(
@@ -857,7 +839,7 @@ fn dispatch_request_inner(
             });
             let pkg_root =
                 rename_package_root(uri, workspace_root).unwrap_or_else(|| PathBuf::from("."));
-            let entry = uri_to_canonical(uri)
+            let entry = uri_to_source_path(uri)
                 .and_then(|canonical| state.rename_analysis_for_file(&canonical, uri));
             match entry {
                 None => {
@@ -888,7 +870,10 @@ fn dispatch_request_inner(
                         },
                         entry.snapshot().versions(),
                     ) {
-                        Ok(result) => {
+                        Ok(mut result) => {
+                            if let Some(edit) = &mut result {
+                                bind_rename_to_open_buffers(edit, entry.snapshot());
+                            }
                             let result = if result
                                 .as_ref()
                                 .is_some_and(|edit| !rename_edit_sources_match_disk(edit, entry))
@@ -964,7 +949,7 @@ fn dispatch_request_inner(
             let document_version = state
                 .document(&uri)
                 .map(crate::lsp::state::OpenDocument::version);
-            let focus_file = uri_to_canonical(&uri);
+            let focus_file = uri_to_source_path(&uri);
             let package_root = rename_package_root(&uri, workspace_root);
             let overlay = state.source_overlay();
             let fix_validation = package_root.as_deref().zip(focus_file.as_deref()).map(
@@ -1043,6 +1028,30 @@ fn duration_ms(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
 }
 
+/// Locations use package paths, but a client can open a percent-encoded
+/// URI or reach the file through a linked directory. Rename has already
+/// checked that each target has at most one authoritative open buffer.
+fn bind_rename_to_open_buffers(edit: &mut lsp_types::WorkspaceEdit, snapshot: &snapshot::Snapshot) {
+    let Some(lsp_types::DocumentChanges::Edits(changes)) = &mut edit.document_changes else {
+        unreachable!("versioned rename produces document edits");
+    };
+    for (uri, version) in snapshot.versions() {
+        let Some(path) = snapshot.source_path(uri) else {
+            continue;
+        };
+        let Some(normalized) = diagnostics::path_to_uri(path, Path::new(".")) else {
+            continue;
+        };
+        for change in changes
+            .iter_mut()
+            .filter(|change| change.text_document.uri == normalized)
+        {
+            change.text_document.uri = uri.clone();
+            change.text_document.version = Some(*version);
+        }
+    }
+}
+
 fn rename_edit_sources_match_disk(
     edit: &lsp_types::WorkspaceEdit,
     entry: &state::StoredAnalysis,
@@ -1052,7 +1061,7 @@ fn rename_edit_sources_match_disk(
     };
     changes.iter().all(|change| {
         change.text_document.version.is_some()
-            || uri_to_canonical(&change.text_document.uri)
+            || uri_to_source_path(&change.text_document.uri)
                 .is_some_and(|path| entry.source_matches_disk(&path))
     })
 }
@@ -1060,7 +1069,7 @@ fn rename_edit_sources_match_disk(
 // Rename is a typed whole-package operation, so this is package membership,
 // not the parser source-root calculation used by syntax-only requests.
 fn rename_package_root(uri: &Uri, workspace_root: Option<&Path>) -> Option<PathBuf> {
-    uri_to_canonical(uri)
+    uri_to_source_path(uri)
         .as_deref()
         .and_then(find_package_root)
         .or_else(|| workspace_root.map(Path::to_path_buf))
@@ -1239,21 +1248,13 @@ fn hover_at(
 ) -> Option<lsp_types::Hover> {
     let declaration_hover = doc_hover_with_syntax_context(uri, position, state);
     let overlay_parsed = with_overlay_parsed_module(state, uri, |_, _| ()).is_some();
-    let overlay_text = state.document(uri).map(|d| d.text());
-    let overlay = overlay_text.map(|source| LiveSyntaxSnapshot {
-        source,
-        parsed: overlay_parsed,
-    });
     declaration_hover.or_else(|| {
-        uri_to_canonical(uri).and_then(|canonical| {
-            if let Some(analysis) = state.completion_analysis_for_file(&canonical, uri) {
-                return handle_hover_with_current(uri, position, analysis, overlay, true);
-            }
-            let entry = state.best_analysis_entry_for_file(&canonical, uri)?;
-            if !state.block_label_query_is_current(entry, uri, position) {
-                return None;
-            }
-            handle_hover_with_current(uri, position, entry.analysis(), overlay, false)
+        state.request_path(uri).and_then(|canonical| {
+            let current = state.completion_entry_for_file(&canonical, uri);
+            let entry = current.or_else(|| state.best_analysis_entry_for_file(&canonical, uri))?;
+            let cursor =
+                NavigationCursor::for_request(state, entry, uri, position, overlay_parsed)?;
+            hover::hover_at_cursor(&cursor, current.is_some(), None)
         })
     })
 }
@@ -1265,7 +1266,8 @@ fn signature_at(
 ) -> Option<lsp_types::SignatureHelp> {
     let uri = &params.text_document.uri;
     let syntax = request_syntax_module(state, uri);
-    let analysis = uri_to_canonical(uri)
+    let analysis = state
+        .request_path(uri)
         .and_then(|canonical| state.completion_analysis_for_file(&canonical, uri));
     let block_signature =
         completion::handle_block_signature_request(uri, &params.position, workspace_root, state);
@@ -1289,7 +1291,8 @@ fn doc_hover_with_syntax_context(
     position: &lsp_types::Position,
     state: &mut ServerState,
 ) -> SyntaxContextResult<lsp_types::Hover> {
-    let has_typed_source = uri_to_canonical(uri)
+    let has_typed_source = state
+        .request_path(uri)
         .is_some_and(|path| state.completion_analysis_for_file(&path, uri).is_some());
     let render = |module: &crate::ast::Module<crate::ast::Surface>, source: &str| {
         let line_index = LineIndex::new(source);
@@ -1417,7 +1420,7 @@ fn resolve_source(uri: &Uri, state: &ServerState) -> Option<String> {
         return Some(doc.text().to_owned());
     }
     // Fall back to the analysis snapshot's source map.
-    let canonical = uri_to_canonical(uri)?;
+    let canonical = uri_to_source_path(uri)?;
     let analysis = state.analysis_for_file(&canonical)?;
     analysis
         .sources
@@ -1549,7 +1552,7 @@ fn schedule_foreground_analysis_if_stale(
 }
 
 fn typed_analysis_is_fresh(state: &ServerState, uri: &Uri, allow_focused: bool) -> bool {
-    let Some(canonical) = uri_to_canonical(uri) else {
+    let Some(canonical) = uri_to_source_path(uri) else {
         return false;
     };
     let entry = if allow_focused {
@@ -1575,24 +1578,17 @@ fn schedule_analysis(
     };
     let package_root = analysis_package_root_for(&triggering_path, workspace_root);
 
-    // Build the overlay snapshot: for every open URI whose file path
-    // exists, insert its text into the SourceOverlay keyed by the
-    // canonicalized path the walker uses internally.
+    // Only files found by the package walk can contribute an overlay.
     let mut overlay = SourceOverlay::empty();
-    let mut overlay_versions: BTreeMap<Uri, i32> = BTreeMap::new();
+    let mut overlay_versions = BTreeMap::new();
     let mut overlay_paths = BTreeMap::new();
     for (open_uri, text, version) in state.overlay_snapshot() {
-        if let Some(path) = uri_to_path(&open_uri) {
-            // Canonicalize so the key matches the walker's
-            // canonical-path scheme. If canonicalize fails (the file
-            // doesn't exist on disk yet — a freshly-typed `untitled`
-            // becoming a `file://`), skip; the walker won't see this
-            // file anyway because it's not in the file tree.
-            if let Ok(canonical) = std::fs::canonicalize(&path) {
-                overlay_paths.insert(open_uri.clone(), canonical.clone());
-                overlay.insert(canonical, text);
-                overlay_versions.insert(open_uri, version);
-            }
+        if let Some(path) = uri_to_path(&open_uri)
+            && let Ok(source) = util::source_identity(&path)
+        {
+            overlay.insert(source.path.clone(), text);
+            overlay_paths.insert(open_uri.clone(), source);
+            overlay_versions.insert(open_uri, version);
         }
     }
 
@@ -1601,11 +1597,11 @@ fn schedule_analysis(
         && focus_current_file
         && state.document(triggering_uri).is_some()
     {
-        std::fs::canonicalize(&triggering_path)
-            .ok()
-            .map(|file_path| FocusedAnalysis {
+        overlay_paths
+            .get(triggering_uri)
+            .map(|source| FocusedAnalysis {
                 uri: triggering_uri.clone(),
-                file_path,
+                file_path: source.path.clone(),
             })
     } else {
         None
@@ -1616,7 +1612,7 @@ fn schedule_analysis(
         package_root: package_root.clone(),
         overlay,
         snapshot: crate::lsp::snapshot::Snapshot::new(snapshot_id, overlay_versions)
-            .with_source_paths(overlay_paths)
+            .with_source_identities(overlay_paths)
             .with_editor_revision(state.editor_revision),
         priority,
         focus: focus.clone(),
@@ -2035,6 +2031,32 @@ mod tests {
             root_package_lowered: crate::pass::resolve::Package::from_parts(BTreeMap::new(), None),
             warnings: Vec::new(),
         }
+    }
+
+    #[test]
+    fn rename_returns_the_uri_and_version_the_editor_opened() {
+        let path = crate::lsp::util::test_file_path("/pkg/main.kio");
+        let uri = diagnostics::path_to_uri(&path, &path).unwrap();
+        let alias: Uri = uri
+            .as_str()
+            .replace("main.kio", "%6dain.kio")
+            .parse()
+            .unwrap();
+        let snapshot = snapshot::Snapshot::new(
+            snapshot::SnapshotIdGen::new().next(),
+            BTreeMap::from([(alias.clone(), 5)]),
+        )
+        .with_source_paths(BTreeMap::from([(alias.clone(), path)]));
+        let mut edit = util::workspace_edit_from_changes(
+            std::collections::HashMap::from([(uri, vec![])]),
+            Some(snapshot.versions()),
+        );
+        bind_rename_to_open_buffers(&mut edit, &snapshot);
+        let Some(lsp_types::DocumentChanges::Edits(edits)) = edit.document_changes else {
+            panic!()
+        };
+        assert_eq!(edits[0].text_document.uri, alias);
+        assert_eq!(edits[0].text_document.version, Some(5));
     }
 
     #[test]
