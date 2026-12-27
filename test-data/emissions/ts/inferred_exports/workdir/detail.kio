@@ -1,0 +1,3 @@
+mod detail;
+
+pub type { Secret[T]: T { pub mk; get } }

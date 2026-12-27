@@ -814,6 +814,9 @@ struct NativeCtx<'a> {
     /// constraints required by syntax in that function or any module
     /// function value it reaches.
     exact_constraints: BTreeMap<String, Vec<String>>,
+    /// Transitive module references of live exports, including first-class
+    /// references and references in delayed closure bodies.
+    callable_functions: BTreeSet<String>,
     /// Package-branded structural families and each boundary occurrence's
     /// flat pattern keys. The closed families reduce to the native body's
     /// tuples / `Either` representation.
@@ -854,6 +857,7 @@ impl<'a> NativeCtx<'a> {
             types,
             effects: HashMap::new(),
             exact_constraints: BTreeMap::new(),
+            callable_functions: BTreeSet::new(),
             shapes,
             facade,
             named_row_uses: BTreeMap::new(),
@@ -1004,6 +1008,25 @@ impl<'a> NativeCtx<'a> {
                 callees.insert(mangled, called);
             }
         }
+        // This graph, unlike the effect graph, includes calls that only
+        // construct a function value. Keep every body such a value can call.
+        let mut pending = self
+            .facade
+            .sites()
+            .filter_map(|site| {
+                let BoundaryFacadeSiteOwner::ExportedFunction { name } = site.id().owner() else {
+                    return None;
+                };
+                site.entry()
+                    .is_live()
+                    .then(|| module_fn_mangled(&site.id().module_segments().join("/"), name))
+            })
+            .collect::<Vec<_>>();
+        while let Some(name) = pending.pop() {
+            if self.callable_functions.insert(name.clone()) {
+                pending.extend(callees[&name].iter().cloned());
+            }
+        }
         self.exact_constraints = propagate_exact_constraints(&direct, &callees)
             .into_iter()
             .map(|(name, constraints)| (name, constraints.into_iter().collect()))
@@ -1065,7 +1088,7 @@ impl<'a> NativeCtx<'a> {
     fn render(&self) -> Result<NativeRender, EmitError> {
         let host_methods = self.render_host_methods()?;
         let host_record = self.render_host_record(&host_methods);
-        let type_decls = self.render_type_decls()?;
+        let mut helpers = NominalHelpers::default();
 
         // Module fns.
         let mut fns: Vec<(String, &str, &FnDef<Routed>)> = Vec::new();
@@ -1078,24 +1101,21 @@ impl<'a> NativeCtx<'a> {
         }
         fns.sort_by(|a, b| a.0.cmp(&b.0));
 
-        // Named first-order wrappers give GHC's impredicative inference a
-        // stable type-application point when an action returns a rank-N
-        // value. Demand belongs inside the executing monadic stage: forcing
-        // an action while retaining a native forall must not run its body.
-        let mut module_fns = String::from(
-            "\nkioBind :: forall a m b. Monad m => m a -> (a -> m b) -> m b\n\
-             kioBind = (>>=)\n\n\
-             kioEval :: forall a m b. Monad m => a -> (a -> m b) -> m b\n\
-             kioEval value next = pure () >>= \\() -> seq @a value (next value)\n\n\
-             kioPure :: forall a m. Monad m => a -> m a\n\
-             kioPure value = kioEval @a value (pure @m @a)\n",
-        );
+        let mut module_fns = String::new();
         for (name, module_key, f) in &fns {
-            module_fns.push('\n');
-            module_fns.push_str(&self.render_module_fn(name, module_key, f)?);
+            // Every routed declaration must still pass native reconstruction,
+            // even when the generated package cannot call it.
+            let (declaration, used) = self.render_module_fn(name, module_key, f)?;
+            if self.callable_functions.contains(name) {
+                helpers.names.extend(used.names);
+                module_fns.push('\n');
+                module_fns.push_str(&declaration);
+            }
         }
 
-        let (export_wrappers, public_functions, public_members) = self.render_export_wrappers()?;
+        let (export_wrappers, public_functions, public_members) =
+            self.render_export_wrappers(&mut helpers)?;
+        let type_decls = self.render_type_decls(&helpers)?;
 
         // An existential carrier is a GADT (`data Box a = forall u. …`),
         // which the `ExistentialQuantification` pragma enables. Nominal
@@ -1273,6 +1293,8 @@ impl<'a> NativeCtx<'a> {
                 recon: TypeRecon::empty(self.package, &self.types.resolution, &module_path),
                 type_params: Vec::new(),
                 locals: Vec::new(),
+                uses: Default::default(),
+                helpers: Default::default(),
                 projection_aliases: BTreeMap::new(),
                 projection_fresh: 0,
                 fresh: 0,
@@ -1402,7 +1424,7 @@ impl<'a> NativeCtx<'a> {
 
     // --- nominal type declarations ----------------------------------------
 
-    fn render_type_decls(&self) -> Result<Vec<NativeNominal>, EmitError> {
+    fn render_type_decls(&self, used: &NominalHelpers) -> Result<Vec<NativeNominal>, EmitError> {
         let mut declarations = Vec::new();
         for (key, c) in &self.types.carriers {
             let module = key.rsplit_once('.').map(|(m, _)| m);
@@ -1445,18 +1467,22 @@ impl<'a> NativeCtx<'a> {
             // already-in-scope package handle pins the helper calls to the
             // enclosing function's exact `h` and `m` without changing the
             // carrier representation.
-            out.push_str(&format!(
-                "{ctor} :: {handle} h m -> ({payload}) -> {hs} h m{tyvars_sp}\n{ctor} _pkg = {hs}\n",
-                ctor = carrier_ctor_fn(&c.helper_name),
-                handle = self.handle,
-                hs = c.hs_name,
-            ));
-            out.push_str(&format!(
-                "{proj} :: {handle} h m -> {hs} h m{tyvars_sp} -> ({payload})\n{proj} _pkg ({hs} __x) = __x\n",
-                proj = carrier_proj_fn(&c.helper_name),
-                handle = self.handle,
-                hs = c.hs_name,
-            ));
+            let ctor = carrier_ctor_fn(&c.helper_name);
+            if used.names.contains(&ctor) {
+                out.push_str(&format!(
+                    "{ctor} :: {handle} h m -> ({payload}) -> {hs} h m{tyvars_sp}\n{ctor} _pkg = {hs}\n",
+                    handle = self.handle,
+                    hs = c.hs_name,
+                ));
+            }
+            let proj = carrier_proj_fn(&c.helper_name);
+            if used.names.contains(&proj) {
+                out.push_str(&format!(
+                    "{proj} :: {handle} h m -> {hs} h m{tyvars_sp} -> ({payload})\n{proj} _pkg ({hs} __x) = __x\n",
+                    handle = self.handle,
+                    hs = c.hs_name,
+                ));
+            }
             declarations.push(NativeNominal {
                 owner: module.unwrap_or_default().to_owned(),
                 name: c.head_name.clone(),
@@ -1467,7 +1493,7 @@ impl<'a> NativeCtx<'a> {
         }
         for (key, e) in &self.types.existentials {
             let module = key.rsplit_once('.').map(|(m, _)| m);
-            let (head, helpers) = self.render_existential_decl(e, module)?;
+            let (head, helpers) = self.render_existential_decl(e, module, used)?;
             declarations.push(NativeNominal {
                 owner: module.unwrap_or_default().to_owned(),
                 name: e.head_name.clone(),
@@ -1524,6 +1550,7 @@ impl<'a> NativeCtx<'a> {
         &self,
         e: &ExistentialCarrier,
         module: Option<&str>,
+        used: &NominalHelpers,
     ) -> Result<(String, String), EmitError> {
         let mut out = String::new();
         self.push_newtype_doc(&mut out, module, &e.kio_name);
@@ -1569,6 +1596,10 @@ impl<'a> NativeCtx<'a> {
             kind = self.shapes.standard_names().data_kind,
         ));
         let head = std::mem::take(&mut out);
+        let proj = existential_proj_fn(&e.helper_name);
+        if !used.names.contains(&proj) {
+            return Ok((head, out));
+        }
         // The CPS unpacker has the exact continuation ABI: canonical Unit
         // contributes no value argument; every other payload contributes one.
         // The universals are the head tyvars; `r` is the continuation result;
@@ -1632,7 +1663,6 @@ impl<'a> NativeCtx<'a> {
         };
         out.push_str(&format!(
             "{proj} :: forall {outer} r. Monad m => {head} -> ({cont}) -> m r\n{proj} ({hs}{pattern_type_args} __ex_payload) __ex_k = {bind_prefix}{apply}\n",
-            proj = existential_proj_fn(&e.helper_name),
             head = paren_ty(&head_ty),
             cont = cont_ty,
             hs = e.hs_name,
@@ -1800,26 +1830,6 @@ impl<'a> NativeCtx<'a> {
         }
     }
 
-    /// Render a visible Haskell type-application argument. Associated type
-    /// families cannot be partially applied, so a Kio higher-kinded host type
-    /// such as bare `Box` has no legal Haskell type expression of its own.
-    /// Keep that application explicit with `@_`; the surrounding, fully
-    /// applied argument/result types determine the exact family instance.
-    fn render_visible_type_argument(
-        &self,
-        ty: &Type<Routed>,
-        scope: &[TypeParam],
-        module: Option<&str>,
-    ) -> Result<String, EmitError> {
-        if let Type::Path { args, .. } = ty
-            && let Some(binding) = self.shapes.host_types().resolve(ty, module)
-            && args.len() < binding.type_params.len()
-        {
-            return Ok("_".to_owned());
-        }
-        self.render_direct_generic_type(ty, scope, module)
-    }
-
     // --- module fns -------------------------------------------------------
 
     fn render_module_fn(
@@ -1827,7 +1837,7 @@ impl<'a> NativeCtx<'a> {
         name: &str,
         module_key: &str,
         f: &FnDef<Routed>,
-    ) -> Result<String, EmitError> {
+    ) -> Result<(String, NominalHelpers), EmitError> {
         let effect = self.effect_of(name);
         let recon = TypeRecon::new(&f.sig, self.package, &self.types.resolution, module_key);
         let mut emitter = NativeExprEmitter {
@@ -1836,6 +1846,8 @@ impl<'a> NativeCtx<'a> {
             recon,
             type_params: fn_type_params(&f.sig).into_iter().cloned().collect(),
             locals: Vec::new(),
+            uses: Default::default(),
+            helpers: Default::default(),
             projection_aliases: BTreeMap::new(),
             projection_fresh: 0,
             fresh: 0,
@@ -1852,7 +1864,7 @@ impl<'a> NativeCtx<'a> {
                 .map(str::to_owned),
         );
         let body = emitter.emit(&f.body, effect)?;
-        let params = render_module_fn_patterns(&f.sig);
+        let params = render_module_fn_patterns(&f.sig, &emitter.uses);
 
         // Reconstruct the fn's native type for its signature.
         let ret_native = self.render_fn_signature(name, module_key, f, effect)?;
@@ -1867,7 +1879,7 @@ impl<'a> NativeCtx<'a> {
         ));
         out.push_str(&ret_native);
         out.push_str(&format!("{name} _pkg{params} = {body}\n"));
-        Ok(out)
+        Ok((out, emitter.helpers))
     }
 
     /// Render `name :: <ctx> => <Handle> m -> <params> -> <ret>`. An
@@ -1986,6 +1998,7 @@ impl<'a> NativeCtx<'a> {
     /// carriers.
     fn render_export_wrappers(
         &self,
+        helpers: &mut NominalHelpers,
     ) -> Result<(String, Vec<NativePublicFunction>, Vec<NativePublicMember>), EmitError> {
         let mut pieces = Vec::new();
         let mut functions = Vec::new();
@@ -2024,6 +2037,7 @@ impl<'a> NativeCtx<'a> {
                         &module,
                         declaration,
                         &declaration.constructor,
+                        helpers,
                     )?;
                     members.push(NativePublicMember {
                         owner: module.clone(),
@@ -2045,6 +2059,7 @@ impl<'a> NativeCtx<'a> {
                         &module,
                         declaration,
                         &declaration.projector,
+                        helpers,
                     )?;
                     members.push(NativePublicMember {
                         owner: module.clone(),
@@ -2093,6 +2108,8 @@ impl<'a> NativeCtx<'a> {
             recon: TypeRecon::empty(self.package, &self.types.resolution, module),
             type_params: Vec::new(),
             locals: Vec::new(),
+            uses: Default::default(),
+            helpers: Default::default(),
             projection_aliases: BTreeMap::new(),
             projection_fresh: 0,
             fresh: 0,
@@ -2221,6 +2238,8 @@ impl<'a> NativeCtx<'a> {
             recon,
             type_params: fn_type_params(&f.sig).into_iter().cloned().collect(),
             locals: Vec::new(),
+            uses: Default::default(),
+            helpers: Default::default(),
             projection_aliases: BTreeMap::new(),
             projection_fresh: 0,
             fresh: 0,
@@ -2427,7 +2446,17 @@ impl<'a> NativeCtx<'a> {
                         &converted,
                         return_context,
                     )?;
-                    format!("let {{ __er = ({call}) }} in {lifted}")
+                    // An inferred local binding can instantiate the returned
+                    // scheme before the facade selects its first type stage.
+                    let signature = conv
+                        .boundary_rank_n_type(
+                            &f.ret,
+                            Some(entry.returned().boundary()),
+                            return_context.flipped(),
+                        )?
+                        .map(|ty| format!("__er :: {}; ", paren_ty(&ty)))
+                        .unwrap_or_default();
+                    format!("let {{ {signature}__er = ({call}) }} in {lifted}")
                 }
                 (Effect::Effectful, false) => call,
                 (Effect::Effectful, true) => {
@@ -2541,6 +2570,7 @@ impl<'a> NativeCtx<'a> {
         module_key: &str,
         d: &Newtype<Routed>,
         member: &crate::ast::TypeMember<Routed>,
+        helpers: &mut NominalHelpers,
     ) -> Result<(String, String), EmitError> {
         let wrapper = export_newtype_wrapper_name(module_key, &d.name, &member.name);
         let module = Some(module_key);
@@ -2585,6 +2615,8 @@ impl<'a> NativeCtx<'a> {
                 recon,
                 type_params: all_params.clone(),
                 locals: Vec::new(),
+                uses: Default::default(),
+                helpers: Default::default(),
                 projection_aliases: BTreeMap::new(),
                 projection_fresh: 0,
                 fresh: 0,
@@ -2695,6 +2727,7 @@ impl<'a> NativeCtx<'a> {
                     &public_types,
                 ));
 
+                let mut payload_binds = String::new();
                 let leaf_adapter = match payload_source.map(|source| source.adapter()) {
                     None => {
                         assert!(public_slot_types.is_empty());
@@ -2720,7 +2753,12 @@ impl<'a> NativeCtx<'a> {
                     }
                     Some(CallableSourceParamAdapter::RightNest) => {
                         assert_eq!(existential.continuation_arity, 1);
-                        let slot_count = public_slot_types.len();
+                        let projected = tuple_slots(
+                            &mut payload_binds,
+                            "__payload",
+                            "__payload",
+                            public_slot_types.len(),
+                        );
                         Some(
                             public_slot_types
                                 .iter()
@@ -2729,7 +2767,7 @@ impl<'a> NativeCtx<'a> {
                                     converter.convert_host_boundary_at(
                                         ty,
                                         boundary,
-                                        &tuple_proj("__payload", index, slot_count),
+                                        &projected[index],
                                         HaskellHostConversionContext::root(
                                             FfiDir::Out,
                                             &all_params,
@@ -2759,7 +2797,7 @@ impl<'a> NativeCtx<'a> {
                 );
                 let leaf_adapter = leaf_adapter
                     .map(|arguments| -> Result<_, EmitError> {
-                        let mut binds = String::new();
+                        let mut binds = payload_binds;
                         let mut values = Vec::with_capacity(arguments.len());
                         for (index, (argument, (boundary, ty))) in
                             arguments.iter().zip(&public_slot_types).enumerate()
@@ -2807,7 +2845,7 @@ impl<'a> NativeCtx<'a> {
                         }
                     },
                 );
-                let adapter = format!("(({adapter}) :: {internal_cont})");
+                let adapter = format!("(({adapter}) :: {})", paren_ty(&internal_cont));
                 // The result binder and continuation are direct projector parameters.
                 // A source row name changes only the continuation's payload type.
                 let projector_signature = |leaf| {
@@ -2826,7 +2864,7 @@ impl<'a> NativeCtx<'a> {
                 let signature = projector_signature(public_leaf);
                 let rendered = format!(
                     "{wrapper} :: {signature}\n{wrapper} _pkg arg0 arg1 = {} arg0 {adapter}\n",
-                    existential_proj_fn(&existential.helper_name)
+                    helpers.unpacker(existential)
                 );
                 if !converter.has_named_row_at(&continuation_boundary) {
                     return Ok((rendered, signature));
@@ -2869,6 +2907,8 @@ impl<'a> NativeCtx<'a> {
                 recon,
                 type_params: scope.clone(),
                 locals: Vec::new(),
+                uses: Default::default(),
+                helpers: Default::default(),
                 projection_aliases: BTreeMap::new(),
                 projection_fresh: 0,
                 fresh: 0,
@@ -2877,7 +2917,7 @@ impl<'a> NativeCtx<'a> {
             if member.name == d.constructor.name {
                 let (param_tys, arg_names, native_payload) = self
                     .render_newtype_source_facade(entry, &d.payload, &converter, &scope, module)?;
-                let wrapped = carrier_ctor_call(&carrier.helper_name, "_pkg", "__ep");
+                let wrapped = helpers.construct(carrier, "__ep");
                 let rank_n = converter.boundary_rank_n_type(
                     &d.payload,
                     None,
@@ -2913,7 +2953,7 @@ impl<'a> NativeCtx<'a> {
                     &scope,
                     module,
                 )?;
-                let native_payload = carrier_proj_call(&carrier.helper_name, "_pkg", "arg0");
+                let native_payload = helpers.project(carrier, "arg0");
                 let converted = converter.convert_host_boundary_at(
                     &d.payload,
                     entry.returned().boundary(),
@@ -2950,6 +2990,8 @@ impl<'a> NativeCtx<'a> {
             recon,
             type_params: scope.clone(),
             locals: Vec::new(),
+            uses: Default::default(),
+            helpers: Default::default(),
             projection_aliases: BTreeMap::new(),
             projection_fresh: 0,
             fresh: 0,
@@ -2994,6 +3036,35 @@ impl<'a> NativeCtx<'a> {
     }
 }
 
+/// Only references in the equation bind a parameter. Its declaration
+/// signature and any similarly spelled text in a literal do not.
+#[derive(Default)]
+struct BodyUses {
+    values: HashSet<String>,
+    // Type renderers borrow the lexical scope shared with reconstruction.
+    types: std::cell::RefCell<HashSet<String>>,
+}
+
+impl BodyUses {
+    fn value_pattern(&self, name: &str) -> String {
+        let identifier = hs_local(name);
+        if self.values.contains(name) {
+            identifier
+        } else {
+            format!("_{identifier}")
+        }
+    }
+
+    fn type_pattern(&self, name: &str) -> String {
+        let identifier = hs_tyvar(name);
+        if self.types.borrow().contains(name) {
+            identifier
+        } else {
+            format!("_{identifier}")
+        }
+    }
+}
+
 /// The native body-expression emitter for one module fn. Pure
 /// sub-expressions render as plain Haskell; effectful ones sequence through
 /// `m`.
@@ -3006,6 +3077,8 @@ struct NativeExprEmitter<'a> {
     /// scope; a name-only set cannot distinguish kind changes.
     type_params: Vec<TypeParam>,
     locals: Vec<String>,
+    uses: BodyUses,
+    helpers: NominalHelpers,
     /// Product-domain closure parameters are destructured once at their
     /// lambda binder. Every projection of that exact bound value then names
     /// its selected slot directly instead of rebuilding an increasingly
@@ -3080,6 +3153,54 @@ impl<'scope, 'module> HaskellHostConversionContext<'scope, 'module> {
 }
 
 impl NativeExprEmitter<'_> {
+    fn value_reference(&mut self, name: &str) -> String {
+        self.uses.values.insert(name.to_owned());
+        hs_local(name)
+    }
+
+    /// A let or case pattern masks an outer parameter only inside its body.
+    fn emit_bound_body(
+        &mut self,
+        name: &str,
+        body: &Expr<Routed>,
+        effect: Effect,
+    ) -> Result<(String, bool), EmitError> {
+        let prior = self.uses.values.remove(name);
+        self.locals.push(name.to_owned());
+        let rendered = self.emit(body, effect);
+        self.locals.pop();
+        let used = self.uses.values.remove(name);
+        if prior {
+            self.uses.values.insert(name.to_owned());
+        }
+        rendered.map(|body| (body, used))
+    }
+
+    fn note_type(&self, ty: &Type<Routed>) {
+        if !self.type_params.is_empty() {
+            crate::pass::typecheck_core::collect_free_type_vars(
+                ty,
+                &mut self.uses.types.borrow_mut(),
+            );
+        }
+    }
+
+    /// Associated type families cannot be partially applied. A bare
+    /// higher-kinded host type instead gets an explicit `@_`, determined
+    /// by the surrounding, fully applied argument and result types.
+    fn render_visible_type_argument(&self, ty: &Type<Routed>) -> Result<String, EmitError> {
+        let module = Some(self.module_key);
+        if let Type::Path { args, .. } = ty
+            && let Some(binding) = self.ctx.shapes.host_types().resolve(ty, module)
+            && args.len() < binding.type_params.len()
+        {
+            return Ok("_".to_owned());
+        }
+        self.note_type(ty);
+        self.ctx
+            .render_direct_generic_type(ty, &self.type_params, module)
+    }
+
     /// Emit `expr` at the given effect context. When `Effectful`, the
     /// result is an `m <native>` expression (host calls sequenced); when
     /// `Pure`, a plain `<native>` value.
@@ -3103,6 +3224,37 @@ impl NativeExprEmitter<'_> {
             super::skin::ExactHostConstraint::Boolean,
         )?;
         Ok(())
+    }
+
+    /// Group consecutive pure selections into one pattern. Stop at
+    /// an existing binder or any other operation, including nominal
+    /// projection. The original operand is still evaluated once.
+    fn emit_pure_projection(
+        &mut self,
+        mut target: &Expr<Routed>,
+        mut index: usize,
+        mut arity: usize,
+    ) -> Result<String, EmitError> {
+        let mut path = Vec::new();
+        let operand = loop {
+            if let Some(alias) = self.projection_alias(target, index, arity) {
+                break alias;
+            }
+            path.push((index, arity));
+            let Expr::EnrichedProject {
+                target: next,
+                index: slot,
+                arity: width,
+                ..
+            } = target
+            else {
+                break self.emit_pure(target)?;
+            };
+            target = next;
+            index = *slot;
+            arity = *width;
+        };
+        Ok(render_projection_path(&operand, &path))
     }
 
     /// Emit a pure value expression — no `m`, no `>>=`.
@@ -3170,7 +3322,7 @@ impl NativeExprEmitter<'_> {
                 let value = if *value { "True" } else { "False" };
                 Ok(format!("({value} :: {ty})"))
             }
-            Expr::LowBoundRef { name, .. } => Ok(hs_local(name)),
+            Expr::LowBoundRef { name, .. } => Ok(self.value_reference(name)),
             Expr::Let {
                 name, value, body, ..
             } => {
@@ -3179,12 +3331,10 @@ impl NativeExprEmitter<'_> {
                 let shadows = self.locals.iter().any(|local| local == name);
                 let prior = self.bind_local_ty(name, value);
                 let projection_priors = self.take_projection_aliases(name);
-                self.locals.push(name.clone());
-                let b = self.emit_pure(body);
-                self.locals.pop();
+                let b = self.emit_bound_body(name, body, Effect::Pure);
                 self.restore_projection_aliases(projection_priors);
                 self.unbind_local_ty(name, prior);
-                let b = b?;
+                let (b, _) = b?;
                 Ok(render_native_pure_let(
                     &hs_local(name),
                     rank_n_type.as_deref(),
@@ -3217,13 +3367,7 @@ impl NativeExprEmitter<'_> {
                 index,
                 arity,
                 ..
-            } => {
-                if let Some(selected) = self.projection_alias(target, *index, *arity) {
-                    return Ok(selected);
-                }
-                let t = self.emit_pure(target)?;
-                Ok(tuple_proj(&t, *index, *arity))
-            }
+            } => self.emit_pure_projection(target, *index, *arity),
             Expr::EnrichedFieldGet {
                 target,
                 index,
@@ -3231,13 +3375,7 @@ impl NativeExprEmitter<'_> {
                 target_ty,
                 ..
             } => {
-                let projected =
-                    if let Some(selected) = self.projection_alias(target, *index, *arity) {
-                        selected
-                    } else {
-                        let t = self.emit_pure(target)?;
-                        tuple_proj(&t, *index, *arity)
-                    };
+                let projected = self.emit_pure_projection(target, *index, *arity)?;
                 self.build_field_get(target_ty, *index, *arity, &projected)
             }
             // A right-nested sum injection: variant `v` of `n` is
@@ -3339,8 +3477,8 @@ impl NativeExprEmitter<'_> {
             }
             // A direct closure-param call `step(x)` inside a dict op.
             Expr::LowClosureCall { name, args, .. } => {
-                let (binds, arg) = self.emit_pure_call_arg(args)?;
-                Ok(format!("({binds}{} {arg})", hs_local(name)))
+                let (binds, arg) = self.emit_call_arg(args, Effect::Pure)?;
+                Ok(format!("({binds}{} {arg})", self.value_reference(name)))
             }
             // A pure module call. `box_functor()` is nullary; the derived
             // transformer stack calls dict-building fns with value args
@@ -3432,12 +3570,10 @@ impl NativeExprEmitter<'_> {
                     let rank_n_type = self.rank_n_let_type(value)?;
                     let prior = self.bind_local_ty(name, value);
                     let projection_priors = self.take_projection_aliases(name);
-                    self.locals.push(name.clone());
-                    let b = self.emit_effectful(body);
-                    self.locals.pop();
+                    let b = self.emit_bound_body(name, body, Effect::Effectful);
                     self.restore_projection_aliases(projection_priors);
                     self.unbind_local_ty(name, prior);
-                    let b = b?;
+                    let (b, _) = b?;
                     let bind =
                         render_native_pure_bind_prefix(&v, &hs_local(name), rank_n_type.as_deref());
                     Ok(format!("({bind}{b})"))
@@ -3446,12 +3582,10 @@ impl NativeExprEmitter<'_> {
                     let rank_n_type = self.rank_n_let_type(value)?;
                     let prior = self.bind_local_ty(name, value);
                     let projection_priors = self.take_projection_aliases(name);
-                    self.locals.push(name.clone());
-                    let b = self.emit_effectful(body);
-                    self.locals.pop();
+                    let b = self.emit_bound_body(name, body, Effect::Effectful);
                     self.restore_projection_aliases(projection_priors);
                     self.unbind_local_ty(name, prior);
-                    let b = b?;
+                    let (b, _) = b?;
                     let id = hs_local(name);
                     let bind = render_native_effectful_bind_prefix(&v, &id, rank_n_type.as_deref());
                     Ok(format!("({bind}{b})"))
@@ -3691,13 +3825,8 @@ impl NativeExprEmitter<'_> {
                 ..
             } => {
                 let callee_ty = self.recon.bound_value_type(name);
-                self.emit_effectful_staged_apply(
-                    String::new(),
-                    hs_local(name),
-                    callee_ty,
-                    type_args,
-                    args,
-                )
+                let callee = self.value_reference(name);
+                self.emit_effectful_staged_apply(String::new(), callee, callee_ty, type_args, args)
             }
             // A tuple with an effectful member: sequence each effectful slot,
             // build the (pure-shaped) tuple, lift it.
@@ -3733,6 +3862,7 @@ impl NativeExprEmitter<'_> {
         }
         // A demanded polymorphic binder is instantiated by an untyped Left
         // or Right application even with an enclosing sum type annotation.
+        self.note_type(ty);
         let slots = Type::right_spine_sum(ty)
             .into_iter()
             .map(|slot| {
@@ -3785,6 +3915,52 @@ impl NativeExprEmitter<'_> {
         ))
     }
 
+    /// A Haskell call still demands each field, even when the callee
+    /// ignores it. Share only lazy tails and keep each demand in the
+    /// original operand's continuation, before any host conversion.
+    fn call_bindings(
+        &mut self,
+        args: &[Expr<Routed>],
+        effect: Effect,
+    ) -> Result<Vec<(String, String)>, EmitError> {
+        if args.len() >= 3
+            && let Some(target @ Expr::LowBoundRef { name, .. }) =
+                crate::backends::product_rebuild::whole_product_argument(args)
+            && (0..args.len()).all(|i| self.projection_alias(target, i, args.len()).is_none())
+        {
+            let source = self.value_reference(name);
+            let mut prefix = String::new();
+            let parts = tuple_slots(
+                &mut prefix,
+                &self.fresh_projection_var(),
+                &source,
+                args.len(),
+            );
+            return args
+                .iter()
+                .zip(parts)
+                .map(|(arg, value)| {
+                    let id = self.fresh_var();
+                    let ty = self.rank_n_let_type(arg)?;
+                    let demand = match effect {
+                        Effect::Pure => render_native_pure_let_prefix(&id, ty.as_deref(), &value),
+                        Effect::Effectful => {
+                            render_native_pure_bind_prefix(&value, &id, ty.as_deref())
+                        }
+                    };
+                    prefix.push_str(&demand);
+                    Ok((std::mem::take(&mut prefix), id))
+                })
+                .collect();
+        }
+        args.iter()
+            .map(|arg| match effect {
+                Effect::Pure => self.emit_pure_value_binding(arg),
+                Effect::Effectful => self.emit_value_binding(arg),
+            })
+            .collect()
+    }
+
     fn emit_type_application(
         &mut self,
         callee: &Expr<Routed>,
@@ -3793,11 +3969,7 @@ impl NativeExprEmitter<'_> {
         let callee_ty = self.recon.value_type(callee);
         let (binds, callee) = self.emit_value_binding(callee)?;
         let callee = self.annotate_rank_n_value(callee, callee_ty.as_ref())?;
-        let rendered = self.ctx.render_visible_type_argument(
-            type_arg,
-            &self.type_params,
-            Some(self.module_key),
-        )?;
+        let rendered = self.render_visible_type_argument(type_arg)?;
         Ok(format!("({binds}({callee} @{}))", paren_ty(&rendered)))
     }
 
@@ -3811,8 +3983,7 @@ impl NativeExprEmitter<'_> {
     ) -> Result<String, EmitError> {
         let mut binds = String::new();
         let mut call = self.render_direct_module_head(fname, type_args)?;
-        for arg in args {
-            let (binding, value) = self.emit_value_binding(arg)?;
+        for (binding, value) in self.call_bindings(args, Effect::Effectful)? {
             binds.push_str(&binding);
             call.push(' ');
             call.push_str(&value);
@@ -3825,10 +3996,11 @@ impl NativeExprEmitter<'_> {
                     "a typed Routed residual module call has no reconstructible value type"
                 )
             };
-            let adapted = render_module_fn_value_adapter(&call, &residual, callee_effect);
+            let adapted =
+                render_module_fn_value_adapter(&call, &residual, callee_effect, &self.type_params);
             let rank_n_type = self.render_rank_n_type(value_ty)?;
             let adapted = match &rank_n_type {
-                Some(ty) => format!("(({adapted}) :: {ty})"),
+                Some(ty) => format!("(({adapted}) :: {})", paren_ty(ty)),
                 None => adapted,
             };
             let lifted = render_native_pure_value(&adapted, rank_n_type.as_deref());
@@ -3849,22 +4021,7 @@ impl NativeExprEmitter<'_> {
         callee: &str,
         args: &[Expr<Routed>],
     ) -> Result<String, EmitError> {
-        let mut binds = String::new();
-        let arg = if args.is_empty() {
-            "()".to_owned()
-        } else if args.len() == 1 {
-            let (b, v) = self.emit_value_binding(&args[0])?;
-            binds.push_str(&b);
-            v
-        } else {
-            let mut parts = Vec::new();
-            for a in args {
-                let (b, v) = self.emit_value_binding(a)?;
-                binds.push_str(&b);
-                parts.push(v);
-            }
-            nest_tuple_value(&parts)
-        };
+        let (binds, arg) = self.emit_call_arg(args, Effect::Effectful)?;
         Ok(format!("({binds}{callee} {arg})"))
     }
 
@@ -3897,11 +4054,7 @@ impl NativeExprEmitter<'_> {
                 &body,
                 &HashMap::from([(param.name, type_arg.clone())]),
             );
-            let rendered_arg = self.ctx.render_visible_type_argument(
-                type_arg,
-                &self.type_params,
-                Some(self.module_key),
-            )?;
+            let rendered_arg = self.render_visible_type_argument(type_arg)?;
             let action = format!("({callee} @{})", paren_ty(&rendered_arg));
             let next = self.fresh_var();
             let rank_n_type = self.render_rank_n_type(&next_ty)?;
@@ -3970,8 +4123,20 @@ impl NativeExprEmitter<'_> {
         let mut schema_args = Vec::new();
         let mut schema_arg_types = Vec::new();
         let mut call_args = Vec::new();
-        let mut source_arg_index = 0usize;
+        let mut bindings = self.call_bindings(args, Effect::Effectful)?.into_iter();
         let mut source_groups = param_groups.iter();
+        let caller = hs_tyvars(&self.type_params).into_iter().collect();
+        // A nongeneric host can still accept a polymorphic callback. Its
+        // conversions are inline, interleaved with the caller's operands.
+        // Generic calls put all conversions in one local declaration.
+        let conversion = |value: &str, id: &str, rank_n: Option<&str>| {
+            let bind = render_native_pure_bind_prefix(value, id, rank_n);
+            if generic {
+                bind
+            } else {
+                local_schema(bind, &caller)
+            }
+        };
         for stage in entry.stages() {
             let HaskellCallableHeadStage::Value {
                 slots,
@@ -3989,9 +4154,9 @@ impl NativeExprEmitter<'_> {
                 let param_ty = param_ty
                     .as_ref()
                     .unwrap_or_else(|| unreachable!("a typed Routed host parameter has no type"));
-                let argument = &args[source_arg_index];
-                source_arg_index += 1;
-                let (binding, value) = self.emit_value_binding(argument)?;
+                let (binding, value) = bindings
+                    .next()
+                    .expect("a routed host argument for each prepared parameter");
                 let value = if generic {
                     operand_binds.push_str(&binding);
                     operands.push(value);
@@ -4027,23 +4192,25 @@ impl NativeExprEmitter<'_> {
                             Some(slots[slot_index].boundary()),
                             HaskellHostConversionContext::root(FfiDir::Out, &scheme_scope, module),
                         )?;
-                        binds.push_str(&render_native_pure_bind_prefix(
-                            &converted,
-                            &id,
-                            rank_n.as_deref(),
-                        ));
+                        binds.push_str(&conversion(&converted, &id, rank_n.as_deref()));
                         call_args.push(id);
                     }
                     CallableSourceParamAdapter::RightNest => {
                         let parts = Type::right_spine_product(param_ty);
                         assert_eq!(parts.len(), range.len());
+                        let projected = tuple_slots(
+                            &mut binds,
+                            &self.fresh_projection_var(),
+                            &value,
+                            parts.len(),
+                        );
                         for (part_index, (part, slot_index)) in
                             parts.into_iter().zip(range).enumerate()
                         {
                             let converted = self.convert_host_boundary_at(
                                 part,
                                 slots[slot_index].boundary(),
-                                &tuple_proj(&value, part_index, source.facade_slots().len()),
+                                &projected[part_index],
                                 HaskellHostConversionContext::root(
                                     FfiDir::Out,
                                     &scheme_scope,
@@ -4060,11 +4227,7 @@ impl NativeExprEmitter<'_> {
                                     module,
                                 ),
                             )?;
-                            binds.push_str(&render_native_pure_bind_prefix(
-                                &converted,
-                                &id,
-                                rank_n.as_deref(),
-                            ));
+                            binds.push_str(&conversion(&converted, &id, rank_n.as_deref()));
                             call_args.push(id);
                         }
                     }
@@ -4072,7 +4235,7 @@ impl NativeExprEmitter<'_> {
             }
         }
         assert!(source_groups.next().is_none());
-        assert_eq!(source_arg_index, args.len());
+        assert!(bindings.next().is_none());
         let call_args = entry.source_parameters(&call_args);
         let args_str = if call_args.is_empty() {
             String::new()
@@ -4082,13 +4245,7 @@ impl NativeExprEmitter<'_> {
         let mut call = format!("{member} (pkgHost _pkg)");
         let rendered_type_args = type_args
             .iter()
-            .map(|type_arg| {
-                self.ctx.render_visible_type_argument(
-                    type_arg,
-                    &self.type_params,
-                    Some(self.module_key),
-                )
-            })
+            .map(|type_arg| self.render_visible_type_argument(type_arg))
             .collect::<Result<Vec<_>, _>>()?;
         let call_type_args = if generic {
             assert_eq!(scheme_scope.len(), rendered_type_args.len());
@@ -4122,7 +4279,10 @@ impl NativeExprEmitter<'_> {
                 )?
             } else {
                 let rank_n_type = self.render_rank_n_type(value_ty)?;
-                render_native_pure_value(&converted, rank_n_type.as_deref())
+                local_schema(
+                    render_native_pure_value(&converted, rank_n_type.as_deref()),
+                    &caller,
+                )
             };
             format!("{binds}({call}) >>= \\__hr -> {lifted}")
         };
@@ -4159,10 +4319,13 @@ impl NativeExprEmitter<'_> {
         for operand in operands {
             applied.push_str(&format!(" {operand}"));
         }
-        Ok(format!(
-            "({operand_binds}let {{ {helper} :: forall {quantified}. {params}m {}; \
-             {helper}{parameters} = ({body}) }} in {applied})",
+        let declaration = format!(
+            "{helper} :: forall {quantified}. {params}m {}; {helper}{parameters} = ({body})",
             paren_ty(&ret),
+        );
+        let declaration = local_schema(declaration, &caller);
+        Ok(format!(
+            "({operand_binds}let {{ {declaration} }} in {applied})"
         ))
     }
 
@@ -4425,7 +4588,10 @@ impl NativeExprEmitter<'_> {
                         None
                     };
                 let lifted = render_native_pure_value(&converted, target_body_ty.as_deref());
-                let converted = format!("((\\ @{type_var} -> {bind}{lifted}) :: {target_ty})");
+                let converted = format!(
+                    "((\\ @{type_var} -> {bind}{lifted}) :: {})",
+                    paren_ty(&target_ty)
+                );
                 Ok(render_native_pure_let(
                     &source,
                     Some(&source_ty),
@@ -4643,6 +4809,7 @@ impl NativeExprEmitter<'_> {
         let n = slots.len();
         let bound = format!("__hp{}", context.depth);
         let mut binds = String::new();
+        let projected = tuple_slots(&mut binds, &bound, &bound, n);
         let mut elems = Vec::with_capacity(n);
         for (i, slot) in slots.iter().enumerate() {
             let nested = boundary.map(|boundary| {
@@ -4653,7 +4820,7 @@ impl NativeExprEmitter<'_> {
             let converted = self.convert_host_boundary_planned_in(
                 slot,
                 nested.as_ref(),
-                &tuple_proj(&bound, i, n),
+                &projected[i],
                 context.nested(),
             )?;
             let id = format!("__hp{}_{}", context.depth, i);
@@ -4967,15 +5134,17 @@ impl NativeExprEmitter<'_> {
             FfiDir::In => {
                 let native_domain = format!("__hfd{}", context.depth);
                 let mut binds = String::new();
+                let sources = tuple_slots(
+                    &mut binds,
+                    &native_domain,
+                    &native_domain,
+                    source_types.len(),
+                );
                 let mut facade_values = Vec::with_capacity(layout.facade_slot_count());
                 for (source_index, (source_ty, source)) in
                     source_types.iter().zip(layout.source_params()).enumerate()
                 {
-                    let source_value = if source_types.len() == 1 {
-                        native_domain.clone()
-                    } else {
-                        tuple_proj(&native_domain, source_index, source_types.len())
-                    };
+                    let source_value = &sources[source_index];
                     let range = source.facade_slots();
                     match source.adapter() {
                         CallableSourceParamAdapter::UnitValue => {
@@ -4990,7 +5159,7 @@ impl NativeExprEmitter<'_> {
                             let converted = self.convert_host_boundary_planned_in(
                                 source_ty,
                                 Some(&nested),
-                                &source_value,
+                                source_value,
                                 leg_context,
                             )?;
                             let id = format!("__hfa{}_{}", context.depth, index);
@@ -5006,6 +5175,12 @@ impl NativeExprEmitter<'_> {
                         CallableSourceParamAdapter::RightNest => {
                             let parts = Type::right_spine_product(source_ty);
                             assert_eq!(parts.len(), range.len());
+                            let projected = tuple_slots(
+                                &mut binds,
+                                &format!("{native_domain}_{source_index}"),
+                                source_value,
+                                parts.len(),
+                            );
                             for (part_index, (part, index)) in
                                 parts.into_iter().zip(range).enumerate()
                             {
@@ -5015,11 +5190,7 @@ impl NativeExprEmitter<'_> {
                                 let converted = self.convert_host_boundary_planned_in(
                                     part,
                                     Some(&nested),
-                                    &tuple_proj(
-                                        &source_value,
-                                        part_index,
-                                        source.facade_slots().len(),
-                                    ),
+                                    &projected[part_index],
                                     leg_context,
                                 )?;
                                 let id = format!("__hfa{}_{}", context.depth, index);
@@ -5088,7 +5259,16 @@ impl NativeExprEmitter<'_> {
                 &converted,
                 context.nested(),
             )?;
-            format!("{action} >>= \\{retbind} -> {lifted}")
+            // Fix the result type of kioEval before its continuation
+            // applies a native callback that returns a polymorphic value.
+            let source =
+                self.boundary_rank_n_type(ret, Some(&ret_boundary), context.flipped().nested())?;
+            if let Some(source) = source {
+                let bind = render_native_effectful_bind_prefix(&action, &retbind, Some(&source));
+                format!("{bind}{lifted}")
+            } else {
+                format!("{action} >>= \\{retbind} -> {lifted}")
+            }
         };
         let public_args = super::facade::source_parameters(layout, &public_args);
         if public_args.is_empty() {
@@ -5186,10 +5366,7 @@ impl NativeExprEmitter<'_> {
             if !c.opaque {
                 return Ok(format!("({binds}{p})"));
             }
-            return Ok(format!(
-                "({binds}{})",
-                carrier_ctor_call(&c.helper_name, "_pkg", &p)
-            ));
+            return Ok(format!("({binds}{})", self.helpers.construct(c, &p)));
         }
         if let Some(e) = self.ctx.existential_for(newtype, module_path) {
             // The GADT data constructor seals the existential witnesses by
@@ -5209,7 +5386,7 @@ impl NativeExprEmitter<'_> {
     /// and the effectful-context ctor arm (which has sequenced the payload's
     /// `m` and holds a plain value binder).
     fn build_newtype_ctor(
-        &self,
+        &mut self,
         newtype: &str,
         type_args: &[Type<Routed>],
         payload: &str,
@@ -5218,7 +5395,7 @@ impl NativeExprEmitter<'_> {
     }
 
     fn build_newtype_ctor_in(
-        &self,
+        &mut self,
         newtype: &str,
         module_path: &str,
         type_args: &[Type<Routed>],
@@ -5228,7 +5405,7 @@ impl NativeExprEmitter<'_> {
             if !c.opaque {
                 return Ok(format!("({payload})"));
             }
-            return Ok(carrier_ctor_call(&c.helper_name, "_pkg", payload));
+            return Ok(self.helpers.construct(c, payload));
         }
         if let Some(e) = self.ctx.existential_for(newtype, module_path) {
             return Ok(self.build_existential_ctor(e, type_args, payload));
@@ -5258,6 +5435,7 @@ impl NativeExprEmitter<'_> {
         let rendered_args = universal_args
             .iter()
             .map(|arg| {
+                self.note_type(arg);
                 paren_ty(
                     &self
                         .ctx
@@ -5273,12 +5451,12 @@ impl NativeExprEmitter<'_> {
     /// Haskell projector — the shared reader behind the effectful-context
     /// projection arm (which has sequenced the target's `m` and holds a
     /// plain value binder).
-    fn build_newtype_proj(&self, newtype: &str, target: &str) -> Result<String, EmitError> {
+    fn build_newtype_proj(&mut self, newtype: &str, target: &str) -> Result<String, EmitError> {
         self.build_newtype_proj_in(newtype, self.module_key, target)
     }
 
     fn build_newtype_proj_in(
-        &self,
+        &mut self,
         newtype: &str,
         module_path: &str,
         target: &str,
@@ -5287,7 +5465,7 @@ impl NativeExprEmitter<'_> {
             if !c.opaque {
                 return Ok(format!("({target})"));
             }
-            return Ok(carrier_proj_call(&c.helper_name, "_pkg", target));
+            return Ok(self.helpers.project(c, target));
         }
         Err(EmitError::unsupported(format!(
             "Haskell native body: projection on unknown newtype `{newtype}`"
@@ -5301,7 +5479,7 @@ impl NativeExprEmitter<'_> {
     /// nominal carrier projector. Existential field access is rejected before
     /// this IR.
     fn build_field_get(
-        &self,
+        &mut self,
         target_ty: &Type<Routed>,
         index: usize,
         arity: usize,
@@ -5322,7 +5500,7 @@ impl NativeExprEmitter<'_> {
             .and_then(|key| self.ctx.types.carriers.get(&key))
             && carrier.opaque
         {
-            return Ok(carrier_proj_call(&carrier.helper_name, "_pkg", projected));
+            return Ok(self.helpers.project(carrier, projected));
         }
         Ok(projected.to_owned())
     }
@@ -5403,6 +5581,7 @@ impl NativeExprEmitter<'_> {
             &format!("{fname} _pkg"),
             &stages,
             effect,
+            &self.type_params,
         ))
     }
 
@@ -5440,17 +5619,14 @@ impl NativeExprEmitter<'_> {
             let group_arg = &group_args[value_stage_index];
             value_stage_index += 1;
             assert_eq!(group.len(), layout.source_params().len());
+            let values = tuple_slots(&mut binds, group_arg, group_arg, group.len());
             for (source_index, (source, param_ty)) in
                 layout.source_params().iter().zip(group).enumerate()
             {
                 let param_ty = param_ty
                     .as_ref()
                     .unwrap_or_else(|| unreachable!("a typed Routed host parameter has no type"));
-                let value = if group.len() == 1 {
-                    group_arg.clone()
-                } else {
-                    tuple_proj(group_arg, source_index, group.len())
-                };
+                let value = &values[source_index];
                 let range = source.facade_slots();
                 match source.adapter() {
                     CallableSourceParamAdapter::UnitValue => {
@@ -5462,7 +5638,7 @@ impl NativeExprEmitter<'_> {
                         let converted = self.convert_host_boundary_at(
                             param_ty,
                             slots[slot_index].boundary(),
-                            &value,
+                            value,
                             HaskellHostConversionContext::root(FfiDir::Out, &scheme_scope, module),
                         )?;
                         let id = self.fresh_var();
@@ -5481,13 +5657,19 @@ impl NativeExprEmitter<'_> {
                     CallableSourceParamAdapter::RightNest => {
                         let parts = Type::right_spine_product(param_ty);
                         assert_eq!(parts.len(), range.len());
+                        let projected = tuple_slots(
+                            &mut binds,
+                            &format!("{group_arg}_{source_index}"),
+                            value,
+                            parts.len(),
+                        );
                         for (part_index, (part, slot_index)) in
                             parts.into_iter().zip(range).enumerate()
                         {
                             let converted = self.convert_host_boundary_at(
                                 part,
                                 slots[slot_index].boundary(),
-                                &tuple_proj(&value, part_index, source.facade_slots().len()),
+                                &projected[part_index],
                                 HaskellHostConversionContext::root(
                                     FfiDir::Out,
                                     &scheme_scope,
@@ -5570,7 +5752,8 @@ impl NativeExprEmitter<'_> {
             }
             body = format!("(\\{binder} -> {body})");
         }
-        Ok(body)
+        let caller = hs_tyvars(&self.type_params).into_iter().collect();
+        Ok(local_schema(body, &caller))
     }
 
     fn emit_resolved_module_call_pure(
@@ -5583,8 +5766,7 @@ impl NativeExprEmitter<'_> {
     ) -> Result<String, EmitError> {
         let mut binds = String::new();
         let mut call = self.render_direct_module_head(fname, type_args)?;
-        for arg in args {
-            let (binding, value) = self.emit_pure_value_binding(arg)?;
+        for (binding, value) in self.call_bindings(args, Effect::Pure)? {
             binds.push_str(&binding);
             call.push(' ');
             call.push_str(&value);
@@ -5593,8 +5775,12 @@ impl NativeExprEmitter<'_> {
         if residual.is_empty() {
             Ok(format!("({binds}{call})"))
         } else {
-            let adapted =
-                render_module_fn_value_adapter(&call, &residual, self.ctx.effect_of(fname));
+            let adapted = render_module_fn_value_adapter(
+                &call,
+                &residual,
+                self.ctx.effect_of(fname),
+                &self.type_params,
+            );
             // A strict operand prefix introduces `seq`, whose result slot
             // cannot supply the expected forall to a type abstraction.
             let adapted = self.annotate_rank_n_value(adapted, value_ty)?;
@@ -5609,11 +5795,7 @@ impl NativeExprEmitter<'_> {
     ) -> Result<String, EmitError> {
         let mut rendered = format!("{fname} _pkg");
         for type_arg in type_args {
-            let type_arg = self.ctx.render_visible_type_argument(
-                type_arg,
-                &self.type_params,
-                Some(self.module_key),
-            )?;
+            let type_arg = self.render_visible_type_argument(type_arg)?;
             rendered.push_str(" @");
             rendered.push_str(&paren_ty(&type_arg));
         }
@@ -5688,7 +5870,7 @@ impl NativeExprEmitter<'_> {
             *abi_arity <= 1,
             "a routed CPS projector continuation has zero or one ABI slot"
         );
-        let proj = existential_proj_fn(&e.helper_name);
+        let proj = self.helpers.unpacker(e);
         // Sequence receiver evaluation before continuation construction;
         // the GADT unpacker then owns the native rank-N application.
         let (receiver_binds, recv) = self.emit_value_binding(receiver)?;
@@ -5721,7 +5903,7 @@ impl NativeExprEmitter<'_> {
             // A nullary transparent carrier is runtime-identity: the
             // projection is the target itself (no unwrap).
             let out = if c.opaque {
-                carrier_proj_call(&c.helper_name, "_pkg", &t)
+                self.helpers.project(c, &t)
             } else {
                 paren_expr(&t)
             };
@@ -5743,7 +5925,7 @@ impl NativeExprEmitter<'_> {
     ) -> Result<String, EmitError> {
         debug_assert!(effect == Effect::Pure);
         let (callee_binds, c) = self.emit_pure_value_binding(callee)?;
-        let (arg_binds, arg) = self.emit_pure_call_arg(args)?;
+        let (arg_binds, arg) = self.emit_call_arg(args, Effect::Pure)?;
         Ok(format!("({callee_binds}{arg_binds}{c} {arg})"))
     }
 
@@ -5780,12 +5962,10 @@ impl NativeExprEmitter<'_> {
         });
         let prior = self.recon.bind(&arm.param, slot.clone());
         let projection_priors = self.take_projection_aliases(&arm.param);
-        self.locals.push(arm.param.clone());
-        let body = self.emit(&arm.body, effect);
-        self.locals.pop();
+        let body = self.emit_bound_body(&arm.param, &arm.body, effect);
         self.restore_projection_aliases(projection_priors);
         self.recon.restore(&arm.param, prior);
-        let body = body?;
+        let (body, used) = body?;
 
         if remaining.is_empty() {
             // The terminal: bind the payload directly.
@@ -5803,17 +5983,24 @@ impl NativeExprEmitter<'_> {
             self.emit_match_chain("__r", remaining, scrutinee_ty, index + 1, arity, effect)?;
         Ok(format!(
             "(case ({scrutinee}) of {{ Left {p} -> ({body}); Right __r -> ({rest}) }})",
-            p = hs_local(&arm.param)
+            p = if used {
+                hs_local(&arm.param)
+            } else {
+                "_".to_owned()
+            }
         ))
     }
 
     /// Build a call's single value argument: one value → that value, many
     /// → a tuple (Kio ABI: one product per call group).
-    fn emit_pure_call_arg(&mut self, args: &[Expr<Routed>]) -> Result<(String, String), EmitError> {
+    fn emit_call_arg(
+        &mut self,
+        args: &[Expr<Routed>],
+        effect: Effect,
+    ) -> Result<(String, String), EmitError> {
         let mut binds = String::new();
         let mut parts = Vec::new();
-        for a in args {
-            let (binding, value) = self.emit_pure_value_binding(a)?;
+        for (binding, value) in self.call_bindings(args, effect)? {
             binds.push_str(&binding);
             parts.push(value);
         }
@@ -5863,6 +6050,7 @@ impl NativeExprEmitter<'_> {
             .as_ref()
             .map(|ret| {
                 let ty = sig.signature_ty(ret.clone(), body.span());
+                self.note_type(&ty);
                 self.ctx.render_direct_generic_type(
                     &ty,
                     &self.type_params[..outer_type_params],
@@ -5891,20 +6079,19 @@ impl NativeExprEmitter<'_> {
                             unreachable!("SignatureGroupRef::Value contains only value parameters")
                         };
                         let Some(name) = param.binding_name() else {
-                            binders.push("_".to_owned());
+                            binders.push((None, String::new()));
                             continue;
                         };
                         if masked_names.insert(name.to_owned()) {
                             masked_projection_aliases.extend(self.take_projection_aliases(name));
                         }
-                        let binder = hs_local(name);
                         let Some(ty) = &param.ty else {
-                            binders.push(binder);
+                            binders.push((Some(name), String::new()));
                             continue;
                         };
                         let arity = Type::right_spine_product(ty).len();
                         if arity <= 1 {
-                            binders.push(binder);
+                            binders.push((Some(name), String::new()));
                             continue;
                         }
                         let mut aliases = Vec::with_capacity(arity);
@@ -5915,13 +6102,15 @@ impl NativeExprEmitter<'_> {
                             projection_priors.push((key, prior));
                             aliases.push(alias);
                         }
-                        binders.push(format!("{binder}@(~{})", nest_tuple_value(&aliases)));
+                        binders.push((Some(name), format!("@(~{})", nest_tuple_value(&aliases))));
                     }
                     canonical_patterns.push(Some(binders));
                 }
             }
         }
+        let outer_uses = std::mem::take(&mut self.uses);
         let b = self.emit_effectful(body);
+        let uses = std::mem::replace(&mut self.uses, outer_uses);
         for (key, prior) in projection_priors.into_iter().rev() {
             match prior {
                 Some(alias) => {
@@ -5956,14 +6145,23 @@ impl NativeExprEmitter<'_> {
                         if has_deeper_stage {
                             acc = format!("pure ({acc})");
                         }
-                        acc = format!("(\\ @{} -> {acc})", hs_tyvar(&param.name));
+                        acc = format!("(\\ @{} -> {acc})", uses.type_pattern(&param.name));
                         has_deeper_stage = true;
                     }
                 }
                 SignatureGroupRef::Value(_) => {
                     let binders = prepared_patterns
                         .expect("every value signature group has prepared native patterns");
-                    let pattern = nest_tuple_value(&binders);
+                    let names = binders
+                        .into_iter()
+                        .map(|(name, suffix)| {
+                            let mut pattern = name
+                                .map_or_else(|| "_".to_owned(), |name| uses.value_pattern(name));
+                            pattern.push_str(&suffix);
+                            pattern
+                        })
+                        .collect::<Vec<_>>();
+                    let pattern = nest_tuple_value(&names);
                     if has_deeper_stage {
                         acc = format!("pure ({acc})");
                     }
@@ -5972,7 +6170,18 @@ impl NativeExprEmitter<'_> {
                 }
             }
         }
-        Ok(format!("({acc} :: {closure_type})"))
+        // Only free references escape the closure's own parameter scope.
+        self.uses.values.extend(
+            uses.values
+                .into_iter()
+                .filter(|name| !masked_names.contains(name)),
+        );
+        let mut free_types = uses.types.into_inner();
+        for param in fn_type_params(sig) {
+            free_types.remove(&param.name);
+        }
+        self.uses.types.get_mut().extend(free_types);
+        Ok(format!("({acc} :: {})", paren_ty(&closure_type)))
     }
 
     // --- helpers ----------------------------------------------------------
@@ -6057,11 +6266,27 @@ impl NativeExprEmitter<'_> {
             .ctx
             .native_type_contains_forall(ty, &self.type_params, Some(self.module_key))
         {
-            Ok(Some(self.ctx.render_direct_generic_type(
+            let rendered = self.ctx.render_direct_generic_type(
                 ty,
                 &self.type_params,
                 Some(self.module_key),
-            )?))
+            )?;
+            if self.type_params.is_empty() {
+                return Ok(Some(rendered));
+            }
+            // An annotation can mention the caller's variables as well as
+            // independent quantifiers from a first-class function. Preserve
+            // each free variable and rename only locally bound occurrences.
+            let mut free = HashSet::new();
+            crate::pass::typecheck_core::collect_free_type_vars(ty, &mut free);
+            let reserved = self
+                .type_params
+                .iter()
+                .filter(|param| !free.contains(&param.name))
+                .map(|param| hs_tyvar(&param.name))
+                .collect();
+            self.uses.types.borrow_mut().extend(free);
+            Ok(Some(local_schema(rendered, &reserved)))
         } else {
             Ok(None)
         }
@@ -6082,7 +6307,7 @@ impl NativeExprEmitter<'_> {
         let Some(rendered_ty) = self.render_rank_n_type(ty)? else {
             return Ok(rendered);
         };
-        Ok(format!("(({rendered}) :: {rendered_ty})"))
+        Ok(format!("(({rendered}) :: {})", paren_ty(&rendered_ty)))
     }
 
     fn unbind_local_ty(&mut self, name: &str, prior: Option<Type<Routed>>) {
@@ -6519,12 +6744,33 @@ fn carrier_proj_fn(hs_name: &str) -> String {
     format!("un{hs_name}")
 }
 
-fn carrier_ctor_call(hs_name: &str, handle: &str, payload: &str) -> String {
-    format!("({} {handle} ({payload}))", carrier_ctor_fn(hs_name))
+/// Only calls from a delivered equation or a public member wrapper need a
+/// private helper. Entering a closure changes local scope but keeps these uses.
+#[derive(Default)]
+struct NominalHelpers {
+    names: HashSet<String>,
 }
 
-fn carrier_proj_call(hs_name: &str, handle: &str, target: &str) -> String {
-    format!("({} {handle} ({target}))", carrier_proj_fn(hs_name))
+impl NominalHelpers {
+    fn construct(&mut self, carrier: &Carrier, payload: &str) -> String {
+        let ctor = carrier_ctor_fn(&carrier.helper_name);
+        let call = format!("({ctor} _pkg ({payload}))");
+        self.names.insert(ctor);
+        call
+    }
+
+    fn project(&mut self, carrier: &Carrier, target: &str) -> String {
+        let proj = carrier_proj_fn(&carrier.helper_name);
+        let call = format!("({proj} _pkg ({target}))");
+        self.names.insert(proj);
+        call
+    }
+
+    fn unpacker(&mut self, carrier: &ExistentialCarrier) -> String {
+        let proj = existential_proj_fn(&carrier.helper_name);
+        self.names.insert(proj.clone());
+        proj
+    }
 }
 
 /// The rank-N CPS unpacker for an existential carrier (`unBox` for
@@ -6573,7 +6819,7 @@ fn fn_type_param_names(sig: &crate::ast::Signature<Routed>) -> Vec<&str> {
 /// Invisible type patterns stay at their canonical binder positions; the
 /// first value group is positionally curried, while every later value group
 /// occupies one tuple-shaped argument.
-fn render_module_fn_patterns(sig: &crate::ast::Signature<Routed>) -> String {
+fn render_module_fn_patterns(sig: &crate::ast::Signature<Routed>, uses: &BodyUses) -> String {
     let groups = sig.canonical_groups();
     let first_value = groups
         .iter()
@@ -6587,7 +6833,7 @@ fn render_module_fn_patterns(sig: &crate::ast::Signature<Routed>) -> String {
                         unreachable!("SignatureGroupRef::Type contains only type parameters")
                     };
                     rendered.push_str(" @");
-                    rendered.push_str(&hs_tyvar(&param.name));
+                    rendered.push_str(&uses.type_pattern(&param.name));
                 }
             }
             SignatureGroupRef::Value(params) => {
@@ -6596,7 +6842,7 @@ fn render_module_fn_patterns(sig: &crate::ast::Signature<Routed>) -> String {
                     .map(|param| match param {
                         SignatureParam::Value(param) => param
                             .binding_name()
-                            .map_or_else(|| "_".to_owned(), hs_local),
+                            .map_or_else(|| "_".to_owned(), |name| uses.value_pattern(name)),
                         SignatureParam::Type(_) => {
                             unreachable!("SignatureGroupRef::Value contains only value parameters")
                         }
@@ -6802,15 +7048,24 @@ fn render_module_fn_value_adapter(
     base_call: &str,
     stages: &[NativeCallStage],
     effect: Effect,
+    caller: &[TypeParam],
 ) -> String {
     let mut call = base_call.to_owned();
+    let mut binds = String::new();
     let mut binders = Vec::with_capacity(stages.len());
     for (index, stage) in stages.iter().enumerate() {
         match stage {
             NativeCallStage::Type(type_param) => {
+                // The base call can already contain a supplied type
+                // argument. Only the remaining stage has a new binder.
+                let type_param = if caller.iter().any(|p| hs_tyvar(&p.name) == *type_param) {
+                    format!("schema_{type_param}")
+                } else {
+                    type_param.clone()
+                };
                 call.push_str(" @");
-                call.push_str(type_param);
-                binders.push(format!(" @{}", type_param));
+                call.push_str(&type_param);
+                binders.push(format!(" @{type_param}"));
             }
             NativeCallStage::Value {
                 arity,
@@ -6818,13 +7073,9 @@ fn render_module_fn_value_adapter(
             } => {
                 let group_arg = format!("__fv{index}");
                 if *module_positional {
-                    for item in 0..*arity {
+                    for item in tuple_slots(&mut binds, &group_arg, &group_arg, *arity) {
                         call.push(' ');
-                        if *arity == 1 {
-                            call.push_str(&group_arg);
-                        } else {
-                            call.push_str(&tuple_proj(&group_arg, item, *arity));
-                        }
+                        call.push_str(&item);
                     }
                 } else {
                     call.push(' ');
@@ -6835,10 +7086,11 @@ fn render_module_fn_value_adapter(
         }
     }
 
-    let mut body = match effect {
-        Effect::Pure => format!("kioPure ({call})"),
-        Effect::Effectful => call,
-    };
+    let mut body = binds;
+    match effect {
+        Effect::Pure => body.push_str(&format!("kioPure ({call})")),
+        Effect::Effectful => body.push_str(&call),
+    }
     for (depth, binder) in binders.into_iter().rev().enumerate() {
         if depth > 0 {
             body = format!("pure ({body})");
@@ -6846,6 +7098,25 @@ fn render_module_fn_value_adapter(
         body = format!("(\\{binder} -> {body})");
     }
     body
+}
+
+/// Rename whole identifiers in a generated type or adapter, including
+/// visible type uses. The reserved names must not occur free. Operands
+/// (including source expressions and literals) and the application at
+/// the caller's types always stay outside this fragment.
+fn local_schema(fragment: String, reserved: &HashSet<String>) -> String {
+    if reserved.is_empty() || !fragment.contains("t_") {
+        return fragment;
+    }
+    let separator = |ch| !super::emit::haskell_name_character(ch);
+    let mut out = String::with_capacity(fragment.len());
+    for part in fragment.split_inclusive(separator) {
+        if reserved.contains(part.trim_end_matches(separator)) {
+            out.push_str("schema_");
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 fn hs_forall_params(
@@ -6912,7 +7183,7 @@ fn render_native_pure_let(
 ) -> String {
     let signature = |binder: &str| {
         rank_n_type
-            .map(|ty| format!("{binder} :: {ty}; "))
+            .map(|ty| format!("{binder} :: {}; ", paren_ty(ty)))
             .unwrap_or_default()
     };
     if shadows {
@@ -6954,7 +7225,7 @@ fn render_native_strict_force_prefix(value: &str, rank_n_type: Option<&str>) -> 
 
 fn render_native_pure_let_prefix(id: &str, rank_n_type: Option<&str>, value: &str) -> String {
     let signature = rank_n_type
-        .map(|ty| format!("{id} :: {ty}; "))
+        .map(|ty| format!("{id} :: {}; ", paren_ty(ty)))
         .unwrap_or_default();
     let force = render_native_strict_force_prefix(id, rank_n_type);
     format!("let {{ {signature}{id} = {value} }} in {force}")
@@ -7070,21 +7341,57 @@ pub(super) fn either_pattern(k: usize, n: usize, binder: &str) -> String {
 }
 
 pub(super) fn tuple_proj(target: &str, index: usize, arity: usize) -> String {
-    // A native nested-binary tuple projection. A product is `(head, rest)`
-    // cons cells, the last slot bare, so slot `i` is reached by peeling the
-    // tail (`snd`, the `(_, __sel)` selector) `i` times, then taking the
-    // head (`fst`, the `(__sel, _)` selector) unless `i` is the final slot.
-    if arity == 1 {
+    render_projection_path(target, &[(index, arity)])
+}
+
+/// Selections arrive outermost first. The innermost selection
+/// determines the root of the pattern. Matching one path avoids
+/// the cost of desugaring a case expression inside each selector.
+fn render_projection_path(target: &str, path: &[(usize, usize)]) -> String {
+    let mut pattern = String::new();
+    for &(index, arity) in path.iter().rev() {
+        assert!(index < arity);
+        for _ in 0..index {
+            pattern.push_str("(_, ");
+        }
+        if index + 1 < arity {
+            pattern.push('(');
+        }
+    }
+    if pattern.is_empty() {
         return target.to_owned();
     }
-    let mut acc = target.to_owned();
-    for _ in 0..index {
-        acc = format!("(case ({acc}) of {{ (_, __sel) -> __sel }})");
+    pattern.push_str("__sel");
+    for &(index, arity) in path {
+        if index + 1 < arity {
+            pattern.push_str(", _)");
+        }
+        pattern.extend(std::iter::repeat_n(')', index));
     }
-    if index + 1 < arity {
-        acc = format!("(case ({acc}) of {{ (__sel, _) -> __sel }})");
+    format!("(case ({target}) of {{ {pattern} -> __sel }})")
+}
+
+/// When converting a whole product, share every tail used by two slots.
+/// Keep the tail bindings lazy. The caller decides when each converted
+/// value is demanded, including inside a callback or a later call stage.
+fn tuple_slots(binds: &mut String, prefix: &str, target: &str, arity: usize) -> Vec<String> {
+    if arity == 0 {
+        return Vec::new();
     }
-    acc
+    let mut slots = Vec::with_capacity(arity);
+    let mut rest = target.to_owned();
+    for index in 1..arity {
+        slots.push(tuple_proj(&rest, 0, 2));
+        let tail = tuple_proj(&rest, 1, 2);
+        if index + 1 == arity {
+            rest = tail;
+        } else {
+            rest = format!("{prefix}_tail{index}");
+            binds.push_str(&format!("let {{ {rest} = {tail} }} in "));
+        }
+    }
+    slots.push(rest);
+    slots
 }
 
 /// Nest already-rendered tuple-element *types* into a nested-binary tuple
@@ -7120,6 +7427,9 @@ fn apply_hs_head(head: &str, args: &[String]) -> String {
     }
 }
 
+/// In a local signature or expression annotation, grouping a `forall`
+/// keeps its binders local to the type. A bare outer `forall` would also
+/// bring them into scope over the expression's own type abstractions.
 pub(super) fn paren_ty(ty: &str) -> String {
     let t = ty.trim();
     if !t.contains(' ') {
@@ -7271,6 +7581,8 @@ mod routed_invariant_tests {
                 recon: TypeRecon::empty(context.package, &context.types.resolution, "api"),
                 type_params: Vec::new(),
                 locals: Vec::new(),
+                uses: Default::default(),
+                helpers: Default::default(),
                 projection_aliases: BTreeMap::new(),
                 projection_fresh: 0,
                 fresh: 0,
@@ -7388,6 +7700,25 @@ mod module_call_shape_tests {
     }
 
     #[test]
+    fn one_deep_projection_matches_only_its_prefix_in_one_case() {
+        let projection = super::tuple_proj("source", 19, 20);
+        assert_eq!(projection.matches("case ").count(), 1);
+        assert_eq!(projection.matches("(_, ").count(), 19);
+        assert_eq!(
+            super::tuple_proj("source", 19, 40)
+                .matches("(__sel, _)")
+                .count(),
+            1
+        );
+        assert_eq!(super::tuple_proj("source", 0, 1), "source");
+        // Select slot 1 of a triple, then the second component of that pair.
+        assert_eq!(
+            super::render_projection_path("source", &[(1, 2), (1, 3)]),
+            "(case (source) of { (_, ((_, __sel), _)) -> __sel })"
+        );
+    }
+
+    #[test]
     fn residual_module_groups_keep_the_function_value_effect_abi() {
         let stages = [
             NativeCallStage::Type("t_a".to_owned()),
@@ -7397,12 +7728,13 @@ mod module_call_shape_tests {
                 module_positional: false,
             },
         ];
-        let pure = render_module_fn_value_adapter("mod_f _pkg", &stages, Effect::Pure);
+        let pure = render_module_fn_value_adapter("mod_f _pkg", &stages, Effect::Pure, &[]);
         assert!(pure.contains("mod_f _pkg @t_a @t_b __fv2"));
         assert_eq!(pure.matches("pure").count(), 2);
         assert_eq!(pure.matches("kioPure").count(), 1);
 
-        let effectful = render_module_fn_value_adapter("mod_f _pkg", &stages, Effect::Effectful);
+        let effectful =
+            render_module_fn_value_adapter("mod_f _pkg", &stages, Effect::Effectful, &[]);
         assert!(effectful.contains("mod_f _pkg @t_a @t_b __fv2"));
         assert_eq!(effectful.matches("pure").count(), 2);
     }
@@ -7482,9 +7814,12 @@ mod module_call_shape_tests {
             SignatureGroup::Value(vec![value_param("tail")]),
         ]);
 
+        let mut uses = super::BodyUses::default();
+        uses.values.extend(["left".to_owned(), "tail".to_owned()]);
+        uses.types.get_mut().insert("A".to_owned());
         assert_eq!(
-            render_module_fn_patterns(&sig),
-            " @t_a k_left k_right @t_b k_tail"
+            render_module_fn_patterns(&sig, &uses),
+            " @t_a k_left _k_right @_t_b k_tail"
         );
         assert_eq!(
             native_call_stages(&sig),
@@ -7602,7 +7937,7 @@ mod module_call_shape_tests {
 
         assert_eq!(
             rendered,
-            "(let { __kio_let_rhs__ :: forall a. a -> a; __kio_let_rhs__ = k_choose } in seq @(forall a. a -> a) __kio_let_rhs__ (let { k_choose :: forall a. a -> a; k_choose = __kio_let_rhs__ } in seq @(forall a. a -> a) k_choose (k_choose)))"
+            "(let { __kio_let_rhs__ :: (forall a. a -> a); __kio_let_rhs__ = k_choose } in seq @(forall a. a -> a) __kio_let_rhs__ (let { k_choose :: (forall a. a -> a); k_choose = __kio_let_rhs__ } in seq @(forall a. a -> a) k_choose (k_choose)))"
         );
     }
 
@@ -7655,7 +7990,7 @@ mod module_call_shape_tests {
         let ty = "forall t_a. m (forall t_b. m ((t_a -> m t_b) -> m t_b))";
         assert_eq!(
             render_native_pure_let_prefix("__m0", Some(ty), "choose input"),
-            format!("let {{ __m0 :: {ty}; __m0 = choose input }} in seq @({ty}) __m0 $ ")
+            format!("let {{ __m0 :: ({ty}); __m0 = choose input }} in seq @({ty}) __m0 $ ")
         );
         assert_eq!(
             render_native_pure_bind_prefix("choose input", "__m0", Some(ty)),

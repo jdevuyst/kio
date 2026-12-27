@@ -1,4 +1,4 @@
-//! Named views preserve the canonical generic Product used by the boundary.
+//! Tuple and named views preserve the canonical generic Product used by the boundary.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -36,20 +36,25 @@ pub(super) fn is_source_alias_root(root: &FacadeUse) -> bool {
     )
 }
 
-pub(super) struct SourceAliases(BTreeMap<QualifiedTypeName, PreparedBoundaryAlias>);
+pub(super) struct SourceAliases {
+    all: BTreeMap<QualifiedTypeName, PreparedBoundaryAlias>,
+}
 
 impl SourceAliases {
-    pub(super) fn new(aliases: BTreeMap<QualifiedTypeName, PreparedBoundaryAlias>) -> Self {
-        Self(
-            aliases
-                .into_iter()
-                .filter(|(_, alias)| is_source_alias_root(alias.plan.use_at(alias.plan.root())))
-                .collect(),
-        )
+    pub(super) fn new(all: BTreeMap<QualifiedTypeName, PreparedBoundaryAlias>) -> Self {
+        Self { all }
+    }
+
+    fn has_name(alias: &PreparedBoundaryAlias) -> bool {
+        is_source_alias_root(alias.plan.use_at(alias.plan.root()))
+    }
+
+    fn named(&self) -> impl Iterator<Item = (&QualifiedTypeName, &PreparedBoundaryAlias)> {
+        self.all.iter().filter(|(_, alias)| Self::has_name(alias))
     }
 
     pub(super) fn contains(&self, name: &QualifiedTypeName) -> bool {
-        self.0.contains_key(name)
+        self.all.get(name).is_some_and(Self::has_name)
     }
 
     pub(super) fn visible(
@@ -57,13 +62,14 @@ impl SourceAliases {
         site: PreparedBoundaryCallableSite<'_>,
         name: &QualifiedTypeName,
     ) -> bool {
-        self.0
+        self.all
             .get(name)
+            .filter(|alias| Self::has_name(alias))
             .is_some_and(|alias| site.retained().is_none() || alias.removed_at_version.is_some())
     }
 
     pub(super) fn names(&self) -> impl Iterator<Item = (&QualifiedTypeName, usize, bool, bool)> {
-        self.0.iter().map(|(name, alias)| {
+        self.named().map(|(name, alias)| {
             (
                 name,
                 alias.binders().len(),
@@ -80,7 +86,7 @@ impl SourceAliases {
         &self,
         package: &crate::pass::resolve::Package<crate::ast::Routed>,
     ) -> impl Iterator<Item = (&QualifiedTypeName, Vec<super::stages::StageAlias>)> {
-        self.0.iter().filter_map(move |(name, alias)| {
+        self.named().filter_map(move |(name, alias)| {
             let display = if alias.removed_at_version.is_none() {
                 project_live_declared_aliases(package, name, alias, |name| self.contains(name))
             } else {
@@ -103,11 +109,22 @@ impl SourceAliases {
             prepared.public_newtype(name).is_some()
                 || prepared.retained_public_newtype(name).is_some()
         };
-        let mut rows = ProductRows::default();
+        // Emit shared row operations once, considering live uses before
+        // retained uses, then the earliest removal first.
+        let mut rows = BTreeMap::<Option<u32>, ProductRows>::new();
         for site in prepared.sites() {
-            rows.include_callable(site.plan(), site.presentation().head_stages(), is_nominal);
+            rows.entry(super::stages::origin(site).removed_at_version())
+                .or_default()
+                .include_callable(site.plan(), site.presentation().head_stages(), is_nominal);
         }
-        for (name, alias) in &self.0 {
+        // Box[Name & Note] supplies field operations even when Swift
+        // spells the outer Box directly instead of naming the alias.
+        for alias in self.all.values() {
+            rows.entry(alias.removed_at_version)
+                .or_default()
+                .include_plan(&alias.plan, &[], is_nominal);
+        }
+        for (name, alias) in self.named() {
             let mut scope = SwiftFacadeScope::new(shapes);
             let generics =
                 swift_generic_use(&alias.binders().map(|id| scope.bind(id)).collect::<Vec<_>>());
@@ -182,7 +199,6 @@ impl SourceAliases {
                 }
             }
             writeln!(out, "}}").unwrap();
-            rows.include_plan(&alias.plan, &BTreeSet::new(), is_nominal);
         }
         for binding in shapes.parameterized_host_bindings() {
             let name = &binding.name;
@@ -245,6 +261,16 @@ impl SourceAliases {
             }
             writeln!(out, "    public typealias {constructor} = {marker}\n}}").unwrap();
         }
+        for (arity, origin) in prepared.product_view_widths(&self.all) {
+            if arity > 2 {
+                render_tuple(
+                    out,
+                    &shapes.global_type("Product"),
+                    &product_fields(arity),
+                    &row_deprecation(origin.removed_at_version()),
+                );
+            }
+        }
         render_operations(&rows, prepared, shapes, names, history, out)
     }
 }
@@ -297,13 +323,16 @@ impl SourceTypePresentation<'_, '_> {
             retained_nominals: Some(site.nominals()),
             origin,
         };
-        for (param, id) in parameters
-            .iter_mut()
-            .zip(display.parameters.iter().flatten())
-        {
+        let roots = display.public_parameter_roots(site.plan());
+        if !roots.is_empty() && roots.len() != parameters.len() {
+            return Err(EmitError::internal(
+                "Swift displayed and public parameters have different arities",
+            ));
+        }
+        for (param, id) in parameters.iter_mut().zip(roots) {
             *param = self.render_use(
                 &values,
-                *id,
+                id,
                 scope,
                 host,
                 &display,
@@ -552,24 +581,12 @@ impl ProductRows {
     pub(super) fn include_plan(
         &mut self,
         plan: &BoundaryFacadePlan,
-        callable_head: &BTreeSet<FacadeUseId>,
+        layout: &[CallableExecutionStage],
         is_nominal: impl Fn(&QualifiedTypeName) -> bool + Copy,
     ) {
-        for (id, use_) in plan.uses_with_ids() {
-            match use_ {
-                FacadeUse::Product { shell, args, .. } => {
-                    self.include(plan, shell, args, is_nominal)
-                }
-                FacadeUse::Function {
-                    shell: Some(shell),
-                    slots,
-                    ..
-                } if !callable_head.contains(&id) => {
-                    self.include(plan, shell, slots, is_nominal);
-                }
-                _ => {}
-            }
-        }
+        plan.for_each_product_view(layout, |shell, slots| {
+            self.include(plan, shell, slots, is_nominal);
+        });
     }
 
     pub(super) fn include_callable(
@@ -578,29 +595,7 @@ impl ProductRows {
         layout: &[CallableExecutionStage],
         is_nominal: impl Fn(&QualifiedTypeName) -> bool + Copy,
     ) {
-        let plan = callable.facade();
-        let mut head = BTreeSet::new();
-        let mut cursor = plan.root();
-        let entry = callable.entry();
-        for (stage, layout) in entry.head_stages.iter().zip(layout) {
-            if let (
-                BoundaryCallableHeadStage::Value { slots },
-                CallableExecutionStage::Value(layout),
-            ) = (stage, layout)
-            {
-                for param in layout.source_params() {
-                    if let Some(shell) = param.product_shell() {
-                        self.include(plan, shell, &slots[param.facade_slots()], is_nominal);
-                    }
-                }
-                head.insert(cursor);
-            }
-            cursor = match plan.use_at(cursor) {
-                FacadeUse::Function { result, .. } | FacadeUse::Forall { result, .. } => *result,
-                _ => unreachable!("Swift head layout follows semantic stages"),
-            };
-        }
-        self.include_plan(plan, &head, is_nominal);
+        self.include_plan(callable.facade(), layout, is_nominal);
     }
 
     pub(super) fn property_claims(&self) -> BTreeMap<String, PublicNameClaim> {
@@ -615,6 +610,10 @@ struct Field {
 }
 
 impl Field {
+    fn has_projection(&self) -> bool {
+        self.nominal.is_some() || !matches!(self.key, SemanticKey::Positional { .. })
+    }
+
     fn preferred(&self) -> String {
         let mut name = match &self.key {
             SemanticKey::Bare { name } => host_name_core(name),
@@ -635,12 +634,20 @@ impl Field {
     }
 
     fn claim(&self, path: Location) -> Option<PublicNameClaim> {
-        let preferred = self.preferred();
-        let reuses_storage = self.nominal.is_none()
-            && ((path.rights == 0 && preferred == "_0")
-                || (path.rights == 1 && !path.left && preferred == "_1"));
-        if reuses_storage {
+        if !self.has_projection() {
             return None;
+        }
+        let preferred = self.preferred();
+        // Reserve the same family in every epoch. A wider product can
+        // introduce a method after a field's spelling has been sealed.
+        let mut forbidden_keys = BTreeSet::new();
+        if preferred.strip_prefix("asTuple").is_some_and(|width| {
+            !width.is_empty()
+                && !width.starts_with('0')
+                && width != "1"
+                && width.bytes().all(|digit| digit.is_ascii_digit())
+        }) {
+            forbidden_keys.insert(preferred.clone());
         }
         let nominal = self.nominal.as_ref().map_or_else(String::new, |name| {
             encode_source_identity(&format!(
@@ -661,7 +668,7 @@ impl Field {
             preferred,
             is_module: false,
             is_source: false,
-            forbidden_keys: BTreeSet::new(),
+            forbidden_keys,
         })
     }
 }
@@ -687,7 +694,8 @@ struct ExistentialConstructor<'a> {
 }
 
 struct MemberExtension {
-    header: String,
+    carrier: String,
+    constraints: String,
     host: String,
     arguments: Vec<String>,
     verify_constructor: String,
@@ -697,14 +705,15 @@ fn render_member_extension(
     name: &QualifiedTypeName,
     suffix: &str,
     arity: usize,
-    conformance: &str,
+    deprecated: &str,
     shapes: &PreparedSwiftShapes<'_>,
     out: &mut String,
 ) -> MemberExtension {
     if arity == 0 {
         let carrier = shapes.nominal_type(name, arity, None);
         return MemberExtension {
-            header: format!("extension {carrier}{conformance}"),
+            carrier,
+            constraints: String::new(),
             host: shapes.host_binder().to_owned(),
             arguments: Vec::new(),
             verify_constructor: String::new(),
@@ -715,14 +724,14 @@ fn render_member_extension(
     let constructor = shapes.nominal_type(name, arity, None);
     let protocol = shapes.host_protocol();
     let binder = shapes.host_binder();
-    writeln!(out, "\npublic protocol {prefix}0 {{ associatedtype {host}: {protocol} }}\nextension {constructor}: {prefix}0 {{\n    public typealias {host} = {binder}\n}}").unwrap();
+    writeln!(out, "\n{deprecated}public protocol {prefix}0 {{ associatedtype {host}: {protocol} }}\n{deprecated}extension {constructor}: {prefix}0 {{\n    public typealias {host} = {binder}\n}}").unwrap();
     let mut arguments = Vec::with_capacity(arity);
     let mut current = String::from("F");
     for index in (1..arity).rev() {
         let previous = index - 1;
         let link = format!("__KioRowLink_{suffix}_{index}");
         let argument = format!("__KioRowArgument_{suffix}_{index}");
-        writeln!(out, "\npublic protocol {prefix}{index} {{\n    associatedtype {link}: {prefix}{previous}\n    associatedtype {argument}\n}}\nextension KioApply1: {prefix}{index} where F: {prefix}{previous} {{\n    public typealias {link} = F\n    public typealias {argument} = T\n}}").unwrap();
+        writeln!(out, "\n{deprecated}public protocol {prefix}{index} {{\n    associatedtype {link}: {prefix}{previous}\n    associatedtype {argument}\n}}\n{deprecated}extension KioApply1: {prefix}{index} where F: {prefix}{previous} {{\n    public typealias {link} = F\n    public typealias {argument} = T\n}}").unwrap();
         arguments.push(format!("{current}.{argument}"));
         write!(current, ".{link}").unwrap();
     }
@@ -740,10 +749,8 @@ fn render_member_extension(
     );
     arguments.push("T".to_owned());
     MemberExtension {
-        header: format!(
-            "extension KioApply1{conformance} where F: {prefix}{}",
-            arity - 1
-        ),
+        carrier: "KioApply1".to_owned(),
+        constraints: format!(" where F: {prefix}{}", arity - 1),
         host,
         arguments,
         verify_constructor,
@@ -755,7 +762,7 @@ fn render_member<'a>(
     prepared: &'a PreparedBoundaryCallableSites,
     shapes: &PreparedSwiftShapes<'_>,
     names: &SwiftNames,
-    named_row: bool,
+    row_attribute: Option<&str>,
     out: &mut String,
 ) -> Result<Member<'a>, EmitError> {
     let live = prepared.public_newtype(name);
@@ -778,28 +785,32 @@ fn render_member<'a>(
         constructor: Constructor::None,
         output: None,
     };
-    if !named_row && constructor.is_none() && projector.is_none() {
+    let named_row = row_attribute.is_some();
+    let has_public_member = constructor.is_some() || projector.is_some();
+    if !named_row && !has_public_member {
         return Ok(result);
     }
 
     let arity = declaration.type_params().len();
-    let conformance = if named_row {
-        format!(": {}", result.marker)
+    let prefix_attribute = if has_public_member {
+        ""
     } else {
-        String::new()
+        row_attribute.unwrap_or_default()
     };
     let MemberExtension {
-        header,
+        carrier,
+        constraints,
         host,
         arguments,
         verify_constructor,
-    } = render_member_extension(name, &suffix, arity, &conformance, shapes, out);
+    } = render_member_extension(name, &suffix, arity, prefix_attribute, shapes, out);
     let source_types = SourceTypePresentation {
         prepared,
         shapes,
         names,
     };
     let mut requirements = String::new();
+    let mut marker_bindings = String::new();
     let mut implementation = String::new();
     for (constructs, member) in [(true, constructor), (false, projector)] {
         let Some(member) = member else { continue };
@@ -815,7 +826,7 @@ fn render_member<'a>(
         let site = prepared_site(prepared, &site)?;
         let hidden_count = declaration.existential_params().len();
         if constructs && hidden_count != 0 {
-            let (host_ref, type_refs) = if named_row {
+            let marker_types = if named_row {
                 let host_alias = format!("__KioRowRoot_{suffix}");
                 let argument_aliases = (0..arity)
                     .map(|index| format!("__KioRowType_{suffix}_{index}"))
@@ -826,10 +837,14 @@ fn render_member<'a>(
                     shapes.host_protocol()
                 )
                 .unwrap();
-                writeln!(implementation, "    public typealias {host_alias} = {host}").unwrap();
+                writeln!(
+                    marker_bindings,
+                    "    public typealias {host_alias} = {host}"
+                )
+                .unwrap();
                 for (alias, ty) in argument_aliases.iter().zip(&arguments) {
                     writeln!(requirements, "    associatedtype {alias}").unwrap();
-                    writeln!(implementation, "    public typealias {alias} = {ty}").unwrap();
+                    writeln!(marker_bindings, "    public typealias {alias} = {ty}").unwrap();
                 }
                 result.constructor = Constructor::Existential(ExistentialConstructor {
                     site,
@@ -837,41 +852,53 @@ fn render_member<'a>(
                     universal: argument_aliases.clone(),
                     hidden_count,
                 });
-                (host_alias, argument_aliases)
+                Some((host_alias, argument_aliases))
             } else {
-                (host.clone(), arguments.clone())
+                None
             };
             let hidden = (0..hidden_count)
                 .map(|index| format!("KioHidden{index}"))
                 .collect::<Vec<_>>();
-            let bound = type_refs
-                .into_iter()
-                .chain(hidden.iter().cloned())
-                .collect::<Vec<_>>();
-            let mut payload = swift_row_member_payload(site, shapes, true, &host_ref, &bound)?;
-            source_types.present_nominal_payload(site, true, &host_ref, &bound, &mut payload.ty)?;
-            let mut params = Vec::new();
-            let value = if payload.is_unit {
-                format!("{}()", shapes.global_type("KioUnit"))
-            } else {
-                params.push(format!(
-                    "_ value: {}",
-                    escaping_param_ty(&payload.ty, payload.escaping)
-                ));
-                "value".to_owned()
-            };
-            for (index, ty) in hidden.iter().enumerate() {
-                if !payload.captured.contains(ty) {
-                    params.push(format!("asKioType{index} _: {ty}.Type"));
+            let signature = |host_ref: &str, type_refs: &[String]| -> Result<_, EmitError> {
+                let bound = type_refs.iter().chain(&hidden).cloned().collect::<Vec<_>>();
+                let mut payload = swift_row_member_payload(site, shapes, true, host_ref, &bound)?;
+                source_types.present_nominal_payload(
+                    site,
+                    true,
+                    host_ref,
+                    &bound,
+                    &mut payload.ty,
+                )?;
+                let mut params = Vec::new();
+                let value = if payload.is_unit {
+                    format!("{}()", shapes.global_type("KioUnit"))
+                } else {
+                    params.push(format!(
+                        "_ value: {}",
+                        escaping_param_ty(&payload.ty, payload.escaping)
+                    ));
+                    "value".to_owned()
+                };
+                for (index, ty) in hidden.iter().enumerate() {
+                    if !payload.captured.contains(ty) {
+                        params.push(format!("asKioType{index} _: {ty}.Type"));
+                    }
                 }
+                Ok((
+                    format!("init{}({})", swift_generic_use(&hidden), params.join(", ")),
+                    value,
+                ))
+            };
+            if let Some((root, fields)) = marker_types {
+                let (required, _) = signature(&root, &fields)?;
+                writeln!(requirements, "    {required}").unwrap();
             }
-            let signature = format!("init{}({})", swift_generic_use(&hidden), params.join(", "));
+            let (signature, value) = signature(&host, &arguments)?;
             let witnesses = hidden
                 .iter()
                 .map(|ty| format!("__KioNativeWitness<{ty}>()"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            writeln!(requirements, "    {signature}").unwrap();
             writeln!(implementation, "    public {signature} {{ {verify_constructor}self.init(__kioPayload: __KioExistential(payload: {value}, witnesses: [{witnesses}])) }}").unwrap();
             continue;
         }
@@ -904,7 +931,7 @@ fn render_member<'a>(
                     )
                     .unwrap();
                     writeln!(
-                        implementation,
+                        marker_bindings,
                         "    public typealias {role} = {}",
                         payload.ty
                     )
@@ -927,7 +954,7 @@ fn render_member<'a>(
                 )
                 .unwrap();
                 writeln!(
-                    implementation,
+                    marker_bindings,
                     "    public typealias {role} = {}",
                     payload.ty
                 )
@@ -942,15 +969,28 @@ fn render_member<'a>(
             result.output = Some(role);
         }
     }
-    if named_row {
+    // A live nominal may occur only in a retired row. Its own constructor
+    // and projector must remain independent of the deprecated conformance.
+    if let Some(attribute) = row_attribute {
+        let marker = &result.marker;
         writeln!(
             out,
-            "\npublic protocol {} {{\n{requirements}}}",
-            result.marker
+            "\n{attribute}public protocol {marker} {{\n{requirements}}}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "\n{attribute}extension {carrier}: {marker}{constraints} {{\n{marker_bindings}}}"
         )
         .unwrap();
     }
-    writeln!(out, "\n{header} {{\n{implementation}}}").unwrap();
+    if !implementation.is_empty() {
+        writeln!(
+            out,
+            "\nextension {carrier}{constraints} {{\n{implementation}}}"
+        )
+        .unwrap();
+    }
     Ok(result)
 }
 
@@ -972,11 +1012,11 @@ impl Location {
 
     fn render(self) -> (Vec<String>, String, String) {
         if self.rights == 0 {
-            return (Vec::new(), "A".to_owned(), "_0".to_owned());
+            return (Vec::new(), "A".to_owned(), "head".to_owned());
         }
         let mut constraints = Vec::new();
         let mut ty = String::from("B");
-        let mut value = String::from("_1");
+        let mut value = String::from("tail");
         let mut remaining = self.rights - 1;
         while remaining != 0 {
             let hop = 1 << remaining.ilog2();
@@ -1007,39 +1047,113 @@ fn tail_suffix(width: usize) -> String {
     }
 }
 
+// A same-type requirement binds every component without asking Swift's
+// requirement solver to traverse a chain of associated types.
+fn tail_requirement(product: &str, fields: &[String]) -> String {
+    let mut tail = String::from("B == ");
+    for ty in &fields[1..fields.len() - 1] {
+        write!(tail, "{product}<{ty}, ").unwrap();
+    }
+    tail.push_str(fields.last().unwrap());
+    tail.push_str(&">".repeat(fields.len() - 2));
+    tail
+}
+
+fn render_product_init(out: &mut String, product: &str, fields: &[String], values: &[String]) {
+    let mut right = values.last().unwrap().clone();
+    for index in (1..fields.len() - 1).rev() {
+        let local = format!("tail{index}");
+        let ty = &fields[index];
+        let value = &values[index];
+        writeln!(
+            out,
+            "        let {local} = {product}<{ty}, _>(head: {value}, tail: {right})"
+        )
+        .unwrap();
+        right = local;
+    }
+    writeln!(
+        out,
+        "        self.init(head: {}, tail: {right})\n    }}\n}}",
+        values[0]
+    )
+    .unwrap();
+}
+
+fn row_deprecation(removed_at: Option<u32>) -> String {
+    removed_at.map_or_else(String::new, |version| {
+        super::skin::swift_deprecated_attribute(&format!(
+            "Kio product operation is retained only for removed host declarations from contract v{version}"
+        ))
+    })
+}
+
+fn render_tuple(out: &mut String, product: &str, fields: &[String], deprecated: &str) {
+    let arity = fields.len();
+    let generics = swift_generic_use(&fields[1..]);
+    let tuple = fields.join(", ");
+    let requirement = tail_requirement(product, fields);
+    writeln!(out, "\n{deprecated}public extension Product {{\n    /// Build this product from {arity} fields in source order.\n    init{generics}(tuple: ({tuple})) where {requirement} {{").unwrap();
+    let values = (0..arity).map(|i| format!("tuple.{i}")).collect::<Vec<_>>();
+    render_product_init(out, product, fields, &values);
+    writeln!(out, "\n{deprecated}public extension Product {{\n    /// Unpack {arity} fields, keeping any remaining product together in the last field.\n    func asTuple{arity}{generics}() -> ({tuple}) where {requirement} {{").unwrap();
+    let mut values = vec!["head".to_owned()];
+    let mut tail = String::from("tail");
+    for i in 1..arity - 1 {
+        values.push(format!("{tail}.head"));
+        writeln!(out, "        let rest{i} = {tail}.tail").unwrap();
+        tail = format!("rest{i}");
+    }
+    values.push(tail);
+    writeln!(out, "        return ({})\n    }}\n}}", values.join(", ")).unwrap();
+}
+
 fn render_operations(
-    rows: &ProductRows,
+    groups: &BTreeMap<Option<u32>, ProductRows>,
     prepared: &PreparedBoundaryCallableSites,
     shapes: &PreparedSwiftShapes<'_>,
     names: &SwiftNames,
     history: &[PublicNameDelta],
     out: &mut String,
 ) -> Result<(), EmitError> {
-    let claims = rows.property_claims();
-    let rows = &rows.0;
-    if rows.iter().any(|row| row.len() > 2) {
-        out.push_str(concat!(
-            "\npublic protocol __KioRowTail {\n",
-            "    associatedtype Left\n",
-            "    associatedtype Right\n",
-            "    var __kioLeft: Left { get }\n",
-            "    var __kioRight: Right { get }\n",
-            "}\nextension Product: __KioRowTail {\n",
-            "    public typealias Left = A\n",
-            "    public typealias Right = B\n",
-            "    public var __kioLeft: A { _0 }\n",
-            "    public var __kioRight: B { _1 }\n",
-            "}\n",
-        ));
+    let claims = groups
+        .values()
+        .flat_map(ProductRows::property_claims)
+        .collect::<BTreeMap<_, _>>();
+    let product = shapes.global_type("Product");
+    let rows = groups
+        .iter()
+        .flat_map(|(&version, group)| group.0.iter().map(move |row| (row, version)))
+        .filter(|(row, _)| row.iter().any(Field::has_projection))
+        .collect::<Vec<_>>();
+    let mut row_members = BTreeMap::new();
+    let mut tails = BTreeMap::new();
+    for &(row, version) in &rows {
+        for (index, field) in row.iter().enumerate() {
+            if let Some(name) = &field.nominal {
+                row_members.entry(name).or_insert(version);
+            }
+            if field.has_projection() && index > 0 {
+                let path = Location::at(index, row.len());
+                let skip = (path.rights - 1).max(usize::from(path.left));
+                for power in (0..usize::BITS)
+                    .map(|exponent| 1usize << exponent)
+                    .take_while(|width| *width <= skip)
+                {
+                    tails.entry(power).or_insert(version);
+                }
+            }
+        }
     }
     // Compose powers of two so each accessor depends on a logarithmic
     // number of associated-type projections. Swift otherwise expands
     // every intervening tail conformance in one generic signature.
-    let largest_skip = rows.iter().map(|row| row.len() - 2).max().unwrap_or(0);
-    for power in (1..usize::BITS)
-        .map(|exponent| 1usize << exponent)
-        .take_while(|width| *width <= largest_skip)
-    {
+    for (power, version) in tails {
+        let deprecated = row_deprecation(version);
+        if power == 1 {
+            writeln!(out, "\n{deprecated}public protocol __KioRowTail {{\n    associatedtype Left\n    associatedtype Right\n    var __kioLeft: Left {{ get }}\n    var __kioRight: Right {{ get }}\n}}\n{deprecated}extension Product: __KioRowTail {{\n    public typealias Left = A\n    public typealias Right = B\n    public var __kioLeft: A {{ head }}\n    public var __kioRight: B {{ tail }}\n}}").unwrap();
+            continue;
+        }
         let (constraints, ty, value) = Location {
             rights: power,
             left: false,
@@ -1048,24 +1162,21 @@ fn render_operations(
         let clause = where_clause(constraints);
         writeln!(
             out,
-            "\npublic protocol __KioRowTail{power} {{\n    associatedtype Right{power}\n    var __kioRight{power}: Right{power} {{ get }}\n}}\nextension Product: __KioRowTail{power}{clause} {{\n    public var __kioRight{power}: {ty} {{ {value} }}\n}}",
+            "\n{deprecated}public protocol __KioRowTail{power} {{\n    associatedtype Right{power}\n    var __kioRight{power}: Right{power} {{ get }}\n}}\n{deprecated}extension Product: __KioRowTail{power}{clause} {{\n    public var __kioRight{power}: {ty} {{ {value} }}\n}}",
         ).unwrap();
     }
-    let row_members = rows
-        .iter()
-        .flatten()
-        .filter_map(|field| field.nominal.as_ref())
-        .collect::<BTreeSet<_>>();
     let mut members = BTreeMap::new();
     for name in prepared
         .public_newtypes()
         .map(|declaration| declaration.name())
-        .chain(row_members.iter().copied())
+        .chain(row_members.keys().copied())
         .collect::<BTreeSet<_>>()
     {
-        let in_row = row_members.contains(name);
-        let member = render_member(name, prepared, shapes, names, in_row, out)?;
-        if in_row {
+        let attribute = row_members
+            .get(name)
+            .map(|version| row_deprecation(*version));
+        let member = render_member(name, prepared, shapes, names, attribute.as_deref(), out)?;
+        if attribute.is_some() {
             members.insert(name, member);
         }
     }
@@ -1074,7 +1185,7 @@ fn render_operations(
         history,
         &BTreeMap::from([(
             FIELD_SCOPE.to_owned(),
-            BTreeSet::from(["_0".to_owned(), "_1".to_owned()]),
+            BTreeSet::from(["head".to_owned(), "tail".to_owned()]),
         )]),
         |name| name.trim_end_matches('_').to_owned(),
         str::to_owned,
@@ -1084,25 +1195,19 @@ fn render_operations(
     .map_err(EmitError::internal)?;
     let mut getters = BTreeSet::new();
     let mut initializers = BTreeSet::new();
-    for row in rows {
+    for (row, version) in rows {
+        let deprecated = row_deprecation(version);
         let arity = row.len();
         let mut constraints = BTreeSet::new();
         let mut parameters = Vec::with_capacity(arity);
         let mut values = Vec::with_capacity(arity);
+        let field_types = product_fields(arity);
         let mut generics = Vec::new();
         let mut selectors = Vec::new();
-        let field_types = match arity {
-            2 => vec!["A".to_owned(), "B".to_owned()],
-            _ => {
-                // Bind each tail field directly. Express the spine with one
-                // same-type requirement instead of a growing chain of
-                // dependent associated types in the initializer signature.
-                generics.extend((1..arity).map(|index| format!("KioField{index}")));
-                std::iter::once("A".to_owned())
-                    .chain(generics.iter().cloned())
-                    .collect::<Vec<_>>()
-            }
-        };
+        if arity > 2 {
+            generics.extend_from_slice(&field_types[1..]);
+            constraints.insert(tail_requirement(&product, &field_types));
+        }
         for (index, field) in row.iter().enumerate() {
             let path = Location::at(index, arity);
             let (mut field_constraints, ty, value) = path.render();
@@ -1125,7 +1230,7 @@ fn render_operations(
                     };
                 let where_clause = where_clause(field_constraints);
                 let property = swift_ident(&name);
-                writeln!(out, "\npublic extension Product{where_clause} {{\n    var {property}: {ret} {{ {body} }}\n}}").unwrap();
+                writeln!(out, "\n{deprecated}public extension Product{where_clause} {{\n    var {property}: {ret} {{ {body} }}\n}}").unwrap();
             }
             let label = swift_ident(&name);
             let ty = &field_types[index];
@@ -1181,57 +1286,38 @@ fn render_operations(
                 }
             }
         }
-        if parameters == ["_0 value0: A", "_1 value1: B"] {
-            continue;
-        }
-        let product = shapes.global_type("Product");
-        let mut right = values.pop().expect("a row has at least two fields");
-        let mut body = String::new();
-        if arity > 2 {
-            let mut tail = String::new();
-            for ty in &field_types[1..arity - 1] {
-                write!(tail, "{product}<{ty}, ").unwrap();
-            }
-            write!(tail, "{}{}", field_types[arity - 1], ">".repeat(arity - 2)).unwrap();
-            constraints.insert(format!("B == {tail}"));
-            for index in (1..arity - 1).rev() {
-                let local = format!("tail{index}");
-                let ty = &field_types[index];
-                let value = &values[index];
-                writeln!(
-                    body,
-                    "let {local} = {product}<{ty}, _>(_0: {value}, _1: {right})"
-                )
-                .unwrap();
-                right = local;
-            }
-        }
         let where_clause = where_clause(constraints);
-        let left = &values[0];
         parameters.extend(selectors);
         let params = parameters.join(", ");
         let generics = swift_generic_use(&generics);
         if initializers.insert((where_clause.clone(), params.clone())) {
             if arity == 2 {
-                writeln!(out, "\npublic extension Product{where_clause} {{\n    init{generics}({params}) {{ self.init(_0: {left}, _1: {right}) }}\n}}").unwrap();
+                writeln!(
+                    out,
+                    "\n{deprecated}public extension Product{where_clause} {{\n    init{generics}({params}) {{"
+                )
+                .unwrap();
             } else {
                 writeln!(
                     out,
-                    "\npublic extension Product {{\n    init{generics}({params}){where_clause} {{"
-                )
-                .unwrap();
-                for line in body.lines() {
-                    writeln!(out, "        {line}").unwrap();
-                }
-                writeln!(
-                    out,
-                    "        self.init(_0: {left}, _1: {right})\n    }}\n}}"
+                    "\n{deprecated}public extension Product {{\n    init{generics}({params}){where_clause} {{"
                 )
                 .unwrap();
             }
+            render_product_init(out, &product, &field_types, &values);
         }
     }
     Ok(())
+}
+
+fn product_fields(arity: usize) -> Vec<String> {
+    if arity == 2 {
+        vec!["A".to_owned(), "B".to_owned()]
+    } else {
+        std::iter::once("A".to_owned())
+            .chain((1..arity).map(|index| format!("KioField{index}")))
+            .collect()
+    }
 }
 
 fn where_clause(constraints: impl IntoIterator<Item = String>) -> String {
@@ -1298,14 +1384,17 @@ mod tests {
             ]
         );
         assert_eq!(ty, "B.Right32.Right8.Right4.Right2");
-        assert_eq!(value, "_1.__kioRight32.__kioRight8.__kioRight4.__kioRight2");
+        assert_eq!(
+            value,
+            "tail.__kioRight32.__kioRight8.__kioRight4.__kioRight2"
+        );
 
         let (requirements, ty, value) = Location::at(46, 48).render();
         assert_eq!(requirements.len(), 5);
         assert_eq!(ty, "B.Right32.Right8.Right4.Right.Left");
         assert_eq!(
             value,
-            "_1.__kioRight32.__kioRight8.__kioRight4.__kioRight.__kioLeft"
+            "tail.__kioRight32.__kioRight8.__kioRight4.__kioRight.__kioLeft"
         );
     }
 }

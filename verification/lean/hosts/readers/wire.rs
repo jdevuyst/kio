@@ -204,14 +204,18 @@ pub(super) fn python_entry<'a>(
     construction(
         stub,
         "python create",
-        &[&["def create(host: ProbeHost | None = None) -> Probe: ..."]],
+        &[&[
+            "def create(host: ProbeHost | None = None) -> Probe:",
+            r#""Call create() to get the package. No host functions are required.""#,
+            "...",
+        ]],
     )?;
     one::<0>(stub, r"^class Probe:\n    api: _Probe_api$")?;
     let [api] = one(stub, r"^class _Probe_api:\n((?:    .*\n)+)")?;
     methods(api, r"^    def (\w+)\(", names, "python")?;
     one::<0>(
         runtime,
-        r"^def create\(host=None\):\n    return _KIO_PACKAGE.create\(host\)$",
+        r#"^def create\(host=None\):\n    "Call create\(\) to get the package\. No host functions are required\."\n    return _KIO_PACKAGE.create\(host\)$"#,
     )?;
     let interpreter = w.source("backends/python/runtime.py")?;
     let (header, body) = runtime
@@ -254,6 +258,17 @@ pub(in super::super) fn java_ir(
     runtime: &str,
 ) -> Result<Serialized> {
     let template = w.source("backends/java/runtime.java")?;
+    construction(
+        runtime,
+        "java boundary index",
+        &[&[
+            "static <T> T boundaryValue(Object value) {",
+            r#"@SuppressWarnings("unchecked")"#,
+            "T indexed = (T) value;",
+            "return indexed;",
+            "}",
+        ]],
+    )?;
     let interpreter = Regex::new(r"@kio\((\w+)\)")?.replace_all(template.trim_end(), "$1");
     let loader = "  static KioObject createPackage(String irJson, Object host) {\n    return new CompiledPackage(Json.parseObject(irJson)).create(host);\n  }";
     require(

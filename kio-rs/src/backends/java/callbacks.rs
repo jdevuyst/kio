@@ -3,7 +3,7 @@
 use crate::backends::boundary_facade::{
     BoundaryCallableHeadStage, BoundaryCallablePlan, BoundaryFacadeSiteId,
     BoundaryFacadeSiteOwner as Owner, BoundaryNominalDeclaration, BoundaryNominalDependencies,
-    CallableExecutionStage, CallablePresentationLayout, QualifiedTypeName, helper_parameter_label,
+    CallableExecutionStage, CallablePresentationLayout, QualifiedTypeName,
 };
 use crate::backends::public_names::{PublicNameClaim, allocate_public_name_epoch, host_name_core};
 use crate::backends::value_plan::{ValuePlan, ValueUse, ValueUseId};
@@ -45,7 +45,6 @@ impl Inventory {
         plan: &BoundaryCallablePlan,
         presentation: &CallablePresentationLayout,
         nominals: &BoundaryNominalDependencies,
-        labels: &[Option<&str>],
     ) -> Result<(), String> {
         let values = plan.value_plan();
         if !values
@@ -86,6 +85,7 @@ impl Inventory {
             }
             Owner::HostFunction { name } | Owner::ExportedFunction { name } => {
                 let entry = plan.entry();
+                let mut labels = presentation.parameter_labels();
                 let mut index = 0;
                 for (stage, layout) in entry.head_stages.iter().zip(presentation.head_stages()) {
                     if let (
@@ -93,10 +93,11 @@ impl Inventory {
                         CallableExecutionStage::Value(layout),
                     ) = (stage, layout)
                     {
-                        for param in layout.source_params() {
-                            let role = match helper_parameter_label(
-                                labels.get(index).copied().flatten(),
-                            ) {
+                        for param in layout.public_params() {
+                            let role = match labels
+                                .next()
+                                .expect("label slot for each public parameter")
+                            {
                                 Some(s) => title(s),
                                 _ if index == 0 => "Input".to_owned(),
                                 _ => format!("Input{}", index + 1),
@@ -121,6 +122,7 @@ impl Inventory {
                         }
                     }
                 }
+                assert!(labels.next().is_none());
                 self.walk(
                     &module,
                     name,

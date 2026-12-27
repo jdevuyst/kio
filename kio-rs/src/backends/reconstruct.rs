@@ -849,6 +849,59 @@ pub fn infer_fn_param_tys_from_body(
     }
 }
 
+/// Only a visible function or a transparent wrapper supplies a callback's
+/// binder grouping. A module function may return an unrelated closure,
+/// even when it takes a single function argument of the same type.
+pub(crate) fn callback_signature(
+    mut source: &Expr<Routed>,
+    nominal: super::product_rebuild::NominalValueRepresentation,
+) -> Option<&Signature<Routed>> {
+    use super::product_rebuild::NominalValueRepresentation::Erased;
+    loop {
+        source = match source {
+            Expr::FnExpr { sig, .. }
+            | Expr::LowHostFnValueRef { sig, .. }
+            | Expr::LowModuleFnValueRef { sig, .. } => return Some(sig),
+            Expr::Let { body, .. } | Expr::Seq { body, .. } => body,
+            Expr::LowTypeApplication { callee, .. } => callee,
+            Expr::LowIndirectCall { .. } => invoked_nullary_body(source)?,
+            Expr::LowNewtypeCtor { payload, .. } if nominal == Erased => payload,
+            Expr::LowNewtypeProj { target, .. } if nominal == Erased => target,
+            _ => return None,
+        };
+    }
+}
+
+/// An indirect call enters the literal body only after every leading
+/// type stage and its single empty value group have been consumed.
+/// Calling the first stage of `.()() { body }` still returns a function.
+fn invoked_nullary_body(call: &Expr<Routed>) -> Option<&Expr<Routed>> {
+    let Expr::LowIndirectCall {
+        callee,
+        type_args,
+        args,
+        ..
+    } = call
+    else {
+        return None;
+    };
+    let Expr::FnExpr { sig, body, .. } = callee.as_ref() else {
+        return None;
+    };
+    if args.is_empty()
+        && sig.params.len() == type_args.len()
+        && sig.value_group_count() == 1
+        && matches!(
+            sig.canonical_group_refs().next_back(),
+            Some(crate::ast::SignatureGroupRef::Value([]))
+        )
+    {
+        Some(body)
+    } else {
+        None
+    }
+}
+
 /// The signature and value-args of a directly-resolved call expression
 /// (host / module / qualified-module), or `None` for any other shape.
 pub fn direct_call_info(body: &Expr<Routed>) -> Option<(&Signature<Routed>, &[Expr<Routed>])> {

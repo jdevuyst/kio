@@ -2,7 +2,7 @@
 //!
 //! Implementation lives in [`emit`], which consumes
 //! `Module<Routed>` (post-resolution-lowering) and writes an ES module
-//! exporting `create(host)`. Each `Expr::Low*` variant
+//! exporting `create(host)` and product views. Each `Expr::Low*` variant
 //! produced by [`crate::pass::route::route_package`] has a per-variant
 //! emit helper in `emit`; the renderer drops to syntactic
 //! templating with no per-call-site classification. This wrapper
@@ -13,10 +13,8 @@
 //!
 //! The FFI shape — what a host sees at the boundary — is settled in
 //! [`specs/backends/js.md`](../../../../specs/backends/js.md):
-//! right-spine-flattened objects for products / sums, JS-native
-//! types per the `role(...)` table, JS functions for exported fns. The
-//! per-signature wrapper at every exported-fn boundary converts the
-//! internal nested-binary array rep to that FFI shape.
+//! binary JS objects for products and sums, native types per the
+//! `role(...)` table and JS functions for exported functions.
 
 pub mod emit;
 pub(crate) mod return_names;
@@ -30,14 +28,8 @@ use super::{FieldAccessStyle, Profile, RuntimeSupport};
 
 /// The JS backend's profile.
 ///
-/// `native_records = true` because JS objects are records, but the
-/// emitter's *internal* rep is nested binary arrays — the FFI
-/// wrapper converts to the spec's `{tag: value, …}` shape at the
-/// boundary. `native_sums = false` because JS has no sum-with-
-/// payload primitive — the internal rep uses `[tag, payload]` pairs
-/// and the FFI wrapper surfaces the single-keyed-object spec shape.
-/// `native_match = false` — JS has no pattern-match; tag dispatch
-/// renders as a ternary chain.
+/// Object properties carry fields and sum tags. JavaScript has neither
+/// sum types nor native match expressions.
 pub fn profile() -> Profile {
     Profile {
         native_records: true,

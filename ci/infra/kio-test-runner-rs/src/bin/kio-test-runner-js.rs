@@ -26,15 +26,11 @@
 //!       (`<ns>.js`) in the supplied directory; declare it as
 //!       an ES module via `Module::declare`, then `eval()` and
 //!       synchronously drain the resulting promise.
-//!    3. Build the runner's default host record and call the branded
-//!       `create(host)` factory to instantiate the package.
-//!    4. If the resulting package value exposes a callable `main`,
-//!       invoke it.
+//!    3. For construction and invocation, call `create(host)` with
+//!       exactly the selected protocol's host record.
+//!    4. For invocation, run that protocol's export driver.
 //!
-//! The host record contains exactly the selected protocol's host
-//! functions. An unknown custom body throws a loud "no canonical impl"
-//! stub if called. For the full canonical-body catalogue and protocol
-//! model see `ci/infra/kio-test-runner-rs/README.md`.
+//! See `ci/infra/kio-test-runner-rs/README.md` for the protocol model.
 //!
 //! Exits 0 on clean evaluation, 1 on any JS exception (parse error,
 //! reference error, throw during `main`); 2 is the CLI usage tier per
@@ -44,10 +40,8 @@
 //! ## Protocol-driven host bindings
 //!
 //! The protocol carries structured host-function bindings. The JS
-//! engine uses each exact module+leaf identity and body kind but does
-//! not need to render native type syntax. The Rust runner projects the
-//! same structure into a typed `impl Host`; neither runner reads an
-//! emitted interface.
+//! engine uses each exact module and leaf identity and body kind. The
+//! Rust runner uses the same bindings to implement each owner's trait.
 
 use std::env;
 use std::path::Path;
@@ -74,12 +68,13 @@ use protocol::RunnerProtocol;
 use runner::{EXIT_USAGE, TestRunner};
 
 const USAGE: &str = "\
-Usage: kio-test-runner-js [--protocol <name>] <output-dir>
+Usage: kio-test-runner-js --package-name <name> [options] <output-dir>
+       kio-test-runner-js --protocol coexist --package-name <first>
+           --package-name <second> [options] <first-dir> <second-dir>
 
 Evaluate the ES module emitted by `kio build js` in an embedded JS
-engine. The runner instantiates the package via the branded
-`create(host)` factory with a small default host record (see the module docs); if the
-returned package exposes a callable `main`, it's invoked.
+engine. The selected protocol supplies the host record for `create(host)`
+and determines which exports to invoke.
 
 Arguments:
   <output-dir>   Directory containing the JS package module

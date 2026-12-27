@@ -1,14 +1,26 @@
 sig app v(4);
 
 v(1) {
+  breaking {
+    add {
+      mod api {
+        host type Either[A][B];
+        host type Text role(str);
+        host fn higher(value: Apply_one[Unary[Text]][Text]);
+        host fn old(value: Previous) -> Previous;
+        host fn pass(value: Wrap[Either]) -> Wrap[Either];
+      };
+    };
+  };
   nonbreaking {
     add {
       mod api {
-        type Current = Text & Text;
-        type Previous = Text & Text;
-        host type Text role(str);
+        pub type Apply_one[*F][T] = F[T];
+        pub type Current = Text & Text;
+        pub type Previous = Text & Text;
+        pub type Unary[E] = Either[E];
+        pub type { Wrap[**F]: F[Text][Text] { pub mk; get } };
         pub fn echo(value: Current) -> Current;
-        host fn old(value: Previous) -> Previous;
       };
     };
   };
@@ -17,12 +29,18 @@ v(1) {
 v(2) {
   breaking {
     remove {
+      api.Apply_one;
       api.Previous;
+      api.Unary;
+      api.Wrap;
     };
   };
   nonbreaking {
     remove {
+      api.Either;
+      api.higher;
       api.old;
+      api.pass;
     };
   };
 }
@@ -31,7 +49,7 @@ v(3) {
   nonbreaking {
     add {
       mod next {
-        type Previous = . | .;
+        pub type Previous = . | .;
       };
     };
   };

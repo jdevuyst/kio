@@ -1,4 +1,6 @@
+{-# LANGUAGE ImpredicativeTypes #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
+{-# LANGUAGE TypeApplications #-}
 module Main where
 
 import qualified Probe
@@ -31,4 +33,11 @@ main = do
   Api.deliver a chain
   Api.relay a chain >>= Api.relay c >>= Api.deliver b
   Api.resume b saved
-  putStrLn ""
+  direct <- Api.identity a
+  later <- Api.deferred b
+  deferred <- later
+  first <- direct @Int
+  second <- deferred @String
+  n <- first 42
+  s <- second "retained"
+  if n == 42 && s == "retained" then putStrLn "" else fail "polymorphic result"

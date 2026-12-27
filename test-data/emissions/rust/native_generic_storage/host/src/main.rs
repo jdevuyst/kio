@@ -34,6 +34,15 @@ fn main() {
     assert_eq!((first._0, first._1), (4, 9));
     assert_eq!((second._0, second._1), (4, 9));
     assert_eq!(package.api.load_product_first(), 4);
+    let swapped = package.api.swapped();
+    assert_eq!((swapped._0, swapped._1), (9, 4));
+
+    type N = identity::shapes::api::Number<Host>;
+    package
+        .api
+        .save_any::<identity::shapes::KioProduct<N, N>, _>(Product { _0: 6, _1: 11 });
+    let swapped = package.api.swapped();
+    assert_eq!((swapped._0, swapped._1), (11, 6));
 
     package
         .api

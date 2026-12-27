@@ -38,3 +38,8 @@ pub fn main() {
 fn hidden() { () }
 
 pub fn undocumented() { hidden() }
+
+/// TRIPLE-DOC Keep the order.
+pub fn multiple(first: String, second: String, third: String) -> String & String & String {
+  (first, second, third);
+}

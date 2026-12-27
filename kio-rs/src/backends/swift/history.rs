@@ -226,9 +226,7 @@ fn checked_row_claims(
             claims.insert(claim.id.clone(), claim);
         }
     }
-    let Some(package) = epoch.package else {
-        return Ok((claims, renewed));
-    };
+    let package = epoch.package;
     let mut alias_names = BTreeSet::new();
     let mut has_named_alias = false;
     for (owner, module) in package.modules() {
@@ -292,13 +290,14 @@ fn checked_row_claims(
                                 &semantic_nominals,
                             )
                             .map_err(|error| error.to_string())?;
+                            let qualified = QualifiedTypeName::new(
+                                owner.split('/').map(str::to_owned).collect(),
+                                &alias.name,
+                            )
+                            .expect("a checked source alias has a qualified identity");
+                            named_rows.insert(qualified.clone());
+                            rows.include_plan(&plan, &[], is_nominal);
                             if is_source_alias_root(plan.use_at(plan.root())) {
-                                let qualified = QualifiedTypeName::new(
-                                    owner.split('/').map(str::to_owned).collect(),
-                                    &alias.name,
-                                )
-                                .expect("a checked source alias has a qualified identity");
-                                named_rows.insert(qualified.clone());
                                 admitted_aliases.insert(qualified.clone());
                                 let path = module_type_claims(&mut claims, owner);
                                 let claim = swift_export_alias_claim(&path, &alias.name);
@@ -314,7 +313,6 @@ fn checked_row_claims(
                                         claims.insert(claim.id.clone(), claim);
                                     }
                                 }
-                                rows.include_plan(&plan, &BTreeSet::new(), is_nominal);
                                 live_aliases.push((
                                     qualified,
                                     module,
@@ -476,6 +474,9 @@ fn checked_row_claims(
                 .retained_aliases(epoch, |name| named_rows.contains(name))
                 .map_err(|error| error.to_string())?;
             for (name, alias) in retained {
+                rows.include_plan(&alias.plan, &[], |name| {
+                    is_nominal(name) || catalog.retained_public_newtypes.contains_key(name)
+                });
                 if is_source_alias_root(alias.plan.use_at(alias.plan.root())) {
                     admitted_retained_aliases.insert(name.clone());
                     let path = module_type_claims(&mut claims, &name.module_segments().join("/"));
@@ -489,9 +490,6 @@ fn checked_row_claims(
                             claims.insert(claim.id.clone(), claim);
                         }
                     }
-                    rows.include_plan(&alias.plan, &BTreeSet::new(), |name| {
-                        is_nominal(name) || catalog.retained_public_newtypes.contains_key(name)
-                    });
                     let stages = super::stages::select_alias(
                         &name,
                         &alias.plan,

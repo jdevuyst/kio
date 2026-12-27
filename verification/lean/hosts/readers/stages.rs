@@ -90,7 +90,10 @@ fn java_stages(text: &str, java: &Serialized, signatures: &BTreeMap<String, usiz
                 row,
                 r"^    stages\.put\(KioRuntime\.stageKey\((\d+), (\d+)\), Factory_(\w+)\.INSTANCE\);$",
             )?;
-            require(expected.remove(&(i.parse()?, j.parse()?)) == Some(tag), row)?;
+            require(
+                expected.remove(&(decimal(i)?, decimal(j)?)) == Some(tag),
+                row,
+            )?;
         }
     }
     require(expected.is_empty(), "missing Java stage registrations")
@@ -132,6 +135,12 @@ pub(in super::super) fn check_java_stages(w: &Workspace<'_>, bin: &Path) -> Resu
     )?;
     let text = read(root.join("Shapes.java"))?;
     java_stages(&text, &java, &signatures)?;
+    let octal = text.replacen("KioRuntime.stageKey(10, ", "KioRuntime.stageKey(010, ", 1);
+    require(octal != text, "missing Java stage 10")?;
+    require(
+        java_stages(&octal, &java, &signatures).is_err(),
+        "accepted octal Java stage key",
+    )?;
     let mut rows = text
         .split_inclusive('\n')
         .filter(|line| line.contains("stages.put("));

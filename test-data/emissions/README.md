@@ -58,6 +58,10 @@ If all work happens inside the package, use `scratch=$PWD/workdir` and
 The orchestrator also pins `--cache-base` below its own temporary root. Emission builds therefore leave neither `out/` nor a Kio cache in the checked-in case and do not use the machine-shared test-runner artifact cache. Go cases share compiled Go
 objects within one emissions invocation. Each case still runs its own host assertions.
 
+For Haskell the harness supplies each invocation with a private Cabal
+directory and a configuration with no remote repositories. Leave that
+environment in place. Use local packages and libraries supplied with GHC.
+
 ## `HOST_INTERFACE`
 
 A `HOST_INTERFACE` case independently exercises the published generated facade

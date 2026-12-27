@@ -15,6 +15,29 @@ pub enum NominalValueRepresentation {
     Retained,
 }
 
+/// A value stage can reuse a whole product only when every operand
+/// selects the corresponding slot of the same local. The last slot
+/// includes the entire remaining tail, even when it is itself a pair.
+/// The emitter still owns any conversion or demand at the use site.
+pub(super) fn whole_product_argument(args: &[Expr<Routed>]) -> Option<&Expr<Routed>> {
+    if args.len() < 2 {
+        return None;
+    }
+    let Expr::EnrichedProject { target, .. } = &args[0] else {
+        return None;
+    };
+    let Expr::LowBoundRef { name, .. } = target.as_ref() else {
+        return None;
+    };
+    args.iter()
+        .enumerate()
+        .all(|(i, arg)| {
+            bound_product_projection(arg, NominalValueRepresentation::Retained)
+                == Some((name.as_str(), i, args.len()))
+        })
+        .then_some(target.as_ref())
+}
+
 pub fn render_cached_product_rebuild<E>(
     plan: &ProductRebuildPlan,
     mut cached_slot: impl FnMut(usize) -> String,
@@ -156,6 +179,33 @@ mod tests {
     fn plan_for(items: &[Expr<Routed>]) -> Option<ProductRebuildPlan> {
         let refs: Vec<&Expr<Routed>> = items.iter().collect();
         bound_product_rebuild_plan(&refs, NominalValueRepresentation::Erased)
+    }
+
+    #[test]
+    fn forwarding_requires_a_complete_ordered_group_of_plain_projections() {
+        let left = project("p", 0, 2);
+        let right = project("p", 1, 2);
+        let exact = [left.clone(), right.clone()];
+        assert!(matches!(whole_product_argument(&exact),
+            Some(Expr::LowBoundRef { name, .. }) if name == "p"));
+        let mut computed = right.clone();
+        if let Expr::EnrichedProject { target, .. } = &mut computed {
+            **target = unit_expr();
+        }
+        for args in [
+            [right.clone(), left.clone()],
+            [left.clone(), left.clone()],
+            [project("p", 0, 3), project("p", 1, 3)],
+            [left.clone(), project("p", 1, 3)],
+            [left.clone(), field_get("p", 1, 2)],
+            [left.clone(), project("q", 1, 2)],
+            [left.clone(), unit_expr()],
+            [left, computed],
+        ] {
+            assert!(whole_product_argument(&args).is_none());
+        }
+        assert!(whole_product_argument(&[]).is_none());
+        assert!(whole_product_argument(&[project("p", 0, 1)]).is_none());
     }
 
     #[test]

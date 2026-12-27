@@ -89,10 +89,45 @@ const tick = String.fromCharCode(96);
 assert(mainDoc.includes('[' + tick + 'literal_code' + tick + ']') && mainDoc.includes('[' + tick + 'tilde_code' + tick + ']'), 'literal code shielding');
 for (const marker of markers) assert(has(source, marker), 'missing ' + marker);
 for (const marker of ['PRIVATE-DOC', 'MODULE-DOC', 'UNBRIDGED-DOC']) assert(!has(source, marker), 'leaked ' + marker);
-if (file.endsWith('.js')) {
-  const factory = root.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'create');
-  assert(factory);
-  const symbol = checker.getSymbolAtLocation(factory.name);
-  assert(has(docs(symbol), 'HOST-FN-DOC') && docs(symbol).includes('host.testapi_io.print'));
-  assert.deepEqual(symbol.getJsDocTags(checker), []);
+const moduleSymbol = checker.getSymbolAtLocation(root);
+const apiExports = checker.getExportsOfModule(moduleSymbol);
+const exportedNames = new Set(apiExports.map(symbol => symbol.name));
+for (const declaration of root.statements.filter(ts.isClassDeclaration)) {
+  assert(!exportedNames.has(declaration.name.text), 'opaque class is importable: ' + declaration.name.text);
+}
+for (const statement of root.statements) {
+  if (!statement.name || statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) continue;
+  assert(!exportedNames.has(statement.name.text), 'private declaration is importable: ' + statement.name.text);
+}
+const values = apiExports.filter(symbol => symbol.flags & ts.SymbolFlags.Value).map(symbol => symbol.name).sort();
+const runtime = require('node:url').pathToFileURL(file.replace(/\.d\.ts$/, '.js'));
+import(runtime.href).then(actual => {
+  assert.deepEqual(values, Object.keys(actual).sort(), 'declared value exports disagree with the JavaScript module');
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
+const factory = apiExports.find(symbol => symbol.name === 'create');
+assert(factory, 'missing public factory');
+assert(docs(factory).includes('NativeDocsHost<B>') && docs(factory).includes('NativeDocsHostTypes'));
+assert.deepEqual(factory.getJsDocTags(checker), []);
+const hostMethods = [];
+function findHostMethod(node) {
+  if (ts.isPropertySignature(node) && node.name.getText(root) === 'sendNow') {
+    hostMethods.push(checker.getSymbolAtLocation(node.name));
+  }
+  ts.forEachChild(node, findHostMethod);
+}
+findHostMethod(root);
+assert.equal(hostMethods.length, 1);
+assert(docs(hostMethods[0]).includes('fromTuple3(fields)'));
+const labels = member(['testapi', 'main', 'labels']);
+const signature = checker.getTypeOfSymbolAtLocation(labels, labels.valueDeclaration).getCallSignatures()[0];
+assert.deepEqual(signature.getParameters().map(p => p.name), ['firstValue', 'p1_', 'p1', 'default_']);
+assert(docs(labels).includes('asTuple3(result)'));
+const make = member(['testapi', 'Wrapper', 'mk']);
+const get = member(['testapi', 'Wrapper', 'get']);
+for (const [operation, label] of [[make, 'payload'], [get, 'value']]) {
+  const type = checker.getTypeOfSymbolAtLocation(operation, operation.valueDeclaration);
+  assert.deepEqual(type.getCallSignatures()[0].getParameters().map(p => p.name), [label]);
 }

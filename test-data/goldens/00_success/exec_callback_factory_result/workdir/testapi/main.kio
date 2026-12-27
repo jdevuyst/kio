@@ -1,0 +1,48 @@
+mod testapi/main;
+
+import testapi { type String }
+import testapi/factory as factory;
+import testapi/io { fn print }
+
+fn replace(_input: (String & String) -> String) -> String -> String {
+  print("local\n");
+  .(s: String) { print("new "); s };
+}
+
+fn forward(input: (String & String) -> String) -> (String & String) -> String {
+  print("forward\n");
+  input;
+}
+
+fn local() -> String -> String {
+  replace(.(x: String, _y: String) { print("unused\n"); x });
+}
+
+fn remote() -> String -> String {
+  factory.replace(.(x: String, _y: String) { print("unused\n"); x });
+}
+
+fn saved() -> (String & String) -> String {
+  forward(.(x: String, _y: String) { x });
+}
+
+fn immediate() -> (String & String) -> String {
+  .() {
+    print("immediate\n");
+    .(_x: String, y: String) { y };
+  }();
+}
+
+pub fn main() {
+  let first = local();
+  let second = remote();
+  let left = saved();
+  let right = immediate();
+  print("ready\n");
+  print(first("one\n"));
+  print(first("two\n"));
+  print(second("three\n"));
+  print(second("four\n"));
+  print(left("five\n", "ignored\n"));
+  print(right("ignored\n", "six\n"));
+}

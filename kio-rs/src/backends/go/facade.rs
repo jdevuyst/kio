@@ -1902,7 +1902,7 @@ impl<'a> GoFacadeSite<'a> {
             })
     }
 
-    fn callable(&self) -> &'a BoundaryCallablePlan {
+    pub(super) fn callable(&self) -> &'a BoundaryCallablePlan {
         #[cfg(feature = "cli")]
         if let Some((_, checked)) = self.epoch {
             return &checked.plan;

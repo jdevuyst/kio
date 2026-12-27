@@ -182,7 +182,7 @@ impl Client<'_> {
     }
 
     pub(super) fn swift(&self, page: &Page, dir: &Path) -> Result<()> {
-        let source = read(&dir.join("out/swift/pkg.swift"))?;
+        let source = read(&dir.join("out/swift/API.swift"))?;
         let module = source
             .lines()
             .next()
@@ -200,11 +200,11 @@ impl Client<'_> {
                 &format!("{module}.swiftmodule"),
                 "-module-cache-path",
                 "mc",
-                "out/swift/pkg.swift",
-                "out/swift/host.swift",
-                "out/swift/shapes.swift",
-                "out/swift/ffi.swift",
-                "out/swift/kio_runtime.swift",
+                "out/swift/API.swift",
+                "out/swift/HostRequirements.swift",
+                "out/swift/Values.swift",
+                "out/swift/Implementation.swift",
+                "out/swift/KioRuntime.swift",
             ],
         )?;
         let test = |text: &str| {

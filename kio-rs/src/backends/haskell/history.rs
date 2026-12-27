@@ -300,9 +300,7 @@ fn checked_sum_aliases(
     use crate::ast::Type;
     use crate::sig::{ContractKind, ContractSide};
     let mut sums = BTreeSet::new();
-    let Some(package) = epoch.package else {
-        return Ok(sums);
-    };
+    let package = epoch.package;
     for name in candidates {
         if !epoch.get(name).is_some_and(|entry| {
             entry.side == ContractSide::Export && matches!(entry.kind, ContractKind::Alias { .. })
@@ -555,9 +553,7 @@ impl HaskellHistoryIndex {
                     if epoch.get(name).is_some_and(|entry| {
                         entry.side == ContractSide::Export
                             && matches!(entry.kind, ContractKind::Newtype { .. })
-                    }) && epoch
-                        .package
-                        .is_some_and(|package| checked_epoch_has_carrier(package, &nominal))
+                    }) && checked_epoch_has_carrier(epoch.package, &nominal)
                     {
                         record(
                             name,
@@ -679,13 +675,8 @@ impl HaskellHistoryIndex {
                             entry.side == ContractSide::Export
                                 && matches!(entry.kind, ContractKind::Newtype { .. })
                         });
-                        if live_public || catalog.live_reached.contains(nominal) {
-                            epoch
-                                .package
-                                .is_some_and(|package| !checked_epoch_has_carrier(package, nominal))
-                        } else {
-                            false
-                        }
+                        (live_public || catalog.live_reached.contains(nominal))
+                            && !checked_epoch_has_carrier(epoch.package, nominal)
                     },
                 );
                 if has_view {
@@ -693,10 +684,7 @@ impl HaskellHistoryIndex {
                 }
             }
         }
-        let Some(package) = epoch.package else {
-            self.history.record(generation, current, &BTreeSet::new());
-            return Ok(());
-        };
+        let package = epoch.package;
         // A semantic nominal-name catalog is only assembled for a selected
         // collision family. The declarations and bodies remain in the
         // already checked epoch package.

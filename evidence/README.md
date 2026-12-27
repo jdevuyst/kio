@@ -5,6 +5,7 @@ subject. Each record states what its evidence establishes and where the claim
 stops; historical measurements are not guarantees for another version or
 workload.
 
+- [Kio host APIs in use](host-api-ergonomics.md) — what callers write, what their tools tell them and where they still need extra steps.
 - [Backend decisions](backend-decisions.md) — implementation choices and their correctness arguments.
 - [Backend performance](backend-performance.md) — generated-code and backend mechanism measurements.
 - [Call-stack safety](call-stack-safety.md) — staged experiment, depth limits, host-interface changes, and measured costs.

@@ -1,5 +1,7 @@
 mod api;
 
+import __intrinsics__;
+
 host type Number role(i32);
 
 host fn save[A](value: A);
@@ -16,6 +18,8 @@ pub fn load_product_first() -> Number {
   let .(first: Number, _second: Number) = load[Number & Number]();
   first;
 }
+
+pub fn swapped() -> Number & Number { let p = load[Number & Number](); (__snd__(p), __fst__(p)) }
 
 pub fn load_pair() -> Pair { load[Pair]() }
 

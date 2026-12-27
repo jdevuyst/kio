@@ -16,7 +16,8 @@ use super::boundary_facade::{
     BoundaryFacadePlan, BoundaryFacadeSiteId, BoundaryFacadeSiteOwner, BoundaryHostBindingOrigin,
     BoundaryHostTypeBinding, BoundaryNewtypeSurface, CallableExecutionLayout,
     CallableExecutionStage, CallableSourceParamAdapter, CallableValueStageLayout, FacadeKind,
-    FacadeShellId, FacadeUse, PreparedBoundaryCallableSites, QualifiedTypeName, SemanticKey,
+    FacadeShellId, FacadeUse, PreparedBoundaryAlias, PreparedBoundaryCallableSites,
+    QualifiedTypeName, SemanticKey,
 };
 use super::value_plan::{ValuePlan, ValueUse};
 
@@ -130,6 +131,7 @@ struct PythonBoundarySiteIr {
     key: String,
     module: Vec<String>,
     owner: PythonBoundaryOwnerIr,
+    parameters: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     doc: Option<String>,
     callable: PythonCallablePlanIr,
@@ -887,16 +889,12 @@ fn python_boundary_ir(
                 .execution()
                 .expect("the filtered Python boundary site is live");
             Ok(PythonBoundarySiteIr {
+                parameters: super::python::stub::parameter_names(site),
                 key: boundary_site_key(site.site()),
                 module: site.site().module_segments().to_vec(),
-                doc: if matches!(
-                    site.site().owner(),
-                    BoundaryFacadeSiteOwner::ExportedFunction { .. }
-                ) {
-                    super::boundary_docs::callable(package, site)
-                        .map(|doc| super::doc::render(doc, super::doc::Dialect::PlainText))
-                } else {
-                    None
+                doc: match site.site().owner() {
+                    BoundaryFacadeSiteOwner::HostFunction { .. } => None,
+                    _ => super::python::stub::callable_doc(package, site),
                 },
                 owner: match site.site().owner() {
                     BoundaryFacadeSiteOwner::HostFunction { name } => {
@@ -1059,9 +1057,91 @@ struct VisiblePayload {
     root: usize,
 }
 
+#[derive(Serialize)]
+struct CheckedRow {
+    plan: DynamicFacadePlanIr,
+    fields: Vec<CheckedRowField>,
+}
+
+#[derive(Serialize)]
+struct CheckedRowField {
+    key: String,
+    slot: usize,
+    constructor: Option<CheckedRowMember>,
+    projector: Option<CheckedRowMember>,
+}
+
+#[derive(Serialize)]
+struct CheckedRowMember {
+    site: String,
+    bindings: Vec<(usize, usize)>,
+}
+
+fn checked_row(
+    prepared: &PreparedBoundaryCallableSites,
+    alias: &PreparedBoundaryAlias,
+    field_name: fn(&SemanticKey) -> String,
+) -> CheckedRow {
+    let fields = alias
+        .row_fields(prepared)
+        .expect("a live named row has fields");
+    let fields = fields
+        .into_iter()
+        .map(|field| {
+            // A public member can be generic even when the row fixes its payload.
+            // Keep the member binder and the argument in the alias's own plan.
+            let member = |id: &BoundaryFacadeSiteId| {
+                let site = prepared
+                    .site(id)
+                    .expect("a named field has its public member");
+                let mut head = field.facade;
+                let mut arguments = Vec::new();
+                while let FacadeUse::Apply {
+                    constructor, args, ..
+                } = alias.plan.use_at(head)
+                {
+                    arguments.extend(args.iter().rev().map(|arg| arg.index()));
+                    head = *constructor;
+                }
+                let entry = site.plan().entry();
+                let binders = entry.head_stages.iter().filter_map(|stage| match stage {
+                    BoundaryCallableHeadStage::Type { id, .. } => Some(id.index()),
+                    BoundaryCallableHeadStage::Value { .. } => None,
+                });
+                let arity = arguments.len();
+                let bindings = binders.zip(arguments.into_iter().rev()).collect::<Vec<_>>();
+                assert_eq!(
+                    bindings.len(),
+                    arity,
+                    "row arguments belong to the public member"
+                );
+                CheckedRowMember {
+                    site: boundary_site_key(id),
+                    bindings,
+                }
+            };
+            CheckedRowField {
+                key: field_name(field.key),
+                slot: field.facade.index(),
+                constructor: field.constructor.as_ref().map(member),
+                projector: field.projector.as_ref().map(member),
+            }
+        })
+        .collect();
+    CheckedRow {
+        plan: dynamic_facade_plan(&alias.plan),
+        fields,
+    }
+}
+
 /// Only live, public facts participate. Frames identify declarations across
 /// plans. In particular, a type application does not authorize unwrapping.
-pub(crate) fn host_check_plan(prepared: &PreparedBoundaryCallableSites) -> String {
+pub(crate) fn host_check_plan(
+    prepared: &PreparedBoundaryCallableSites,
+    aliases: BTreeMap<String, &PreparedBoundaryAlias>,
+    field_name: fn(&SemanticKey) -> String,
+) -> String {
+    let mut dependencies = Vec::new();
     let mut sites = BTreeMap::new();
     let mut payloads = BTreeMap::new();
     let mut hosts = BTreeMap::new();
@@ -1087,15 +1167,13 @@ pub(crate) fn host_check_plan(prepared: &PreparedBoundaryCallableSites) -> Strin
                     BoundaryCallableHeadStage::Value { slots },
                     CallableExecutionStage::Value(layout),
                 ) => {
-                    for param in layout.source_params() {
-                        if param.adapter() != CallableSourceParamAdapter::UnitValue {
-                            domains.push(
-                                slots[param.facade_slots()]
-                                    .iter()
-                                    .map(|id| id.index())
-                                    .collect(),
-                            );
-                        }
+                    for param in layout.public_params() {
+                        domains.push(
+                            slots[param.facade_slots()]
+                                .iter()
+                                .map(|id| id.index())
+                                .collect(),
+                        );
                     }
                 }
                 _ => unreachable!("checked boundary execution agrees with the prepared head"),
@@ -1110,7 +1188,15 @@ pub(crate) fn host_check_plan(prepared: &PreparedBoundaryCallableSites) -> Strin
                 result: entry.returned.index(),
             },
         );
-        for (name, decl) in site.nominals().declarations() {
+        dependencies.push(site.nominals());
+    }
+    let mut rows = BTreeMap::new();
+    for (label, alias) in aliases {
+        rows.insert(label, checked_row(prepared, alias, field_name));
+        dependencies.push(&alias.nominals);
+    }
+    for nominals in dependencies {
+        for (name, decl) in nominals.declarations() {
             let frame = exact_nominal_identity_frame(name);
             if let super::boundary_facade::BoundaryNominalDeclaration::HostType {
                 binding,
@@ -1138,7 +1224,7 @@ pub(crate) fn host_check_plan(prepared: &PreparedBoundaryCallableSites) -> Strin
             }
         }
     }
-    serde_json::json!({"sites":sites, "hosts":hosts, "payloads":payloads}).to_string()
+    serde_json::json!({"sites":sites, "hosts":hosts, "payloads":payloads, "rows":rows}).to_string()
 }
 
 fn dynamic_facade_plan(plan: &BoundaryFacadePlan) -> DynamicFacadePlanIr {
@@ -1642,6 +1728,11 @@ fn runtime_call_arguments(
         args.len(),
         "a routed call retains its exact argument partition"
     );
+    // Both interpreters fold the arguments into a single domain before
+    // entering a value stage. A singleton already is that domain.
+    if let Some(source) = super::product_rebuild::whole_product_argument(args) {
+        return vec![runtime_expr(package, module_key, module, source, scope)];
+    }
     args.iter()
         .zip(slots)
         .map(|(arg, ty)| runtime_expr_expected(package, module_key, module, arg, scope, Some(ty)))

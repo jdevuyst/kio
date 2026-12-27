@@ -32,12 +32,16 @@ main = do
       packed = Api.packed package
       mixed :: Int -> (Bool, Char) -> IO (Int, (Bool, Char))
       mixed = Api.mixed package
+      extended :: Int -> (Bool, (Char, (Int, Char))) -> IO (Int, (Bool, (Char, (Int, Char))))
+      extended = Api.extended package
       leftPacked :: (Int, Bool) -> Char -> IO ((Int, Bool), Char)
       leftPacked = Api.leftPacked package
   split 7 True >>= check (7, True)
   packed (8, False) >>= check (8, False)
   mixed 9 (True, 'x') >>= check (9, (True, 'x'))
+  extended 2 (False, ('x', (7, 'z'))) >>= check (2, (False, ('x', (7, 'z'))))
   leftPacked (10, False) 'y' >>= check ((10, False), 'y')
+  Api.middle package ((17 :: Int, True), 'z') >>= check True
   Api.generic package (11 :: Int, True) >>= check (11, True)
   Api.generic package () >>= check ()
   Api.directUnit package

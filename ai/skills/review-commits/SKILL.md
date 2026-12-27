@@ -116,6 +116,12 @@ client check and review the crate-root example and listing for current
 availability. This policy concerns the compiler crate. Its generated Rust host
 API is reviewed under the separate backend rules below.
 
+When backend code omits or replaces an operation or relies on a host
+assumption, apply the [decision rule](../../topics/emit.md#new-assumptions-about-a-host)
+even if public declarations are identical. Trace any lost capture or check
+to a prior decision covering that consequence. Verify that the independent
+client and controls would detect the specific failure.
+
 ### Host API stability transitions
 
 For every host-backend API change, read the backend's status at the authority

@@ -16941,6 +16941,41 @@ fn generic_last() -> . {
     }
 
     #[test]
+    fn fills_partial_application_reflects_both_type_binders_in_order() {
+        let source = r#"
+            mod main;
+            import __comptime__;
+
+            pure fn relay_impl(
+              ct: __Comptime__, fills: __Fill_ctx__,
+              a: __Type__, _first: __Checked_term__,
+              b: __Type__, second: __Checked_term__
+            ) -> (__Checked_term__ & __Fill_ctx__) {
+              let expected = __type_product__(ct, a, b);
+              let checked = __comptime_if_then_else__(ct)(
+                __type_equal__(ct, __term_type__(ct, second), expected),
+                .() -> __Checked_term__ { second },
+                .() -> __Checked_term__ { __macro_error__(ct, __"unexpected residual input"__(ct)) }
+              );
+              (checked, fills)
+            }
+            macro relay : [A] A -> [B] (A & B) -> (A & B) { impl(fills) relay_impl; };
+            pub fn run[A](first: A) -> A & . {
+              let residual = relay(first);
+              residual((first, ()))
+            }
+        "#;
+        check_package_sources(&[source]).expect("the second argument has type A & B");
+        let reversed = source.replace("__type_product__(ct, a, b)", "__type_product__(ct, b, a)");
+        let error = check_package_sources(&[&reversed])
+            .expect_err("the supplied and residual type binders are distinct");
+        let Error::Macro(Diagnostic { message, .. }) = error else {
+            panic!("expected the macro rejection, got {error:?}")
+        };
+        assert_eq!(message, "unexpected residual input");
+    }
+
+    #[test]
     fn fills_partial_application_rejects_a_lifted_callback_escape() {
         crate::normalization::reset_runtime_callback_adapter_work();
         let error = check_package_sources(&["mod main; import __intrinsics__; import __comptime__; host type Later; host fn loop[S][R](step: S -> (S | R), state: S) -> R; host fn later() -> Later; pure fn invoke_then_impl( ct: __Comptime__, fills: __Fill_ctx__, _s: __Type__, callback: __Checked_term__, _later: __Checked_term__ ) -> (__Checked_term__ & __Fill_ctx__) { let unit_type = __reflect_type__(ct)[.]; let callback_type = __type_arrow__(ct, unit_type, unit_type); (__term_call__(ct, callback_type, callback, __term_unit__(ct)), fills) } macro invoke_then : [S] (S -> S) -> Later -> . { impl(fills) invoke_then_impl; }; rec(loop) fn repeat(state: .) -> . { let residual = invoke_then(.(_unit: .) { recur(cont) repeat(state) }); residual(later()) }"])

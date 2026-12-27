@@ -31,7 +31,7 @@ fn python(client: &Client<'_>, path: &Path) -> Result<()> {
     write(
         path,
         "out/python/src/greeter/__init__.pyi",
-        "class GreeterHost: ...\n",
+        "class GreeterHost: ...\ndef create(host: object) -> object: ...\n",
     )?;
     write(
         path,
@@ -55,13 +55,40 @@ fn python(client: &Client<'_>, path: &Path) -> Result<()> {
         "wrong greeting",
     )?;
 
-    let mut callback = example(
-        "from callback_probe import kio_lift_stage\nassert callable(kio_lift_stage)\nraise AssertionError('incorrect result')\n",
-    );
-    callback.callback = Some("mod api;\npub type Identity = [T] T -> T;\n".into());
+    let callback = |extra: &str| {
+        let mut page = example(&format!(
+            "from callback_probe import kio_lift_stage\nassert callable(kio_lift_stage)\n{extra}"
+        ));
+        page.callback = Some("mod api;\npub type Identity = [T] T -> T;\n".into());
+        page
+    };
+    // Leave out just one greeting at a time. The other greeting and the
+    // callback must both run before the checker reports the omission.
+    for (label, greeting, counts) in [
+        (
+            "missing typed greeting",
+            "import types\nimport greeter as mod\nhost = types.SimpleNamespace(\n)\npkg = mod.create(host)\nprint('hello from kio')\n",
+            "found 0, 1, 1",
+        ),
+        (
+            "missing dynamic greeting",
+            "import greeter as mod\nclass Host: pass\ndef run(host: Host) -> None:\n    assert mod.create(host) is host\n    print('hello from kio')\nrun(Host())\n",
+            "found 1, 0, 1",
+        ),
+    ] {
+        let mut page = callback("");
+        page.examples.push(Snippet {
+            line: 2,
+            text: greeting.to_owned(),
+        });
+        rejects(label, client.python(&page, path), counts)?;
+    }
     rejects(
         "callback execution",
-        client.python(&callback, path),
+        client.python(
+            &callback("raise AssertionError('incorrect result')\n"),
+            path,
+        ),
         "AssertionError: incorrect result",
     )?;
 
@@ -112,5 +139,5 @@ pub(in crate::checks) fn check(root: &Path, tools: &Snapshot, selected: &Tools) 
             python(&client, &dir.join(lang))?;
         }
     }
-    Ok("rejected a bad TypeScript declaration, stub-only import, wrong greeting, callback failure and ill-typed contacts client".into())
+    Ok("rejected a bad TypeScript declaration, stub-only import, wrong greeting, missing typed and dynamic greetings, callback failure and ill-typed contacts client".into())
 }

@@ -137,10 +137,9 @@ impl Trial<'_> {
                     &["-no-user-package-db", "-package-env", "-", "-v0", "Main.hs"],
                 )?;
                 self.write("kio-toolchain-witness.cabal", "cabal-version: 2.4\nname: kio-toolchain-witness\nversion: 0.1.0.0\nbuild-type: Simple\nexecutable witness\n  main-is: Main.hs\n  build-depends: base\n  default-language: Haskell2010\n")?;
-                answer(
-                    self.command("cabal")?
-                        .args(["v2-run", "--offline", "-v0", "witness"]),
-                )
+                let mut cabal = self.command("cabal")?;
+                super::offline_cabal(self.dir, &mut [&mut cabal])?;
+                answer(cabal.args(["v2-run", "--offline", "-v0", "witness"]))
             }
             _ => Err(format!("missing native installer check for {host}")),
         }

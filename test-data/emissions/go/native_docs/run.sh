@@ -26,6 +26,9 @@ cd "$scratch/workdir"
 "${KIO_CASE_TOOL:?}" docs go-members out/go Package Testapi Same \
   Main FIRST-SAME-DOC SECOND-SAME-DOC Other SECOND-SAME-DOC FIRST-SAME-DOC
 "${KIO_CASE_TOOL:?}" docs go-symbol out/go Host.Print HOST-FN-DOC
+"${KIO_CASE_TOOL:?}" docs go-symbol out/go New 'New connects' 'Host'
+"${KIO_CASE_TOOL:?}" docs go-symbol out/go Host 'Pass your implementation' 'New'
+"${KIO_CASE_TOOL:?}" docs go-symbol out/go Package 'Package exposes' 'Testapi'
 
 cp -R . "$scratch/plain"
 "${KIO_CASE_TOOL:?}" docs strip "$scratch/plain"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from typing import TYPE_CHECKING, TypeVar
 from none import KioFn, None__, NoneSource, True_, create, kio_lift_stage
 
@@ -14,6 +15,7 @@ class Identity(NoneSource):
         return lambda value: value
 
 
+assert str(inspect.signature(create)) == "(host=None)"
 package: None_ = create()
 original: None__ = kio_lift_stage(Identity())
 value: True_ = package.api.True_.mk()

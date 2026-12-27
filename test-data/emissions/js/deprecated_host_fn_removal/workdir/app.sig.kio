@@ -9,6 +9,7 @@ v(1) {
         pub fn echo(s: Str) -> Str;
         host fn log(p0: Str);
         host fn open() -> Str;
+        host fn triple() -> Str & Str & Str;
       };
     };
   };
@@ -19,6 +20,7 @@ v(2) {
     remove {
       api.archived;
       api.log;
+      api.triple;
     };
   };
 }

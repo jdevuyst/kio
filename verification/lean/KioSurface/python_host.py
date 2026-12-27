@@ -105,6 +105,7 @@ def package_inputs(request):
     expected = ast.parse("""_KIO_PACKAGE = _CompiledPackage(_KIO_IR)
 _KIO_PACKAGE.install_declarations(_KIO_DECLARATIONS)
 def create(host=None):
+    "Call create() to get the package. No host functions are required."
     return _KIO_PACKAGE.create(host)
 """)
     require([ast.dump(s) for s in entry] == [ast.dump(s) for s in expected.body],

@@ -147,7 +147,7 @@ impl ValidatedSignaturePrefix {
 /// Borrowed state of an already validated sealed generation.
 #[derive(Clone, Copy)]
 pub(crate) struct SignatureEpoch<'a> {
-    pub(crate) package: Option<&'a crate::pass::resolve::Package<crate::pass::contract::Contract>>,
+    pub(crate) package: &'a crate::pass::resolve::Package<crate::pass::contract::Contract>,
     state: &'a ReplayState,
     reintroduced: &'a BTreeSet<QualifiedName>,
     retained_catalog: &'a std::cell::OnceCell<
@@ -207,11 +207,11 @@ pub(crate) fn validate_signature_prefix_observed(
     for version in versions {
         let reintroduced = same_generation_reintroductions(version);
         let retained_catalog = std::cell::OnceCell::new();
-        state.apply_version_observed(version, &mut |state, _package| {
+        state.apply_version_observed(version, &mut |state, package| {
             observer(
                 version.version,
                 SignatureEpoch {
-                    package: _package,
+                    package,
                     state,
                     reintroduced: &reintroduced,
                     retained_catalog: &retained_catalog,
@@ -379,7 +379,7 @@ impl ReplayState {
         version: &SigVersion<Surface>,
         observer: &mut impl FnMut(
             &Self,
-            Option<&crate::pass::resolve::Package<crate::pass::contract::Contract>>,
+            &crate::pass::resolve::Package<crate::pass::contract::Contract>,
         ),
     ) -> Result<(), ReplayError> {
         #[cfg(test)]
@@ -1683,7 +1683,6 @@ v(2) { breaking { modify { mod collision/api { pub type A = . & . & .; } }; remo
         for version in &file.versions {
             state
                 .apply_version_observed(version, &mut |state, package| {
-                    let package = package.expect("callable remains live");
                     let entry = package.module("collision/api").expect("candidate module");
                     let function = entry
                         .module

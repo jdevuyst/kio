@@ -14,21 +14,21 @@ cd "$scratch/workdir"
 out=out/swift
 
 grep -F '@available(*, deprecated, message: "Kio host type `api.Retired` is retained only for removed host declarations from contract v2")' \
-  "$out/host.swift" >/dev/null
+  "$out/HostRequirements.swift" >/dev/null
 grep -F 'associatedtype Retired = Swift::String' \
-  "$out/host.swift" >/dev/null
+  "$out/HostRequirements.swift" >/dev/null
 test "$(grep -F -c '@available(*, deprecated, message: "Kio host fn `api.archived` was removed at contract v2")' \
-  "$out/host.swift")" -eq 2
+  "$out/HostRequirements.swift")" -eq 2
 grep -F 'func archived(_ value: Self.Retired) -> Self.Retired' \
-  "$out/host.swift" >/dev/null
+  "$out/HostRequirements.swift" >/dev/null
 grep -F 'fatalError("Kio host fn `api.archived` was removed at contract v2")' \
-  "$out/host.swift" >/dev/null
-if grep -F 'public typealias Archived' "$out/ffi.swift" >/dev/null; then
+  "$out/HostRequirements.swift" >/dev/null
+if grep -F 'public typealias Archived' "$out/Values.swift" >/dev/null; then
   printf 'deprecated_host_fn_type_shape: associated-type slot gained a redundant alias\n' >&2
   exit 1
 fi
 
-if grep -F '__kio_provider_api.archived(' "$out/pkg.swift" >/dev/null; then
+if grep -F '__kio_provider_api.archived(' "$out/Implementation.swift" >/dev/null; then
   printf 'deprecated_host_fn_type_shape: removed host fn entered the live package adapter\n' >&2
   exit 1
 fi

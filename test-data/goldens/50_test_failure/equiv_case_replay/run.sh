@@ -11,7 +11,7 @@ for module in a b; do
     status=0
     "$KIO_BIN" test "$module" >warm.out 2>warm.err || status=$?
     test "$status" = 50
-    grep -q "^equiv-cache: hit .* $module[.]split" warm.err
+    grep -q "^equiv-cache: hit .* ${module}[.]split" warm.err
     status=0
     "$KIO_BIN" test "$module" --no-cache >fresh.out 2>fresh.err || status=$?
     test "$status" = 50

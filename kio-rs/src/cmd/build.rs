@@ -1437,15 +1437,8 @@ fn js_backend(
     Ok(())
 }
 
-/// TypeScript backend. A **pure-skin** target: it writes `<ns>.js` by
-/// reusing the JS lowering (`backends::js::lower_package_to_factory_module`)
-/// with the same resolved namespace, so the runtime artifact is
-/// **byte-identical** to `target=js`, plus a generated `<ns>.d.ts`
-/// sidecar — the typed FFI skin (`backends::ts::lower_package_to_dts`).
-/// The namespace (the shared artifact stem) defaults to the kio package
-/// name. No separate body emitter: the
-/// body *is* the JS backend's, and the `.d.ts` is type annotations for it
-/// (per `specs/backends/ts.md`).
+/// The JS and TS targets share the runtime emitter so equal runtime
+/// baselines and host-check settings give the same module for a package.
 fn ts_backend(
     cwd: &Path,
     target: &TargetBlock,
@@ -1548,10 +1541,7 @@ fn ts_backend(
     let history = &names.exports;
     let host_history = &names.host;
 
-    // The `.js` is the JS backend's, byte-identical: the *same* emitter
-    // entry point, same shared `Package<Routed>`, and same emit cache. The
-    // `.d.ts` renders the live typed facade and any optional deprecated
-    // declarations from sealed history.
+    // Both artifacts need the same name history and retained tuple widths.
     let emit_start = Instant::now();
     let js = backends::js::lower_package_to_factory_module_with_histories(
         recovered_routed,
@@ -2414,14 +2404,10 @@ fn swift_backend(
         let path = target_dir.join(rel);
         io.write(&target_dir, &path, content)
     };
-    write("pkg.swift", &swift_pkg.pkg_swift)?;
-    write("host.swift", &swift_pkg.host_swift)?;
-    write("shapes.swift", &swift_pkg.shapes_swift)?;
-    write("ffi.swift", &swift_pkg.ffi_swift)?;
-    write(
-        backends::swift::RUNTIME_SUPPORT_FILE_PATH,
-        &swift_pkg.runtime_swift,
-    )?;
+    let sources = swift_pkg.into_files();
+    for (path, content) in &sources {
+        write(path, content)?;
+    }
     let baseline = BuildTarget::Swift
         .resolve_baseline(target)
         .map_err(BackendError::Build)?
@@ -2429,7 +2415,7 @@ fn swift_backend(
     if let Some(native_name) = native_name {
         write(
             "Package.swift",
-            &native_package::swift_manifest(&native_name, &ns, baseline),
+            &native_package::swift_manifest(&native_name, &ns, baseline, &sources),
         )?;
     }
     let write_ms = build_timing::elapsed_ms(write_start);
@@ -3508,20 +3494,12 @@ fn rust_backend(
 
     let setup_ms = build_timing::elapsed_ms(setup_start);
 
-    // Root crate (always emitted, scaffolding included). The
-    // recover → optimize → route → annotate prefix is backend-agnostic
-    // and computed once for the whole build (see `SharedRoutedPackage`);
-    // the Rust backend shares the same `Package<Routed>` the JS backend
-    // would, reading the derived `Lifetime` off the capability
-    // annotations (the `captured_from` captures are internal to the
-    // annotation passes). It consumes `Module<Routed>` directly; no
-    // unlower round-trip needed.
+    // The shared routed package already carries the lifetime annotations
+    // that determine Rust's callable bounds.
     let recovered_root = routed.get();
 
-    // Parse + replay the sig (on a cache miss) so the host-trait
-    // renderer re-emits the removed env-side host fns as deprecated
-    // trait methods. The deprecation window is emitter policy; the Rust
-    // backend re-emits every removed host fn the changelog records.
+    // Replay the sealed interface so retired host methods whose frozen
+    // signatures remain representable can keep their deprecated defaults.
     let mut root_opts = backends::rust::LowerOptions {
         crate_root_prefix: "crate".to_owned(),
         thread_safety,
@@ -3588,17 +3566,9 @@ fn rust_backend(
     write("src/lib.rs", &root_krate.lib_rs)?;
     write("src/host.rs", &root_krate.host_rs)?;
     write("src/shapes.rs", &root_krate.shapes_rs)?;
-    // FFI boundary type aliases (`crate::ffi::{env,exp}::<member>::<role>`).
-    // Names the Rust type at every env-fn / export-fn boundary slot so a
-    // host implementation can reach a shape type by alias rather than
-    // re-deriving its mangled spelling. See `backends::rust::emit::emit_ffi_rs`.
     write("src/ffi.rs", &root_krate.ffi_rs)?;
-    // The runtime-support file (per `backends::rust`'s Profile
-    // `runtime_support: EmbeddedFile { path: "src/__kio_runtime.rs" }`).
-    // Same byte content for every emitted crate; holds the
-    // `as_any` / `from_any` erase / recover helpers the per-variant
-    // emit calls into. Not user-modifiable; overwritten on every
-    // build.
+    // Use the runtime transformed for the same thread-safety mode as
+    // the crate's public and private carriers.
     write(
         backends::rust::RUNTIME_SUPPORT_FILE_PATH,
         &root_krate.runtime_rs,
@@ -4213,10 +4183,11 @@ pub fn unit() -> . { () }
     fn swift_artifacts(dir: &Path) -> (String, String, String, String) {
         let out = dir.join("out/swift");
         (
-            fs::read_to_string(out.join("host.swift")).expect("read Swift host"),
-            fs::read_to_string(out.join("pkg.swift")).expect("read Swift package"),
-            fs::read_to_string(out.join("ffi.swift")).expect("read Swift FFI aliases"),
-            fs::read_to_string(out.join("shapes.swift")).expect("read Swift shapes"),
+            fs::read_to_string(out.join("HostRequirements.swift")).expect("read Swift host"),
+            fs::read_to_string(out.join("API.swift")).expect("read Swift package"),
+            fs::read_to_string(out.join("Values.swift")).expect("read Swift values"),
+            fs::read_to_string(out.join("Implementation.swift"))
+                .expect("read Swift implementation"),
         )
     }
 
@@ -4662,7 +4633,7 @@ v(1) {
         assert_ne!(without_signature.0, with_retained.0);
         assert_eq!(without_signature.1, with_retained.1);
         assert_ne!(without_signature.2, with_retained.2);
-        assert_ne!(without_signature.3, with_retained.3);
+        assert_eq!(without_signature.3, with_retained.3);
         assert!(with_retained.2.contains(
             "public typealias Box<T0> = App::KioApply1<App::KioNative<App::AppTypeConstructors.Api.BoxConstructor>, T0>"
         ));
@@ -4671,22 +4642,22 @@ v(1) {
         ));
         assert!(
             with_retained
-                .3
+                .2
                 .contains("public typealias Token<T0> = App::KioApply1<TokenConstructor, T0>")
         );
         assert!(with_retained.2.contains(
             "@available(*, deprecated, message: \"Kio host type `api.Box` is retained only for removed host declarations from contract v2\")\n    public typealias Box<T0>"
         ));
-        assert!(with_retained.3.contains(
+        assert!(with_retained.2.contains(
             "@available(*, deprecated, message: \"Kio newtype `api.Token` is retained only for removed host declarations from contract v2\")\n    public typealias Token<T0>"
         ));
-        assert!(!with_retained.3.contains("Unused"));
+        assert!(!with_retained.2.contains("Unused"));
         let old_message = "Kio host fn `api.old` was removed at contract v2";
         let old_attribute = format!("@available(*, deprecated, message: \"{old_message}\")");
         let host = &with_retained.0;
         let pkg = &with_retained.1;
-        let ffi = &with_retained.2;
-        let shapes = &with_retained.3;
+        let values = &with_retained.2;
+        let implementation = &with_retained.3;
         assert_eq!(host.matches(&old_attribute).count(), 2);
         assert!(host.contains(&format!(
             "public protocol Host {{\n\t\t\tassociatedtype Root: AppHost\n\t\t\t{old_attribute}\n\t\t\tfunc old(_ value:"
@@ -4698,17 +4669,20 @@ v(1) {
         assert!(!host.contains("func api__old("));
         let packed = "App::Package<Root>.Api.Box<App::Package<Root>.Api.Token<App::KioUnit>>";
         assert!(host.contains(&format!("func old(_ value: {packed}) -> {packed}")));
-        assert!(!ffi.contains("public typealias Old"));
-        assert!(!ffi.contains("public typealias Env_"));
-        assert!(!pkg.contains("func old("));
-        assert!(!pkg.contains("api__old"));
-        assert!(!pkg.contains("Token"));
+        assert!(!values.contains("public typealias Old"));
+        assert!(!values.contains("public typealias Env_"));
+        for source in [pkg, implementation] {
+            assert!(!source.contains("func old("));
+            assert!(!source.contains("api__old"));
+            assert!(!source.contains("Token"));
+        }
         assert!(
-            !ffi.lines()
+            !values
+                .lines()
                 .any(|line| line.contains("Exp_") && line.contains("Token"))
         );
-        assert!(!ffi.contains("extension Package.Api.TokenConstructor:"));
-        assert!(!shapes.lines().chain(ffi.lines()).any(|line| {
+        assert!(!values.contains("extension Package.Api.TokenConstructor:"));
+        assert!(!values.lines().any(|line| {
             line.contains("TokenConstructor")
                 && (line.contains("public init") || line.contains("public func value"))
         }));

@@ -11,3 +11,7 @@ pub fn expose() -> Identity {
 pub fn expose_again() -> Identity { expose() }
 
 pub type Select_identity = . & .;
+
+pub fn relay(callback: [A] A -> A) -> [A] A -> A { callback }
+
+pub fn relay_first_view() { () }

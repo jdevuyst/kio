@@ -11,6 +11,9 @@ build {
   target (js, "js-b") {
     out "out/js-b/";
     baseline es2020;
+    naming {
+      package "shared-pkg-replica";
+    };
   };
 
   target (ts, "ts-a") {
@@ -21,6 +24,9 @@ build {
   target (ts, "ts-b") {
     out "out/ts-b/";
     baseline v5_0;
+    naming {
+      package "shared-pkg-replica";
+    };
   };
 
   target (python, "python-a") {
@@ -35,6 +41,7 @@ build {
     out "out/python-b/";
     baseline v3_10;
     naming {
+      distribution "shared-pkg-replica";
       package "shared_b";
     };
   };
@@ -51,6 +58,7 @@ build {
     out "out/java-b/";
     baseline v21;
     naming {
+      artifact "shared-pkg-replica";
       package "shared_b";
     };
   };
@@ -60,6 +68,7 @@ build {
     baseline v1_100;
     naming {
       crate "shared_a";
+      package "shared-a";
     };
   };
 
@@ -68,6 +77,7 @@ build {
     baseline v1_100;
     naming {
       crate "shared_b";
+      package "shared-b";
     };
   };
 
@@ -102,6 +112,7 @@ build {
     baseline v6_4;
     naming {
       module "SharedB";
+      product "SharedReplica";
     };
   };
 

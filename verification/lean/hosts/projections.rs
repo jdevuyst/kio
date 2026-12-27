@@ -14,7 +14,7 @@ struct Observation {
 fn slot(names: &[&str], used: &str, width: usize) -> Result<usize> {
     require(
         names.len() == width && names.iter().collect::<BTreeSet<_>>().len() == width,
-        "duplicate or missing value parameter",
+        format!("expected {width} distinct parameters for {used}, found {names:?}"),
     )?;
     names
         .iter()
@@ -149,15 +149,15 @@ fn python_decl(stub: &str, name: &str) -> Result<Declaration> {
 }
 
 fn java_decl(text: &str, name: &str) -> Result<Declaration> {
-    let [keys, ret, args, cast, call] = one(
+    let [keys, ret, args, index, call] = one(
         text,
         &format!(
-            r"public <([^>]+)> (\w+) {name}\(([^)]*)\) \{{\s+return \(\((\w+)\) __fn_{name}\.call\(([^)]*)\)\);"
+            r"public <([^>]+)> (\w+) {name}\(([^)]*)\) \{{\s+return KioRuntime\.<(\w+)>boundaryValue\(__fn_{name}\.call\(([^)]*)\)\);"
         ),
     )?;
     let (types, names) = parameters(args, " ")?;
     require(
-        ret == cast
+        ret == index
             && names == call.split(", ").collect::<Vec<_>>()
             && text.contains(&format!(
                 r#"__fn_{name} = (KioRuntime.KioFn) __node.get("{name}");"#
@@ -247,18 +247,41 @@ fn rust(text: &str, shared: bool, name: &str, n: usize) -> Result<Observation> {
         reps[ret],
         &params.iter().map(|t| reps[t]).collect::<Vec<_>>(),
     )?;
+    // A projection names its selected input and discards the others.
+    // Each wildcard still occupies one slot, but cannot bind the result.
+    let (bindings, carriers) = parameters(args, ": ")?;
+    require(
+        carriers == vec![raw.as_str(); n]
+            && used != "_"
+            && bindings.iter().filter(|&&b| b != "_").count() == 1,
+        "rust projection parameters",
+    )?;
+    let slot = bindings
+        .iter()
+        .position(|&b| b == used)
+        .ok_or("rust projection result")?;
     Ok(Observation {
-        slot: slot(&parameters(args, ": ")?.0, used, n)?,
+        slot,
         stages,
         declaration,
     })
 }
 
-fn swift(text: &str, name: &str, n: usize) -> Result<Observation> {
-    let [formals, args, ret, call] = one(
+fn swift_projection<'a>(text: &'a str, name: &str) -> Result<&'a str> {
+    let [body] = one(
         text,
-        &format!(r"public func {name}<(.+)>\((.+)\) -> (\w+) \{{\n(.*)$"),
+        &format!(r"^\tfunc __kio_mod_api_{name}\(\) -> Any \{{\n\t\t(.*)\n\t\}}$"),
+    )
+    .map_err(|_| "swift projection method")?;
+    Ok(body)
+}
+
+fn swift(api: &str, text: &str, name: &str, n: usize) -> Result<Observation> {
+    let [formals, args, ret] = one(
+        api,
+        &format!(r"^\t\tpublic func {name}<(.+)>\((.+)\) -> (\w+) \{{$"),
     )?;
+    let call = swift_call(api, text, name, formals, args, ret)?;
     let args = args.replace("_ ", "");
     let (names, params) = parameters(&args, ": ")?;
     let types = formals.split(", ").collect::<Vec<_>>();
@@ -278,7 +301,7 @@ fn swift(text: &str, name: &str, n: usize) -> Result<Observation> {
         Witness::leaf(ret),
         "swift invocation witness",
     )?;
-    let mut current = format!("self.__kio_pkg.__kio_mod_api_{name}()");
+    let mut current = format!("self.__kio_mod_api_{name}()");
     for t in &types {
         current = format!("__kioAdvance({current}, __KioNativeWitness<{t}>())")
     }
@@ -303,7 +326,7 @@ fn swift(text: &str, name: &str, n: usize) -> Result<Observation> {
         )),
         "swift product witnesses",
     )?;
-    let [line] = one(text, &format!(r"func __kio_mod_api_{name}\(\).*\n(.*)$"))?;
+    let line = swift_projection(text, name)?;
     let stages = groups(
         line,
         r"Self\.(__kioRecipe_api_\d+)\(([^)]*)\), as: \(any __Kio(Forall|Function)Witness\)\.self\)\.construct \{ (\w+) in",
@@ -316,7 +339,11 @@ fn swift(text: &str, name: &str, n: usize) -> Result<Observation> {
         "swift type closures",
     )?;
     let mut binders = Vec::new();
-    for &[_, captures, _, binder] in &stages {
+    let mut expected = String::new();
+    for &[recipe, captures, kind, binder] in &stages {
+        expected.push_str(&format!(
+            "return __kioChecked(Self.{recipe}({captures}), as: (any __Kio{kind}Witness).self).construct {{ {binder} in "
+        ));
         require(
             captures == binders.join(", ") && !binders.contains(&binder),
             "swift captures",
@@ -349,20 +376,26 @@ fn swift(text: &str, name: &str, n: usize) -> Result<Observation> {
         Witness::leaf(ret),
         "swift construction witness",
     )?;
-    let bindings = groups(
-        line,
-        r"let (\w+): Any = kioProductSlot\((\w+), (\d+), (\d+)\)",
-    )?;
     let [domain] = one(line, r"__KioFunctionWitness\).self\).construct \{ (\w+) in")?;
+    let [slots, source, width] = one(line, r"let (\w+) = kioProductSlots\((\w+), (\d+)\);")?;
+    require(
+        source == domain && decimal(width)? == n && slots == format!("{domain}_slots"),
+        "swift domain split",
+    )?;
+    expected.push_str(&format!("let {slots} = kioProductSlots({domain}, {n}); "));
+    let bindings = groups(line, r"let (\w+): Any = (\w+)\[(\d+)\];")?;
     let mut locals = Vec::new();
-    for (i, [local, v, index, width]) in bindings.into_iter().enumerate() {
+    for (i, [local, v, index]) in bindings.into_iter().enumerate() {
         require(
-            v == domain && index.parse::<usize>()? == i && width.parse::<usize>()? == n,
+            v == slots && decimal(index)? == i && local != slots,
             "swift binding",
         )?;
+        expected.push_str(&format!("let {local}: Any = {slots}[{i}]; _ = {local}; "));
         locals.push(local)
     }
     let [used] = one(line, r"return (\w+)(?: \})+$")?;
+    expected.push_str(&format!("return {used}{}", " }".repeat(stages.len())));
+    require(line.trim() == expected, "swift projection body")?;
     Ok(Observation {
         slot: slot(&locals, used, n)?,
         stages: call.matches("__kioAdvance(").count(),
@@ -464,7 +497,11 @@ fn haskell(module: &str, core: &str, name: &str, n: usize) -> Result<Observation
     let [formals, used] = one(core, &format!(r"^{symbol} _pkg (.*) = (\w+)$"))?;
     let formals = formals.split_whitespace().collect::<Vec<_>>();
     require(
-        formals.starts_with(&types.iter().map(String::as_str).collect::<Vec<_>>()),
+        formals
+            .iter()
+            .take(types.len())
+            .copied()
+            .eq(variables.iter().map(|t| format!("@_{t}"))),
         name,
     )?;
     Ok(Observation {
@@ -565,7 +602,7 @@ fn observe(w: &Workspace<'_>, mut files: Files, hosts: &[String]) -> Result<Vec<
         for (host, text, shared) in e.rust {
             results.push((host, rust(text, shared, name, n)?));
         }
-        results.push(("swift", swift(e.swift, name, n)?));
+        results.push(("swift", swift(e.swift_api, e.swift, name, n)?));
         results.push(("haskell", haskell(e.api, e.core, name, n)?));
         readers(hosts, results.iter().map(|(host, _)| *host))?;
         rows.extend(results.into_iter().map(|(host, result)| Row {
@@ -756,6 +793,13 @@ fn stages(w: &Workspace<'_>, files: &Files, e: &Entries<'_>, names: &[String]) -
     reject("haskell stage order", e.core, &changed, |s| {
         haskell(e.api, s, "choose200", 2)
     })?;
+    let changed = e.source.replace(
+        "KioRuntime.<A>boundaryValue(__fn_choose200.call(",
+        "KioRuntime.<B>boundaryValue(__fn_choose200.call(",
+    );
+    reject("choose200", e.source, &changed, |s| {
+        java_decl(s, "choose200")
+    })?;
     for host in ["js", "ts"] {
         let source = files.get(&format!("{host}/probe.js"));
         let [line, body] = one(
@@ -797,6 +841,8 @@ fn stages(w: &Workspace<'_>, files: &Files, e: &Entries<'_>, names: &[String]) -
                 " + ::std::marker::Unpin> = ::std",
             ),
             ("rust carrier return", "as_any(__f)", "as_any(())"),
+            ("rust projection parameters", ", _: ", ", _p0: "),
+            ("rust projection result", "|_p0: ", "|_p1: "),
         ] {
             let changed = source.replace(line, &line.replacen(from, to, 1));
             reject(label, source, &changed, inspect)?;
@@ -823,8 +869,59 @@ fn stages(w: &Workspace<'_>, files: &Files, e: &Entries<'_>, names: &[String]) -
     reject("go adapter", e.go, &swapped, |s| go(s, "choose202", 2))?;
 
     let source = e.swift;
-    let inspect = |s: &str| swift(s, "choose200", 2);
-    let entry = "self.__kio_pkg.__kio_mod_api_choose200()";
+    let diverted = e.swift_api.replace(
+        "__kio_call__kio_mod_api_choose200(",
+        "__kio_call__kio_mod_api_choose210(",
+    );
+    reject("swift forwarding", e.swift_api, &diverted, |api| {
+        swift(api, source, "choose200", 2)
+    })?;
+    let header = "func __kio_mod_api_choose202() -> Any {";
+    let early = source.replace(
+        header,
+        &format!("{header} return self.__kio_mod_api_choose212()"),
+    );
+    reject("swift projection method", source, &early, |s| {
+        swift(e.swift_api, s, "choose202", 2)
+    })?;
+    let body = swift_projection(source, "choose202")?;
+    let [used] = one(body, r"return (\w+)(?: \})+$")?;
+    let [slots, source_arg] = one(body, r"let (\w+) = kioProductSlots\((\w+), 2\);")?;
+    let split = format!("kioProductSlots({source_arg}, 2)");
+    for (wrong, label) in [
+        (
+            body.replace(&split, &format!("kioProductSlots({source_arg}, 3)")),
+            "swift domain split",
+        ),
+        (
+            body.replace(&split, "kioProductSlots(other, 2)"),
+            "swift domain split",
+        ),
+        (
+            body.replace(&format!("{slots}[0]"), &format!("{slots}[1]")),
+            "swift binding",
+        ),
+    ] {
+        reject(label, source, &source.replace(body, &wrong), |s| {
+            swift(e.swift_api, s, "choose202", 2)
+        })?;
+    }
+    let other = groups::<1>(body, r"let (\w+): Any = \w+\[\d+\];")?
+        .into_iter()
+        .find(|[name]| *name != used)
+        .ok_or("missing second Swift slot")?[0];
+    let early = body.replace(
+        &format!("return {used}"),
+        &format!("if true {{ return {other} }}; return {used}"),
+    );
+    reject(
+        "swift projection body",
+        source,
+        &source.replace(body, &early),
+        |s| swift(e.swift_api, s, "choose202", 2),
+    )?;
+    let inspect = |s: &str| swift(e.swift_api, s, "choose200", 2);
+    let entry = "self.__kio_mod_api_choose200()";
     let omitted = source.replace(
         &format!("__kioAdvance({entry}, __KioNativeWitness<A>())"),
         entry,
@@ -843,7 +940,7 @@ fn stages(w: &Workspace<'_>, files: &Files, e: &Entries<'_>, names: &[String]) -
             inspect,
         )
     };
-    let [call] = one(source, r"public func choose200<.*\n(.*)$")?;
+    let [call] = one(source, r"func __kio_call__kio_mod_api_choose200<.*\n(.*)$")?;
     let (a, b) = ("__KioNativeWitness<A>()", "__KioNativeWitness<B>()");
     alter(
         "swift product witnesses",
@@ -897,10 +994,16 @@ const ROUTES: &[(&str, &str, &str, &str)] = &[
         "haskell create",
     ),
     (
-        "swift/pkg.swift",
-        "self.api.__kio_pkg = self",
-        "self.api.__kio_pkg = nil",
+        "swift/API.swift",
+        "self.api = Api(instance)",
+        "self.api = Api(other)",
         "swift package",
+    ),
+    (
+        "swift/Implementation.swift",
+        "self.__kio_host = host",
+        "self.__kio_host = other",
+        "swift instance",
     ),
     (
         "rust/src/lib.rs",
@@ -921,10 +1024,17 @@ const ROUTES: &[(&str, &str, &str, &str)] = &[
         "haskell package",
     ),
     (
-        "swift/pkg.swift",
+        "swift/API.swift",
         "public func create<",
         "func create<",
         "swift package",
+    ),
+    ("ts/probe.d.ts", "export {};", "", "ts create"),
+    (
+        "ts/probe.d.ts",
+        "__ProbeCheckedHandle<B>[Key];",
+        "unknown;",
+        "ts create",
     ),
     (
         "ts/probe.d.ts",
@@ -970,9 +1080,9 @@ const ROUTES: &[(&str, &str, &str, &str)] = &[
         "go methods",
     ),
     (
-        "swift/pkg.swift",
+        "swift/API.swift",
         "public final class Api {",
-        "public final class Api {\n\tpublic func extra() {}",
+        "public final class Api {\n\t\tpublic func extra() {}",
         "swift methods",
     ),
     (
@@ -1019,8 +1129,8 @@ const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "js/probe.js",
-        "}};\n  return Object.assign",
-        ", ...{[\"choose202\"]: API.choose212}}};\n  return Object.assign",
+        "}};\n  Object.setPrototypeOf(__export_record__, null);",
+        ", ...{[\"choose202\"]: API.choose212}}};\n  Object.setPrototypeOf(__export_record__, null);",
         "js properties",
     ),
     (
@@ -1043,8 +1153,8 @@ const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "ts/probe.js",
-        "}};\n  return Object.assign",
-        ", ...{[\"choose202\"]: API.choose212}}};\n  return Object.assign",
+        "}};\n  Object.setPrototypeOf(__export_record__, null);",
+        ", ...{[\"choose202\"]: API.choose212}}};\n  Object.setPrototypeOf(__export_record__, null);",
         "js properties",
     ),
     (
@@ -1079,6 +1189,12 @@ const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "python/src/probe/__init__.py",
+        "__all__ = [\n",
+        "create = lambda host=None: None\n__all__ = [\n",
+        "python package handoff",
+    ),
+    (
+        "python/src/probe/__init__.py",
         "self.ir = ir\n",
         "self.ir = {}\n",
         "python interpreter",
@@ -1103,6 +1219,12 @@ const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "java/probe/KioRuntime.java",
+        "return indexed;",
+        "return null;",
+        "java boundary index",
+    ),
+    (
+        "java/probe/KioRuntime.java",
         "Json.parseObject(irJson)",
         "Json.parseObject(\"{}\")",
         "java interpreter",
@@ -1121,12 +1243,42 @@ const ROUTES: &[(&str, &str, &str, &str)] = &[
         "haskell exposure",
     ),
     (
+        "haskell/probe.cabal",
+        ", Probe.Internal.Types",
+        "",
+        "haskell exposure",
+    ),
+    (
+        "haskell/Probe/Interface.hs",
+        "type Package h m = Core.Package h m",
+        "type Package h m = ()",
+        "haskell interface",
+    ),
+    (
+        "haskell/Probe/Internal/Core.hs",
+        "import Probe.Internal.Types",
+        "import Probe.Internal.Types ()",
+        "haskell runtime import",
+    ),
+    (
+        "haskell/Probe/Internal/Types.hs",
+        "instance ProbeHostTypes h where",
+        "",
+        "haskell host instance",
+    ),
+    (
+        "haskell/Probe/Internal/Types.hs",
+        "seq @a value (next value)",
+        "next value",
+        "haskell demand",
+    ),
+    (
         "haskell/Probe/Modules/Api.hs",
         "Probe.Modules.Api.choose200",
         "hidden",
         "haskell exports",
     ),
-    ("swift/Package.swift", "\"pkg.swift\", ", "", "swift source"),
+    ("swift/Package.swift", "\"API.swift\", ", "", "swift source"),
     (
         "rust/Cargo.toml",
         "src/lib.rs",

@@ -4,9 +4,6 @@
 set -eu
 
 scratch=$PWD
-CABAL_DIR="$scratch/cabal"
-export CABAL_DIR
-unset CABAL_CONFIG
 cd "$scratch/workdir"
 "${KIO_CASE_TOOL:?}" docs inject testapi/main.kio '/// EXPORT-DOC main.' \
   '" big.Int.\rCR-DOC remains commentary."'
@@ -32,10 +29,20 @@ find dist-newstyle -type f -name '*.html' -exec cp {} "$scratch/docs/" \;
   --forbid PRIVATE-DOC MODULE-DOC UNBRIDGED-DOC NEWTYPE-DOC
 "${KIO_CASE_TOOL:?}" docs section haddock "$scratch/docs/NativeDocs-Modules-Testapi-Main.html" \
   v:same FIRST-SAME-DOC -- SECOND-SAME-DOC
+"${KIO_CASE_TOOL:?}" docs section haddock "$scratch/docs/NativeDocs.html" \
+  v:create NativeDocs.Host.Modules.Testapi NativeDocs.Host.Modules.Testapi.Io NativeDocs.Modules.Testapi.Main
+"${KIO_CASE_TOOL:?}" docs section haddock "$scratch/docs/NativeDocs-Modules-Testapi-Main.html" \
+  v:multiple TRIPLE-DOC NativeDocs.Interface.Views.Exports.Modules.Testapi.Main.Multiple View.Result
 "${KIO_CASE_TOOL:?}" docs section haddock "$scratch/docs/NativeDocs-Modules-Testapi-Other.html" \
   v:same SECOND-SAME-DOC -- FIRST-SAME-DOC
 "${KIO_CASE_TOOL:?}" docs section haddock "$scratch/docs/NativeDocs-Host-Types-Modules-Testapi.html" \
   t:String HOST-TYPE-DOC
+for section in Host-Types-Modules Host-Modules; do
+  page="$scratch/docs/NativeDocs-$section-Testapi.html"
+  "${KIO_CASE_TOOL:?}" docs section haddock "$page" t:Types \
+    'Define an associated type' 'checks for missing equations'
+  "${KIO_CASE_TOOL:?}" docs text "$page" RequiredTypes MissingBox MissingString -- KioRuntimeT_H
+done
 "${KIO_CASE_TOOL:?}" docs section haddock "$scratch/docs/NativeDocs-Host-Modules-Testapi-Io.html" \
   v:print HOST-FN-DOC
 

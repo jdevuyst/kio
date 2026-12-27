@@ -4,7 +4,8 @@ v(1) {
   nonbreaking {
     add {
       mod api {
-        import records { type Former };
+        import records { type Current; type Former; type Previous };
+        host fn legacy(value: Current) -> Previous;
         host fn lookup(value: Former) -> Former;
         pub fn ready();
       };
@@ -14,8 +15,10 @@ v(1) {
         host type Text role(str);
       };
       mod records {
-        import atoms { type Email; type Name };
+        import atoms { type Email; type Name; type Text };
+        pub type Current = Name & Text & Text;
         pub type Former = Name & Email;
+        pub type Previous = Name & Email & Text & Text;
       };
     };
   };
@@ -29,8 +32,10 @@ v(2) {
       };
     };
     remove {
+      api.legacy;
       api.lookup;
       records.Former;
+      records.Previous;
     };
   };
 }

@@ -3,9 +3,6 @@
 # CONTRACT: specs/backends/haskell.md, item naming and boundary views.
 set -eu
 scratch=$PWD
-CABAL_DIR="$scratch/cabal"
-export CABAL_DIR
-unset CABAL_CONFIG
 cp -R reintroduced "$scratch/next"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"

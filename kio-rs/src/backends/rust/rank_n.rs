@@ -290,7 +290,7 @@ impl Declarations {
                         *existing, family,
                         "different Rust schemes have the same public identity"
                     );
-                    *current = join_rust_support_origin(*current, origin);
+                    *current = current.join(origin);
                 })
                 .or_insert((family, origin));
         }
@@ -321,10 +321,17 @@ impl Declarations {
             let phantom = rust_invariant_phantom(&names);
             let kind = family.arity;
             let bound = Kind::Kio(kind).bound();
+            let dependency = rust_retained_dependency_use(origin);
             let attr = rust_deprecation_attribute(origin)
                 .map(|s| format!("{s}\n"))
                 .unwrap_or_default();
-            out.push_str(&format!("#[allow(non_camel_case_types)]\n{attr}pub struct {name}{decl}(::std::marker::PhantomData<{phantom}>);\nimpl{decl} __kio_forall_private::Sealed for {name}{args} {{}}\nimpl{decl} KioScheme{kind} for {name}{args} {{ type Result<KioSelected: {bound}> = {}; }}\n",family.result));
+            out.push_str(&format!(
+                "#[allow(non_camel_case_types)]\n\
+                 {dependency}{attr}pub struct {name}{decl}(::std::marker::PhantomData<{phantom}>);\n\
+                 {dependency}impl{decl} __kio_forall_private::Sealed for {name}{args} {{}}\n\
+                 {dependency}impl{decl} KioScheme{kind} for {name}{args} {{ type Result<KioSelected: {bound}> = {}; }}\n",
+                family.result
+            ));
         }
         if !kinds.is_empty() {
             out.push_str("mod __kio_forall_private { pub trait Sealed {} }\n");
@@ -339,6 +346,7 @@ impl Declarations {
 fn support(k: usize, origin: BoundaryFacadeSupportOrigin) -> String {
     let bound = Kind::Kio(k).bound();
     let erased = erased_prepared_type_argument(k, "crate");
+    let dependency = rust_retained_dependency_use(origin);
     let attr = rust_deprecation_attribute(origin)
         .map(|s| format!("{s}\n"))
         .unwrap_or_default();
@@ -347,28 +355,28 @@ fn support(k: usize, origin: BoundaryFacadeSupportOrigin) -> String {
         .unwrap_or_default();
     format!(
         r#"
-{attr}pub trait KioScheme{k}: __kio_forall_private::Sealed + 'static {{
+{dependency}{attr}pub trait KioScheme{k}: __kio_forall_private::Sealed + 'static {{
     type Result<A: {bound}>: KioType;
 }}
-{attr}pub trait KioSelection{k}: __kio_forall_private::Sealed {{
+{dependency}{attr}pub trait KioSelection{k}: __kio_forall_private::Sealed {{
     type Scheme: KioScheme{k};
 }}
-{attr}pub trait KioForallImpl{k}<V: KioSelection{k}>: 'static {{
+{dependency}{attr}pub trait KioForallImpl{k}<V: KioSelection{k}>: 'static {{
 {method_attr}    fn specialize<A: {bound}>(&self) -> <<V::Scheme as KioScheme{k}>::Result<A> as KioType>::Facade;
 }}
-{attr}pub struct KioForall{k}<S: KioScheme{k}>(KioStoredValue, ::std::marker::PhantomData<fn(S) -> S>);
-impl<S: KioScheme{k}> Clone for KioForall{k}<S> {{
+{dependency}{attr}pub struct KioForall{k}<S: KioScheme{k}>(KioStoredValue, ::std::marker::PhantomData<fn(S) -> S>);
+{dependency}impl<S: KioScheme{k}> Clone for KioForall{k}<S> {{
     fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}
 }}
-impl<S: KioScheme{k}> __kio_forall_private::Sealed for KioForall{k}<S> {{}}
-impl<S: KioScheme{k}> KioSelection{k} for KioForall{k}<S> {{ type Scheme = S; }}
-impl<S: KioScheme{k}> __kio_type_private::Sealed for KioForall{k}<S> {{}}
-impl<S: KioScheme{k}> KioType for KioForall{k}<S> {{
+{dependency}impl<S: KioScheme{k}> __kio_forall_private::Sealed for KioForall{k}<S> {{}}
+{dependency}impl<S: KioScheme{k}> KioSelection{k} for KioForall{k}<S> {{ type Scheme = S; }}
+{dependency}impl<S: KioScheme{k}> __kio_type_private::Sealed for KioForall{k}<S> {{}}
+{dependency}impl<S: KioScheme{k}> KioType for KioForall{k}<S> {{
     type Facade = Self;
     fn into_stored(value: Self) -> KioStoredValue {{ value.0 }}
     fn unpack_value(KioValue(value, _): KioValue<Self>) -> Self {{ Self(value, ::std::marker::PhantomData) }}
 }}
-impl<S: KioScheme{k}> KioForall{k}<S> {{
+{dependency}impl<S: KioScheme{k}> KioForall{k}<S> {{
 {method_attr}    pub fn new(implementation: impl KioForallImpl{k}<Self> + 'static) -> Self {{
         let stage: ::std::rc::Rc<dyn Fn() -> ::std::rc::Rc<dyn ::std::any::Any>> = ::std::rc::Rc::new(move || {{
             S::Result::<{erased}>::into_stored(implementation.specialize::<{erased}>()).into_raw()
@@ -380,7 +388,7 @@ impl<S: KioScheme{k}> KioForall{k}<S> {{
         S::Result::<A>::unpack_value(KioStoredValue::from_raw(stage()).assume_type())
     }}
 }}
-impl<S: KioScheme{k}> KioForallImpl{k}<Self> for KioForall{k}<S> {{
+{dependency}impl<S: KioScheme{k}> KioForallImpl{k}<Self> for KioForall{k}<S> {{
     fn specialize<A: {bound}>(&self) -> <S::Result<A> as KioType>::Facade {{ self.specialize::<A>() }}
 }}
 "#

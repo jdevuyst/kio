@@ -1,5 +1,7 @@
 import {
+  asTuple3,
   create,
+  fromTuple3,
   type Contact,
   type ContactData,
   type BoxedContact,
@@ -59,7 +61,25 @@ const permissions = contacts.Permissions.fromFields({ token: "secret", readable 
 const visible: string = contacts.Permissions.fields(permissions).readable;
 if (visible !== "visible" || permissions._1 !== readable) throw new Error("read-only projection changed");
 
+const step = contacts.triple(4, true, contact);
+const [index, replay, tail] = asTuple3(step);
+if (index !== 4 || !replay || tail !== contact || contacts.asTuple3(step) !== step) {
+  throw new Error("generic tail changed");
+}
+const again = contacts.keepTriple(fromTuple3([index, false, tail] as const));
+const changed: [number, boolean, Contact] = asTuple3(again);
+if (changed[1] || changed[2] !== contact) throw new Error("product round trip changed the tail");
+const last: Box<Contact> = asTuple3(details)[2];
+if (last !== boxed) throw new Error("mixed product changed a host value");
+
 if (false) {
+  // @ts-expect-error The second component remains a boolean.
+  const misplaced: number = replay;
+  void misplaced;
+  // @ts-expect-error The packer requires exactly three fields.
+  fromTuple3([index, replay]);
+  // @ts-expect-error A pair has no third component.
+  asTuple3(contact);
   // @ts-expect-error A closed alias takes no host binding argument.
   const unnecessary: Contact<Bindings> = contact;
   // @ts-expect-error This alias reaches a host binding through HostContact.

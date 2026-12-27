@@ -12,7 +12,7 @@ out="$scratch/workdir/out/swift"
 swiftc -module-name Collision -module-cache-path "$scratch/cache" \
   -emit-module -emit-module-path "$scratch/Collision.swiftmodule" \
   -emit-library -static -o "$scratch/libCollision.a" \
-  "$out/pkg.swift" "$out/host.swift" "$out/shapes.swift" "$out/ffi.swift" "$out/kio_runtime.swift"
+  "$out/API.swift" "$out/HostRequirements.swift" "$out/Values.swift" "$out/Implementation.swift" "$out/KioRuntime.swift"
 swiftc -module-cache-path "$scratch/cache" -I "$scratch" -L "$scratch" -lCollision \
   host/driver.swift -o "$scratch/driver"
 "$scratch/driver"

@@ -7,3 +7,17 @@ pub type { Name: Text }
 pub type Older[T] = T & Name;
 
 pub type Newer[T] = Name & T;
+
+pub type { Head: Text; Tail: Text; As_tuple3: Text }
+
+pub type Ends = Head & Tail;
+
+pub type Method = As_tuple3 & Tail;
+
+pub type Triple[T] = T & T & T;
+
+pub type { Batch[T]: T; Label: Text }
+
+pub type Labels[T] = Batch[T & Label];
+
+pub type Tagged[T] = Label & T;

@@ -2,6 +2,11 @@ mod api;
 
 host fn apply(callback: [T] T -> T);
 
+host fn submit()(first: [A] A -> A)(second: .);
+
 pub fn call() {
   apply(.[T](value: T) { value });
+  submit()(.[T](value: T) { value })();
 }
+
+pub fn relay(item: [T] T -> T) -> [T] T -> T { item }

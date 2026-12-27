@@ -173,8 +173,8 @@ precondition(package.left.apply({ value in LeftShared(integerLiteral: value.raw 
 precondition(package.right.keep(42).raw == 42)
 precondition(package.right.literal().raw == 42)
 let duplicated = package.right.duplicate(43)
-precondition(duplicated._0.raw == 43)
-precondition(duplicated._1.raw == 43)
+precondition(duplicated.head.raw == 43)
+precondition(duplicated.tail.raw == 43)
 
 precondition(package.main.roundtripText("borrowed").raw == "borrowed")
 precondition(package.main.roundtripTextLiteral().raw == "direct literal")
@@ -185,12 +185,12 @@ precondition(package.main.applyText(
 ).raw == "direct callback")
 
 let pair = package.main.pair("pair", TokenValue(raw: 8))
-precondition(pair._0.raw == "pair")
-precondition(pair._1 == TokenValue(raw: 8))
+precondition(pair.head.raw == "pair")
+precondition(pair.tail == TokenValue(raw: 8))
 let bundled = Api.Bundle(pair)
 let unbundled = bundled.value
-precondition(unbundled._0.raw == "pair")
-precondition(unbundled._1 == TokenValue(raw: 8))
+precondition(unbundled.head.raw == "pair")
+precondition(unbundled.tail == TokenValue(raw: 8))
 _ = Api.AB(pair)
 _ = Api.A(pair)
 

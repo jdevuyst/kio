@@ -45,8 +45,8 @@ In an ARM64 macOS `hygiene/kio-rs` run with automatic scheduling, the
 two largest individual Rust compiler footprints were 6,466 and 3,724
 MiB. They were observed separately. The sum estimates the demand if
 their peaks coincide. Resident size alone missed compressed pages.
-Reserve about 10 GiB for this pair when choosing Cargo parallelism
-for the optimized test build. The check reached the integration tests
+Coincident peaks would require about 10 GiB for this pair alone.
+The check reached the integration tests
 and exposed a separate failure in virtual project validation. These
 memory observations establish neither a passing check nor a time saving.
 
@@ -121,8 +121,8 @@ checks its digest and queries its version.
 | Default | 1.262, 1.246, 1.246, 1.255 |
 | Optimized SHA-256 | 0.107, 0.085, 0.085, 0.085 |
 
-Keep the development override local to this dependency. These timings
-cover an existing manager, excluding compilation and network access.
+Only `sha2` used the higher optimization level. These timings cover an
+existing manager and exclude compilation and network access.
 
 ## Hashing rendered packages
 

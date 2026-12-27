@@ -6,6 +6,8 @@ struct Store;
 
 impl Host for Store {
     type Text = String;
+
+    fn submit(&self, _value: contacts::ffi::env::contacts::submit::Second) {}
 }
 
 #[allow(deprecated)]

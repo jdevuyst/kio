@@ -17,7 +17,7 @@ if pyright --project pyrightconfig.json negative.py >negative.log 2>&1; then
   exit 1
 fi
 grep -Fq 'Cannot access attribute "payload"' negative.log || { cat negative.log >&2; exit 1; }
-for line in 3 4 5 6 7 8 9; do
+for line in 3 4 5 6 7 8 9 10 11; do
   grep -Eq "negative.py:${line}:[0-9]+ - error:" negative.log || { cat negative.log >&2; exit 1; }
 done
 PYTHONPATH=../workdir/out/python/src python3 consumer.py

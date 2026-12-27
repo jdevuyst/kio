@@ -85,27 +85,6 @@ fn java_site_support_origin(site: PreparedBoundaryCallableSite<'_>) -> BoundaryF
     }
 }
 
-fn join_java_support_origin(
-    current: BoundaryFacadeSupportOrigin,
-    incoming: BoundaryFacadeSupportOrigin,
-) -> BoundaryFacadeSupportOrigin {
-    match (current, incoming) {
-        (BoundaryFacadeSupportOrigin::Live, _) | (_, BoundaryFacadeSupportOrigin::Live) => {
-            BoundaryFacadeSupportOrigin::Live
-        }
-        (
-            BoundaryFacadeSupportOrigin::Retained {
-                removed_at_version: left,
-            },
-            BoundaryFacadeSupportOrigin::Retained {
-                removed_at_version: right,
-            },
-        ) => BoundaryFacadeSupportOrigin::Retained {
-            removed_at_version: left.min(right),
-        },
-    }
-}
-
 fn push_java_deprecation(out: &mut String, origin: BoundaryFacadeSupportOrigin, indent: &str) {
     if let Some(removed_at) = origin.removed_at_version() {
         let note = java_deprecation_note(removed_at);
@@ -239,7 +218,7 @@ pub(crate) fn lower_package_with_history(
     let ir_json = serde_json::to_string(&ir)
         .map_err(|e| EmitError::internal(format!("cannot encode Java IR: {e}")))?;
     let aliases = prepared
-        .public_aliases(package, None)
+        .public_aliases(package, sig.map(|(_, replayed)| replayed))
         .map_err(|error| EmitError::internal(error.to_string()))?;
     let rows = rows::prepare(&aliases, &prepared);
     let inventory = callback_inventory(&prepared, &rows)?;
@@ -265,8 +244,14 @@ pub(crate) fn lower_package_with_history(
         &ir_json,
     )?;
     let host_java = render_host_interface(namespace, &handle, &prepared, &mut shapes, &host_names)?;
-    let shapes_java =
-        render_shapes_java(namespace, &shapes, &prepared, ir.body_value_plans(), &rows)?;
+    let shapes_java = render_shapes_java(
+        namespace,
+        &shapes,
+        &prepared,
+        ir.body_value_plans(),
+        &rows,
+        &prepared.product_view_widths(&aliases),
+    )?;
     let runtime_java = render_runtime(namespace, &shapes.names);
 
     Ok(JavaPackage {
@@ -297,7 +282,6 @@ fn callback_inventory(
                 site.plan(),
                 site.presentation(),
                 site.nominals(),
-                &site.presentation().helper_parameter_labels(),
             )
             .map_err(EmitError::internal)?;
     }
@@ -415,14 +399,11 @@ impl<'a> JavaParameters<'a> {
         } else {
             parameters.source_names =
                 site.presentation()
-                    .native_parameter_names(true, "p", |name| {
-                        let name = host_name_core(name);
-                        (crate::backends::namespace::java_member_identifier_ok(&name)
-                            && !matches!(
-                                name.as_str(),
-                                "java" | "var" | "yield" | "record" | "sealed" | "permits"
-                            ))
-                        .then_some(name)
+                    .escaped_parameter_names("p", host_name_core, |name| {
+                        // Restricted type names such as "record" are usable
+                        // value parameters. Keep the JDK qualifier available.
+                        name != "java"
+                            && crate::backends::namespace::java_member_identifier_ok(name)
                     });
         }
         parameters
@@ -1021,6 +1002,12 @@ enum JavaFfiDirection {
     Out,
 }
 
+// Only the prepared Java type may select the index. Keep it explicit
+// even where the enclosing Java invocation could infer a wider type.
+fn indexed_boundary_value(ty: &str, expression: &str) -> String {
+    format!("KioRuntime.<{ty}>boundaryValue({expression})")
+}
+
 fn convert_prepared_use(
     site: PreparedBoundaryCallableSite<'_>,
     id: FacadeUseId,
@@ -1040,7 +1027,17 @@ fn convert_prepared_use(
                 binders,
                 shapes,
             )?;
-            Ok(format!("(({ty}) {expression})"))
+            Ok(if ty == "java.lang.Object" {
+                expression.to_owned()
+            } else if ty.contains('<')
+                || shapes.live_root_type_parameters().contains(&ty)
+                || binders.values().any(|bound| *bound == ty)
+            {
+                indexed_boundary_value(&ty, expression)
+            } else {
+                // Concrete non-generic carriers retain a checked class cast.
+                format!("(({ty}) {expression})")
+            })
         }
     }
 }
@@ -1339,19 +1336,24 @@ fn render_handle(
     let root_inference = if root_parameters.is_empty() { "" } else { "<>" };
     let handle_type = java_applied_type(handle, &root_parameters);
     let host_type = java_applied_type(&format!("{handle}Host"), &root_parameters);
+    let calls_host = host_names.owners.values().any(|owner| owner.callable);
+    let requires_host = calls_host || shapes.has_live_host_binding();
     let mut out = String::new();
-    out.push_str("// Generated by kio - do not edit by hand.\n");
+    out.push_str("// Generated by Kio — do not edit by hand.\n");
     out.push_str(&format!("package {namespace};\n\n"));
-    out.push_str(&format!(
-        "/**\n * The package handle: the typed facade over the kio package\n * `{handle}` was built from. Obtain one from {{@link #create}}; exports\n * are reached through the namespace fields\n * (see `specs/backends/java.md` § Package API).\n */\n"
-    ));
+    out.push_str("/**\n");
+    if requires_host {
+        writeln!(out, " * Implement {{@link {namespace}.{handle}Host}} in your application and pass it to {{@link #create({namespace}.{handle}Host)}}.").unwrap();
+    } else {
+        out.push_str(" * Call {@link #create()} to start using this package. No host implementation is required.\n");
+    }
+    if !tree.children.is_empty() {
+        writeln!(out, " * Follow the module fields to the functions you can call. See {{@link {namespace}.Shapes}} for value types.").unwrap();
+    }
+    out.push_str(" */\n");
     out.push_str(&format!(
         "public final class {handle}{root_declaration} {{\n"
     ));
-    out.push_str("  private static final java.lang.String KIO_IR_JSON = buildKioIrJson();\n\n");
-    out.push_str("  private static java.lang.String buildKioIrJson() {\n");
-    out.push_str(&java_chunked_string_builder(ir_json));
-    out.push_str("  }\n\n");
 
     // Namespace fields (root children).
     for seg in tree.children.keys() {
@@ -1361,7 +1363,7 @@ fn render_handle(
             .class(std::slice::from_ref(&selector))
             .reference(&root_parameters);
         out.push_str(&format!(
-            "  public final {} {field};\n",
+            "  /** Access exported calls under {{@code {seg}}}. */\n  public final {} {field};\n",
             java_applied_type(&class, &root_parameters)
         ));
     }
@@ -1386,19 +1388,19 @@ fn render_handle(
     out.push_str("  }\n\n");
 
     // Factory.
+    if calls_host {
+        out.push_str("  /** Create an independent instance. The factory reads each required provider once. */\n");
+    } else {
+        out.push_str(
+            "  /** Create an independent instance. No provider methods are required. */\n",
+        );
+    }
     out.push_str(&format!(
-        "  /** Instantiate the package against `host` (§ Loading protocol). */\n  public static {root_declaration} {handle_type} create({host_type} host) {{\n    return new {handle}{root_inference}(KioRuntime.createPackage(KIO_IR_JSON, __hostRecord(host)));\n  }}\n\n"
+        "  public static {root_declaration} {handle_type} create({host_type} host) {{\n    return new {handle}{root_inference}(KioRuntime.createPackage(KIO_IR_JSON, __hostRecord(host)));\n  }}\n\n"
     ));
-    let has_live_host_function = prepared.sites().any(|site| {
-        matches!(
-            site.site().owner(),
-            BoundaryFacadeSiteOwner::HostFunction { .. }
-        ) && matches!(site.origin(), PreparedBoundaryCallableOriginRef::Live(_))
-    });
-    let has_live_host_binding = shapes.has_live_host_binding();
-    if !has_live_host_function && !has_live_host_binding {
+    if !requires_host {
         out.push_str(&format!(
-            "  /** The package declares no host contract, so a host-less instantiation exists. */\n  public static {root_declaration} {handle_type} create() {{\n    return new {handle}{root_inference}(KioRuntime.createPackage(KIO_IR_JSON, new KioRuntime.KioObject()));\n  }}\n\n"
+            "  /** Create an independent instance without a host. */\n  public static {root_declaration} {handle_type} create() {{\n    return new {handle}{root_inference}(KioRuntime.createPackage(KIO_IR_JSON, new KioRuntime.KioObject()));\n  }}\n\n"
         ));
     }
 
@@ -1419,6 +1421,11 @@ fn render_handle(
         path.pop();
     }
     out.push_str(&detached);
+
+    out.push_str("  private static final java.lang.String KIO_IR_JSON = buildKioIrJson();\n\n");
+    out.push_str("  private static java.lang.String buildKioIrJson() {\n");
+    out.push_str(&java_chunked_string_builder(ir_json));
+    out.push_str("  }\n\n");
 
     // Host adapter.
     out.push_str(&render_host_adapter(handle, prepared, shapes, host_names)?);
@@ -1690,9 +1697,10 @@ fn render_ns_class(
     out.push_str(&format!(
         "  public static final class {class}{root_declaration} {{\n"
     ));
-    for (_seg, selector, child_class) in &child_decls {
+    for (seg, selector, child_class) in &child_decls {
         out.push_str(&format!(
-            "    public final {} {};\n",
+            "    /** Access exported calls under {{@code {}/{seg}}}. */\n    public final {} {};\n",
+            module_owner(path),
             java_applied_type(child_class, root_parameters),
             facade_names.field(path, selector)
         ));
@@ -1766,12 +1774,7 @@ fn render_ns_class(
         let args = pack_prepared_callable_arguments(shapes, site, &converted)?;
         let call = format!("__fn_{method}.call({})", args.join(", "));
         out.push('\n');
-        push_doc(
-            out,
-            crate::backends::boundary_docs::callable(shapes.package(), site),
-            None,
-            "    ",
-        );
+        push_callable_doc(out, shapes, site, &parameters, "    ");
         if f.ret_java == "void" {
             out.push_str(&format!(
                 "    public {method_prefix}void {method}({}) {{\n      {call};\n    }}\n",
@@ -2166,16 +2169,48 @@ fn render_host_interface(
     let root_parameters = shapes.live_root_type_parameters().to_vec();
     let root_declaration = java_generic_declaration(&root_parameters);
     let root_use = java_generic_use(&root_parameters);
-    let mut out = format!(
-        "// Generated by kio - do not edit by hand.\npackage {namespace};\n\npublic interface {handle}Host{root_declaration} {{\n"
-    );
+    let mut out =
+        format!("// Generated by Kio — do not edit by hand.\npackage {namespace};\n\n/**\n");
+    let calls_host = host_names.owners.values().any(|owner| owner.callable);
+    if calls_host || shapes.has_live_host_binding() {
+        writeln!(out, " * Implement this interface in your application and pass it to {{@link {namespace}.{handle}#create({namespace}.{handle}Host)}}.").unwrap();
+        if calls_host {
+            out.push_str(" * Return a provider from each required getter. The host can implement compatible provider interfaces itself.\n");
+        } else {
+            out.push_str(
+                " * An empty implementation is enough. No provider methods are required.\n",
+            );
+        }
+    } else {
+        writeln!(
+            out,
+            " * No host implementation is required. Call {{@link {namespace}.{handle}#create()}}."
+        )
+        .unwrap();
+    }
+    for binding in shapes.host_bindings() {
+        if let Some(parameter) = binding.type_parameter() {
+            writeln!(
+                out,
+                " * @param <{parameter}> Java type for {{@code {}.{}}}",
+                binding.name.module_segments().join("/"),
+                binding.name.name()
+            )
+            .unwrap();
+        }
+    }
+    writeln!(
+        out,
+        " */\npublic interface {handle}Host{root_declaration} {{"
+    )
+    .unwrap();
     for (path, owner) in &host_names.owners {
         let indent = if owner.has_provider() { "    " } else { "  " };
         if owner.has_provider() {
             let ty = host_names.name("type", path, "");
             let getter = host_names.name("getter", path, "");
             if owner.callable {
-                out.push_str(&format!("  {ty}{root_use} {getter}();\n"));
+                writeln!(out, "  /** Return the operations for {{@code {path}}}. The factory calls this getter once. */\n  {ty}{root_use} {getter}();\n  /** Implement the operations for {{@code {path}}} and return the provider from {{@link {namespace}.{handle}Host#{getter}()}}. */").unwrap();
             } else {
                 out.push_str(&format!("  /** Retained for source compatibility; this owner is not acquired. */\n  @java.lang.Deprecated\n  default {ty}{root_use} {getter}() {{ throw new java.lang.IllegalStateException(\"host owner {path} was removed\"); }}\n"));
             }
@@ -2203,7 +2238,7 @@ fn render_host_interface(
             if let Some(removed_at) = binding.retained_at {
                 out.push_str(&format!("{indent}/** Host type `{qualified}` was removed at contract v{removed_at}. */\n{indent}@java.lang.Deprecated\n{indent}default {public_type} {from_kio}({body_type} value) {{ throw new java.lang.IllegalStateException(\"host type {qualified} was removed at contract v{removed_at}\"); }}\n{indent}@java.lang.Deprecated\n{indent}default {body_type} {to_kio}({public_type} value) {{ throw new java.lang.IllegalStateException(\"host type {qualified} was removed at contract v{removed_at}\"); }}\n"));
             } else {
-                out.push_str(&format!("{indent}/** Convert the Kio role value for `{qualified}` to its selected host type. */\n{indent}{public_type} {from_kio}({body_type} value);\n{indent}/** Convert the selected host value for `{qualified}` to its Kio role value. */\n{indent}{body_type} {to_kio}({public_type} value);\n"));
+                out.push_str(&format!("{indent}/** Convert the Kio role value for {{@code {qualified}}} to its selected host type. */\n{indent}{public_type} {from_kio}({body_type} value);\n{indent}/** Convert the selected host value for {{@code {qualified}}} to its Kio role value. */\n{indent}{body_type} {to_kio}({public_type} value);\n"));
             }
         }
         for id in &owner.sites {
@@ -2219,15 +2254,10 @@ fn render_host_interface(
             } else {
                 format!("{method_generics} ")
             };
-            let decls = JavaParameters::head(site, shapes, &callable.param_javas)
-                .declarations(&callable.param_javas, "p")?;
+            let parameters = JavaParameters::head(site, shapes, &callable.param_javas);
+            let decls = parameters.declarations(&callable.param_javas, "p")?;
             let member = host_names.name("fn", path, name);
-            push_doc(
-                &mut out,
-                crate::backends::boundary_docs::callable(shapes.package(), site),
-                None,
-                indent,
-            );
+            push_callable_doc(&mut out, shapes, site, &parameters, indent);
             match site.origin() {
                 PreparedBoundaryCallableOriginRef::Live(_) => out.push_str(&format!(
                     "{indent}{method_prefix}{ret} {member}({});\n",
@@ -2289,10 +2319,8 @@ fn render_host_adapter(
         let from_name = host_names.name("from", &owner, binding.name.name());
         let to_name = host_names.name("to", &owner, binding.name.name());
         let from = from_kio(role_type, "__a[0]");
-        let to = to_kio(
-            role_type,
-            &format!("{receiver}.{to_name}(({native_type}) __a[0])"),
-        );
+        let native = indexed_boundary_value(&native_type, "__a[0]");
+        let to = to_kio(role_type, &format!("{receiver}.{to_name}({native})"));
         out.push_str(&format!(
             "    __fromRole.set(\"{key}\", (KioRuntime.KioFn) __a -> {receiver}.{from_name}({from}));\n    __toRole.set(\"{key}\", (KioRuntime.KioFn) __a -> {to});\n"
         ));
@@ -2402,9 +2430,10 @@ fn render_shapes_java(
     prepared: &PreparedBoundaryCallableSites,
     body_plans: &[ValuePlan],
     rows: &[rows::Row<'_>],
+    widths: &BTreeMap<usize, BoundaryFacadeSupportOrigin>,
 ) -> Result<String, EmitError> {
     let mut out = String::new();
-    out.push_str("// Generated by kio - do not edit by hand.\n");
+    out.push_str("// Generated by Kio — do not edit by hand.\n");
     out.push_str(&format!("package {namespace};\n\n"));
     let runtime = if shapes.names.runtime_shadowed() {
         // The top-level alias resolves the package runtime outside the source holder's scope.
@@ -2414,7 +2443,7 @@ fn render_shapes_java(
         "KioRuntime"
     };
     out.push_str(
-        "/**\n * Boundary carriers and source-named product views\n * (see `specs/backends/java.md` § FFI surface).\n */\n",
+        "/** Types for the values your application passes to and receives from the package. */\n",
     );
     out.push_str("public final class Shapes {\n  private Shapes() {}\n");
     for site in prepared.sites() {
@@ -2428,7 +2457,7 @@ fn render_shapes_java(
             );
         }
     }
-    render_canonical_value_support(&mut out, &shapes.names);
+    render_canonical_value_support(&mut out, &shapes.names, widths)?;
     render_prepared_forall_interfaces(&mut out, prepared, shapes, body_plans, rows)?;
     render_body_stage_factories(&mut out, body_plans, shapes, runtime)?;
     let mut nominals = JavaNominalTree::default();
@@ -2570,7 +2599,7 @@ fn render_prepared_forall_interfaces(
         .values()
         .filter(|(identity, _, _)| shapes.callbacks.contains_key(identity))
         .map(|(_, _, origin)| *origin)
-        .reduce(join_java_support_origin);
+        .reduce(BoundaryFacadeSupportOrigin::join);
     for public in [false, true] {
         if public {
             let Some(origin) = public_origin else {
@@ -2724,7 +2753,7 @@ fn register_java_forall_interface(
                 "distinct prepared Java forall interfaces collide at bounded name `{name}`"
             )));
         }
-        *previous_origin = join_java_support_origin(*previous_origin, origin);
+        *previous_origin = previous_origin.join(origin);
     } else {
         interfaces.insert(name, (identity, declaration, origin));
     }
@@ -2882,11 +2911,34 @@ fn render_java_support_template(
     output
 }
 
-fn render_canonical_value_support(out: &mut String, names: &super::naming::JavaNominalNames) {
+fn render_canonical_value_support(
+    out: &mut String,
+    names: &super::naming::JavaNominalNames,
+    widths: &BTreeMap<usize, BoundaryFacadeSupportOrigin>,
+) -> Result<(), EmitError> {
+    let unit = names.support("Unit");
+    let product = names.support("Product");
+    writeln!(
+        out,
+        "  /** The canonical unit value. */\n  public record {unit}() {{}}\n"
+    )
+    .unwrap();
+    out.push_str("  /** The first field and the remaining value of a Kio product.");
+    if let Some((width, _)) = widths
+        .range(3..)
+        .find(|(_, origin)| origin.removed_at_version().is_none())
+    {
+        write!(out, "\n   * Use {{@code {product}.asTuple{width}(value)}} to read {width} fields together\n   * and {{@code {product}.of(...)}} to build a product from its fields.").unwrap();
+    }
+    writeln!(
+        out,
+        " */\n  public record {product}<L, R>(L left, R right) {{"
+    )
+    .unwrap();
+    rows::render_tuple_views(out, product, widths)?;
+    out.push_str("  }\n\n");
     out.push_str(&render_java_support_template(
-        "  /** The canonical unit value. */\n  public record @kio(Unit)() {}\n\n\
-         \x20 public record @kio(Product)<L, R>(L left, R right) {}\n\n\
-         \x20 public sealed interface @kio(Sum)<L, R> permits @kio(Left), @kio(Right) {}\n\
+        "  public sealed interface @kio(Sum)<L, R> permits @kio(Left), @kio(Right) {}\n\
          \x20 public record @kio(Left)<L, R>(L value) implements @kio(Sum)<L, R> {}\n\
          \x20 public record @kio(Right)<L, R>(R value) implements @kio(Sum)<L, R> {}\n\n\
          \x20 @java.lang.FunctionalInterface\n  public interface @kio(Fn1)<A, R> { R apply(A value); }\n\n\
@@ -2904,6 +2956,7 @@ fn render_canonical_value_support(out: &mut String, names: &super::naming::JavaN
          \x20   return applicationPayload((@kio(Apply1)<?, ?>) value, identity);\n  }\n",
         names,
     ));
+    Ok(())
 }
 
 fn java_binary_product_type(types: &[String], product: &str) -> Result<String, EmitError> {
@@ -2961,10 +3014,7 @@ impl JavaNominalTree {
                     path.join("."),
                 )));
             }
-            node.origin = Some(
-                node.origin
-                    .map_or(origin, |current| join_java_support_origin(current, origin)),
-            );
+            node.origin = Some(node.origin.map_or(origin, |current| current.join(origin)));
         }
         if let Some(existing) = &node.declaration {
             return Err(EmitError::internal(format!(
@@ -3466,6 +3516,64 @@ fn render_prepared_newtype_carriers(
     Ok(())
 }
 
+fn push_callable_doc(
+    out: &mut String,
+    shapes: &JavaShapes<'_>,
+    site: PreparedBoundaryCallableSite<'_>,
+    parameters: &JavaParameters<'_>,
+    indent: &str,
+) {
+    if site.retained().is_some() {
+        return;
+    }
+    let mut notes = Vec::new();
+    for (source, java) in site
+        .presentation()
+        .parameter_labels()
+        .zip(&parameters.source_names)
+    {
+        if let Some(source) = source
+            && host_name_core(source) != *java
+        {
+            notes.push(format!(
+                "The Kio parameter <code>{source}</code> is <code>{java}</code> in Java."
+            ));
+        }
+    }
+    if let Some(width) = site
+        .plan()
+        .returned_product_width()
+        .filter(|&width| width >= 3)
+    {
+        let product = shapes.names.support("Product");
+        if matches!(
+            site.site().owner(),
+            BoundaryFacadeSiteOwner::HostFunction { .. }
+        ) {
+            notes.push(format!(
+                "Build the result with <code>Shapes.{product}.of(...)</code>."
+            ));
+            if width > JAVA_INSTANCE_REFERENCE_SLOT_LIMIT + 1 {
+                notes.push(
+                    "Pass the first 254 values individually and the rest as one product."
+                        .to_owned(),
+                );
+            }
+        } else {
+            notes.push(format!(
+                "Read the {width} fields with <code>Shapes.{product}.asTuple{width}(result)</code>."
+            ));
+        }
+    }
+    let note = (!notes.is_empty()).then(|| format!("<p>{}</p>", notes.join(" ")));
+    push_doc(
+        out,
+        crate::backends::boundary_docs::callable(shapes.package(), site),
+        note.as_deref(),
+        indent,
+    );
+}
+
 fn push_nominal_doc(
     out: &mut String,
     doc: Option<&crate::ast::DocComment>,
@@ -3510,7 +3618,7 @@ fn push_doc(
 
 fn render_runtime(namespace: &str, names: &super::naming::JavaNominalNames) -> String {
     let mut out = String::new();
-    out.push_str("// Generated by kio - do not edit by hand.\n");
+    out.push_str("// Generated by Kio — do not edit by hand.\n");
     out.push_str(&format!("package {namespace};\n\n"));
     for name in [
         "Boolean",
@@ -4021,7 +4129,10 @@ fn hidden() -> . { () }"],
                 match direction {
                     JavaFfiDirection::In => assert_eq!(rendered, "produce()"),
                     JavaFfiDirection::Out => {
-                        assert!(rendered.starts_with("((Shapes.Fn1<"), "{rendered}")
+                        assert!(
+                            rendered.starts_with("KioRuntime.<Shapes.Fn1<"),
+                            "{rendered}"
+                        )
                     }
                 }
             }
@@ -4250,7 +4361,7 @@ fn hidden() -> . { () }"],
         assert!(
             converted
                 .iter()
-                .any(|value| value.starts_with("((Shapes.Fn1<Shapes.Product<")),
+                .any(|value| value.starts_with("KioRuntime.<Shapes.Fn1<Shapes.Product<")),
             "{converted:?}"
         );
         for rendered in converted {
@@ -4470,6 +4581,25 @@ fn hidden() -> . { () }"],
             !declaration.split('{').next().unwrap().contains("Object"),
             "{declaration}"
         );
+    }
+
+    #[test]
+    fn unchecked_java_recovery_is_local_to_the_erased_value() {
+        let package = build_package(
+            &[
+                "mod api; host type Flag role(bool); host fn relay[T](value: T) -> T; pub fn keep(value: Flag) -> Flag { relay[Flag](value) }",
+            ],
+            "bridge { api; }",
+        );
+        let emitted = lower_package(&package, "pkg", None).expect("emit Java");
+        let handle = &emitted.handle_java;
+        assert!(!handle.contains("SuppressWarnings"));
+        assert!(handle.contains(".relay(__a[0])"));
+        assert!(handle.contains(".flagToKio(KioRuntime.<Flag>boundaryValue(__a[0]))"));
+        assert!(handle.contains("return KioRuntime.<Flag>boundaryValue(__fn_keep.call(value));"));
+        assert!(emitted.runtime_java.contains(
+            "static <T> T boundaryValue(Object value) {\n    @SuppressWarnings(\"unchecked\")\n    T indexed = (T) value;\n    return indexed;\n  }"
+        ));
     }
 
     #[test]

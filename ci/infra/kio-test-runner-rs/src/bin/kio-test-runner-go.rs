@@ -95,18 +95,17 @@ use runner::{EXIT_RUNTIME_FAILURE, EXIT_USAGE, TestRunner};
 use runner_cache_env::RunnerCacheConfig;
 
 const USAGE: &str = "\
-Usage: kio-test-runner-go [--protocol <name>] [--profile <name>] <output-dir>
+Usage: kio-test-runner-go --package-name <name> [options] <output-dir>
+       kio-test-runner-go --protocol coexist --package-name <first>
+           --package-name <second> [options] <first-dir> <second-dir>
 
 Compile and run the Go package emitted by `kio build go` and report
 the exit code.
 
 Arguments:
-  <output-dir>      Directory containing the emitted Go package
-                    (`pkg.go`, `host.go`, `shapes.go`, `ffi.go`,
-                    `kio_runtime.go`) per `specs/backends/go.md`. The
-                    runner copies the files into a temp build dir
-                    alongside a synthesized driver. Artifact identity
-                    is supplied independently by the corpus harness.
+  <output-dir>      Directory containing the emitted Go package and go.mod.
+                    The driver imports the published module path and uses a
+                    local replacement for the compiled package.
 
 Environment:
   KIO_TEST_RUNNER_BUILD_CACHE_DIR

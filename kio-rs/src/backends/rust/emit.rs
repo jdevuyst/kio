@@ -4,8 +4,7 @@
 //! [`specs/backends/rust.md`](../../../../specs/backends/rust.md):
 //! consumes a `Package<Routed>` (post-recovery + post-resolution-
 //! lowering — see [`crate::pass::structural_recovery`] and
-//! [`crate::pass::route`]) and produces a self-contained Cargo
-//! crate as a [`RustCrate`] (file-name → content map).
+//! [`crate::pass::route`]) and produces the [`RustCrate`] source files.
 //!
 //! ## Scope
 //!
@@ -15,11 +14,6 @@
 //! signatures and exported-fn wrappers retain `KioType` marker generics,
 //! associated constructor applications, and structurally shared higher-rank callables;
 //! erasure is confined to the package body and private carrier storage.
-//!
-//! ## Crate layout
-//!
-//! Per the spec: `Cargo.toml`, `src/lib.rs`, `src/host.rs`, `src/shapes.rs`,
-//! `src/ffi.rs`, and `src/__kio_runtime.rs`.
 //!
 //! ## Routed-phase input
 //!
@@ -54,7 +48,7 @@ use crate::backends::boundary_facade::{
 };
 use crate::backends::product_rebuild::{
     NominalValueRepresentation, ProductRebuildPlan, bound_product_rebuild_plan,
-    render_cached_product_rebuild,
+    render_cached_product_rebuild, whole_product_argument,
 };
 use crate::backends::public_names::{encode_source_identity, host_name_core};
 use crate::backends::reconstruct::{ReconProfile, apply_subst, build_typearg_subst_from_sig};
@@ -209,8 +203,14 @@ fn rust_recursion_limit_for_depth(depth: u128) -> Option<u128> {
     })
 }
 
-fn prepared_rust_recursion_limit(prepared: &PreparedBoundaryCallableSites) -> Option<u128> {
-    rust_recursion_limit_for_depth(prepared_rust_facade_max_depth(prepared))
+fn prepared_rust_recursion_limit(
+    prepared: &PreparedBoundaryCallableSites,
+    widest_tuple: usize,
+) -> Option<u128> {
+    // A public alias can require a tuple impl without any callable using it.
+    rust_recursion_limit_for_depth(
+        prepared_rust_facade_max_depth(prepared).max(widest_tuple as u128),
+    )
 }
 
 fn rust_site_support_origin(site: PreparedBoundaryCallableSite<'_>) -> BoundaryFacadeSupportOrigin {
@@ -224,27 +224,6 @@ fn rust_site_support_origin(site: PreparedBoundaryCallableSite<'_>) -> BoundaryF
     }
 }
 
-fn join_rust_support_origin(
-    current: BoundaryFacadeSupportOrigin,
-    incoming: BoundaryFacadeSupportOrigin,
-) -> BoundaryFacadeSupportOrigin {
-    match (current, incoming) {
-        (BoundaryFacadeSupportOrigin::Live, _) | (_, BoundaryFacadeSupportOrigin::Live) => {
-            BoundaryFacadeSupportOrigin::Live
-        }
-        (
-            BoundaryFacadeSupportOrigin::Retained {
-                removed_at_version: left,
-            },
-            BoundaryFacadeSupportOrigin::Retained {
-                removed_at_version: right,
-            },
-        ) => BoundaryFacadeSupportOrigin::Retained {
-            removed_at_version: left.min(right),
-        },
-    }
-}
-
 fn insert_rust_support_origin<K: Ord>(
     origins: &mut BTreeMap<K, BoundaryFacadeSupportOrigin>,
     key: K,
@@ -252,7 +231,7 @@ fn insert_rust_support_origin<K: Ord>(
 ) {
     origins
         .entry(key)
-        .and_modify(|current| *current = join_rust_support_origin(*current, incoming))
+        .and_modify(|current| *current = current.join(incoming))
         .or_insert(incoming);
 }
 
@@ -270,6 +249,17 @@ fn rust_deprecation_attribute(origin: BoundaryFacadeSupportOrigin) -> Option<Str
             "#[deprecated(note = \"retained only for source compatibility after removal at contract v{removed_at_version}\")]"
         )
     })
+}
+
+/// A removed signature and its implementations can refer to other deprecated
+/// declarations. Limit that permission to the generated item. The public
+/// deprecation still applies to every use in the caller's crate.
+fn rust_retained_dependency_use(origin: BoundaryFacadeSupportOrigin) -> &'static str {
+    if origin.removed_at_version().is_some() {
+        "#[allow(deprecated)]\n"
+    } else {
+        ""
+    }
 }
 
 /// A unrecoverable error during Rust emit. Mirrors [`crate::backends::js::emit::EmitError`]'s
@@ -428,11 +418,8 @@ pub(crate) fn lower_package_with_history(
         }
         None => host_descriptor,
     };
-    let prepared = PreparedBoundaryCallableSites::collect(
-        package,
-        opts.sig.as_ref().map(|(_, replayed)| replayed),
-    )
-    .unwrap_or_else(|error| {
+    let replayed = opts.sig.as_ref().map(|(_, replayed)| replayed);
+    let prepared = PreparedBoundaryCallableSites::collect(package, replayed).unwrap_or_else(|error| {
         unreachable!(
             "post-recovery Rust emission and replay_sig_for_build-validated retained interfaces \
              must produce a valid PreparedBoundaryCallableSites catalog: {error}"
@@ -510,9 +497,20 @@ pub(crate) fn lower_package_with_history(
 
     let cargo_toml = emit_cargo_toml(crate_name, &crate_name.replace('-', "_"));
     let mut shapes_rs = emit_shapes_rs(package, &mut shapes)?;
-    let aliases = prepared.public_aliases(package, None).map_err(|error| {
-        EmitError::unsupported(format!("Rust row alias preparation failed: {error}"))
-    })?;
+    let mut aliases = prepared
+        .public_aliases(package, replayed)
+        .map_err(|error| {
+            EmitError::unsupported(format!("Rust row alias preparation failed: {error}"))
+        })?;
+    // A frozen alias can have a shorter product spine than its application
+    // in a retained host method. Keep the tuple conversions for both widths.
+    let mut widths = prepared.product_view_widths(&aliases);
+    widths.insert(2, BoundaryFacadeSupportOrigin::Live);
+    let widest_tuple = *widths
+        .keys()
+        .next_back()
+        .expect("pairs are always supported");
+    aliases.retain(|_, alias| alias.removed_at_version.is_none());
     let row_aliases = row_views::aliases(&aliases, &prepared);
     let rows = row_views::Display::new(
         package,
@@ -530,7 +528,8 @@ pub(crate) fn lower_package_with_history(
         callable_aliases: Some(&callable_aliases),
         ..facade
     };
-    let host_rs = render_rust_host_trait(package, &host_descriptor, &prepared, facade)?;
+    let (host_rs, host_owners) =
+        render_rust_host_trait(package, &host_descriptor, &prepared, facade)?;
     let mut shape_modules = row_views::Namespace::default();
     let facade_support = render_prepared_facade_support(
         package,
@@ -546,6 +545,9 @@ pub(crate) fn lower_package_with_history(
         }
         shapes_rs.push_str(&facade_support);
     }
+    for width in widths.into_keys() {
+        render_product_tuple_conversions(&mut shapes_rs, width);
+    }
     shapes_rs.push_str(&row_views::render(
         &row_aliases,
         facade,
@@ -556,8 +558,9 @@ pub(crate) fn lower_package_with_history(
     let lib_rs = emit_lib_rs(
         &module_fns,
         &export_block_namespaces,
+        &host_owners,
         package,
-        &prepared,
+        prepared_rust_recursion_limit(&prepared, widest_tuple),
         &shapes,
         facade,
     )?;
@@ -4570,20 +4573,13 @@ impl BodyShapeRegistry {
 
     fn render(&mut self, package: &Package<Routed>) -> Result<String, EmitError> {
         let mut out = String::new();
-        out.push_str("// Generated by kio — do not edit by hand.\n");
+        out.push_str("// Generated by Kio — do not edit by hand.\n");
         if self.shapes.is_empty()
             && self.referenced_newtypes.is_empty()
             && self.prepared_newtypes.is_empty()
         {
             return Ok(out);
         }
-        // Sum shapes carry `!`-typed slots when the source
-        // sum includes `!`; the Clone / PartialEq match arms for those
-        // slots are syntactically present but semantically unreachable
-        // (uninhabited), which rustc flags as `unreachable_code`. The
-        // emit is correct — it's just over-explicit — so silence the
-        // warning at file scope.
-        out.push_str("#![allow(unreachable_code)]\n");
         out.push('\n');
         // Body-local shapes and nominal storage are rendered first. Prepared
         // public marker/application algebra, callable traits, member methods,
@@ -4613,7 +4609,7 @@ impl BodyShapeRegistry {
             out.push_str("}\n\n");
         }
         for record in self.shapes.values() {
-            self.render_shape(record, &mut out);
+            Self::render_shape(record, &mut out);
         }
         Ok(out)
     }
@@ -4692,13 +4688,15 @@ impl BodyShapeRegistry {
         let declaration = declarations.join(", ");
         let arguments = arguments.join(", ");
         let name = rust_public_ident(entry.name().name());
+        let dependency = rust_retained_dependency_use(origin);
         out.push_str("#[allow(non_camel_case_types)]\n");
+        out.push_str(dependency);
         push_rust_deprecation(out, origin, "");
         out.push_str(&format!(
             "pub struct {name}<{declaration}>(pub(crate) crate::shapes::KioStoredValue, pub(crate) ::std::marker::PhantomData<{phantom}>);\n"
         ));
         out.push_str(&format!(
-            "impl<{declaration}> ::std::clone::Clone for {name}<{arguments}> {{\n    fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}\n}}\n"
+            "{dependency}impl<{declaration}> ::std::clone::Clone for {name}<{arguments}> {{\n    fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}\n}}\n"
         ));
     }
 
@@ -4937,170 +4935,43 @@ impl BodyShapeRegistry {
         Ok(())
     }
 
-    fn render_shape(&self, record: &ShapeRecord, out: &mut String) {
-        let crate_root = &self.crate_root;
-        let _ = crate_root;
+    fn render_shape(record: &ShapeRecord, out: &mut String) {
         let name = &record.mint_name;
-        // Build the generic header `A, B, …` (decl with bounds) and
-        // the use-site list `A, B, …`. Tparam slots need `Clone` (and
-        // only `Clone`) — the body emitter clones each path-bound
-        // value to dodge Rust's borrow restrictions, and `PartialEq`
-        // would force the generic-param flow path (closures, fn
-        // pointers) to be `PartialEq` too, which they aren't. The
-        // Clone impl below is hand-written; the PartialEq impl is
-        // guarded by a `where` clause so the per-slot bound only fires
-        // when the slot is actually instantiated.
-        //
-        // A structural shape carries no host param: its body never
-        // names `H::Foo`. Every leaf is a positional `_T<N>`
-        // placeholder filled at the use site, so an exact host type
-        // reaches `H::Array` at the *use site* as an ordinary slot
-        // argument, never inside the shape. `H` enters only at `H::Foo`
-        // host leaves (passed as slot args), not inside the shape
-        // itself. The `'static` the surrounding `Rc<dyn Any>` /
-        // `Rc<dyn Fn>` storage needs comes from the slot tparams'
-        // `Clone + 'static`.
-        let tparam_names: Vec<String> = (0..record.tparam_count).map(shape_tparam_name).collect();
-        // Generic clauses. A zero-tparam shape is fully monomorphic:
-        // emit `struct Foo { … }` / `impl Clone for Foo`, never
-        // `Foo<>` and never `impl<>` (`impl<>` is a hard rustc error).
-        // `generics_decl` / `generics_use` are the `<…>` clause
-        // including angle brackets, empty when there are no tparams;
-        // `impl_decl` is the `impl<…>` clause, bare `impl` when empty.
-        let (generics_decl, generics_use, impl_decl) = if tparam_names.is_empty() {
-            (String::new(), String::new(), "impl".to_owned())
-        } else {
-            let decl_parts: Vec<String> = tparam_names
-                .iter()
-                .map(|n| format!("{n}: Clone + 'static"))
-                .collect();
-            (
-                format!("<{}>", decl_parts.join(", ")),
-                format!("<{}>", tparam_names.join(", ")),
-                format!("impl<{}>", decl_parts.join(", ")),
-            )
-        };
-        let partial_eq_where = if tparam_names.is_empty() {
+        let generics = if record.tparam_count == 0 {
             String::new()
         } else {
-            let parts: Vec<String> = tparam_names
-                .iter()
-                .map(|n| format!("{n}: PartialEq"))
-                .collect();
-            format!(" where {}", parts.join(", "))
+            let parameters = (0..record.tparam_count)
+                .map(|n| format!("{}: Clone + 'static", shape_tparam_name(n)))
+                .collect::<Vec<_>>();
+            format!("<{}>", parameters.join(", "))
         };
-
+        out.push_str(&format!("/// `{}`\n", record.canonical));
+        out.push_str("#[allow(non_camel_case_types)]\n");
+        // Deriving keeps PartialEq conditional on the payloads and handles
+        // uninhabited fields without evaluating their projections by value.
+        if record.slot_types.iter().any(|ty| ty.contains("dyn Fn")) {
+            out.push_str("#[derive(Clone)]\n");
+        } else {
+            out.push_str("#[derive(Clone, PartialEq)]\n");
+        }
         match record.kind {
             ShapeKind::Product => {
-                out.push_str(&format!("/// `{}`\n", record.canonical));
-                out.push_str("#[allow(non_camel_case_types)]\n");
-                out.push_str(&format!("pub(crate) struct {name}{generics_decl} {{\n"));
+                out.push_str(&format!("pub(crate) struct {name}{generics} {{\n"));
                 for (key, ty) in record.slot_keys.iter().zip(&record.slot_types) {
-                    let ty_substituted = substitute_tparam_names(ty);
-                    out.push_str(&format!("    pub(crate) {key}: {ty_substituted},\n"));
+                    let ty = substitute_tparam_names(ty);
+                    out.push_str(&format!("    pub(crate) {key}: {ty},\n"));
                 }
-                out.push_str("}\n");
-                let clone_fields: Vec<String> = record
-                    .slot_keys
-                    .iter()
-                    .map(|k| format!("{k}: self.{k}.clone()"))
-                    .collect();
-                out.push_str(&format!(
-                    "{impl_decl} Clone for {name}{generics_use} {{\n    \
-                         fn clone(&self) -> Self {{ Self {{ {} }} }}\n\
-                     }}\n",
-                    clone_fields.join(", ")
-                ));
-                // Skip the PartialEq impl when any slot type holds a
-                // `dyn Fn` trait-object (closures aren't PartialEq).
-                // Shape values with fn fields don't participate in
-                // structural equality — the kio-level semantics for
-                // fn-valued slots match this.
-                let has_fn_slot = record.slot_types.iter().any(|t| t.contains("dyn Fn"));
-                if !has_fn_slot {
-                    let eq_fields: Vec<String> = record
-                        .slot_keys
-                        .iter()
-                        .map(|k| format!("self.{k} == other.{k}"))
-                        .collect();
-                    let eq_body = if eq_fields.is_empty() {
-                        "true".to_owned()
-                    } else {
-                        eq_fields.join(" && ")
-                    };
-                    out.push_str(&format!(
-                        "{impl_decl} PartialEq for {name}{generics_use}{partial_eq_where} {{\n    \
-                             fn eq(&self, other: &Self) -> bool {{ {eq_body} }}\n\
-                         }}\n"
-                    ));
-                }
-                // No `Eq` impl: shapes carrying float-role slots
-                // can't satisfy `Eq` because IEEE floats don't (NaN
-                // != NaN). `PartialEq` alone matches the language's
-                // semantics; the host trait's `Eq` bound was
-                // dropped accordingly for float roles, so shapes
-                // never need to satisfy it either.
-                out.push('\n');
             }
             ShapeKind::Sum => {
-                out.push_str(&format!("/// `{}`\n", record.canonical));
-                out.push_str("#[allow(non_camel_case_types)]\n");
-                out.push_str(&format!("pub(crate) enum {name}{generics_decl} {{\n"));
-                // Variant labels are newtype-derived (a label-bearing
-                // arm inherits the newtype's name, lowercased-first), so
-                // a newtype named `Box`/`Match`/`Loop`/… yields a label
-                // that is a Rust keyword. The convert-side (and every
-                // other consumer of these keys) already escapes them;
-                // the declaration and its Clone/PartialEq impls must too,
-                // or the emitted `enum Sum_… { box(…) }` is a syntax error.
+                out.push_str(&format!("pub(crate) enum {name}{generics} {{\n"));
                 for (key, ty) in record.slot_keys.iter().zip(&record.slot_types) {
                     let key = escape_rust_keyword(key);
-                    let ty_substituted = substitute_tparam_names(ty);
-                    out.push_str(&format!("    {key}({ty_substituted}),\n"));
+                    let ty = substitute_tparam_names(ty);
+                    out.push_str(&format!("    {key}({ty}),\n"));
                 }
-                out.push_str("}\n");
-                let clone_arms: Vec<String> = record
-                    .slot_keys
-                    .iter()
-                    .map(|k| {
-                        let k = escape_rust_keyword(k);
-                        format!("Self::{k}(x) => Self::{k}(x.clone())")
-                    })
-                    .collect();
-                let clone_body = if clone_arms.is_empty() {
-                    "match *self {}".to_owned()
-                } else {
-                    format!("match self {{ {} }}", clone_arms.join(", "))
-                };
-                out.push_str(&format!(
-                    "{impl_decl} Clone for {name}{generics_use} {{\n    \
-                         fn clone(&self) -> Self {{ {clone_body} }}\n\
-                     }}\n"
-                ));
-                let eq_arms: Vec<String> = record
-                    .slot_keys
-                    .iter()
-                    .map(|k| {
-                        let k = escape_rust_keyword(k);
-                        format!("(Self::{k}(a), Self::{k}(b)) => a == b")
-                    })
-                    .collect();
-                let eq_body = if eq_arms.is_empty() {
-                    "match (self, other) {}".to_owned()
-                } else {
-                    format!(
-                        "match (self, other) {{ {}, _ => false }}",
-                        eq_arms.join(", "),
-                    )
-                };
-                out.push_str(&format!(
-                    "{impl_decl} PartialEq for {name}{generics_use}{partial_eq_where} {{\n    \
-                         fn eq(&self, other: &Self) -> bool {{ {eq_body} }}\n\
-                     }}\n"
-                ));
-                out.push('\n');
             }
         }
+        out.push_str("}\n\n");
     }
 }
 
@@ -5805,6 +5676,70 @@ impl<'a> PreparedRustConverter<'a> {
         self.convert(cursor, expression, FfiDir::In)
     }
 
+    /// A method item checks the full native signature and keeps the receiver
+    /// and every earlier argument live in a partially applied host function.
+    fn host_call(
+        &self,
+        callable: &PreparedRustCallable,
+        name: &str,
+        module_path: &str,
+        receiver: &str,
+        arguments: &[String],
+        bindings: &str,
+    ) -> Result<String, EmitError> {
+        let root = self.crate_root();
+        let returned = callable.returned;
+        let method = format!(
+            "<{RUST_HOST_PARAMETER} as {}>::{}{}",
+            rust_host_owner(module_path),
+            rust_public_ident(name),
+            prepared_host_method_turbofish(self.site, callable, root),
+        );
+        let has_bottom = host_signature_mentions_bottom(self.site);
+        let action = if has_bottom && !arguments.is_empty() {
+            // Only the typed conversions are delayed. Direct source operands
+            // have already been evaluated and bound in order. An explicit
+            // return type prevents ! coercion from hiding a wrong method.
+            let mut conversions = arguments
+                .iter()
+                .map(|arg| format!("|| {arg}"))
+                .collect::<Vec<_>>();
+            for slot in self.site.bottom_parameters().filter(|slot| slot.width == 1) {
+                conversions[slot.parameter] =
+                    format!("|| -> ! {{ {} }}", arguments[slot.parameter]);
+            }
+            format!(
+                "{root}::__kio_host_call{}({method}, {receiver}.as_ref(), {})",
+                arguments.len(),
+                conversions.join(", ")
+            )
+        } else {
+            format!(
+                "{method}({receiver}.as_ref(){}{})",
+                if arguments.is_empty() { "" } else { ", " },
+                arguments.join(", ")
+            )
+        };
+        let action = if bindings.is_empty() {
+            action
+        } else {
+            format!("{{ {bindings} {action} }}")
+        };
+        let result = PreparedRustUseCursor::root(self.site, returned);
+        if has_bottom
+            && matches!(
+                self.site.plan().facade().use_at(returned),
+                FacadeUse::Bottom { .. } | FacadeUse::Product { .. } | FacadeUse::Sum { .. }
+            )
+        {
+            let marker = self.render(&result, PreparedRustTypePosition::Marker)?;
+            return Ok(format!(
+                "{root}::__kio_runtime::from_host(<{marker} as {root}::shapes::KioType>::into_stored, || {action})"
+            ));
+        }
+        self.convert(&result, &action, FfiDir::In)
+    }
+
     fn convert(
         &self,
         cursor: &PreparedRustUseCursor<'a>,
@@ -6062,37 +5997,6 @@ fn prepared_public_product_slot(expression: &str, offset: usize, width: usize) -
     slot
 }
 
-fn pack_prepared_public_source_arguments(
-    layout: &CallableValueStageLayout,
-    facade_values: &[String],
-    crate_root: &str,
-) -> Result<Vec<String>, EmitError> {
-    let mut source = Vec::with_capacity(layout.source_param_count());
-    for parameter in layout.source_params() {
-        let range = parameter.facade_slots();
-        let values = &facade_values[range.clone()];
-        source.push(match parameter.adapter() {
-            CallableSourceParamAdapter::UnitValue => "()".to_owned(),
-            CallableSourceParamAdapter::Identity => values
-                .first()
-                .cloned()
-                .unwrap_or_else(|| unreachable!("an identity source adapter has no slot")),
-            CallableSourceParamAdapter::RightNest => {
-                let mut nested = values
-                    .last()
-                    .cloned()
-                    .unwrap_or_else(|| unreachable!("a product source adapter has no slots"));
-                for value in values[..values.len() - 1].iter().rev() {
-                    nested =
-                        format!("{crate_root}::shapes::Product {{ _0: {value}, _1: {nested} }}");
-                }
-                nested
-            }
-        });
-    }
-    Ok(source)
-}
-
 fn unpack_prepared_public_source_arguments<'a>(
     converter: &PreparedRustConverter<'a>,
     cursor: &PreparedRustUseCursor<'a>,
@@ -6101,15 +6005,17 @@ fn unpack_prepared_public_source_arguments<'a>(
     source_expressions: &[String],
     direction: FfiDir,
 ) -> Result<Vec<String>, EmitError> {
-    if source_expressions.len() != layout.source_param_count() {
+    if source_expressions.len() != layout.public_parameter_count() {
         unreachable!("a prepared public source argument count drifted");
     }
     let mut facade = Vec::with_capacity(layout.facade_slot_count());
-    for (source_index, parameter) in layout.source_params().iter().enumerate() {
+    for (source_index, parameter) in layout.public_params().iter().enumerate() {
         let range = parameter.facade_slots();
         let source = &source_expressions[source_index];
         match parameter.adapter() {
-            CallableSourceParamAdapter::UnitValue => {}
+            CallableSourceParamAdapter::UnitValue => {
+                unreachable!("a nullary host stage has no public argument")
+            }
             CallableSourceParamAdapter::Identity => {
                 let slot = slots[range.start];
                 let cursor = cursor.child(slot);
@@ -6133,8 +6039,33 @@ fn unpack_prepared_public_source_arguments<'a>(
 }
 
 fn rust_parameter_names(site: PreparedBoundaryCallableSite<'_>) -> Vec<String> {
+    // Reserve the identifier before adding raw syntax. Rust treats
+    // `r#unsafe_` and `unsafe_` as the same binding.
     site.presentation()
-        .native_parameter_names(false, "arg", |name| Some(rust_public_ident(name)))
+        .escaped_parameter_names("arg", str::to_owned, |_| true)
+        .iter()
+        .map(|name| escape_rust_keyword(name))
+        .collect()
+}
+
+/// At a native entry all arguments have already been evaluated. Eliminate
+/// the uninhabited input directly, without building a package or storing it.
+fn native_bottom_body(site: PreparedBoundaryCallableSite<'_>) -> Option<String> {
+    let slot = site.bottom_parameters().next()?;
+    let names = rust_parameter_names(site);
+    let mut body = String::new();
+    for (index, name) in names.iter().enumerate() {
+        if index != slot.parameter {
+            body.push_str(&format!("let _ = &{name}; "));
+        }
+    }
+    let name = &names[slot.parameter];
+    let value = if slot.width == 1 {
+        name.clone()
+    } else {
+        prepared_public_product_slot(name, slot.offset, slot.width)
+    };
+    Some(format!("{body}match {value} {{}}"))
 }
 
 fn render_prepared_callable_source_parameters(
@@ -6157,7 +6088,7 @@ fn render_prepared_callable_source_parameters(
         match (semantic, presentation) {
             (BoundaryCallableHeadStage::Type { .. }, CallableExecutionStage::Type { .. }) => {}
             (BoundaryCallableHeadStage::Value { slots }, CallableExecutionStage::Value(layout)) => {
-                for (index, source) in layout.source_params().iter().enumerate() {
+                for (index, source) in layout.public_params().iter().enumerate() {
                     let context = PreparedRustUseRenderContext {
                         owner: PreparedRustUseOwner::Callable(site),
                         plan: site.plan().facade(),
@@ -6196,7 +6127,7 @@ fn unpack_prepared_callable_public_arguments<'a>(
         match (semantic, presentation) {
             (BoundaryCallableHeadStage::Type { .. }, CallableExecutionStage::Type { .. }) => {}
             (BoundaryCallableHeadStage::Value { slots }, CallableExecutionStage::Value(layout)) => {
-                let end = source_index + layout.source_param_count();
+                let end = source_index + layout.public_parameter_count();
                 let expressions = &names[source_index..end];
                 let cursor = PreparedRustUseCursor::root(
                     site,
@@ -6241,51 +6172,85 @@ fn adapt_prepared_body_to_public_arguments<'a>(
     if slots.len() != layout.facade_slot_count() || body_values.len() != layout.body_abi_arity() {
         unreachable!("a prepared Rust body/source stage lost its paired layout");
     }
-    let mut body_index = 0usize;
-    let mut facade_values = Vec::with_capacity(layout.facade_slot_count());
-    for source in layout.source_params() {
-        let range = source.facade_slots();
+    if layout.public_params().is_empty() {
+        return Ok(Vec::new());
+    }
+    assert_eq!(layout.public_parameter_count(), body_values.len());
+    layout.public_params().iter().zip(body_values).map(|(source, body)| {
         match source.adapter() {
-            CallableSourceParamAdapter::UnitValue => body_index += 1,
-            CallableSourceParamAdapter::Identity => {
-                let body = &body_values[body_index];
-                body_index += 1;
-                let slot = slots[range.start];
-                facade_values.push(converter.convert(
-                    &PreparedRustUseCursor::root(site, slot),
-                    &format!("({body}).clone()"),
-                    FfiDir::Out,
-                )?);
-            }
+            CallableSourceParamAdapter::UnitValue => unreachable!("a nullary host stage has no public argument"),
+            CallableSourceParamAdapter::Identity => converter.convert(
+                &PreparedRustUseCursor::root(site, slots[source.facade_slots().start]),
+                &format!("({body}).clone()"),
+                FfiDir::Out,
+            ),
             CallableSourceParamAdapter::RightNest => {
-                let body = &body_values[body_index];
-                body_index += 1;
-                for (offset, slot) in slots[range.clone()].iter().enumerate() {
-                    let erased = format!(
-                        "{}::__kio_runtime::product_slot(({body}).clone(), {offset}, {})",
-                        converter.crate_root(),
-                        range.len(),
-                    );
-                    facade_values.push(converter.convert(
-                        &PreparedRustUseCursor::root(site, *slot),
-                        &erased,
-                        FfiDir::Out,
-                    )?);
-                }
+                // One grouped source argument already has the nested product
+                // representation. Decode it as a whole, including any ! field.
+                let context = PreparedRustUseRenderContext {
+                    owner: PreparedRustUseOwner::Callable(site),
+                    plan: site.plan().facade(),
+                    scope: &converter.scope,
+                    shapes: converter.shapes,
+                    type_ctx: converter.ctx,
+                };
+                let marker = render_prepared_source_marker(context, slots, source, None)?;
+                let root = converter.crate_root();
+                Ok(format!("<{marker} as {root}::shapes::KioType>::unpack_value({root}::shapes::KioStoredValue::from_raw(({body}).clone()).assume_type())"))
             }
         }
+    }).collect()
+}
+
+/// A nested product or sum can have no native Rust values. Use typed
+/// forwarding for every signature mentioning !, including callable and
+/// alternative positions where the method remains fully usable.
+fn host_signature_mentions_bottom(site: PreparedBoundaryCallableSite<'_>) -> bool {
+    site.plan()
+        .facade()
+        .uses()
+        .iter()
+        .any(|use_| matches!(use_, FacadeUse::Bottom { .. }))
+}
+
+/// Keep argument conversion and dispatch together under Rust generics.
+fn render_host_call_adapters(prepared: &PreparedBoundaryCallableSites, out: &mut String) {
+    let arities = prepared
+        .sites()
+        .filter(|site| {
+            matches!(
+                site.site().owner(),
+                BoundaryFacadeSiteOwner::HostFunction { .. }
+            ) && site.execution().is_some()
+                && host_signature_mentions_bottom(*site)
+        })
+        .map(|site| site.presentation().parameter_labels().count())
+        .filter(|arity| *arity != 0)
+        .collect::<BTreeSet<_>>();
+    for arity in arities {
+        let types = (0..arity)
+            .map(|i| format!("A{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let params = (0..arity)
+            .map(|i| format!("arg{i}: impl FnOnce() -> A{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let values = (0..arity)
+            .map(|i| format!("arg{i}()"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!(
+            "fn __kio_host_call{arity}<H, R, {types}>(method: fn(&H, {types}) -> R, host: &H, {params}) -> R {{\n    method(host, {values})\n}}\n\n"
+        ));
     }
-    if body_index != body_values.len() || facade_values.len() != layout.facade_slot_count() {
-        unreachable!("a prepared Rust body/source adapter did not consume its exact stage");
-    }
-    pack_prepared_public_source_arguments(layout, &facade_values, converter.crate_root())
 }
 
 // ---- emit -----------------------------------------------------------------
 
 pub(crate) fn emit_cargo_toml(package_name: &str, crate_name: &str) -> String {
     format!(
-        "# Generated by kio — do not edit by hand.\n\
+        "# Generated by Kio — do not edit by hand.\n\
          [package]\n\
          name = \"{package_name}\"\n\
          version = \"0.0.0\"\n\
@@ -6302,21 +6267,27 @@ pub(crate) fn emit_cargo_toml(package_name: &str, crate_name: &str) -> String {
 fn emit_lib_rs(
     module_fns: &[ModuleFn<'_>],
     export_block_namespaces: &ExportBlockNamespaceTree,
+    host_owners: &BTreeSet<String>,
     package: &Package<Routed>,
-    prepared: &PreparedBoundaryCallableSites,
+    recursion_limit: Option<u128>,
     shapes: &BodyShapeRegistry,
     facade: PreparedRustRenderContext<'_>,
 ) -> Result<String, EmitError> {
+    let prepared = facade.prepared;
     let mut out = String::new();
-    out.push_str("// Generated by kio — do not edit by hand.\n");
-    if let Some(limit) = prepared_rust_recursion_limit(prepared) {
+    out.push_str("// Generated by Kio — do not edit by hand.\n");
+    let has_modules = !export_block_namespaces.children.is_empty();
+    if has_modules {
+        out.push_str("//! Start with [`create`], then call the exported functions through the [`Package`] fields.\n");
+    } else {
+        out.push_str("//! See [`shapes`] for public types and [`create`] for host requirements.\n");
+    }
+    if let Some(limit) = recursion_limit {
         out.push_str(&format!("#![recursion_limit = \"{limit}\"]\n"));
     }
     // Suppress lints that the generated code routinely trips
-    // without any real bug. `unused_variables` covers `fn`
-    // parameters that the exported body drops (e.g.,
-    // `fn drop_atom(s: String) -> . { () }`) — emit-side
-    // analysis to elide the param name would be over-engineering.
+    // without any real bug. `unused_variables` covers local bindings
+    // whose values the source body drops.
     // `unused_assignments` and `unused_braces` cover expression
     // templates that can become redundant after structural
     // recovery. `dead_code` covers module-level pub fns that are not
@@ -6334,36 +6305,26 @@ fn emit_lib_rs(
     out.push_str("#![allow(non_camel_case_types)]\n");
     // Generated type and internal identity frames can contain capitals.
     out.push_str("#![allow(non_snake_case)]\n");
-    // The `__absurd__` lowering emits `{ let _ = <arg>; unreachable!() }`
-    // so the kio-bottom-typed argument's side effects fire (a
-    // env `fn exit(p0: Int) -> !` call must actually run). When the
-    // argument's compiled Rust type happens to be `!` itself —
-    // e.g. the runner inlines `std::process::exit(...)` as the
-    // body of the host's `exit` method — rustc warns the trailing
-    // `unreachable!()` is unreachable. The warning is correct but
-    // irrelevant: the emit can't know at compile time whether
-    // the host method's body diverges. Suppress crate-wide so the
-    // harness's stderr-diff stays clean.
-    out.push_str("#![allow(unreachable_code)]\n");
-    out.push_str("pub mod host;\n");
-    out.push_str("pub mod shapes;\n");
-    // Exact boundary type aliases are grouped by their source owner and member.
-    out.push_str("pub mod ffi;\n");
-    // The runtime-support file. Always declared at the root
-    // crate; the per-variant emit calls into
-    // `crate::__kio_runtime::as_any` / `::from_any` for the
-    // erased-body box / recover (closure wraps are inlined as
-    // `Rc::new(...)` at the use site). Content lives in
-    // `src/__kio_runtime.rs`, written verbatim by
-    // `build.rs::write_rust_crate`. See
-    // `kio-rs/src/backends/rust/runtime.rs`.
+    out.push_str("/// Traits for the host context passed to [`create`].\npub mod host;\n");
+    out.push_str(
+        "/// Values shared with the host, including [`shapes::Product`].\npub mod shapes;\n",
+    );
+    out.push_str("/// Argument and result types for host functions (`env`) and exports (`exp`).\npub mod ffi;\n");
     out.push_str(&format!("mod {};\n", super::RUNTIME_SUPPORT_MODULE));
     out.push('\n');
+    render_host_call_adapters(prepared, &mut out);
     let namespace_structs =
         render_export_block_namespace_structs(package, export_block_namespaces, prepared, facade)?;
 
     out.push_str(&namespace_structs);
-    out.push_str("/// Owns the host implementation and exposes the package's exported modules.\n");
+    if has_modules {
+        out.push_str(
+            "/// Call exported functions through the module fields returned by [`create`].\n",
+        );
+        out.push_str("/// Clones and module handles share the same host instance.\n");
+    } else {
+        out.push_str("/// Clones of the handle returned by [`create`] share its host instance.\n");
+    }
     // Module functions converted into closures capture a cloned handle.
     out.push_str("#[derive(Clone)]\n");
     out.push_str(&format!(
@@ -6386,7 +6347,20 @@ fn emit_lib_rs(
     ));
     out.push_str("}\n");
     out.push('\n');
-    out.push_str("/// Instantiates the package against a host implementation.\n");
+    if host_owners.is_empty() {
+        out.push_str(
+            "/// Call `create(())` to use this package. It needs no host types or functions.\n",
+        );
+    } else {
+        out.push_str(
+            "/// Implement these traits on a single type and pass an instance to `create`:\n///\n",
+        );
+        for owner in host_owners {
+            let path = rust_host_owner(owner);
+            out.push_str(&format!("/// - `{}`\n", path.trim_start_matches("crate::")));
+        }
+        out.push_str("///\n/// [`host::Host`] is implemented automatically for that type.\n");
+    }
     out.push_str(&format!(
         "pub fn create<{RUST_HOST_PARAMETER}: host::Host>(host: {RUST_HOST_PARAMETER}) -> Package<{RUST_HOST_PARAMETER}> {{\n"
     ));
@@ -6625,6 +6599,7 @@ fn render_export_block_namespace_struct(
                 unreachable!("Rust export namespace contains a non-export prepared site")
             };
             let module_path = site.site().module_segments().join("/");
+            out.push('\n');
             push_doc(out, boundary_docs::callable(package, site), "    ");
             emit_prepared_module_fn_public_method(
                 PublicMethodCtx {
@@ -6763,7 +6738,6 @@ fn emit_prepared_module_fn_public_method(
 
     let parameter_declarations =
         render_prepared_callable_source_parameters(site, &callable, shapes, TypeCtx::Shape)?;
-    let converted_values = unpack_prepared_callable_public_arguments(site, &callable, &converter)?;
     let returned = render_prepared_public_value(
         PreparedRustUseRenderContext {
             owner: PreparedRustUseOwner::Callable(site),
@@ -6805,13 +6779,25 @@ fn emit_prepared_module_fn_public_method(
                 .join(", ")
         )
     };
-    out.push('\n');
+    if let FacadeUse::Product { args, .. } = plan.use_at(callable.returned)
+        && args.len() > 2
+    {
+        out.push_str(&format!(
+            "    ///\n    /// Unpack with a {}-element tuple pattern using `result.into()`, or borrow with `(&result).into()`.\n",
+            args.len()
+        ));
+    }
     out.push_str(&format!(
         "    pub fn {}{generic_declaration}(&self{parameters}){return_clause} {{\n",
         rust_public_ident(ctx.public_name)
     ));
+    if let Some(body) = native_bottom_body(site) {
+        out.push_str(&format!("        {body}\n    }}\n"));
+        return Ok(());
+    }
     out.push_str(ctx.prelude);
 
+    let converted_values = unpack_prepared_callable_public_arguments(site, &callable, &converter)?;
     let mangled = mangle_module_fn(ctx.module_path, ctx.public_name);
     let mut current = None::<String>;
     let mut next_slot = 0usize;
@@ -6911,12 +6897,6 @@ fn emit_internal_fn_method(
     let (first, later) = runtime_groups
         .split_first()
         .expect("every signature has a runtime stage");
-    let params = erased_parameters(first);
-    let separator = if first.is_empty() { "" } else { ", " };
-    out.push_str(&format!(
-        "    fn {}(&self{separator}{params}) -> ::std::rc::Rc<dyn ::std::any::Any> {{\n",
-        escape_rust_keyword(name)
-    ));
     let mut emit = BodyEmitter {
         package: context.package,
         prepared: context.facade.prepared,
@@ -6964,6 +6944,12 @@ fn emit_internal_fn_method(
     if multi_group {
         body_out = format!("{{ let __pkg = self.clone(); {body_out} }}");
     }
+    let params = erased_parameters(first, &emit.free_locals);
+    let separator = if first.is_empty() { "" } else { ", " };
+    out.push_str(&format!(
+        "    fn {}(&self{separator}{params}) -> ::std::rc::Rc<dyn ::std::any::Any> {{\n",
+        escape_rust_keyword(name)
+    ));
     out.push_str(&format!("        {body_out}\n"));
     out.push_str("    }\n");
     Ok(())
@@ -7203,14 +7189,16 @@ impl ReconProfile for RustTypeRecon<'_, '_> {
     }
 }
 
-fn erased_parameters(group: &[&str]) -> String {
+fn erased_parameters(group: &[&str], free: &BTreeSet<String>) -> String {
     group
         .iter()
         .map(|name| {
-            format!(
-                "{}: ::std::rc::Rc<dyn ::std::any::Any>",
+            let binding = if free.contains(*name) {
                 escape_rust_keyword(name)
-            )
+            } else {
+                "_".to_owned()
+            };
+            format!("{binding}: ::std::rc::Rc<dyn ::std::any::Any>")
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -7225,6 +7213,7 @@ fn erased_closure(
     package: &str,
     root: &str,
 ) -> String {
+    let params = erased_parameters(group, free);
     for name in group {
         free.remove(*name);
     }
@@ -7233,7 +7222,6 @@ fn erased_closure(
         let id = escape_rust_keyword(name);
         prelude.push_str(&format!("let {id} = {id}.clone(); "));
     }
-    let params = erased_parameters(group);
     let fn_ty = rc_fn_type(group.len());
     format!(
         "{{ {prelude}let __f: {fn_ty} = ::std::rc::Rc::new(move |{params}| -> ::std::rc::Rc<dyn ::std::any::Any> {{ {body} }}); {root}::__kio_runtime::as_any(__f) }}"
@@ -7339,35 +7327,8 @@ fn sig_all_value_param_types(sig: &crate::ast::Signature<Routed>) -> Vec<Option<
     out
 }
 
-/// The signature of the closure literal a fn-valued expression
-/// ultimately evaluates to, peeling transparent wrappers (a bare
-/// `FnExpr`, a host- / module-fn value ref, a `let`/`Seq` tail, a
-/// nullary IIFE, an identity-style single-arg call, a newtype
-/// ctor/proj). A fn value that does not reduce to a visible closure
-/// literal yields `None`. Mirrors the Go backend.
 fn underlying_fn_expr_sig(e: &Expr<Routed>) -> Option<&crate::ast::Signature<Routed>> {
-    match e {
-        Expr::FnExpr { sig, .. } => Some(sig),
-        Expr::LowHostFnValueRef { sig, .. } | Expr::LowModuleFnValueRef { sig, .. } => Some(sig),
-        Expr::Let { body, .. } | Expr::Seq { body, .. } => underlying_fn_expr_sig(body),
-        Expr::LowTypeApplication { callee, .. } => underlying_fn_expr_sig(callee),
-        Expr::LowClosureCall { args, .. } if args.is_empty() => None,
-        Expr::LowIndirectCall { callee, args, .. } if args.is_empty() => {
-            if let Expr::FnExpr { body, .. } = callee.as_ref() {
-                underlying_fn_expr_sig(body)
-            } else {
-                None
-            }
-        }
-        Expr::LowModuleCall { args, .. } | Expr::LowQualifiedModuleCall { args, .. }
-            if args.len() == 1 =>
-        {
-            underlying_fn_expr_sig(&args[0])
-        }
-        Expr::LowNewtypeCtor { payload, .. } => underlying_fn_expr_sig(payload),
-        Expr::LowNewtypeProj { target, .. } => underlying_fn_expr_sig(target),
-        _ => None,
-    }
+    crate::backends::reconstruct::callback_signature(e, NominalValueRepresentation::Erased)
 }
 
 /// Peel leading `Type::Forall` binders.
@@ -7876,11 +7837,11 @@ impl<'a> BodyEmitter<'a> {
                 ..
             } => self.emit_low_cps_projector_apply(receiver, continuation, continuation_ty),
             Expr::LowAbsurdCall { value_arg, .. } => {
-                // Evaluate the bottom-typed argument for its host effects
-                // (e.g. an `exit(n) -> !` call must run), then `unreachable`
-                // — the value can never be returned (the type is `!`).
                 let arg = self.emit_expr(value_arg)?;
-                Ok(format!("{{ let _ = {arg}; unreachable!() }}"))
+                Ok(format!(
+                    "{}::__kio_runtime::absurd({arg})",
+                    self.crate_root()
+                ))
             }
         }
     }
@@ -7989,16 +7950,32 @@ impl<'a> BodyEmitter<'a> {
         args: &[Expr<Routed>],
         param_tys: &[Option<Type<Routed>>],
     ) -> Result<String, EmitError> {
+        let reader = if let Some(source) = whole_product_argument(args) {
+            let source = self.emit_expr(source)?;
+            Some(self.product_reader(&source, args.len(), &args[0]))
+        } else {
+            None
+        };
         let mut emitted = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
-            let rendered = self.emit_expr(a)?;
+            let rendered = match reader {
+                Some(_) => format!("__read({i})"),
+                None => self.emit_expr(a)?,
+            };
             let rendered = match param_tys.get(i).and_then(|t| t.as_ref()) {
                 Some(ty) => self.adapt_fn_value_for_type(rendered, a, ty)?,
                 None => rendered,
             };
             emitted.push(rendered);
         }
-        Ok(rust_value_call(self.crate_root(), callee, &emitted))
+        if let Some(reader) = reader {
+            let call = rust_value_call(self.crate_root(), "__selected", &emitted);
+            Ok(format!(
+                "{{ let (__selected, __read) = ({callee}, {reader}); {call} }}"
+            ))
+        } else {
+            Ok(rust_value_call(self.crate_root(), callee, &emitted))
+        }
     }
 
     /// Adapt a fn-valued expression `rendered` (source `source`) to the
@@ -8075,13 +8052,17 @@ impl<'a> BodyEmitter<'a> {
         plan: &ProductRebuildPlan,
     ) -> Result<String, EmitError> {
         let product_crate_root = self.crate_root().to_owned();
-        let wrap_crate_root = product_crate_root.clone();
-        // Cached projections read the source directly instead of visiting
-        // its individual reference expressions.
-        self.free_locals.insert(plan.source.clone());
+        let source = self.local_value(&plan.source);
+        let first = plan
+            .slots
+            .iter()
+            .position(Option::is_some)
+            .expect("a cached product has projected slots");
+        let reader = self.product_reader(&source, plan.source_arity, items[first]);
+        let read = self.fresh_name("read");
         render_cached_product_rebuild(
             plan,
-            |slot| format!("__slots[{slot}].clone()"),
+            |slot| format!("{read}({slot})"),
             |i| {
                 let item = items[i];
                 let v = self.emit_expr(item)?;
@@ -8102,12 +8083,7 @@ impl<'a> BodyEmitter<'a> {
                 }
                 acc
             },
-            |source, source_arity, product| {
-                let source = escape_rust_keyword(source);
-                format!(
-                    "{{ let __slots = {wrap_crate_root}::__kio_runtime::product_slots({source}.clone(), {source_arity}); {product} }}"
-                )
-            },
+            |_, _, product| format!("{{ let {read} = {reader}; {product} }}"),
         )
     }
 
@@ -8152,6 +8128,24 @@ impl<'a> BodyEmitter<'a> {
             rendered.push(emit_item(self, i)?);
         }
         Ok(self.emit_product_from_rendered(&rendered))
+    }
+
+    /// Every projection in a plan reads the same routed local in one
+    /// scope. Its type determines the same native marker as a single read.
+    fn product_reader(&self, source: &str, arity: usize, projection: &Expr<Routed>) -> String {
+        let (Expr::EnrichedProject { target_ty, .. } | Expr::EnrichedFieldGet { target_ty, .. }) =
+            projection
+        else {
+            unreachable!("a planned slot must be a product projection")
+        };
+        let root = self.crate_root();
+        if let Some(marker) = self.concrete_native_marker(target_ty) {
+            format!("{root}::__kio_runtime::product_reader::<{marker}>({source}, {arity})")
+        } else {
+            format!(
+                "{{ let __slots = {root}::__kio_runtime::product_slots({source}, {arity}); move |i: usize| __slots[i].clone() }}"
+            )
+        }
     }
 
     /// Project slot `index` (of `arity`) from a nested-binary product.
@@ -8342,7 +8336,7 @@ impl<'a> BodyEmitter<'a> {
                         &params,
                     )?);
                     private_offset += private_arity;
-                    public_count += layout.source_param_count();
+                    public_count += layout.public_parameter_count();
                     facade_count += layout.facade_slot_count();
                     stages.push(params);
                 }
@@ -8355,24 +8349,8 @@ impl<'a> BodyEmitter<'a> {
             );
         }
 
-        let method = format!(
-            "{}{}",
-            rust_public_ident(name),
-            prepared_host_method_turbofish(site, &callable, self.crate_root())
-        );
-        let call = format!(
-            "<{} as {}>::{}(__host.as_ref(){}{})",
-            RUST_HOST_PARAMETER,
-            rust_host_owner(module_path),
-            method,
-            if host_arguments.is_empty() { "" } else { ", " },
-            host_arguments.join(", ")
-        );
-        let mut acc = converter.convert(
-            &PreparedRustUseCursor::root(site, callable.returned),
-            &call,
-            FfiDir::In,
-        )?;
+        let mut acc =
+            converter.host_call(&callable, name, module_path, "__host", &host_arguments, "")?;
         for (stage_index, params) in stages.iter().enumerate().rev() {
             let declarations = params
                 .iter()
@@ -8534,37 +8512,20 @@ impl<'a> BodyEmitter<'a> {
             unreachable!("a direct prepared host call did not consume its exact facade plan");
         }
 
-        let turbofish = prepared_host_method_turbofish(site, &callable, self.crate_root());
-        let method = format!("{}{turbofish}", rust_public_ident(name));
         let receiver = format!("{}.__host", self.self_ref_str());
-        let call = format!(
-            "<{} as {}>::{}({}.as_ref(){}{})",
-            RUST_HOST_PARAMETER,
-            rust_host_owner(module_path),
-            method,
-            receiver,
-            if public_arguments.is_empty() {
-                ""
-            } else {
-                ", "
-            },
-            public_arguments.join(", ")
-        );
-        let call = if erased_arguments.is_empty() {
-            call
-        } else {
-            let bindings = erased_arguments
-                .iter()
-                .zip(&bound_arguments)
-                .map(|(value, binding)| format!("let {binding} = {value};"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            format!("{{ {bindings} {call} }}")
-        };
-        converter.convert(
-            &PreparedRustUseCursor::root(site, callable.returned),
-            &call,
-            FfiDir::In,
+        let bindings = erased_arguments
+            .iter()
+            .zip(&bound_arguments)
+            .map(|(value, binding)| format!("let {binding} = {value};"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        converter.host_call(
+            &callable,
+            name,
+            module_path,
+            &receiver,
+            &public_arguments,
+            &bindings,
         )
     }
 
@@ -8824,6 +8785,60 @@ fn emit_shapes_rs(
     shapes.render(package)
 }
 
+/// The tuple width fixes the end of the view even when the last element is
+/// itself a product. The same pattern moves fields from an owned product
+/// and borrows them from a shared reference.
+fn render_product_tuple_conversions(out: &mut String, width: usize) {
+    let mut product = String::new();
+    let mut pattern = String::new();
+    let mut parameters = Vec::new();
+    let mut types = Vec::new();
+    let mut references = Vec::new();
+    let mut bindings = Vec::new();
+    for index in 0..width {
+        let ty = shape_tparam_name(index);
+        let binding = format!("v{index}");
+        if index + 1 == width {
+            product.push_str(&ty);
+            pattern.push_str(&binding);
+        } else {
+            product.push_str(&format!("Product<{ty}, "));
+            pattern.push_str(&format!("Product {{ _0: {binding}, _1: "));
+        }
+        parameters.push(format!("{ty}: Clone + 'static"));
+        references.push(format!("&'a {ty}"));
+        types.push(ty);
+        bindings.push(binding);
+    }
+    product.push_str(&">".repeat(width - 1));
+    pattern.push_str(&" }".repeat(width - 1));
+    let parameters = parameters.join(", ");
+    let tuple = format!("({})", types.join(", "));
+    let borrowed = format!("({})", references.join(", "));
+    let values = format!("({})", bindings.join(", "));
+    out.push_str(&format!(
+        "
+impl<{parameters}> ::std::convert::From<{tuple}> for {product} {{
+    fn from({values}: {tuple}) -> Self {{
+        {pattern}
+    }}
+}}
+
+impl<{parameters}> ::std::convert::From<{product}> for {tuple} {{
+    fn from({pattern}: {product}) -> Self {{
+        {values}
+    }}
+}}
+
+impl<'a, {parameters}> ::std::convert::From<&'a {product}> for {borrowed} {{
+    fn from({pattern}: &'a {product}) -> Self {{
+        {values}
+    }}
+}}
+"
+    ));
+}
+
 fn render_rust_marker_core() -> &'static str {
     r#"pub use crate::__kio_runtime::KioStoredValue;
 
@@ -9003,9 +9018,15 @@ impl<A: KioType> KioValue<A> {
     }
 }
 
+/// Use `.into()` to move fields into a tuple or convert a tuple back.
+/// Borrow with `let (first, rest) = (&value).into();` to keep using the product.
+/// The tuple pattern selects how many fields to unpack. Any remaining fields
+/// stay together in the last element.
 #[derive(Clone, PartialEq)]
 pub struct Product<A: Clone + 'static, B: Clone + 'static> {
+    /// First field.
     pub _0: A,
+    /// Remaining value, itself a product when there are more than two fields.
     pub _1: B,
 }
 
@@ -9133,6 +9154,7 @@ fn render_rust_type_constructor_support(
     arity: usize,
     origin: BoundaryFacadeSupportOrigin,
 ) -> String {
+    let dependency = rust_retained_dependency_use(origin);
     let arguments = (0..arity)
         .map(|index| format!("KioArg_{index}"))
         .collect::<Vec<_>>();
@@ -9145,7 +9167,7 @@ fn render_rust_type_constructor_support(
         .map(|attribute| format!("{attribute}\n"))
         .unwrap_or_default();
     let mut out = format!(
-        "#[allow(non_camel_case_types)]\n{deprecation}/// A source type constructor. Its selected marker's codec preserves stored values under substitution.\npub trait KioTypeConstructor{arity}: Clone + 'static {{\n    type Apply<{declarations}>: KioType;\n}}\n\n#[derive(Clone)]\npub(crate) struct __KioErasedTypeConstructor{arity};\nimpl KioTypeConstructor{arity} for __KioErasedTypeConstructor{arity} {{\n    type Apply<{declarations}> = __KioErasedType;\n}}\n"
+        "#[allow(non_camel_case_types)]\n{deprecation}/// A source type constructor. Its selected marker's codec preserves stored values under substitution.\npub trait KioTypeConstructor{arity}: Clone + 'static {{\n    type Apply<{declarations}>: KioType;\n}}\n\n#[derive(Clone)]\npub(crate) struct __KioErasedTypeConstructor{arity};\n{dependency}impl KioTypeConstructor{arity} for __KioErasedTypeConstructor{arity} {{\n    type Apply<{declarations}> = __KioErasedType;\n}}\n"
     );
     if arity > 1 {
         let remaining = arity - 1;
@@ -9156,13 +9178,14 @@ fn render_rust_type_constructor_support(
             .collect::<Vec<_>>()
             .join(", ");
         out.push_str(&format!(
-            "{deprecation}#[derive(Clone)]\npub struct KioBind{arity}<F: KioTypeConstructor{arity}, A: KioType>(::std::marker::PhantomData<fn(F, A) -> (F, A)>);\nimpl<F: KioTypeConstructor{arity}, A: KioType> KioTypeConstructor{remaining} for KioBind{arity}<F, A> {{\n    type Apply<{declarations}> = F::Apply<A, {tail}>;\n}}\n"
+            "{dependency}{deprecation}#[derive(Clone)]\npub struct KioBind{arity}<F: KioTypeConstructor{arity}, A: KioType>(::std::marker::PhantomData<fn(F, A) -> (F, A)>);\n{dependency}impl<F: KioTypeConstructor{arity}, A: KioType> KioTypeConstructor{remaining} for KioBind{arity}<F, A> {{\n    type Apply<{declarations}> = F::Apply<A, {tail}>;\n}}\n"
         ));
     }
     out
 }
 
 fn render_rust_function_support(arity: usize, origin: BoundaryFacadeSupportOrigin) -> String {
+    let dependency = rust_retained_dependency_use(origin);
     let arguments = (0..arity)
         .map(|index| format!("KioArg_{index}"))
         .collect::<Vec<_>>();
@@ -9202,11 +9225,11 @@ fn render_rust_function_support(arity: usize, origin: BoundaryFacadeSupportOrigi
     ::std::marker::PhantomData<fn(KioArg_0, KioResult) -> (KioArg_0, KioResult)>,
 );
 
-impl<{declarations}> Clone for KioFn1<{uses}> {{
+{dependency}impl<{declarations}> Clone for KioFn1<{uses}> {{
     fn clone(&self) -> Self {{ Self(self.0.clone(), ::std::marker::PhantomData) }}
 }}
 
-impl<{declarations}> KioFn1<{uses}> {{
+{dependency}impl<{declarations}> KioFn1<{uses}> {{
     pub fn new(__function: impl Fn(KioArg_0::Facade) -> KioResult::Facade + 'static) -> Self {{
         let erased: ::std::rc::Rc<dyn Fn(::std::rc::Rc<dyn ::std::any::Any>) -> ::std::rc::Rc<dyn ::std::any::Any>> =
             ::std::rc::Rc::new(move |raw| {{
@@ -9222,14 +9245,14 @@ impl<{declarations}> KioFn1<{uses}> {{
     }}
 }}
 
-impl<{declarations}> __kio_type_private::Sealed for KioFn1<{uses}> {{}}
-impl<{declarations}> KioType for KioFn1<{uses}> {{
+{dependency}impl<{declarations}> __kio_type_private::Sealed for KioFn1<{uses}> {{}}
+{dependency}impl<{declarations}> KioType for KioFn1<{uses}> {{
     type Facade = Self;
     fn into_stored(value: Self) -> KioStoredValue {{ value.0 }}
     fn unpack_value(KioValue(value, _): KioValue<Self>) -> Self {{ Self(value, ::std::marker::PhantomData) }}
 }}
 
-{deprecation}pub type KioFunction1<{uses}> = KioFn1<{uses}>;
+{dependency}{deprecation}pub type KioFunction1<{uses}> = KioFn1<{uses}>;
 "#
         );
     }
@@ -9261,13 +9284,13 @@ impl<{declarations}> KioType for KioFn1<{uses}> {{
     format!(
         r#"
 #[allow(non_camel_case_types)]
-{deprecation}pub struct KioFn{arity}<{declarations}>({canonical});
+{dependency}{deprecation}pub struct KioFn{arity}<{declarations}>({canonical});
 
-impl<{declarations}> Clone for KioFn{arity}<{uses}> {{
+{dependency}impl<{declarations}> Clone for KioFn{arity}<{uses}> {{
     fn clone(&self) -> Self {{ Self(self.0.clone()) }}
 }}
 
-impl<{declarations}> KioFn{arity}<{uses}> {{
+{dependency}impl<{declarations}> KioFn{arity}<{uses}> {{
     pub fn new(__function: impl Fn({closure_types}) -> KioResult::Facade + 'static) -> Self {{
         Self(KioFn1::<{domain}, KioResult>::new(move |{pattern}| __function({invoke})))
     }}
@@ -9277,13 +9300,13 @@ impl<{declarations}> KioFn{arity}<{uses}> {{
     }}
 }}
 
-impl<{declarations}> From<KioFn{arity}<{uses}>> for {canonical} {{
+{dependency}impl<{declarations}> From<KioFn{arity}<{uses}>> for {canonical} {{
     fn from(value: KioFn{arity}<{uses}>) -> Self {{ value.0 }}
 }}
-impl<{declarations}> From<{canonical}> for KioFn{arity}<{uses}> {{
+{dependency}impl<{declarations}> From<{canonical}> for KioFn{arity}<{uses}> {{
     fn from(value: {canonical}) -> Self {{ Self(value) }}
 }}
-{deprecation}pub type KioFunction{arity}<{uses}> = {canonical};
+{dependency}{deprecation}pub type KioFunction{arity}<{uses}> = {canonical};
 "#
     )
 }
@@ -9406,7 +9429,7 @@ fn render_prepared_facade_support(
     if let Some(canonical_origin) = function_arities
         .values()
         .copied()
-        .reduce(join_rust_support_origin)
+        .reduce(BoundaryFacadeSupportOrigin::join)
     {
         insert_rust_support_origin(&mut function_arities, 1, canonical_origin);
     }
@@ -9608,6 +9631,7 @@ fn render_prepared_nominal_constructor(
     origin: BoundaryFacadeSupportOrigin,
     shapes: PreparedRustRenderContext<'_>,
 ) -> Result<(), EmitError> {
+    let dependency = rust_retained_dependency_use(origin);
     let host_type = newtype_path.is_none();
     let nullary_host = host_type && parameters.is_empty();
     let exact_marker = newtype_path.unwrap_or_else(|| {
@@ -9646,7 +9670,7 @@ fn render_prepared_nominal_constructor(
         ));
     }
     out.push_str(&format!(
-        "impl{exact_declaration} __kio_type_private::Sealed for {exact_marker}{exact_use} {{}}\n"
+        "{dependency}impl{exact_declaration} __kio_type_private::Sealed for {exact_marker}{exact_use} {{}}\n"
     ));
     let conversions = if nullary_host {
         "    fn into_stored(value: Self::Facade) -> KioStoredValue { __kio_store_native(value) }\n    fn unpack_value(KioValue(value, _): KioValue<Self>) -> Self::Facade { __kio_load_native(value) }\n".to_owned()
@@ -9662,7 +9686,7 @@ fn render_prepared_nominal_constructor(
         )
     };
     out.push_str(&format!(
-        "impl{exact_declaration} KioType for {exact_marker}{exact_use} {{\n    type Facade = {facade};\n{conversions}}}\n\n"
+        "{dependency}impl{exact_declaration} KioType for {exact_marker}{exact_use} {{\n    type Facade = {facade};\n{conversions}}}\n\n"
     ));
 
     if parameters.is_empty() {
@@ -9701,6 +9725,7 @@ fn render_prepared_nominal_constructor(
             let (captured, prefix) = generic_uses
                 .split_last()
                 .expect("partial nominal has at least one argument");
+            items.push_str(dependency);
             push_rust_deprecation(items, origin, "");
             items.push_str(&format!(
                 "pub type {local}{use_} = {root}::shapes::KioBind{}<{root}::shapes::{previous}<{}>, {captured}>;\n",
@@ -9718,15 +9743,16 @@ fn render_prepared_nominal_constructor(
         let mut target_arguments = vec!["__KioHost".to_owned()];
         target_arguments.extend(applied);
         let target = format!("{exact_marker}<{}>", target_arguments.join(", "));
+        items.push_str(dependency);
         push_rust_deprecation(items, origin, "");
         items.push_str(&format!(
             "pub struct {local}{declaration}(pub(crate) ::std::marker::PhantomData<{phantom}>);\n"
         ));
         out.push_str(&format!(
-            "impl{declaration} ::std::clone::Clone for {marker}{use_} {{\n    fn clone(&self) -> Self {{ Self(::std::marker::PhantomData) }}\n}}\n"
+            "{dependency}impl{declaration} ::std::clone::Clone for {marker}{use_} {{\n    fn clone(&self) -> Self {{ Self(::std::marker::PhantomData) }}\n}}\n"
         ));
         out.push_str(&format!(
-            "impl{declaration} KioTypeConstructor{remaining} for {marker}{use_} {{\n"
+            "{dependency}impl{declaration} KioTypeConstructor{remaining} for {marker}{use_} {{\n"
         ));
         out.push_str(&format!(
             "    type Apply<{}> = {target};\n}}\n\n",
@@ -10146,13 +10172,35 @@ fn render_prepared_newtype_constructor_body(
     declaration_parameter_count: usize,
     shapes: PreparedRustRenderContext<'_>,
 ) -> Result<String, EmitError> {
-    let declarations =
-        render_prepared_callable_source_parameters(site, callable, shapes, converter.ctx)?;
-    let converted = unpack_prepared_callable_public_arguments(site, callable, converter)?;
-    let source =
-        prepared_newtype_head_values(execution, callable, &converted, converter.crate_root())?;
-    let [stored] = source.as_slice() else {
-        unreachable!("Rust emitter: a prepared newtype constructor must produce one body payload");
+    // A Rust nominal constructor always takes its payload. An ordinary
+    // Unit-domain function instead has a nullary native entry.
+    let declarations = if callable.value_slots.is_empty() {
+        let Some(CallableExecutionStage::Value(payload)) = execution.head_stages().last() else {
+            unreachable!("a prepared nominal constructor ends in a payload stage")
+        };
+        assert!(matches!(
+            payload.source_params(),
+            [source] if source.adapter() == CallableSourceParamAdapter::UnitValue
+        ));
+        vec!["payload: ()".to_owned()]
+    } else {
+        render_prepared_callable_source_parameters(site, callable, shapes, converter.ctx)?
+    };
+    let body = if let Some(body) = native_bottom_body(site) {
+        body
+    } else {
+        let converted = unpack_prepared_callable_public_arguments(site, callable, converter)?;
+        let source =
+            prepared_newtype_head_values(execution, callable, &converted, converter.crate_root())?;
+        let [stored] = source.as_slice() else {
+            unreachable!(
+                "Rust emitter: a prepared newtype constructor must produce one body payload"
+            );
+        };
+        format!(
+            "Self({}::shapes::KioStoredValue::from_raw({stored}), ::std::marker::PhantomData)",
+            converter.crate_root(),
+        )
     };
     let method_parameters = &callable.type_parameters[declaration_parameter_count..];
     let generic_declaration = if method_parameters.is_empty() {
@@ -10168,10 +10216,9 @@ fn render_prepared_newtype_constructor_body(
         )
     };
     Ok(format!(
-        "    pub fn {}{generic_declaration}({}) -> Self {{\n        Self({}::shapes::KioStoredValue::from_raw({stored}), ::std::marker::PhantomData)\n    }}\n",
+        "    pub fn {}{generic_declaration}({}) -> Self {{\n        {body}\n    }}\n",
         rust_public_ident(member),
         declarations.join(", "),
-        converter.crate_root(),
     ))
 }
 
@@ -10358,7 +10405,7 @@ fn emit_prepared_ffi_rs(
     history: &[crate::backends::public_names::PublicNameDelta],
 ) -> Result<(String, RustCallableAliasIndex), EmitError> {
     let mut out = String::from(
-        "// Generated by kio — do not edit by hand.\n\n\
+        "// Generated by Kio — do not edit by hand.\n\n\
          #![allow(unused_imports, non_snake_case, non_camel_case_types, type_alias_bounds)]\n\n",
     );
     let mut members = Vec::new();
@@ -10617,6 +10664,7 @@ impl FfiAliases {
         let mut out = String::new();
         for item in &self.0 {
             let claim = item.name.claim(scope);
+            out.push_str(rust_retained_dependency_use(origin));
             push_rust_deprecation(&mut out, origin, "");
             out.push_str(&format!(
                 "{}{}{}\n",
@@ -10850,7 +10898,6 @@ fn ffi_alias_plan<'a>(
     site: &BoundaryFacadeSiteId,
     plan: &'a crate::backends::boundary_facade::BoundaryCallablePlan,
     presentation: &'a CallablePresentationLayout,
-    labels: &[Option<&str>],
     existential_projector: bool,
 ) -> FfiAliasPlanner<'a> {
     let entry = plan.entry();
@@ -10863,12 +10910,12 @@ fn ffi_alias_plan<'a>(
         scope: 0,
     };
     let mut source_index = 0;
-    let mut source_name_occurrences = BTreeMap::<&str, usize>::new();
     let mut value_stage = 0;
     if !matches!(
         site.owner(),
         BoundaryFacadeSiteOwner::NewtypeProjector { .. }
     ) {
+        let mut labels = presentation.parameter_labels();
         for (head, (semantic, presented)) in entry
             .head_stages
             .into_iter()
@@ -10882,21 +10929,10 @@ fn ffi_alias_plan<'a>(
             {
                 walk.scope = walk.scopes.len();
                 walk.scopes.push(FfiAliasScope::Parameter(head));
-                for (index, layout) in layout.source_params().iter().enumerate() {
-                    let label = labels.get(source_index).copied().flatten();
-                    let source_name = helper_parameter_label(label);
-                    let identity = match source_name {
-                        Some(source_name) => {
-                            let occurrence =
-                                source_name_occurrences.entry(source_name).or_default();
-                            let identity = format!("input:{source_name}:{occurrence}");
-                            *occurrence += 1;
-                            identity
-                        }
-                        None => format!("input:{source_index}"),
-                    };
+                for (index, layout) in layout.public_params().iter().enumerate() {
+                    let source_name = labels.next().expect("label slot for each public parameter");
                     let name = FfiAliasName::root(
-                        identity,
+                        format!("input:{source_index}"),
                         ffi_preferred_parameter(source_name, source_index),
                         source_name.is_some(),
                     );
@@ -10906,6 +10942,7 @@ fn ffi_alias_plan<'a>(
                 value_stage += 1;
             }
         }
+        assert!(labels.next().is_none());
     }
     walk.scope = 0;
     if existential_projector {
@@ -10942,10 +10979,9 @@ pub(crate) fn ffi_site_claims(
     site: &BoundaryFacadeSiteId,
     plan: &crate::backends::boundary_facade::BoundaryCallablePlan,
     presentation: &CallablePresentationLayout,
-    labels: &[Option<&str>],
     existential_projector: bool,
 ) -> Vec<crate::backends::public_names::PublicNameClaim> {
-    let projected = ffi_alias_plan(site, plan, presentation, labels, existential_projector).aliases;
+    let projected = ffi_alias_plan(site, plan, presentation, existential_projector).aliases;
     if projected.is_empty() {
         return Vec::new();
     }
@@ -10975,7 +11011,6 @@ fn prepare_ffi_aliases(
         site.site(),
         site.plan(),
         site.presentation(),
-        &site.presentation().helper_parameter_labels(),
         existential_projector,
     );
     let mut scopes: Vec<(PreparedRustScope, Vec<PreparedRustBinderParameter>)> =
@@ -11147,13 +11182,15 @@ impl RustHostOwnerTree {
         let mut node = self;
         for segment in module.split('/') {
             node = node.children.entry(segment.to_owned()).or_default();
-            node.module_origin = Some(node.module_origin.map_or(origin, |previous| {
-                join_rust_support_origin(previous, origin)
-            }));
+            node.module_origin = Some(
+                node.module_origin
+                    .map_or(origin, |previous| previous.join(origin)),
+            );
         }
-        node.trait_origin = Some(node.trait_origin.map_or(origin, |previous| {
-            join_rust_support_origin(previous, origin)
-        }));
+        node.trait_origin = Some(
+            node.trait_origin
+                .map_or(origin, |previous| previous.join(origin)),
+        );
         node
     }
     fn render(&self, out: &mut String) {
@@ -11164,6 +11201,9 @@ impl RustHostOwnerTree {
             out.push_str(&format!("pub mod {} {{\n", rust_public_ident(name)));
             if !child.declarations.is_empty() {
                 if let Some(origin) = child.trait_origin {
+                    if matches!(origin, BoundaryFacadeSupportOrigin::Live) {
+                        out.push_str("/// Implement this trait on the context passed to [`crate::create`].\n");
+                    }
                     push_rust_deprecation(out, origin, "");
                 }
                 out.push_str("#[allow(non_camel_case_types, non_snake_case)]\npub trait Host: Clone + 'static {\n");
@@ -11181,8 +11221,8 @@ fn render_rust_host_trait(
     descriptor: &HostDescriptor<'_>,
     prepared: &PreparedBoundaryCallableSites,
     shapes: PreparedRustRenderContext<'_>,
-) -> Result<String, EmitError> {
-    let mut out = String::from("// Generated by kio — do not edit by hand.\n\n");
+) -> Result<(String, BTreeSet<String>), EmitError> {
+    let mut out = String::from("// Generated by Kio — do not edit by hand.\n\n");
     let mut owners = RustHostOwnerTree::default();
     let mut live = BTreeSet::new();
     for declaration in &descriptor.host_types {
@@ -11232,13 +11272,20 @@ fn render_rust_host_trait(
         .iter()
         .map(|owner| format!(" + {}", rust_host_owner(owner)))
         .collect::<String>();
+    if live.is_empty() {
+        out.push_str(
+            "/// This trait is implemented automatically for every type satisfying its bounds.\n",
+        );
+    } else {
+        out.push_str("/// Implement the module traits listed by [`crate::create`]. This trait is implemented automatically.\n");
+    }
     out.push_str(&format!(
         "pub trait Host: Clone + 'static{supertraits} {{}}\n"
     ));
     out.push_str(&format!(
         "impl<T: Clone + 'static{supertraits}> Host for T {{}}\n"
     ));
-    Ok(out)
+    Ok((out, live))
 }
 
 fn prepared_live_host_binding<'a>(
@@ -11456,14 +11503,19 @@ fn emit_prepared_host_type_section(
         BoundaryHostTypeBinding::Role(role) => Some(role),
         BoundaryHostTypeBinding::Roleless => None,
     };
-    let role_note = role
-        .map(|role| format!(" role({})", role.as_str()))
-        .unwrap_or_default();
-    out.push_str(&format!(
-        "    /// host `type {}{};`\n",
-        binding.name().name(),
-        role_note
-    ));
+    let name = binding.name().name();
+    if let Some(role) = role {
+        out.push_str(&format!(
+            "    /// Choose a Rust type for `{name}`. Kio literals use `From<{}>`.\n",
+            role_literal_primitive_type(role)
+        ));
+    } else if binding.type_params().is_empty() {
+        out.push_str(&format!("    /// Choose a Rust type for `{name}`.\n"));
+    } else {
+        out.push_str(&format!(
+            "    /// Choose one Rust storage type for all applications of `{name}`.\n"
+        ));
+    }
     let bounds = render_rust_host_type_bounds(&declaration.bounds, role);
     out.push_str(&format!("    type {assoc}: {bounds};\n"));
 }
@@ -11536,10 +11588,21 @@ fn emit_prepared_host_fn_method(
     let trap_note = match body {
         HostFnMethodBody::DeprecatedAtVersion(version) => {
             let note = format!("host fn `{method_name}` removed at v({version})");
+            out.push_str("    #[allow(deprecated)]\n");
             out.push_str(&format!("    #[deprecated(note = \"{note}\")]\n"));
             Some(note)
         }
-        HostFnMethodBody::Required => None,
+        HostFnMethodBody::Required => {
+            if let FacadeUse::Product { args, .. } = plan.use_at(callable.returned)
+                && args.len() > 2
+            {
+                out.push_str(&format!(
+                    "    ///\n    /// Build the return value with `.into()` on a {}-element tuple.\n",
+                    args.len()
+                ));
+            }
+            None
+        }
     };
     out.push_str(&format!("    fn {method_name}{generic_declaration}(&self"));
     if !parameters.is_empty() {
@@ -11783,7 +11846,7 @@ mod tests {
             .expect("ordinary public facade catalog");
         assert!(prepared_rust_facade_max_depth(&prepared) <= RUST_DEFAULT_RECURSION_LIMIT);
         assert_eq!(rust_recursion_limit_for_depth(128), None);
-        assert_eq!(prepared_rust_recursion_limit(&prepared), None);
+        assert_eq!(prepared_rust_recursion_limit(&prepared, 2), None);
 
         let krate = lower_package(&pkg, "ordinary_facade").expect("ordinary Rust emission");
         assert!(!krate.lib_rs.contains("#![recursion_limit ="));
@@ -11813,11 +11876,41 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let pkg = build_package(&source, Some("bridge { main; }"));
         let prepared =
             PreparedBoundaryCallableSites::collect_live(&pkg).expect("wide public facade catalog");
-        assert_eq!(prepared_rust_recursion_limit(&prepared), Some(512));
+        assert_eq!(prepared_rust_recursion_limit(&prepared, width), Some(512));
         assert_eq!(rust_recursion_limit_for_depth(512), Some(1024));
 
         let krate = lower_package(&pkg, "wide_callable").expect("wide Rust emission");
         assert!(krate.lib_rs.contains("#![recursion_limit = \"512\"]"));
+    }
+
+    #[test]
+    fn product_alias_without_a_callable_still_sets_the_required_recursion_limit() {
+        let payload = std::iter::repeat_n(".", 136)
+            .collect::<Vec<_>>()
+            .join(" & ");
+        let pkg = build_package(
+            &format!("mod main; pub type Wide = {payload};"),
+            Some("bridge { main; }"),
+        );
+        let krate = lower_package(&pkg, "alias_only").expect("wide Rust tuple conversion");
+        assert!(krate.lib_rs.contains("#![recursion_limit = \"256\"]"));
+    }
+
+    #[test]
+    fn type_only_crate_points_to_shapes_and_requires_no_module_implementations() {
+        let pkg = build_package(
+            "mod api; pub type Wide = . & . & .;",
+            Some("bridge { api; }"),
+        );
+        let krate = lower_package(&pkg, "alias_only").expect("type-only crate");
+        assert!(krate.lib_rs.contains("//! See [`shapes`] for public types"));
+        assert!(krate.lib_rs.contains("/// Call `create(())`"));
+        assert!(!krate.lib_rs.contains("module fields"));
+        assert!(
+            krate
+                .host_rs
+                .contains("implemented automatically for every type")
+        );
     }
 
     #[test]
@@ -11849,6 +11942,20 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         assert_eq!(rust_public_ident("extern_"), "extern_");
         assert_eq!(rust_public_ident("self_test"), "self_test");
         assert_eq!(escape_rust_keyword("_"), "_");
+    }
+
+    #[test]
+    fn repeated_parameter_names_reserve_literal_suffixes_before_rust_keyword_escaping() {
+        let pkg = build_package(
+            "mod api; host type Name; \
+             host fn choose(unsafe: Name)(unsafe: Name, unsafe_: Name) -> Name;",
+            Some("bridge { api; }"),
+        );
+        let krate = lower_package(&pkg, "contacts").expect("emit host");
+        let name = "<Self as crate::host::api::Host>::Name";
+        assert!(krate.host_rs.contains(&format!(
+            "fn choose(&self, r#unsafe: {name}, unsafe__: {name}, unsafe_: {name})"
+        )));
     }
 
     #[test]
@@ -12088,6 +12195,29 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let prime = check_package(&pkg).expect("typecheck");
         let enriched = structural_recovery::recover_package(&prime);
         crate::pass::route::route_package(&enriched)
+    }
+
+    #[test]
+    fn callback_origin_stops_at_qualified_module_call() {
+        let package = build_multi_module_package(
+            &[
+                "mod factory; host type Flag role(bool);
+                 pub fn replace(_input: Flag -> Flag) -> Flag -> Flag { .(value: Flag) { value } }",
+                "mod api; import factory as f;
+                 pub fn make() -> f.Flag -> f.Flag { f.replace(.(_unused: f.Flag) { .f[f.Flag] }) }",
+            ],
+            Some("bridge { api; factory; }"),
+        );
+        let crate::ast::Item::FnDef(make) =
+            package.module("api").unwrap().module.items.last().unwrap()
+        else {
+            panic!("expected factory caller");
+        };
+        let Expr::LowQualifiedModuleCall { args, .. } = &make.body else {
+            panic!("expected a qualified factory call");
+        };
+        assert!(underlying_fn_expr_sig(&args[0]).is_some());
+        assert!(underlying_fn_expr_sig(&make.body).is_none());
     }
 
     #[test]
@@ -12607,7 +12737,7 @@ pub fn make_select() -> (& {parameter_type}) -> I32 {{
         let prepared =
             PreparedBoundaryCallableSites::collect(&pkg, None).expect("prepare exact host facade");
         let facade = PreparedRustRenderContext::new(&prepared, "crate");
-        let host_rs = render_rust_host_trait(&pkg, &descriptor, &prepared, facade)
+        let (host_rs, _) = render_rust_host_trait(&pkg, &descriptor, &prepared, facade)
             .expect("render descriptor-selected host trait");
 
         assert!(
@@ -14301,7 +14431,7 @@ v(2) {
             "fixture must retain the omitted method in the prepared catalog"
         );
         let facade = PreparedRustRenderContext::new(&prepared, "crate");
-        let host_rs = render_rust_host_trait(&pkg, &descriptor, &prepared, facade)
+        let (host_rs, _) = render_rust_host_trait(&pkg, &descriptor, &prepared, facade)
             .expect("render descriptor-gated retained host trait");
 
         assert!(

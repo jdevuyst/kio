@@ -179,27 +179,6 @@ pub(crate) struct JavaNewtypePayloadOwner {
     plan: usize,
 }
 
-fn join_support_origin(
-    current: BoundaryFacadeSupportOrigin,
-    incoming: BoundaryFacadeSupportOrigin,
-) -> BoundaryFacadeSupportOrigin {
-    match (current, incoming) {
-        (BoundaryFacadeSupportOrigin::Live, _) | (_, BoundaryFacadeSupportOrigin::Live) => {
-            BoundaryFacadeSupportOrigin::Live
-        }
-        (
-            BoundaryFacadeSupportOrigin::Retained {
-                removed_at_version: left,
-            },
-            BoundaryFacadeSupportOrigin::Retained {
-                removed_at_version: right,
-            },
-        ) => BoundaryFacadeSupportOrigin::Retained {
-            removed_at_version: left.min(right),
-        },
-    }
-}
-
 impl<'p> JavaShapes<'p> {
     #[cfg(all(test, feature = "surface"))]
     pub(crate) fn new(
@@ -314,7 +293,7 @@ impl<'p> JavaShapes<'p> {
                     .and_modify(|owner: &mut JavaNewtypePayloadOwner| {
                         let replace = owner.origin.removed_at_version().is_some()
                             && incoming_origin.removed_at_version().is_none();
-                        owner.origin = join_support_origin(owner.origin, incoming_origin);
+                        owner.origin = owner.origin.join(incoming_origin);
                         if replace {
                             owner.site = incoming.site.clone();
                             owner.plan = incoming.plan;

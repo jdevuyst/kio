@@ -5,6 +5,7 @@ build {
     out "out/java/";
     baseline v21;
     naming {
+      artifact "beta-api";
       package "target";
     };
   };

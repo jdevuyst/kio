@@ -17,4 +17,7 @@ build {
 
 bridge {
   api;
+  peer;
+  api/branch/one;
+  api/branch/two;
 }

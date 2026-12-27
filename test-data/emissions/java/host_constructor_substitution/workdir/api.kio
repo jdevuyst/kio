@@ -50,6 +50,8 @@ pub fn concrete_sum(value: Box[I32 | I32 | I32]) -> Box[I32 | I32 | I32] {
 
 pub fn product_value() -> I32 & I32 & I32 { (11, 22, 33) }
 
+pub fn quad[A][B][C][D](a: A, b: B, c: C, d: D) -> A & B & C & D { (a, b, c, d) }
+
 pub fn sum_value(value: I32 | I32 | I32) -> I32 | I32 | I32 { value }
 
 pub fn callback[A][T](step: Box[A & T] -> Box[A & T], value: Box[A & T]) -> Box[A & T] {

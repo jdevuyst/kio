@@ -4,9 +4,6 @@
 set -eu
 
 scratch=$PWD
-CABAL_DIR="$scratch/cabal"
-export CABAL_DIR
-unset CABAL_CONFIG
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 printf 'packages: out/haskell ../host\nactive-repositories: :none\n' > cabal.project

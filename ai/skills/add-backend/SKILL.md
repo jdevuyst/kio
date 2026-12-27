@@ -143,13 +143,23 @@ fail the change if violated:
   cases, restricted members and host-selected bindings. Carry the comparison
   through generics, callbacks and opaque containers. A universal wrapper rule
   or universal payload-erasure rule is not a representation argument.
-  Work through the [shared example portfolio](../../../specs/backends/README.md#host-interface-example-portfolio)
+  Compare the proposed caller experience with the
+  [evidence on host API ergonomics](../../../evidence/host-api-ergonomics.md), including
+  a useful approach from a different backend family. Work through the
+  [shared example portfolio](../../../specs/backends/README.md#host-interface-example-portfolio)
   with native host clients, adding focused examples for uncovered mechanisms.
+  Include a downstream caller of a library that publishes an inferred
+  result when the host supports it. Check private and public imports
+  against what the language tools and runtime expose.
   Apply its [construction and inspection capability checks](../../topics/emit.md#preserve-construction-and-inspection-capabilities)
   to every public view and conversion; weaker nominal static checking never
   authorizes exposing a private projector or bypassing a private constructor.
   Apply emit's [Proportionate naming limits](../../topics/emit.md#proportionate-naming-limits)
   guidance before expanding machinery for extreme names.
+- Before omitting or replacing a host operation, apply the [decision rule](../../topics/emit.md#new-assumptions-about-a-host).
+  Identify the precedent or seek a decision. Include the independent client,
+  controls for the affected checks and any applicable lifetime or effect
+  test in acceptance.
 - **A settled backend decision propagates to every semantic peer.** State one
   backend-neutral law and its applicability predicate, then record independent
   applicability, conformance, and evidence results for every shipping backend
@@ -1494,8 +1504,11 @@ The backend is accepted only when **all** of the following hold:
    public declaration excerpts and independently authored host call sites,
    separate from their compilation/runtime results. Reconcile the proposed
    host examples and native alternatives against the actual API using that
-   audit's existing record. Account for every rule that produces public
-   names, including exposed helpers and names visible only in signatures.
+   audit's existing record. Include the
+   [delivered interface review](../../topics/emit.md#review-the-delivered-interface)
+   and identify which inventory examples still apply and which changed.
+   Account for every rule that produces public names, including exposed
+   helpers and names visible only in signatures.
    A missing rule or an avoidable encoding blocks acceptance. Any
    `ARTIFACT_SHAPE` case pins only a durable
    spec- or recorded-measurement-backed fact, and emissions were not counted as

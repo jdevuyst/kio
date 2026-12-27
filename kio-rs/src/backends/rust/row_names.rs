@@ -363,9 +363,7 @@ impl RowNameHistory {
                         .get(name)
                         .is_some_and(|entry| entry.side == ContractSide::Export) =>
                 {
-                    let Some(package) = epoch.package else {
-                        continue;
-                    };
+                    let package = epoch.package;
                     let module = package
                         .module(&name.module_path)
                         .expect("checked alias module");

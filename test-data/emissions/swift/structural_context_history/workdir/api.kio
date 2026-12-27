@@ -4,6 +4,12 @@ host type Number role(i32);
 
 host fn read() -> Number | .;
 
+host fn score(_unit: .)(_pair: Number & Number) -> Number;
+
+host fn select()(_callback: [T] T -> T) -> Number;
+
 pub type Read_result = Number & Number;
+
+pub type Select_argument1 = Number & Number;
 
 pub fn dispatch() -> Number | . { read() }

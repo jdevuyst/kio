@@ -54,6 +54,13 @@ Often-fabricated patterns:
 
 These don't break anything, but they violate the project's comment-discipline rule, and worse — they're the comments most likely to rot first (because they're the ones tracking the code's *what*, not its *why*).
 
+Include strings emitted as comments. For [generated API help](../../topics/emit.md#review-the-delivered-interface),
+read the text alongside the public declaration in the installed package.
+What decision or consequence would a caller miss if the sentence were
+removed? Flag Kio-generated explanations that only repeat a name or
+require access to the compiler checkout. Check that user-supplied links
+render faithfully without visiting them.
+
 ## 5. Comments referencing context the reader doesn't have
 
 `ai/topics/comments.md`: comments shouldn't reference the current task, fix, or callers. Sweep for:

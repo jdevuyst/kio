@@ -1,6 +1,30 @@
-sig collision v(4);
+sig collision v(6);
 
 v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        pub type Last_value = . & .;
+        host fn last(value: . | .);
+      };
+    };
+  };
+}
+
+v(2) {
+  breaking {
+    remove {
+      api.Last_value;
+    };
+  };
+  nonbreaking {
+    remove {
+      api.last;
+    };
+  };
+}
+
+v(3) {
   nonbreaking {
     add {
       mod api {
@@ -9,22 +33,25 @@ v(1) {
         host fn archive(value: Number & Number) -> Number & Number;
         pub fn dispatch() -> Number | .;
         host fn read() -> Number | .;
+        host fn score()(_pair: Number & Number) -> Number;
+        host fn select(_unit: .)(_callback: [T] T -> T) -> Number;
       };
     };
   };
 }
 
-v(2) {
+v(4) {
   nonbreaking {
     add {
       mod api {
         pub type Read_result = Number & Number;
+        pub type Select_argument1 = Number & Number;
       };
     };
   };
 }
 
-v(3) {
+v(5) {
   nonbreaking {
     remove {
       api.Unused;

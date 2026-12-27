@@ -9,3 +9,5 @@ pub fn named(pair: (left: Text, right: Text)) -> Text { right }
 pub fn ignored(_pair: Text & Text) -> Text { let .(left: Text, right: Text) = _pair; left }
 
 pub fn explicit(first: Text, _kg0: Text) -> Text { _kg0 }
+
+host fn submit()(first: . & .)(second: .);

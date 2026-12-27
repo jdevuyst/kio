@@ -1,0 +1,5 @@
+mod api;
+
+host type Box[A];
+
+pub fn echo[A](value: Box[A]) -> Box[A] { value }

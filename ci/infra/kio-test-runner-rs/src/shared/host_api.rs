@@ -44,11 +44,8 @@ pub fn host_name_core(source: &str) -> String {
 pub struct AssocType {
     /// The protocol-owned semantic leaf (`Int`, `Str`, …).
     pub name: String,
-    /// The exact emitted boundary member when the protocol must distinguish
-    /// declarations with the same leaf in different modules. `None` means the
-    /// declaration uses its bare leaf. Keeping this identity explicit avoids
-    /// treating a legal `__` affix in a source identifier as evidence that the name
-    /// has already been qualified.
+    /// Adapter-specific spelling for a reference to this type. Some adapters
+    /// use a private token here until the declaring owner is available.
     pub boundary_name: Option<String>,
     /// `i32`, `str`, … the role declared alongside the type. The
     /// per-backend runner maps this to the host-language-native
@@ -133,16 +130,8 @@ pub struct HostFunctionApi {
 /// declaration. Each backend rendering remains inseparable from the exact
 /// qualified protocol identity it implements.
 ///
-/// The host boundary is **module-namespaced**: Rust names exact host members
-/// `<encoded-module>__<leaf>` in its host trait, Swift groups members under
-/// module-owned providers, and the JS host record nests each item under
-/// `__host__.<MODULE_NS>.<leaf>`. The runner reconstructs that
-/// namespacing from each protocol binding's exact module and leaf, not
-/// from an emitted signature or a global leaf-to-module map.
-/// Protocol-owned [`AssocType::name`] entries keep their bare semantic leaf.
-/// [`TraitMethod::name`] may likewise carry the emitted namespaced spelling;
-/// behavior remains attached to the protocol binding and is never recovered
-/// from that spelling.
+/// The owner determines the Rust trait, Swift provider or nested JS object.
+/// Keep it alongside the rendered leaf so two modules may use the same name.
 #[allow(dead_code)] // See the per-binary all-feature note on `AssocType`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostApi {
@@ -297,11 +286,8 @@ mod projection_tests {
     }
 }
 
-/// The Rust host-boundary name for one declaring module + leaf. Module
-/// Paths without source underscores keep `/` → `_`. Paths containing `_`
-/// instead use the reserved `__kio_host_` form, encoding `_` as `_u` and `/`
-/// as `_s`; `__` separates the module from the word-cased leaf. Mirrors
-/// `kio-rs`'s `mangle_host_name`.
+/// Private token for a host type while rendering Rust signatures. The
+/// adapter replaces it with the associated type on the owner's host trait.
 #[cfg(feature = "rust")]
 #[allow(dead_code)]
 pub fn rust_host_member(module: &str, leaf: &str) -> String {
@@ -338,10 +324,7 @@ fn go_exported_selector(source: &str) -> String {
     name
 }
 
-/// Capitalize the first ASCII character of `s`, leaving the rest
-/// unchanged — the Go export rule the emitter's `capitalize_first`
-/// applies to a mangled boundary name. Used for bare (non-namespaced)
-/// host-fn method names too.
+/// Go requires the initial letter of an exported method to be uppercase.
 #[cfg(feature = "go")]
 #[allow(dead_code)]
 pub fn go_export_capitalize(s: &str) -> String {
@@ -352,14 +335,7 @@ pub fn go_export_capitalize(s: &str) -> String {
     }
 }
 
-#[cfg(any(
-    feature = "rust",
-    feature = "java",
-    feature = "swift",
-    feature = "js",
-    feature = "ts",
-    feature = "python"
-))]
+#[cfg(any(feature = "rust", feature = "swift"))]
 fn encode_host_identity(source: &str) -> String {
     let source = source
         .split('/')
@@ -377,59 +353,8 @@ fn encode_host_identity(source: &str) -> String {
     encoded
 }
 
-/// One module selector in the generated package facade.
-///
-/// The first component uses its word-cased spelling. Every nested component
-/// carries the module role explicitly, so a module and public-newtype handle
-/// with the same source spelling remain distinct. Mirrors the emitters'
-/// `FacadeSelector::facade_name`.
-#[cfg(any(
-    feature = "java",
-    feature = "swift",
-    feature = "js",
-    feature = "ts",
-    feature = "python"
-))]
-#[allow(dead_code)]
-pub fn facade_module_selector(source: &str, root: bool) -> String {
-    if root {
-        host_name_core(source)
-    } else {
-        format!("KioModule_{}", encode_host_identity(source))
-    }
-}
-
-/// One public-newtype handle selector in the generated package facade.
-#[cfg(any(
-    feature = "java",
-    feature = "swift",
-    feature = "js",
-    feature = "ts",
-    feature = "python"
-))]
-#[allow(dead_code)]
-pub fn facade_type_selector(source: &str) -> String {
-    format!("KioType_{}", encode_host_identity(source))
-}
-
-/// Public host-record key for one exact declaring module.
-///
-/// Slash-only paths keep the readable lowercase `/` → `_` form. Paths
-/// containing a source underscore use an exact reserved class so `_` and `/`
-/// never collapse to the same key.
-#[cfg(any(feature = "js", feature = "ts", feature = "python"))]
-#[allow(dead_code)]
-pub fn host_module_key(module: &str) -> String {
-    if !module.contains('_') {
-        return module.replace('/', "_");
-    }
-    format!("KioModule_{}", encode_host_identity(module))
-}
-
-/// The Swift exact-host-type member for a declaring module + leaf. The
-/// injective encoding mirrors the Swift emitter independently: readable
-/// slash replacement for paths without underscores, and a reserved framed
-/// form when underscores make that spelling ambiguous.
+/// Private token for a host type while rendering Swift signatures. The
+/// adapter resolves it against the declaring module's provider.
 #[cfg(feature = "swift")]
 #[allow(dead_code)]
 pub fn swift_host_type_member(module: &str, leaf: &str) -> String {
@@ -439,16 +364,6 @@ pub fn swift_host_type_member(module: &str, leaf: &str) -> String {
     }
     let encoded = format!("__kio_host_{}", encode_host_identity(module));
     format!("{encoded}__{leaf}")
-}
-
-/// The JS/TS host-record namespace for a declaring module. Slash-only paths
-/// keep the readable lowercase `/` → `_` form; paths containing a source
-/// underscore use the exact `KioModule_...` class. Mirrors
-/// `kio-rs`'s `host_module_key`.
-#[cfg(any(feature = "js", feature = "ts"))]
-#[allow(dead_code)]
-pub fn js_host_namespace(module: &str) -> String {
-    host_module_key(module)
 }
 
 #[cfg(all(
@@ -503,30 +418,6 @@ mod tests {
         assert_ne!(
             swift_host_type_member("a_b/c", "X"),
             swift_host_type_member("a/b_c", "X")
-        );
-    }
-}
-
-#[cfg(all(test, any(feature = "js", feature = "ts", feature = "python")))]
-mod host_module_key_tests {
-    use super::{facade_module_selector, facade_type_selector, host_module_key};
-
-    #[test]
-    fn public_host_key_preserves_legal_module_identity() {
-        assert_eq!(host_module_key("foo/bar"), "foo_bar");
-        assert_eq!(host_module_key("foo_bar"), "KioModule_fooBar");
-        assert_ne!(host_module_key("foo/bar"), host_module_key("foo_bar"));
-    }
-
-    #[test]
-    fn facade_selectors_preserve_roles_and_source_identity() {
-        assert_eq!(facade_module_selector("api", true), "api");
-        assert_eq!(facade_module_selector("foo_bar", false), "KioModule_fooBar");
-        assert_eq!(facade_type_selector("Foo_bar"), "KioType_FooBar");
-        assert_eq!(facade_type_selector("_Box"), "KioType__uBox");
-        assert_ne!(
-            facade_module_selector("foo_bar", false),
-            facade_type_selector("Foo_bar")
         );
     }
 }

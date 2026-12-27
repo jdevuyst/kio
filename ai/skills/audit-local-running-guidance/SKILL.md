@@ -259,6 +259,12 @@ the mechanics. The skill handles decisions about active use and retention.
   on both success and failure. Check that the cleanup index distinguishes
   temporary emission state from shared runner artifacts and links to
   guidance for retained failures.
+  Check that Haskell emissions, host guides and toolchain smoke tests
+  use the selected tools with a fresh private Cabal directory. Verify a
+  cold offline build with no shared configuration, store, ambient GHC
+  package database or repository initialization.
+  Ensure the [emission scripts](../../../test-data/emissions/README.md#layout)
+  preserve this setup.
 
 ```sh
 grep -qF 'GOCACHE' ci/infra/kio-test-runner-rs/src/go/bin_cache/mod.rs ||

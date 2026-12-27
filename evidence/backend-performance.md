@@ -255,6 +255,80 @@ schema or a general zero-overhead claim. The original retention/cost artifact
 remains byte-identical after this inference repair, so its measurements above
 remain separate evidence.
 
+## Selecting fields of Haskell products
+
+A Kio product is a sequence of nested pairs in Haskell. The final slot
+can itself hold a pair. For one selection, the
+[emitter](../kio-rs/src/backends/haskell/native.rs) matches the path
+in one pattern. For a whole product it binds each reused tail once.
+Those bindings are lazy, so the existing conversion of each field
+still determines when that field is demanded. See the
+[selection argument](../verification/lean/KioSurface/Backend.md#projecting-a-product).
+
+The comparison used the declarations from the
+[wide product example](../test-data/emissions/swift/wide_named_product_row/workdir/api.kio)
+and an empty `main`. Both versions declared twenty field types. The narrow
+version used only fields 1, 10, 19 and 20 in `Wide[T]`. The wide version
+used all twenty. Both exported the identity function `keep` on that type.
+
+| Fields | Independent selections | Shared tails |
+| ---: | ---: | ---: |
+| 4 | 6.38 s, 5.68 s | 5.73 s, 5.67 s |
+| 20 | 36.06 s, 36.96 s | 5.85 s, 5.76 s |
+
+These are native build times with GHC 9.10.3 on macOS ARM64, including
+the driver. Each column ran in the order 4, 20, 20, 4 with fresh runner
+artifacts and optimization disabled. Running the driver checked package
+construction and the empty entry point. It did not measure calls to `keep`.
+
+The original twenty-field conversion emitted 209 selections. GHC spent
+31.14 seconds desugaring the implementation module. Leaving even one
+nineteen-step chain of nested `case` expressions took 10.17 seconds.
+The shared version used 38 selections and desugaring took 4.4 milliseconds.
+Only the private implementation module changed.
+
+The [compiler tests](../kio-rs/src/backends/haskell/emit.rs) check the
+number of selections and the path through left-nested pairs. A
+[Haskell client](../test-data/emissions/haskell/source_parameter_grouping/host/Host.hs)
+checks the order of four different values and instantiates the last type
+parameter with a pair. A separate check covers
+[when fields are demanded](../test-data/emissions/haskell/pure_value_demand/).
+
+## Passing a complete product to a call
+
+The [maze replay](../test-data/castles/maze_replay/) passes several fields
+of the same product to a function. If the arguments cover the whole
+product in order, a caller can sometimes pass it directly. On entry, a
+function that needs individual fields can split the product once. The
+[argument about call order](../verification/lean/KioSurface/Backend.md#passing-a-complete-product-to-a-call)
+explains when each change applies.
+
+The Swift comparison varied those choices independently. Splitting once
+changed 32 parameter groups. Passing the original product removed six
+reconstructions. The original and combined versions matched the respective
+compilers' output byte for byte. The two intermediate versions isolate the
+cost of each operation.
+
+| Swift code | First run | Reverse order |
+| --- | ---: | ---: |
+| Independent reads and reconstruction | 2.545 ms | 2.506 ms |
+| Split once on entry | 2.278 ms | 2.285 ms |
+| Split once and pass the original product | 2.090 ms | 2.143 ms |
+| Pass the original product only | 2.372 ms | 2.337 ms |
+
+These are median times per replay on macOS ARM64 with Swift 6.4 and
+`-O`. The first run followed table order. The second reversed it. The
+driver repeated the example's entry point with its original input in
+batches of 128. After three warmup batches, each process ran seven
+measured batches. The times include input and output. Compilation and
+process startup finished before measurement. Every replay had to produce
+the example's expected output.
+
+Together the changes reduced elapsed time by 14–18% in this example.
+Other hosts use different representations. The
+[compiler checks](../kio-rs/src/backends/mod.rs) count selection operations
+in generated code, which by itself says little about execution time.
+
 ## Callable-purity dispatch recovery
 
 The measured dispatch witness executes the same host-output assertion before

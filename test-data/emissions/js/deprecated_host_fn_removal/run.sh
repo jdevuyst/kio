@@ -16,7 +16,9 @@ fi
 cp out/js/app.js app.mjs
 node --input-type=module <<'JS'
 import { strict as assert } from 'assert';
-import { create } from './app.mjs';
+import { asTuple3, create, fromTuple3 } from './app.mjs';
+
+assert.deepEqual(asTuple3(fromTuple3(['a', 'b', 'c'])), ['a', 'b', 'c']);
 
 assert.throws(() => create({ api: {} }), /^Error: missing host item: api[.]open$/);
 const app = create({

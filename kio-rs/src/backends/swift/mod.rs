@@ -4,11 +4,11 @@
 //! [`crate::pass::structural_recovery`]) and emits a self-contained Swift
 //! package directory per the contract in
 //! [`specs/backends/swift.md`](../../../../specs/backends/swift.md): a
-//! multi-file Swift module (`pkg.swift`, `host.swift`, `shapes.swift`,
-//! `ffi.swift`, `kio_runtime.swift`) whose module name is the package's
+//! multi-file Swift module (`API.swift`, `HostRequirements.swift`, `Values.swift`,
+//! `Implementation.swift` and `KioRuntime.swift`) whose module name is the package's
 //! namespace (default derivation and the `namespace` key:
 //! [`crate::backends::namespace`]) — imposed at compile time via
-//! `-module-name` and published in the `pkg.swift` marker line, since
+//! `-module-name` and published in the `API.swift` marker line, since
 //! Swift sources carry no module declaration — and which exposes `<Ns>.create(host:)` and `<Ns>.Package<H>`.
 //!
 //! Swift's execution interfaces are **erased**: canonical native values flow
@@ -51,8 +51,8 @@ pub use runtime::{RUNTIME_SUPPORT_FILE_CONTENT, RUNTIME_SUPPORT_FILE_PATH};
 /// body's perspective, so the body threads no ownership annotations
 /// (`gc: true`).
 ///
-/// `runtime_support: EmbeddedFile` shares the canonical carriers, witness
-/// construction, and structural projection helpers in `kio_runtime.swift`.
+/// `runtime_support: EmbeddedFile` shares the witness
+/// construction, and structural projection helpers in `KioRuntime.swift`.
 pub fn profile() -> Profile {
     Profile {
         native_records: true,

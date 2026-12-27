@@ -131,6 +131,14 @@ not introduce Rust doctests or additional host obligations. Line endings are
 framed so authored text remains inside the comment. Explicit links retain their
 labels and destinations without requesting Rust symbol lookup.
 
+Crate documentation directs the caller to `create`. Its Rustdoc lists the
+live module traits to implement on one host type, including modules with
+only associated types, or shows `create(())` when the list is empty.
+The aggregate `host::Host` identifies its automatic implementation.
+Product documentation describes owned and borrowed tuple conversion.
+Methods returning a product of three or more fields identify the tuple
+width for the caller or host implementer.
+
 ### Thread safety
 
 By default the emitted crate uses a **single-threaded** value
@@ -171,15 +179,24 @@ in order.
 
 ### 1. Add the crate as a dependency
 
-Either via `path` for a local development build:
+Use a path dependency in the host’s `Cargo.toml`.
 
 ```toml
 [dependencies]
 my_kiopkg = { path = "./out/rust" }
 ```
 
-or by publishing the emitted crate to a private registry, then
-adding it by version like any ordinary crate.
+The generated manifest sets `publish = false`. For a private registry,
+supply your own packaging and version for the generated source.
+
+When two targets build the same Kio package for one Cargo client, give
+them distinct Cargo package names and library crate names. Cargo records
+each local package by name and version in the lockfile. Both generated
+manifests use version `0.0.0`, so changing only the crate name or aliasing
+the dependency leaves a collision. For example, keep the first target’s
+defaults and set `naming { crate "replica"; package "my-kiopkg-replica" }`
+on the second. Add `my-kiopkg-replica` as the second path dependency and
+call `replica::create(host)` in Rust.
 
 ### 2. Implement the host interface
 
@@ -622,6 +639,26 @@ canonical binary types directly. Stable per-boundary aliases in `ffi` may name
 an occurrence, but no semantic-keyed structural wrapper competes with the
 signature type. Adding another declaration therefore cannot change an
 existing facade or alias.
+
+`Product` supports conversion to and from a pair using Rust's `From`
+and `Into`. The crate also supplies these conversions for each distinct
+product width exposed as a value in a boundary signature or public alias,
+including product arguments, callback domains and transparent payloads.
+Separate parameters of a declared function do not themselves contribute
+a product width. These implementations belong to the shared `Product`
+type, including when a retained signature contributes the width.
+The declaration width of a frozen alias and the width of its application
+both count. For example, `Triple[T] = A & B & T` in a retained
+`Triple[C & D]` supports splitting the value into three or four parts.
+
+For width `n`, the tuple contains the first `n - 1` heads followed by the
+remaining tail. The tuple pattern or expected type selects the width.
+Left groups and nominal values stay intact. For example, the triple
+`(A, B, C)` converts to and from `Product<A, Product<B, C>>`, while
+a pair pattern on the same value yields `(A, Product<B, C>)`.
+Owned conversions move the fields. Converting `&Product` yields a tuple
+of shared references with the same lifetime. Neither operation clones
+fields or changes the representation held by a generic container.
 
 An exported row alias with public component types has a Rust type alias under
 `shapes::<declaring module path>`. The alias names the canonical

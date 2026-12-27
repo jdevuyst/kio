@@ -26,12 +26,22 @@ fn history(leaves: [&str; 3], mask: usize) -> bool {
     if mask & 1 != 0 {
         changed.forbidden_keys.insert("k".into());
     }
+    // The helper's owner survives a change to its source parameter name.
+    // Include both a move across families and a change within one family.
+    if mask & 8 != 0 {
+        changed.preferred = "M".into();
+    }
+    // A named slot can become anonymous or vice versa. This affects the
+    // priority of a new assignment, not whether the declarations overlap.
+    if mask & 16 != 0 {
+        changed.is_source = true;
+    }
     let mut reserved = BTreeSet::new();
     if mask & 2 != 0 {
         reserved.insert("k_".to_owned());
     }
     let overlaps = |x: &PublicNameClaim, y: &PublicNameClaim| {
-        mask & 4 == 0 || x.id == y.id || x.is_source || y.is_source
+        mask & 4 == 0 || x.id == y.id || x.id == IDS[1] || y.id == IDS[1]
     };
     let deltas = [
         PublicNameDelta {
@@ -111,7 +121,7 @@ fn histories() {
     for a in LEAVES {
         for b in LEAVES {
             for c in LEAVES {
-                for mask in 0..8 {
+                for mask in 0..32 {
                     broken += usize::from(history([a, b, c], mask));
                 }
             }

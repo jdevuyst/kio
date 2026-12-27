@@ -49,21 +49,13 @@ function property(type, name) {
   assert(symbol, 'missing public property ' + name);
   return [symbol, checker.getTypeOfSymbolAtLocation(symbol, symbol.valueDeclaration || symbol.declarations[0])];
 }
-const candidates = [];
-function walk(node) {
-  if ((file.endsWith('.js') && ts.isObjectLiteralExpression(node)) || (!file.endsWith('.js') && ts.isInterfaceDeclaration(node))) {
-    const type = checker.getTypeAtLocation(node), api = type.getProperty('testapi');
-    if (api) {
-      const nested = checker.getTypeOfSymbolAtLocation(api, api.valueDeclaration || api.declarations[0]);
-      if (nested.getProperty('main') && nested.getProperty('other')) candidates.push(type);
-    }
-  }
-  ts.forEachChild(node, walk);
-}
-walk(root);
-assert.equal(candidates.length, 1, 'one actual public facade record');
+const moduleSymbol = checker.getSymbolAtLocation(root);
+const factory = checker.getExportsOfModule(moduleSymbol).find(symbol => symbol.name === 'create');
+assert(factory, 'missing public factory');
+const factoryType = checker.getTypeOfSymbolAtLocation(factory, factory.valueDeclaration);
+const surface = factoryType.getCallSignatures()[0].getReturnType();
 function member(names) {
-  let type = candidates[0], symbol;
+  let type = surface, symbol;
   for (const name of names) [symbol, type] = property(type, name);
   return symbol;
 }
@@ -89,12 +81,19 @@ const tick = String.fromCharCode(96);
 assert(mainDoc.includes('[' + tick + 'literal_code' + tick + ']') && mainDoc.includes('[' + tick + 'tilde_code' + tick + ']'), 'literal code shielding');
 for (const marker of markers) assert(has(source, marker), 'missing ' + marker);
 for (const marker of ['PRIVATE-DOC', 'MODULE-DOC', 'UNBRIDGED-DOC']) assert(!has(source, marker), 'leaked ' + marker);
-if (file.endsWith('.js')) {
-  const module = checker.getSymbolAtLocation(root);
-  assert(module);
-  const factory = checker.getExportsOfModule(module).find(symbol => symbol.name === 'create');
-  assert(factory, 'missing public factory');
-  const factoryDoc = docs(factory);
-  assert(has(factoryDoc, 'HOST-FN-DOC') && factoryDoc.includes(tick + 'host.testapi.io.print' + tick));
-  assert.deepEqual(factory.getJsDocTags(checker), []);
+const factoryDoc = docs(factory);
+assert(has(factoryDoc, 'HOST-FN-DOC') && factoryDoc.includes(tick + 'host.testapi.io.print' + tick));
+assert(factoryDoc.includes('host.testapi.io.sendNow(message)'));
+assert(factoryDoc.includes('fromTuple3(fields)'));
+assert(factoryDoc.includes('Documented package exports'));
+assert.deepEqual(factory.getJsDocTags(checker), []);
+const labels = member(['testapi', 'main', 'labels']);
+const signature = checker.getTypeOfSymbolAtLocation(labels, labels.valueDeclaration).getCallSignatures()[0];
+assert.deepEqual(signature.getParameters().map(p => p.name), ['firstValue', 'p1_', 'p1', 'default_']);
+assert(docs(labels).includes('asTuple3(result)'));
+const make = member(['testapi', 'Wrapper', 'mk']);
+const get = member(['testapi', 'Wrapper', 'get']);
+for (const [operation, label] of [[make, 'payload'], [get, 'value']]) {
+  const type = checker.getTypeOfSymbolAtLocation(operation, operation.valueDeclaration);
+  assert.deepEqual(type.getCallSignatures()[0].getParameters().map(p => p.name), [label]);
 }

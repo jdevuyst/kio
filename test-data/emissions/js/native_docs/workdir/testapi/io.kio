@@ -6,3 +6,5 @@ import testapi { type String }
 /// Delimiter */; quotes """; backslash \; Unicode α.
 /// @deprecated stays authored prose.
 host fn print(value: String);
+
+host fn send_now(message: String) -> String & String & String;

@@ -27,5 +27,16 @@ func main() {
 	if apply(native) != "kept" || opened != 1 {
 		panic("native stage selection did not execute exactly once")
 	}
+	var input k.RelayFirst[string] = k.NewRelayFirstStage[string](nil, func() func(k.Value) k.Value {
+		return func(value k.Value) k.Value { return value }
+	})
+	view := pkg.Api.RelayFirstView()
+	var prepared k.Prepared[k.RelayFirstIndex[string]] = view.Prepare(input)
+	stage := pkg.Api.Relay(view.Unprepare(prepared))
+	selected := k.SelectRelayFirst[k.AtomIndex[string]](stage)
+	if k.NativeAtom[string](selected(k.PrepareAtom("renamed")).Erase()) != "renamed" {
+		panic("renamed parameter changed the stage")
+	}
+	var _ k.Unit = pkg.Api.RelayFirstView_()
 	fmt.Println("shared stage names and history ok")
 }

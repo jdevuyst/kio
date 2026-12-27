@@ -57,7 +57,8 @@ pub(crate) struct PublicNameClaim {
     pub scope: String,
     pub preferred: String,
     pub is_module: bool,
-    /// Whether this claim is directly owned by a source declaration.
+    /// Source priority for a new assignment. A parameter can gain or lose
+    /// its source label without changing its slot or an existing allocation.
     pub is_source: bool,
     /// Native equivalence keys forbidden for this claim in this epoch.
     pub forbidden_keys: BTreeSet<String>,
@@ -156,7 +157,8 @@ pub(crate) fn allocate_public_names(
 }
 
 /// Allocate names which can be shared by declarations with disjoint native
-/// applicability. The predicate compares the two declaration identities.
+/// applicability. The predicate compares the two declaration identities
+/// and must stay fixed for surviving owners, including across label changes.
 pub(crate) fn allocate_public_names_by_claim(
     current: &[PublicNameClaim],
     history: &[PublicNameDelta],
@@ -170,8 +172,32 @@ pub(crate) fn allocate_public_names_by_claim(
     let mut candidates = BTreeMap::<Group, BTreeMap<String, PublicNameClaim>>::new();
     let mut groups_by_id = BTreeMap::<String, Group>::new();
     let mut constrained = BTreeSet::<Group>::new();
-    for claim in history.iter().flat_map(|delta| &delta.added).chain(current) {
-        let group = (claim.scope.clone(), family(&claim.preferred));
+    let claims = history.iter().flat_map(|delta| &delta.added).chain(current);
+    // A contextual helper can change its preferred spelling when a parameter
+    // is renamed. Its recorded assignment can still compete in the old
+    // family. Replay that native scope together, including after withdrawal.
+    let mut unsplit = BTreeSet::new();
+    if !history.is_empty() {
+        let mut preferences = BTreeMap::new();
+        for claim in claims.clone() {
+            if preferences
+                .insert(&claim.id, &claim.preferred)
+                .is_some_and(|old| old != &claim.preferred)
+            {
+                unsplit.insert(&claim.scope);
+            }
+        }
+    }
+    for claim in claims {
+        let replay_scope = unsplit.contains(&claim.scope);
+        let group = (
+            claim.scope.clone(),
+            if replay_scope {
+                String::new()
+            } else {
+                family(&claim.preferred)
+            },
+        );
         if groups_by_id
             .insert(claim.id.clone(), group.clone())
             .is_some_and(|old| old != group)
@@ -181,7 +207,7 @@ pub(crate) fn allocate_public_names_by_claim(
                 claim.id
             ));
         }
-        if !claim.forbidden_keys.is_empty() {
+        if replay_scope || !claim.forbidden_keys.is_empty() {
             constrained.insert(group.clone());
         }
         let previous = candidates
@@ -191,9 +217,7 @@ pub(crate) fn allocate_public_names_by_claim(
         if previous.is_some_and(|previous| {
             previous.id != claim.id
                 || previous.scope != claim.scope
-                || previous.preferred != claim.preferred
                 || previous.is_module != claim.is_module
-                || previous.is_source != claim.is_source
         }) {
             return Err(format!(
                 "public name claim `{}` changed its identity",
@@ -773,6 +797,57 @@ mod tests {
         ];
         let names = allocate(&[later], &history, &BTreeMap::new());
         assert_eq!(names["api.return"], "return_");
+    }
+
+    #[test]
+    fn changed_preferences_preserve_legal_assignments_until_withdrawal() {
+        let old = claim("input", "KeepFirst");
+        let renamed = claim("input", "KeepPair");
+        let rival = claim("rival", "KeepFirst");
+        let history = [PublicNameDelta {
+            generation: 1,
+            added: vec![old.clone()],
+            removed: vec![],
+        }];
+        let names = allocate(
+            &[renamed.clone(), rival.clone()],
+            &history,
+            &BTreeMap::new(),
+        );
+        assert_eq!(names["input"], "KeepFirst");
+        assert_eq!(names["rival"], "KeepFirst_");
+
+        let mut blocked = renamed.clone();
+        blocked.forbidden_keys.insert(old.preferred.clone());
+        let names = allocate(&[blocked, rival.clone()], &history, &BTreeMap::new());
+        assert_eq!(names["input"], "KeepPair");
+        assert_eq!(names["rival"], "KeepFirst");
+
+        let renewed = [
+            history[0].clone(),
+            PublicNameDelta {
+                generation: 2,
+                added: vec![renamed.clone(), rival.clone()],
+                removed: vec![old.id.clone()],
+            },
+        ];
+        let names = allocate(&[renamed, rival], &renewed, &BTreeMap::new());
+        assert_eq!(names["input"], "KeepPair");
+        assert_eq!(names["rival"], "KeepFirst");
+    }
+
+    #[test]
+    fn changed_preferences_replay_even_without_a_competitor() {
+        let first = claim("input", "KeepFirst");
+        let history = [PublicNameDelta {
+            generation: 1,
+            added: vec![first],
+            removed: vec![],
+        }];
+        for next in ["KeepFirst_", "KeepPair"] {
+            let names = allocate(&[claim("input", next)], &history, &BTreeMap::new());
+            assert_eq!(names["input"], "KeepFirst");
+        }
     }
 
     #[test]

@@ -4,9 +4,6 @@
 set -eu
 
 scratch=$PWD
-CABAL_DIR="$scratch/cabal"
-export CABAL_DIR
-unset CABAL_CONFIG
 rm -rf "$scratch/workdir/out"
 
 cd "$scratch/workdir"

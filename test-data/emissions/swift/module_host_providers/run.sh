@@ -1,5 +1,5 @@
 #!/bin/sh
-# SUBJECT: Swift module providers are captured once per package and retained by escaped callbacks.
+# SUBJECT: Swift providers are captured once, stay callable through detached modules and callbacks, and release with the last owner.
 set -eu
 
 scratch=$PWD
@@ -23,7 +23,7 @@ swiftc \
   -emit-library \
   -static \
   -o "$host_build/libProviderProbe.a" \
-  "$out"/pkg.swift "$out"/host.swift "$out"/shapes.swift "$out"/ffi.swift "$out"/kio_runtime.swift
+  "$out"/API.swift "$out"/HostRequirements.swift "$out"/Values.swift "$out"/Implementation.swift "$out"/KioRuntime.swift
 swiftc \
   -Onone \
   -module-cache-path "$host_build/.module-cache" \

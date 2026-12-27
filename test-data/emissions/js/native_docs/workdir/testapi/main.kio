@@ -38,3 +38,7 @@ pub fn main() {
 fn hidden() { () }
 
 pub fn undocumented() { hidden() }
+
+pub fn labels[T](first_value: T, _ignored: T, p1: T, default: T) -> T & T & T {
+  (first_value, p1, default);
+}

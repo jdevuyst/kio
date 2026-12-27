@@ -3,8 +3,6 @@
 # CONTRACT: specs/backends/haskell.md, Item naming and Boundary views.
 set -eu
 scratch=$PWD
-export CABAL_DIR="$scratch/cabal"
-unset CABAL_CONFIG
 cp -R workdir "$scratch/current"
 rm "$scratch/current/collision.sig.kio"
 

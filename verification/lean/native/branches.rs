@@ -27,6 +27,8 @@ fn extract(w: &Workspace<'_>) -> Result<(String, String)> {
     code += &definition(&source("rust/emit.rs")?, "fn escape_rust_keyword(")?;
     code += &definition(&source("swift/emit.rs")?, "fn swift_local_ident(")?;
     let hs = source("haskell/native.rs")?;
+    code += "#[derive(Default)]\n";
+    code += &definition(&hs, "struct BodyUses {")?;
     code += &definitions(
         &hs,
         &[
@@ -45,7 +47,13 @@ fn extract(w: &Workspace<'_>) -> Result<(String, String)> {
         let emit = method(&source(path)?, "fn emit_match(")?;
         code += &emit.replacen("fn emit_match(", &format!("fn emit_{name}("), 1);
     }
-    code += &method(&hs, "fn emit_match_chain(")?;
+    for signature in [
+        "fn emit_match_chain(",
+        "fn emit_bound_body(",
+        "fn value_reference(",
+    ] {
+        code += &method(&hs, signature)?;
+    }
     code += "}\n";
     let rust = source("rust/emit.rs")?;
     code += "impl RustContext {\n";

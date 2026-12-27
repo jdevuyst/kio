@@ -19,8 +19,8 @@
 //!
 //! The Swift runner compiles the build tree in **two** `swiftc`
 //! invocations, the way a real host builds against a kio package: the
-//! emitted `pkg.swift` / `host.swift` / `shapes.swift` / `ffi.swift` /
-//! `kio_runtime.swift` compile into the package module `<ns>` (a
+//! emitted `API.swift` / `HostRequirements.swift` / `Values.swift` / `Implementation.swift` /
+//! `KioRuntime.swift` compile into the package module `<ns>` (a
 //! `.swiftmodule` interface + a **static** `lib<ns>.a`), and the
 //! synthesized `main.swift` driver then `import <ns>`s and static-links
 //! it into the final binary. Only the driver reaches the package across
@@ -268,8 +268,8 @@ fn unwrap_produce(e: ProduceError<CacheError>) -> CacheError {
 /// The assembled Swift build tree the runner hands the cache: the
 /// toolchain identity, the package module name, and the full set of
 /// `(relative path, bytes)` `.swift` files the two `swiftc` invocations
-/// compile (the emitted `pkg.swift` / `host.swift` / `shapes.swift` /
-/// `ffi.swift` / `kio_runtime.swift` and the synthesized `main.swift`).
+/// compile (the emitted `API.swift` / `HostRequirements.swift` / `Values.swift` /
+/// `Implementation.swift` / `KioRuntime.swift` and the synthesized `main.swift`).
 ///
 /// The runner builds this once. Its file set both *defines the cache
 /// key* (via [`BinInput`]) and *is what `produce` writes to disk* before

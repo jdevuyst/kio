@@ -46,6 +46,8 @@ pub(super) fn check(w: &Workspace<'_>) -> Result {
             &facade,
             &[
                 "pub(crate) fn source_params(",
+                "pub(crate) fn facade_slot_count(",
+                "pub(crate) fn public_params(",
                 "pub(crate) fn public_parameter_count(",
                 "fn from_canonical_source_params(",
                 "fn from_facade_function(",

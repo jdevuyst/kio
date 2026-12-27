@@ -1,5 +1,23 @@
 mod api;
 
+host type Box[T];
+
+pub type {
+  Envelope[T]: T { pub mk; pub get };
+  Name: . { pub mk; pub get };
+  Note: . { pub mk; pub get };
+  Amount: . { pub mk; pub get };
+  Code: . { pub mk; pub get };
+}
+
+pub type Entry = Box[Name & Note];
+
+pub type Payment = Envelope[Amount & Code];
+
+pub type Stored = Box[. & . & .];
+
+pub type Wrapped = Envelope[. & . & . & .];
+
 pub type Slot = . & .;
 
 pub fn echo(value: Slot) -> Slot { value }

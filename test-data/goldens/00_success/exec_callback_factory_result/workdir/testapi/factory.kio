@@ -1,0 +1,9 @@
+mod testapi/factory;
+
+import testapi { type String }
+import testapi/io { fn print }
+
+pub fn replace(_input: (String & String) -> String) -> String -> String {
+  print("imported\n");
+  .(s: String) { print("selected "); s };
+}

@@ -1,0 +1,43 @@
+mod api;
+
+import __intrinsics__;
+
+pub type One = .;
+
+host fn stop() -> !;
+
+host fn before();
+
+host fn recover[A](first: A, value: !) -> A;
+
+host fn staged(_unit: .)[A](first: A)(empty: !) -> A;
+
+pub fn forward(value: !) -> ! { value }
+
+pub fn from_never[A](value: !) -> A { __absurd__[A](value) }
+
+pub fn after_unit(_first: ., value: !) -> ! { value }
+
+pub fn after_stage(_unit: .)[A](_first: A)(empty: !) -> ! { empty }
+
+pub fn identity(_unit: One)[A](value: A) -> A { value }
+
+pub fn grouped[A](_pair: A & !)(value: !) -> ! { value }
+
+pub fn stop_now() { __absurd__[.](stop()) }
+
+pub fn invoke(cb: . -> !) -> ! { cb(()) }
+
+pub fn recover_now() { recover(before(), stop()) }
+
+pub fn recover_later() -> (. & !) -> . { recover[.] }
+
+pub fn recover_using(send: (. & !) -> .) { send(before(), stop()) }
+
+pub fn staged_now() { staged(before())[.](before())(stop()) }
+
+pub fn staged_later[A](first: A) -> ! -> A { staged(())[A](first) }
+
+pub fn keep_left(value: . | !) -> . | ! { value }
+
+pub fn keep(value: .) { value }

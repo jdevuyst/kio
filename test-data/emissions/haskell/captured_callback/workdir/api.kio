@@ -15,3 +15,11 @@ pub fn deliver(f: . -> .) { touch(); f(()); touch() }
 pub fn relay(f: . -> .) -> . -> . {
   .() { deliver(f) };
 }
+
+pub fn identity() -> [A] A -> A {
+  .[A](x: A) { x };
+}
+
+pub fn deferred() -> . -> [A] A -> A {
+  .() { identity() };
+}

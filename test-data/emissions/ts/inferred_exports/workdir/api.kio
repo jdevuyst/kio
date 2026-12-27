@@ -1,0 +1,45 @@
+mod api;
+
+import detail as detail;
+
+host type Text role(str);
+
+host type Box[A];
+
+host fn read() -> Text;
+
+pub type { Token: . { pub mk; get } }
+
+pub type { Wrapped[T]: T { pub mk; get } }
+
+pub type { Applied[*F]: F[Text] { pub mk; get } }
+
+pub type { Other: . { pub mk; get } }
+
+pub type { Exposure_host_types: . { pub mk; get } }
+
+pub type { Exposure_type_lambda: . { pub mk; get } }
+
+pub type { Pair[T]: T { pub mk; pub get } }
+
+pub type { Envelope[T] <U>: U & T { pub mk; pub get } }
+
+pub rec type { Recursive: . | Recursive { pub mk; pub get } }
+
+pub type { Hidden[A]: . { mk; get } }
+
+pub rec type { Root: Hidden[Root] { pub mk; pub get } }
+
+pub fn keep(value: Root) -> Root { value }
+
+pub type Alias[T] = Wrapped[T];
+
+pub fn label(value: Text) -> Alias[Text] { Wrapped.mk[Text](value) }
+
+pub fn application(value: Box[Wrapped[Text]]) -> Box[Wrapped[Text]] { value }
+
+pub fn closed[T](value: T) -> detail.Secret[T] { detail.Secret.mk[T](value) }
+
+pub fn make_f() -> Text -> Wrapped[Text] { Wrapped.mk[Text] }
+
+pub fn both() -> Token & Wrapped[Text] { (Token.mk(()), Wrapped.mk[Text](read())) }

@@ -1,0 +1,5 @@
+mod api/branch/two;
+
+host fn mark();
+
+pub fn run() { mark() }

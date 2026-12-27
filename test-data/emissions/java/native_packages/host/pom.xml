@@ -1,0 +1,12 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>example</groupId>
+  <artifactId>coexist</artifactId>
+  <version>0.0.0</version>
+  <packaging>pom</packaging>
+  <modules>
+    <module>../workdir/out/java</module>
+    <module>../workdir/other/out/java</module>
+    <module>client</module>
+  </modules>
+</project>

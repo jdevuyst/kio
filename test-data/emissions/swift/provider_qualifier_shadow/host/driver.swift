@@ -13,5 +13,5 @@ struct Host: HistoryHost {
     var apiSwift: SwiftProvider { SwiftProvider() }
 }
 let pkg = History.create(host: Host())
-_ = pkg.api.run(Product(_0: KioUnit(), _1: KioUnit()))
+_ = pkg.api.run(Product(head: KioUnit(), tail: KioUnit()))
 print("provider qualifier ok")

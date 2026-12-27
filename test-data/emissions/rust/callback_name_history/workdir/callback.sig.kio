@@ -4,6 +4,7 @@ v(1) {
   nonbreaking {
     add {
       mod contacts {
+        pub fn keep(first: [A] A -> A, pair: . & .) -> [A] A -> A;
         host fn preserved(value: [X][A] X -> X) -> [X] X -> X;
         pub fn refill(value: [X][A] X -> X) -> [X] X -> X;
         pub fn relay(value: [X][A] X -> X) -> [X] X -> X;

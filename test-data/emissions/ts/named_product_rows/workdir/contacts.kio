@@ -54,3 +54,11 @@ pub type Pair_data[A] = A & A;
 pub type { Copies[A]: Pair_data[A] }
 
 pub type Copies_row[T] = Name & Copies[T];
+
+pub fn triple[A][B][C](first_value: A, middle: B, last: C) -> A & B & C {
+  (first_value, middle, last);
+}
+
+pub fn keep_triple[A][B][C](value: A & B & C) -> A & B & C { value }
+
+pub fn as_tuple3[T](value: T) -> T { value }

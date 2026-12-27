@@ -6,6 +6,7 @@ v(1) {
       mod contacts {
         host type Text role(str);
         host fn archived(pair: Text & Text, _pair: Text & Text) -> Text;
+        host fn submit(first: .)(second: . & .)();
       };
     };
   };

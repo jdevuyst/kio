@@ -810,8 +810,13 @@ compiler and the generated artifact:
   do not repeat the same semantic transaction for sibling artifacts or each
   selected target without a correctness reason;
 - wide products, sums, callable stages, and nested conversions do not expand
-  through Cartesian matches, repeated right-spine projections, recursively
+  through Cartesian matches, [repeated right-spine projections](../../../evidence/backend-performance.md#selecting-fields-of-haskell-products), recursively
   duplicated expressions, or unbounded single lines;
+- compare [an entire product passed in order](../../../evidence/backend-performance.md#passing-a-complete-product-to-a-call)
+  with a reordered group. Count independent projections and reconstructions
+  in the generated calls and parameter bindings. Check that the last slot
+  can hold a product, that demands and conversions still run in order, and
+  that passing a whole domain does not skip an earlier call stage;
 - deep finite `rec(loop)` execution does not consume host stack proportional
   to iteration; specifically, a tail `Continue` must not repeatedly wrap an
   exact carried function value already in the destination slot representation

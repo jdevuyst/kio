@@ -5,17 +5,9 @@ import testapi/io { fn print }
 
 pub type { Box[A]: A { pub mk; pub get } }
 
-// A `Functor_endo` dictionary plus a `chain` combinator that
-// composes two endo steps through the brand boundary. The chain
-// stays brand-generic (its kind-`*→*` binder `[*F]` is applied as
-// `F[A]`), demonstrating that abstract brands flow through generic
-// code as long as the `Brand<H>` bound is in scope.
 pub type { Functor_endo[*F][A]: F[A] -> F[A] { pub mk; pub get } }
 
-// Functor-generic chain: take two `Functor_endo` dictionaries
-// over the same `(F, A)` and run them in sequence. The body's `F`
-// is applied as `F[A]`, so the Rust generic header picks up the
-// `Brand<H>` bound.
+// Both steps use the same abstract F[A]. Only the caller chooses Box.
 fn chain[*F][A](d1: Functor_endo[F][A], d2: Functor_endo[F][A], x: F[A]) -> F[A] {
   Functor_endo.get[F][A](d2)(Functor_endo.get[F][A](d1)(x));
 }

@@ -104,8 +104,13 @@ fn wrappers(source: &str, expected: &Sites) -> Result {
         let module = site.module;
         let check = format!("__kioCheck({}, ", serde_json::to_string(key)?);
         let wrapper = if site.owner[0] == "host" {
+            let matched = unique(
+                source,
+                &format!(r#"const (__kioProvider\d+) = __kioHostOwner\(host, "{module}"\);"#),
+            )?;
+            let provider = &matched[1];
             format!(
-                "const owner = __kioHostOwner([\"{module}\"]); return Object.freeze({{ touch: {check}__kioHostItem(owner, \"touch\", \"{module}.touch\"))"
+                "Object.freeze({{ touch: {check}__kioHostItem({provider}, \"touch\", \"{module}.touch\"))"
             )
         } else {
             let callee = format!("{}.{}", module.to_uppercase(), site.owner[1..].join("."));

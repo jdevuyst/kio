@@ -1,0 +1,11 @@
+mod api;
+
+host fn stop() -> !;
+
+host fn discard(value: !);
+
+pub fn forward(value: !) { discard(value) }
+
+pub fn discard_now() { discard(stop()) }
+
+pub fn discard_later() -> ! -> . { discard }

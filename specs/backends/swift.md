@@ -71,28 +71,25 @@ directory under `out` (compiled as one module — the host `import`s it):
 - `Package.swift` declares the local SwiftPM library product and its target.
   The target name is the Swift module name and its source list contains the
   five Swift files below.
-- `pkg.swift` — the module's invocable surface: the package-handle class,
-  the `<Ns>.create(host:)` factory, the export-namespace tree, and
-  every module fn as a method. Its **first line** is the module-name
-  marker (below). **The entry point.**
-- `host.swift` — the `<Ns>Host` protocol and module-owned provider
-  protocols under `<Ns>Capabilities`. The host selects a provider for each
-  owner and supplies the live callable providers. The optional deprecated
-  removal facade is described in § Deprecated host items. **Part of the surface.**
-- `shapes.swift` — declaration-owned host/newtype carriers and callable
-  carriers for rank-N values. **Part of the surface**
-  (host code constructs, calls, and `switch`es over these).
-- `ffi.swift` — stable per-slot `typealias`es naming the Swift type at every
-  host-fn / export-fn boundary slot. An alias containing an exact nullary host
-  type takes the host conformance as a generic argument. A host reaches a
-  boundary type by its stable alias rather than reconstructing its generic
-  shell or carrier spelling. **Part of the surface.**
-- `kio_runtime.swift` — fixed support, including the public `KioUnit`,
-  `Product`, `Sum`, and application carrier types. Its private helpers are
-  **internal**; the file is rewritten on every build, not
-  user-modifiable. Its content is **byte-identical across every emitted
-  package** — a Swift source carries no module declaration, so nothing
-  here binds the namespace (contrast Go's per-file `package <ns>` line).
+- `API.swift` publishes the module-name marker on its first line. It gives
+  the import, host protocol and factory for this package, followed by
+  `<Ns>.create(host:)`, the handle class and the export namespaces with their
+  public methods. Those methods forward to the instance implementation.
+- `HostRequirements.swift` declares `<Ns>Host` and the module-owned
+  provider protocols under `<Ns>Capabilities`. The host selects each required
+  provider type and supplies the live callable providers. See
+  [Deprecated host items](#deprecated-host-items) for removed declarations.
+- `Values.swift` contains `KioUnit`, `Product`, `Sum`, application carriers,
+  declaration-owned host and newtype carriers, rank-N callables and boundary
+  type aliases. Aliases containing exact nullary host types are specialized
+  to the host conformance.
+- `Implementation.swift` contains internal execution methods, their typed
+  adapters and the instance that stores the host and its providers.
+- `KioRuntime.swift` provides internal support for generated code. Its
+  content is byte-identical across emitted packages.
+
+The filenames are fixed independently of the module and product names.
+Both modes compile the same five sources together.
 
 In the [target's naming block](../package.md#per-target-keys), `product`
 sets both the SwiftPM library product and the manifest's package display name.
@@ -107,6 +104,13 @@ for example by choosing distinct output directory names or by using distinct
 symlinks. The target and imported Swift module retain the namespace above.
 
 ### Native documentation
+
+Swift `///` comments on the factory, handle and module properties explain
+how to reach the exported calls. The host protocol points back to the
+factory. Its live provider requirements distinguish type selection from
+supplying a value. An empty host contract says how to satisfy it.
+An exported method returning a product with more than two fields points
+to the corresponding tuple view.
 
 [Retained boundary documentation](README.md#doc-comments-on-the-emitted-surface) is emitted as
 Swift `///` comments on exported methods, live host-protocol methods and nullary
@@ -128,7 +132,7 @@ namespace as the emitted **module name**.
 A Swift source carries **no** module declaration: a module's name is
 imposed at compile time (`swiftc -module-name <Ns>`, or the SwiftPM
 target name), never written in a file. So the namespace is **published,
-not declared** — `pkg.swift`'s first line is a machine-readable marker:
+not declared** — `API.swift`'s first line is a machine-readable marker:
 
 ```swift
 // kio-swift-module: <Ns>
@@ -193,7 +197,7 @@ Swift modules ([`README.md` § The package facade](README.md#the-package-facade)
 
 Per [`README.md`](README.md) (synchronous, in-process). A Swift host,
 having built the package under its module name `<Ns>` (read from the
-`pkg.swift` marker — § Output layout):
+`API.swift` marker — § Output layout):
 
 1. `import <Ns>` (e.g. `import Greeter`);
 2. supplies a value conforming to the `<Ns>Host` protocol (§ Host
@@ -209,6 +213,14 @@ Package instantiation has no failure mode at the boundary: a structural
 type mismatch between the host and the emitted protocol is a Swift
 **compile error**, caught when the host module is built — the
 statically-typed interface is the contract.
+
+Every factory call creates a separate instance holding its host and
+providers. The handle and each callable module property share that instance.
+A detached module or callback remains usable after the caller releases
+the handle. Generated references alone form no retain cycle. Once the last
+handle, module or captured reference to an instance goes away, ARC releases
+the instance's references to the host and providers. Host code can create its
+own cycle by retaining a module or callback that refers back to the host.
 
 ## Package API
 
@@ -336,10 +348,11 @@ creates a distinct native constructor; it cannot access values belonging to
 the original nominal constructor. Native storage consistency remains the
 host's responsibility, as with fully applied host carriers.
 
-A role constrains which literals the associated type accepts; it does not
-choose the host representation or equate the associated type with a Swift
-primitive. The root host protocol places these constraints on its selected
-provider's associated types:
+A role constrains which literals the selected provider's associated type
+accepts. The host chooses the concrete Swift representation. The root host
+protocol declares the following constraints for live types. A
+[retained type](#deprecated-host-items) declares the same constraints in
+its own `where` clause.
 
 | Kio declaration | Swift associated-type constraint |
 | --- | --- |
@@ -368,11 +381,15 @@ the concrete type in its conformance—for example
 nonstandard literal carrier. Kio's role declaration makes no further Swift
 representation promise.
 
-Each host-fn value parameter and return takes its boundary type (§ FFI
-surface): an exact nullary host atom owned by the provider as `Self.<associatedtype>`
+Host-fn value parameters and non-unit results take their boundary types
+(§ FFI surface). These include an exact nullary host atom owned by the provider as `Self.<associatedtype>`
 (or as `Root.<OtherProvider>.<associatedtype>` for another owner), a parameterized
 host atom as its declaration-owned carrier, a structural compound as its
-generic semantic shell, and `()` as `KioUnit`. Callable type stages become
+generic semantic shell, and a unit value parameter as `KioUnit`. A
+provider method returning unit omits the result type (Swift `Void`).
+The adapter supplies `KioUnit()` after such a call returns. Exported
+methods and first-class callbacks use `KioUnit` for a unit result.
+Callable type stages become
 Swift method generic parameters; value parameters follow the prepared source
 layout exactly. Method type parameters use the [checked declaration's names](README.md#source-derived-public-names) in Swift
 word casing where the declaration head provides them, including a
@@ -401,9 +418,9 @@ enter the package's host adapter, loader match, capability set, or dispatch;
 package code cannot call them.
 
 Every emitted declaration whose only use is that frozen signature is likewise marked
-`@available(*, deprecated, message: ...)`: stable `ffi.swift` aliases and the
-exact structural, parameterized-host, public-newtype, application, and rank-N
-carriers in `shapes.swift`. A declaration reached by a live site remains live
+`@available(*, deprecated, message: ...)`. These include the aliases and
+exact structural, parameterized-host, public-newtype, application and rank-N
+carriers in `Values.swift`. A declaration reached by a live site remains live
 and is not deprecated.
 
 When a retained method names a removed nullary `host type`, the protocol keeps
@@ -412,9 +429,16 @@ default is `Swift.Int` for an integer role, `Swift.Double` for a floating role,
 `Swift.String` for `role(str)`, `Swift.Bool` for `role(bool)`, and `KioUnit` for
 a roleless type, so every role constraint is satisfied without a choice from a
 current host. An unchanged method witness may still infer a different concrete
-associated type from its frozen signature. A removed nullary host type that no
-retained method reaches needs no protocol member: an old host's now-extra
-nested `typealias` remains valid Swift source.
+associated type from its frozen signature.
+
+Any role constraint on a retained type applies to the provider that
+`Root` selects. For example, if the root selects `ApiProvider`, a removed
+string type named `Retired` carries the constraint
+`where Root.ApiProvider.Retired: Swift::ExpressibleByStringLiteral` on its
+deprecated declaration. Other providers with the same `Root` can still use
+a different `Retired` type without satisfying that constraint themselves.
+A removed nullary host type that no retained method reaches needs no
+protocol member. An old host may keep its extra nested `typealias`.
 
 This is Swift's source-stable realization of a compatible env-side removal
 (see [`../versioning.md` § The compatibility
@@ -510,8 +534,14 @@ different Swift representations. Matching-role literals are constructed
 directly at that exact associated type; roleless and role-mismatched literals
 are rejected by Kio typing.
 
-`()` (unit) is the canonical `KioUnit` (an empty `struct` — Swift `()` /
-`Void` is awkward to carry nominally through the erased `Any` body).
+`()` (unit) is the canonical `KioUnit`, an empty `struct`. Only a direct
+unit result on a provider method uses Swift `Void`.
+
+Kio's bottom type `!` maps to Swift's `Never`. A method with a `Never`
+parameter retains its full signature, including in a provider protocol.
+No call can supply that value. Evaluating the arguments still preserves
+their order and effects. A host method returning `Never` can run and
+terminate the process, as in `exit(n)`.
 
 ### Structural and nominal types
 
@@ -525,15 +555,30 @@ The skin consumes the shared prepared boundary transaction
 type's Swift realization is:
 
 - **Product** `(A & B & C)` → `Product<A, Product<B, C>>`. The binary struct
-  has public fields `_0`, `_1` and `init(_0:_1:)`. A generic tail remains
-  one tail value when instantiated with another product.
-  A row-typed record exposes named initializers and read-only properties
-  on that same native type. Each field follows the shared
+  has read-only fields `head` and `tail` and an initializer `init(head:tail:)`.
+  `asTuple2()` returns those two values. A generic tail remains one value
+  even when instantiated with a product.
+
+  Each wider product in a public signature or alias supplies a tuple view
+  for its [right-spine width](README.md#the-right-spine-walk). For example,
+  `value.asTuple3()` returns `(A, B, C)`. These methods apply to any product
+  with the required structure. The last component keeps the entire remaining
+  tail, and a product in a left component stays together. The width comes
+  from the method name, independent of type inference or other declarations.
+  `init(tuple:)` accepts the corresponding Swift tuple at each supported
+  width, including two. Each component in either direction retains its exact
+  Swift type, including nominal values. Several separate parameters of a
+  declaration do not by themselves introduce a tuple view.
+
+  A row-typed record exposes a labelled initializer and read-only properties
+  for nominal fields on that same native type. Each field follows the shared
   [spine key and fallback rules](README.md#3-step-key-fallback). An initializer
   takes a field payload when its constructor is public and takes an existing
   carrier otherwise. A property uses a public projector when available and
   returns the opaque carrier otherwise. An existential field follows its
   public member's type stages, including a continuation for projection.
+  An unnamed, non-nominal field in a mixed row uses its positional label
+  in the initializer and is read through the tuple view.
   A public alias of a product supplies a named Swift alias in its declaring
   module's type namespace, including when the module provides only types.
 - **Sum** `(A | B | C)` → `Sum<A, Sum<B, C>>`. The binary native enum has
@@ -564,7 +609,7 @@ type's Swift realization is:
 
 A written public product, sum, or callback type supplies its source-owned name in a signature.
 An anonymous product or sum at a callable parameter or result can be named
-through its callable context in `ffi.swift`. For example, a host function
+through its callable context in `Values.swift`. For example, a host function
 `app.make_pair` can return `Package<H>.App.MakePairResult`. Anonymous
 structural parameters use their source parameter name when present. A
 structural argument or result of a callback appends `Argument` or `Result`
@@ -607,8 +652,8 @@ Swift uses [shared source-component word casing](README.md#source-derived-public
   with other declarations in that module. Same-leaf declarations in different
   modules never share a carrier or marker. Abstract applications use
   `KioApply<arity>`.
-- **Structural nodes** — fixed `Product` and `Sum`, with `_0` and `_1`
-  fields/cases. Payload types are generic arguments.
+- **Structural nodes** — fixed `Product` and `Sum`. Payload types are
+  generic arguments. Products use `head` and `tail`. Sums use `_0` and `_1`.
 - **Rank-N names** — a public type alias whose body is a stage supplies
   the value's name. An inline stage uses the owning declaration and its
   parameter name or result role. Structural descendants extend that
@@ -626,8 +671,10 @@ Swift uses [shared source-component word casing](README.md#source-derived-public
   priority and sealed allocation history as other public types. Retained
   provider signatures refer to aliases derived from the retained contract.
 
-The binary `Product` fields and `Sum` cases retain the fixed selectors `_0`
-and `_1`. Named product views additionally expose semantic spine-slot keys.
+On `Product`, the fields `head`, `tail` and the method names `asTupleN`
+for decimal widths N of at least two without leading zeros are reserved
+in every version, even before the first use of a width. Named product
+views additionally expose semantic spine-slot keys for nominal fields.
 The same key and exact projection share one property. A colliding property
 receives the shared name escape when both projections can apply to one
 generated carrier. Sealed assignments keep their allocated spelling.
@@ -658,9 +705,9 @@ import app {fn print}
 pub fn main() { print("hello\n"[Str]) }
 ```
 
-`kio build swift` writes `out/swift/{Package.swift, pkg.swift, host.swift,
-shapes.swift, ffi.swift, kio_runtime.swift}`. The package name `greet`
-derives the module name `Greet`, published on `pkg.swift`'s first line as
+`kio build swift` writes `Package.swift`, `API.swift`, `HostRequirements.swift`,
+`Values.swift`, `Implementation.swift` and `KioRuntime.swift` under `out/swift/`. The package name `greet`
+derives the module name `Greet`, published on `API.swift`'s first line as
 `// kio-swift-module: Greet`; the host builds the package under
 `-module-name Greet` and:
 

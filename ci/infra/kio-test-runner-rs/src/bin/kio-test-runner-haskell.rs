@@ -54,7 +54,9 @@ use runner::{EXIT_RUNTIME_FAILURE, EXIT_USAGE, TestRunner};
 use runner_cache_env::RunnerCacheConfig;
 
 const USAGE: &str = "\
-Usage: kio-test-runner-haskell [--protocol <name>] [--profile <name>] <output-dir>
+Usage: kio-test-runner-haskell --package-name <name> [options] <output-dir>
+       kio-test-runner-haskell --protocol coexist --package-name <first>
+           --package-name <second> [options] <first-dir> <second-dir>
 
 Compile and run the Haskell module emitted by `kio build haskell` and
 report the exit code.

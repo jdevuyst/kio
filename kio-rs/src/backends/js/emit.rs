@@ -2,13 +2,13 @@
 //!
 //! Consumes `Module<Routed>` — the post-resolution-lowering IR —
 //! and emits JS. The Routed phase (see [`crate::pass::route`])
-//! pre-classifies each call site into one of fifteen `Expr::Low*`
+//! pre-classifies each call site into one of the `Expr::Low*`
 //! variants — host fn vs module fn vs qualified module fn
 //! vs newtype ctor / projector vs closure vs indirect vs `__absurd__` — so the JS
 //! per-variant render arm reads the call kind off the AST node and
 //! drops to syntactic templating. Structural recovery
 //! (`crate::pass::structural_recovery`) ran upstream, so the AST also
-//! carries the seven `Expr::Enriched*` n-ary structural nodes
+//! carries the `Expr::Enriched*` structural nodes
 //! (records / tuples / projections / sums / match / conditional) that replace
 //! saturated, directly recoverable intrinsic roots. Residual applications —
 //! including partially applied and type-only application stages — and indirect
@@ -42,11 +42,6 @@
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-// `backends::js::emit` consumes the `Routed` phase: the resolution-lowering pass
-// (`crate::pass::route`) has classified every call into one of the
-// fifteen `Expr::Low*` variants, and `crate::pass::structural_recovery`'s
-// `Expr::Enriched*` nodes carry through unchanged. Local aliases pin
-// every parametrized AST type to `Routed`.
 use crate::ast::{ImportKind, Routed};
 use crate::backends::boundary_facade::{
     BoundaryFacadePlan, BoundaryFacadeSiteId, BoundaryFacadeSiteOwner, BoundaryNewtypeSurface,
@@ -56,7 +51,7 @@ use crate::backends::boundary_facade::{
 };
 use crate::backends::product_rebuild::{
     NominalValueRepresentation, ProductRebuildPlan, bound_product_rebuild_plan,
-    render_cached_product_rebuild,
+    render_cached_product_rebuild, whole_product_argument,
 };
 use crate::backends::public_names::{encode_source_identity, host_module_key, host_name_core};
 #[cfg(feature = "cli")]
@@ -212,6 +207,62 @@ const JS_RESERVED_WORDS: &[&str] = &[
     "eval",
 ];
 
+/// Keep JavaScript signature help and the TypeScript declarations in sync.
+/// Module bindings begin with an uppercase letter, wrapper locals with `__`.
+/// `async` is legal as a formal parameter of an ordinary function.
+pub(crate) fn parameter_names(site: PreparedBoundaryCallableSite<'_>) -> Vec<String> {
+    let mut names = site
+        .presentation()
+        .escaped_parameter_names("p", host_name_core, |name| {
+            is_legal_js_identifier(name)
+                && !name.as_bytes()[0].is_ascii_uppercase()
+                && !name.starts_with("__")
+                && (name == "async" || !JS_RESERVED_WORDS.contains(&name))
+        });
+    if let [name] = &mut names[..] {
+        match site.site().owner() {
+            BoundaryFacadeSiteOwner::NewtypeConstructor { .. } => *name = "payload".to_owned(),
+            BoundaryFacadeSiteOwner::NewtypeProjector { .. } => *name = "value".to_owned(),
+            _ => {}
+        }
+    }
+    names
+}
+
+pub(crate) fn property_doc(doc: Option<&crate::ast::DocComment>) -> Option<String> {
+    doc.map(|doc| super::super::doc::render(doc, super::super::doc::Dialect::Markdown))
+}
+
+pub(crate) fn callable_doc(
+    package: &crate::pass::resolve::Package<Routed>,
+    site: PreparedBoundaryCallableSite<'_>,
+) -> Option<String> {
+    let doc = property_doc(super::super::boundary_docs::callable(package, site));
+    if let Some(width) = site
+        .plan()
+        .returned_product_width()
+        .filter(|&width| width >= 3)
+    {
+        let note = if matches!(
+            site.site().owner(),
+            BoundaryFacadeSiteOwner::HostFunction { .. }
+        ) {
+            format!(
+                "Import `fromTuple{width}` from this module and return `fromTuple{width}(fields)` for a {width}-element array."
+            )
+        } else {
+            format!(
+                "Import `asTuple{width}` from this module and destructure `asTuple{width}(result)` for the {width} components."
+            )
+        };
+        return Some(match doc {
+            Some(body) => format!("{body}\n\n{note}"),
+            None => note,
+        });
+    }
+    doc
+}
+
 /// If `name` collides with a JS reserved word (or a restricted
 /// identifier), return the mangled form `__kio_<name>__`. Otherwise
 /// return `name` unchanged. The mangling is **deterministic and
@@ -231,8 +282,8 @@ fn mangle_js_ident(name: &str) -> std::borrow::Cow<'_, str> {
 // Public API
 // =========================================================================
 
-/// Emit the package as a single ES module. The module exports one
-/// function, `create(host)`, which returns the package's exposed surface.
+/// Emit one ES module. `create(host)` returns the package's exposed
+/// surface. Named tuple helpers convert product values outside the factory.
 /// Every Kio module gets inlined
 /// as a closure-scoped `const <NS> = (() => { ... })();` block inside
 /// the factory body, so cross-module references resolve via lexical
@@ -319,8 +370,9 @@ pub(crate) fn lower_package_to_factory_module_with_histories(
         super::return_names::POLICY,
     )
     .map_err(EmitError::internal)?;
-    let aliases = prepared
-        .public_aliases(package, None)
+    let views = retained_prepared.as_ref().unwrap_or(&prepared);
+    let aliases = views
+        .public_aliases(package, sig.map(|(_, replayed)| replayed))
         .map_err(|error| EmitError::internal(error.to_string()))?;
     let rows = super::rows::prepare(&aliases, &prepared);
     let return_names = super::return_names::ReturnNames::with_aliases(
@@ -344,7 +396,11 @@ pub(crate) fn lower_package_to_factory_module_with_histories(
         },
     )?;
     let mut out = String::new();
-    out.push_str("// Generated by kio — do not edit by hand.\n");
+    out.push_str("// Generated by Kio — do not edit by hand.\n");
+    out.push_str(
+        "// Import create to get started. Its documentation lists the host operations to supply.\n",
+    );
+    super::rows::render_tuple_views(&mut out, &views.product_view_widths(&aliases), false);
     out.push_str(include_str!("value_runtime.js"));
     if host_checks {
         out.push_str(include_str!("host_checks.js"));
@@ -355,26 +411,29 @@ pub(crate) fn lower_package_to_factory_module_with_histories(
     let mut host_docs = Vec::new();
     let mut export_docs = Vec::new();
     for site in prepared.sites() {
-        if let Some(doc) = super::super::boundary_docs::callable(package, site) {
-            let module_path = site.site().module_segments().join("/");
-            let (docs, path) = match site.site().owner() {
-                BoundaryFacadeSiteOwner::HostFunction { name } => {
-                    let mut path = host_names.module_path(&module_path);
-                    path.push(host_names.function(&module_path, name).to_owned());
-                    (&mut host_docs, format!("host.{}", path.join(".")))
-                }
-                BoundaryFacadeSiteOwner::ExportedFunction { name } => {
-                    let mut path = return_names.module_path(&module_path);
-                    path.push(return_names.function(&module_path, name).to_owned());
-                    (&mut export_docs, format!("package.{}", path.join(".")))
-                }
-                _ => unreachable!("callable docs belong only to host and exported functions"),
-            };
-            docs.push(format!(
-                "### `{path}`\n\n{}",
-                super::super::doc::render(doc, super::super::doc::Dialect::Markdown)
-            ));
+        let module_path = site.site().module_segments().join("/");
+        let (docs, path) = match site.site().owner() {
+            BoundaryFacadeSiteOwner::HostFunction { name } => {
+                let mut path = host_names.module_path(&module_path);
+                path.push(host_names.function(&module_path, name).to_owned());
+                (&mut host_docs, format!("host.{}", path.join(".")))
+            }
+            BoundaryFacadeSiteOwner::ExportedFunction { name }
+                if super::super::boundary_docs::callable(package, site).is_some() =>
+            {
+                let mut path = return_names.module_path(&module_path);
+                path.push(return_names.function(&module_path, name).to_owned());
+                (&mut export_docs, format!("package.{}", path.join(".")))
+            }
+            _ => continue,
+        };
+        let params = parameter_names(site).join(", ");
+        let mut section = format!("### `{path}`\n\n`{path}({params})`");
+        if let Some(doc) = callable_doc(package, site) {
+            section.push_str("\n\n");
+            section.push_str(&doc);
         }
+        docs.push(section);
     }
     for entry in prepared.public_newtypes() {
         if let Some(doc) = super::super::boundary_docs::newtype(package, entry) {
@@ -393,11 +452,18 @@ pub(crate) fn lower_package_to_factory_module_with_histories(
         }
     }
     let mut sections = Vec::new();
-    if !host_docs.is_empty() {
+    if host_docs.is_empty() {
+        sections
+            .push("Call `create()` to get the package. No host functions are required.".to_owned());
+    } else {
+        sections.push("Call `create(host)` to get the package. Supply the functions below on a nested object. The package keeps the functions you pass at creation.".to_owned());
         sections.push(format!("Host record\n\n{}", host_docs.join("\n\n")));
     }
     if !export_docs.is_empty() {
-        sections.push(format!("Package exports\n\n{}", export_docs.join("\n\n")));
+        sections.push(format!(
+            "Documented package exports\n\nUse completion on the returned package to find all exports.\n\n{}",
+            export_docs.join("\n\n")
+        ));
     }
     out.push_str(&super::super::doc::jsdoc(&sections.join("\n\n")));
     out.push_str("export function create(host) {\n");
@@ -443,7 +509,16 @@ fn lower_package_factory_body(
     out.push_str("  if (host === undefined || host === null) host = {};\n");
     if package.package_file().is_some() {
         if host_checks {
-            out.push_str(&render_js_nominal_context(package, prepared, true)?);
+            let aliases = rows
+                .iter()
+                .map(|row| (row.path(return_names).join("."), row.alias))
+                .collect();
+            let checks = super::super::serialized_runtime_ir::host_check_plan(
+                prepared,
+                aliases,
+                super::rows::field_name,
+            );
+            out.push_str(&render_js_nominal_context(package, prepared, Some(checks))?);
         }
         out.push_str(&render_prepared_js_host_factory_prelude(
             prepared,
@@ -517,18 +592,17 @@ fn lower_package_factory_body(
         generated_body.push_str("  const __export_record__ = {};\n");
     }
 
-    // The package's host-facing surface is the union of declared
-    // export items (by name) and a stable, additive set of
-    // package-level utilities. No extra utilities are defined beyond the
-    // export record; `Object.assign` lets contract-authorized entries join the
-    // same assembly shape.
-    generated_body.push_str("  return Object.assign(Object.create(null), __export_record__);\n");
+    // Preserve the fresh record's inferred property types for JavaScript
+    // consumers. Object.create(null) as an assignment target infers `any`.
+    generated_body.push_str(
+        "  Object.setPrototypeOf(__export_record__, null);\n  return __export_record__;\n",
+    );
 
     if structural_helpers {
         out.push_str(render_js_structural_helpers());
     }
     if package.package_file().is_some() && !host_checks {
-        out.push_str(&render_js_nominal_context(package, prepared, false)?);
+        out.push_str(&render_js_nominal_context(package, prepared, None)?);
     }
     out.push_str(&generated_body);
 
@@ -538,7 +612,7 @@ fn lower_package_factory_body(
 fn render_js_nominal_context(
     package: &crate::pass::resolve::Package<Routed>,
     prepared: &PreparedBoundaryCallableSites,
-    host_checks: bool,
+    checks: Option<String>,
 ) -> Result<String, EmitError> {
     let inventory = super::super::serialized_runtime_ir::newtype_inventory_json(package)
         .map_err(EmitError::internal)?;
@@ -559,8 +633,7 @@ fn render_js_nominal_context(
     }
     let views = serde_json::to_string(&views.into_iter().collect::<Vec<_>>())
         .expect("prepared nominal views serialize");
-    if host_checks {
-        let checks = super::super::serialized_runtime_ir::host_check_plan(prepared);
+    if let Some(checks) = checks {
         return Ok(format!(
             "  const __kioViews = new Map({views});\n  const __kioNominals = __kioNominalContext({inventory}, __kioViews, __kioOpaqueIn, __kioOpaqueOut);\n  const __kioCheck = __kioHostChecks({checks}, __kioViews, __kioOpaqueStores);\n"
         ));
@@ -602,13 +675,8 @@ fn render_prepared_js_host_factory_prelude(
     let mut out = String::new();
     if !by_namespace.is_empty() {
         out.push_str(
-            r#"  function __kioHostOwner(path) {
-    let owner = host;
-    for (const key of path) {
-      if (owner === undefined) break;
-      owner = owner[key];
-    }
-    return owner;
+            r#"  function __kioHostOwner(parent, key) {
+    return parent === undefined ? undefined : parent[key];
   }
   function __kioHostItem(owner, key, display) {
     const item = owner === undefined ? undefined : owner[key];
@@ -627,18 +695,29 @@ fn render_prepared_js_host_factory_prelude(
 "#,
         );
     }
-    out.push_str("  const __host__ = Object.freeze({");
-    let mut first_ns = true;
+    // A getter can return a fresh provider on every read. Bind each
+    // allocated prefix at its first use, before acquiring that module's items.
+    let mut prefixes = BTreeMap::new();
+    let mut modules = Vec::new();
     for (ns, (path, names)) in &by_namespace {
-        if !first_ns {
-            out.push(',');
+        let mut provider = "host".to_owned();
+        for key in path {
+            let next = prefixes.len();
+            provider = prefixes
+                .entry((provider.clone(), key))
+                .or_insert_with(|| {
+                    let local = format!("__kioProvider{next}");
+                    out.push_str(&format!(
+                        "  const {local} = __kioHostOwner({provider}, {key:?});\n"
+                    ));
+                    local
+                })
+                .clone();
         }
-        first_ns = false;
-        let path_json = serde_json::to_string(path).expect("host path serializes");
         let owner = path.join(".");
-        out.push_str(&format!(
-            " {ns}: (() => {{ const owner = __kioHostOwner({path_json}); return Object.freeze({{"
-        ));
+        let methods = format!("__kioMethods{}", modules.len());
+        modules.push(format!("{ns}: {methods}"));
+        out.push_str(&format!("  const {methods} = Object.freeze({{"));
         let mut first = true;
         for JsHostFunctionName {
             internal,
@@ -651,19 +730,19 @@ fn render_prepared_js_host_factory_prelude(
             }
             first = false;
             let display = format!("{owner}.{name}");
-            let item = format!("__kioHostItem(owner, {name:?}, {display:?})");
+            let item = format!("__kioHostItem({provider}, {name:?}, {display:?})");
             if let Some(key) = checked_site {
                 out.push_str(&format!(" {internal}: __kioCheck({key}, {item})"));
             } else {
                 out.push_str(&format!(" {internal}: {item}"));
             }
         }
-        out.push_str(" }); })()");
+        out.push_str(" });\n");
     }
-    if !first_ns {
-        out.push(' ');
-    }
-    out.push_str("});\n");
+    out.push_str(&format!(
+        "  const __host__ = Object.freeze({{{}}});\n",
+        modules.join(", ")
+    ));
     out
 }
 
@@ -709,10 +788,15 @@ fn render_js_structural_helpers() -> &'static str {
 }
 
 fn js_uses_structural_helpers(src: &str) -> bool {
-    src.contains("__kioProductSlots(")
-        || src.contains("__kioProductSlot(")
-        || src.contains("__kioSumPayload(")
-        || src.contains("__kioSumInject(")
+    js_calls_helper(
+        src,
+        &[
+            "__kioProductSlots(",
+            "__kioProductSlot(",
+            "__kioSumPayload(",
+            "__kioSumInject(",
+        ],
+    )
 }
 
 /// Private runtime authority for public newtypes that hide either boundary
@@ -747,7 +831,15 @@ fn render_js_opaque_helpers() -> &'static str {
 }
 
 fn js_uses_opaque_helpers(src: &str) -> bool {
-    src.contains("__kioOpaqueOut(") || src.contains("__kioOpaqueIn(")
+    js_calls_helper(src, &["__kioOpaqueOut(", "__kioOpaqueIn("])
+}
+
+// Cached module bodies and wrapper expressions contain the generated
+// code before documentation is attached. User text occurs in strings.
+fn js_calls_helper(src: &str, calls: &[&str]) -> bool {
+    src.contains("__kio")
+        && crate::backends::emitted_text::outside_strings(src)
+            .any(|code| calls.iter().any(|call| code.contains(call)))
 }
 
 /// Indent every non-empty line of `src` with `prefix`. Empty lines
@@ -1180,25 +1272,16 @@ fn render_package_file_prepared(
         tree.insert(
             &path,
             value,
-            super::super::boundary_docs::newtype(package, newtype),
+            property_doc(super::super::boundary_docs::newtype(package, newtype)),
         );
     }
 
     for row in rows {
-        let module = row.name.module_segments().join("/");
-        let mut path = names.module_path(&module);
-        path.push(names.alias(&module, row.name.name()).to_owned());
-        let view = super::rows::render(row.fields.iter().map(|field| {
-            let constructor = field
-                .constructor
-                .as_ref()
-                .map(|site| member_wrappers[site].as_str());
-            let projector = field
-                .projector
-                .as_ref()
-                .map(|site| member_wrappers[site].as_str());
-            (field.key, constructor, projector)
-        }));
+        let path = row.path(names);
+        let mut view = super::rows::render(row, &member_wrappers);
+        if host_checks {
+            view = format!("__kioCheck.row({:?}, {view})", path.join("."));
+        }
         tree.insert(&path, view, None);
     }
 
@@ -1211,21 +1294,12 @@ fn render_package_file_prepared(
         let mut path = names.module_path(&module_path);
         path.push(names.function(&module_path, name).to_owned());
         let internal = format!("{module_ns}.{}", mangle_js_ident(name));
-        let value = maybe_emit_prepared_export_value_wrapper(site, &internal, &mut wrappers)?
-            .unwrap_or(internal);
-        tree.insert(
-            &path,
-            value,
-            super::super::boundary_docs::callable(package, site),
-        );
+        let value = emit_prepared_export_value_wrapper(site, &internal, &mut wrappers)?.name;
+        tree.insert(&path, value, callable_doc(package, site));
     }
 
     let mut out = String::new();
     out.push_str(&wrappers.source);
-    // Bind the export record to a const rather than returning it
-    // directly; the factory's outer wrapper appends the generic
-    // intrinsic API methods (`__pair__` etc.) to the same record
-    // and emits the final `return` once both halves are in place.
     out.push_str("const __export_record__ = ");
     if tree.is_empty() {
         out.push_str("{}");
@@ -1265,7 +1339,7 @@ impl ReturnTree {
     /// Module and type edges occupy disjoint reserved selector classes, so a
     /// leaf/subtree collision is an internal bug rather than a precedence
     /// decision.
-    fn insert(&mut self, path: &[String], value: String, doc: Option<&crate::ast::DocComment>) {
+    fn insert(&mut self, path: &[String], value: String, doc: Option<String>) {
         debug_assert!(!path.is_empty());
         if path.len() == 1 {
             self.structural_helpers |= js_uses_structural_helpers(&value);
@@ -1274,13 +1348,7 @@ impl ReturnTree {
                 self.entries
                     .insert(
                         path[0].clone(),
-                        ReturnEntry::Leaf(
-                            value,
-                            doc.map(|doc| super::super::doc::jsdoc(&super::super::doc::render(
-                                doc,
-                                super::super::doc::Dialect::Markdown
-                            )))
-                        )
+                        ReturnEntry::Leaf(value, doc.map(|doc| super::super::doc::jsdoc(&doc)))
                     )
                     .is_none(),
                 "resolved facade path is unique"
@@ -1305,18 +1373,9 @@ impl ReturnTree {
         self.entries.is_empty()
     }
 
-    /// Emit the tree as a JS object literal. Properties at the
-    /// current level are sorted by name (the BTreeMap iteration is
-    /// already lex-sorted, which is the canonical style).
-    ///
-    /// Property keys are emitted **verbatim** (no `mangle_js_ident`)
-    /// because JS allows reserved words at property-access positions
-    /// — `pkg.return`, `pkg.class`, `pkg.delete` are all legal — and
-    /// `specs/backends/js.md` § Item naming pins exported items to their
-    /// declared Kio name verbatim. The *value* (the variable holding
-    /// the function/value) is still mangled, since the identifier
-    /// lives in a JS-syntax position where reserved words are
-    /// rejected.
+    /// The tree already holds the allocated public keys. JavaScript allows
+    /// reserved words in property positions, so escaping a key like a local
+    /// binding would change the host API.
     fn emit(&self, out: &mut String) {
         out.push('{');
         let mut first = true;
@@ -1332,12 +1391,6 @@ impl ReturnTree {
                         out.push_str(doc);
                     }
                     out.push_str(key);
-                    // Property shorthand only applies when the
-                    // (verbatim) key matches the value identifier
-                    // exactly; otherwise emit the full `key: value`
-                    // form. Reserved-word keys never shorthand,
-                    // because the value is mangled and the key is
-                    // verbatim, so the two strings differ.
                     if value.as_str() != key.as_str() {
                         out.push_str(": ");
                         out.push_str(value);
@@ -1366,7 +1419,7 @@ fn emit_prepared_export_newtype_namespace(
     prepared: &PreparedBoundaryCallableSites,
     names: &super::return_names::ReturnNames,
     wrappers: &mut ExportWrappers,
-    member_wrappers: &mut BTreeMap<BoundaryFacadeSiteId, String>,
+    member_wrappers: &mut BTreeMap<BoundaryFacadeSiteId, ExportWrapper>,
 ) -> Result<String, EmitError> {
     let mut members = Vec::new();
     let mut add_member = |member: &str, owner: BoundaryFacadeSiteOwner| {
@@ -1375,9 +1428,7 @@ fn emit_prepared_export_newtype_namespace(
         let site_id = BoundaryFacadeSiteId::new(newtype.name().module_segments().to_vec(), owner)
             .expect("a prepared newtype owns a valid facade identity");
         let site = find_prepared_js_site(prepared, &site_id)?;
-        let value = maybe_emit_prepared_export_value_wrapper(site, &internal, wrappers)?
-            .unwrap_or(internal);
-        member_wrappers.insert(site_id.clone(), value.clone());
+        let wrapper = emit_prepared_export_value_wrapper(site, &internal, wrappers)?;
         let role = match site_id.owner() {
             BoundaryFacadeSiteOwner::NewtypeConstructor { .. } => "ctor",
             BoundaryFacadeSiteOwner::NewtypeProjector { .. } => "projector",
@@ -1385,9 +1436,11 @@ fn emit_prepared_export_newtype_namespace(
         };
         let owner_path = newtype.name().module_segments().join("/");
         members.push(format!(
-            "{}: {value}",
-            js_object_key(names.member(&owner_path, newtype.name().name(), role, member))
+            "{}: {}",
+            js_object_key(names.member(&owner_path, newtype.name().name(), role, member)),
+            wrapper.name
         ));
+        member_wrappers.insert(site_id, wrapper);
         Ok::<(), EmitError>(())
     };
 
@@ -1630,23 +1683,19 @@ fn checked_site_literal(site: &BoundaryFacadeSiteId) -> String {
     .expect("a checked site key serializes")
 }
 
-fn maybe_emit_prepared_export_value_wrapper(
+pub(super) struct ExportWrapper {
+    pub(super) name: String,
+    pub(super) arity: usize,
+}
+
+fn emit_prepared_export_value_wrapper(
     site: PreparedBoundaryCallableSite<'_>,
     internal: &str,
     wrappers: &mut ExportWrappers,
-) -> Result<Option<String>, EmitError> {
+) -> Result<ExportWrapper, EmitError> {
     let execution = prepared_js_execution(site)?;
-    let count = execution
-        .head_stages()
-        .iter()
-        .filter_map(|stage| match stage {
-            CallableExecutionStage::Type { .. } => None,
-            CallableExecutionStage::Value(layout) => Some(layout.public_parameter_count()),
-        })
-        .sum();
-    let values = (0..count)
-        .map(|index| format!("__kioExportArg{index}"))
-        .collect::<Vec<_>>();
+    let values = parameter_names(site);
+    let count = values.len();
     let wrapper_name = format!("__export_fn_{}", wrappers.count);
     wrappers.count += 1;
     let checked = wrappers.host_checks;
@@ -1683,7 +1732,10 @@ fn maybe_emit_prepared_export_value_wrapper(
             "{wrapper_name} = __kioCheck({key}, {wrapper_name});\n"
         ));
     }
-    Ok(Some(wrapper_name))
+    Ok(ExportWrapper {
+        name: wrapper_name,
+        arity: count,
+    })
 }
 
 /// Synthesize the canonical storage key the resolver's
@@ -2063,8 +2115,8 @@ fn value_param_names(params: &[SignatureParam]) -> Vec<&str> {
 /// wildcard is non-referenceable in Kio, so the body never names it;
 /// we therefore freshen each `_` to a distinct `_<i>` identifier,
 /// keeping the parameter list well-formed while preserving the
-/// "nothing reads this slot" intent. The `__name__` shape stays
-/// reserved, so `_<i>` can never collide with a user identifier.
+/// "nothing reads this slot" intent. A user identifier must contain a
+/// letter, so a decimal index after the underscore cannot collide.
 fn mangle_param_list(value_params: &[&str]) -> Vec<String> {
     value_params
         .iter()
@@ -2323,7 +2375,7 @@ fn lower_expr(
         Expr::Ufcs { ext, .. } => match *ext {},
         Expr::OpChain { ext, .. } => match *ext {},
         Expr::RecCall { ext, .. } => match *ext {},
-        // The seven enriched structural nodes — recovered from
+        // The enriched structural nodes — recovered from
         // right-leaning intrinsic chains by `structural_recovery`.
         // Their lowerings emit the structural form directly over the
         // same nested-binary runtime rep the intrinsic chains use,
@@ -3062,13 +3114,17 @@ fn emit_canonical_call(
     out.push('(');
     out.push_str(&callable);
     out.push_str(")(");
-    let mut values = Vec::with_capacity(args.len());
-    for argument in args {
-        let mut value = String::new();
-        ctx.lower_expr(argument, &mut value)?;
-        values.push(value);
+    if let Some(source) = whole_product_argument(args) {
+        ctx.lower_expr(source, out)?;
+    } else {
+        let mut values = Vec::with_capacity(args.len());
+        for argument in args {
+            let mut value = String::new();
+            ctx.lower_expr(argument, &mut value)?;
+            values.push(value);
+        }
+        out.push_str(&canonical_js_domain(&values));
     }
-    out.push_str(&canonical_js_domain(&values));
     out.push(')');
     Ok(())
 }
@@ -3885,7 +3941,7 @@ mod tests {
 
     #[test]
     fn empty_module_emits_no_decls() {
-        // The factory's "Generated by kio" header lives on the
+        // The factory's "Generated by Kio" header lives on the
         // `lower_package_to_factory_module` wrapper; `lower_module`
         // alone emits the inlined IIFE only. An empty module
         // produces an IIFE that returns an empty record — no
@@ -4082,7 +4138,7 @@ mod tests {
     fn import_intrinsics_emits_no_runtime_glue() {
         // `import __intrinsics__;` is recognized but produces no JS by
         // itself — intrinsic emission happens inline at each call site.
-        // The factory wrapper carries the "Generated by kio" header;
+        // The factory wrapper carries the "Generated by Kio" header;
         // the inlined module IIFE is the only thing `lower_module`
         // produces here.
         let js = lower("mod x; import __intrinsics__;");
@@ -4264,13 +4320,10 @@ mod tests {
             js_host_value_name(&prepared_js_host_site_id("main", "apply_poly").unwrap());
         assert!(js.contains(&format!("({apply_poly})(poly_echo)")), "{js}");
         assert!(
-            js.contains("MAIN.ordered)(__kioExportArg0)).advance())(__kioExportArg1)"),
+            js.contains("MAIN.ordered)(value)).advance())(later)"),
             "{js}"
         );
-        assert!(
-            js.contains("MAIN.poly_echo).advance())(__kioExportArg0)"),
-            "{js}"
-        );
+        assert!(js.contains("MAIN.poly_echo).advance())(x)"), "{js}");
         assert!(
             js.contains("__host__.main.opaqueReturn(__kioHostArg0)"),
             "{js}"
@@ -4286,8 +4339,7 @@ mod tests {
         let js = lower_package_to_factory_module(&pkg, "facade").expect("lower");
 
         assert!(
-            js.contains("function __export_fn_0(__kioExportArg0)")
-                && js.contains("MAIN.first)(__kioExportArg0)"),
+            js.contains("function __export_fn_0(pair)") && js.contains("MAIN.first)(pair)"),
             "{js}"
         );
         assert!(js.contains("__kioProductSlot((pair), 0, 2)"), "{js}");
@@ -4342,7 +4394,9 @@ mod tests {
             "{js}"
         );
         assert!(
-            !js.contains("function __export_fn_0(__kioExportArg"),
+            js.lines()
+                .filter(|line| line.contains("function __export_fn_0("))
+                .all(|line| line.contains("function __export_fn_0()")),
             "{js}"
         );
     }
@@ -4360,7 +4414,9 @@ mod tests {
             "{js}"
         );
         assert!(
-            !js.contains("function __export_fn_0(__kioExportArg"),
+            js.lines()
+                .filter(|line| line.contains("function __export_fn_0("))
+                .all(|line| line.contains("function __export_fn_0()")),
             "{js}"
         );
     }
@@ -4390,8 +4446,7 @@ mod tests {
         let js = lower_package_to_factory_module(&pkg, "facade").expect("lower");
 
         assert!(
-            js.contains("function __export_fn_0(__kioExportArg0)")
-                && js.contains("MAIN.impossible)(__kioExportArg0)"),
+            js.contains("function __export_fn_0(value)") && js.contains("MAIN.impossible)(value)"),
             "{js}"
         );
     }
@@ -4404,8 +4459,8 @@ mod tests {
         let js = lower_package_to_factory_module(&pkg, "facade").expect("lower");
 
         assert!(
-            js.contains("function __export_fn_0(__kioExportArg0, __kioExportArg1)")
-                && js.contains("MAIN.choose)(__kioExportArg0))(__kioExportArg1)"),
+            js.contains("function __export_fn_0(pair, fallback)")
+                && js.contains("MAIN.choose)(pair))(fallback)"),
             "{js}"
         );
         let prepared = prepare_js_boundary(&pkg);
@@ -4490,10 +4545,7 @@ mod tests {
             .lines()
             .find(|line| line.contains("function __export_fn_0"))
             .unwrap();
-        assert!(
-            wrapper.contains("MAIN.Hidden.get)(__kioExportArg0)"),
-            "{wrapper}"
-        );
+        assert!(wrapper.contains("MAIN.Hidden.get)(value)"), "{wrapper}");
         assert!(
             !wrapper.contains(".advance()"),
             "the named head must not enter its returned result stage: {wrapper}"
@@ -4555,7 +4607,7 @@ mod tests {
 
         assert_eq!(emitted_nominal_view(&js, "main", "Box")["sealed"], false);
         assert!(js.contains("MAIN.Box.mk") && js.contains("MAIN.Box.get"));
-        assert!(js.contains("MAIN.round)(__kioExportArg0)"), "{js}");
+        assert!(js.contains("MAIN.round)(value)"), "{js}");
     }
 
     #[test]
@@ -4578,7 +4630,7 @@ mod tests {
                 false
             );
             assert_eq!(emitted_nominal_view(&js, "main", "Box")["sealed"], false);
-            assert!(js.contains("MAIN.round)(__kioExportArg0)"), "{js}");
+            assert!(js.contains("MAIN.round)(value)"), "{js}");
         }
     }
 
@@ -4829,7 +4881,7 @@ mod tests {
         assert_recursive_view(&pkg, "main", "Outer", false);
         assert_eq!(emitted_nominal_view(&js, "main", "Outer")["sealed"], false);
         assert_eq!(emitted_nominal_view(&js, "main", "Hidden")["sealed"], true);
-        assert!(js.contains("MAIN.echo)(__kioExportArg0)"), "{js}");
+        assert!(js.contains("MAIN.echo)(value)"), "{js}");
     }
     #[test]
     fn hidden_generic_argument_does_not_make_enclosing_newtype_recursive() {
@@ -4854,7 +4906,7 @@ mod tests {
 
         assert_recursive_view(&pkg, "main", "Type_rep", true);
         assert!(
-            js.contains("keep: __export_fn_") && js.contains("MAIN.keep)(__kioExportArg0)"),
+            js.contains("keep: __export_fn_") && js.contains("MAIN.keep)(rep)"),
             "{js}"
         );
         let nominal = js
@@ -4909,7 +4961,7 @@ mod tests {
 
         assert_recursive_view(&pkg, "main", "Node", true);
         assert!(
-            js.contains("keep: __export_fn_") && js.contains("MAIN.keep)(__kioExportArg0)"),
+            js.contains("keep: __export_fn_") && js.contains("MAIN.keep)(value)"),
             "{js}"
         );
         let nominal = js
@@ -4935,7 +4987,7 @@ mod tests {
 
         assert_recursive_view(&pkg, "main", "Root", true);
         assert!(
-            js.contains("keep: __export_fn_") && js.contains("MAIN.keep)(__kioExportArg0)"),
+            js.contains("keep: __export_fn_") && js.contains("MAIN.keep)(value)"),
             "{js}"
         );
     }
@@ -4984,10 +5036,7 @@ mod tests {
             emitted_nominal_identity(&js, "visible", "Comptime_bool")["frame"],
             emitted_nominal_identity(&js, "hidden", "Comptime_bool")["frame"]
         );
-        assert!(
-            js.contains("GENERIC.keep).advance())(__kioExportArg0)"),
-            "{js}"
-        );
+        assert!(js.contains("GENERIC.keep).advance())(value)"), "{js}");
         for function in [
             "VISIBLE.round_visible",
             "HIDDEN.round_hidden",
@@ -4995,10 +5044,7 @@ mod tests {
             "HOSTISH.round_wrapped",
             "ALIASING.round_alias",
         ] {
-            assert!(
-                js.contains(&format!("{function})(__kioExportArg0)")),
-                "{function}"
-            );
+            assert!(js.contains(&format!("{function})(value)")), "{function}");
         }
     }
 
@@ -5156,8 +5202,8 @@ mod tests {
         let type_stage_name = &js[type_stage_name_start..type_stage_name_end];
         let callee_evaluation = unique_position(&format!("({callee_name}).advance();"));
         let type_stage_evaluation = unique_position(&format!("({type_stage_name})("));
-        let first_product_slot = unique_position(", 0, 2)");
-        let second_product_slot = unique_position(", 1, 2)");
+        let domain = "__kio_fn0_arg0__";
+        let forward = unique_position(&format!("({domain}) => ({type_stage_name})({domain})"));
         let projector_call = unique_position(
             "return Box.get(__kio_cps_receiver).advance()(__kio_cps_continuation);",
         );
@@ -5166,16 +5212,16 @@ mod tests {
         assert_eq!(js.matches("__kio_cps_continuation").count(), 2, "got: {js}");
         assert_eq!(js.matches(callee_name).count(), 2, "got: {js}");
         assert_eq!(js.matches(type_stage_name).count(), 2, "got: {js}");
-        assert_eq!(js.matches("__kioProductSlot(").count(), 2, "got: {js}");
+        assert_eq!(js.matches(domain).count(), 2, "got: {js}");
+        assert!(!js.contains("__kioProductSlot("), "got: {js}");
         assert!(
             receiver_binding < continuation_binding
                 && continuation_binding < callee_binding
                 && callee_binding < type_stage_binding
                 && type_stage_binding < callee_evaluation
-                && callee_evaluation < type_stage_evaluation
-                && type_stage_evaluation < first_product_slot
-                && first_product_slot < second_product_slot
-                && second_product_slot < projector_call,
+                && callee_evaluation < forward
+                && forward < type_stage_evaluation
+                && type_stage_evaluation < projector_call,
             "CPS expression construction must preserve receiver-before-continuation order: {js}"
         );
         assert!(js.contains("return __kioPoly(() => (__kioContinuation => ((__kioContinuation).advance())(__kioPayload)))"), "{js}");
@@ -5190,6 +5236,23 @@ mod tests {
             "mod main; host type String role(str); fn greeting() -> String { \"hello\" }",
         );
         assert!(js.contains("\"hello\""), "got: {js}");
+    }
+
+    #[test]
+    fn quoted_text_cannot_select_javascript_helpers() {
+        let js = lower_typed(
+            r#"mod main; host type Text role(str);
+               fn message() -> Text { "\"__kioProductSlot(\" and \\__kioOpaqueOut(" }"#,
+        );
+        assert!(js.contains("__kioProductSlot(") && js.contains("__kioOpaqueOut("));
+        assert!(!js_uses_structural_helpers(&js));
+        assert!(!js_uses_opaque_helpers(&js));
+        assert!(js_uses_structural_helpers(&format!(
+            "{js}\n__kioSumInject(0, 1, v)"
+        )));
+        assert!(js_uses_opaque_helpers(&format!(
+            "{js}\n__kioOpaqueIn(t, v)"
+        )));
     }
 
     #[test]

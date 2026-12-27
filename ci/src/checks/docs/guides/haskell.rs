@@ -2,16 +2,11 @@ use super::{Client, Command, Output, Page, Path, Result, expect, write};
 
 impl Client<'_> {
     fn cabal(&self, dir: &Path, target: &str) -> Result<Output> {
-        self.run(
-            dir,
-            self.companion("cabal")?,
-            &["v2-build", "--offline", target],
-        )?;
-        let out = self.run(
-            dir,
-            self.companion("cabal")?,
-            &["list-bin", "--offline", target],
-        )?;
+        let mut build = self.companion("cabal")?;
+        let mut locate = self.companion("cabal")?;
+        crate::toolchain::offline_cabal(dir, &mut [&mut build, &mut locate])?;
+        self.run(dir, build, &["v2-build", "--offline", target])?;
+        let out = self.run(dir, locate, &["list-bin", "--offline", target])?;
         let binary = std::str::from_utf8(&out.stdout)
             .map_err(|e| e.to_string())?
             .trim();

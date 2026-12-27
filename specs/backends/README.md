@@ -19,7 +19,7 @@ limitation.
 ## Backend pages
 
 - [`js.md`](js.md) — JavaScript backend. Family `dynamic`.
-- [`ts.md`](ts.md) — TypeScript backend. Family `typed-dynamic`. Typed-skin companion of the JS backend: the runtime `<ns>.js` is the JS backend's, byte-identical, plus a generated `<ns>.d.ts` natural-exact skin (`<ns>` the artifact namespace, defaulting to the package name).
+- [`ts.md`](ts.md) — TypeScript backend. Family `typed-dynamic`. For the same package, runtime baseline and host-check setting, the runtime module is byte-identical to the JS backend's. A generated `.d.ts` file declares the types of that interface.
 - [`python.md`](python.md) — Python backend. Family `typed-dynamic`. A type-erased Python module with a namespace-shaped host record and package surface, plus a generated `.pyi` stub-package natural-exact skin.
 - [`java.md`](java.md) — Java backend. Family `erased-static`. A statically-typed host with a typed FFI skin over an *erased* body (`Object`, the host's universal object); HKT is carried dynamically in that erased rep. The body is a serialized-IR interpreter rather than per-function compiled code — the page carries the family-divergence note.
 - [`rust.md`](rust.md) — Rust backend. Family `erased-static`. A statically-typed host with a typed FFI skin over an *erased* body (an opaque reference-counted `Any` token: `Rc` by default, `Arc + Send + Sync` under the thread-safe option); HKT is carried dynamically in that erased rep. Reference-counted, not GC.
@@ -1212,7 +1212,7 @@ match, dispatch entry, or body adapter, and cannot force a current host to
 provide or select a removed item.
 
 A backend whose host language makes a given removal genuinely source-stable
-re-emits nothing for it (a removal-tolerant dynamic host, for instance). A
+needs no compatibility member on the host record. A
 backend that *cannot* keep a particular removal source-stable — where the host
 language has no construct that preserves the removed surface without a host
 source edit — states that concrete caveat in matching top banners in its
@@ -1221,11 +1221,13 @@ the backend page and emitter code (the limitation paragraph on the backend page
 and a code comment at the degradation site naming that paragraph). Each backend
 page documents its realization under a § Deprecated host items section:
 
-- **JS** ([`js.md`](js.md#deprecated-host-items)) — removal-tolerant; the host
-  record is a plain object, so a missing property is a no-op. Nothing is
-  re-emitted, and incompatible history epochs have no generated source impact.
-- **TypeScript** ([`ts.md`](ts.md#deprecated-host-items)) — the byte-identical
-  JS runtime stays current-only, while the `.d.ts` retains each representable
+- **JS** ([`js.md`](js.md#deprecated-host-items)) — the factory reads only
+  current host functions. An old host can keep its extra properties.
+  Both JS and TypeScript can still export deprecated
+  [tuple helpers](js.md#tuple-views) for widths used only in retained
+  signatures. These helpers do not call the host.
+- **TypeScript** ([`ts.md`](ts.md#deprecated-host-items)) — the same JS
+  factory reads only current host functions. The `.d.ts` retains each representable
   removed host function as an exact-signature optional `readonly` property
   with recognized `@deprecated` JSDoc. Every emitted history-only transitive
   type, binding, and helper is likewise deprecated and imposes no current
@@ -1282,16 +1284,12 @@ page documents its realization under a § Deprecated host items section:
   enters package dispatch. Incompatible retained epochs omit the affected
   requirement and type closure, so an old extra method or generated-type
   reference may require an edit.
-- **Haskell** ([`haskell.md`](haskell.md#deprecated-host-items)) — re-emits no
-  removed host-function field, and documents `host fn` removal as a genuine
-  source-stability limitation: the `Host h m` record has no per-field default,
-  so a removed field cannot be kept settable-but-optional. A removed `host
-  type` with a compatible retained epoch remains as a `DEPRECATED`, privately defaulted compatibility-only
-  associated type so an old equation warns and a current instance omits it;
-  it contributes no record field, adapter, capability, or execution path.
-  Incompatible retained type epochs omit the affected compatibility equations
-  and type closure, requiring old equations or generated-type references to be
-  edited.
+- **Haskell** ([`haskell.md`](haskell.md#deprecated-host-items)) — a representable
+  removed method remains on the owner class with a default. A removed host
+  type remains an associated family with a private default. Both are
+  deprecated. Old instances can keep their definitions and new instances
+  can omit them. Neither participates in current dispatch. Incompatible
+  epochs omit the affected declarations and type closure.
 
 ### Incompatible retained declaration epochs
 
@@ -1307,8 +1305,10 @@ both declarations.
 
 This omission never changes current-host requirements or package execution,
 but typed host source that names an affected compatibility method or generated
-type must delete or rewrite that reference. JavaScript has no such generated
-history surface. Python already omits all history-only declarations. On
+type must delete or rewrite that reference. JavaScript has no generated
+host declarations to update. An omitted signature no longer contributes
+tuple helpers to either the JS module or the TypeScript declarations.
+Python already omits all history-only declarations. On
 TypeScript, Java, Rust, Go, Swift, and Haskell, the backend page and host guide
 state the concrete source edit in their matching caveat banners.
 
@@ -1404,11 +1404,8 @@ allowed operations with attempts to forge a restricted value or read its
 hidden payload. The [host guides](../../docs/hosts/) show complete embedding
 workflows whose displayed host code is checked against the generated API.
 
-Keep explanatory comments with the executable example when they explain an
-observable requirement or why a tempting representation is unsuitable. Link
-to those sources when discussing a backend's realization instead of keeping a
-second copy of the example. The portfolio provides representative reading
-paths; the full corpus covers the remaining semantic and host-interface cases.
+The examples illustrate common ways of using the interface. The full
+corpus exercises additional language rules and host operations.
 
 ## What stays per-backend
 

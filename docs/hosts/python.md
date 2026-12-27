@@ -95,6 +95,18 @@ baseline sets the minimum Python version.
 
 ### Generated documentation
 
+Start with `help(create)`. It lists the host functions and conversion
+methods to supply, or tells you to call `create()` when none are needed.
+If the signature is `create(host)`, omitting `host` raises `TypeError`.
+Passing an incomplete host raises `RuntimeError` and names the missing
+functions or conversions.
+
+Use `dir(pkg)` on the returned package to find its modules. On a function
+such as `pkg.contacts.find_contact`, `inspect.signature` shows the
+argument names. The slash marks the arguments as positional only.
+For a result with three or more components, the method's help names
+the tuple helper to import.
+
 Documented package functions expose their Kio prose through `__doc__`, `help()`,
 and `pydoc`. Typed stubs also carry docstrings on host and package methods,
 public newtype classes, and parameterized host-type classes. Host types that
@@ -130,6 +142,14 @@ leaves the others' typing support intact.
 
 The package asks the host to look up a contact ID. A successful lookup returns a
 row-typed record with a name and email address. The other result is `Not_found`.
+
+In a separate directory, save the module below as `contacts.kio`.
+For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
+change `pkg greeter;` to `pkg contacts;` and replace the bridge with
+`bridge { contacts }`.
+Run `kio build python` and install the generated package with
+`python -m pip install ./out/python` in the environment you’ll use to
+run the Python program below.
 
 <!-- contacts-source -->
 ```kio {variant=module}
@@ -476,6 +496,24 @@ Longer products and sums nest on the right. These shapes stay the same when
 you pass a value through a generic function or keep it inside a host-owned
 container; Kio does not inspect that container.
 
+To unpack a three-part product, import `as_tuple3` and `from_tuple3`
+alongside `create`. Given a result `step` of type `Number & Bool & Number`,
+write `index, replay, weight = as_tuple3(step)`. Iterating the original
+dictionary would give its keys. Send `from_tuple3((index, False, weight))`
+back to a function expecting that product. Each width of three or more
+in the current interface has its own pair of functions. A nested final
+value stays intact.
+
+If a generic container needs a particular product alias, annotate the
+value before storing it. For example, a package might define
+`Group[A][B] = B & B & A` and accept `Box[Group[A][B]]`. Import `Group`
+under `TYPE_CHECKING` with postponed annotations, then write
+`group: Group[int, str] = from_tuple3(("Grace", "Ada", 7))`.
+Now `api.box(group)` infers the exact alias that `api.unbox_group`
+expects. Without the annotation a checker can infer the helper's
+dictionary type and reject the container. The annotation leaves the
+stored object unchanged.
+
 Supply values matching the declared types and layouts, including callback
 arguments and results and values kept in generic or opaque containers. Role
 values must have the required range and shape; Kio does not defensively coerce
@@ -522,6 +560,11 @@ function. An untyped host supplies an ordinary class with an `advance` method
 and wraps its instance with `kio_lift_stage`; no generated superclass is needed.
 A public alias gives a callback stage an importable name. The module below
 exports `Identity` for type annotations and `IdentitySource` for subclassing.
+
+Save it as `api.kio` in a new directory. For `callback_probe.pkg.kio`,
+copy the [build target example](#the-build-target), change `pkg greeter;`
+to `pkg callback_probe;` and replace the bridge with `bridge { api }`.
+Run `kio build python` and then `python -m pip install ./out/python`.
 
 <!-- callback-source -->
 ```kio {variant=module}

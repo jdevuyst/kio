@@ -70,6 +70,12 @@ pub fn concrete_sum_box(value: Box[Atom | Atom | Atom]) -> Box[Atom | Atom | Ato
 
 pub fn product_value(a: Atom, b: Atom, c: Atom) -> Atom & Atom & Atom { (a, b, c) }
 
+pub fn quad(a: Atom, b: Atom, c: Atom, d: Atom) -> Atom & Atom & Atom & Atom { (a, b, c, d) }
+
+pub fn prepend[T](a: Atom, rest: T) -> Atom & T { (a, rest) }
+
+pub fn nested(left: Atom & Atom, last: Atom) -> (Atom & Atom) & Atom { (left, last) }
+
 pub fn sum_value(value: Atom | Atom | Atom) -> Atom | Atom | Atom { value }
 
 pub fn abstract_box[*F][T](value: F[T]) -> F[T] { value }

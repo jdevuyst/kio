@@ -11,6 +11,7 @@ struct PublicName {
 
 pub(super) struct PublicTypeNames<'a> {
     names: &'a HaskellNames,
+    core_aliases: BTreeSet<String>,
     references: BTreeMap<String, PublicName>,
     local_prelude_names: BTreeMap<String, BTreeSet<String>>,
     imports: BTreeMap<String, String>,
@@ -24,8 +25,11 @@ impl<'a> PublicTypeNames<'a> {
         owners: &BTreeSet<String>,
         host_types: &BTreeMap<String, Vec<&super::super::skin::HaskellHostType>>,
         rows: &BTreeMap<crate::backends::boundary_facade::QualifiedTypeName, super::rows::RowType>,
+        core_aliases: Vec<String>,
     ) -> Self {
         let mut imports = BTreeMap::new();
+        let core = names.fixed_module("core", "Internal.Core");
+        imports.insert(core.clone(), format!("import {core}\n"));
         let mut references = BTreeMap::new();
         for owner in owners {
             let module = names.owner_module("export", package, owner);
@@ -90,6 +94,7 @@ impl<'a> PublicTypeNames<'a> {
         }
         Self {
             names,
+            core_aliases: core_aliases.into_iter().collect(),
             references,
             local_prelude_names,
             imports,
@@ -153,6 +158,9 @@ impl ModuleTypes<'_> {
             out.push_str("Root.Package");
         } else if package_api && token == names.host_types_ty {
             out.push_str("Root.HostTypes");
+        } else if self.catalog.core_aliases.contains(token) {
+            self.require(&names.fixed_module("core", "Internal.Core"));
+            out.push_str(token);
         } else if let Some(reference) = self.catalog.references.get(token) {
             if reference.owner == self.module {
                 out.push_str("OwnerTypes");

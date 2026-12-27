@@ -30,7 +30,12 @@ pub mod verified;
 mod version;
 pub use catalog::CATALOG;
 use std::collections::BTreeMap;
-use std::{ffi::OsString, path::PathBuf, process::Command};
+use std::{
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 use verified::Pin;
 pub use version::Version;
 
@@ -227,6 +232,22 @@ impl Catalog {
         }
         Ok(())
     }
+}
+
+/// Isolate Cabal checks whose dependencies all come from the project or GHC.
+/// Even with --offline, a missing config can bootstrap a repository index.
+pub(crate) fn offline_cabal(root: &Path, commands: &mut [&mut Command]) -> Result<(), String> {
+    let dir = root.join("cabal");
+    fs::create_dir_all(&dir)
+        .and_then(|()| fs::write(dir.join("config"), "active-repositories: :none\n"))
+        .map_err(|e| format!("configuring Cabal in {}: {e}", dir.display()))?;
+    for cmd in commands {
+        cmd.env("CABAL_DIR", &dir)
+            .env_remove("CABAL_CONFIG")
+            .env_remove("GHC_PACKAGE_PATH")
+            .env("GHC_ENVIRONMENT", "-");
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

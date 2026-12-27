@@ -17,6 +17,10 @@ use app::host::api;
 #[cfg(feature = "retired_trait")]
 fn retired_trait<H: api::Host>() {}
 
+#[cfg(feature = "retired_callback")]
+pub type OldCallback =
+    app::shapes::KioFn2<app::shapes::KioUnit, app::shapes::KioUnit, app::shapes::KioUnit>;
+
 fn main() {
     let package = app::create(Host);
     package.api.run();

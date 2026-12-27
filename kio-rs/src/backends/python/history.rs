@@ -90,17 +90,23 @@ struct StageNameHistory {
 
 impl StageNameHistory {
     fn new<P: Phase>(package: &Package<P>, file: &SignatureFile<Surface>) -> Self {
+        let mut candidates = BTreeSet::new();
+        let mut helper_labels = crate::backends::name_candidates::HelperLabels::default();
         let mut stems = BTreeMap::<String, BTreeSet<Candidate>>::new();
         let mut host_types = BTreeSet::new();
         let mut nominals = BTreeSet::new();
         crate::backends::name_candidates::visit_with_declarations(
             package,
             file,
-            |owner, leaf, site, labels| {
+            |owner, leaf, site, labels, groups| {
                 let declaration = QualifiedName::new(owner, leaf);
                 if let Some(site) = site {
                     let stem = callback_site_name(&site);
+                    let renamed = helper_labels.changed(&site, labels, groups);
                     let candidate = Candidate::Site(declaration, site);
+                    if renamed {
+                        candidates.insert(candidate.clone());
+                    }
                     stems
                         .entry(format!("{stem}Result"))
                         .or_default()
@@ -159,7 +165,6 @@ impl StageNameHistory {
                     .insert(Candidate::Declaration(name.clone()));
             }
         }
-        let mut candidates = BTreeSet::new();
         for (stem, owners) in &stems {
             for (_, matching) in stems
                 .range(stem.clone()..)
@@ -187,9 +192,7 @@ impl StageNameHistory {
     }
 
     fn record(&mut self, generation: u32, epoch: SignatureEpoch<'_>) -> Result<(), String> {
-        let Some(package) = epoch.package else {
-            return Ok(());
-        };
+        let package = epoch.package;
         let semantic_nominals = checked_epoch_semantic_nominals(epoch, package);
         let lookup = |name: &QualifiedName| {
             let module = package.module(&name.module_path)?;

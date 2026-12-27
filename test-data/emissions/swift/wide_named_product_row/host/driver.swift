@@ -11,6 +11,6 @@ let row = Api.Wide<Int>(
 )
 let returned: Api.Wide<Int> = package.api.generic(package.api.keep(row))
 precondition(returned.field1 == 1 && returned.field10 == 10 && returned.field19 == 19 && package.api.revealLast(returned.field20) == 20)
-let canonical = returned._1._0
+let canonical = returned.asTuple20().1
 precondition(canonical.value == 2)
 print("wide named product row ok")

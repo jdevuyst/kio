@@ -649,6 +649,14 @@ pub(super) fn render(
         };
         let alias_name = names.alias(name);
         let items = namespace.at(&names.path(name));
+        if row_fields.is_some() {
+            writeln!(
+                items,
+                "/// Convert to `{}` with `.into()` to use the fields by name.",
+                names.view(name)
+            )
+            .unwrap();
+        }
         writeln!(
             items,
             "#[allow(type_alias_bounds)]\npub type {alias_name}{} = {rhs};",
@@ -683,7 +691,12 @@ pub(super) fn render(
         let params = (0..types.len())
             .map(|index| format!("__KioField{index}"))
             .collect::<Vec<_>>();
-        writeln!(fields, "pub struct {view_name}{} {{", generics(&params)).unwrap();
+        writeln!(
+            fields,
+            "/// Use `.into()` to build `{alias_name}` from these fields.\npub struct {view_name}{} {{",
+            generics(&params)
+        )
+        .unwrap();
         for (name, param) in field_names.iter().zip(&params) {
             writeln!(fields, "    pub {name}: {param},").unwrap();
         }

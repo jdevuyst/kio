@@ -20,7 +20,7 @@ pub(super) struct RowType {
     canonical_type: bool,
 }
 
-fn uses_binder(ty: &str, binder: &str) -> bool {
+pub(super) fn uses_binder(ty: &str, binder: &str) -> bool {
     ty.split(|ch: char| !haskell_name_character(ch))
         .any(|token| token == binder)
 }
@@ -177,11 +177,7 @@ pub(super) fn render(
         );
         body.push_str(&pattern);
     } else {
-        body.push_str(&format!(
-            "pattern {name} {{ {} }} = {}\n",
-            selectors.join(", "),
-            nested_product_pattern(selectors)
-        ));
+        body.push_str(&ordinary_product_pattern(name, selectors));
     }
     body.push_str(&format!("{{-# COMPLETE {public_module}.{name} #-}}\n"));
     let mut exports = vec![format!("type {name}"), format!("pattern {name}")];

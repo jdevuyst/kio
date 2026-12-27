@@ -33,6 +33,7 @@ use crate::backends::boundary_facade::{
 };
 use crate::backends::product_rebuild::{
     NominalValueRepresentation, ProductRebuildPlan, bound_product_rebuild_plan,
+    whole_product_argument,
 };
 use crate::backends::skin::{
     FfiDir, HostRoleTable, exact_host_role, host_role_table, runtime_param_name_groups,
@@ -100,7 +101,19 @@ fn hidden() -> . { () }",
         assert!(references_big(
             "// big.Int\nfunc f() *big.Int { return nil }"
         ));
-        assert!(!references_big("\t// big.Int\nfunc f() {}"));
+        assert!(!references_big("\t// *big.Int\nfunc f() {}"));
+        assert!(references_big(r#"var s = "*big.Int"; var p *big.Int"#));
+    }
+
+    #[test]
+    fn quoted_text_cannot_select_go_imports() {
+        let package = package(
+            r#"mod api; host type Text role(str);
+               pub fn message() -> Text { "Too big. \"*big.Int\" and \\big.Int" }"#,
+        );
+        let emitted = lower_package(&package, "pkg").expect("emit quoted Go text");
+        assert!(emitted.pkg_go.contains("Too big."));
+        assert!(!emitted.pkg_go.contains("import \"math/big\""));
     }
 
     #[test]
@@ -111,6 +124,25 @@ fn hidden() -> . { () }",
         let emitted = lower_package(&package, "pkg").expect("emit actual bigint binding");
         assert!(emitted.host_go.contains("\"math/big\""));
         assert!(emitted.host_go.contains("*big.Int"));
+    }
+
+    #[test]
+    fn factory_explains_required_type_choices_without_host_operations() {
+        for (program, call) in [
+            ("mod api; pub fn ping() { () }", "New(struct{}{})"),
+            (
+                "mod api; host type Item; pub fn keep(value: Item) -> Item { value }",
+                "New[Item](struct{}{})",
+            ),
+        ] {
+            let emitted = lower_package(&package(program), "catalog").unwrap();
+            assert!(emitted.pkg_go.contains(call), "{}", emitted.pkg_go);
+            assert!(
+                emitted.host_go.contains("no methods"),
+                "{}",
+                emitted.host_go
+            );
+        }
     }
 
     #[test]
@@ -132,7 +164,7 @@ fn hidden() -> . { () }",
             "mod api; host type Text role(str);
              host fn lookup(id: Text) -> Text | .;
              pub fn find_contact(id: Text) -> Text | . { lookup(id) }
-             pub fn labels(ns: Text, string: Text, arg0: Text, key: Text) -> Text { arg0 }",
+             pub fn labels(ns: Text, string: Text, ns_: Text, key: Text) -> Text { ns_ }",
         );
         let emitted = lower_package(&package, "contacts").expect("emit contact signatures");
         assert!(
@@ -151,7 +183,7 @@ fn hidden() -> . { () }",
         );
         assert!(
             emitted.pkg_go.contains(&format!(
-                "Labels(arg0_ {TEXT_HOST}, arg1 {TEXT_HOST}, arg0 {TEXT_HOST}, key {TEXT_HOST}) {TEXT_HOST}"
+                "Labels(ns__ {TEXT_HOST}, string_ {TEXT_HOST}, ns_ {TEXT_HOST}, key {TEXT_HOST}) {TEXT_HOST}"
             )),
             "{}",
             emitted.pkg_go
@@ -229,6 +261,60 @@ fn hidden() -> . { () }",
                 "inline RHS thunk survived: {method}"
             );
         }
+    }
+
+    #[test]
+    fn callback_origin_stops_at_module_call() {
+        let package = package(
+            "mod api; host type Flag role(bool);
+             fn replace(_input: Flag -> Flag) -> Flag -> Flag { .(value: Flag) { value } }
+             pub fn make() -> Flag -> Flag { replace(.(_unused: Flag) { .f[Flag] }) }",
+        );
+        let crate::ast::Item::FnDef(make) =
+            package.module("api").unwrap().module.items.last().unwrap()
+        else {
+            panic!("expected factory caller");
+        };
+        let Expr::LowModuleCall { args, .. } = &make.body else {
+            panic!("expected a local factory call");
+        };
+        assert!(underlying_fn_expr_sig(&args[0]).is_some());
+        assert!(underlying_fn_expr_sig(&make.body).is_none());
+    }
+
+    #[test]
+    fn callback_origin_requires_the_final_group_of_an_invoked_literal() {
+        use crate::ast::{Meta, Signature, SignatureGroup};
+        let meta = Meta::new(crate::span::Span::new(0, 0));
+        let result = Expr::FnExpr {
+            occurrence: (),
+            sig: Signature::from_groups(vec![SignatureGroup::Value(Vec::new())]),
+            ret_ty: None,
+            body: Box::new(Expr::Unit {
+                occurrence: (),
+                source_trivia: (),
+                meta: meta.clone(),
+            }),
+            caps: Default::default(),
+            meta: meta.clone(),
+        };
+        let call = |groups| Expr::LowIndirectCall {
+            occurrence: (),
+            callee: Box::new(Expr::FnExpr {
+                occurrence: (),
+                sig: Signature::from_groups(vec![SignatureGroup::Value(Vec::new()); groups]),
+                ret_ty: None,
+                body: Box::new(result.clone()),
+                caps: Default::default(),
+                meta: meta.clone(),
+            }),
+            type_args: Vec::new(),
+            args: Vec::new(),
+            meta: meta.clone(),
+            ext: (),
+        };
+        assert!(underlying_fn_expr_sig(&call(1)).is_some());
+        assert!(underlying_fn_expr_sig(&call(2)).is_none());
     }
 
     fn package(source: &str) -> Package<Routed> {
@@ -838,7 +924,7 @@ fn hidden() -> . { () }",
         assert!(
             emitted
                 .shapes_go
-                .starts_with("// Generated by kio — do not edit by hand.\n\npackage pkg\n\n"),
+                .starts_with("// Generated by Kio — do not edit by hand.\n\npackage pkg\n\n"),
             "{}",
             emitted.shapes_go
         );
@@ -1751,7 +1837,7 @@ pub(crate) fn lower_package_with_history(
         )
         .unwrap_or_else(go_facade_invariant);
     let shapes_go = format!(
-        "// Generated by kio — do not edit by hand.\n\npackage {}\n\n{shape_declarations}",
+        "// Generated by Kio — do not edit by hand.\n\npackage {}\n\n{shape_declarations}",
         names.ns
     );
     let ffi_go = aliases.source;
@@ -1765,9 +1851,8 @@ pub(crate) fn lower_package_with_history(
     })
 }
 
-/// Normalize an emitted Go file: inject the `math/big` import when the
-/// file references `big.` (the `i128` / `u128` roles map to
-/// `*big.Int`), and apply gofmt's trailing-whitespace rule (strip
+/// Add imports for the types used in this file and apply gofmt's
+/// trailing-whitespace rule (strip
 /// trailing blank lines, end with exactly one newline). The emitter
 /// aligns struct fields itself and uses tabs throughout, so the only
 /// other gofmt drift the emit can introduce is trailing blank lines from
@@ -1783,13 +1868,16 @@ fn finalize_go_file(mut s: String, ns: &str) -> String {
     s
 }
 
-/// True when the file uses a `math/big` symbol (`big.Int`, `big.NewInt`,
-/// …). Matched on the `big.` qualifier, which only the emitted
-/// `*big.Int` mapping produces.
+// The only qualified type emitted for 128-bit roles is a pointer to
+// big.Int. Documentation occupies separate lines and strings cannot
+// span lines, so both can be excluded without parsing Go.
 fn references_big(s: &str) -> bool {
     s.lines()
-        .filter(|line| !line.trim_start().starts_with("//"))
-        .any(|line| line.contains("big."))
+        .filter(|line| line.contains("*big.Int") && !line.trim_start().starts_with("//"))
+        .any(|line| {
+            crate::backends::emitted_text::outside_strings(line)
+                .any(|code| code.contains("*big.Int"))
+        })
 }
 
 fn render_doc(doc: Option<&crate::ast::DocComment>, indent: &str) -> String {
@@ -2805,8 +2893,9 @@ fn render_site_aliases(
             stem: go_public_component(leaf),
         })
     };
-    let roots = presentation_parameter_roots(source.0, source.1, &parameters);
-    for (argument, (parameter, source_root)) in parameters.iter().zip(roots).enumerate() {
+    let roots = source.0.public_parameter_roots(site.callable());
+    for (argument, parameter) in parameters.iter().enumerate() {
+        let source_root = roots.get(argument).copied();
         let label = source_root.and_then(|root| source.0.parameter_label(root));
         let slot = label
             .map(|label| parameter_suffix(&context, label))
@@ -2848,8 +2937,8 @@ fn render_site_aliases(
         let (parameters, result) = site
             .alias_entry(true, true)
             .unwrap_or_else(go_facade_invariant);
-        let roots = presentation_parameter_roots(source.0, source.1, &parameters);
-        for (index, (parameter, root)) in parameters.iter().zip(roots).enumerate() {
+        for (index, parameter) in parameters.iter().enumerate() {
+            let root = roots.get(index).copied();
             let mut path =
                 GoFfiAliasPath::new(format!("{prefix}_arg{index}"), String::new(), source);
             path.parameter_root = root;
@@ -2858,25 +2947,6 @@ fn render_site_aliases(
         aliases.native_signature(&result_path, &GoPublicParameter::Value(result))?;
     }
     Ok(())
-}
-
-fn presentation_parameter_roots(
-    display: &crate::backends::boundary_facade::BoundaryAliasUses,
-    values: &crate::backends::value_plan::ValuePlan,
-    parameters: &[GoPublicParameter<'_, '_>],
-) -> Vec<Option<crate::backends::value_plan::ValueUseId>> {
-    use crate::backends::value_plan::ValueUse;
-    let roots = display
-        .parameters
-        .iter()
-        .filter(|group| !matches!(group.as_slice(), [value] if matches!(values.use_at(*value), ValueUse::Unit)))
-        .flatten()
-        .copied()
-        .map(Some);
-    roots
-        .chain(std::iter::repeat(None))
-        .take(parameters.len())
-        .collect()
 }
 
 #[cfg(feature = "cli")]
@@ -2977,7 +3047,7 @@ fn render_ffi_go(
     history: &[crate::backends::public_names::PublicNameDelta],
 ) -> Result<FfiAliases, EmitError> {
     let mut out = String::new();
-    out.push_str("// Generated by kio — do not edit by hand.\n\n");
+    out.push_str("// Generated by Kio — do not edit by hand.\n\n");
     out.push_str(&format!("package {}\n", names.ns));
     let mut package_names = Vec::new();
     let root_parameters = GoFfiAliasRootParameters::host(facades);
@@ -3511,10 +3581,7 @@ impl GoValueViewRenderer<'_> {
                     .public_parameters()
                     .unwrap_or_else(go_facade_invariant);
                 let mut parameters = parameters.iter().enumerate();
-                for group in layout.source_params() {
-                    if group.adapter() == CallableSourceParamAdapter::UnitValue {
-                        continue;
-                    }
+                for group in layout.public_params() {
                     let (index, parameter) = parameters
                         .next()
                         .expect("each non-unit function group owns one public parameter");
@@ -3858,8 +3925,8 @@ impl GoFfiAliasWriter<'_> {
             stage.clone()
         } else {
             let (identity, key) = &contract;
-            let maker = format!("go-stage-maker:{identity}:{stem}:{key}");
-            let selector = format!("go-stage-selector:{identity}:{stem}:{key}");
+            let maker = format!("go-stage-maker:{identity}:{key}");
+            let selector = format!("go-stage-selector:{identity}:{key}");
             self.ordinary.name(&maker, &format!("New{stem}Stage"));
             self.ordinary.name(&selector, &format!("Select{stem}"));
             let stage = GoStageClaim { maker, selector };
@@ -3952,7 +4019,7 @@ impl GoFfiAliasWriter<'_> {
             (
                 owner,
                 format!("{stem}View"),
-                format!("go-context-view:{}:{stem}", path.exact),
+                format!("go-context-view:{}", path.exact),
             )
         } else {
             return;
@@ -4606,6 +4673,16 @@ fn is_value_view_callback(cursor: &GoFacadeUseRef<'_, '_>) -> bool {
     }
 }
 
+fn needs_host_methods(facades: &GoFacadeCatalog<'_>) -> bool {
+    facades.role_adapters().len() != 0
+        || facades.live_sites().any(|site| {
+            matches!(
+                site.site().id().owner(),
+                BoundaryFacadeSiteOwner::HostFunction { .. }
+            )
+        })
+}
+
 fn render_host_interface(
     package: &Package<Routed>,
     facades: &GoFacadeCatalog<'_>,
@@ -4614,13 +4691,20 @@ fn render_host_interface(
     aliases: &FfiAliases,
 ) -> Result<String, EmitError> {
     let mut out = String::new();
-    out.push_str("// Generated by kio — do not edit by hand.\n\n");
+    out.push_str("// Generated by Kio — do not edit by hand.\n\n");
     out.push_str(&format!("package {}\n\n", names.ns));
-    out.push_str(&format!(
-        "// {} is the host record contract. Implement it to invoke the\n\
-         // package. See `specs/backends/go.md` § Host record contract.\n",
-        names.host_ty
-    ));
+    if needs_host_methods(facades) {
+        out.push_str(&format!(
+            "// {} lists the methods your Go type must implement.\n\
+             // Pass your implementation to [{}].\n",
+            names.host_ty, names.factory
+        ));
+    } else {
+        out.push_str(&format!(
+            "// {} requires no methods. Pass struct{{}}{{}} to [{}].\n",
+            names.host_ty, names.factory
+        ));
+    }
     out.push_str(&format!(
         "type {}{} interface {{\n",
         names.host_ty,
@@ -4718,9 +4802,7 @@ fn go_parameter_labels(
     site: crate::backends::boundary_facade::PreparedBoundaryCallableSite<'_>,
 ) -> Vec<String> {
     site.presentation()
-        .native_parameter_names(true, "arg", |name| {
-            usable_go_parameter_label(name).then(|| name.to_owned())
-        })
+        .escaped_parameter_names("arg", str::to_owned, usable_go_parameter_label)
 }
 
 fn usable_go_parameter_label(name: &str) -> bool {
@@ -5136,7 +5218,7 @@ fn render_facade_pkg_go(
     host_methods: &super::history::HostMethods,
 ) -> Result<(String, super::facade::GoBodyRequirements), EmitError> {
     let mut out = String::new();
-    out.push_str("// Generated by kio — do not edit by hand.\n\n");
+    out.push_str("// Generated by Kio — do not edit by hand.\n\n");
     out.push_str(&format!("package {}\n\n", names.ns));
     render_facade_export_types(
         package,
@@ -5273,7 +5355,21 @@ fn render_facade_package_struct(
             ),
         ));
     }
-    let mut out = render_go_struct(&format!("{}{type_parameters}", names.handle), &fields);
+    let mut out = if fields.len() == 1 {
+        format!(
+            "// {} holds the host supplied to [{}].\n",
+            names.handle, names.factory
+        )
+    } else {
+        format!(
+            "// {} exposes the modules you can use after calling [{}].\n// Use its exported fields to call their functions.\n",
+            names.handle, names.factory,
+        )
+    };
+    out.push_str(&render_go_struct(
+        &format!("{}{type_parameters}", names.handle),
+        &fields,
+    ));
     out.push('\n');
     out
 }
@@ -5286,7 +5382,32 @@ fn render_facade_factory(
 ) -> String {
     let type_parameters = facades.host_binding_declaration();
     let type_arguments = facades.host_binding_arguments();
-    let mut out = format!(
+    let needs_methods = needs_host_methods(facades);
+    let mut out = if needs_methods {
+        format!(
+            "// {} connects a [{}] implementation to a new [{}].\n\
+             // Keep the result to make calls that share the same host.\n",
+            names.factory, names.host_ty, names.handle,
+        )
+    } else {
+        format!(
+            "// {} creates a [{}] without any host operations.\n",
+            names.factory, names.handle
+        )
+    };
+    if !type_arguments.is_empty() {
+        out.push_str(&format!(
+            "// Choose a Go type for each type parameter in {}{type_arguments}.\n",
+            names.factory,
+        ));
+    }
+    if !needs_methods {
+        out.push_str(&format!(
+            "// Call {}{type_arguments}(struct{{}}{{}}).\n",
+            names.factory
+        ));
+    }
+    out.push_str(&format!(
         "func {}{}(host {}{}) {} {{\n\tpkg := &{}{}{{host: host}}\n",
         names.factory,
         type_parameters,
@@ -5295,7 +5416,7 @@ fn render_facade_factory(
         names.handle_ptr(&type_arguments),
         names.handle,
         type_arguments,
-    );
+    ));
     let mut path = Vec::new();
     wire_facade_namespace_pointers(root, &mut path, return_names, &mut out);
     out.push_str("\treturn pkg\n}\n\n");
@@ -6251,45 +6372,8 @@ fn runtime_group_arities(sig: &crate::ast::Signature<Routed>) -> Vec<usize> {
         .collect()
 }
 
-/// The signature of the closure literal a fn-valued expression
-/// ultimately evaluates to, peeling transparent wrappers: a bare
-/// `FnExpr`, a `let`/`Seq` whose tail is the closure, a nullary IIFE
-/// (`(.() { … })()`), and an identity-style single-arg call
-/// (`id(closure)` / `un_X(closure)`) whose argument is the closure. A
-/// fn value that does not reduce to a visible closure literal yields
-/// `None` (its grouping already matches its type — e.g. a bound
-/// reference). Recursion is depth-bounded by the AST.
 fn underlying_fn_expr_sig(e: &Expr<Routed>) -> Option<&crate::ast::Signature<Routed>> {
-    match e {
-        Expr::FnExpr { sig, .. } => Some(sig),
-        // A host- / module-fn referenced as a first-class value is
-        // emitted as a closure whose grouping is its sig's: a host-fn
-        // value binds its single value group's params; a module-fn value
-        // binds its first group and curries the inner groups through the
-        // method. Either way the sig describes the value's grouping.
-        Expr::LowHostFnValueRef { sig, .. } | Expr::LowModuleFnValueRef { sig, .. } => Some(sig),
-        Expr::Let { body, .. } | Expr::Seq { body, .. } => underlying_fn_expr_sig(body),
-        Expr::LowTypeApplication { callee, .. } => underlying_fn_expr_sig(callee),
-        // A nullary IIFE: a closure applied to no args. The callee is the
-        // wrapping closure; its body is what runs.
-        Expr::LowClosureCall { args, .. } if args.is_empty() => None,
-        Expr::LowIndirectCall { callee, args, .. } if args.is_empty() => {
-            // `(.() { tail })()` — peel to the callee's body.
-            if let Expr::FnExpr { body, .. } = callee.as_ref() {
-                underlying_fn_expr_sig(body)
-            } else {
-                None
-            }
-        }
-        // An identity-style call forwarding a single closure argument
-        // (`id(closure)`): the result is the argument's closure.
-        Expr::LowModuleCall { args, .. } | Expr::LowQualifiedModuleCall { args, .. }
-            if args.len() == 1 =>
-        {
-            underlying_fn_expr_sig(&args[0])
-        }
-        _ => None,
-    }
+    crate::backends::reconstruct::callback_signature(e, NominalValueRepresentation::Retained)
 }
 
 /// The value-arity of each value group of a fn signature, in order
@@ -6694,12 +6778,11 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
                 destination.write(out, value);
             }
             Expr::LowAbsurdCall { value_arg, .. } => {
-                // Evaluate the bottom-typed argument for its host effects
-                // (e.g. an `exit(n) -> !` call must run), then panic — the
-                // value can never be returned (the type is `!`). Mirrors
-                // the Rust backend's `{ let _ = arg; unreachable!() }`.
-                self.emit_into(value_arg, GoDestination::Discard, out)?;
-                out.line("panic(\"kio: __absurd__ reached\")");
+                // A bottom elimination can itself feed a binding, return or
+                // argument. Keep it in the ordinary expression position so
+                // the caller never emits a statement after a bare panic.
+                let value = self.emit_value(value_arg, out)?;
+                destination.write(out, format!("kioAbsurd({value})"));
             }
             Expr::FnExpr { sig, body, .. } => {
                 let ty = self.routed_value_type(e);
@@ -7183,10 +7266,6 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         source: &Expr<Routed>,
         expected: &Type<Routed>,
     ) -> String {
-        // Find the closure literal the source ultimately evaluates to,
-        // peeling transparent wrappers (a nullary IIFE, a `let`, an
-        // identity module call like `id(closure)`). Its binder grouping
-        // is what a value of type `expected` carries at runtime.
         let Some(sig) = underlying_fn_expr_sig(source) else {
             return rendered;
         };
@@ -7475,9 +7554,23 @@ impl<'a, 'p> BodyEmitter<'a, 'p> {
         param_tys: &[Option<Type<Routed>>],
         out: &mut GoBlock,
     ) -> Result<String, EmitError> {
+        let slots = whole_product_argument(args)
+            .map(|source| self.emit_value(source, out))
+            .transpose()?
+            .map(|source| {
+                let slots = self.fresh_name("slots");
+                out.line(format!(
+                    "{slots} := kioProductSlots(pkg.host, {source}, {})",
+                    args.len()
+                ));
+                slots
+            });
         let mut emitted = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
-            let rendered = self.emit_value(a, out)?;
+            let rendered = match &slots {
+                Some(slots) => format!("{slots}[{i}]"),
+                None => self.emit_value(a, out)?,
+            };
             let rendered = match param_tys.get(i).and_then(|t| t.as_ref()) {
                 Some(ty) => self.adapt_fn_value_for_type(rendered, a, ty),
                 None => rendered,

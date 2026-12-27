@@ -1,5 +1,16 @@
 
 
+# Preserve the public parameter name and use the crossing's diagnostic
+# when Python would otherwise report the private wrapper's signature.
+def _checked_unary(check, name, args, keywords):
+    if not args and keywords.keys() == {name}:
+        return keywords[name]
+    if len(args) != 1 or keywords:
+        runtime, _, _, _, path = check
+        runtime._fail(path, f"expected 1 argument ({name})")
+    return args[0]
+
+
 # Each crossing adds a contract. Traverse those contracts iteratively so
 # passing a function back and forth never consumes the Python call stack.
 class _CheckedFunction(_KioFunction):
@@ -9,6 +20,9 @@ class _CheckedFunction(_KioFunction):
         self._check = check
         super().__init__(lambda value: _invoke_checked(check, [value]))
 
+    def __call__(self, /, *args, **keywords):
+        return super().__call__(_checked_unary(self._check, "domain", args, keywords))
+
 
 class _CheckedStage(_KioPoly):
     __slots__ = ("_check",)
@@ -16,6 +30,12 @@ class _CheckedStage(_KioPoly):
     def __init__(self, check):
         self._check = check
         super().__init__(lambda: _invoke_checked(check, []))
+
+    def advance(self, /, *args, **keywords):
+        if args or keywords:
+            runtime, _, _, _, path = self._check
+            runtime._fail(path, "expected 0 arguments")
+        return super().advance()
 
 
 # A second import creates distinct classes. Only unwrap the exact carrier
@@ -229,11 +249,59 @@ class _CheckedRuntime(_PackageRuntime):
             for slots in info["domains"]
         ]
         result = self._shape(plan, info["result"], {})
-        return _KioNamedFunction(
+        return _named_function(
             len(domains),
             lambda args: _invoke_checked((self, fn, domains, result, info["label"]), args),
             info["label"],
         )
+
+    def _row_view(self, view):
+        operations = super()._row_view(view)
+        label = ".".join(view["path"])
+        info = _KIO_CHECKS["rows"][label]
+        plan = info["plan"]
+        canonical = self._shape(plan, plan["root"], {})
+
+        def part_shape(part, direction):
+            member = part[direction]
+            if member is None:
+                return self._shape(plan, part["slot"], {})
+            site = _KIO_CHECKS["sites"][member["site"]]
+            env = {
+                binder: lambda more, arg=arg: self._shape(plan, arg, {}, more)
+                for binder, arg in member["bindings"]
+            }
+            if direction == "constructor":
+                slots = site["domains"][0] if site["domains"] else []
+                return self._parts([self._shape(site["plan"], i, env) for i in slots])
+            return self._shape(site["plan"], site["result"], env)
+
+        def named(direction):
+            parts = [(p["key"], part_shape(p, direction)) for p in info["fields"]]
+
+            def check(value, path, frame):
+                copy = {}
+                for key, shape in parts:
+                    at = path + "." + key
+                    raw = self._field(value, key, at, frame)
+                    copy[key] = shape(raw, at, frame)
+                    self._field(copy, key, at, frame)
+                return copy
+
+            return check
+
+        construct = (self, operations.from_fields, [named("constructor")], canonical, label + ".from_fields")
+        project = (self, operations.fields, [canonical], named("projector"), label + ".fields")
+
+        def from_fields(*args, **keywords):
+            fields = _checked_unary(construct, "fields", args, keywords)
+            return _invoke_checked(construct, [fields])
+
+        def fields(*args, **keywords):
+            value = _checked_unary(project, "value", args, keywords)
+            return _invoke_checked(project, [value])
+
+        return types.SimpleNamespace(from_fields=from_fields, fields=fields)
 
     def _direct_callable(self, site):
         return self._checked(site, super()._direct_callable(site))

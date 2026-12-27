@@ -4,8 +4,54 @@ import __intrinsics__;
 
 host fn stop() -> !;
 
+host fn discard(value: !);
+
+host fn consume(value: . & !);
+
+host fn nested(value: (! & .) & .);
+
+host fn alternatives(value: ! | !);
+
+host fn stop_pair() -> . & !;
+
+host fn stop_sum() -> ! | !;
+
+pub type { Never: ! { pub mk; pub get } }
+
+pub type { Never_pair: . & ! { pub mk; pub get } }
+
 pub fn impossible(value: !) { __absurd__[.](value) }
 
+pub fn after_unit(_unit: ., other: !) -> ! { other }
+
+pub fn staged(_unit: .)(value: !) -> ! { value }
+
+pub fn forward(value: !) -> ! { value }
+
+pub fn product(value: . & !) -> . & ! { value }
+
+pub fn product_first[A][B](pair: A & !, other: B) -> (A & !) & B { (pair, other) }
+
+pub fn product_last[A][B](other: B, pair: A & !) -> B & A & ! { (other, pair) }
+
 pub fn stop_now() -> ! { stop() }
+
+pub fn stop_later() -> . -> ! { stop }
+
+pub fn stop_in_pair() -> . & . { (__absurd__[.](stop()), ()) }
+
+pub fn discard_stop() { discard(stop()) }
+
+pub fn obtain_discard() -> ! -> . { discard }
+
+pub fn consume_pair(value: . & !) { consume(value) }
+
+pub fn send_nested(value: (! & .) & .) { nested(value) }
+
+pub fn send_alternatives(value: ! | !) { alternatives(value) }
+
+pub fn stopped_pair() -> . & ! { stop_pair() }
+
+pub fn stopped_sum() -> ! | ! { stop_sum() }
 
 pub fn keep(value: . | !) -> . | ! { value }

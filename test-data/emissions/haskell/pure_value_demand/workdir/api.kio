@@ -6,6 +6,8 @@ host type Atom;
 
 host type Payload;
 
+host type Text role(str);
+
 fn first(pair: Atom & Payload) -> Atom { let .(selected, _discarded) = pair; selected }
 
 fn duplicate(value: Atom) -> Atom & Atom { (value, value) }
@@ -18,3 +20,39 @@ fn select(input: (Atom & Payload) | Atom) -> Atom {
 pub fn choice(input: (Atom & Payload) | Atom) -> Atom & Atom { duplicate(select(input)) }
 
 pub fn nested(input: Atom & Payload) -> Atom & Atom { duplicate(first(input)) }
+
+pub fn keep(value: Atom, _discarded: Payload) -> Atom { value }
+
+// Strings resembling generated names do not use a binder or import.
+pub fn literal[A](_discarded: A) -> Text { "k__discarded t_a PureDemand.KioStandardDataIORef.foo" }
+
+pub fn discard(input: Atom | Payload, fallback: Atom) -> Atom {
+  __either__[Atom][Payload][Atom](input, .(_ignored) { fallback }, .(_ignored) { fallback });
+}
+
+// Only the delayed body needs this private projector.
+pub type { Stored[A]: A { mk; get } }
+
+pub fn later[A](item: Stored[A]) -> . -> A {
+  .() { Stored.get[A](item) };
+}
+
+pub type { Locked: Atom { pub mk; get } }
+
+pub type { Hidden <A>: A { pub mk; get } }
+
+// The host adapter's A and the caller's A quantify different types.
+host fn relay[A](input: A) -> A;
+
+pub fn preserve[A](item: A) -> A { relay[A](item) }
+
+host fn invoke(step: [A] A -> A);
+
+host fn consume[T](input: T, step: [A] A -> A) -> T;
+
+pub fn run[A](item: A, step: [B] B -> B) -> A { invoke(step); consume[A](item, step) }
+
+pub fn saved[A](item: A) -> A & ([B] B -> B) & ([C] C -> C) { (relay[A](item), relay, preserve) }
+
+// Converting a first-class polymorphic value nests local signatures.
+pub type { Identity: [A] A -> A { pub mk; pub get } }

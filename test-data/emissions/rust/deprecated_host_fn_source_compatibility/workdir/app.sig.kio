@@ -1,14 +1,20 @@
-sig app v(3);
+sig app v(4);
 
 v(1) {
   nonbreaking {
     add {
       mod api {
         host type Str role(str);
+        pub type Triple[T] = Str & Str & T;
+        host fn always(_unit: .);
         host fn archived(head: Str, value: Str | Str) -> (Str | Str) | Str;
         pub fn echo(s: Str) -> Str;
+        host fn former(_unit: .)(never: !);
         host fn log(p0: Str);
         host fn open() -> Str;
+        host fn recall(_unit: .)[A](value: A) -> A;
+        host fn simultaneous(first: ., never: !);
+        host fn swap(value: Triple[Str & Str]) -> Triple[Str & Str];
       };
     };
   };
@@ -17,8 +23,21 @@ v(1) {
 v(2) {
   nonbreaking {
     remove {
+      api.always;
       api.archived;
+      api.former;
       api.log;
+      api.recall;
+      api.simultaneous;
+      api.swap;
+    };
+  };
+}
+
+v(3) {
+  breaking {
+    remove {
+      api.Triple;
     };
   };
 }

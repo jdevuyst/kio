@@ -6,6 +6,9 @@ from stage_history import (
     ApplyCallbackSource_,
     ApplyCallback_,
     KioFn,
+    RelayFirst,
+    RelayFirstSource,
+    SubmitSecond,
     create,
     kio_lift_stage,
 )
@@ -30,6 +33,10 @@ class Ignore(ApplyCallbackSource_):
 
 
 class Api:
+    def submit(self, first: SubmitSecond, /) -> None:
+        selected: KioFn[int, int] = first.advance()
+        assert selected(7) == 7
+
     def apply(self, callback: ApplyCallback, /) -> None:
         selected: KioFn[int, int] = callback.advance()
         assert selected(42) == 42
@@ -39,6 +46,12 @@ class Host:
     api = Api()
 
 
+def relay(source: RelayFirstSource) -> RelayFirst:
+    return create(Host()).api.relay(kio_lift_stage(source))
+
+
+returned: KioFn[str, str] = relay(Identity()).advance()
+assert returned("renamed") == "renamed"
 old: ApplyCallback = kio_lift_stage(Identity())
 sink = Ignore()
 new: ApplyCallback_ = kio_lift_stage(sink)

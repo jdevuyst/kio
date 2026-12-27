@@ -3,7 +3,7 @@
 use super::public_names::host_name_core;
 use super::skin::windows_device_component;
 
-fn title_case(source: &str) -> String {
+pub(super) fn title_case(source: &str) -> String {
     let mut title = host_name_core(source);
     if let Some(index) = title.bytes().position(|byte| byte.is_ascii_alphabetic()) {
         title[index..index + 1].make_ascii_uppercase();

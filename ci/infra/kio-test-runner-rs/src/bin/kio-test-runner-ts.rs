@@ -52,15 +52,16 @@ use protocol::RunnerProtocol;
 use runner::{EXIT_USAGE, TestRunner};
 
 const USAGE: &str = "\
-Usage: kio-test-runner-ts [--protocol <name>] <output-dir>
+Usage: kio-test-runner-ts --package-name <name> [options] <output-dir>
+       kio-test-runner-ts --protocol coexist --package-name <first>
+           --package-name <second> [options] <first-dir> <second-dir>
 
 Evaluate the ES module emitted by `kio build ts` in an embedded JS
 engine. `kio build ts` writes the JS backend's `<ns>.js` byte-identical
 plus a `<ns>.d.ts` typed-skin sidecar; this runner runs the `<ns>.js`
-(the `.d.ts` is type-checked separately by `tsc`). It instantiates the
-package via the module's `create(host)` factory with a small default
-host record (see the module docs); if the returned package exposes a callable
-`main`, it's invoked.
+(the `.d.ts` is type-checked separately by `tsc`). The selected protocol
+supplies the host record for `create(host)` and determines which exports
+to invoke.
 
 Arguments:
   <output-dir>   Directory containing the package module

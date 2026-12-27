@@ -122,12 +122,29 @@ generic type parameters have no declaration docstring slot.
 Callable docstrings attach to their Python method names, including the
 keyword-stem spellings defined in § Item naming.
 
+The factory's runtime and stub docstrings list the required host functions
+by their allocated paths and the conversion methods by direction. If the
+host is optional, the factory documents the argument-free call.
+For a product result with three or more components, the package method
+names the corresponding `as_tupleN` helper. A host method with such a
+result directs the implementer to `from_tupleN`.
+
 Each documented runtime export callable exposes the same plain-text body as
 `__doc__`, usable by `help()` and `pydoc`. It is attached to fresh package-owned
 boundary callables, not to host-supplied callables or internal closures. Stub
 docstrings are their declaration body's first string expression. Quotes,
 backslashes, newlines, and control characters are escaped as Python string
 content rather than interpreted as source.
+
+`inspect.signature` on a named export, constructor or projector reports
+the same positional-only parameters as its stub method after binding
+`self`. The runtime function's `__name__` is its allocated leaf name and
+`__qualname__` is its path on the handle. Both checked and ordinary
+packages use the same names. Reserve legal source names first. A keyword,
+`self` or a repeated name takes trailing underscores until free. A missing
+name takes `p` and its zero-based public position, with trailing underscores
+as needed. Single-argument constructors take `payload` and single-argument
+projectors take `value`. Keyword arguments remain invalid on these methods.
 
 ## Loading protocol
 
@@ -174,9 +191,11 @@ pkg.hello.main.main()
 
 ## Package API
 
-`create(host=None)` returns a
-namespace tree exposing the bridged modules' `pub` items under their declaring
-module paths. Module and function selectors retain source snake case; public
+The runtime factory has signature `create(host)` when a live host function
+or role conversion is required. Omitting that argument raises Python's
+`TypeError`. With no such requirements the signature is `create(host=None)`
+and `create()` is valid. The factory returns a namespace tree exposing the
+bridged modules' `pub` items under their declaring module paths. Module and function selectors retain source snake case; public
 newtype handles use the word-cased type name. Selectors that share an object
 follow the [public-name allocation](README.md#public-name-allocation) rule,
 including keyword escapes. A multi-value-group
@@ -267,8 +286,9 @@ the type argument while the stub preserves it for the type checker. General
 `KioApply1` has no construction or storage access methods; it cannot bypass a
 newtype's public-member visibility.
 
-`create` checks that every declared `host fn` and every live role
-conversion exists. A missing function raises
+For a supplied host, including an explicit `None`, `create` checks that
+every declared `host fn` and every live role conversion exists. A missing
+function raises
 `RuntimeError("missing host item: <NS>.<name>")`; a missing conversion reports
 its allocated directional method name. A present but
 non-callable value fails at first call with Python's ordinary callable error.
@@ -285,8 +305,9 @@ the old field keeps working. Both the typed-stub package and `.py` are live-only
 removed signature contributes no host root, adapter, parameterized-host or
 public-newtype carrier, method, or transitive support declaration. Adding a
 `host fn` or role-bearing host type is a construction-time contract change:
-hosts must supply the new callable or conversion, or `create` raises the
-missing-host-item `RuntimeError` described above.
+the host argument becomes required if it was optional. A supplied host
+without the new callable or conversion fails with the missing-host-item
+`RuntimeError` described above.
 
 ### History-only generated names are not source-stable on Python
 
@@ -380,6 +401,22 @@ nominal value; structural dictionaries never absorb its payload or name.
 These representations obey
 [generic substitution and opaque constructors](README.md#generic-substitution-and-opaque-constructors).
 
+For each live product width `N` of at least three the module exports
+`as_tupleN(value)` and `from_tupleN(fields)`. Count the
+[right spine](README.md#the-right-spine-walk) of product values in
+parameters, results, nested function types, public aliases and visible
+newtype payloads. Several separate arguments to a named function do
+not by themselves introduce a product.
+
+`as_tuple3` converts a binary product to a Python tuple `(a, b, c)`.
+`from_tuple3` accepts that tuple and builds fresh binary dictionaries.
+In general these operations take `N - 1` steps along the right spine and
+preserve all component values, including a final generic argument that is
+itself a product. The stub preserves each component type in both directions.
+Passing anything except a tuple of length `N` to `from_tupleN` raises
+`TypeError`. These helpers follow the
+[live-only policy](#history-only-generated-names-are-not-source-stable-on-python).
+
 Every explicit newtype crosses as a declaration-specific sealed value. No
 payload dictionary or field is public; accessing its payload requires the
 matching declaration's authorized operation. Passing a value back into the
@@ -464,10 +501,8 @@ to type checkers.
 - `def create(host: <Handle>Host[...]) -> <Handle>[...]: ...` — the
   factory carries the same exact nullary host bindings from the input protocol
   to the returned handle. The `| None = None` default is present exactly when
-  the package declares neither a `host fn` nor a live role conversion; when
-  either is present the argument is required because an absent host makes
-  `create` raise the missing-host-item `RuntimeError` (§ Host record
-  contract).
+  the package declares neither a `host fn` nor a live role conversion,
+  matching the [runtime factory](#package-api).
 
   When that default is present and a roleless exact binding has no host member
   from which to infer its selection, an expected result annotation selects it:
@@ -514,7 +549,12 @@ An unnamed parameter uses `Argument1`, `Argument2`, and so on. Anonymous
 shapes in a constructor application add `TypeArgument1`, `TypeArgument2`,
 and so on. A source parameter or alias that reduces to a single type variable
 uses the variable itself. Generic structural aliases take the free parameters
-of their Python right-hand side in order of first use.
+of their Python right-hand side in order of first use. A product dictionary
+binds the host type variables it uses followed by the live declaration
+parameters in declaration order. For `pub type Reversed[A][B] = B & A`,
+`Reversed[int, str]` therefore has a `str` on the left and an `int` on the
+right. Nested product tails share a binary dictionary declaration with
+the tuple helpers so the mutable field types agree in both directions.
 
 When a type checker expands a sum alias, the backing dictionary names
 identify its left and right alternatives. Package-local dictionaries use
@@ -533,7 +573,7 @@ classes, and constructor indices are runtime imports. Import structural
 annotations and host application aliases under `typing.TYPE_CHECKING`.
 The stub package lists its public names in `__all__`, including declarations
 with a source-leading underscore. At runtime the list contains the factory,
-the stage adapter and runtime classes. Exact identities
+the tuple helpers, the stage adapter and runtime classes. Exact identities
 used to implement the private declaration shards stay inside those shards.
 
 Generic callback stages use their public source alias at an exact written

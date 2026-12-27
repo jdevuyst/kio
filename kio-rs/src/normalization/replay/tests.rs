@@ -299,6 +299,47 @@ fn replay_copies_deep_template_inputs_without_changing_metadata() {
 }
 
 #[test]
+fn signature_replay_keeps_the_type_binder_and_relocates_the_value() {
+    use crate::ast::{Kind, SignatureGroup, TypeParamPresentation};
+
+    let declaration = Span::new(2, 4);
+    let call = Span::new(12, 18);
+    let kind = Kind::Arrow(Box::new(Kind::Star), Box::new(Kind::Star));
+    let signature = Signature::from_groups(vec![
+        SignatureGroup::Type(vec![TypeParam {
+            presentation: TypeParamPresentation::written(),
+            name: "F".to_owned(),
+            span: declaration,
+            kind: Some(Box::new(kind.clone())),
+        }]),
+        SignatureGroup::Value(vec![Param {
+            name: "input".to_owned(),
+            ty: Some(unit()),
+            pattern: (),
+            meta: zero_meta(),
+        }]),
+    ]);
+    let replayed = instantiate_checked_signature(&signature, call, &mut |ty| {
+        assert_eq!(ty, &unit());
+        Type::Unit {
+            meta: Meta::new(call),
+        }
+    });
+    assert_eq!(replayed.groups, signature.groups);
+    let [SignatureParam::Type(binder), SignatureParam::Value(value)] = replayed.params.as_slice()
+    else {
+        panic!("expected a type group followed by a value group")
+    };
+    assert_eq!(binder.name, "F");
+    assert_eq!(binder.presentation, TypeParamPresentation::written());
+    assert_eq!(binder.kind.as_deref(), Some(&kind));
+    assert_eq!(binder.span, declaration);
+    assert_eq!(value.name, "input");
+    assert_eq!(value.meta.span, call);
+    assert!(matches!(&value.ty, Some(Type::Unit { meta }) if meta.span == call));
+}
+
+#[test]
 fn signature_converter_unwind_releases_completed_deep_annotations() {
     let signature = Signature::new(
         ["first", "second"]

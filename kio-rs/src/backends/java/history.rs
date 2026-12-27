@@ -480,7 +480,8 @@ impl JavaHistoryIndex {
         let live_host = |name: &QualifiedTypeName| {
             live_nullary_hosts.contains(&(name.module_segments().join("/"), name.name().to_owned()))
         };
-        if let Some(package) = epoch.package {
+        {
+            let package = epoch.package;
             let semantic_nominals = checked_epoch_semantic_nominals(epoch, package);
             for (name, side) in live_functions {
                 let module = package

@@ -271,6 +271,13 @@ prefer the same selector, the public-name allocator supplies distinct stable
 spellings. An export `main` from module `greeter/main` is normally reached as
 `pkg.Greeter.Main.Main()`. The host value is held for the package's lifetime.
 
+Run `go doc New` and `go doc Host` in the generated package to see which
+types and methods to supply. If the interface has no methods, you can
+pass `struct{}{}`. For example, if the package needs just one opaque
+type and you choose Go strings, call `catalog.New[string](struct{}{})`.
+The type argument is important because Go cannot infer it from the
+empty interface.
+
 The module receiver is a public Go type. For example, `go doc Main.Main`
 inside the generated package shows the entry above. A host can also pass
 `pkg.Greeter.Main` to a function parameter of type `greeter.Main[HostString]`.
@@ -281,6 +288,13 @@ lists the operations exposed by that Kio declaration.
 
 The host supplies a lookup for a contact ID. The result contains either a
 contact with named `Name` and `Email` fields or the `Not_found` case.
+
+In a separate directory, save the module below as `contacts.kio`.
+For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
+change `pkg greeter;` to `pkg contacts;` and replace the bridge with
+`bridge { contacts }`.
+Run `kio build go`. In the host’s `go.mod`, use `require contacts v0.0.0`
+and `replace contacts => ./out/go`.
 
 <!-- contacts-source -->
 ```kio {variant=module}

@@ -419,6 +419,15 @@ a sampled-out case with a warning. A JavaScript client uses Node. Keep
 the old Node pin confined to its offline compatibility witness.
 See the [emissions audit](../skills/audit-corpus/SKILL.md#emissions-generated-host-evidence-contract).
 
+For [Haskell emissions](../../test-data/emissions/README.md#layout) and
+the Haskell host guide, test a cold Cabal build without network access.
+Use a private configuration after toolchain selection. Even an offline
+build can try to initialize a default repository when the config is
+absent. Check a fresh store with unrelated `CABAL_CONFIG`,
+`GHC_PACKAGE_PATH` and `GHC_ENVIRONMENT` settings. Verify `base` and
+`text` in the selected GHC's global package database. Keep package
+resolution unchanged for ordinary tool invocations.
+
 After changing a runner protocol, rebuild the launcher and run
 `kio-ci test run repo-lint/dyn-load-prime-coverage repo-lint/dyn-load-host-surface`.
 The first check uses the same parser and adapter support table as the
@@ -818,6 +827,8 @@ checks, use the [case tools](../../ci/src/proxy/fixture.rs) through
 `"$KIO_CASE_TOOL"`. Keep the scenario explicit in the script. Pass paths
 and expectations as arguments. Preserve the boundary between golden and
 emission cases. Exercise a failing input for each new kind of observation.
+When inspecting one function, check that a neighbouring function cannot
+supply the evidence if the subject is absent.
 
 For loader scripts, pass the path of the generated Kio′ package to
 `"$KIO_ENCODE_PRIME"`. The runner supplies this private executable

@@ -172,7 +172,7 @@ pub(super) fn verify(
                 let dir = ghc_dir(root, v).canonicalize().map_err(|e| e.to_string())?;
                 within(Path::new(&probe("ghc", &["--print-libdir"])?), &dir)?;
                 for pkg in ["base", "text"] {
-                    probe("ghc-pkg", &["field", pkg, "version"])?;
+                    probe("ghc-pkg", &["--global", "field", pkg, "version"])?;
                 }
                 probe("ghc", &["--numeric-version"])? == *v
             }

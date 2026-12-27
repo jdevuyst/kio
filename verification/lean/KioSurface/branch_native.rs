@@ -1,7 +1,7 @@
 //! Run the match renderers on symbolic subexpressions. Tokens describe
 //! only the recursive calls, local environment and ready scrutinee.
 //! The enclosing statements, traversal and lookup come from the compiler.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 type Routed = usize;
 type EmitError = ();
@@ -121,6 +121,7 @@ impl RustContext {
 #[derive(Default)]
 struct Context {
     locals: Vec<String>,
+    uses: BodyUses,
     local_types: HashMap<String, Type<Routed>>,
     recon: Recon,
     ranked: bool,
@@ -140,8 +141,11 @@ impl Context {
     fn render_rank_n_type(&self, _: &Type<Routed>) -> Result<Option<String>, ()> {
         Ok(self.ranked.then(|| "Rank".into()))
     }
-    fn emit(&self, e: &Expr, _: Effect) -> Result<String, ()> {
-        assert!(self.recon.0.contains_key(self.locals.last().unwrap()));
+    fn emit(&mut self, e: &Expr, _: Effect) -> Result<String, ()> {
+        let name = e.replace('x', "p");
+        self.recon.0[&name].witness(&name);
+        assert!(self.uses.values.is_empty());
+        assert_eq!(self.value_reference(&name), format!("k_{name}"));
         Ok(render(e, &self.locals))
     }
     fn emit_value(&mut self, e: &Expr, _: &mut GoBlock) -> Result<String, ()> {
@@ -160,6 +164,7 @@ impl Context {
     }
     fn clean(&self) {
         assert!(self.locals.is_empty() && self.recon.0.is_empty() && self.local_types.is_empty());
+        assert!(self.uses.values.is_empty() && self.uses.types.borrow().is_empty());
     }
 }
 

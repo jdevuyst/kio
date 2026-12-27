@@ -33,11 +33,9 @@ Establish what the runner is *supposed* to receive, from the code, not memory:
   artifact paths belong to direct runner invocations.
 - Read the runner's own argument handling — the parsing lives in the per-backend
   bins (`ci/infra/kio-test-runner-rs/src/bin/kio-test-runner-*.rs`), with shared
-  helpers under `src/shared/`. Establish the full set of flags it interprets; as
-  of writing that is `--protocol <name>`, `--profile <name>` (the optimization
-  profile, validated then ignored where a
-  backend has no levels), `--package-name <name>` (normally injected by the
-  harness rather than written in `run.args`), and target-local
+  helpers under `src/shared/`. Establish which runners accept each option.
+  Check `--protocol <name>`, the optional `--profile <name>` where supported,
+  the harness-supplied `--package-name <name>` and the target-local
   `--artifact-namespace <effective-namespace>` attached to the preceding
   package descriptor, plus `-h`/`--help`;
   the output dir is positional (exactly one, or exactly two for `--protocol
@@ -54,8 +52,9 @@ is neither a known flag nor its expected value is a finding to explain or fix.
 
 Exercise [native case arguments](../../../ci/src/corpus/inputs.rs).
 Use separate and inline values, multiple host namespaces, invalid and
-empty tokens, and a forbidden package override. A compile-only build
-still validates these arguments. It must never invoke a host runner.
+empty tokens, and a forbidden package override. A compile-only build still
+checks the case argument syntax. It never invokes a host runner, so it
+cannot establish that the chosen runner accepts a particular value.
 
 ## 2. Sweep run.args across the corpora
 
@@ -78,25 +77,24 @@ git grep -l '' -- 'test-data/**/run.args' | while read -r f; do
 done | sort -u
 ```
 
-For every distinct token, classify it:
+Use the distinct tokens as an inventory. Check each file with its original
+argument order and target. Follow `arguments` in `ci/src/corpus/inputs.rs`
+for both `--flag value` and `--flag=value` forms.
 
-- `--protocol` or a protocol name registered in
-  `ci/infra/kio-test-runner-rs/README.md` / `src/shared/protocol.rs` — safe.
-- `--artifact-namespace` plus a target-id-qualified namespace selected by
-  `ci/src/corpus/inputs.rs`, then accepted by `src/shared/artifact_identity.rs` under
-  the current runner backend's public grammar — safe.
-  Verify the parser rejects traversal and does not merely rely on the shell
-  token character allowlist.
-- A path token (`/`-bearing, or containing `..`), an unknown `--flag`, or
-  anything that isn't the protocol selector — **finding**: a run.args entry
-  that reaches the runner as an unexpected argument. Check what the runner does
-  with it; a path-traversal (`..`) or an absolute path is the highest-severity
-  case.
+- Resolve `--protocol` against the native registry in
+  `ci/infra/kio-test-runner-rs/src/shared/protocol.rs`.
+- Check every selected runner before accepting `--profile`. The harness
+  forwards it to all targets. Rust, Haskell and Swift apply the profile.
+  Go accepts it without changing the build. Check the value against
+  `OptProfile::parse` in the same directory's `opt_profile.rs`.
+- For `--artifact-namespace`, check the target selection and the selected
+  value against the backend grammar in `src/shared/artifact_identity.rs`.
+  The character allowlist alone cannot establish that a namespace is valid.
 
-Cross-check that every protocol name named in a `run.args` actually exists in
-the runner's protocol registry (a typo'd or removed protocol is a separate
-finding, and a name the runner doesn't recognise is exactly the "unexpected
-argument" case).
+Report unknown selectors and values, missing operands, unexpected positional
+arguments and attempts to supply harness-owned inputs. Identify which check
+rejects each one. Report a path outside the case directory that reaches a
+runner as a high-severity finding.
 
 ## 3. Contrib run.sh scrutiny
 

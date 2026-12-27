@@ -251,10 +251,10 @@ change.
 
 ## CLI package ownership during alpha normalization
 
-Keep the normalized package available for typechecking and warning
-reachability, and retain only the package-file entry for the cache writer.
-On the 51-module `exec_dict_fold_list_interop` fixture, compare GNU Linux
-compilers built with Rust 1.100.1, the package-only opt-level 2 profile and
+The compiler keeps the normalized package for typechecking and warning
+reachability. Only the package-file entry has to survive for the cache
+writer. The comparison on the 51-module `exec_dict_fold_list_interop`
+fixture used GNU Linux compilers built with Rust 1.100.1, the package-only opt-level 2 profile and
 the default Rayon pool. Each warm arm reuses its own typed artifacts.
 Four paired warm authored fallbacks force 51 modules with 51 typed hits in
 both arms. Median wall falls from 0.753 to 0.621 seconds, CPU from 1.626 to

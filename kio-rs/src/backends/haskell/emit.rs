@@ -83,7 +83,7 @@ pub struct HaskellPackage {
     pub internal_modules: Vec<(String, String)>,
     /// Public nominal member modules.
     pub member_modules: Vec<(String, String)>,
-    /// Public package-interface and private instance bridge modules.
+    /// Public package-interface modules.
     pub interface_modules: Vec<(String, String)>,
     /// Cabal manifest filename and contents.
     pub cabal_manifest: (String, String),
@@ -305,7 +305,6 @@ pub(crate) fn lower_package_with_history(
     for (role, suffix) in [
         ("core", "Internal.Core"),
         ("internal-types", "Internal.Types"),
-        ("instances", "Internal.Instances"),
         ("interface", "Interface"),
     ] {
         add_claim(
@@ -420,6 +419,7 @@ pub(crate) fn lower_package_with_history(
     )?;
     native.set_row_names(named_uses);
 
+    let aliases = render_core_aliases(&owner_facade, &owner_shapes)?;
     let (core_hs, emitted_native) = render_core(
         package,
         &owner_shapes,
@@ -427,6 +427,7 @@ pub(crate) fn lower_package_with_history(
         names,
         &native,
         &core_name,
+        &aliases,
     )?;
     let public_types = public_types::PublicTypeNames::new(
         names,
@@ -435,6 +436,7 @@ pub(crate) fn lower_package_with_history(
         &public_owners,
         &owner_types,
         &row_types,
+        aliases.exported_names,
     );
     let mut owner_rows = BTreeMap::<String, rows::OwnerRows>::new();
     for (key, row_type) in row_types {
@@ -481,8 +483,14 @@ pub(crate) fn lower_package_with_history(
             .or_default()
             .push(method);
     }
-    let root_module = render_owner_root(names, package_name, &owner_types, &owner_methods);
-    let interface_modules = render_package_interfaces(names, package_name, &owner_types);
+    let root_module = render_owner_root(
+        names,
+        package_name,
+        &owner_types,
+        &owner_methods,
+        &native.public_functions,
+    );
+    let interface = render_package_interface(names, package_name, &owner_types);
     let mut public_functions: std::collections::BTreeMap<String, Vec<_>> =
         std::collections::BTreeMap::new();
     for function in &native.public_functions {
@@ -500,12 +508,42 @@ pub(crate) fn lower_package_with_history(
         public_functions.entry(owner.clone()).or_default();
     }
     debug_assert_eq!(public_owners, public_functions.keys().cloned().collect());
+    let mut view_docs = BTreeMap::new();
+    let mut view_modules = Vec::new();
+    for (site, ffi) in view_sites {
+        let module = names.view_module(
+            site,
+            view_module_name(&view_role_root, package_name, site.id()),
+        );
+        if site.entry().is_live() {
+            let owner = site.id().module_segments().join("/");
+            let key = match site.id().owner() {
+                BoundaryFacadeSiteOwner::HostFunction { name } => host_field_name(&owner, name),
+                BoundaryFacadeSiteOwner::ExportedFunction { name } => {
+                    export_wrapper_name(&owner, name)
+                }
+                BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, member }
+                | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, member } => {
+                    export_newtype_wrapper_name(&owner, newtype, member)
+                }
+            };
+            let mut note = format!("For flat patterns, use @import qualified {module} as View@.");
+            if let Some((pattern, width)) = &ffi.result_pattern {
+                note.push_str(&format!(
+                    " Build or match the {width} result fields with @View.{pattern}@."
+                ));
+            }
+            view_docs.insert(key, note);
+        }
+        view_modules.push((module.clone(), render_view_module(&module, names, ffi)));
+    }
     let public_scope = PublicModuleScope {
         package_name,
         names,
         nominals: &native.type_decls,
         types: &public_types,
         rows: &owner_rows,
+        view_docs: &view_docs,
     };
     let mut public_modules: Vec<_> = public_functions
         .into_iter()
@@ -521,14 +559,7 @@ pub(crate) fn lower_package_with_history(
             (module, finalize_hs_file(body))
         })
         .collect();
-    // Each emitted view file uses its own allocated module path.
-    for (site, ffi) in view_sites {
-        let module = names.view_module(
-            site,
-            view_module_name(&view_role_root, package_name, site.id()),
-        );
-        public_modules.push((module.clone(), render_view_module(&module, names, ffi)));
-    }
+    public_modules.extend(view_modules);
     let mut member_groups: std::collections::BTreeMap<(String, String), Vec<_>> =
         std::collections::BTreeMap::new();
     for member in &native.public_members {
@@ -581,18 +612,25 @@ pub(crate) fn lower_package_with_history(
                 &types_module,
                 &public_scope,
                 has_live_types,
+                !declarations.is_empty(),
                 methods,
             );
             (module, finalize_hs_file(body))
         })
         .collect();
-    let mut internal_modules =
-        render_internal_nominal_modules(package, package_name, names, &native.type_decls);
+    let mut internal_modules = render_internal_nominal_modules(
+        package,
+        package_name,
+        names,
+        &native.type_decls,
+        owner_shapes.host_types(),
+    );
     internal_modules.push(render_internal_types_module(
         package,
         &prepared,
         &owner_shapes,
         names,
+        &interface,
     ));
     let owner_type_modules: Vec<_> = owner_types
         .into_iter()
@@ -603,7 +641,6 @@ pub(crate) fn lower_package_with_history(
                 &prepared,
                 &module,
                 &declarations,
-                &names.runtime_names,
                 &names.standard_names,
             );
             (module, finalize_hs_file(body))
@@ -623,7 +660,6 @@ pub(crate) fn lower_package_with_history(
     exposed.sort();
     let mut hidden = vec![core_name.clone()];
     hidden.extend(internal_modules.iter().map(|(module, _)| module.clone()));
-    hidden.push(names.fixed_module("instances", "Internal.Instances"));
     hidden.sort();
     let cabal = format!(
         "cabal-version: 2.4\nname: {cabal_name}\nversion: 0.0.0\nbuild-type: Simple\nlibrary\n  hs-source-dirs: .\n  exposed-modules: {}\n  other-modules: {}\n  build-depends: base, text\n  default-language: Haskell2010\n",
@@ -639,7 +675,7 @@ pub(crate) fn lower_package_with_history(
             public_modules,
             internal_modules,
             member_modules,
-            interface_modules,
+            interface_modules: vec![interface.module],
             cabal_manifest: (format!("{cabal_name}.cabal"), cabal),
         },
         exposed,
@@ -651,6 +687,7 @@ fn render_internal_types_module(
     prepared: &PreparedBoundaryCallableSites,
     shapes: &super::skin::HaskellShapes<'_>,
     names: &HaskellNames,
+    interface: &PackageInterface,
 ) -> (String, String) {
     let module = names.fixed_module("internal-types", "Internal.Types");
     let body = super::runtime_declarations(
@@ -661,7 +698,7 @@ fn render_internal_types_module(
         &names.runtime_names,
         &names.standard_names,
     );
-    let mut out = String::from("-- Generated by kio — do not edit by hand.\n");
+    let mut out = String::from("-- Generated by Kio — do not edit by hand.\n");
     for pragma in [
         "BangPatterns",
         "ConstraintKinds",
@@ -673,6 +710,8 @@ fn render_internal_types_module(
         "PackageImports",
         "PolyKinds",
         "RankNTypes",
+        "ScopedTypeVariables",
+        "TypeApplications",
         "TypeFamilies",
         "TypeOperators",
         "UndecidableInstances",
@@ -681,8 +720,10 @@ fn render_internal_types_module(
         out.push_str(&format!("{{-# LANGUAGE {pragma} #-}}\n"));
     }
     out.push_str(&format!("module {module} where\n"));
+    out.push_str(&interface.type_imports);
+    let referenced = referenced_modules(&body);
     for (package, imported, alias) in names.standard_names.imports() {
-        if references_standard(&body, alias) {
+        if referenced.contains(alias) {
             out.push_str(&format!(
                 "import qualified \"{package}\" {imported} as {alias}\n"
             ));
@@ -690,6 +731,9 @@ fn render_internal_types_module(
     }
     out.push('\n');
     out.push_str(&body);
+    // Keep the instance and its associated equations with the class they
+    // implement. Every importer of the class then sees the same instance.
+    out.push_str(&interface.instance);
     (module, finalize_hs_file(out))
 }
 
@@ -698,7 +742,14 @@ fn render_internal_nominal_modules(
     package_name: &str,
     names: &HaskellNames,
     declarations: &[super::native::NativeNominal],
+    host_types: &super::skin::HaskellHostTypes,
 ) -> Vec<(String, String)> {
+    let associated = host_types
+        .declarations_by_owner()
+        .into_values()
+        .flatten()
+        .map(|decl| decl.assoc_name.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
     let mut owners: std::collections::BTreeMap<&str, Vec<&super::native::NativeNominal>> =
         std::collections::BTreeMap::new();
     for declaration in declarations {
@@ -715,7 +766,7 @@ fn render_internal_nominal_modules(
                 .iter()
                 .map(|declaration| declaration.head.as_str())
                 .collect::<String>();
-            let mut out = String::from("-- Generated by kio — do not edit by hand.\n");
+            let mut out = String::from("-- Generated by Kio — do not edit by hand.\n");
             for pragma in [
                 "DataKinds",
                 "EmptyDataDecls",
@@ -731,18 +782,29 @@ fn render_internal_nominal_modules(
             ] {
                 out.push_str(&format!("{{-# LANGUAGE {pragma} #-}}\n"));
             }
-            out.push_str(&format!(
-                "module {module} where\nimport {}\n",
-                names.fixed_module("internal-types", "Internal.Types")
-            ));
+            out.push_str(&format!("module {module} where\n"));
+            if body
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("--"))
+                .flat_map(|line| line.split(|c| !haskell_name_character(c)))
+                .any(|name| associated.contains(name))
+            {
+                out.push_str(&format!(
+                    "import {}\n",
+                    names.fixed_module("internal-types", "Internal.Types")
+                ));
+            }
+            let referenced = referenced_modules(&body);
             for dependency in transitive_source_imports(package, owner) {
                 if owners.contains_key(dependency.as_str()) {
                     let target = names.owner_module("nominal", package_name, &dependency);
-                    out.push_str(&format!("import qualified {target}\n"));
+                    if referenced.contains(target.as_str()) {
+                        out.push_str(&format!("import qualified {target}\n"));
+                    }
                 }
             }
             for (package, imported, alias) in names.standard_names.imports() {
-                if references_standard(&body, alias) {
+                if referenced.contains(alias) {
                     out.push_str(&format!(
                         "import qualified \"{package}\" {imported} as {alias}\n"
                     ));
@@ -791,6 +853,20 @@ struct PublicModuleScope<'a> {
     nominals: &'a [super::native::NativeNominal],
     types: &'a public_types::PublicTypeNames<'a>,
     rows: &'a BTreeMap<String, rows::OwnerRows>,
+    view_docs: &'a BTreeMap<String, String>,
+}
+
+impl PublicModuleScope<'_> {
+    fn callable_doc(&self, out: &mut String, key: &str, authored: &str, indent: &str) {
+        out.push_str(authored);
+        if let Some(note) = self.view_docs.get(key) {
+            if authored.is_empty() {
+                crate::backends::doc::haddock(out, note, indent);
+            } else {
+                out.push_str(&format!("{indent}--\n{indent}-- {note}\n"));
+            }
+        }
+    }
 }
 
 fn render_public_functions_module(
@@ -801,7 +877,7 @@ fn render_public_functions_module(
     owner_names: Option<&super::row_names::RowNames>,
 ) -> String {
     let names = scope.names;
-    let mut out = String::from("-- Generated by kio — do not edit by hand.\n");
+    let mut out = String::from("-- Generated by Kio — do not edit by hand.\n");
     for pragma in [
         "DataKinds",
         "ExplicitForAll",
@@ -851,22 +927,13 @@ fn render_public_functions_module(
     }
     let exports = exports.join(", ");
     out.push_str(&format!("module {module} ({exports}) where\n"));
-    out.push_str(&format!(
-        "import qualified {} as Root\n",
-        names.fixed_module("interface", "Interface")
-    ));
-    out.push_str(&format!(
-        "import {} ()\n",
-        names.fixed_module("instances", "Internal.Instances")
-    ));
-    out.push_str(&format!(
-        "import {}\n",
-        names.fixed_module("core", "Internal.Core")
-    ));
-    out.push_str(&format!(
-        "import qualified {} as Core\n",
-        names.fixed_module("core", "Internal.Core")
-    ));
+    if !functions.is_empty() {
+        out.push_str(&format!(
+            "import qualified {} as Root\nimport qualified {} as Core\n",
+            names.fixed_module("interface", "Interface"),
+            names.fixed_module("core", "Internal.Core")
+        ));
+    }
     let mut types = scope.types.in_module(module);
     if let Some(row) = row {
         types.imports.extend(row.imports.iter().cloned());
@@ -897,7 +964,7 @@ fn render_public_functions_module(
     for (function, ty) in functions.iter().zip(rendered_types) {
         let name = public_name(&function.name);
         out.push('\n');
-        out.push_str(&function.doc);
+        scope.callable_doc(&mut out, &function.core_name, &function.doc, "");
         out.push_str(&format!(
             "{name} :: {}\n{name} = Core.{}\n",
             ty, function.core_name
@@ -906,18 +973,23 @@ fn render_public_functions_module(
     out
 }
 
-fn haskell_name_character(ch: char) -> bool {
+pub(super) fn haskell_name_character(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '_' | '\'' | '.')
 }
 
-fn render_package_interfaces(
+struct PackageInterface {
+    module: (String, String),
+    type_imports: String,
+    instance: String,
+}
+
+fn render_package_interface(
     names: &HaskellNames,
     package_name: &str,
     owner_types: &std::collections::BTreeMap<String, Vec<&super::skin::HaskellHostType>>,
-) -> Vec<(String, String)> {
+) -> PackageInterface {
     use crate::backends::boundary_facade::BoundaryHostBindingOrigin;
     let interface = names.fixed_module("interface", "Interface");
-    let instances = names.fixed_module("instances", "Internal.Instances");
     let mut imports = String::new();
     let mut constraints = Vec::new();
     let mut equations = String::new();
@@ -941,17 +1013,18 @@ fn render_package_interfaces(
         }
     }
     let kind = &names.standard_names.data_kind;
-    let public_constraint = if constraints.is_empty() {
-        format!("(() :: {kind}.Constraint)")
+    let (kind_import, public_constraint, instance_constraint) = if constraints.is_empty() {
+        (
+            format!("import qualified \"base\" Data.Kind as {kind} (Constraint)\n"),
+            format!("(() :: {kind}.Constraint)"),
+            String::new(),
+        )
     } else {
-        super::runtime::balanced_constraint_tree(&constraints, 2)
-    };
-    let instance_constraint = if constraints.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "{} => ",
-            super::runtime::balanced_constraint_tree(&constraints, 2)
+        let constraint = super::runtime::balanced_constraint_tree(&constraints, 2);
+        (
+            String::new(),
+            constraint.clone(),
+            format!("{constraint} => "),
         )
     };
     if equations.is_empty() {
@@ -959,19 +1032,20 @@ fn render_package_interfaces(
     }
     let pragmas = "{-# LANGUAGE ConstraintKinds #-}\n{-# LANGUAGE FlexibleContexts #-}\n{-# LANGUAGE FlexibleInstances #-}\n{-# LANGUAGE KindSignatures #-}\n{-# LANGUAGE TypeFamilies #-}\n{-# LANGUAGE UndecidableInstances #-}\n";
     let interface_body = format!(
-        "-- Generated by kio — do not edit by hand.\n{pragmas}{{-# LANGUAGE PackageImports #-}}\nmodule {interface} (Package, HostTypes, Product, Sum) where\nimport qualified \"base\" Data.Kind as {kind} (Constraint)\nimport qualified {} as Core\n{imports}\ntype Package h m = Core.{} h m\ntype HostTypes h = {public_constraint}\ntype Product xs = Core.{} xs\ntype Sum xs = Core.{} xs\n",
+        "-- Generated by Kio — do not edit by hand.\n{pragmas}{{-# LANGUAGE PackageImports #-}}\nmodule {interface} (Package, HostTypes, Product, Sum) where\n{kind_import}import qualified {} as Core\n{imports}\ntype Package h m = Core.{} h m\ntype HostTypes h = {public_constraint}\ntype Product xs = Core.{} xs\ntype Sum xs = Core.{} xs\n",
         names.fixed_module("core", "Internal.Core"),
         names.handle,
         names.product_family,
         names.sum_family
     );
-    let instance_body = format!(
-        "-- Generated by kio — do not edit by hand.\n{pragmas}module {instances} () where\nimport {} ({}(..))\n{imports}\ninstance {instance_constraint}{} h where\n{equations}",
-        names.fixed_module("core", "Internal.Core"),
-        names.host_types_ty,
-        names.host_types_ty
-    );
-    vec![(interface, interface_body), (instances, instance_body)]
+    PackageInterface {
+        module: (interface, interface_body),
+        type_imports: imports,
+        instance: format!(
+            "\ninstance {instance_constraint}{} h where\n{equations}",
+            names.host_types_ty
+        ),
+    }
 }
 
 fn render_owner_root(
@@ -979,9 +1053,10 @@ fn render_owner_root(
     package_name: &str,
     owner_types: &std::collections::BTreeMap<String, Vec<&super::skin::HaskellHostType>>,
     owner_methods: &std::collections::BTreeMap<String, Vec<&super::native::NativeHostMethod>>,
+    functions: &[super::native::NativePublicFunction],
 ) -> String {
     use crate::backends::boundary_facade::BoundaryHostBindingOrigin;
-    let mut out = String::from("-- Generated by kio — do not edit by hand.\n");
+    let mut out = String::from("-- Generated by Kio — do not edit by hand.\n");
     for pragma in [
         "ConstraintKinds",
         "FlexibleContexts",
@@ -1005,14 +1080,12 @@ fn render_owner_root(
         "import {} (Package, HostTypes)\n",
         names.fixed_module("interface", "Interface")
     ));
-    out.push_str(&format!(
-        "import {} ()\n",
-        names.fixed_module("instances", "Internal.Instances")
-    ));
     let mut type_constraints = Vec::new();
     let mut host_constraints = Vec::new();
     let mut fields = Vec::new();
+    let mut requirements = Vec::new();
     for (index, (owner, declarations)) in owner_types.iter().enumerate() {
+        let capability = names.owner_module("host", package_name, owner);
         let live: Vec<_> = declarations
             .iter()
             .filter(|declaration| matches!(declaration.origin, BoundaryHostBindingOrigin::Live))
@@ -1023,6 +1096,9 @@ fn render_owner_root(
                 names.owner_module("host-types", package_name, owner)
             ));
             type_constraints.push(format!("T{index}.Types h"));
+            requirements.push(format!(
+                "Choose the associated types in an instance of @{capability}.Types h@."
+            ));
         }
         if let Some(methods) = owner_methods
             .get(owner)
@@ -1033,6 +1109,9 @@ fn render_owner_root(
                 names.owner_module("host", package_name, owner)
             ));
             host_constraints.push(format!("H{index}.Host h m"));
+            requirements.push(format!(
+                "Implement the operations in an instance of @{capability}.Host h m@."
+            ));
             for method in methods.iter().filter(|method| method.removed_at.is_none()) {
                 let field = host_field_name(owner, &method.name);
                 let name = super::layout::value_name(&method.name);
@@ -1044,12 +1123,37 @@ fn render_owner_root(
     create_constraints.extend(type_constraints);
     create_constraints.extend(host_constraints);
 
+    let mut docs = String::from("Create a package with your application's context value.");
+    if requirements.is_empty() {
+        docs.push_str(" No host instances are required. You can use @create ()@.");
+    } else {
+        for requirement in requirements {
+            docs.push_str(&format!("\n\n* {requirement}"));
+        }
+    }
+    let modules = functions
+        .iter()
+        .map(|function| {
+            format!(
+                "@{}@",
+                names.owner_module("export", package_name, &function.owner)
+            )
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    if !modules.is_empty() {
+        docs.push_str("\n\nPass the package as the first argument to functions in ");
+        docs.push_str(&modules.into_iter().collect::<Vec<_>>().join(", "));
+        docs.push('.');
+    }
+    out.push('\n');
+    crate::backends::doc::haddock(&mut out, &docs, "");
     out.push_str(&format!(
         "create :: ({}) => h -> Package h m\n",
         super::runtime::balanced_constraint_tree(&create_constraints, 2)
     ));
     out.push_str(&format!(
-        "create h = Core.{} Core.{} {{ {} }}\n",
+        "create {} = Core.{} Core.{} {{ {} }}\n",
+        if fields.is_empty() { "_" } else { "h" },
         names.factory,
         names.host_ty,
         fields.join(", ")
@@ -1062,9 +1166,10 @@ fn render_owner_host_module(
     types_module: &str,
     scope: &PublicModuleScope<'_>,
     has_live_types: bool,
+    has_types: bool,
     methods: &[&super::native::NativeHostMethod],
 ) -> String {
-    let mut out = String::from("-- Generated by kio — do not edit by hand.\n");
+    let mut out = String::from("-- Generated by Kio — do not edit by hand.\n");
     for pragma in [
         "ExplicitForAll",
         "FlexibleContexts",
@@ -1079,24 +1184,30 @@ fn render_owner_host_module(
     ] {
         out.push_str(&format!("{{-# LANGUAGE {pragma} #-}}\n"));
     }
-    let exports = if methods.is_empty() {
+    let types = if has_types {
         "OwnerTypes.Types(..)"
     } else {
-        "OwnerTypes.Types(..), Host(..)"
+        "OwnerTypes.Types"
     };
-    out.push_str(&format!("module {module} ({exports}) where\n"));
+    let host = if methods.is_empty() { "" } else { ", Host(..)" };
+    out.push_str(&format!("module {module} ({types}{host}) where\n"));
     out.push_str(&format!("import qualified {types_module} as OwnerTypes\n"));
     if !methods.is_empty() {
-        out.push_str("import Prelude\nimport qualified Prelude as P\n");
-        out.push_str(&format!(
-            "import {}\n",
-            scope.names.fixed_module("core", "Internal.Core")
-        ));
         let mut types = scope.types.in_module(module);
         let rendered_types: Vec<_> = methods
             .iter()
             .map(|m| types.render(&m.class_ty, false))
             .collect();
+        if methods.iter().any(|method| method.removed_at.is_some()) {
+            // An explicit qualified import disables the implicit Prelude.
+            out.push_str("import qualified \"base\" Prelude as P\n");
+            if rendered_types
+                .iter()
+                .any(|ty| rows::uses_binder(ty, "Either"))
+            {
+                out.push_str("import \"base\" Prelude (Either)\n");
+            }
+        }
         types.write_imports(&mut out);
         let superclass = if has_live_types {
             "OwnerTypes.Types h => "
@@ -1106,7 +1217,8 @@ fn render_owner_host_module(
         out.push_str(&format!("\nclass {superclass}Host h m where\n"));
         for (method, ty) in methods.iter().zip(rendered_types) {
             let name = super::layout::value_name(&method.name);
-            out.push_str(&method.doc);
+            let key = host_field_name(&method.owner, &method.name);
+            scope.callable_doc(&mut out, &key, &method.doc, "  ");
             out.push_str(&format!("  {name} :: {ty}\n"));
             if method.removed_at.is_some() {
                 out.push_str(&format!("  {name} = P.error \"removed host method\"\n"));
@@ -1151,10 +1263,10 @@ fn render_core(
     names: &HaskellNames,
     prepared_native: &super::native::PreparedNative<'_>,
     module_name: &str,
+    ffi: &FfiAliases,
 ) -> Result<(String, super::native::NativeRender), EmitError> {
     // Public facade modules import wrappers from this Cabal-hidden module.
     let mut export_list: Vec<String> = vec![
-        format!("{}(..)", names.host_types_ty),
         format!("{}(..)", names.host_ty),
         format!("{}(..)", names.handle),
         names.factory.clone(),
@@ -1179,7 +1291,6 @@ fn render_core(
     export_list.extend(wrapper_names);
 
     // Core boundary synonyms give owner modules exact names for their shared types.
-    let ffi = render_core_aliases(facade, shapes)?;
     for name in &ffi.exported_names {
         export_list.push(name.clone());
     }
@@ -1204,7 +1315,7 @@ fn render_core(
     decls.push('\n');
 
     let mut out = String::new();
-    out.push_str("-- Generated by kio — do not edit by hand.\n");
+    out.push_str("-- Generated by Kio — do not edit by hand.\n");
     out.push_str("{-# LANGUAGE RankNTypes #-}\n");
     out.push_str("{-# LANGUAGE BangPatterns #-}\n");
     out.push_str("{-# LANGUAGE ScopedTypeVariables #-}\n");
@@ -1227,7 +1338,6 @@ fn render_core(
     out.push_str("  ( ");
     out.push_str(&export_list.join("\n  , "));
     out.push_str("\n  ) where\n");
-    // Core defines its monad helpers with ordinary Prelude operations.
     // A qualified Prelude import for a structural sum disables the implicit one.
     out.push_str("import \"base\" Prelude\n");
     out.push_str(&format!(
@@ -1239,17 +1349,20 @@ fn render_core(
         .expect("package boundary was checked")
         .package_name;
     let mut owners = std::collections::BTreeSet::new();
+    let referenced = referenced_modules(&decls);
     for nominal in &native.type_decls {
         if owners.insert(&nominal.owner) {
             let target = names.owner_module("nominal", package_name, &nominal.owner);
-            out.push_str(&format!("import qualified {target}\n"));
+            if referenced.contains(target.as_str()) {
+                out.push_str(&format!("import qualified {target}\n"));
+            }
         }
     }
     let imports = names
         .standard_names
         .imports()
         .into_iter()
-        .filter(|(_, _, alias)| references_standard(&decls, alias))
+        .filter(|(_, _, alias)| referenced.contains(alias))
         .collect::<Vec<_>>();
     if !imports.is_empty() {
         out.push('\n');
@@ -1265,15 +1378,29 @@ fn render_core(
     Ok((out, native))
 }
 
-pub(super) fn references_standard(declarations: &str, alias: &str) -> bool {
-    let reference = format!("{alias}.");
-    declarations
-        .lines()
-        .filter(|line| {
-            let line = line.trim_start();
-            !line.starts_with("--") && !line.starts_with("{ -- |") && !line.starts_with(", -- |")
-        })
-        .any(|line| line.contains(&reference))
+pub(super) fn referenced_modules(declarations: &str) -> std::collections::BTreeSet<&str> {
+    let mut modules = std::collections::BTreeSet::new();
+    for line in declarations.lines() {
+        let line = line.trim_start();
+        if !line.contains('.')
+            || line.starts_with("--")
+            || line.starts_with("{ -- |")
+            || line.starts_with(", -- |")
+        {
+            continue;
+        }
+        // A qualified identifier refers only to the full owner before
+        // its final dot. Generated strings occupy one line.
+        for code in crate::backends::emitted_text::outside_strings(line) {
+            for name in code.split(|c| !haskell_name_character(c)) {
+                let name = name.trim_start_matches('\'');
+                if let Some((owner, _)) = name.rsplit_once('.') {
+                    modules.insert(owner);
+                }
+            }
+        }
+    }
+    modules
 }
 
 pub(super) fn render_documented_declarations(
@@ -1396,6 +1523,16 @@ mod facade_tests {
         sources: &[(&str, &str)],
         bridge_items: &str,
     ) -> Package<Routed> {
+        crate::pass::route::route_package(&recovered_package_files_with_bridge(
+            sources,
+            bridge_items,
+        ))
+    }
+
+    fn recovered_package_files_with_bridge(
+        sources: &[(&str, &str)],
+        bridge_items: &str,
+    ) -> Package<crate::ast::Enriched> {
         let source = format!("pkg fallback_probe; bridge {{ {bridge_items} }}");
         let package_file = crate::pass::parser::parse_package_file(&source, None)
             .expect("parse fallback-probe package file");
@@ -1422,9 +1559,7 @@ mod facade_tests {
             .check_in_body_resolution()
             .expect("check in-body resolution");
         let prime = FullPipeline::typecheck(&package).expect("typecheck package");
-        crate::pass::route::route_package(&crate::pass::structural_recovery::recover_package(
-            &prime,
-        ))
+        crate::pass::structural_recovery::recover_package(&prime)
     }
 
     fn module<'a>(modules: &'a [(String, String)], name: &str) -> &'a str {
@@ -1576,18 +1711,43 @@ fn hidden() -> . { () }",
             assert!(!source.contains("PRIVATEDOC"), "{source}");
         }
         assert!(!emitted.core_module.1.contains("PRIVATEDOC"));
-        assert!(!super::references_standard(
-            "-- | Alias.value\nf = ()",
-            "Alias"
+        let uses_alias = |text: &str| super::referenced_modules(text).contains("Alias");
+        assert!(!uses_alias("-- | Alias.value\nf = ()"));
+        assert!(!uses_alias(
+            "  { -- | Alias.value\n    field :: ()\n  , -- | Alias.other\n    other :: ()\n  }"
         ));
-        assert!(!super::references_standard(
-            "  { -- | Alias.value\n    field :: ()\n  , -- | Alias.other\n    other :: ()\n  }",
-            "Alias"
-        ));
-        assert!(super::references_standard(
-            "-- | prose\nf = Alias.value",
-            "Alias"
-        ));
+        assert!(uses_alias("-- | prose\nf = Alias.value"));
+        assert!(!uses_alias(r#"f = "\"Alias.value\"""#));
+        assert!(uses_alias(r#"f = ("\\", Alias.value)"#));
+        assert!(uses_alias("f = 'Alias.Text"));
+        assert!(!uses_alias("f = Other.Alias.Text"));
+    }
+
+    #[test]
+    fn nominal_imports_distinguish_a_child_module_from_its_parent() {
+        let package = routed_package_files(&[
+            (
+                "store.kio",
+                "mod store; pub type { Tag[A]: A { pub mk; pub get; }; };",
+            ),
+            (
+                "store/child.kio",
+                "mod store/child; pub type { Token[A]: A { pub mk; pub get; }; };",
+            ),
+            (
+                "api.kio",
+                "mod api; import store as s; import store/child as c; pub type { Holder[A]: c.Token[A] { pub mk; pub get; }; }; pub fn touch[A](value: s.Tag[A]) -> s.Tag[A] { value }",
+            ),
+        ]);
+        let emitted = super::lower_package(&package, "Demo").expect("emit nested owners");
+        let api = module(
+            &emitted.internal_modules,
+            "Demo.Internal.Nominal.Modules.Api",
+        );
+        let parent = "import qualified Demo.Internal.Nominal.Modules.Store";
+        let child = format!("{parent}.Child");
+        assert!(api.lines().any(|line| line == child), "{api}");
+        assert!(!api.lines().any(|line| line == parent), "{api}");
     }
 
     #[test]
@@ -1627,6 +1787,42 @@ fn hidden() -> . { () }",
     }
 
     #[test]
+    fn owner_host_checks_leave_family_names_to_the_provider() {
+        let package = routed_package_files_with_bridge(
+            &[(
+                "api.kio",
+                "mod api; host type Required_types; host type Required_types_; host type Supplied; host type Text; host type Missing_text;",
+            )],
+            "api;",
+        );
+        let emitted = super::lower_package(&package, "Example").expect("emit host types");
+        let types = module(
+            &emitted.owner_type_modules,
+            "Example.Host.Types.Modules.Api",
+        );
+        for name in [
+            "RequiredTypes",
+            "RequiredTypes'",
+            "Supplied",
+            "Text",
+            "MissingText",
+        ] {
+            assert!(types.contains(&format!("type {name} (h ::")), "{types}");
+        }
+        assert!(
+            types.contains("class RequiredTypes'' h => Types "),
+            "{types}"
+        );
+        assert!(types.contains("class Supplied' (actual :: k)"), "{types}");
+        assert!(types.contains("type Text h = MissingText' h"), "{types}");
+        assert!(
+            types.contains("type MissingText h = MissingMissingText h"),
+            "{types}"
+        );
+        assert!(types.contains("missing Haskell host type binding for `api/Text`"));
+    }
+
+    #[test]
     fn owner_host_type_named_string_does_not_capture_prelude() {
         let package = routed_package_files_with_bridge(
             &[(
@@ -1641,10 +1837,7 @@ fn hidden() -> . { () }",
             .iter()
             .find(|(name, _)| name == "Example.Host.Types.Modules.Api")
             .expect("owner types");
-        assert!(
-            types.contains("import qualified \"base\" Prelude"),
-            "{types}"
-        );
+        assert!(types.contains("LANGUAGE NoImplicitPrelude"), "{types}");
         assert!(types.contains("type String (h ::"), "{types}");
     }
 
@@ -1851,13 +2044,11 @@ v(2) {
             !types.contains("{-# DEPRECATED type Restored \""),
             "{types}"
         );
-        let missing = HaskellNames::derive("FallbackProbe")
-            .runtime_names
-            .missing_host_type("Restored");
         assert!(
-            types.contains(&format!("type Restored h = {missing} h")),
+            types.contains("type Restored h = MissingRestored h"),
             "{types}"
         );
+        assert!(types.contains("type Legacy h = RetiredLegacy h"), "{types}");
         for emitted_module in [&emitted.root_module, &emitted.core_module.1] {
             assert!(!emitted_module.contains("import qualified FallbackProbe.Runtime"));
             assert!(!emitted_module.contains("import FallbackProbe.Runtime"));
@@ -1905,7 +2096,7 @@ v(2) {
     #[test]
     fn projected_rank_n_callees_are_annotated_before_every_visible_type_argument() {
         let package = routed_package(
-            "mod api; import __intrinsics__; host type Cell; fn specialize_projected(polymorphic: [A] A) -> Cell { let source = __pair__[[A] A][ .]( polymorphic, ()); __fst__[[A] A][ .]( source)[Cell] } fn apply_projected(polymorphic: [A] A -> A, value: Cell) -> Cell { let source = __pair__[[A] A -> A][ .]( polymorphic, ()); __fst__[[A] A -> A][ .]( source)[Cell]( value) }",
+            "mod api; import __intrinsics__; host type Cell; pub fn specialize_projected(polymorphic: [A] A) -> Cell { let source = __pair__[[A] A][ .]( polymorphic, ()); __fst__[[A] A][ .]( source)[Cell] } pub fn apply_projected(polymorphic: [A] A -> A, value: Cell) -> Cell { let source = __pair__[[A] A -> A][ .]( polymorphic, ()); __fst__[[A] A -> A][ .]( source)[Cell]( value) }",
         );
         let definition = |name: &str| {
             package
@@ -1955,11 +2146,11 @@ v(2) {
         for (function, expected_type) in [
             (
                 "specialize_projected",
-                standard_hs(":: forall (t_a :: %KIND%.Type). m t_a"),
+                standard_hs(":: (forall (t_a :: %KIND%.Type). m t_a)"),
             ),
             (
                 "apply_projected",
-                standard_hs(":: forall (t_a :: %KIND%.Type). m (t_a -> m t_a)"),
+                standard_hs(":: (forall (t_a :: %KIND%.Type). m (t_a -> m t_a))"),
             ),
         ] {
             let name = module_fn("api", function);
@@ -2012,7 +2203,7 @@ v(2) {
             .unwrap_or_else(|| panic!("fixture did not emit a product projection: {equation}"));
         let annotation = projection
             + equation[projection..]
-                .find(":: forall")
+                .find(":: (forall")
                 .unwrap_or_else(|| panic!("projected boundary operand is unannotated: {equation}"));
         let visible_argument = annotation
             + equation[annotation..].find(" @").unwrap_or_else(|| {
@@ -2067,7 +2258,7 @@ v(2) {
             .lines()
             .find(|line| line.starts_with(&format!("{constructor} _pkg")))
             .expect("constructor export equation");
-        let inward_annotation = constructor_equation.find(":: forall").unwrap_or_else(|| {
+        let inward_annotation = constructor_equation.find(":: (forall").unwrap_or_else(|| {
             panic!("constructor's inward rank-N operand is unannotated: {constructor_equation}")
         });
         let inward_application = inward_annotation
@@ -2087,7 +2278,7 @@ v(2) {
     #[test]
     fn generic_sum_boundaries_demand_payloads_and_convert_callable_slots() {
         let emitted = render(
-            "mod api; host fn choose[A][B](step: . -> (A | B)) -> A | B; fn roundtrip[A][B](step: . -> (A | B)) -> A | B { choose[A][ B]( step) } host fn thunks(value: (. -> .) | .) -> (. -> .) | .; fn converted(value: (. -> .) | .) -> (. -> .) | . { thunks(value) }",
+            "mod api; host fn choose[A][B](step: . -> (A | B)) -> A | B; pub fn roundtrip[A][B](step: . -> (A | B)) -> A | B { choose[A][ B]( step) } host fn thunks(value: (. -> .) | .) -> (. -> .) | .; pub fn converted(value: (. -> .) | .) -> (. -> .) | . { thunks(value) }",
         )
         .expect("render generic and callable sum boundaries");
         let equation = |name: &str| {
@@ -2114,7 +2305,7 @@ v(2) {
     #[test]
     fn rank_n_prepared_callback_and_host_value_returns_use_exact_lifts() {
         let emitted = render(
-            "mod api; host fn host_return(value: .) -> ([A] A -> A) & .; pub fn keep_callback(value: (. -> (([A] A -> A) & .))) -> (. -> (([A] A -> A) & .)) { value } fn host_value() -> (. -> (([A] A -> A) & .)) { host_return }",
+            "mod api; host fn host_return(value: .) -> ([A] A -> A) & .; pub fn keep_callback(value: (. -> (([A] A -> A) & .))) -> (. -> (([A] A -> A) & .)) { value } pub fn host_value() -> (. -> (([A] A -> A) & .)) { host_return }",
         )
         .expect("render rank-N prepared callbacks and host-function value");
 
@@ -2139,18 +2330,20 @@ v(2) {
             .find(|line| line.starts_with(&format!("{callback} _pkg")))
             .expect("prepared callback export equation");
         let concrete = standard_hs("(forall (t_a :: %KIND%.Type). m (t_a -> m t_a), ())");
-        let marker = ">>= \\__hfr0 -> kioPure @";
-        let lifts = callback_equation
-            .match_indices(marker)
-            .map(|(index, _)| {
-                visible_parenthesized_type_application(&callback_equation[index..], marker)
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            lifts,
-            [concrete.as_str(), concrete.as_str()],
-            "prepared callback inward and outward exact lifts: {callback_equation}"
-        );
+        let (inward, outward) = callback_equation
+            .split_once(" $ \\__ea0 -> ")
+            .expect("converted callback passed to the export");
+        for (leg, marker) in [
+            (inward, ">>= \\__hfr0 -> kioPure @"),
+            (outward, "kioBind @"),
+            (outward, "__hfr0 $ kioPure @"),
+        ] {
+            assert_eq!(
+                visible_parenthesized_type_application(leg, marker),
+                concrete,
+                "prepared callback bind or lift lost its type: {leg}"
+            );
+        }
 
         let host_value = module_fn("api", "host_value");
         let host_value_equation = emitted
@@ -2319,6 +2512,22 @@ v(2) {
     }
 
     #[test]
+    fn local_host_schema_keeps_the_callers_type_arguments_outside_its_scope() {
+        let emitted = render(
+            "mod api; host fn relay[A][A2](item: A, extra: A2) -> A; pub fn keep[A](item: A) -> A { relay[A][.](item, ()) }",
+        )
+        .expect("generic host call with a same-named caller type");
+        let prefix = format!("{} _pkg", module_fn("api", "keep"));
+        let body = emitted
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .expect("module equation");
+        let (declaration, call) = body.rsplit_once(" } in ").expect("local helper call");
+        assert!(declaration.contains("@schema_t_a @t_a2"), "{body}");
+        assert!(call.contains(" @t_a @() "), "{body}");
+    }
+
+    #[test]
     fn public_host_fields_preserve_source_parameters() {
         let package = routed_package_files_with_bridge(
             &[(
@@ -2366,7 +2575,7 @@ v(2) {
         let mut package = routed_package_files_with_bridge(
             &[(
                 "api.kio",
-                "mod api; host fn observe() -> .; type { Receiver: [A][B] A -> A { mk; get }; }; fn identity[A][B](value: A) -> A { value } fn factory() -> Receiver { observe(); Receiver.mk(identity) } fn pure_discard(value: Receiver) -> . { let unused = Receiver.get(value); () } fn effectful_discard() -> . { let unused = Receiver.get(factory()); observe() } fn ordinary_discard() -> . { observe(); () }",
+                "mod api; host fn observe() -> .; type { Receiver: [A][B] A -> A { mk; get }; }; fn identity[A][B](value: A) -> A { value } fn factory() -> Receiver { observe(); Receiver.mk(identity) } fn pure_discard(value: Receiver) -> . { let unused = Receiver.get(value); () } fn effectful_discard() -> . { let unused = Receiver.get(factory()); observe() } fn ordinary_discard() -> . { observe(); () } pub fn run() { pure_discard(factory()); effectful_discard(); ordinary_discard() }",
             )],
             "**;",
         );
@@ -2419,7 +2628,7 @@ v(2) {
     #[test]
     fn native_rank_n_sum_injections_keep_typed_constructors_and_demand() {
         let emitted = render(
-            "mod api; import __intrinsics__; host type I32 role(i32); host fn produce() -> [A] I32; type Stage = [A] I32; fn left(value: [A] I32) -> ([A] I32) | . { __left__[[A] I32][ .]( value) } fn right(value: [A] I32) -> . | ([A] I32) { __right__[.][ [A] I32]( value) } fn effectful() -> . | ([A] I32) { __right__[.][ [A] I32]( produce()) } fn alias(value: Stage) -> . | Stage { __right__[.][ Stage]( value) } fn nested(value: . & Stage) -> . | (. & Stage) { __right__[.][ . & Stage]( value) }",
+            "mod api; import __intrinsics__; host type I32 role(i32); host fn produce() -> [A] I32; pub type Stage = [A] I32; pub fn left(value: [A] I32) -> ([A] I32) | . { __left__[[A] I32][ .]( value) } pub fn right(value: [A] I32) -> . | ([A] I32) { __right__[.][ [A] I32]( value) } pub fn effectful() -> . | ([A] I32) { __right__[.][ [A] I32]( produce()) } pub fn alias(value: Stage) -> . | Stage { __right__[.][ Stage]( value) } pub fn nested(value: . & Stage) -> . | (. & Stage) { __right__[.][ . & Stage]( value) }",
         )
         .expect("render native rank-N sum injections");
         for (name, constructor, effectful) in [
@@ -2444,7 +2653,7 @@ v(2) {
     #[test]
     fn effectful_residual_module_call_uses_rank_n_lift() {
         let emitted = render(
-            "mod api; fn delay[X](value: X)[A] -> X { value } fn caller() -> . { let source = delay(.[B](left: B, _right: B) -> B { left }); () }",
+            "mod api; fn delay[X](value: X)[A] -> X { value } pub fn caller() -> . { let source = delay(.[B](left: B, _right: B) -> B { left }); () }",
         )
         .expect("render Haskell");
         let caller = module_fn("api", "caller");
@@ -2478,9 +2687,100 @@ v(2) {
             .1;
         assert!(residual.starts_with("(((\\ @t_b ->"), "{body}");
         let expected = standard_hs(
-            ":: forall (t_b :: %KIND%.Type). m (forall (t_c :: %KIND%.Type). m ((t_b, t_c) -> m t_c))",
+            ":: (forall (t_b :: %KIND%.Type). m (forall (t_c :: %KIND%.Type). m ((t_b, t_c) -> m t_c)))",
         );
         assert!(residual.contains(&expected), "{body}");
+    }
+
+    #[test]
+    fn nested_subproducts_select_one_path_without_repeated_cases() {
+        let mut ty = "T".to_owned();
+        let mut body = "row".to_owned();
+        for _ in 0..19 {
+            ty = format!("({ty} & T)");
+            body = format!("__fst__({body})");
+        }
+        let emitted = render(&format!(
+            "mod api; import __intrinsics__; pub pure fn first[T](row: {ty}) -> T {{ {body} }}"
+        ))
+        .expect("render left-nested projections");
+        let first = emitted
+            .lines()
+            .find(|line| line.starts_with(&format!("{} _pkg", module_fn("api", "first"))))
+            .expect("first body");
+        assert_eq!(first.matches("case ").count(), 1, "{first}");
+        assert_eq!(first.matches(", _)").count(), 19, "{first}");
+    }
+
+    #[test]
+    fn wide_result_projects_each_pair_once() {
+        let width = 20;
+        let product = std::iter::repeat_n("T", width)
+            .collect::<Vec<_>>()
+            .join(" & ");
+        let source = format!(
+            "mod api; pub type Wide[T] = {product}; pub fn keep[T](row: Wide[T]) -> Wide[T] {{ row }}"
+        );
+        let emitted = render(&source).expect("render wide result");
+        let equation = emitted
+            .lines()
+            .find(|line| line.starts_with("export__api__keep _pkg"))
+            .expect("missing keep export");
+        assert_eq!(equation.matches("(_, __sel) -> __sel").count(), width - 1);
+        assert_eq!(equation.matches("(__sel, _) -> __sel").count(), width - 1);
+        assert_eq!(equation.matches(" `seq` ").count(), 2 * width);
+    }
+
+    #[test]
+    fn groups_of_projections_reuse_tails_without_skipping_argument_demand() {
+        let source = "mod api; import __intrinsics__;
+            host type N;
+            host fn observe(a: N, b: N, c: N) -> N;
+            pure fn first(a: N, _b: N, _c: N) -> N { a }
+            pub pure fn direct(p: N & N & N) -> N {
+                first(__fst__(p), __fst__(__snd__(p)), __snd__(__snd__(p)))
+            }
+            pub fn indirect(p: N & N & N) -> N {
+                .(a: N, _b: N, _c: N) { a }(__fst__(p), __fst__(__snd__(p)), __snd__(__snd__(p)))
+            }
+            pub fn send(p: N & N & N) -> N {
+                observe(__fst__(p), __fst__(__snd__(p)), __snd__(__snd__(p)))
+            }
+            fn via(a: N, b: N, c: N) -> N { observe(a, b, c) }
+            pub fn relay(p: N & N & N) -> N {
+                via(__fst__(p), __fst__(__snd__(p)), __snd__(__snd__(p)))
+            }";
+        // Optimization combines the recovered binary selectors into a
+        // single group before routing, as in a regular package build.
+        let recovered = recovered_package_files_with_bridge(&[("api.kio", source)], "**;");
+        let routed =
+            crate::pass::route::route_package(&crate::pass::optimize::optimize_package(recovered));
+        let emitted = render_package(&routed).expect("emit product users");
+        for name in ["direct", "indirect", "send", "relay"] {
+            let start = format!("{} _pkg k_p =", module_fn("api", name));
+            let line = emitted
+                .lines()
+                .find(|line| line.starts_with(&start))
+                .expect("consumer");
+            let demand = if name == "direct" {
+                "`seq`"
+            } else {
+                "kioEval (case ("
+            };
+            assert_eq!(line.matches(demand).count(), 3, "{line}");
+            assert_eq!(line.matches("case (k_p)").count(), 2, "{line}");
+            let mut remaining = line;
+            for path in [
+                "case (k_p) of { (__sel, _) -> __sel }",
+                "case (__p0_tail1) of { (__sel, _) -> __sel }",
+                "case (__p0_tail1) of { (_, __sel) -> __sel }",
+            ] {
+                remaining = remaining
+                    .split_once(path)
+                    .unwrap_or_else(|| panic!("{line}"))
+                    .1;
+            }
+        }
     }
 
     #[test]
@@ -2733,21 +3033,33 @@ v(2) {
             "FallbackProbe.Internal.Nominal.Modules.Hidden",
         );
         assert!(nominal.contains("\nnewtype Secret "), "{nominal}");
+        let core = &emitted.core_module.1;
         assert!(
+            !core.contains("FallbackProbe.Internal.Nominal.Modules.Hidden"),
+            "{core}"
+        );
+        let cabal_modules = |field: &str| {
             emitted
                 .cabal_manifest
                 .1
                 .lines()
-                .any(|line| line.starts_with("  other-modules:")
-                    && line.contains("FallbackProbe.Internal.Nominal.Modules.Hidden"))
+                .filter_map(|line| line.trim_start().strip_prefix(field))
+                .flat_map(|line| line.split(','))
+                .map(str::trim)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let private = std::iter::once(&emitted.core_module)
+            .chain(&emitted.internal_modules)
+            .map(|(name, _)| name.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let exposed = cabal_modules("exposed-modules:");
+        assert_eq!(cabal_modules("other-modules:"), private);
+        assert!(exposed.contains("FallbackProbe"), "{exposed:?}");
+        assert!(exposed.is_disjoint(&private), "{exposed:?}");
+        assert!(
+            exposed.iter().all(|name| !name.contains(".Hidden")),
+            "{exposed:?}"
         );
-        let exposed = emitted
-            .cabal_manifest
-            .1
-            .lines()
-            .find(|line| line.starts_with("  exposed-modules:"))
-            .expect("Cabal exposures");
-        assert!(!exposed.contains(".Hidden"), "{exposed}");
         for (name, source) in &emitted.public_modules {
             assert!(
                 !header(source).contains("Secret"),
@@ -2763,11 +3075,11 @@ v(2) {
             &[
                 (
                     "api.kio",
-                    "mod api; pub fn keep(value: . & .) -> . & . { value }",
+                    "mod api; import hidden as other; pub fn keep(value: . & .) -> . & . { other.hidden_pair(value) } pub fn delayed() -> . -> (. -> .) { .() { other.hidden_identity } }",
                 ),
                 (
                     "hidden.kio",
-                    "mod hidden; pub fn hidden_pair(value: . & .) -> . & . { value } pub type { Hidden_pair: . & . { pub mk; pub get; }; };",
+                    "mod hidden; pub fn hidden_pair(value: . & .) -> . & . { value } pub fn hidden_identity(value: .) -> . { value } pub fn unused(value: .) -> . { value } pub type { Hidden_pair: . & . { pub mk; pub get; }; };",
                 ),
             ],
             "api;",
@@ -2781,6 +3093,7 @@ v(2) {
         let core = &emitted.core_module.1;
         for hidden in [
             export_wrapper("hidden", "hidden_pair"),
+            export_wrapper("hidden", "hidden_identity"),
             super::export_newtype_wrapper_name("hidden", "Hidden_pair", "mk"),
             super::export_newtype_wrapper_name("hidden", "Hidden_pair", "get"),
             boundary_alias(&export_boundary(
@@ -2810,7 +3123,14 @@ v(2) {
         for (name, _) in emitted.public_modules.iter().chain(&emitted.member_modules) {
             assert!(!name.contains(".Hidden"), "{name}");
         }
-        assert!(core.contains(&module_fn("hidden", "hidden_pair")), "{core}");
+        let has_equation = |name| {
+            let prefix = format!("{} _pkg ", module_fn("hidden", name));
+            core.lines()
+                .any(|line| line.starts_with(&prefix) && line.contains(" = "))
+        };
+        assert!(has_equation("hidden_pair"), "{core}");
+        assert!(has_equation("hidden_identity"), "{core}");
+        assert!(!has_equation("unused"), "{core}");
     }
 
     #[test]
@@ -3797,10 +4117,7 @@ fn render_package_handle(names: &HaskellNames) -> String {
     let (handle, host_ty) = (&names.handle, &names.host_ty);
     let kind = &names.standard_names.data_kind;
     format!(
-        "-- The package handle: owns the host conformance for the lifetime of\n\
-         -- the package. Exported items are invoked as monad-polymorphic\n\
-         -- functions taking the package.\n\
-         newtype {handle} (h :: {kind}.Type) (m :: {kind}.Type -> {kind}.Type) = {handle}\n\
+        "newtype {handle} (h :: {kind}.Type) (m :: {kind}.Type -> {kind}.Type) = {handle}\n\
          \x20 {{ pkgHost :: {host_ty} h m\n\
          \x20 }}\n"
     )
@@ -3901,6 +4218,8 @@ fn balanced_wrap(t: &str, open: char, close: char) -> bool {
 /// The rendered FFI boundary aliases plus the names to add to the module
 /// export list.
 struct FfiAliases {
+    has_sum_patterns: bool,
+    result_pattern: Option<(String, usize)>,
     /// The `type` / `pattern` synonym declarations.
     decls: String,
     /// The export-list entries (a bare type-synonym name, or a
@@ -4035,7 +4354,7 @@ pub(super) fn view_module_name(
 }
 
 fn render_view_module(module: &str, names: &HaskellNames, ffi: FfiAliases) -> String {
-    let mut out = String::from("-- Generated by kio — do not edit by hand.\n");
+    let mut out = String::from("-- Generated by Kio — do not edit by hand.\n");
     for pragma in [
         "DataKinds",
         "ExplicitForAll",
@@ -4063,15 +4382,12 @@ fn render_view_module(module: &str, names: &HaskellNames, ffi: FfiAliases) -> St
         "import qualified {} as Core\n",
         names.fixed_module("core", "Internal.Core")
     ));
-    out.push_str(&format!(
-        "import {} ()\n",
-        names.fixed_module("instances", "Internal.Instances")
-    ));
-    if references_standard(&ffi.decls, &names.standard_names.prelude) {
+    let referenced = referenced_modules(&ffi.decls);
+    if ffi.has_sum_patterns && referenced.contains(names.standard_names.prelude.as_str()) {
         out.push_str("import \"base\" Prelude\n");
     }
     for (package, name, alias) in names.standard_names.imports() {
-        if references_standard(&ffi.decls, alias) {
+        if referenced.contains(alias) {
             out.push_str(&format!(
                 "import qualified \"{package}\" {name} as {alias}\n"
             ));
@@ -4086,6 +4402,8 @@ fn render_view_module(module: &str, names: &HaskellNames, ffi: FfiAliases) -> St
 /// identity; rendered strings never decide whether two declarations dedupe.
 #[derive(Default)]
 struct AliasAcc {
+    has_sum_patterns: bool,
+    result_pattern: Option<(String, usize)>,
     decls: String,
     exported_names: Vec<String>,
     claims: NameClaims,
@@ -4097,6 +4415,8 @@ struct AliasAcc {
 impl AliasAcc {
     fn finish(self) -> FfiAliases {
         FfiAliases {
+            has_sum_patterns: self.has_sum_patterns,
+            result_pattern: self.result_pattern,
             decls: self.decls,
             exported_names: self.exported_names,
             has_pattern_synonyms: self.has_pattern_synonyms,
@@ -4189,6 +4509,9 @@ fn emit_ffi_slot_aliases(
             let pattern_id = PatternId::Product(boundary.clone());
             let pattern_name = HaskellName::ProductPattern(boundary.clone());
             let pat = view.site(boundary);
+            if boundary.root == super::naming::BoundaryRoot::Ret && boundary.tail.is_empty() {
+                acc.result_pattern = Some((pat.clone(), keys.len()));
+            }
             let selectors = keys
                 .iter()
                 .enumerate()
@@ -4227,11 +4550,7 @@ fn emit_ffi_slot_aliases(
                 )
             } else {
                 (
-                    format!(
-                        "pattern {pat} {{ {} }} = {}\n",
-                        rendered_selectors.join(", "),
-                        nested_product_pattern(&rendered_selectors),
-                    ),
+                    ordinary_product_pattern(&pat, &rendered_selectors),
                     Vec::new(),
                 )
             };
@@ -4305,9 +4624,12 @@ fn emit_ffi_slot_aliases(
                         shapes.standard_names(),
                     )
                 } else {
+                    let (variables, forall) = inferred_pattern_variables(keys.len());
+                    let raw = raw_sum_type(&variables, shapes.standard_names());
                     (
                         format!(
-                            "pattern {pat} __x = {}\n",
+                            "pattern {pat} :: {forall}{} -> {raw}\npattern {pat} __x = {}\n",
+                            variables[k],
                             nested_sum_pattern(k, keys.len(), "__x"),
                         ),
                         Vec::new(),
@@ -4325,6 +4647,7 @@ fn emit_ffi_slot_aliases(
                 complete.push(pat);
             }
             if !complete.is_empty() {
+                acc.has_sum_patterns = true;
                 acc.decls
                     .push_str(&format!("{{-# COMPLETE {} #-}}\n", complete.join(", ")));
             }
@@ -4448,6 +4771,29 @@ fn emit_compound_type_alias(
         acc.exported_names.push(alias);
     }
     Ok(())
+}
+
+// GHC infers one independent field type per slot. Retain its inferred
+// binder visibility so a signature adds no visible type applications.
+fn inferred_pattern_variables(width: usize) -> (Vec<String>, String) {
+    let variables = (1..=width).map(|i| format!("a{i}")).collect::<Vec<_>>();
+    let binders = variables
+        .iter()
+        .map(|var| format!("{{{var}}}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    (variables, format!("forall {binders}. "))
+}
+
+fn ordinary_product_pattern(name: &str, fields: &[String]) -> String {
+    let (variables, forall) = inferred_pattern_variables(fields.len());
+    format!(
+        "pattern {name} :: {forall}{} -> {}\npattern {name} {{ {} }} = {}\n",
+        variables.join(" -> "),
+        raw_product_type(&variables),
+        fields.join(", "),
+        nested_product_pattern(fields)
+    )
 }
 
 fn nested_product_pattern(fields: &[String]) -> String {

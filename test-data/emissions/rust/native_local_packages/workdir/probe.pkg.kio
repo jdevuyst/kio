@@ -1,0 +1,21 @@
+pkg probe;
+
+build {
+  target rust {
+    out "out/rust/";
+    baseline v1_100;
+  };
+
+  target (rust, "replica") {
+    out "out/replica/";
+    baseline v1_100;
+    naming {
+      crate "replica";
+      package "probe-replica";
+    };
+  };
+}
+
+bridge {
+  api;
+}

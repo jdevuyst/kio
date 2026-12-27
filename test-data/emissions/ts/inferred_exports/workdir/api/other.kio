@@ -1,0 +1,5 @@
+mod api/other;
+
+pub type { Token: . { pub mk; get } }
+
+pub type { Wrapped[T]: T { pub mk; get } }

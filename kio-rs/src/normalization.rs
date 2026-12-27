@@ -13154,141 +13154,78 @@ mod tests {
 
     #[test]
     fn lazy_direct_specializations_decline_computed_handlers() {
-        let module = parse_module(
-            "mod x; import __comptime__; fn reject(proof: .) -> . { __structural_recur__(proof)( __type_unit__(), (), .(recur, fuel, input) { recur(fuel, input) }) } fn handler(value: .) -> . { value } fn thunk() -> . { () } equiv keep { (); () }",
-        );
-        let ctx = test_primitive_ctx_for(
-            "x",
-            &[
-                ComptimeBuiltin::StructuralRecur,
-                ComptimeBuiltin::TypeUnit,
-                ComptimeBuiltin::TypeArgsFold,
-                ComptimeBuiltin::TermLet,
-                ComptimeBuiltin::TermFn,
-                ComptimeBuiltin::TermTypeFn,
-                ComptimeBuiltin::IntrinsicEither,
-                ComptimeBuiltin::IntrinsicIfThenElse,
-                ComptimeBuiltin::IntrinsicAnd,
-                ComptimeBuiltin::IntrinsicOr,
-            ],
-        )
-        .with_root_module(&module)
-        .with_fn_defs(fn_def_map(&module));
-        let reject = || {
-            CallArg::Value(Expr::synth_call(
-                path_expr("reject"),
-                vec![CallArg::Value(Expr::Unit {
-                    source_trivia: Default::default(),
-                    occurrence: Default::default(),
-                    meta: zero_meta(),
-                })],
-                zero_span(),
-            ))
-        };
-        let unit = || {
-            CallArg::Value(Expr::Unit {
-                source_trivia: Default::default(),
-                occurrence: Default::default(),
-                meta: zero_meta(),
-            })
-        };
-        let handler = || CallArg::Value(path_expr("handler"));
-        let thunk = || CallArg::Value(path_expr("thunk"));
-        let calls = vec![
+        // These are untyped evaluator fixtures. Keep the proof and type stages
+        // so an invalid packet cannot masquerade as a rejected handler.
+        let cases = [
             (
-                "empty type-argument fold step",
-                Expr::synth_call(
-                    path_expr("__type_args_fold__"),
-                    vec![unit(), unit(), reject()],
-                    zero_span(),
-                ),
+                "__type_args_fold__(ct)[.](__type_unit__(ct), (), CALLBACK)",
+                "step",
+            ),
+            ("__term_let__(ct, (), (), CALLBACK)", "handler"),
+            ("__term_fn__(ct, (), CALLBACK)", "handler"),
+            ("__term_type_fn__(ct, (), CALLBACK)", "handler"),
+            (
+                "__intrinsic_either__(ct, (), (), (), handler, CALLBACK)",
+                "handler",
             ),
             (
-                "term-let body",
-                Expr::synth_call(
-                    path_expr("__term_let__"),
-                    vec![unit(), unit(), reject()],
-                    zero_span(),
-                ),
+                "__intrinsic_if_then_else__(ct, (), (), thunk, CALLBACK)",
+                "thunk",
             ),
-            (
-                "term-fn body",
-                Expr::synth_call(
-                    path_expr("__term_fn__"),
-                    vec![unit(), reject()],
-                    zero_span(),
-                ),
-            ),
-            (
-                "term-type-fn body",
-                Expr::synth_call(
-                    path_expr("__term_type_fn__"),
-                    vec![unit(), reject()],
-                    zero_span(),
-                ),
-            ),
-            (
-                "reflected either handler",
-                Expr::synth_call(
-                    path_expr("__intrinsic_either__"),
-                    vec![unit(), unit(), unit(), handler(), reject()],
-                    zero_span(),
-                ),
-            ),
-            (
-                "reflected conditional thunk",
-                Expr::synth_call(
-                    path_expr("__intrinsic_if_then_else__"),
-                    vec![unit(), unit(), thunk(), reject()],
-                    zero_span(),
-                ),
-            ),
-            (
-                "reflected conjunction thunk",
-                Expr::synth_call(
-                    path_expr("__intrinsic_and__"),
-                    vec![unit(), reject()],
-                    zero_span(),
-                ),
-            ),
-            (
-                "reflected disjunction thunk",
-                Expr::synth_call(
-                    path_expr("__intrinsic_or__"),
-                    vec![unit(), reject()],
-                    zero_span(),
-                ),
-            ),
-            (
-                "core conditional thunk",
-                Expr::synth_call(
-                    path_expr("__if_then_else__"),
-                    vec![
-                        CallArg::Value(Expr::BoolLit {
-                            occurrence: Default::default(),
-                            value: true,
-                            annotation: None,
-                            meta: zero_meta(),
-                        }),
-                        thunk(),
-                        reject(),
-                    ],
-                    zero_span(),
-                ),
-            ),
-            (
-                "core either handler",
-                Expr::synth_call(
-                    path_expr("__either__"),
-                    vec![unit(), handler(), reject()],
-                    zero_span(),
-                ),
-            ),
+            ("__intrinsic_and__(ct, (), CALLBACK)", "thunk"),
+            ("__intrinsic_or__(ct, (), CALLBACK)", "thunk"),
+            ("__if_then_else__(.t, thunk, CALLBACK)", "thunk"),
+            ("__either__((), handler, CALLBACK)", "handler"),
         ];
-
-        for (label, call) in calls {
-            let compiled = compile_eval_root(&call, &ctx, Vec::new())
-                .unwrap_or_else(|| panic!("compile {label}"));
+        let helpers = "mod x; import __intrinsics__; import __comptime__;
+             fn reject(proof: .) -> . {
+                 __structural_recur__(proof)(__type_unit__(), (),
+                     .(recur, fuel, input) { recur(fuel, input) })
+             }
+             fn step(acc: ., _item: .) -> . { acc }
+             fn handler(value: .) -> . { value }
+             fn thunk() -> . { () }";
+        let mut env = Env::new();
+        env.insert(
+            "ct".into(),
+            Value::Primitive(ComptimeBuiltin::ComptimeProof),
+        );
+        for (template, handler) in cases {
+            let label = template.replace("CALLBACK", handler);
+            let computed = template.replace("CALLBACK", "reject(())");
+            let (module, [inert, call]) = parse_module_with_bodies(helpers, [&label, &computed]);
+            let ctx = test_primitive_ctx_for(
+                "x",
+                &[
+                    ComptimeBuiltin::StructuralRecur,
+                    ComptimeBuiltin::TypeUnit,
+                    ComptimeBuiltin::TypeArgsFold,
+                    ComptimeBuiltin::TermLet,
+                    ComptimeBuiltin::TermFn,
+                    ComptimeBuiltin::TermTypeFn,
+                    ComptimeBuiltin::IntrinsicEither,
+                    ComptimeBuiltin::IntrinsicIfThenElse,
+                    ComptimeBuiltin::IntrinsicAnd,
+                    ComptimeBuiltin::IntrinsicOr,
+                ],
+            )
+            .with_root_module(&module)
+            .with_fn_defs(fn_def_map(&module));
+            let compile = |expr: &EvalAstExpr| {
+                compile_eval_root(expr, &ctx, vec!["ct".into()])
+                    .unwrap_or_else(|| panic!("compile {label}"))
+            };
+            let direct = compile(&inert);
+            assert!(
+                matches!(
+                    direct.as_ref(),
+                    EvalExpr::ProofedReflection { .. }
+                        | EvalExpr::CoreIf { .. }
+                        | EvalExpr::CoreEither { .. }
+                ),
+                "{label} did not qualify with an inert handler: {direct:?}"
+            );
+            let compiled = compile(&call);
             assert!(
                 matches!(
                     compiled.as_ref(),
@@ -13298,7 +13235,7 @@ mod tests {
                 ),
                 "{label} retained an erasing direct specialization: {compiled:?}"
             );
-            let fault = eval(&call, &Env::new(), &ctx);
+            let fault = eval(&call, &env, &ctx);
             assert_eq!(
                 comptime_fault_message(&fault, &ctx),
                 Some(
@@ -23699,14 +23636,62 @@ mod tests {
             ("type-function body", type_application),
             ("injection value", discarded_injection),
         ];
-        for (label, opaque) in fixtures {
-            let adapted = with_terminal(opaque).adapt_lifted_terminal_callbacks(
+        let adapt = |term: CheckedTerm| {
+            term.adapt_lifted_terminal_callbacks(
                 &[Some(ReflectedType::new_trusted(runtime_callback.clone()))],
                 ReflectedType::new_trusted(runtime_result.clone()),
                 runtime_tail_for_test(&runtime_result),
-            );
+            )
+        };
+        let check_non_tail = |label: &str, opaque: EvalRef<CheckedTerm>| {
+            let public = opaque.clone_type();
+            let adapted = adapt(CheckedTerm::from_projected(
+                ProjectedTermConstruction::Let {
+                    name: "intermediate".to_owned(),
+                    value: opaque,
+                    body: terminal(),
+                },
+                unit.clone(),
+            ));
+            let CheckedTermNode::TermLet { value, body, .. } = adapted.node.as_ref() else {
+                panic!("{label} lost its binding")
+            };
+            assert_eq!(value.ty(), &public, "{label}");
+            assert_eq!(body.ty(), &runtime_result, "{label}");
+            assert_template_types(value, &runtime_callback, 1);
+            assert_template_types(body, &runtime_callback, 1);
+            value.clone()
+        };
+        for (label, opaque) in fixtures {
+            let adapted = adapt(with_terminal(opaque.clone()));
             assert_eq!(adapted.ty(), &runtime_result, "{label}");
             assert_template_types(&adapted, &runtime_callback, 2);
+            check_non_tail(label, opaque);
+        }
+        for conjunction in [true, false] {
+            let guard = raw("guard", boolean.clone());
+            let adapted = check_non_tail(
+                "Boolean operand",
+                EvalRef::new(CheckedTerm::from_projected(
+                    ProjectedTermConstruction::Boolean {
+                        conjunction,
+                        left: guard.clone(),
+                        right: hidden(raw("operand", boolean.clone())),
+                    },
+                    boolean.clone(),
+                )),
+            );
+            let CheckedTermNode::IntrinsicBoolean {
+                conjunction: op,
+                left,
+                right,
+            } = adapted.node.as_ref()
+            else {
+                panic!("expected a Boolean operation")
+            };
+            assert_eq!(*op, conjunction);
+            assert_eq!(left.as_ref(), guard.as_ref());
+            assert_template_types(right, &runtime_callback, 1);
         }
     }
 
@@ -27216,6 +27201,34 @@ mod tests {
             nf_eq(a, b, &ctx) && nf_eq(b, a, &ctx),
             "forwarding one semantic packet must ignore binder partition: {a:?} vs {b:?}"
         );
+    }
+
+    #[test]
+    fn unary_closures_compare_forwarded_and_projected_packets_in_both_orders() {
+        let m = parse_module(
+            "mod x; import __intrinsics__;
+             equiv e {
+                 .(p: T & T & T) -> T { forward(p) };
+                 .(p: T & T & T) -> T {
+                     let rest = __snd__[T][T & T](p);
+                     forward(__fst__[T][T & T](p), __fst__[T][T](rest), __snd__[T][T](rest))
+                 };
+                 .(p: T & T & T) -> T {
+                     let rest = __snd__[T][T & T](p);
+                     forward(__fst__[T][T & T](p), __fst__[T][T](rest), __fst__[T][T](rest))
+                 }
+             }",
+        );
+        let ctx = EvalCtx::new();
+        let values = eval_each(&equiv_terms(&m), &ctx);
+        let [whole, projected, repeated] = values.as_slice() else {
+            panic!("expected three ways to forward the packet")
+        };
+        for (left, right) in [(whole, projected), (projected, whole)] {
+            assert!(nf_eq(left, right, &ctx));
+            assert!(!nf_eq(left, repeated, &ctx));
+            assert!(!nf_eq(repeated, left, &ctx));
+        }
     }
 
     #[test]

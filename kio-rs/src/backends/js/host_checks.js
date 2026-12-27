@@ -2,14 +2,15 @@
 // Independently loaded modules share the symbol. Each wrapper owns its
 // continuation. A proxy or a copy must still run its own call behavior.
 const __kioCheckedCall = Symbol.for("kio.host_boundary.call.v1");
+const __kioLocalCalls = new WeakMap();
 function __kioForwardedCall(fn) {
-  try {
-    const layer = Object.getOwnPropertyDescriptor(fn, __kioCheckedCall)?.value;
-    return layer?.wrapper === fn ? layer.enter : undefined;
-  } catch {
-    // A callable proxy can refuse descriptor inspection.
-    return undefined;
-  }
+  const local = __kioLocalCalls.get(fn);
+  if (local) return local;
+  // Callable proxies have native function text. Test the computed
+  // method form before descriptor lookup, which can run a proxy trap.
+  if (!Function.prototype.toString.call(fn).startsWith("[")) return undefined;
+  const layer = Object.getOwnPropertyDescriptor(fn, __kioCheckedCall)?.value;
+  return layer?.wrapper === fn ? layer.enter : undefined;
 }
 
 // One stack per package instance. Observations last only through the call
@@ -82,7 +83,7 @@ function __kioHostChecks(checks, views, stores) {
       if (!next) call.answer = Reflect.apply(target, call.receiver, call.args);
       return next;
     }
-    const wrapped = function(...args) {
+    const wrapped = { [__kioCheckedCall](...args) {
       const frames = new Map();
       const returns = [];
       const call = {frames, returns, stages: new Set(), args, receiver: this};
@@ -99,7 +100,8 @@ function __kioHostChecks(checks, views, stores) {
       } finally {
         for (const stack of frames.keys()) stack.pop();
       }
-    };
+    } }[__kioCheckedCall];
+    __kioLocalCalls.set(wrapped, enter);
     const layer = Object.freeze({wrapper: wrapped, enter});
     Object.defineProperty(wrapped, __kioCheckedCall, {value: layer});
     Object.defineProperty(wrapped, "length", {value: domains.length});
@@ -196,11 +198,46 @@ function __kioHostChecks(checks, views, stores) {
       default: throw new Error("invalid boundary shape");
     }
   }
-  return function bind(key, fn) {
+  function bind(key, fn) {
     const site = checks.sites[key];
     const use = i => shape(site.plan, i, new Map());
     const domains = site.domains.map(slots => product(slots.map(use)));
     const result = use(site.result);
     return checked(fn, domains, result, site.label);
+  }
+
+  bind.row = (label, view) => {
+    const {plan, fields} = checks.rows[label];
+    const empty = new Map();
+    const canonical = shape(plan, plan.root, empty);
+    function named(construct) {
+      const parts = fields.map(part => {
+        const member = construct ? part.constructor : part.projector;
+        if (!member) return shape(plan, part.slot, empty);
+        const site = checks.sites[member.site];
+        const env = new Map(member.bindings.map(([binder, arg]) =>
+          [binder, more => shape(plan, arg, empty, more)]));
+        const use = i => shape(site.plan, i, env);
+        return construct ? product((site.domains[0] ?? []).map(use)) : use(site.result);
+      });
+      return (value, path, frame) => {
+        const copy = {};
+        for (let i = 0; i < fields.length; i++) {
+          const key = fields[i].key;
+          const at = path + "." + key;
+          const raw = field(value, key, at, frame);
+          Object.defineProperty(copy, key, {
+            value: parts[i](raw, at, frame), enumerable: true, configurable: true, writable: true
+          });
+          field(copy, key, at, frame);
+        }
+        return copy;
+      };
+    }
+    return {
+      fromFields: checked(view.fromFields, [named(true)], canonical, label + ".fromFields"),
+      fields: checked(view.fields, [canonical], named(false), label + ".fields"),
+    };
   };
+  return bind;
 }

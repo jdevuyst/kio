@@ -1,23 +1,43 @@
-sig stage_store v(3);
+sig stage_store v(5);
 
 v(1) {
   nonbreaking {
     add {
       mod api {
-        pub type { Identity: [A] A -> A { pub mk; pub get } };
-        pub fn expose() -> Identity;
+        pub fn relay(previous: [T] T -> T) -> [T] T -> T;
       };
     };
   };
 }
 
 v(2) {
+  breaking {
+    remove {
+      api.relay;
+    };
+  };
+}
+
+v(3) {
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Identity: [A] A -> A { pub mk; pub get } };
+        pub fn expose() -> Identity;
+        pub fn relay(first: [A] A -> A) -> [A] A -> A;
+      };
+    };
+  };
+}
+
+v(4) {
   nonbreaking {
     add {
       mod api {
         host type Label;
         pub type Select_identity = . & .;
         pub fn expose_again() -> Identity;
+        pub fn relay_first_view();
       };
     };
   };

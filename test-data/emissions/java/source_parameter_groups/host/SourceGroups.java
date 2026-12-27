@@ -10,6 +10,7 @@ public final class SourceGroups {
   private static final class Host implements GroupedHost<Integer, String, Boolean>, GroupedHost.Api<Integer, String, Boolean> {
     @Override public GroupedHost.Api<Integer, String, Boolean> api() { return this; }
     final List<String> events = new ArrayList<>();
+    final List<Object> relayed = new ArrayList<>();
 
     @Override public Integer aFromKio(Integer value) { return value; }
     @Override public Integer aToKio(Integer value) { return value; }
@@ -36,6 +37,10 @@ public final class SourceGroups {
     }
 
     @Override public void note(String text) { events.add(text); }
+    @Override public <T> T relay(T value) {
+      relayed.add(value);
+      return value;
+    }
   }
 
   private static void equal(Object actual, Object expected) {
@@ -83,6 +88,9 @@ public final class SourceGroups {
     equal(genericUnit.apply(unit), unit);
     var pair = new Shapes.Product<>(31, "generic");
     equal(pkg.api.generic(pair), pair);
+    if (pkg.api.viaHost(pair) != pair || host.relayed.size() != 1 || host.relayed.get(0) != pair) {
+      throw new AssertionError("generic host must receive and return the same pair once");
+    }
     int[] genericCalls = {0};
     equal(pkg.api.genericCallback(value -> { genericCalls[0]++; return value; }, unit), unit);
     equal(pkg.api.genericCallback(value -> { genericCalls[0]++; return value; }, pair), pair);

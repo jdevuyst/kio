@@ -21,28 +21,57 @@ pub(crate) fn runtime_declarations(
     let host_types = render_host_type_class(
         package,
         prepared,
-        host_types_class,
+        HostClass::Internal(host_types_class, runtime_names),
         declarations,
-        runtime_names,
         standard_names,
     );
     format!(
-        "{host_types}{}",
+        "{host_types}{DEMAND_SUPPORT}{}",
         render_runtime_body(runtime_names, standard_names)
     )
+}
+
+/// The hidden module combines all owners and the runtime. In an owner
+/// module the Haskell module already supplies the namespace. Haddock shows
+/// even private superclass and default names in the public instance guide.
+#[derive(Clone, Copy)]
+enum HostClass<'a> {
+    Internal(&'a str, &'a super::naming::RuntimeNames),
+    Owner,
 }
 
 /// Render host-type completeness and associated families for one class.
 fn render_host_type_class(
     package: &crate::pass::resolve::Package<crate::ast::Routed>,
     prepared: &crate::backends::boundary_facade::PreparedBoundaryCallableSites,
-    host_types_class: &str,
+    scope: HostClass<'_>,
     declarations: Vec<&super::skin::HaskellHostType>,
-    runtime_names: &super::naming::RuntimeNames,
     standard_names: &super::naming::StandardNames,
 ) -> String {
-    let required_types = &runtime_names.required_host_types;
-    let require_host_type = &runtime_names.require_host_type;
+    // Reserve every public family first, including those retained by signature
+    // history. Only private helpers can acquire a disambiguating prime.
+    let mut taken = std::collections::BTreeSet::new();
+    if matches!(scope, HostClass::Owner) {
+        taken.extend(declarations.iter().map(|d| d.assoc_name.clone()));
+    }
+    let mut local = |mut name: String| {
+        while !taken.insert(name.clone()) {
+            name.push('\'');
+        }
+        name
+    };
+    let (host_types_class, required_types, require_host_type) = match scope {
+        HostClass::Internal(name, runtime) => (
+            name,
+            runtime.required_host_types.clone(),
+            runtime.require_host_type.clone(),
+        ),
+        HostClass::Owner => (
+            "Types",
+            local("RequiredTypes".into()),
+            local("Supplied".into()),
+        ),
+    };
     let mut class_members = String::new();
     let mut deprecation_pragmas = String::new();
     let mut private_defaults = String::new();
@@ -54,7 +83,12 @@ fn render_host_type_class(
         for declaration in declarations {
             match declaration.origin {
                 crate::backends::boundary_facade::BoundaryHostBindingOrigin::Live => {
-                    let missing = runtime_names.missing_host_type(&declaration.assoc_name);
+                    let missing = match scope {
+                        HostClass::Internal(_, names) => {
+                            names.missing_host_type(&declaration.assoc_name)
+                        }
+                        HostClass::Owner => local(format!("Missing{}", declaration.assoc_name)),
+                    };
                     class_members.push_str(&format!(
                         "  -- kio-host-type: {}|{}|{}|{}|{}\n",
                         declaration.assoc_name,
@@ -107,9 +141,16 @@ fn render_host_type_class(
                 crate::backends::boundary_facade::BoundaryHostBindingOrigin::Retained {
                     removed_at_version,
                 } => {
-                    let placeholder = runtime_names.deprecated_host_type(&declaration.assoc_name);
-                    let constructor =
-                        runtime_names.deprecated_host_constructor(&declaration.assoc_name);
+                    let (placeholder, constructor) = match scope {
+                        HostClass::Internal(_, names) => (
+                            names.deprecated_host_type(&declaration.assoc_name),
+                            names.deprecated_host_constructor(&declaration.assoc_name),
+                        ),
+                        HostClass::Owner => {
+                            let name = local(format!("Retired{}", declaration.assoc_name));
+                            (name.clone(), name)
+                        }
+                    };
                     class_members.push_str(&format!(
                         "  -- Removed in signature v{removed_at_version}; retained with a private default.\n"
                     ));
@@ -167,7 +208,13 @@ fn render_host_type_class(
             kind = standard_names.data_kind,
         )
     };
-    format!("{enforcement}{class_decl}{deprecation_pragmas}\n")
+    let guidance = if matches!(scope, HostClass::Owner) && !required_constraints.is_empty() {
+        "-- | Define an associated type for each required host type in your instance.\n\
+         -- The superclass checks for missing equations automatically.\n"
+    } else {
+        ""
+    };
+    format!("{enforcement}{guidance}{class_decl}{deprecation_pragmas}\n")
 }
 
 /// Render one owner's associated host-type class in its own module.
@@ -176,7 +223,6 @@ pub(super) fn render_owner_types_module(
     prepared: &crate::backends::boundary_facade::PreparedBoundaryCallableSites,
     module_name: &str,
     declarations: &[&super::skin::HaskellHostType],
-    runtime_names: &super::naming::RuntimeNames,
     standard_names: &super::naming::StandardNames,
 ) -> String {
     let declarations: Vec<_> = declarations
@@ -191,12 +237,11 @@ pub(super) fn render_owner_types_module(
     let body = render_host_type_class(
         package,
         prepared,
-        "Types",
+        HostClass::Owner,
         declarations.iter().collect(),
-        runtime_names,
         standard_names,
     );
-    let mut output = String::from("-- Generated by kio — do not edit by hand.\n");
+    let mut output = String::from("-- Generated by Kio — do not edit by hand.\n");
     for pragma in [
         "ConstraintKinds",
         "DataKinds",
@@ -213,10 +258,17 @@ pub(super) fn render_owner_types_module(
     ] {
         output.push_str(&format!("{{-# LANGUAGE {pragma} #-}}\n"));
     }
-    output.push_str(&format!("module {module_name} (Types(..)) where\n"));
-    output.push_str("import qualified \"base\" Prelude\n");
+    let types = if declarations.is_empty() {
+        "Types"
+    } else {
+        "Types(..)"
+    };
+    output.push_str(&format!(
+        "{{-# LANGUAGE NoImplicitPrelude #-}}\nmodule {module_name} ({types}) where\n"
+    ));
+    let referenced = super::emit::referenced_modules(&body);
     for (package, module, alias) in standard_names.imports() {
-        if super::emit::references_standard(&body, alias) {
+        if referenced.contains(alias) {
             output.push_str(&format!(
                 "import qualified \"{package}\" {module} as {alias}\n"
             ));
@@ -316,6 +368,19 @@ fn render_runtime_body(
     );
     rendered
 }
+
+const DEMAND_SUPPORT: &str = r#"-- These first-order wrappers give impredicative actions an explicit type
+-- application point. Demand happens inside the executing monadic stage.
+kioBind :: forall a m b. Monad m => m a -> (a -> m b) -> m b
+kioBind = (>>=)
+
+kioEval :: forall a m b. Monad m => a -> (a -> m b) -> m b
+kioEval value next = pure () >>= \() -> seq @a value (next value)
+
+kioPure :: forall a m. Monad m => a -> m a
+kioPure value = kioEval @a value (pure @m @a)
+
+"#;
 
 /// The native universal value model used only for representation shapes
 /// whose exact type is abstract at this phase. Concrete host types stay on

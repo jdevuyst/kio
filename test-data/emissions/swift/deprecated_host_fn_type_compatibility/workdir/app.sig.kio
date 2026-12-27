@@ -10,6 +10,9 @@ v(1) {
         host type Swift;
         host type Unknown;
         host fn archived(value: Retired) -> Retired;
+        host fn archived_empty(_unit: .);
+        host fn archived_pair(_unit: ., value: Retired) -> Retired;
+        host fn archived_step(_unit: .)(value: Retired) -> Retired;
         host fn archived_unit(value: Unknown) -> Unknown;
         pub fn echo(value: Live) -> Live;
         host fn open() -> Live;
@@ -28,6 +31,9 @@ v(2) {
       api.Retired;
       api.Unknown;
       api.archived;
+      api.archived_empty;
+      api.archived_pair;
+      api.archived_step;
       api.archived_unit;
       retired.old;
     };

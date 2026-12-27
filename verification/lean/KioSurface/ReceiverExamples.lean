@@ -14,9 +14,9 @@ private def suffix (w : Nat) := if w = 1 then "" else toString w
 -- Print the type path and value path independently. Both must follow
 -- the same list of right edges before an optional left edge.
 private def parts (p : Path) : String := Id.run do
-  if p.rights = 0 then return "A _0 -"
+  if p.rights = 0 then return "A head -"
   let mut t := "B"
-  let mut v := "_1"
+  let mut v := "tail"
   let mut req := []
   for width in hops (p.rights - 1) do
     req := req ++ [t ++ ": __KioRowTail" ++ suffix width]

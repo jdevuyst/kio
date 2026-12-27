@@ -497,6 +497,10 @@ Private invariants that need no filesystem belong in unit or mutation tests;
 an incidental old assertion with no durable role is deleted rather than
 migrated.
 
+For a check about a specific declaration, remove its body while retaining
+an adjacent declaration that satisfies the same condition. Verify that the
+check fails on the intended subject.
+
 ### Emissions 4. Scratch-only build and compiler admission
 
 Each `run.sh` has a non-empty leading `# SUBJECT:` comment. The harness

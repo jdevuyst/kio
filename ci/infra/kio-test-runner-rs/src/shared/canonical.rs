@@ -42,7 +42,7 @@ pub enum CanonicalKind {
     /// `host fn eprint(s: Str) -> .;` — write to stderr.
     Eprint,
     /// `host fn exit(n: Int) -> !;` — process exit. Per-backend
-    /// runners clamp into `0..=125` (see `clamp_exit`).
+    /// runners clamp into `0..=125`.
     Exit,
     /// `host fn read_ascii_line() -> Str | .;` — read the next ASCII
     /// line from the runner process stdin. EOF returns unit; non-ASCII
@@ -61,21 +61,12 @@ pub enum CanonicalKind {
     StringConcat,
     /// `host fn string_eq(a: Str, b: Str) -> Bool;` — character-
     /// by-character string equality (`===` in JS, `==` in Rust).
-    /// Surface kio has no `==` operator, and equality on the
-    /// `String` host type can't be expressed in terms of the
-    /// existing primitives (`string_concat` produces strings but
-    /// gives no way to inspect them) — so goldens that need it
-    /// declare `host fn string_eq(p0: String, p1: String) -> Bool;` and
-    /// the runner supplies the body.
     StringEq,
     /// `host fn loop[S][R](step: S -> (S | R), state: S) -> R;`
-    /// — the general-recursion primitive. Per the spec, the step
-    /// function returns a tagged sum (`[0, new_state]` continues,
-    /// `[1, result]` exits). The Rust runner uses
-    /// `extra_loop_sum_path()` (set on the per-backend side from the
-    /// where-clause) to find the shape enum.
+    /// The left arm carries the next state and the right arm ends the loop.
     Loop,
-    /// Iteration with a reusable `S -> R` callback paired with each state.
+    /// `host fn loop_reentry[S][R](step: ((S -> R) & S) -> (S | R), state: S) -> R;`
+    /// Each step receives a reusable callback paired with its state.
     LoopReentry,
     /// `host fn <kind>_to_string(v: <Kind>) -> Str;` — stringify a
     /// numeric value, keyed by `kind` (`String(v)` /
@@ -123,8 +114,7 @@ pub enum CanonicalKind {
     /// canonical `host type Array[T];` surface. The variant tag
     /// names the operation; per-backend runners pick a backing
     /// representation (plain JS array, Rust `Vec<T>`, …) and render
-    /// the matching body. The full surface mirrors the JS runner's
-    /// ten-item polymorphic record (see `kio-test-runner-js` § Arrays).
+    /// the matching body. Each protocol selects its own set of operations.
     Array(ArrayOp),
     /// A closed protocol-specific [`HostFnBodyKind`](crate::protocol::HostFnBodyKind)
     /// variant that does not use a shared canonical renderer. The adapter
@@ -133,9 +123,7 @@ pub enum CanonicalKind {
     Custom,
 }
 
-/// One of the ten `array_*` polymorphic primitives backing the
-/// canonical `host type Array[T];` surface. The signatures match
-/// the JS runner's record (see `kio-test-runner-js` § Arrays).
+/// One polymorphic primitive on `host type Array[T];`.
 #[cfg(feature = "typed-native")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArrayOp {

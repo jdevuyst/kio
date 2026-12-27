@@ -2644,12 +2644,26 @@ mod tests {
             .expect("protocol has a host function")
             .clone();
         host.functions.clear();
-        for (module, leaf) in [("api", "users"), ("api/users", "echo"), ("api", "users_")] {
+        for (module, leaf) in [
+            ("api", "users"),
+            ("api/users", "echo"),
+            ("api", "users_"),
+            ("foo/bar", "echo"),
+            ("foo_bar", "echo"),
+        ] {
             let mut item = template.clone();
             item.identity = host_api::HostItemIdentity::new(module, leaf);
             host.functions.push(item);
         }
         let paths = runner_host_paths(&host);
+        assert_eq!(
+            paths[&("foo/bar".into(), "echo".into())],
+            ["foo", "bar", "echo"]
+        );
+        assert_eq!(
+            paths[&("foo_bar".into(), "echo".into())],
+            ["fooBar", "echo"]
+        );
         assert_eq!(paths[&("api".into(), "users".into())], ["api", "users__"]);
         assert_eq!(
             paths[&("api/users".into(), "echo".into())],

@@ -169,6 +169,10 @@ impl Programs {
     pub fn probe(&self, setup: &Environment, name: &str, args: &[&str]) -> Result<String, String> {
         let mut cmd = Command::new(self.path(name)?);
         setup.apply(&mut cmd);
+        if name == "ghc-pkg" {
+            // Only the selected compiler's package database can attest its libraries.
+            cmd.env_remove("GHC_PACKAGE_PATH");
+        }
         cmd.args(args);
         let output = if matches!(name, "javac" | "java" | "mvn") {
             // The pinned JVM tools write their versions to stdout. The

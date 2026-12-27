@@ -8,7 +8,7 @@ use crate::backends::boundary_facade::{
     BoundaryFacadeSiteId, BoundaryFacadeSiteOwner as Owner, BoundaryNominalDeclaration,
     checked_epoch_callable_presentation, checked_epoch_semantic_nominals,
 };
-use crate::backends::name_candidates::{host_labels, visit};
+use crate::backends::name_candidates::visit;
 use crate::backends::public_names::{PublicNameClaim, PublicNameDelta, PublicNameHistory};
 use crate::pass::resolve::{Package, declaration_by_id};
 use crate::sig::{ContractKind, ContractSide, QualifiedName, SignatureEpoch};
@@ -31,7 +31,8 @@ impl RustNameHistory {
     pub(crate) fn new<P: Phase>(package: &Package<P>, file: &SignatureFile<Surface>) -> Self {
         let mut owners = BTreeMap::<_, BTreeMap<_, BTreeSet<_>>>::new();
         let mut selected = BTreeSet::new();
-        visit(package, file, |module, leaf, site, labels| {
+        let mut helper_labels = crate::backends::name_candidates::HelperLabels::default();
+        visit(package, file, |module, leaf, site, labels, groups| {
             let Some(site) = site else { return };
             let candidate = (QualifiedName::new(module, leaf), site.clone());
             for claim in ffi_owner_claims(&site) {
@@ -59,7 +60,9 @@ impl RustNameHistory {
                 root.truncate(root.trim_end_matches('_').len());
             }
             roots.sort();
-            if roots.windows(2).any(|pair| pair[1].starts_with(&pair[0])) {
+            if helper_labels.changed(&site, labels, groups)
+                || roots.windows(2).any(|pair| pair[1].starts_with(&pair[0]))
+            {
                 selected.insert(candidate);
             }
         });
@@ -104,7 +107,8 @@ impl RustNameHistory {
                 active.insert(claim.id.clone(), claim);
             }
         };
-        if let Some(package) = epoch.package {
+        {
+            let package = epoch.package;
             let semantic_nominals = checked_epoch_semantic_nominals(epoch, package);
             for (name, sites) in &self.sources {
                 let Some(entry) = epoch.get(name) else {
@@ -120,23 +124,17 @@ impl RustNameHistory {
                 let decl =
                     declaration_by_id(&module.module, id).expect("checked source declaration");
                 for site in sites {
-                    let labels = match (site.owner(), entry.side, &entry.kind) {
+                    match (site.owner(), entry.side, &entry.kind) {
                         (
                             Owner::HostFunction { .. },
                             ContractSide::Env,
                             ContractKind::Fn { .. },
-                        ) => host_labels(decl.host_fn().expect("checked host function")),
-                        (
+                        )
+                        | (
                             Owner::ExportedFunction { .. },
                             ContractSide::Export,
                             ContractKind::Fn { .. },
-                        ) => decl
-                            .fn_def()
-                            .expect("checked export function")
-                            .sig
-                            .value_param_names()
-                            .map(Some)
-                            .collect(),
+                        ) => {}
                         (
                             Owner::NewtypeConstructor { member, .. }
                             | Owner::NewtypeProjector { member, .. },
@@ -153,7 +151,6 @@ impl RustNameHistory {
                             if *member != written.name || !written.vis.is_exported() {
                                 continue;
                             }
-                            Vec::new()
                         }
                         _ => continue,
                     };
@@ -172,13 +169,7 @@ impl RustNameHistory {
                     };
                     record(
                         name,
-                        ffi_site_claims(
-                            site,
-                            &checked.plan,
-                            &checked.presentation,
-                            &labels,
-                            existential,
-                        ),
+                        ffi_site_claims(site, &checked.plan, &checked.presentation, existential),
                     );
                 }
             }
@@ -209,13 +200,7 @@ impl RustNameHistory {
                 let presentation = retained.metadata.presentation();
                 record(
                     &name,
-                    ffi_site_claims(
-                        site,
-                        &retained.plan,
-                        presentation,
-                        &presentation.helper_parameter_labels(),
-                        false,
-                    ),
+                    ffi_site_claims(site, &retained.plan, presentation, false),
                 );
             }
         }

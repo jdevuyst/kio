@@ -1,5 +1,7 @@
 mod api;
 
+import __intrinsics__;
+
 host type Text role(str);
 
 host type Box[A];
@@ -18,7 +20,11 @@ pub fn packed[A][B](pair: A & B) -> A & B { second(pair) }
 
 pub fn mixed[A][B][C](left: A, pair: B & C) -> A & B & C { (left, pair) }
 
+pub fn extended[A][B][C][D](left: A, rest: B & C & D) -> A & B & C & D { (left, rest) }
+
 pub fn left_packed[A][B][C](pair: A & B, last: C) -> (A & B) & C { (pair, last) }
+
+pub pure fn middle[A][B][C](row: (A & B) & C) -> B { __snd__(__fst__(row)) }
 
 pub fn generic[A](value: A) -> A { value }
 

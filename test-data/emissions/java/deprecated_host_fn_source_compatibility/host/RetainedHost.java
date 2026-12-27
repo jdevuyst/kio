@@ -54,12 +54,18 @@ public final class RetainedHost {
     public String archivedGrouped(Shapes.Product<String, String> pair) {
       throw new AssertionError("removed grouped method dispatched");
     }
+
+    @Override
+    public String archivedTuple(Shapes.Product<String, Shapes.Product<String, String>> triple) {
+      throw new AssertionError("removed tuple method dispatched");
+    }
   }
 
   @SuppressWarnings("deprecation")
   private static Shapes.Sum<Shapes.Sum<String, String>, String> retainedSourceMustCompile(AppHost.Api<String> host) {
     host.log("old");
     host.archivedGrouped(new Shapes.Product<>("left", "right"));
+    host.archivedTuple(Shapes.Product.of("first", "second", "third"));
     return host.archived("head", new Shapes.Left<String, String>("left"));
   }
 
@@ -80,10 +86,19 @@ public final class RetainedHost {
     }
   }
 
-  public static void main(String[] args) {
+  public static void main(String[] args) throws ReflectiveOperationException {
     assertDeprecated("log");
     assertDeprecated("archived");
     assertDeprecated("archivedGrouped");
+    assertDeprecated("archivedTuple");
+    var product = Shapes.Product.class;
+    var view = product.getMethod("asTuple3", product);
+    var factory = product.getMethod("of", Object.class, Object.class, Object.class);
+    if (!view.isAnnotationPresent(Deprecated.class)
+        || !view.getReturnType().isAnnotationPresent(Deprecated.class)
+        || !factory.isAnnotationPresent(Deprecated.class)) {
+      throw new AssertionError("retired product operations need deprecation");
+    }
     assertLiveExport(new LiveHost(), "live");
     assertLiveExport(new OldHost(), "old host");
   }

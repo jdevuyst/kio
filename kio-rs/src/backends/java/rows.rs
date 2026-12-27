@@ -1,4 +1,4 @@
-//! Named views of canonical Java products.
+//! Named and positional views of canonical Java products.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -12,6 +12,154 @@ use super::{
 };
 use crate::backends::boundary_facade::{BoundaryRowField, PreparedBoundaryAlias};
 use crate::backends::public_names::{PublicNameClaim, allocate_public_name_epoch};
+
+// Separate expressions bound javac's inference over deep generic products.
+fn assemble(
+    construction: &mut String,
+    product: &str,
+    mut values: Vec<String>,
+    indent: &str,
+) -> String {
+    let mut tail = values.pop().expect("a product has construction inputs");
+    for (index, left) in values.into_iter().enumerate().rev() {
+        let local = format!("tail${index}");
+        writeln!(
+            construction,
+            "{indent}var {local} = new Shapes.{product}<>({left}, {tail});"
+        )
+        .unwrap();
+        tail = local;
+    }
+    tail
+}
+
+pub(super) fn render_tuple_views(
+    out: &mut String,
+    product: &str,
+    widths: &BTreeMap<usize, BoundaryFacadeSupportOrigin>,
+) -> Result<(), EmitError> {
+    let mut factories = BTreeMap::<usize, BoundaryFacadeSupportOrigin>::new();
+    for (&width, &origin) in widths.range(3..) {
+        // All static factories whose prefix fills the descriptor share
+        // the same erased signature. Its final type can be any product tail.
+        let input_count = width.min(JAVA_INSTANCE_REFERENCE_SLOT_LIMIT + 1);
+        factories
+            .entry(input_count)
+            .and_modify(|previous| *previous = previous.join(origin))
+            .or_insert(origin);
+        render_tuple_view(out, product, width, origin)?;
+    }
+    for (width, origin) in factories {
+        let types = (1..=width).map(|i| format!("T{i}")).collect::<Vec<_>>();
+        let generic = java_generic_declaration(&types);
+        let result = super::java_binary_product_type(&types, product)?;
+        let fields = (1..=width).map(|i| format!("item{i}")).collect::<Vec<_>>();
+        let params = types
+            .iter()
+            .zip(&fields)
+            .map(|(ty, name)| format!("{ty} {name}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push('\n');
+        if origin.removed_at_version().is_none() {
+            let tail = if width == JAVA_INSTANCE_REFERENCE_SLOT_LIMIT + 1 {
+                "For more fields, group field 255 and all later fields into one product as the final argument."
+            } else {
+                "The final value may itself be a product."
+            };
+            writeln!(
+                out,
+                "    /** Build a product from {width} values in order. {tail} */"
+            )
+            .unwrap();
+        }
+        super::push_java_deprecation(out, origin, "    ");
+        writeln!(out, "    public static {generic} {result} of({params}) {{").unwrap();
+        let value = assemble(out, product, fields, "      ");
+        writeln!(out, "      return {value};\n    }}").unwrap();
+    }
+    Ok(())
+}
+
+fn render_tuple_view(
+    out: &mut String,
+    product: &str,
+    width: usize,
+    origin: BoundaryFacadeSupportOrigin,
+) -> Result<(), EmitError> {
+    let types = (1..=width).map(|i| format!("T{i}")).collect::<Vec<_>>();
+    let generic = java_generic_declaration(&types);
+    let input = super::java_binary_product_type(&types, product)?;
+    let view = format!("Tuple{width}");
+    // The record constructor also needs a JVM slot for its receiver.
+    let grouped = width > JAVA_INSTANCE_REFERENCE_SLOT_LIMIT;
+    let prefix = if grouped {
+        JAVA_INSTANCE_REFERENCE_SLOT_LIMIT - 1
+    } else {
+        width - 1
+    };
+    let mut components = (1..=prefix)
+        .map(|i| format!("T{i} item{i}"))
+        .collect::<Vec<_>>();
+    if grouped {
+        let rest = super::java_binary_product_type(&types[prefix..], product)?;
+        components.push(format!("{rest} rest"));
+    } else {
+        components.push(format!("T{width} item{width}"));
+    }
+    out.push('\n');
+    if origin.removed_at_version().is_none() {
+        writeln!(
+            out,
+            "    /** Read {width} fields in order, starting with {{@code item1()}}. */"
+        )
+        .unwrap();
+    }
+    super::push_java_deprecation(out, origin, "    ");
+    writeln!(
+        out,
+        "    public record {view}{generic}({}) {{",
+        components.join(", ")
+    )
+    .unwrap();
+    if grouped {
+        let mut tail = "rest".to_owned();
+        for index in prefix + 1..=width {
+            let left = if index == width { "" } else { ".left()" };
+            writeln!(
+                out,
+                "      public T{index} item{index}() {{ return {tail}{left}; }}"
+            )
+            .unwrap();
+            tail.push_str(".right()");
+        }
+    }
+    out.push_str("    }\n\n");
+    if origin.removed_at_version().is_none() {
+        writeln!(out, "    /** Unpack {width} fields. Any remaining product stays together in the last field. */").unwrap();
+    }
+    super::push_java_deprecation(out, origin, "    ");
+    writeln!(
+        out,
+        "    public static {generic} {view}{generic} asTuple{width}({input} product) {{"
+    )
+    .unwrap();
+    let mut values = Vec::new();
+    let mut tail = "product".to_owned();
+    for index in 1..=prefix {
+        values.push(format!("{tail}.left()"));
+        writeln!(out, "      var rest{index} = {tail}.right();").unwrap();
+        tail = format!("rest{index}");
+    }
+    values.push(tail);
+    writeln!(
+        out,
+        "      return new {view}<>({});\n    }}",
+        values.join(", ")
+    )
+    .unwrap();
+    Ok(())
+}
 
 pub(super) struct Row<'a> {
     pub(super) name: &'a QualifiedTypeName,
@@ -179,17 +327,7 @@ pub(super) fn render(
             inputs.push(format!("{grouped} {rest}"));
             values.push(rest);
         }
-        // Separate expressions bound javac's inference over deep generic products.
-        let mut tail_value = values.pop().expect("a product has construction inputs");
-        for (index, left) in values.into_iter().enumerate().rev() {
-            let local = format!("tail${index}");
-            writeln!(
-                construction,
-                "  var {local} = new Shapes.{product}<>({left}, {tail_value});"
-            )
-            .unwrap();
-            tail_value = local;
-        }
+        let tail_value = assemble(&mut construction, product, values, "  ");
         let arguments = inputs.join(", ");
         let construction_generic = java_generic_declaration(&construction_parameters);
         let generic_space = if construction_generic.is_empty() {

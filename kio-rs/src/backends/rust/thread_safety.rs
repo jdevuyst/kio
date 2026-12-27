@@ -255,7 +255,9 @@ fn rewrite_rust_code_spans(src: &str, mut rewrite: impl FnMut(&str) -> String) -
         } else if bytes[cursor] == b'r' {
             raw_string_end(bytes, cursor)
         } else if bytes[cursor] == b'"' {
-            Some(quoted_string_end(bytes, cursor))
+            Some(crate::backends::emitted_text::quoted_string_end(
+                bytes, cursor,
+            ))
         } else {
             None
         };
@@ -270,19 +272,6 @@ fn rewrite_rust_code_spans(src: &str, mut rewrite: impl FnMut(&str) -> String) -
     }
     out.push_str(&rewrite(&src[code_start..]));
     out
-}
-
-fn quoted_string_end(bytes: &[u8], start: usize) -> usize {
-    debug_assert_eq!(bytes[start], b'"');
-    let mut cursor = start + 1;
-    while cursor < bytes.len() {
-        match bytes[cursor] {
-            b'\\' => cursor = (cursor + 2).min(bytes.len()),
-            b'"' => return cursor + 1,
-            _ => cursor += 1,
-        }
-    }
-    bytes.len()
 }
 
 /// Return the end of a raw string beginning at `r`, including the closing

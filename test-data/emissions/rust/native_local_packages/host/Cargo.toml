@@ -1,0 +1,9 @@
+[package]
+name = "consumer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+probe = { path = "../workdir/out/rust" }
+probe-replica = { path = "../workdir/out/replica" }

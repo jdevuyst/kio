@@ -10,3 +10,5 @@ host = types.SimpleNamespace(
 )
 pkg = app.create(host)
 assert pkg.api.echo("live") == "live"
+assert not hasattr(app, "as_tuple3")
+assert not hasattr(app, "from_tuple3")

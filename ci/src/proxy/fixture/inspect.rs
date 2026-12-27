@@ -79,8 +79,23 @@ fn haskell_boolean_control(source: &str) -> Result<(), String> {
             subjects.next().is_none(),
             format!("{name}: ambiguous subject"),
         )?;
-        tail.lines()
-            .find(|line| line.contains(" _pkg") && line.contains(" = "))
+        // The marker, native signature and definition are consecutive.
+        // A later function can have the same operators and parameters.
+        let mut lines = tail.lines().skip(1);
+        let native = lines
+            .next()
+            .and_then(|signature| signature.split_once(" :: "))
+            .map(|(symbol, _)| symbol)
+            .filter(|symbol| {
+                !symbol.is_empty()
+                    && !symbol.starts_with("--")
+                    && !symbol.contains(char::is_whitespace)
+            })
+            .ok_or_else(|| format!("{name}: function signature absent"))?;
+        lines
+            .next()
+            .and_then(|line| line.strip_prefix(native))
+            .filter(|line| line.starts_with(" _pkg ") && line.contains(" = "))
             .ok_or_else(|| format!("{name}: function definition absent"))
     };
 
@@ -162,4 +177,40 @@ fn ts_named_product_representations(declarations: &str) -> Result<(), String> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::haskell_boolean_control;
+
+    #[test]
+    fn haskell_boolean_check_uses_only_the_declared_body() {
+        let mut source = String::new();
+        for (name, body) in [
+            ("inline_calls", "x && y || z"),
+            ("inline_blocks", "x && y || z"),
+            ("inline_operators", "x && y || z"),
+            ("not", "not (x)"),
+            ("inline_effect", "if x then y else z"),
+            ("opaque", "if x then y else z"),
+            (
+                "staged",
+                "let x = condition y; z = factory x in if x then y else z",
+            ),
+        ] {
+            source.push_str(&format!(
+                "-- Module fn `{name}` in `sample`\n{name} :: Bool\n{name} _pkg = {body}\n"
+            ));
+        }
+        haskell_boolean_control(&source).unwrap();
+        let body = "inline_calls :: Bool\ninline_calls _pkg = x && y || z\n";
+        for replacement in [
+            "inline_calls :: Bool\n",
+            "inline_calls :: Bool\nanother _pkg = x && y || z\n",
+            "-- inline_calls :: Bool\n-- inline_calls _pkg = x && y || z\n",
+        ] {
+            let error = haskell_boolean_control(&source.replace(body, replacement)).unwrap_err();
+            assert!(error.contains("inline_calls"), "{error}");
+        }
+    }
 }

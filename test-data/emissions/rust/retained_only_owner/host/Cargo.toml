@@ -7,6 +7,7 @@ publish = false
 [features]
 retired_module = []
 retired_trait = []
+retired_callback = []
 
 [dependencies]
 app = { path = "../workdir/out/rust" }

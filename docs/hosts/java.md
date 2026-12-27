@@ -57,11 +57,15 @@ reserved words (`pkg class` → `package class_;`). To place the classes under
 
 ```text
 out/java/greeter/
-├── Greeter.java       — the package handle (the typed facade)
-├── GreeterHost.java   — the host contract interface
-├── Shapes.java        — boundary shape declarations
-└── KioRuntime.java    — internal runtime (not part of the contract)
+├── Greeter.java       — the factory and functions your app can call
+├── GreeterHost.java   — interfaces your app implements
+├── Shapes.java        — types for arguments and results
+└── KioRuntime.java    — the package's internal runtime
 ```
+
+Start with `Greeter.java`. Its Javadoc links to the host interface and
+the factory. Implement the required interfaces in your own project.
+For packages that need no host, call the no-argument `create()` instead.
 
 It also writes `out/java/pom.xml`. Run `mvn -f out/java/pom.xml package`
 to build `out/java/target/greeter-0.0.0.jar` for the host's classpath.
@@ -102,7 +106,10 @@ javac -parameters out/java/greeter/*.java
 ```
 
 The Maven build and the direct `-parameters` option preserve callable parameter
-names in the compiled API. Compiling loads nothing and calls no host functions.
+names in the compiled API. For example, the Kio parameter `protected` appears
+as `protected_` in Java. A parameter already named `protected_` keeps that
+spelling and the keyword becomes `protected__`. Compiling loads nothing
+and calls no host functions.
 
 ### 2. Implement the host contract
 
@@ -166,6 +173,14 @@ The returned handle follows the source module tree. For example,
 The package accepts a contact ID and returns a contact or `Not_found`.
 The contact's name and email cross the Java boundary together as a
 `Product`. Each field retains its own nominal type.
+
+In a separate directory, save the module below as `contacts.kio`.
+For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
+change `pkg greeter;` to `pkg contacts;` and replace the bridge with
+`bridge { contacts }`.
+Run `kio build java`. Save the Java program below as `Host.java` and
+compile it with `javac -parameters -d . out/java/contacts/*.java Host.java`.
+Run it with `java Host`.
 
 <!-- contacts-source -->
 ```kio {variant=module}
@@ -395,9 +410,24 @@ change the literal's category, and a roleless declaration
 has no matching literal. Java then receives the value through the same
 declaration-keyed adapter pair; no separate literal representation is exposed.
 
-Products use `Shapes.Product<A, B>` records with `left()` and `right()`.
-A three-part product is nested on the right; left nesting remains left
-nesting. Sums use the sealed `Shapes.Sum<A, B>` interface with
+For a result of type `A & B & C`, import `Shapes.Product` from the generated
+package and write `var fields = Product.asTuple3(result);`. Read the
+fields in order with `fields.item1()`, `fields.item2()` and
+`fields.item3()`. Build a product with `Product.of(a, b, c)`. Pass the
+product itself to the package.
+
+The result is a `Product<A, Product<B, C>>` record. Its `left()` method
+gives you the first value and `right()` gives you the whole remaining pair.
+Every product width above two in the public interface has a tuple view.
+If you use the three-field view on four values, `item3()` gives you
+the last pair. A product in the first position also stays together.
+
+For more than 255 fields, pass the first 254 values to `Product.of`
+individually and group the rest into one product. For example, the last
+argument for 256 fields is `new Product<>(field255, field256)`.
+The tuple view still has `item255()` and `item256()`.
+
+Sums use the sealed `Shapes.Sum<A, B>` interface with
 `Shapes.Left<A, B>` and `Shapes.Right<A, B>` records. Both variants keep
 both type arguments, even when only one payload is present.
 

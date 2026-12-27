@@ -85,7 +85,8 @@ pub(in super::super) fn node_factory<'a>(
     let [
         methods @ ..,
         public,
-        "  return Object.assign(Object.create(null), __export_record__);",
+        "  Object.setPrototypeOf(__export_record__, null);",
+        "  return __export_record__;",
         "}",
     ] = lines.as_slice()
     else {
@@ -142,6 +143,7 @@ pub(super) fn entry<'a>(
             text,
             "ts create",
             &[
+                &["export {};"],
                 &["export interface ProbeHostTypes {}"],
                 &["type __ProbeIsAny<T> = 0 extends (1 & T) ? true : false;"],
                 &["type __ProbeIsNever<T> = [T] extends [never] ? true : false;"],
@@ -163,8 +165,11 @@ pub(super) fn entry<'a>(
                     "): Probe<__KioBindings>;",
                 ],
                 &[
-                    "export type Probe<B extends ProbeHostTypes = ProbeHostTypes> =",
+                    "type __ProbeCheckedHandle<B extends ProbeHostTypes> =",
                     "__ProbeErrors<B> extends never ? __ProbeHandle<B> : __ProbeErrors<B>;",
+                    "export type Probe<B extends ProbeHostTypes = ProbeHostTypes> = {",
+                    "[Key in keyof __ProbeCheckedHandle<B>]: __ProbeCheckedHandle<B>[Key];",
+                    "};",
                 ],
             ],
         )?;

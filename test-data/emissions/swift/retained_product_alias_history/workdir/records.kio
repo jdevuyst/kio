@@ -1,1 +1,5 @@
 mod records;
+
+import atoms { type Name; type Text }
+
+pub type Current = Name & Text & Text;

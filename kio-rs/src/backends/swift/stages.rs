@@ -141,11 +141,10 @@ pub(super) fn select(
     display: &BoundaryAliasUses,
 ) -> Vec<StageAlias> {
     let values = plan.value_plan();
-    let returned = values.source(plan.entry().returned);
     let binders = (0..plan.facade().binders().len())
         .map(FacadeBinderId::from_index)
         .collect::<Vec<_>>();
-    let (owner, roots) = site_roots(site, returned, display);
+    let (owner, roots) = site_roots(site, plan, display);
     let mut result = Vec::new();
     crate::backends::callback_stage::walk(
         values,
@@ -168,7 +167,7 @@ pub(super) fn select(
 
 fn site_roots(
     site: &BoundaryFacadeSiteId,
-    returned: ValueUseId,
+    plan: &BoundaryCallablePlan,
     display: &BoundaryAliasUses,
 ) -> (String, Vec<(ValueUseId, String, String)>) {
     let (owner, source) = match site.owner() {
@@ -188,11 +187,10 @@ fn site_roots(
         ),
     };
     let roots = display
-        .parameters
-        .iter()
-        .flatten()
+        .public_parameter_roots(plan)
+        .into_iter()
         .enumerate()
-        .map(|(index, &root)| {
+        .map(|(index, root)| {
             let tail = display.parameter_label(root).map_or_else(
                 || {
                     if matches!(
@@ -214,7 +212,7 @@ fn site_roots(
             (root, format!("arg{index}"), format!("{source}{tail}"))
         })
         .chain(std::iter::once((
-            returned,
+            plan.value_plan().source(plan.entry().returned),
             "result".to_owned(),
             format!("{source}Result"),
         )))
@@ -268,8 +266,7 @@ pub(super) fn select_structures(
     display: &BoundaryAliasUses,
 ) -> Vec<StructuralAlias> {
     let values = plan.value_plan();
-    let returned = values.source(plan.entry().returned);
-    let (owner, mut pending) = site_roots(site, returned, display);
+    let (owner, mut pending) = site_roots(site, plan, display);
     let binders = (0..plan.facade().binders().len())
         .map(FacadeBinderId::from_index)
         .collect::<Vec<_>>();

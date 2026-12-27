@@ -7,7 +7,9 @@ import { create as ordinaryPeer } from "../workdir/out/ordinary/probe.js?peer";
 const calls = [];
 let action = () => null;
 let saved;
+const leaf = {mark: () => null};
 const owner = {
+  branch: {one: leaf, two: leaf},
   touch(value) { assert.equal(this, owner); return action(value); },
   observe() { calls.push("kio"); return null; },
   receive(f) { saved = f; return null; },
@@ -73,6 +75,19 @@ assert.deepEqual(calls, ["kio","kio","kio"]);
 // Check the same valid host calls with and without boundary checks.
 function crossings(first, other, reloaded) {
   const trace = [];
+  const observed = [];
+  const proxy = new Proxy(() => null, {
+    getOwnPropertyDescriptor(target, key) {
+      observed.push("inspect");
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    apply(target, receiver, args) {
+      observed.push("call");
+      return Reflect.apply(target, receiver, args);
+    },
+  });
+  reloaded.bounce(first.bounce(proxy))(null);
+  if (observed.join(",") !== "call") throw new Error("callback operations: " + observed);
   let callback = first.bounce(() => { trace.push("call"); return null; });
   let poly = first.relay({advance() { trace.push("advance"); return callback; }});
   for (let i = 0; i < 5000; i++) {
@@ -134,5 +149,82 @@ for (const original of [true, false]) {
     }), tag ? /alternative changed/ : /_1.*changed/);
   }
 }
+
+let roots = 0;
+let branches = 0;
+const providerCalls = [];
+const providers = {
+  get api() {
+    const root = ++roots;
+    return {
+      ...owner,
+      root,
+      observe() { providerCalls.push("api" + this.root); return null; },
+      get branch() {
+        const id = ++branches;
+        return {
+          one: {id, mark() { providerCalls.push("one" + this.id); return null; }},
+          two: {id, mark() { providerCalls.push("two" + this.id); return null; }},
+        };
+      },
+    };
+  },
+};
+const left = ordinary(providers).api;
+const right = create(providers).api;
+for (const client of [left, right, left]) {
+  client.ping();
+  client.branch.one.run();
+  client.branch.two.run();
+}
+if (roots !== 2 || branches !== 2 ||
+    providerCalls.join() !== "api1,one1,two1,api2,one2,two2,api1,one1,two1") {
+  throw new Error("repeated provider lookup or lost receiver " + providerCalls);
+}
+
+const rowInput = {mark: null, visible: {_0: null, _1: null}, _2: null};
+const ordinaryApi = ordinary({api: owner}).api;
+for (const client of [ordinaryApi, api]) {
+  const row = client.Row.fromFields(rowInput);
+  const fields = client.Row.fields(row);
+  if (client.Mark.get(row._0) !== null || fields.mark !== null ||
+      fields.visible._0 !== null || fields.visible._1 !== null || fields._2 !== null) {
+    throw new Error("wrong named or positional field");
+  }
+  if (client.Data.fields(client.Data.fromFields({mark: null, _1: box}))._1 !== box) {
+    throw new Error("lost generic field");
+  }
+  if (client.Counter.fromFields({mark: null, _1: 127})._1 !== 127) throw new Error("wrong count");
+}
+const ordinaryEvent = ordinaryApi.Event.fields(
+  ordinaryApi.Event.fromFields({sink: null, source: ordinaryApi.stored(null), _2: x => x}));
+const checkedEvent = api.Event.fields(
+  api.Event.fromFields({sink: null, source: api.stored(null), _2: x => x}));
+if (ordinaryApi.readSink(ordinaryEvent.sink) !== null || api.readSink(checkedEvent.sink) !== null ||
+    ordinaryEvent.source !== null || checkedEvent.source !== null ||
+    ordinaryEvent._2(null) !== null || checkedEvent._2(null) !== null) {
+  throw new Error("wrong member capability or callback");
+}
+const checkedRow = api.Row.fromFields(rowInput);
+bad(() => api.Row.fromFields({...rowInput, mark: 1}), /Row\.fromFields.*argument 1\.mark.*unit/);
+bad(() => api.Row.fromFields({...rowInput, _2: 1}), /Row\.fromFields.*argument 1\._2.*unit/);
+bad(() => api.Row.fields({...checkedRow, _1: {...checkedRow._1, _1: 1}}),
+    /Row\.fields.*argument 1\._1\._1.*unit/);
+bad(() => api.Data.fromFields({mark: null}), /Data\.fromFields.*argument 1\._1.*missing/);
+bad(() => api.Data.fields({_0: checkedRow._0}), /Data\.fields.*argument 1\._1.*missing/);
+bad(() => api.Counter.fromFields({mark: null, _1: 128}), /Counter\.fromFields.*argument 1\._1.*i8/);
+const eventInput = {sink: null, source: api.stored(null), _2: () => 1};
+bad(() => api.Event.fromFields({...eventInput, sink: 1}), /Event\.fromFields.*argument 1\.sink.*unit/);
+bad(() => api.Event.fromFields({...eventInput, source: {}}), /Event\.fromFields.*argument 1\.source.*Source/);
+bad(() => api.Event.fields(api.Event.fromFields({...eventInput, source: api.stored(1)})),
+    /Event\.fields.*result\.source.*unit/);
+const savedEvent = api.Event.fields(api.Event.fromFields(eventInput));
+bad(() => savedEvent._2(null), /Event\.fromFields.*argument 1\._2.*callback.*result.*unit/);
+bad(() => savedEvent._2(1), /Event\.fields.*result\._2.*callback.*argument 1.*unit/);
+
+const peerRow = create({api: owner}).peer.Row;
+const peerInput = {mark: {_0: null, _1: null}, _1: null};
+if (peerRow.fields(peerRow.fromFields(peerInput)).mark._0 !== null) throw new Error("wrong peer payload");
+bad(() => peerRow.fromFields({...peerInput, mark: null}), /peer\.Row\.fromFields.*argument 1\.mark.*missing/);
 
 console.log("checked");

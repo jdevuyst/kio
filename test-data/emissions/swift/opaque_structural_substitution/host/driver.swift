@@ -53,9 +53,9 @@ final class Host: OpaqueSubstitutionHost {
 let host = Host()
 let pkg = OpaqueSubstitution.create(host: host)
 let direct: Api.Box<Product<Int32, Bool>> =
-    .init(HostBox(Product<Int32, Bool>(_0: 173, _1: true)))
+    .init(HostBox(Product<Int32, Bool>(head: 173, tail: true)))
 let relayed: Api.Box<Product<Int32, Bool>> =
-    .init(HostBox(Product<Int32, Bool>(_0: 291, _1: false)))
+    .init(HostBox(Product<Int32, Bool>(head: 291, tail: false)))
 
 precondition(pkg.api.direct(direct) == 173)
 precondition(pkg.api.throughRelay(relayed) == 291)
@@ -66,7 +66,7 @@ precondition(host.consumed[1].0 == 291 && !host.consumed[1].1)
 
 let product: Api.Box<Product<Int32, Bool>> = pkg.api.productOutput(413, true)
 let productValue = product.value(as: HostBox<Product<Int32, Bool>>.self).payload
-precondition(productValue._0 == 413 && productValue._1)
+precondition(productValue.head == 413 && productValue.tail)
 
 // The unselected alternative has no payload from which its native type could
 // be guessed. Both exact host-owned boxes must still contain the right sum.
@@ -81,19 +81,19 @@ case ._0(let value): precondition(value == 619)
 case ._1: preconditionFailure("wrong String sum branch")
 }
 
-let boxedReader = pkg.api.capturedReader(Product(_0: Int32(723), _1: false))
+let boxedReader = pkg.api.capturedReader(Product(head: Int32(723), tail: false))
 let nativeReader = boxedReader.value(as: HostBox<OpaqueSubstitution.Package<Host>.Api.UnpackReaderResult>.self).payload
 let reader = pkg.api.unpackReader(boxedReader)
 precondition(host.typeStages == 0 && host.valueStages == 0)
 let first = nativeReader.specialize(asKioType: Int32.self)
 precondition(host.typeStages == 1 && host.valueStages == 0)
 let firstResult = first(1)
-precondition(firstResult._0 == 723 && !firstResult._1)
+precondition(firstResult.head == 723 && !firstResult.tail)
 precondition(host.typeStages == 1 && host.valueStages == 1)
 let second = reader.specialize(asKioType: Bool.self)
 precondition(host.typeStages == 2 && host.valueStages == 1)
 let secondResult = second(true)
-precondition(secondResult._0 == 723 && !secondResult._1)
+precondition(secondResult.head == 723 && !secondResult.tail)
 precondition(host.typeStages == 2 && host.valueStages == 2)
 precondition(host.packCalls == 4 && host.unboxCalls == 3)
 print("opaque structural substitution ok")

@@ -9,3 +9,8 @@ pub fn ready() { first() }
 host fn echo[T](packet: T, record: T) -> T;
 
 pub fn echoed[T](packet: T, record: T) -> T { echo(packet, record) }
+
+pub fn choose[T](protected: T, protected_: T, _unused: T, p2: T, java: T) -> T {
+  let _ = (protected_, p2, java);
+  protected;
+}

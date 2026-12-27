@@ -3,7 +3,7 @@
 Per-backend test runners that drive the golden corpus through emitted artifacts.
 
 - `kio-test-runner-js` — evaluates JS package modules (`*.js`) under rquickjs (an embedded QuickJS engine).
-- `kio-test-runner-ts` — evaluates the TypeScript backend's package module. `kio build ts` writes the JS backend's `<pkg>.js` byte-identical (`specs/backends/ts.md` § Output layout) plus a `<pkg>.d.ts` typed-skin sidecar; this runner runs the `<pkg>.js` (the `.d.ts` is type-checked separately by `tsc --strict --noEmit` in CI, never by the runner). It therefore runs exactly the same artifact, the same way, as `kio-test-runner-js`, sharing the entire JS execution engine in [`src/shared/js_exec.rs`](src/shared/js_exec.rs) — the host-record builders, native callables, protocol drivers, and exact `<namespace>.js` loading.
+- `kio-test-runner-ts` — evaluates the TypeScript backend's package module. `kio build ts` writes the JS backend's `<ns>.js` byte-identical (`specs/backends/ts.md` § Output layout) plus a `<ns>.d.ts` typed-skin sidecar; this runner runs the `<ns>.js` (the `.d.ts` is type-checked separately by `tsc --strict --noEmit` in CI, never by the runner). It therefore runs exactly the same artifact, the same way, as `kio-test-runner-js`, sharing the entire JS execution engine in [`src/shared/js_exec.rs`](src/shared/js_exec.rs) — the host-record builders, native callables, protocol drivers, and exact `<namespace>.js` loading.
 - `kio-test-runner-python` — imports the Python backend's `src/<ns>/__init__.py` module (under the package namespace) with a synthesized protocol host object, instantiates it through its `create` factory, and invokes the selected export driver. Structural products use binary `left` / `right` dictionaries; sums use `tag` / `value` dictionaries, with longer shapes nested on the right. Newtypes stay sealed and are accessed only through public constructor/projector members. Newly authored callbacks are ordinary Python callables; first-class type binders advance one at a time through `advance()`, with authored stages lifted by `kio_lift_stage`. A first-class function takes one semantic domain, including `None` for Unit; named declaration grouping is unchanged.
 - `kio-test-runner-java` — compiles the Java backend's emitted typed facade with a synthesized typed `Driver.java` (a `StubHost` implementing the emitted `<Handle>Host`), then runs the driver under the Java VM.
 - `kio-test-runner-rust` — compiles and runs the emitted Cargo crate via direct `rustc` invocations.
@@ -141,8 +141,9 @@ Kio-authored interpreter.
 The principal **testapi-conformed** protocol families re-root the complete
 test-facing surface under the fixed `testapi` namespace (see
 [§ The namespaced host boundary](#the-namespaced-host-boundary--the-testapi-namespace)).
-The table describes the family contracts; narrower cases select one of the
-sharpened exact variants in the protocol registry.
+The tables describe protocol families. For a narrower variant, look up its
+name in [`protocol.rs`](src/shared/protocol.rs) and follow `RunnerProtocol::parse`
+to the variant's `contract` arm for the exact bindings and driver.
 
 | Protocol family | exact host contract |
 | --- | --- |
@@ -310,10 +311,12 @@ explicit host aliases are shown in their emitted spelling.
 | `export-module-roundtrip` | Functions exposed from semantic module `testapi/api`, reached through each backend's published facade selectors. |
 | `export-multi-label-roundtrip` | Label-generated newtypes across product, function, and nominal member boundaries. The driver calls `say({A: 42, B: "shown\n"})`, round-trips `{A: 88, B: "99"}` through `echo_pair` and prints both projected slots, then constructs `A.mk(111)`, passes it through `echo_a`, projects it with `A.get`, and prints `111`. Python instead places sealed `A.mk` / `B.mk` values in a binary `left` / `right` product and reads their payloads through `A.get` / `B.get`. |
 | `export-poly-roundtrip` | Polymorphic exported functions at several concrete instantiations. |
+| `type-only-stage-trace` | The guest calls the `observe` and `consume` Unit effects in `testapi/main`. The trace records type-only and structural value stages without a host scalar type. |
 | `export-type-only-roundtrip` | Hosts specialize type-only identity factories and call their returned monomorphic and polymorphic values at string and integer types. A same-Kio-type ordinary identity and explicit Unit controls preserve the declaration-head/returned-value distinction; fixed `observe` / `consume` effects pin execution order, including phantom type-only and Unit bodies. Testapi-conformed in `testapi/main`; no host types. Cross-backend: js / ts / python / java / rust / go / swift / haskell, plus the canonical direct Kio' JS control. No dynamic-loader adapter. |
 | `export-poly-callback-roundtrip` | A host closure crossing into a polymorphic export typed by the export's own type parameters (golden `ffi_export_poly_callback`): `apply_via[K][R](f: K -> R, x: K) -> R` in `testapi/main`, threading the closure through an internal generic call — the same export shape `exec_host_closure_type_param_leg` declares, exercised from the host side. The driver calls it at two concrete instantiations (a string transform printing `via: apply`, an integer step printing `15`), so a boundary wrapper that fails to convert the erased argument to `K` before invoking the host closure (or to re-erase the `R` result) fails at runtime. Empty env (no host items — the signature reaches only type parameters). Cross-backend: js / ts / python / java / rust / go / swift / haskell. |
 | `export-structural-roundtrip` | Exported structural values built only through emitted `exp::...` FFI aliases / pattern synonyms: `pair_swap((I32 & String)) -> (String & I32)`, `dispatch_left((I32 \| String)) -> String` on both sum arms, `rotate` over a 12-slot product, and `echo_sum` / `classify` roundtripping and observing every payload in a 10-arm sum, including integers beyond JS Number precision and both Boolean values. Chooser exports also return early/middle/late sum arms that the driver feeds back into `classify`. |
 | `export-scalar-roundtrip` | Native-value assertions on direct I128, U128, F32, and F64 export arguments and returns. The integers exceed 64 bits; finite fractional floats include an F64 value that cannot roundtrip through F32. |
+| `same-leaf-host-literal-roles` | The driver calls `main.main` with `left.Shared` backed by I64 and `right.Shared` by I32. The declaring module selects the fixture even though the type names match. |
 | `numeric-literal-values` | Literal exports at all ten integer widths and F32/F64: integer bounds, decimal spelling, signed zero, width-specific rounding, subnormals, finite maxima, and underflow. Native float bit assertions share fixed IEEE expectations; JS/Python F32 assertions observe the exact widened carrier without rounding the returned value. All eight native backends; the integer decimal companion uses the existing dynamic-Prime formatter protocol. |
 | `export-host-owned-roundtrip` | Roleless `Token` and parameterized host-owned `Box[T]` cross exported identity functions. The host observes two token payloads and box payloads at I32 and String through its selected representation and the published host-type carriers. No object-identity guarantee is assumed. |
 | `same-artifact-exchange` | One loaded artifact creates two packages with distinct host records of the same native host type. Both directions exchange a private nominal value directly and through a host-owned generic box, an existential package, and a boxed callback. Recipient effects precede the callback's captured origin effects. The fixed host inventory is `testapi.Number` (I32), opaque `testapi.Box[T]`, and `testapi/api` functions `pack`, `unpack`, and `mark`. It does not access private constructors or projectors, and is not supported by the dynamic-Prime runner. |
@@ -349,6 +352,7 @@ explicit host aliases are shown in their emitted spelling.
 | `host-generic-type-roundtrip` | A polymorphic host-owned type `Box[T]` with `box_make` / `box_get`. Testapi-conformed: `Box` at the `testapi` root, the helpers in `testapi/arith`. |
 | `host-generic-type-macro-roundtrip` | The same `Box[T]` host functions and main driver as `host-generic-type-roundtrip`, with the additional standard `Bool` / `I32` / `Int` / `String` bindings in `macros/testapi` for packages using macros. |
 | `host-rankn-roundtrip` | A rank-n exported function value (`apply_poly`) crossing into a host call. Native-HKT hosts retain the first-class type-application stage; the Haskell runner visibly applies `Text`, sequences the resulting action, and invokes the returned function. Erased backends retain no runtime type argument. Testapi-conformed: `apply_poly` in `testapi/arith`, exported `main` in `testapi/main`. |
+| `host-structural-macro-roundtrip` | The `host-structural-roundtrip` bindings plus `Bool`, `I32`, `Int` and `String` in `macros/testapi`. |
 | `host-structural-roundtrip` | Direct host product returns (`make_pair`) — the host function value structural-return case. Testapi-conformed: `make_pair` in `testapi/arith`, `sum_to_string` in `testapi/fmt`, exported `main` in `testapi/main`. |
 | `host-type-roundtrip` | Exact declaration binding plus an opaque `Token`: `I32` and `Count` deliberately select distinct public host types backed by the same native i32 fixture, `String` selects a third type, and `make_token` / `token_value` preserve the roleless declaration. Testapi-conformed: the types live at the `testapi` root and helpers in `testapi/{arith,fmt,opaque}`. |
 | `host-functor-dict-roundtrip` | `testapi/arith` declares two host identity functions, `round_functor(Functor[Box]) -> Functor[Box]` and `round_monad(Monad[Box]) -> Monad[Box]`. Exported `testapi/main.main` passes each dictionary through the host and invokes the returned dictionary to map or bind a boxed string. Haskell carries the qualified rank-N Kio dictionary types. Cross-backend: js / ts / python / java / rust / go / swift / haskell. |
@@ -359,7 +363,10 @@ explicit host aliases are shown in their emitted spelling.
 
 ## The namespaced host boundary — the `testapi` namespace
 
-The host boundary is **module-namespaced**: the emitted Rust trait normally names each host item `<module-with-slashes-as-underscores>__<leaf>` (`testapi_io__print`). A source module containing `_` uses the Rust backend's reserved injective spelling instead (`__kio_host_`, with `_` → `_u` and `/` → `_s`). Associated types use the same rule. The JS package instead looks each item up at `__host__.<MODULE_NS>.<leaf>` (nested by the module's JS namespace). The runner must emit a matching `impl Host` / host record, so it needs the **declaring module** of every protocol host item.
+Two source modules can declare the same host function name. The host
+implements each function under its own module path. For example, a Rust
+host implements `print` on `host::testapi::io::Host`. The JS host supplies
+`host.testapi.io.print` and `host.testapi.arith.addI32` on nested objects.
 
 The declaring module is **carried by each exact protocol binding**, never
 carried by a case-specific `run.args` flag, read from `.kio` source, inferred
@@ -378,10 +385,6 @@ and the runner reconstructs that namespacing from the protocol alone:
   items (roundtrip goldens) live under `testapi/…` (e.g. an exported type in
   `testapi/types`). Each runner renders those semantic identities using its
   backend's published module and type selectors.
-
-Each backend encodes those exact identities according to its published naming
-rules. The JS record, for example, nests a leaf under the declaring module's
-public module key (`testapi_io`, `testapi_arith`, …).
 
 `testapi` is a test-corpus convention, not a language concept;
 [`RunnerProtocol::is_testapi`](src/shared/protocol.rs) marks the conformed
@@ -404,13 +407,13 @@ Prime adapter returns an interpreted host-function value with one zero-slot
 application stage. JS, TS, Python, Java, Rust, Go, Swift, Haskell, direct Prime,
 and dynamic Prime all execute the same protocol.
 
-## How the Rust runner composes `impl Host`
+## How the Rust runner implements the host traits
 
 The Rust runner starts with the selected protocol's complete exact API.
 
 1. **Protocol projection.** `host_api_for_protocol` renders every exact host
-   type and function binding into the corresponding Rust associated type or
-   trait method. Each protocol host-type binding selects the runner fixture:
+   type and function binding into an associated type or method on the
+   declaring module’s `Host` trait. Each protocol host-type binding selects the runner fixture:
    ordinary role fixtures use convenient canonical primitives, while an exact
    selected-role fixture may use a distinct wrapper to prove that the public
    host contract preserves the host's choice. Production hosts remain free to
@@ -440,6 +443,9 @@ the golden's source can use it without writing host glue. `HostFnBodyKind` in
 truth. [`CanonicalKind`](src/shared/canonical.rs) is only shared rendering
 vocabulary used by typed-native adapters; names and emitted signatures never
 select behavior. The index below documents those shared rendering shapes.
+The signatures omit the common `host` prefix. The scalar functions share
+an opaque `host type Scalar;` in the dynamic loader. JS uses tagged objects
+and Rust uses the `__Scalar` enum.
 
 | Canonical kind | Signature (as written in the host) | Behavior |
 | --- | --- | --- |
@@ -462,7 +468,10 @@ select behavior. The index below documents those shared rendering shapes.
 | `Cmp` | `fn <cmp>_<kind>(a: <Kind>, b: <Kind>) -> Bool;` | Fixed-width integer comparison — `cmp` in `eq`/`lt`/`leq`/`le`/`gt`/`geq`/`ge`. |
 | `Array` | `type Array[T];` plus the canonical `array_*` primitive bodies. | Polymorphic mutable array. JS backs the type with a plain `Array`; Rust backs it with an `Rc<RefCell<Vec<T>>>` wrapper (`__ArrayCell<T>`) whose `PartialEq` is `Rc::ptr_eq` — reference-identity equality matches JS's default. Each exact protocol lists the array primitives it supplies. Negative sizes and out-of-bounds indices fail loudly. |
 | `FloatArith` | `fn <op>_<kind>(a: <Kind>, b: <Kind>) -> <Kind>;` for a float kind (`f32` / `f64`). | The four IEEE-754 binary ops (`add` / `sub` / `mul` / `div`) applied directly — no width wrap. `mod` is excluded because `%` semantics differ across hosts. |
-| `MakeScalar` / `ScalarOf` / `ScalarAs` / `ScalarIsTrue` | `type Scalar;` plus `make_scalar(Str, Str) -> Scalar`, `scalar_of_<kind>(<Kind>) -> Scalar`, `scalar_as_<kind>(Scalar) -> . \| <Kind>`, `scalar_is_true(Scalar) -> Bool`. | `dyn_load_prime`'s opaque host scalar. JS backs `Scalar` with a tagged `{k, v}` object; Rust backs it with a tagged `__Scalar` enum (`Clone + PartialEq`). For interpreter literals, the selected protocol maps the exact qualified host-type identity to its `HostTypeFixture`; `make_scalar` parses using that fixture's full `RoleFixture` vocabulary. A Kio role admits literal syntax but does not choose the native representation. |
+| `MakeScalar` | `fn make_scalar(text: Str, representation: Str) -> Scalar;` | Parse a literal according to the native fixture selected by its qualified host type. |
+| `ScalarOf` | `fn scalar_of_<kind>(v: <Kind>) -> Scalar;` | Wrap a native value as a tagged scalar. |
+| `ScalarAs` | `fn scalar_as_<kind>(s: Scalar) -> . \| <Kind>;` | Project the requested kind or return Unit on a tag mismatch. |
+| `ScalarIsTrue` | `fn scalar_is_true(s: Scalar) -> Bool;` | Test a Boolean scalar for the interpreter's conditional. |
 | `Custom` | One of the closed protocol-specific `HostFnBodyKind` variants without a shared canonical renderer. | Every adapter handles each variant explicitly. Adding a new protocol-specific body makes the exhaustive adapter matches fail to compile until it is implemented. |
 
 `role(R)` host types (`type String role(str);`, `type Int role(i32);`, …) remain exact host-selected types. The Rust and Haskell runners choose convenient canonical fixture types for their emitted exact associated members/families; production hosts may choose different types satisfying the backend contract. Roles are not host functions and add no runner-provided host record keys.

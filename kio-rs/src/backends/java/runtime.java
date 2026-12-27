@@ -3,6 +3,15 @@
     Object call(Object... args);
   }
 
+  // The checked package and its generated facade agree on the type of
+  // each export result, host argument and declaration-specific role value.
+  // The interpreter preserves that value but Object erases its type index.
+  static <T> T boundaryValue(Object value) {
+    @SuppressWarnings("unchecked")
+    T indexed = (T) value;
+    return indexed;
+  }
+
   interface StageFactory {
     Object create(java.util.function.Supplier<Object> body);
     Object advance(Object value);

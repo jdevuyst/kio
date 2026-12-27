@@ -1,0 +1,9 @@
+mod api;
+
+import __intrinsics__;
+
+host fn stop() -> !;
+
+pub fn stop_now() { __absurd__[.](stop()) }
+
+pub fn impossible(value: !) { __absurd__[.](value) }

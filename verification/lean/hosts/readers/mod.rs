@@ -18,6 +18,17 @@ pub(super) fn require(ok: bool, why: impl Into<String>) -> Result {
     if ok { Ok(()) } else { Err(why.into().into()) }
 }
 
+// Lean reads decimal naturals. Preserve the exact spelling of numbered
+// names and reject host integer syntax such as Go and Java octal literals.
+pub(super) fn decimal(token: &str) -> Result<usize> {
+    let value = token.parse::<usize>()?;
+    require(
+        token == value.to_string(),
+        format!("expected decimal index, found {token:?}"),
+    )?;
+    Ok(value)
+}
+
 // The projection and dispatch controls re-read the same declarations with
 // one statement changed. Reuse the compiled patterns across those reads.
 // Every result, including duplicate detection, comes from the current text.
@@ -192,21 +203,23 @@ impl Files {
             "java/probe/KioRuntime.java",
             "haskell/probe.cabal",
             "haskell/Probe.hs",
+            "haskell/Probe/Interface.hs",
             "haskell/Probe/Internal/Core.hs",
+            "haskell/Probe/Internal/Types.hs",
             "haskell/Probe/Modules/Api.hs",
             "go/go.mod",
             "go/pkg.go",
             "swift/Package.swift",
-            "swift/pkg.swift",
+            "swift/API.swift",
+            "swift/HostRequirements.swift",
+            "swift/Values.swift",
+            "swift/Implementation.swift",
+            "swift/KioRuntime.swift",
             "rust/Cargo.toml",
             "rust/src/lib.rs",
             "rust-shared/Cargo.toml",
             "rust-shared/src/lib.rs",
-            "swift/ffi.swift",
         ] {
-            if file == "swift/ffi.swift" && !out.join(file).exists() {
-                continue;
-            }
             files.insert(
                 file.to_owned(),
                 read(out.join(file)).map_err(|e| format!("{file}: {e}"))?,
@@ -248,21 +261,85 @@ pub(super) struct Entries<'a> {
     pub java: Serialized,
     pub go: &'a str,
     pub rust: [(&'static str, &'a str, bool); 2],
+    pub swift_api: &'a str,
     pub swift: &'a str,
     pub api: &'a str,
     pub core: &'a str,
+}
+
+// Follow the public Swift call into the instance. Checking the two bodies
+// independently would miss a redirected method or reordered value arguments.
+pub(super) fn swift_call<'a>(
+    api: &str,
+    instance: &'a str,
+    name: &str,
+    formals: &str,
+    params: &str,
+    ret: &str,
+) -> Result<&'a str> {
+    let method = format!("__kio_call__kio_mod_api_{name}");
+    let mut arguments = params
+        .split(", ")
+        .map(|param| {
+            param
+                .strip_prefix("_ ")
+                .and_then(|binding| binding.split_once(": "))
+                .map(|(arg, _)| arg.to_owned())
+                .ok_or("swift parameter")
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut inputs = params.to_owned();
+    for ty in formals.split(", ") {
+        arguments.push(format!("{ty}.self"));
+        inputs.push_str(&format!(", _: {ty}.Type"));
+    }
+    construction(
+        api,
+        "swift forwarding",
+        &[&[
+            &format!("public func {name}<{formals}>({params}) -> {ret} {{"),
+            &format!(
+                "return self.__kio_instance.{method}({})",
+                arguments.join(", ")
+            ),
+            "}",
+        ]],
+    )?;
+    let signature = format!("func {method}<{formals}>({inputs}) -> {ret}");
+    let [call] = one(
+        instance,
+        &format!(r"^\t{} \{{\n\t\t(.*)\n\t\}}$", escape(&signature)),
+    )?;
+    Ok(call)
 }
 
 fn haskell<'a>(files: &'a Files, names: &[String]) -> Result<(&'a str, &'a str)> {
     let cabal = files.get("haskell/probe.cabal");
     let [public] = one(cabal, r"^  exposed-modules: (.+)$")?;
     let [private] = one(cabal, r"^  other-modules: (.+)$")?;
+    let public = public.split(", ").collect::<BTreeSet<_>>();
+    let private = private.split(", ").collect::<BTreeSet<_>>();
     require(
-        ["Probe", "Probe.Modules.Api"]
-            .iter()
-            .all(|&m| public.split(", ").any(|v| v == m))
-            && private.split(", ").any(|v| v == "Probe.Internal.Core"),
+        public.is_disjoint(&private)
+            && ["Probe", "Probe.Interface", "Probe.Modules.Api"]
+                .iter()
+                .all(|m| public.contains(m))
+            && ["Probe.Internal.Core", "Probe.Internal.Types"]
+                .iter()
+                .all(|m| private.contains(m)),
         "haskell exposure",
+    )?;
+    construction(
+        files.get("haskell/Probe/Interface.hs"),
+        "haskell interface",
+        &[
+            &["module Probe.Interface (Package, HostTypes, Product, Sum) where"],
+            &[
+                "import qualified Probe.Internal.Core as Core",
+                "type Package h m = Core.Package h m",
+                "type HostTypes h = (() :: Probe.KioStandardDataKind.Constraint)",
+            ],
+        ],
     )?;
     construction(
         files.get("haskell/Probe.hs"),
@@ -271,10 +348,11 @@ fn haskell<'a>(files: &'a Files, names: &[String]) -> Result<(&'a str, &'a str)>
             &[
                 "module Probe (Package, HostTypes, create) where",
                 "import qualified Probe.Internal.Core as Core",
+                "import Probe.Interface (Package, HostTypes)",
             ],
             &[
                 "create :: (Monad m) => h -> Package h m",
-                "create h = Core.createProbe Core.ProbeHost {  }",
+                "create _ = Core.createProbe Core.ProbeHost {  }",
             ],
         ],
     )?;
@@ -288,7 +366,14 @@ fn haskell<'a>(files: &'a Files, names: &[String]) -> Result<(&'a str, &'a str)>
             .collect::<Vec<_>>(),
         "haskell exports",
     )?;
-    one::<0>(api, r"^import qualified Probe\.Internal\.Core as Core$")?;
+    construction(
+        api,
+        "haskell api imports",
+        &[&[
+            "import qualified Probe.Interface as Root",
+            "import qualified Probe.Internal.Core as Core",
+        ]],
+    )?;
     let core = files.get("haskell/Probe/Internal/Core.hs");
     let [listing] = one(
         core,
@@ -298,7 +383,40 @@ fn haskell<'a>(files: &'a Files, names: &[String]) -> Result<(&'a str, &'a str)>
     construction(
         core,
         "haskell package",
-        &[&["createProbe h = Package { pkgHost = h }"]],
+        &[&[
+            "createProbe :: forall h m. (ProbeHostTypes h, Monad m) => ProbeHost h m -> Package h m",
+            "createProbe h = Package { pkgHost = h }",
+        ]],
+    )?;
+    // The probes require no host operations. The private instance supplies
+    // createProbe's constraint and the imported equations force all inputs,
+    // including the ones a projection does not return.
+    construction(
+        core,
+        "haskell runtime import",
+        &[&["import Probe.Internal.Types"]],
+    )?;
+    let types = files.get("haskell/Probe/Internal/Types.hs");
+    construction(
+        types,
+        "haskell host instance",
+        &[
+            &["module Probe.Internal.Types where"],
+            &["class ProbeHostTypes (h :: Probe.KioStandardDataKind.Type) where"],
+            &["instance ProbeHostTypes h where"],
+        ],
+    )?;
+    construction(
+        types,
+        "haskell demand",
+        &[&[
+            "kioBind :: forall a m b. Monad m => m a -> (a -> m b) -> m b",
+            "kioBind = (>>=)",
+            "kioEval :: forall a m b. Monad m => a -> (a -> m b) -> m b",
+            r"kioEval value next = pure () >>= \() -> seq @a value (next value)",
+            "kioPure :: forall a m. Monad m => a -> m a",
+            "kioPure value = kioEval @a value (pure @m @a)",
+        ]],
     )?;
     for f in names {
         one::<0>(listing, &format!("^  [,(] export__api__{f}$"))?;
@@ -388,34 +506,57 @@ pub(super) fn entries<'a>(
         r#"\.target\(name: "Probe", path: "\.", sources: (\[.*\])\)"#,
     )?;
     let sources: Vec<String> = serde_json::from_str(list)?;
-    require(
-        sources.iter().any(|s| s == "pkg.swift")
-            && (!structural
-                || sources.iter().any(|s| s == "ffi.swift")
-                    && files.0.contains_key("swift/ffi.swift")),
-        "swift source",
-    )?;
-    let swift = files.get("swift/pkg.swift");
-    one::<0>(swift, r"^\s*public let api: Api$")?;
+    for file in [
+        "API.swift",
+        "HostRequirements.swift",
+        "Values.swift",
+        "Implementation.swift",
+        "KioRuntime.swift",
+    ] {
+        require(
+            sources.iter().filter(|s| *s == file).count() == 1,
+            "swift source",
+        )?;
+    }
+    let swift_api = files.get("swift/API.swift");
+    let swift = files.get("swift/Implementation.swift");
+    one::<0>(swift_api, r"^\s*public let api: Api$")?;
+    methods(swift_api, r"^\t\tpublic func (\w+)", names, "swift")?;
     construction(
-        swift,
+        swift_api,
         "swift package",
         &[
             &[
                 "public func create<H: ProbeHost>(host: H) -> Package<H> {",
-                "return Package<H>(host: host)",
+                "return Package<H>(__KioInstance(host: host))",
                 "}",
             ],
             &[
-                "init(host: H) {",
-                "self.__kio_host = host",
-                "self.api = Api()",
-                "self.api.__kio_pkg = self",
+                "init(_ instance: __KioInstance<H>) {",
+                "self.__kio_instance = instance",
+                "self.api = Api(instance)",
+                "}",
+            ],
+            &[
+                "public final class Api {",
+                "private let __kio_instance: __KioInstance<H>",
+                "init(_ instance: __KioInstance<H>) {",
+                "self.__kio_instance = instance",
                 "}",
             ],
         ],
     )?;
-    methods(swift, r"^\tpublic func (\w+)", names, "swift")?;
+    construction(
+        swift,
+        "swift instance",
+        &[&[
+            "final class __KioInstance<H: ProbeHost> {",
+            "let __kio_host: H",
+            "init(host: H) {",
+            "self.__kio_host = host",
+            "}",
+        ]],
+    )?;
     let rust = ["rust", "rust-shared"].map(|target| {
         (
             target,
@@ -473,6 +614,7 @@ pub(super) fn entries<'a>(
         java,
         go,
         rust,
+        swift_api,
         swift,
         api,
         core,

@@ -107,6 +107,10 @@ so its Maven repository paths remain portable. An explicit device name
 for the artifact ID produces a warning about repository installation.
 The version is `0.0.0` and the compiler release is the resolved baseline.
 The Maven compiler retains callable parameter names in class metadata.
+After Java word casing, legal source parameter names take priority over
+escaped names. A keyword, a name that would hide a required qualifier or a
+duplicate takes a trailing underscore, repeated as needed. A parameter
+without a usable source spelling takes a collision-free positional name.
 The Maven source set includes the namespace directory only.
 If its first namespace segment is `target` ignoring ASCII case, Maven uses `.kio-maven/` as its
 build directory to keep `mvn clean` from deleting generated source; otherwise
@@ -226,6 +230,13 @@ and adding an unrelated declaration cannot rename or rebind an existing
 carrier.
 
 ### Doc comments
+
+The handle's Javadoc points to the applicable factory and the module fields
+that lead to exported methods. Its public API precedes the embedded program
+data. The host interface identifies the required type choices, provider
+getters and corresponding provider interfaces. A host-free package points
+callers to `create()`. Method documentation explains escaped parameter
+names and how to read or construct a result with more than two fields.
 
 The [shared documentation contract](README.md#doc-comments-on-the-emitted-surface)
 uses Javadoc on exported methods, host-interface methods, and minted
@@ -427,6 +438,24 @@ as well as at the public boundary:
 - A **product** `A & B` is `Shapes.Product<A, B>`, a record with `left()`
   and `right()` accessors. A longer right-associated product uses nested
   binary products; an explicitly left-nested product retains that nesting.
+
+  Each [right-spine width](README.md#the-right-spine-walk) `N` above two in
+  a public product or product alias supplies a static `Product.asTupleN(value)`
+  and a nested `Product.TupleN` record. For example, `Product.asTuple3`
+  accepts `Product<A, Product<B, C>>`. Its record has typed accessors
+  `item1()`, `item2()` and `item3()`. A product in the first slot or
+  the remaining tail stays intact. Nominal fields keep their exact carriers.
+  The static `Product.of(a, b, c)` factory returns the canonical product.
+  Separate declaration parameters alone do not add product operations.
+
+  Each record has one component per field up to the 254-reference
+  constructor limit. Wider records have 253 individual components and
+  the remaining product as `rest`, with typed `itemN()` accessors for
+  every remaining position. A static factory takes up to 255 references.
+  All widths above 255 share the 255-argument overload and pass the
+  remaining product as the final argument. A live width keeps any
+  shared factory live.
+
   A public product alias with at least one named component on its right
   spine owns a view under its source module in `Shapes`. For example, `Contact.of(name, email)` returns the exact canonical
   product, and `new Contact<>(product).email()` reads a named field. Direct factory parameters use the same Java names as their field accessors, in source order. Each

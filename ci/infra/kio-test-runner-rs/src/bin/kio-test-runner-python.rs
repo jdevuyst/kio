@@ -145,7 +145,9 @@ fn host_paths(host: &HostApi) -> std::collections::BTreeMap<(String, String), (S
 }
 
 const USAGE: &str = "\
-Usage: kio-test-runner-python [--protocol <name>] <output-dir>
+Usage: kio-test-runner-python --package-name <name> [options] <output-dir>
+       kio-test-runner-python --protocol coexist --package-name <first>
+           --package-name <second> [options] <first-dir> <second-dir>
 
 Import and run the Python module emitted by `kio build python`.
 
@@ -2186,12 +2188,22 @@ mod tests {
             ("api/users", "echo"),
             ("api", "from"),
             ("api", "from_"),
+            ("foo/bar", "echo"),
+            ("foo_bar", "echo"),
         ] {
             let mut item = template.clone();
             item.identity = host_api::HostItemIdentity::new(module, leaf);
             host.functions.push(item);
         }
         let paths = host_paths(&host);
+        assert_eq!(
+            paths[&("foo/bar".into(), "echo".into())],
+            ("foo.bar".into(), "echo".into())
+        );
+        assert_eq!(
+            paths[&("foo_bar".into(), "echo".into())],
+            ("foo_bar".into(), "echo".into())
+        );
         assert_eq!(
             paths[&("api".into(), "users".into())],
             ("api".into(), "users_".into())

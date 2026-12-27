@@ -33,7 +33,7 @@ struct PickFirst<Outer>: Api.FirstStageNextImplementation {
     typealias Outer1 = Outer
 
     func specialize<T>(_: T.Type) -> (Product<Outer, T>) -> Outer {
-        { $0._0 }
+        { $0.head }
     }
 }
 
@@ -43,7 +43,7 @@ struct ArchivedCallback: Archive.ArchivedIdentityImplementation {
     typealias H = App
     typealias Outer0 = KioUnit
 
-    func specialize<T>(_: T.Type) -> (Product<KioUnit, T>) -> T { { $0._1 } }
+    func specialize<T>(_: T.Type) -> (Product<KioUnit, T>) -> T { { $0.tail } }
 }
 
 struct ArchivedProvider: CallbackProbeCapabilities.Archived.Host {
@@ -67,9 +67,9 @@ let independent = Api.ApplyCallback(InlineCallback())
 let inline: Api.ApplyResult = package.api.apply(independent)
 precondition(package.api.echo(renamed).specialize(asKioType: Int.self)(31) == 31)
 let archived = Archive.ArchivedIdentity<KioUnit>(ArchivedCallback())
-precondition(retired(ArchivedProvider(), archived).specialize(asKioType: Int.self)(Product(_0: KioUnit(), _1: 53)) == 53)
+precondition(retired(ArchivedProvider(), archived).specialize(asKioType: Int.self)(Product(head: KioUnit(), tail: 53)) == 53)
 let staged = package.api.adopt(Api.FirstStage(FirstStage()))
-precondition(staged.specialize(asKioType: String.self).specialize(asKioType: Int.self)(Product(_0: "first", _1: 71)) == "first")
+precondition(staged.specialize(asKioType: String.self).specialize(asKioType: Int.self)(Product(head: "first", tail: 71)) == "first")
 let echoed: Api.Identity = package.api.echo(inline)
 final class CallbackStorage {
     let callback: Api.Identity

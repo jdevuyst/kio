@@ -1,9 +1,11 @@
 #![allow(deprecated)]
 use callback::ffi::env::contacts::{preserved, preserved_};
-use callback::ffi::exp::contacts::{refill, refill_, relay, relay_};
+use callback::ffi::exp::contacts::{keep, refill, refill_, relay, relay_};
 use callback::shapes::KioUnit;
 
 fn main() {
+    let _: Option<keep::FirstFn<KioUnit>> = None;
+    let _: Option<keep::Pair> = None;
     let _: Option<preserved::ValueFn<KioUnit>> = None;
     let _: Option<preserved_::another::Value> = None;
     let _: Option<relay::ValueFn<KioUnit>> = None;

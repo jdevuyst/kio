@@ -4,11 +4,6 @@
 set -eu
 
 scratch=$PWD
-CABAL_DIR="$scratch/cabal"
-export CABAL_DIR
-unset CABAL_CONFIG
-mkdir -p "$CABAL_DIR"
-printf 'active-repositories: :none\n' > "$CABAL_DIR/config"
 
 cp -R workdir "$scratch/generated-first"
 cp -R workdir "$scratch/source-priority"

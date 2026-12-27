@@ -1,11 +1,16 @@
-sig history v(3);
+sig history v(5);
 
 v(1) {
   nonbreaking {
     add {
       mod api {
+        pub type { As_tuple3: Text { pub mk; pub get } };
+        pub type Ends = Head & Tail;
+        pub type { Head: Text { pub mk; pub get } };
+        pub type Method = As_tuple3 & Tail;
         pub type { Name: Text { pub mk; pub get } };
         pub type Older[T] = T & Name;
+        pub type { Tail: Text { pub mk; pub get } };
         host type Text role(str);
       };
     };
@@ -17,11 +22,34 @@ v(2) {
     add {
       mod api {
         pub type Newer[T] = Name & T;
+        pub type Triple[T] = T & T & T;
       };
       mod other {
         import api { type Text };
         pub type Disjoint[T] = T & Name;
         pub type { Name: Text { pub mk; pub get } };
+      };
+    };
+  };
+}
+
+v(3) {
+  nonbreaking {
+    add {
+      mod api {
+        pub type { Batch[T]: T { pub mk; pub get } };
+        pub type { Label: Text { pub mk; pub get } };
+        pub type Labels[T] = Batch[T & Label];
+      };
+    };
+  };
+}
+
+v(4) {
+  nonbreaking {
+    add {
+      mod api {
+        pub type Tagged[T] = Label & T;
       };
     };
   };

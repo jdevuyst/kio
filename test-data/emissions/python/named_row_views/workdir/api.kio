@@ -46,3 +46,19 @@ pub fn observe_write(value: Write_record) -> Text {
 pub fn hide(value: Text) -> Hidden { Hidden.mk(value) }
 
 pub fn pack_text(value: Text) -> Packed { Packed.mk[Text](value) }
+
+pub fn triple[A][B][C](first_value: A, middle: B, last: C) -> A & B & C {
+  (first_value, middle, last);
+}
+
+pub fn keep_triple[A][B][C](value: A & B & C) -> A & B & C { value }
+
+pub fn as_tuple3[T](value: T) -> T { value }
+
+pub type Reversed[A][B] = B & A;
+
+pub type Group[A][B] = B & Reversed[A][B];
+
+pub fn keep_group[A][B](group: Group[A][B]) -> Group[A][B] { group }
+
+pub fn unbox_group[A][B](stored: Box[Group[A][B]]) -> Group[A][B] { unpack(stored) }

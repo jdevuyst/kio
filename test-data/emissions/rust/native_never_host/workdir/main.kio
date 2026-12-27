@@ -2,10 +2,62 @@ mod main;
 
 import __intrinsics__;
 
+host type Token;
+
 host fn stop() -> !;
+
+host fn before();
+
+host fn discard(first: ., never: !);
+
+host fn cancel(never: !);
+
+host fn grouped(value: . & !);
+
+host fn former(_unit: .)(never: !);
+
+host fn recall(_unit: .)[A](value: A) -> A;
+
+host fn save[A](token: Token)[B](first: A, second: B, never: !);
+
+host fn relay(never: !, callback: . -> .) -> . -> .;
+
+host fn pass[A](value: . | !, token: A, callback: . -> .) -> (. | !) & A & (. -> .);
+
+host fn stop_sum() -> ! | !;
 
 pub fn impossible(value: !) { __absurd__[.](value) }
 
 pub fn stop_now() -> ! { stop() }
+
+pub fn stop_later() -> . -> ! { stop }
+
+pub fn stop_void() { __absurd__[.](stop()) }
+
+pub fn stop_in_pair() -> . & . { (__absurd__[.](stop()), ()) }
+
+pub fn discard_stop() { discard(before(), stop()) }
+
+pub fn discard_later() -> (. & !) -> . { discard }
+
+pub fn discard_using(send: (. & !) -> .) { send(before(), stop()) }
+
+pub fn cancel_later() -> ! -> . { cancel }
+
+pub fn grouped_later() -> (. & !) -> . { grouped }
+
+pub fn former_later() -> ! -> . { former(()) }
+
+pub fn recalled(token: Token) -> Token { recall(())[Token](token) }
+
+pub fn save_later(token: Token) -> (. & . & !) -> . { save[.](token)[.] }
+
+pub fn relay_later() -> (! & (. -> .)) -> . -> . { relay }
+
+pub fn pass_token(value: . | !, token: Token) -> (. | !) & Token & (. -> .) {
+  pass[Token](value, token, before);
+}
+
+pub fn stopped_sum() -> ! | ! { stop_sum() }
 
 pub fn keep(value: . | !) -> . | ! { value }

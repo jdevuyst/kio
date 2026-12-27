@@ -7,7 +7,6 @@ use crate::backends::boundary_facade::{
     checked_epoch_named_row_aliases, checked_epoch_semantic_nominals, plan_checked_epoch_alias,
 };
 use crate::backends::java::callbacks::Inventory;
-use crate::backends::name_candidates::host_labels;
 use crate::backends::value_plan::{ValuePlan, ValueUse};
 use crate::pass::resolve::declaration_by_id;
 use crate::sig::{ContractKind, ContractSide, SignatureEpoch};
@@ -83,7 +82,8 @@ pub(super) fn collect(
     let mut reintroduced_arguments = Vec::new();
     let mut kept = Inventory::default();
     let mut reintroduced = Inventory::default();
-    if let Some(package) = epoch.package {
+    {
+        let package = epoch.package;
         let nominals = checked_epoch_semantic_nominals(epoch, package);
         let aliases = epoch
             .live()
@@ -117,7 +117,7 @@ pub(super) fn collect(
             } else {
                 &mut kept
             };
-            let mut visit = |owner, labels: Vec<Option<&str>>| {
+            let mut visit = |owner| {
                 let site = BoundaryFacadeSiteId::new(parts.clone(), owner)
                     .expect("checked public callable");
                 let checked = checked_epoch_callable_presentation(package, &site, &nominals)?;
@@ -131,50 +131,32 @@ pub(super) fn collect(
                     &checked.plan,
                     &checked.presentation,
                     &checked.nominals,
-                    &labels,
                 )
             };
             match (&entry.kind, entry.side) {
                 (ContractKind::Fn { .. }, ContractSide::Env) => {
-                    visit(
-                        Owner::HostFunction {
-                            name: name.leaf.clone(),
-                        },
-                        host_labels(decl.host_fn().expect("checked host function")),
-                    )?;
+                    visit(Owner::HostFunction {
+                        name: name.leaf.clone(),
+                    })?;
                 }
                 (ContractKind::Fn { .. }, ContractSide::Export) => {
-                    visit(
-                        Owner::ExportedFunction {
-                            name: name.leaf.clone(),
-                        },
-                        decl.fn_def()
-                            .expect("checked exported function")
-                            .sig
-                            .value_param_names()
-                            .map(Some)
-                            .collect(),
-                    )?;
+                    visit(Owner::ExportedFunction {
+                        name: name.leaf.clone(),
+                    })?;
                 }
                 (ContractKind::Newtype { .. }, ContractSide::Export) => {
                     let n = decl.newtype().expect("checked source newtype");
                     if n.constructor.vis.is_exported() {
-                        visit(
-                            Owner::NewtypeConstructor {
-                                newtype: n.name.clone(),
-                                member: n.constructor.name.clone(),
-                            },
-                            vec![],
-                        )?;
+                        visit(Owner::NewtypeConstructor {
+                            newtype: n.name.clone(),
+                            member: n.constructor.name.clone(),
+                        })?;
                     }
                     if n.projector.vis.is_exported() {
-                        visit(
-                            Owner::NewtypeProjector {
-                                newtype: n.name.clone(),
-                                member: n.projector.name.clone(),
-                            },
-                            vec![],
-                        )?;
+                        visit(Owner::NewtypeProjector {
+                            newtype: n.name.clone(),
+                            member: n.projector.name.clone(),
+                        })?;
                     }
                 }
                 (ContractKind::Alias { .. }, ContractSide::Export) => {
@@ -203,13 +185,7 @@ pub(super) fn collect(
         for site in &catalog.sites {
             let presentation = site.metadata.presentation();
             arguments.observe(&site.site, presentation.head_stages());
-            kept.site(
-                &site.site,
-                &site.plan,
-                presentation,
-                &site.nominals,
-                &presentation.helper_parameter_labels(),
-            )?;
+            kept.site(&site.site, &site.plan, presentation, &site.nominals)?;
             for (name, decl) in site.nominals.declarations() {
                 if catalog.retained_public_newtypes.contains_key(name)
                     && let Some(payload) = decl.public_structural_payload()

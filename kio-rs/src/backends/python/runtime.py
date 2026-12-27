@@ -1,3 +1,4 @@
+import inspect as _inspect
 import types
 
 
@@ -160,16 +161,21 @@ class _KioPoly(_KioTypeStage):
     def advance(self):
         return self.__leaf()
 
-class _KioNamedFunction:
-    def __init__(self, arity, invoke, label):
-        self.arity = arity
-        self._invoke = invoke
-        self.label = label
+def _named_function(arity, invoke, label):
+    def call(*args):
+        if len(args) != arity:
+            raise TypeError(f"{label} expected {arity} args, got {len(args)}")
+        return invoke(list(args))
 
-    def __call__(self, *args):
-        if len(args) != self.arity:
-            raise TypeError(f"{self.label} expected {self.arity} args, got {len(args)}")
-        return self._invoke(list(args))
+    call.arity = arity
+    call.label = label
+    return call
+
+
+def _from_tuple(fields, width):
+    if not isinstance(fields, tuple) or len(fields) != width:
+        raise TypeError(f"from_tuple{width} expects a tuple of {width} components")
+    return _product_from_slots(fields)
 
 
 def _call_value(fn, *args):
@@ -394,6 +400,12 @@ class _PackageRuntime:
                 key += owner["newtype"] + "." + owner["member"]
             path = _KIO_RETURN_PATHS[key]
             function = self._direct_callable(site)
+            function.__name__ = path[-1]
+            function.__qualname__ = ".".join(path)
+            function.__signature__ = _inspect.Signature([
+                _inspect.Parameter(name, _inspect.Parameter.POSITIONAL_ONLY)
+                for name in site["parameters"]
+            ])
             if "doc" in site:
                 function.__doc__ = site["doc"]
             _namespace_set(root, path, function)
@@ -486,7 +498,7 @@ class _PackageRuntime:
                     result = payload
             return result
 
-        return _KioNamedFunction(expected, invoke, "public boundary")
+        return _named_function(expected, invoke, "public boundary")
 
     def _existential_projector_result(self, site, use_id, payload):
         use = site["callable"]["facade"]["uses"][use_id]

@@ -1,0 +1,5 @@
+A function with one callback parameter can return an unrelated closure.
+The input has two parameters and the result has one. Both the local and
+the imported factory run once. The result runs twice after the factory
+returns. A forwarding function and an immediately invoked closure keep
+the original two-parameter callback.

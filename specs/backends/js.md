@@ -44,8 +44,8 @@ build {
 
 `kio build js` writes under the `out` directory:
 
-- `<stem>.js` is the package's ES module. Its single named export is
-  `create`. The factory contains the runtime for the whole package.
+- `<stem>.js` is the package's ES module. It exports the `create` factory
+  and [tuple views](#tuple-views) for the product widths the package exposes.
 - `package.json` declares a private local npm package, with ES-module
   type, version `0.0.0`, and an export pointing to `<stem>.js`.
 
@@ -71,9 +71,23 @@ the dependency under an npm alias. See [target naming keys](../package.md#per-ta
 
 The [shared documentation contract](README.md#doc-comments-on-the-emitted-surface) renders
 Markdown JSDoc on exported-function and public-newtype object properties.
-The public factory also describes documented host members, package functions, and newtypes
-under their actual property paths, without requiring an inferred return-record
-type. Erased host types have no JavaScript declaration slot.
+The public factory explains whether to pass a host object and lists every
+required function with its allocated path and parameter names. It includes
+the authored documentation for host members, package functions and newtypes.
+Erased host types have no JavaScript declaration slot.
+
+The factory returns its fresh, null-prototype package object with the
+property structure and function signatures visible to JavaScript editors.
+Named wrappers use the same word-cased parameter labels as the TypeScript
+declarations. Reserve legal labels first. A repeated or restricted label
+takes trailing underscores until free. An anonymous label or one that
+still cannot form a legal wrapper parameter takes `p` and its zero-based
+public position, with underscores appended as needed. Single-argument
+constructors take `payload` and single-argument projectors take `value`.
+Labels do not change call grouping. A package function returning a product
+of width three or more names its `asTupleN` helper in the property JSDoc.
+For a host function returning such a product, the factory's host record
+names the corresponding `fromTupleN` helper.
 
 JSDoc framing writes `*/` as `*\/` and every `@` as `\@`, including in code.
 These visible escapes prevent comment termination and native tags. No
@@ -89,10 +103,9 @@ A host that wants to call into the package performs three steps in order.
 import { create } from './out/js/<stem>.js';
 ```
 
-The `create` factory is synchronous and side-effect-free. Importing the
-module produces no observable effect on the host — no globals are
-written, no I/O runs. The package only comes online when the factory is
-invoked.
+Importing the module writes no globals and performs no I/O. Calling
+`create` synchronously reads the providers and functions from the host
+record. These property reads can invoke host getters.
 
 ### 2. Build the host record
 
@@ -170,9 +183,11 @@ not create a canonical JS-side type object.
 **Construction-time completeness.** The `create` factory looks up
 every declared `host fn` on its module provider using ordinary JavaScript
 property access, including inherited properties. An undefined lookup throws
-`Error("missing host item: <NS>.<name>")`. A present non-callable value raises
-a JavaScript `TypeError` when the package first calls it. The host may supply
-extra properties for forward compatibility.
+`Error("missing host item: <NS>.<name>")`. By default a present
+non-callable value raises a JavaScript `TypeError` when the package first
+calls it. With `runtime_checks host_boundary`, `create` throws a
+`TypeError` immediately if `typeof` the value is not `"function"`.
+The host may supply extra properties for forward compatibility.
 
 **Isolation.** The factory resolves each provider and acquires each declared
 function once during creation. The package keeps those functions and their
@@ -186,27 +201,19 @@ the provider's own state through JavaScript's ordinary `this` rules.
 This section instantiates the cross-backend removal-side idiom in
 [`README.md` § Deprecated host items](README.md#deprecated-host-items) for JS.
 
-The JS backend is **removal-tolerant**, so it re-emits nothing for a removed host
-item. Removing a `host fn` is a compatible env-side change at the language level
-(see [`../versioning.md` § The compatibility
-relation](../versioning.md#the-compatibility-relation)), and on JS it is also
-source-stable with no codegen support: the factory only validates that the
-host fns the *current* package declares are present
-([§ Host record contract](#host-record-contract)), and extra properties on the
-supplied `host` object are tolerated. So a host that still supplies a property
-for a now-removed `host fn` keeps working unchanged — the package simply never
-reads it. Removing a `host type` is likewise a no-op: host types are erased at
-runtime and impose no host-record entry to begin with
-([§ Non-atomic host types](#non-atomic-host-types)).
+The JS backend is **removal-tolerant**. The factory reads only current
+host functions. An existing host can keep supplying a removed function
+without affecting construction or dispatch. Host types impose no runtime
+requirements. Adding a host function requires supplying the new function
+or `create` throws `Error("missing host item: <NS>.<name>")`.
 
-JS remains **addition**-breaking, exactly as the cross-backend idiom notes: a
-new `host fn` adds a construction-time presence check, so a host that doesn't
-supply it makes the factory throw `Error("missing host item: <NS>.<name>")`.
-The contravariant asymmetry — removals tolerated, additions breaking — holds on
-JS as on every backend; only the *removal*-side retention is backend-specific, and
-the Rust backend's `#[deprecated]` re-emit
-([`rust.md` § Deprecated host items](rust.md#deprecated-host-items)) has no JS
-analogue because JS needs none.
+A retained host signature can keep a [tuple view](#tuple-views)
+available. A signature omitted under the
+[incompatible-epoch rule](README.md#incompatible-retained-declaration-epochs)
+does not contribute a width. These helpers use no host functions. When
+only retained signatures use a width, its two helpers carry `@deprecated` JSDoc in both
+the JS module and the [TypeScript declarations](ts.md#tuple-views).
+A live use keeps both helpers current.
 
 ## Boundary semantics
 
@@ -434,6 +441,27 @@ graph. For example, a both-public nonexistential `Root : Hidden[Root]` remains
 a structural wrapper when `Hidden` has a hidden member: its child is an atomic
 handle, so the cycle does not expand structurally.
 
+#### Tuple views
+
+For every product width `N` of at least three exposed by the prepared
+boundary, the ES module exports `asTupleN(value)` and `fromTupleN(fields)`.
+These functions are independent of the package instance. A function
+named `as_tuple3` in module `api` still appears on `pkg.api.asTuple3`.
+
+The width is the length of the [right spine](README.md#the-right-spine-walk)
+of a product value. Count grouped arguments, results, nested function
+domains, public alias bodies and visible newtype payloads, including
+products inside other types. Separate arguments of a named function
+do not by themselves expose a product of that width.
+
+`asTuple3` reads two successive `_0` fields and the remaining `_1` tail
+into a fresh three-element array. In general, `asTupleN` takes exactly
+`N - 1` steps down the right spine. `fromTupleN` accepts an array of
+exactly `N` elements or throws `TypeError`. It builds a fresh binary
+product in the same order. Both operations preserve each component,
+including a left-nested product, newtype wrapper, callback or product
+supplied as the final type argument. Neither operation calls the host.
+
 #### Named product aliases
 
 A public alias in a bridged module whose expanded definition is a product
@@ -566,12 +594,10 @@ First-class polymorphic arguments and results instead retain their explicit
 
 **Type exports.** A `pub` type `Bar` in a bridged module `m` whose target is a
 `newtype` exports the newtype's pub members atomically: members are
-reachable as `pkg.m.Bar.<member>`. A target that
-is an alias has no runtime representation — type aliases erase entirely
-— and surfaces nothing at `pkg.m.Foo`. To expose an alias-shaped surface
-the package either declares a `newtype` and points the package code at that, or
-exposes individual `fn`s that operate on the underlying
-structural type.
+reachable as `pkg.m.Bar.<member>`. An alias has the runtime representation of
+its expansion. [Named product aliases](#named-product-aliases) also
+provide a namespace of field operations. Other aliases introduce no
+property on the package handle.
 
 ### Public newtype namespaces
 
@@ -650,6 +676,13 @@ Given a package `hello` with:
 // hello.pkg.kio
 pkg hello;
 
+build {
+  target js {
+    out "out/js/";
+    baseline es2020;
+  };
+}
+
 bridge {
   hello;
   hello/**;
@@ -673,7 +706,8 @@ import hello {type String; fn print}
 pub fn main() { print("hello\n"[String]) }
 ```
 
-A Node host invokes the package as:
+Run `kio build js` in the package directory. A Node host can then use
+the generated module.
 
 ```js
 import { create } from './out/js/hello.js';
@@ -697,6 +731,13 @@ binary JS objects:
 ```kio
 // pair_swap.pkg.kio
 pkg pair_swap;
+
+build {
+  target js {
+    out "out/js/";
+    baseline es2020;
+  };
+}
 
 bridge {
   pair_swap;

@@ -1216,21 +1216,34 @@ mod tests {
             .expect("emit base Swift facade");
         let extended = crate::backends::swift::emit::lower_package(extended, "Scopecheck")
             .expect("emit extended Swift facade");
+        assert_eq!(base.pkg_swift, extended.pkg_swift);
         assert_eq!(base.host_swift, extended.host_swift);
         assert_eq!(base.ffi_swift, extended.ffi_swift);
 
         // Body-owned newtypes add internal carriers; no existing declaration,
         // storage field, witness, or public access may change with them.
-        let mut shapes = extended.shapes_swift;
+        let values = |package: crate::backends::swift::emit::SwiftPackage| {
+            package
+                .into_files()
+                .into_iter()
+                .find(|(path, _)| *path == "Values.swift")
+                .expect("emitted Swift value declarations")
+                .1
+        };
+        let mut extended_values = values(extended);
         for name in added_internal_carriers {
             let carrier = format!("KioNewtype_{name}");
             let added = format!(
                 "struct {carrier}<H: ScopecheckHost>: __KioNominalValue {{\n    let __kioValue: Any\n    init(__kioPayload value: Any) {{ self.__kioValue = value }}\n}}\nprivate struct __KioWitness_{carrier}<H: ScopecheckHost>: __KioNominalWitness {{\n    typealias Native = {carrier}<H>\n    func construct(_ payload: Any) -> Any {{ Native(__kioPayload: payload) }}\n}}\nfunc __kioWitness_{carrier}<H: ScopecheckHost>(_: H.Type) -> any __KioTypeWitness {{ __KioWitness_{carrier}<H>() }}\n"
             );
-            assert_eq!(shapes.matches(&added).count(), 1, "{shapes}");
-            shapes = shapes.replacen(&added, "", 1);
+            assert_eq!(
+                extended_values.matches(&added).count(),
+                1,
+                "{extended_values}"
+            );
+            extended_values = extended_values.replacen(&added, "", 1);
         }
-        assert_eq!(base.shapes_swift, shapes);
+        assert_eq!(values(base), extended_values);
     }
 
     #[cfg(feature = "surface")]

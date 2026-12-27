@@ -84,7 +84,7 @@ const EXIT_USAGE: i32 = 2;
 const EXIT_RUNTIME_FAILURE: i32 = 1;
 
 const USAGE: &str = "\
-Usage: kio-test-runner-dyn-load-prime [--protocol <name>] <image-dir>
+Usage: kio-test-runner-dyn-load-prime --package-name <name> [--protocol <name>] <image-dir>
 
 Run a golden's Kio' (Prime) image through the once-compiled dyn_load_prime
 driver package (path in KIO_DYN_LOAD_PRIME_DRIVER_JS) and report its
@@ -512,14 +512,9 @@ fn protocol_host_functions_expression(protocol: RunnerProtocol) -> String {
     format!("[{}]", entries.join(","))
 }
 
-/// Build the JS expression producing the driver's host record. The
-/// driver package's emitted JS looks each host item up at
-/// `__host__.<module-key>.<member-key>`, so the record nests each fn under its
-/// declaring module's JS namespace — the `dyn_load_prime` package's `testapi/*`
-/// capabilities plus the driver's source accessors. The guest source list
-/// is injected into those accessors; every other body is
-/// the canonical shape the js / rust runners use, so a guest's host
-/// effects evaluate identically to compile-and-run.
+/// The driver's JS host record follows the module path one object at a time.
+/// Source accessors supply the guest image alongside the loader's `testapi`
+/// capabilities.
 ///
 /// `testapi.scalar` realizes `dyn_load_prime`'s **opaque host scalar** boundary
 /// (`test-data/poc/dyn_load_prime/workdir/testapi/scalar.kio`): a guest's host scalars ride

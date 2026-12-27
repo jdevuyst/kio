@@ -1481,6 +1481,35 @@ mod tests {
         term.node = EvalRef::new(CheckedTermNode::Raw(raw));
         assert!(has_free_opened_reference(&term));
         assert_eq!(local_references(&term).len(), 1);
+
+        #[cfg(feature = "surface")]
+        {
+            let [(name, original)]: [_; 1] = term.reflection_free_bindings().try_into().unwrap();
+            assert_eq!(name, "A");
+            let target = ReflectedVariable::live("B".into(), 0);
+            let rewritten = term
+                .rebind_reflection(&[(original, "B".into(), target.clone())])
+                .expect("the reference outside the function moves to B");
+            let [(name, owner)]: [_; 1] = rewritten.reflection_free_bindings().try_into().unwrap();
+            assert_eq!(name, "B");
+            assert!(target.same_reference(&owner));
+            let CheckedTermNode::Raw(Expr::Seq { value, body, .. }) = rewritten.node.as_ref()
+            else {
+                panic!("expected the function and its following expression")
+            };
+            let CheckedTermNode::Raw(Expr::Seq {
+                value: original_value,
+                ..
+            }) = term.node.as_ref()
+            else {
+                unreachable!()
+            };
+            assert!(checked_traversal::expr_equal(value, original_value));
+            assert!(checked_traversal::expr_equal(
+                body,
+                &intrinsic_expr("hidden", vec![CallArg::Type(type_path("B"))])
+            ));
+        }
     }
 
     #[test]
@@ -1874,6 +1903,42 @@ mod tests {
                 .same_reference(&caller)
         );
     }
+    #[test]
+    fn checked_comparison_keeps_template_slots_distinct_across_shared_children() {
+        use reflection_bindings::TypeComparison;
+
+        let pair = |left, right| {
+            CheckedTerm::from_node(
+                CheckedTermNode::IntrinsicPair { left, right },
+                Type::Product {
+                    left: Box::new(unit()),
+                    right: Box::new(unit()),
+                    meta: zero_meta(),
+                },
+            )
+        };
+        let slot = |index| EvalRef::new(CheckedTerm::template_value(index, unit()));
+        let first = slot(0);
+        let shared = pair(first.clone(), first);
+        let copied = pair(slot(0), slot(0));
+        let distinct = pair(slot(0), slot(1));
+
+        for repeated in [&shared, &copied] {
+            assert_eq!(
+                semantic_comparison(repeated, &copied).unwrap(),
+                TypeComparison::Equal
+            );
+            assert_eq!(
+                semantic_comparison(repeated, &distinct).unwrap(),
+                TypeComparison::Different
+            );
+            assert_eq!(
+                semantic_comparison(&distinct, repeated).unwrap(),
+                TypeComparison::Different
+            );
+        }
+    }
+
     #[test]
     fn semantic_checked_comparison_ignores_reconstructed_owner_sharing() {
         let owner = opened("A");

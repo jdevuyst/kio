@@ -31,6 +31,9 @@ struct LegacyProvider: AppCapabilities.Api.Host {
     typealias KioUnit = Int
     func open() -> String { "legacy" }
     func archived(_ value: LegacyText) -> LegacyText { value }
+    func archivedEmpty() {}
+    func archivedPair(_ unit: App.KioUnit, _ value: LegacyText) -> LegacyText { value }
+    func archivedStep(_ value: LegacyText) -> LegacyText { value }
 }
 
 struct UnchangedOldHost: AppHost {
@@ -45,6 +48,14 @@ where H.ApiProvider.Retired == LegacyText, H.ApiProvider.Unknown == KioUnit {}
 
 assertCurrentDefault(LiveOnlyHost.self)
 assertLegacyWitnessInference(UnchangedOldHost.self)
+
+// Call through the protocol so an extra overload cannot mask a changed requirement.
+func checkArchivedCalls<P: AppCapabilities.Api.Host>(_ provider: P) where P.Retired == LegacyText {
+    provider.archivedEmpty()
+    precondition(provider.archivedPair(KioUnit(), "pair") == "pair")
+    precondition(provider.archivedStep("step") == "step")
+}
+checkArchivedCalls(LegacyProvider())
 
 let current = App.create(host: LiveOnlyHost())
 precondition(current.api.echo("current") == "current")

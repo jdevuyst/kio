@@ -19,13 +19,22 @@ swiftc -emit-module -module-name NativeDocs \
   -module-cache-path "$scratch/module-cache" \
   -emit-module-path "$scratch/NativeDocs.swiftmodule" \
   -emit-symbol-graph -emit-symbol-graph-dir "$scratch/symbols" \
-  out/swift/pkg.swift out/swift/host.swift out/swift/shapes.swift out/swift/ffi.swift out/swift/kio_runtime.swift
+  out/swift/API.swift out/swift/HostRequirements.swift out/swift/Values.swift out/swift/Implementation.swift out/swift/KioRuntime.swift
+# shellcheck disable=SC2016 # The backticks around testapi are literal Swift documentation.
 "${KIO_CASE_TOOL:?}" docs swift-graph "$scratch/symbols/NativeDocs.symbols.json" '{
   "symbols": [
+    ["host.testapiIo", "swift.func", "create(host:)", []],
+    ["Obtain an instance", "swift.class", "Package", []],
+    ["Conform to this protocol", "swift.protocol", "NativeDocsHost", []],
+    ["No instance is needed", "swift.associatedtype", "TestapiProvider", ["NativeDocsHost"]],
+    ["reads this property once", "swift.property", "testapiIo", ["NativeDocsHost"]],
+    ["module under `testapi`", "swift.property", "testapi", ["Package"]],
     ["HOST-TYPE-DOC", "swift.associatedtype", "String", null],
     ["HOST-GENERIC-DOC", "swift.typealias", "Box", null],
     ["HOST-FN-DOC", "swift.method", "print", null],
     ["EXPORT-DOC", "swift.method", "main", null],
+    ["TRIPLE-DOC", "swift.method", "multiple", null],
+    ["result.asTuple3()", "swift.method", "multiple", null],
     ["FIRST-SAME-DOC", "swift.method", "same", null],
     ["SECOND-SAME-DOC", "swift.method", "same", null],
     ["NEWTYPE-DOC", "swift.struct", "Token", ["Package", "Testapi"]],

@@ -220,8 +220,8 @@ only input from that stage to the next call, apart from the heap.
 | JavaScript and TypeScript | [`emit_canonical_call`](../../../kio-rs/src/backends/js/emit.rs) nests one `.advance()` per type argument in the callee position. JS evaluates that expression before the domain, whose components occur in order. The [TypeScript factory](../../../kio-rs/src/backends/ts/emit.rs) uses the same JS lowering. |
 | Python | [`eval`](../../../kio-rs/src/backends/python/runtime.py) obtains the closure once. `_apply_type_stages` finishes before the argument list comprehension, then `_call_value` uses its result and that list. |
 | Java | The [interpreter](../../../kio-rs/src/backends/java/runtime.java) evaluates the indirect callee as an argument to `call`. Inside it, `advance` runs before the loop that appends evaluated operands. `productFromSlots` packs the resulting values for `applyValue`. |
-| Go | [`emit_erased_type_applications`](../../../kio-rs/src/backends/go/emit.rs) emits a statement for each type step. `emit_apply_adapting` calls `emit_value` on successive arguments in the same block before applying the saved callee. |
-| Rust | [`emit_erased_type_applications`](../../../kio-rs/src/backends/rust/emit.rs) recovers and invokes one nullary closure at each step. `rust_value_call` places that expression before the rendered operands. Closure storage does not change their order. |
+| Go | [`emit_erased_type_applications`](../../../kio-rs/src/backends/go/emit.rs) emits a statement for each type step. `emit_apply_adapting` evaluates successive arguments or splits a [complete product](#passing-a-complete-product-to-a-call) once, then applies the saved callee. |
+| Rust | [`emit_erased_type_applications`](../../../kio-rs/src/backends/rust/emit.rs) recovers and invokes one nullary closure at each step. `rust_value_call` evaluates the callee before the arguments. For a [complete product](#passing-a-complete-product-to-a-call), `emit_apply_adapting` saves the callee before preparing the reader and passes the saved value to `rust_value_call`. |
 | Swift | [`emit_type_applications`](../../../kio-rs/src/backends/swift/emit.rs) nests `__kioAdvance` with the corresponding witnesses. `emit_value_call` binds the result once, binds the argument next and passes both locals to the witness. |
 | Haskell | [`emit_effectful_staged_apply`](../../../kio-rs/src/backends/haskell/native.rs) binds the action for each visible type application to a fresh name before `emit_effectful_apply_tupled` sequences the operands. The [strictness argument](../../../specs/backends/haskell.md) covers pure bindings. |
 
@@ -318,7 +318,9 @@ language. It need not allocate an array or reverse one at run time.
   continuation binds precede the GADT eliminator. Delaying a bind until
   a selected arm would require the separate readiness proof above.
 - [The serialized body](../../../kio-rs/src/backends/serialized_runtime_ir.rs)
-  retains one tag per routed form. The [Python](../../../kio-rs/src/backends/python/runtime.py)
+  provides a tag for each routed form. A call can pass a
+  [complete product](#passing-a-complete-product-to-a-call) as one operand.
+  The [Python](../../../kio-rs/src/backends/python/runtime.py)
   and [Java](../../../kio-rs/src/backends/java/runtime.java) evaluators
   read the tag, extend a copy of the current bindings at entry and
   evaluate children in their selected arm. Their argument list stores
@@ -398,6 +400,40 @@ on three vertices, then on longer chains and cycles. Each constraint
 table includes the labels for all its seed sets at once. These graphs
 test the loops independently of routing and collection.
 
+The Haskell [emitter](../../../kio-rs/src/backends/haskell/native.rs)
+uses the same constraint edges in the opposite direction to select the
+function bodies for [delivery](#checking-all-the-bodies-together). It
+starts at the live exported functions and follows references from each
+caller to its callees. Every addition extends a path from an export.
+Conversely, each reached function is visited once, so induction on path
+length gives every target, even through a partial call or a reference
+inside a delayed closure. The effect graph alone would miss such edges.
+
+Given the resolved references above, an omitted function has neither a
+public entry nor a reference from a retained body. The emitter still
+reconstructs every body before deciding whether to keep its equation.
+Host calls use the host record. For nominal operations, each call to a
+private helper records the same identifier it emits, even inside a
+closure. Taking the union over the retained bodies and the public member
+wrappers therefore supplies every required helper. The nominal type
+itself can still appear in a signature without either operation. This
+argument about body selection is separate from the Lean result on
+propagation.
+
+Two scopes matter when checking a polymorphic call. In a local type
+annotation, `(forall a. ...)` keeps the binder within the type. The
+expression's type abstraction binds its own variable. In contrast, a
+generic host adapter uses its declared type variables in its body.
+Those variables and a callback's inner binders can overlap the caller's.
+The emitter gives each overlap a fresh `schema_` prefix, matching whole
+identifiers. Ordinary type variables begin with `t_`. A generated host
+adapter or conversion has no free type variables besides `h` and `m`.
+The caller's operands and the application at the caller's types lie
+outside it. For a separate annotation the emitter excludes every free
+type variable from renaming. For a partially applied module function
+only the remaining stages introduce binders. Thus the supplied arguments
+keep their meaning under each change of bound names.
+
 ### Carrying a numeric value into a host
 
 Start at [literal checking](../../../kio-rs/src/pass/typecheck_core/synth.rs).
@@ -463,6 +499,15 @@ binary64 therefore agree. Signed zero has its own token.
 | Rust | [The primitive suffix](../../../kio-rs/src/backends/rust/emit.rs) selects the checked width before calling the exact associated type's `From`. |
 | Swift | [Literal context](../../../kio-rs/src/backends/swift/emit.rs) selects the exact host type through `as`. Its literal initializer must implement the role over the admitted range. |
 | Haskell | [Typed literal syntax](../../../kio-rs/src/backends/haskell/native.rs) selects the exact carrier. Its numeric interpretation, including negation, must implement the role. |
+
+A Swift role requirement on a [retained host type](../../../specs/backends/swift.md#deprecated-host-items)
+still applies to the provider selected by the root. If the root `R`
+selects `P = R.ApiProvider`, then `P.Root = R`. A requirement on
+`P.Root.ApiProvider.Retired` therefore constrains `P.Retired`. A second
+provider with the same root names that same selected type in the
+requirement, leaving its own `Retired` unconstrained. This argument uses
+Swift's same-type constraints. The Lean model does not check Swift protocol
+conformance.
 
 These claims assume a host implementation that realizes the declared
 role, including subnormals and signed zero. A typeclass or protocol
@@ -1106,8 +1151,26 @@ to an applicability class where the claims can actually compete.
 [`allocate_public_names_by_claim`](../../../kio-rs/src/backends/public_names.rs)
 groups claims by scope and spelling family. The direct path needs a family
 containing *every* possible collision, including fallback spellings. If
-preferred keys are distinct and allowed, assigning each one to its owner
-satisfies lookup immediately. Otherwise, replay the recorded generations.
+preferred keys are distinct and allowed and each owner keeps its preference,
+assigning each one to its owner satisfies lookup immediately. A parameter
+rename can change a generated helper's preferred name without changing
+its owner. Its earlier allocation can still compete with claims in the
+old family. Replay the entire native scope in that case, even if the new
+preferred names are distinct. For other collisions, replay the affected
+families.
+
+For example, a change from `(first: .)(second: T)()` to
+`()(first: T)(second: .)` leaves the flat list of labels unchanged.
+The visible argument has changed from `second` to `first`. The
+[history check](../../../kio-rs/src/backends/name_candidates.rs)
+compares the groups too. The parameter plan pairs labels with stages
+before skipping Unit groups. Anonymous positions count only public
+arguments. [Rust](../../../test-data/emissions/rust/callback_parameter_labels/)
+and [Python](../../../test-data/emissions/python/stage_alias_history/)
+clients still use the original helper after the change. These checks
+address the inputs to the allocator. The allocation theorem assumes
+that those inputs already identify all competing names.
+
 Remove retired claims. Seed the next generation with surviving legal
 assignments. Reserve the new preferred keys before trying fallbacks, in
 module, source and semantic-identity priority order. Only a successful
@@ -1451,8 +1514,12 @@ original list, so the argument applies again to their fallbacks.
 `grouped` preserves both the assigned names and the exhausted requests.
 
 In [the production replay](../../../kio-rs/src/backends/public_names.rs),
-a claim retains its identity, preferred name and priority. Deleting retired
-owners and excluding newly forbidden assignments commute with projection.
+a claim keeps its identity and native scope. A change of preferred name
+puts that entire scope in a single group. In a partitioned scope the
+preferred keys stay fixed. Priority matters only among new assignments
+in a given generation. A label change can affect that priority without
+changing which claims compete. Deleting retired owners and excluding
+newly forbidden assignments commute with projection.
 An owner that stays assigned is in its preferred group by the preceding
 step. Consequently filtering incoming owners by group and filtering out
 survivors commute. Sorting uses only each claim's module bit, source bit
@@ -1562,10 +1629,18 @@ element. These are the cases for the shared allocator.
   directory together. Shortening a leaf cannot change its parent.
 
 [The replay comparison](allocation.rs) runs the grouped Rust allocator
-and the same epoch operation on the entire scope for 1,000 histories.
+and the same epoch operation on the entire scope for 4,000 histories.
 It varies collisions, reservations, changing legality, applicability,
-retirement and reintroduction. Separating fallback collisions must cause
+retirement, reintroduction and changes of preference or source priority
+for a surviving owner. Separating fallback collisions must cause
 a disagreement.
+
+Even a generation with no live declarations reaches the
+[observers](../../../kio-rs/src/sig/replay.rs) as a checked package.
+It retires the last export while leaving retained host declarations
+available to their own allocation scopes. The Go and Python clients
+check a later reintroduction. The Swift client uses a retired host
+method whose payload type kept its disambiguated name.
 
 ### Recovering bindings at the use site
 
@@ -2028,8 +2103,10 @@ fixed. Each reader follows a particular emitted form.
   the body’s bound reference. Match the public method to the entry.
   Follow the Python facade or Java value plan from its root through
   quantifiers to the inputs and result. Check binder identities against
-  the serialized signature and the public declaration. Read
-  the Java type variables and cast or the independent Python stub.
+  the serialized signature and the public declaration. In Java the type
+  argument to `boundaryValue` must be the declared result variable. The
+  helper casts its input at that type and returns the same reference.
+  In Python check the independent stub.
   Follow the [loaded body](../hosts/readers/mod.rs) through the entry point.
   In Python check that the result of JSON decoding goes straight to
   package construction and that the public factory uses that package.
@@ -2052,8 +2129,17 @@ fixed. Each reader follows a particular emitted form.
   indices used in the product reads with the returned local.
 - For Go, trace argument temporaries through the conversions to their
   positions in the call and read the value copied to the result. Check the
-  type alias used for decoding. For Haskell, follow the module binding to
-  the core export, the sequenced arguments and the returned native binder.
+  type alias used for decoding.
+- For Haskell, follow the public binding through `Probe.Internal.Core`
+  to the sequenced arguments and the returned native binder. Cabal exposes
+  `Probe.Interface` and keeps both internal modules private. The core
+  imports `Probe.Internal.Types`, which supplies the host instance and
+  the sequencing helpers. `kioBind` uses the host monad's `(>>=)`.
+  `kioEval` uses `seq` to force an argument to weak head normal form
+  before passing it to the continuation. `kioPure` uses the same step
+  before returning a value. Removing `seq` leaves the projected slot
+  unchanged but can skip evaluation of another argument. The
+  [comparison](../hosts/projections.rs) rejects that change.
 
 A correct projection can still be unreachable. For example, with
 `choose200[A][B]`, remove the step that supplies `A`. The public type
@@ -2193,6 +2279,15 @@ to run even when `observe` throws. Check the events themselves. The table
 relates the instructions of this witness to emitted code. Generalization
 to other expressions relies on the [per-host sequencing rules](#evaluating-a-call)
 and faithful implementation of the named operations.
+
+A Haskell caller can receive a polymorphic value directly from an
+export or later from a callback. During conversion the
+[emitter](../../../kio-rs/src/backends/haskell/native.rs) gives the
+intermediate result its internal type before lifting it to the public
+representation. Otherwise inference can instantiate the universal at
+the first use. The [Haskell client](../../../test-data/emissions/haskell/captured_callback/host/Main.hs)
+instantiates both forms after delivery. This checks that GHC accepts the
+types used in the stage argument above.
 
 ### Looking up a generic stage in Java
 
@@ -2417,7 +2512,7 @@ parameter `from_canonical_source_params` takes either a singleton,
 the rest of the spine or the empty range for an implicit unit.
 If there are no parameters, the loop builds no ranges. The validation
 checks the arity, slot count, range endpoints and product shells.
-[The comparison](../hosts/packets.rs) compiles the Rust spine walks, slot
+[The comparison](../native/packets.rs) compiles the Rust spine walks, slot
 choice, layout constructors and validator. It checks both kinds of empty call and
 every nonempty cut for product trees of depth at most three over unit
 and a type variable, 5,172 layouts in total. Distinct leaf positions
@@ -2437,10 +2532,16 @@ the same domain.
 | TypeScript | `render_callable_value_params` uses the parameter root or folds the selected range into nested `_0` and `_1` types. The JavaScript binder above takes that whole value. Omitting an implicit unit consumes no slot. |
 | Python | The stub's `render_callable_params` and the interpreter's `_public_to_source` use one native parameter per visible source parameter. A nested product already occupies one parameter there. `_source_to_public` drops the synthesized unit and preserves the rest. `_product_slots` takes the body arity when opening a domain. |
 | Java | `types`, `pack` and `expand` in the callable layout renderer walk the same ranges. The product type and its packed argument use the same ordered sublist. Expansion recovers the slots in that order. The prepared interpreter calls supply any retained unit. |
-| Rust | `pack_prepared_source_arguments` and the public packer assemble the product for the final range. `unpack_prepared_public_source_arguments` visits those components in order. A retained unit consumes a body index without taking an input. Both ownership modes use this layout. |
+| Rust | `pack_prepared_source_arguments` rebuilds the product for the final range. `KioType::unpack_value` converts that whole argument for the provider. In the other direction `unpack_prepared_public_source_arguments` visits its components in order. A retained Unit can consume a body index without taking a public input. Both ownership modes use this layout. |
 | Go | `group_facade_slots` groups the range into a parameter. `expand_body_arguments` places each converted component in its original range, so disjointness and complete coverage give exactly the original order. |
 | Swift | `render_prepared_source_param_type` selects unit, one type or the product over the range. `render_prepared_callable` draws the corresponding conversion roots from those same slot indices. A synthesized unit requires no root. |
 | Haskell | `source_parameters` skips the implicit unit, keeps a singleton or calls `nest_tuple_value` on the selected slice. Host and export conversions retain this grouping. The final tuple is one parameter, even when the monadic wrapper must sequence its components. |
+
+An ordinary declaration and a nominal constructor can expose different
+native inputs for Unit. For example, Rust's nominal constructor retains
+the explicit payload in `mk(())`. Swift's initializer takes no argument.
+Both supply Unit to the same payload position. The private payload
+cannot establish a public arity by itself.
 
 These steps concern positional correspondence. Each backend also needs
 the conversion laws for its carriers and the [evaluation order](#evaluating-a-call)
@@ -2448,6 +2549,44 @@ argument for effectful operands. Runtime witnesses include
 [callable slots](../../../test-data/goldens/00_success/ffi_export_callable_slots_roundtrip),
 [unit instantiation](../../../test-data/goldens/00_success/ffi_host_substituted_unit_callback)
 and [a substituted product](../../../test-data/goldens/00_success/exec_fills_substituted_product_packet).
+
+### A call with an impossible argument
+
+A stage whose canonical domain is Unit can have no public slots even
+when it binds a name in the body. Counting that name would shift the
+index of every later argument. The shared [parameter plan](../../../kio-rs/src/backends/boundary_facade.rs)
+counts only parameters with public slots, in stage order. A Unit in
+a larger group or a parameter instantiated at Unit keeps its slot.
+A product that spans several slots still counts as one parameter.
+
+At a native entry the caller has evaluated every argument. A parameter
+of type `Never` in [Swift](../../../kio-rs/src/backends/swift/emit.rs)
+or `!` in [Rust](../../../kio-rs/src/backends/rust/emit.rs) rules out
+such an invocation. Rust can also select a field of that type inside
+the parameter's product range. Matching on the impossible value there
+preserves the public signature and loses no execution of the body.
+A sum with a possible alternative, a callback returning bottom and a
+function with a bottom result all admit calls or values.
+
+In the opposite direction, the program can select a provider, evaluate
+earlier arguments and return a partially applied method before the
+impossible input is needed. The closure must retain both the provider
+and those arguments. Swift checks the conversion to `Never` with a
+conditional cast and typechecks the method call with the resulting
+binding. For a host signature containing bottom and taking arguments,
+Rust uses a generic adapter to apply the typed method to a receiver and
+converted arguments. Kio evaluates the operands before those conversions. The
+adapter invokes the conversions in argument order. On the return path
+a generic encoder can wrap a product or sum only after the method
+returns. This also handles a sum with a possible alternative. The
+presence of bottom alone never authorizes skipping the call.
+
+The [Rust client](../../../test-data/emissions/rust/native_never_host/)
+and [Swift clients](../../../test-data/emissions/swift/bottom_boundary/)
+check observable effects. The [saved Swift callback](../../../test-data/emissions/swift/captured_callback/)
+and the Rust client also check ownership after the package handle goes
+out of scope and after the callback is released. These are native
+observations. The slot proof alone cannot establish host object lifetimes.
 
 ### Discarded arguments and captured values
 
@@ -2537,12 +2676,21 @@ iteration `j` the current value is the right child taken `j` times.
   obtains the pair, returns the head at the requested index or continues
   on the tail. The erased downcast or product witness must expose the
   components in that order.
-- Haskell's `tuple_proj` wraps the target in one right pattern per step
-  and a left pattern only for a nonterminal position. The effectful
-  path binds the target before the pure selection. For a nominal
+- Haskell's `render_projection_path` emits one pattern for consecutive
+  pure selections. The selection nearest the operand supplies the outer
+  pattern. Each right step places a wildcard on the left. A nonterminal
+  selection puts a wildcard on the right and continues on the left.
+  Thus each step inspects the same pair and leaves the other component
+  alone. The last slot keeps the entire remaining value, even if its
+  type parameter denotes another pair. A bound projection ends the walk.
+  The effectful path binds the target before selection. For a nominal
   wrapper this binds the receiver, opens it and selects on the payload.
-  The optional lazy
-  tuple pattern at a closure parameter binds the same paths once.
+  When converting all slots, `tuple_slots` starts at the operand. After
+  reading a head, its next operand is that pair's tail, so induction on
+  the slot index gives the same path as independent selection. A shared
+  tail binding is lazy. Only the existing demands on converted values
+  force it, in their original order and call stage.
+  The optional lazy tuple pattern at a closure parameter binds the same paths once.
   `projection_alias` can use a binding only for a local at the same
   index and width. Rebinding masks the outer aliases. The pattern does
   not force unused payloads.
@@ -2553,6 +2701,134 @@ of the selected slot. This last operation needs the
 Executable witnesses exercise [a whole remaining pair](../../../test-data/goldens/00_success/exec_intrinsic_snd_subproduct/),
 [an effectful target](../../../test-data/goldens/00_success/exec_tuple_projection_effect_order/)
 and [a named field](../../../test-data/goldens/00_success/exec_label_project_after_tuple/).
+
+### Passing a complete product to a call
+
+Consider a call that takes three arguments from a local `p` of type
+`A & B & C`. Reading the first field, the second field and the remaining
+tail gives precisely the domain already in `p`. Even if `C` is another
+product, the third argument is that **whole** product.
+
+The [shared check](../../../kio-rs/src/backends/product_rebuild.rs)
+requires at least two plain projections of the same bound local. Each
+must specify the width of this argument group and the position it occupies.
+A nominal getter, a computed receiver, a skipped or repeated field, or a
+different order fails the check. The call plan already fixes where this
+value stage begins and ends.
+
+To see why the check suffices, start at the local. After taking the
+first field of each pair, the remaining tail holds precisely the fields
+still to be passed. This follows by induction on the number of fields
+taken, using the [projection rule](#projecting-a-product) at each step.
+Ending with the tail and putting the heads back in reverse order thus
+recovers the original domain. Reading these fields has no observable
+effect under the [shared data contract](../../../specs/backends/README.md#10-shared-data-stays-unchanged).
+The local has already been evaluated. Selecting the callee and applying
+any earlier stages still precede the value call.
+
+- JavaScript, TypeScript and Swift can supply that domain directly. Java
+  and Python evaluate a singleton argument list to its only element, so
+  their interpreters also receive the same domain. Swift can bind several
+  parameters by walking the domain once on entry.
+- Go and Rust still need the individual arguments for callable conversions.
+  Walking stored pairs once gives each conversion the same input at the
+  same point. In Rust, converting a native value can call a user-defined
+  `Clone`. The [reader](../../../kio-rs/src/backends/rust/runtime.rs) keeps
+  that conversion at each original read.
+- Haskell can share lazy bindings for intermediate tails. Each argument
+  is still forced in order, even if the callee ignores it. A host
+  conversion before the next demand stays in that position.
+
+This is a written argument about the emitters. The
+[generated code tests](../../../kio-rs/src/backends/mod.rs) compare an
+ordered group with a reordered one. The
+[Haskell tests](../../../kio-rs/src/backends/haskell/emit.rs) check the
+individual demands. The Lean projection theorem alone does not establish
+the behavior of a native conversion.
+
+### Reading and rebuilding a host product
+
+Suppose a public type contains `A & B & C`, where `C` can itself be a
+product. A three-field view must keep that last value whole. The
+[selection proof](#projecting-a-product) explains where a projection
+stops. The following written argument covers the host operations that
+read and rebuild the fields directly.
+
+Fix a width *n* of at least two and a well-formed value with the
+corresponding right-nested product type. After reading *j* heads,
+the remaining value starts at field *j* + 1. A step reads the head once
+and advances to its sibling. After *n* − 1 steps the entire remaining
+value is field *n*. Rebuilding starts there and prepends the heads in
+reverse order. Each step restores one pair with the original component
+types and values. Neither direction examines the inside of a field.
+The result can have fresh storage.
+
+#### Which widths are available
+
+[Boundary planning](../../../kio-rs/src/backends/boundary_facade.rs)
+records each product value before host instantiation.
+`for_each_product_view` distinguishes a single product parameter from
+several arguments to a declaration. It visits grouped parameters at
+the declaration head, product domains of nested function values and
+explicit product nodes, including results. `product_view_widths` also
+visits transparent payloads and public aliases, including products
+inside type arguments. For example, an alias for `Box[A & B & C]`
+contributes width three even when the target prints the underlying
+`Box` type directly. This gives a view of the product, without granting
+access to the contents of the box.
+
+For the six targets that collect widths, the planner marks a width
+live if any live occurrence needs it. Otherwise it records the earliest
+removal version. The target decides how to expose retained widths.
+For example, Python omits them and Rust provides a common conversion
+for each selected width. Go and Haskell use the shape at each occurrence. The [Swift alias client](../../../test-data/emissions/swift/source_alias_ffi_scope/host/driver.swift)
+exercises widths supplied only under a host type and a nominal type.
+The [history client](../../../test-data/emissions/swift/retained_product_alias_history/host/driver.swift)
+checks a retained view.
+
+#### How the host operations preserve the fields
+
+- [JavaScript and TypeScript](../../../kio-rs/src/backends/js/rows.rs)
+  follow `_0` and `_1` in a loop and build those same fields in reverse.
+  Packing checks the array length. The TypeScript tuple positions use
+  the corresponding type arguments in that order.
+- [Python](../../../kio-rs/src/backends/python/runtime.py) follows
+  `left` and `right`. For wide products the [type stubs](../../../kio-rs/src/backends/python/stub.rs)
+  split off a suffix and use it as the final argument of a shorter
+  prefix. Both widths decrease. Expanding to pairs therefore gives the
+  same field positions and types as the loop.
+- [Swift](../../../kio-rs/src/backends/swift/rows.rs) constrains the
+  remaining tail type at each width. The method name fixes how many
+  fields to read. The tuple contains the `head` of each successive
+  suffix followed by the whole final `tail`.
+- [Rust](../../../kio-rs/src/backends/rust/emit.rs) uses a nested
+  pattern and a tuple of the same bindings. Matching an owned product
+  moves the fields. Matching a borrow gives references tied to the
+  borrow. The target tuple arity selects the conversion.
+- [Java](../../../kio-rs/src/backends/java/rows.rs) uses record
+  accessors. Beyond the constructor limit of 254 reference arguments,
+  the record holds 253 heads and a suffix. The remaining accessors
+  continue through that suffix, stopping at the whole final field.
+  A static factory has 255 slots. Wider calls share one erased overload
+  with the suffix starting at field 255.
+- [Go](../../../kio-rs/src/backends/go/facade_skin.rs) pairs each
+  declared field with the corresponding converted slot. In the other
+  direction it reads the fields in the same order and rebuilds from
+  the last slot. This assumes the component conversions. A three-field
+  struct and a two-field struct with a pair in the second field can
+  have different Go types.
+- [Haskell](../../../kio-rs/src/backends/haskell/emit.rs) binds one
+  nested pair per nonfinal slot in a bidirectional pattern. For a
+  higher-rank field at position *i*, counting from one, the view takes
+  *i* − 1 applications of `snd` and applies `fst` only if a later
+  field remains. Construction restores those pairs in reverse order.
+  This argument makes no claim about when a lazy field is forced.
+
+This argument assumes stable field reads and a selected width. It
+does not establish inference for an unconstrained conversion or
+behavior on malformed host data. The [host clients](../../../evidence/host-api-ergonomics.md#read-several-results)
+exercise the generated operations. The comparisons of emitted bodies
+do not verify the implementations of these adapters.
 
 ### Which newtype operations a host can use
 
@@ -2833,7 +3109,8 @@ filesystem. Distinct textual spellings alone are insufficient.
 | Python | The runtime is `src/<namespace>/__init__.py`. [Stub files](../../../kio-rs/src/backends/python/stub.rs) have their own suffix and share that namespace. Companion modules use the separately [reserved](../../../kio-rs/src/backends/namespace.rs) `kio_static` tree. The two typed markers occupy distinct directories. Packaging metadata lives above `src`. |
 | Java | Split the package at dots. Inside it write the handle, the handle with suffix `Host`, `Shapes` and `KioRuntime`, each with suffix `.java`. [Handle selection](../../../kio-rs/src/backends/java/mod.rs) separates the fixed names even under ASCII case folding. Neither fixed name ends in `Host`. Truncating a long handle leaves more characters than either fixed name. The optional Maven descriptor sits at the root. |
 | Rust | The [crate](../../../kio-rs/src/backends/rust/emit.rs) supplies `lib.rs`, `host.rs`, `shapes.rs`, `ffi.rs` and `__kio_runtime.rs` in `src`, plus the manifest in package mode. All fields have passed through the same storage choice. |
-| Go and Swift | Each package writes the stems `pkg`, `host`, `shapes`, `ffi` and `kio_runtime` with its language suffix. Optional `go.mod` or `Package.swift` has a distinct name. |
+| Go | The stems `pkg`, `host`, `shapes`, `ffi` and `kio_runtime` each take the `.go` suffix. The optional `go.mod` has a distinct name. |
+| Swift | The [source list](../../../kio-rs/src/backends/swift/emit.rs) fixes the stems `API`, `HostRequirements`, `Values`, `Implementation` and `KioRuntime` with the `.swift` suffix. These and the optional `Package.swift` remain distinct under ASCII case folding. The [SwiftPM manifest](../../../kio-rs/src/cmd/build/native_package.rs) takes its paths from the writer's list. |
 | Haskell | The [module plan](../../../kio-rs/src/backends/haskell/path_plan.rs) reserves the root, support, user and interface module names together. Each dot becomes a directory boundary and the leaf receives `.hs`. Source mode prefixes the same exposure partition used for the Cabal module list with `public` or `private`. In package mode the Cabal file has its own suffix. |
 
 Assume an admitted configuration, representable paths, a stable
@@ -2953,10 +3230,11 @@ receiver on which the methods operate.
   must select the `api` entry when constructing the namespace. An
   incorrect string can pass the Java typechecker and fail at creation.
 - Go’s `New` stores the host and sets the namespace’s package pointer
-  before returning. Swift’s `create` goes through the initializer that
-  sets the corresponding reference to `self`. Rust’s `create` wraps the
-  host in `Rc` or `Arc`. Cloning that handle for the namespace retains the
-  same allocation as the package.
+  before returning. Swift’s `create` passes a fresh `__KioInstance` to the
+  package initializer. The package and its callable namespaces retain that
+  same instance, which holds the host without a reference back to the
+  package. Rust’s `create` wraps the host in `Rc` or `Arc`. Cloning that handle
+  for the namespace retains the same allocation as the package.
 - Haskell’s exposed root module exports `create`. The internal constructor
   installs the empty host record in the package passed to the API module.
 
@@ -3069,6 +3347,17 @@ different `touch` operation. The relevant binding sites are as follows.
 | Rust | The returned closure moves cloned handles for the package and the argument. Cloning the public callback shares the closure. The storage argument above covers both ownership modes. |
 | Swift | The escaping witness closure retains the receiver and the domain value. The call obtains the method from that receiver and passes the saved value through the function witness. |
 | Haskell | The returned lambda retains the package argument and the incoming function. The two host effects use that package, and the intervening action is the supplied function applied to unit. |
+
+The [JS factory](../../../kio-rs/src/backends/js/emit.rs) shared by TS binds
+providers in the order of first use, before module initialization. The
+emitter starts with `host` and a fresh table. A parent local and an allocated
+property key identify a single child local. Induction on path length gives
+one binding per prefix, even through a namespace with no methods. Only the
+first visit emits a property read. The binding precedes every use, including
+the acquisition of each declared function. Each wrapper captures the acquired
+function and uses that same provider as its receiver. Creating another
+instance evaluates fresh locals. The JS and TS `active_host_checks` clients
+use getters at two shared depths to distinguish the resulting receivers.
 
 Writing the sequence in groups, the original direct calls give
 `BAB ABA BAB`. The clients then retain B's relay of A's callback,
@@ -3406,19 +3695,22 @@ for the complete invocation, including intervening type stages
 returned callback is checked as a result and acquires its own domain
 when invoked.
 
-[The packet comparison](../hosts/packets.rs) compiles the domain loop from
+[The packet comparison](../native/packets.rs) compiles the domain loop from
 `host_check_plan` together with the layout constructor. Each trial puts
 two value stages with distinct slot identities around a type stage.
 Compare the grouped ids and the parameter count with the public packet.
 The three `active_host_checks` clients pass a separate unit and a product,
 then break each in turn. The diagnostic must identify the correct argument
-and, for the product, the correct member.
+and, for the product, the correct member. The Python client also calls
+returned functions and type stages with the wrong number of arguments.
+The wrapper checks the public call before passing it to the private
+carrier, so the error identifies the operation that produced the value.
 
 - [JS emission](../../../kio-rs/src/backends/js/emit.rs) creates one
   `__kioHostChecks` closure inside the package factory. The host table
   wraps each host function with its site key, retaining the receiver.
   Public exports and exposed constructors and projectors go through
-  `maybe_emit_prepared_export_value_wrapper`. It requires an execution
+  `emit_prepared_export_value_wrapper`. It requires an execution
   layout, consumes the public parameters and applies `__kioCheck` to the
   resulting wrapper. The TS target runs the same JS.
 - [Python emission](../../../kio-rs/src/backends/python/emit.rs) constructs
@@ -3436,6 +3728,38 @@ and, for the product, the correct member.
   if the callback escapes. When converting a nested function changes the
   containing product or sum, the checker observes the exposed fields of
   the copy as well as those of the input.
+
+The public named product methods use the same call frames. Their table
+contains exactly the live row views. Its key joins the allocated module
+and alias selectors with dots. Selectors in these three hosts cannot
+contain dots, so the key recovers the public path. Distinct paths select
+distinct plans. JS uses the same path for the record and both table
+operations. Python pairs the rendered path with its original alias
+identity and looks it up again on that same view. The JS, TS and Python
+`active_host_checks` clients give `api.Row` and `peer.Row` different widths
+and payloads.
+
+The canonical side checks the product at the root of the alias plan.
+The named side walks the same ordered fields as the ordinary adapter.
+Each field requires its key, including a field of erased type. Without a
+direct member the check uses the corresponding canonical slot. Otherwise
+the constructor's grouped domain supplies the input shape and the
+projector result supplies the output shape. These two choices are
+independent. A nullary constructor still requires unit at the named key.
+The adapter calls it with no arguments, using the arity of its wrapper.
+
+For each such direct member, the application nodes on the path from
+the field to its nominal head give the arguments in reverse group order.
+Reversing both the order within each group and the collected list recovers
+the declared argument sequence. Each argument provides the check for
+the corresponding member type binder, in the enclosing alias plan.
+A free alias parameter stays erased. Only public members supply payload
+checks, including for one-sided declarations whose canonical storage
+stays sealed. The dependency traversal includes host types that occur
+only in a row. As with products, a named record checks the original
+fields and observes the fields of the copy passed to the adapter.
+The tests exercise missing keys, generic members specialized to unit,
+opaque storage and a callback used after both row calls have returned.
 
 A callback can return through the boundary many times before it runs.
 The checkers visit the accumulated wrappers from outermost to innermost,
@@ -3472,11 +3796,15 @@ observations after a normal return.
 
 The emission cases pass functions and type stages between separately
 loaded modules as well as between instances of one module. JS and TS
-share a symbol for the next step and check the wrapper's identity
-before following it. Python checks the exact class of the carrier from
-its defining module. A host proxy that forwards properties still receives
-the call. These tests check the assumption in the Lean proof that the
-wrappers preserve the underlying call. They do not prove it for every
+use a weak map for local wrappers. Across module loads they recognize
+a computed method before reading its own symbol and checking the
+wrapper's identity. A callable proxy has [native function syntax](https://tc39.es/ecma262/2020/#sec-function.prototype.tostring).
+It receives the call without a descriptor lookup, which could run a host
+trap. If the host [withholds source text](https://tc39.es/ecma262/2020/#sec-hosthassourcetextavailable),
+calls across module loads use ordinary nesting and can need more stack.
+Python checks the exact class of the carrier from its defining module.
+These tests check the assumption in the Lean proof that the wrappers
+preserve the underlying call. They do not prove it for every
 host value. To distinguish the order of checks, `discard` invokes a bad
 callback previously returned by `bounce`. The failing return must be
 identified at `bounce`, before it can reach `discard`.

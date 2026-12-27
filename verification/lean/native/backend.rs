@@ -17,8 +17,19 @@ pub(super) fn check(w: &Workspace<'_>) -> Result {
             &swift,
             &["struct Location {", "impl Location {", "fn tail_suffix("],
         )?
+        + "#[derive(Clone)]\n"
+        + &definition(
+            &w.source("backends/boundary_facade.rs")?,
+            "pub enum SemanticKey {",
+        )?
         + "impl Field {\n"
-        + &method(&swift, "fn claim(&self, path: Location)")?
+        + &methods(
+            &swift,
+            &[
+                "fn has_projection(&self)",
+                "fn claim(&self, path: Location)",
+            ],
+        )?
         + "}\n"
         + &definition(&swift, "fn fields_can_overlap(")?;
     w.compare("receivers", "receivers", "getter.rs", &code, &[])?;

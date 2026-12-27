@@ -92,3 +92,15 @@ if printf '%s' "$app_js" | grep -Eq 'api\.old|legacy|retired'; then
   printf 'app.js: retained TypeScript declarations leaked into the current JS runtime\n' >&2
   exit 1
 fi
+
+for surface in out/ts/app.js out/ts/app.d.ts; do
+  awk '
+    /@deprecated Retained for signatures removed at v\(2\)\./ { tag = NR }
+    /^export function asTuple3[<(]/ && NR == tag + 2 { read++ }
+    /^export function fromTuple3[<(]/ && NR == tag + 2 { pack++ }
+    END { exit (read == 1 && pack == 1 ? 0 : 1) }
+  ' "$surface" || {
+    printf '%s: removed width lacks deprecated tuple views\n' "$surface" >&2
+    exit 1
+  }
+done

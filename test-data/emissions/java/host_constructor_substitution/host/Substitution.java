@@ -1,5 +1,6 @@
 import substitution.SubstitutionHost;
 import substitution.Shapes;
+import substitution.Shapes.Product;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,11 +32,29 @@ public final class Substitution {
     if (!expected.equals(actual)) throw new AssertionError(actual + " != " + expected);
   }
 
+  private static void checkTriple(Product<Integer, Product<Integer, Integer>> value) {
+    var fields = Product.asTuple3(value);
+    equal(List.of(fields.item1(), fields.item2(), fields.item3()), List.of(11, 22, 33));
+  }
+
   public static void main(String[] args) {
     var host = new Host();
     var pkg = substitution.Substitution.create(host);
     var triple = pkg.api.productValue();
-    var nested = new Shapes.Product<>(11, new Shapes.Product<>(22, 33));
+    var nested = Product.of(11, 22, 33);
+    equal(nested, triple);
+    var quad = pkg.api.quad(11, true, 33, "last");
+    var fields = Product.asTuple4(quad);
+    if (!(fields instanceof Product.Tuple4(var first, var flag, var third, var last))) {
+      throw new AssertionError("tuple view");
+    }
+    equal(List.of(first, flag, third, last), List.of(11, true, 33, "last"));
+    equal(Product.of(first, flag, third, last), quad);
+    Product<Integer, String> tail = Product.asTuple3(quad).item3();
+    equal(tail, new Product<>(33, "last"));
+    if (Product.asTuple3(Product.of(tail, flag, last)).item1() != tail) {
+      throw new AssertionError("left product changed");
+    }
     Shapes.Apply1<Shapes.Api.Box, Shapes.Product<Integer, Shapes.Product<Integer, Integer>>> generic =
         pkg.api.<Integer, Shapes.Product<Integer, Integer>>product(
             Shapes.Api.Box.Storage.fromNative(new Box<>(nested)));
@@ -59,7 +78,7 @@ public final class Substitution {
         Shapes.Product<Integer, Shapes.Product<Integer, Integer>>,
         Shapes.Apply1<Shapes.Api.Box, Shapes.Product<Integer, Shapes.Product<Integer, Integer>>>> packProduct =
         value -> {
-          equal(List.of(value.left(), value.right().left(), value.right().right()), List.of(11, 22, 33));
+          checkTriple(value);
           transport.add("pack-product");
           return Shapes.Api.Box.Storage.fromNative(new Box<>(new ProductStorage(value)));
         };
@@ -68,14 +87,12 @@ public final class Substitution {
         Shapes.Product<Integer, Shapes.Product<Integer, Integer>>> readProduct =
         value -> {
           if (!(payload(value) instanceof ProductStorage stored)) throw new AssertionError("product storage");
-          equal(List.of(stored.value().left(), stored.value().right().left(), stored.value().right().right()),
-              List.of(11, 22, 33));
+          checkTriple(stored.value());
           transport.add("read-product");
           return stored.value();
         };
     var productResult = pkg.api.concreteProductRoundtrip(packProduct, readProduct, triple);
-    equal(List.of(productResult.left(), productResult.right().left(), productResult.right().right()),
-        List.of(11, 22, 33));
+    checkTriple(productResult);
     equal(transport, List.of("pack-product", "read-product"));
 
     List<Shapes.Sum<Integer, Shapes.Sum<Integer, Integer>>> sums = List.of(

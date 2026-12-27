@@ -27,6 +27,10 @@ cd "$scratch/workdir"
 )
 grep -q 'running 0 tests' "$scratch/rustdoc.log"
 pages=out/rust/target/doc/NativeDocs
+"${KIO_CASE_TOOL:?}" docs text "$pages/fn.create.html" \
+  'host::testapi::Host' 'host::testapi::io::Host' -- 'host::testapi::native::Host'
+"${KIO_CASE_TOOL:?}" docs text "$pages/host/trait.Host.html" 'implemented automatically'
+"${KIO_CASE_TOOL:?}" docs text "$pages/shapes/struct.Product.html" 'let (first, rest) = ('
 "${KIO_CASE_TOOL:?}" docs html-text "$pages" \
   '<a href="UnknownKioType"><strong>relative</strong> <code>resource</code></a>' \
   'href="https://example.invalid/guide"'

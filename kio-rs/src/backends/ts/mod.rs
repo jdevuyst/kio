@@ -1,27 +1,13 @@
 //! TypeScript backend — profile and lowering entry points.
 //!
-//! TypeScript is a **pure-skin** target: it adds no body emitter at
-//! all. The runtime artifact is the JS backend's `<ns>.js`,
-//! byte-identical (`kio build ts` reuses
-//! [`crate::backends::js::emit::lower_package_to_factory_module`] with
-//! the same resolved namespace). The only new artifact is a generated
-//! `<ns>.d.ts` sidecar — TypeScript's type-annotations-for-JS mechanism
-//! — which declares the typed FFI skin: the `<Handle>Host<B>` type,
-//! the `create` factory, the exported package surface (`<Handle>`),
-//! and the structural shapes that cross the boundary. The `.d.ts` renderer ([`emit::lower_package_to_dts`])
-//! consumes the package-complete [`crate::backends::boundary_facade::PreparedBoundaryCallableSites`]
-//! catalog. Sealed signature history may add optional deprecated host
-//! properties and their frozen type dependencies to that declaration skin;
-//! the JS runtime remains current-only and unchanged.
+//! TypeScript shares the JavaScript emitter. The `.d.ts` renderer uses
+//! [`crate::backends::boundary_facade::PreparedBoundaryCallableSites`]
+//! so each declaration describes the corresponding runtime value,
+//! including binary product tails and opaque nominal handles.
 //!
-//! Because the body is the JS backend's verbatim, the skin's value
-//! representation is identical to JS's: products are `{ _0, _1, … }`
-//! objects keyed by the right-spine slot, sums are single-keyed
-//! objects, newtypes are `{ <ffi_key>: payload }`, atomics are
-//! JS-native primitives. The `.d.ts` renders the TypeScript *types* of
-//! exactly those shapes (`specs/backends/ts.md`) from the prepared semantic
-//! plans and exact nominal inventory, without reconstructing public topology
-//! from JS rendering spellings.
+//! Sealed signatures can keep optional host properties in the declarations
+//! and tuple helpers in both artifacts. Only live host functions participate
+//! in factory validation and dispatch.
 //!
 //! The FFI shape — what a host sees at the boundary — is settled in
 //! [`specs/backends/ts.md`](../../../../specs/backends/ts.md). The

@@ -63,6 +63,8 @@ out/haskell/
 ```
 
 Cabal exposes the public modules and hides generated implementation modules.
+Start at `Greeter.create`. Its Haddock entry lists the instances your
+application supplies and the modules whose functions take the package.
 Add this library to an ordinary host project's `cabal.project`; the complete
 files and commands appear in [the worked example](#worked-example).
 
@@ -108,6 +110,14 @@ the roots directly to the client would let it import hidden modules.
 This package accepts a contact ID and returns either a contact or
 `Not_found`. The row crosses the Haskell boundary as a pair. The source owner
 exports the `Contact` record pattern and its `name` and `email` selectors.
+
+In a separate directory, save the module below as `contacts.kio`.
+For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
+change `pkg greeter;` to `pkg contacts;` and replace the bridge with
+`bridge { contacts }`.
+Run `kio build haskell`. In the [Cabal project](#worked-example),
+use `contacts` in place of `greeter` in `build-depends` and save the
+Haskell program below as `host/app/Main.hs`.
 
 <!-- contacts-source -->
 ```kio {variant=module}
@@ -360,9 +370,13 @@ or `Reply.Third z`; these are patterns over the same nested `Either`. An
 exported function's views are under `Interface.Views.Exports`, and a public
 newtype member's views are under `Interface.Views.Members`.
 
-A product pattern such as `Pair.Result a b c` similarly constructs and matches
-the underlying nested pair. Its positional selectors include
-`Pair.resultFirst` and `Pair.resultSecond`. Enable `PatternSynonyms`; a
+A function's Haddock entry shows the qualified import for its patterns.
+For a three-field product, use the suggested `View` import and write
+`let View.Result first second third = result`. To change one field, pass
+`View.Result first replacement third` back to the package. Both expressions
+use the same nested pair as ordinary Haskell code. The selectors
+`View.resultFirst` and `View.resultSecond` read individual fields.
+Enable `PatternSynonyms`. A
 polymorphic slot also needs `ImpredicativeTypes` and `RankNTypes`. The
 patterns carry `COMPLETE` declarations for exhaustiveness checking. The
 package also exports `<Ns>.Interface.Product` and `<Ns>.Interface.Sum` for
@@ -462,6 +476,13 @@ evaluation order before the next visible value call. When a function value
 itself starts with `[A]`, its Haskell form starts with
 `forall a. m (...)`; use `value @Concrete >>= ...` to obtain and continue with
 the next stage.
+
+A type argument can be absent from the value types. In
+`host fn shadow[A](callback: [A] (A & A) -> A & A)`, the callback binds
+its own `A`. A Haskell caller can still choose `@Bool` or `@String` for
+the method’s outer `A`. GHC’s optional `-Wunused-foralls` check, included
+in `-Wall`, reports this phantom parameter in the host class and internal
+record. Removing it would change the visible type applications.
 
 ## Worked example
 

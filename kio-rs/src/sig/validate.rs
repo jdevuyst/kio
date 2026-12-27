@@ -176,12 +176,8 @@ pub(crate) fn validate_epoch(epoch: &CanonicalEpoch) -> Result<(), Error> {
 
 pub(super) fn validate_epoch_observed(
     epoch: &CanonicalEpoch,
-    observer: &mut impl FnMut(Option<&Package<Contract>>),
+    observer: &mut impl FnMut(&Package<Contract>),
 ) -> Result<(), Error> {
-    if epoch.is_empty() {
-        observer(None);
-        return Ok(());
-    }
     let package = build_package(epoch, None, &[])?;
     for (_, entry) in package.modules() {
         for item in &entry.module.items {
@@ -193,7 +189,7 @@ pub(super) fn validate_epoch_observed(
     crate::pass::typecheck_core::check_no_alias_only_cycles(&package)
         .map_err(|error| error.error)?;
     crate::pass::typecheck_core::check_package_signatures(&package).map_err(|error| error.error)?;
-    observer(Some(&package));
+    observer(&package);
     Ok(())
 }
 

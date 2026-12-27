@@ -1,6 +1,6 @@
 # Backend emitters
 
-Trigger: editing under `kio-rs/src/backends/`.
+Trigger: investigating, discussing, implementing or reviewing backend behavior.
 
 A backend emitter ("lowering") translates the post-typecheck IR into idiomatic source for one host language. This page is the map: where the emitters live, where emission sits in the pipeline, the runtime model a new emitter reproduces, and the disciplines that govern backend work. It does **not** restate the FFI contract — that's [`specs/backends/`](../../specs/backends/) — or the general kio-rs front-end — that's [`ai/topics/implementation.md`](implementation.md).
 
@@ -168,6 +168,9 @@ types that are easy to consume by inference but hard to spell, unnecessary
 generic parameters and inaccessible names in the generated signature. Where
 a host supplies generic storage, include direct use of a concrete application
 and the corresponding generic path through the same storage.
+Derive support for nested values from the complete public type before
+deciding which outer aliases have names in the host. A type argument can
+need an operation even if its enclosing type has no separate declaration.
 
 When redesigning a host interface, identify which existing operations the
 replacement supersedes. If the authorized compatibility policy permits
@@ -177,10 +180,52 @@ through the new public API. Keeping two paths requires a current contract or
 a concrete host use that benefits from both. Check that use in the host
 language, including visibility and generic calls where they matter.
 
-Open the generated package in the host’s standard documentation browser or
-editor with its normal visibility settings. Follow a module or value to a
-callable method and its signature. Check which names appear in a diagnostic
-when an ordinary caller supplies an argument of the wrong type.
+### Review the delivered interface
+
+Start with the dependency name and the task. Use the host's ordinary project
+view, imports, public documentation and diagnostics. Show how someone finds
+what to implement in application code, where to start calling the package
+and how to use the result. Also try entering through a definition or an
+error. Generated files, public helpers and examples should make those
+decisions easier. For each confusing distinction, ask what the caller or
+native tooling would lose if it disappeared. A file listed in a manifest
+that Kio itself writes needs a reason beyond that listing.
+
+Check the help a caller sees on an imported symbol. Use the host's native
+documentation form for guidance on public declarations. Keep file notices
+and implementation comments separate. When Kio generates the explanation,
+say what the caller supplies, what they can do with the result or which
+observable behavior matters. Repeating a type name explains none of these.
+Use the actual public names and requirements for this package. Preserve
+authored documentation and check that partial documentation cannot look
+like a complete list of requirements. Check Kio's own directions from the
+installed package. Preserve links in author text without visiting them.
+
+Try the expression an experienced host programmer would write first.
+Check its actual result, including plausible mistakes that compile. Vary
+the example until the caller has to do something different. For example,
+unpack three unnamed results, then use the same value in a callback or
+generic container. Explain why an extra step belongs where callers pay
+for it. A constraint on storage alone does not settle how to read a result.
+
+Inspect diagnostics from a normal consuming build, including successful
+library emission and the host's customary checks. Identify whether each
+warning comes from the generated code, the client, a dependency or the
+tools. Prefer removing its cause. Justify the scope of any suppression and
+check that useful diagnostics still reach the caller. Follow the
+[host-version rules](specs.md#host-version-support) before adopting a
+compiler-specific workaround.
+
+Use the [examples of host API ergonomics](../../evidence/host-api-ergonomics.md) to
+find approaches worth comparing across languages. Update the page in the
+same change when a caller's workflow, a stated limitation or a linked
+example changes. Add a runnable client for a distinct approach or reuse
+one that already demonstrates it. Say what the example establishes and
+what it costs. Replace or remove obsolete claims. Keep the contracts in
+the backend specifications.
+Keep comments explaining an observable requirement or a rejected
+representation with the executable example. Link to that code from
+comparisons so readers can check the current example.
 
 A short example can hide hundreds of public helpers generated for repeated uses of
 the same type. When the list grows with signature size, compare a small
@@ -263,6 +308,13 @@ names aliases to it. A neutral implementation type with peer public aliases
 can avoid that hierarchy, but check whether its artificial name dominates
 diagnostics, completion or generated documentation. Share implementation where
 it helps without making the host author reason about an artificial type name.
+
+When a host can publish an inferred result, build a small library that
+returns one and consume its published interface from a separate client.
+Check the names that the compiler and documentation tools actually expose.
+A type can have a public name while its constructor stays private. Check
+that declared value exports exist at runtime and that private operations
+are inaccessible through every public path.
 
 Small interoperability helpers can make these choices easier to use: native
 conversion traits or type classes, checked casts between equivalent views,
@@ -838,6 +890,13 @@ fails, even if the total number of observations is unchanged.
   current call returns to the driver. Separate driver reuse from an
   invocation during a synchronous host wait. Recheck both on the host.
 - **Packages and callbacks.** Show how a caller obtains the receiver.
+  For per-instance state, even with an empty host, check simple creation
+  and disposal. Trace each distinct way an exported receiver or callback
+  keeps state alive. Retain it after dropping the package variable and
+  exercise a call that depends on the original instance. Check that the
+  same state can be reclaimed when the last client lets go. Use evidence
+  suited to the host's memory model. Delayed collection alone cannot
+  prove a leak.
   Check the factory's public availability and required arguments,
   including defaults, against the path that initializes the namespace.
   Prove by construction where each host binding lives and how closures
@@ -1220,13 +1279,51 @@ simplify public APIs and remove obsolete machinery. A new capability prompts
 reassessment, not an automatic change to pinned baselines or approved host APIs;
 the normal authority and native-validation gates still apply.
 
+### New assumptions about a host
+
+Consult the maintainer before setting a new precedent for what a backend
+may omit, replace or assume about a host, even when public signatures stay
+the same. Explain what a caller can observe and which checks the change
+could lose. Apply a settled decision independently wherever its assumptions
+hold.
+
+Compare the proposed implementation with the ordinary path. Trace demand,
+side effects, captured values and the checks the host compiler or runtime
+performs. For example, a function that can never receive its last argument
+can still be obtained, partially applied and kept alive. Replacing its body
+can remove the only use that checks a provider's signature. A clean build
+alone cannot distinguish a correct call from a missing one.
+
+Show where an existing decision covers those consequences, or present the
+choice and alternatives before implementation. Ordinary host spellings and
+refactors preserving the same obligations need no new decision. The
+[host version rules](specs.md#host-version-support) apply independently.
+
+Exercise the changed path with an independent client. Where the host or
+runtime checks an interface, deliberately supply a wrong type or argument
+mapping and verify rejection at the check in question. A rejected client
+alone cannot show that a generated adapter still invokes the right method.
+For unchecked interfaces, show that the test detects a broken binding.
+When effects or lifetime matter, check their order or retain and release
+the resulting value, even when the last call cannot run.
+
 ### Decision record and propagation gate
 
-Before asking for a backend contract decision, identify the host author's
-task and check the existing decisions that govern it. Determine which
-backends and supported platforms share the requirement. Apply a settled
-decision wherever its conditions hold. If a choice remains, present it once
-at that scope and use a concrete host example to explain its consequences.
+Start with the host author's task, even when a report names one language
+or suggests a particular fix. For a report, establish what happened from
+the caller's evidence or a reproduction. Before recommending a remedy, check existing
+decisions and trace the requirement across backends and platforms. Look
+for other ways the same task can fail. Apply a settled decision wherever
+its conditions hold. If a choice remains, present it once at that scope
+and show the consequences in host code.
+
+For a material problem, explain both what produced the result and how it
+could pass the existing checks. Which example, test or review should have
+exposed it? What did it actually observe? State what is unknown. Address
+each demonstrated cause at its owner. [Check the guidance and audits](../skills/review-commits/SKILL.md#instruction-and-audit-coherence)
+at the levels affected, including how an author finds the rule. Change
+instructions when they leave a gap. Show how the correction catches the
+original problem and handles a nearby case where the distinction matters.
 
 Authority comes first. An authorized host-observable law belongs in the
 normative specs at its semantic scope. A contract-preserving implementation
@@ -1268,6 +1365,9 @@ semantically distinct occurrence to which the predicate may apply. The current
 backend-completeness shape matrix is a starting inventory, not permission to
 skip a distinct occurrence. Split an occurrence only when the rule can observe
 the difference, and do not manufacture impossible host/shape cross-products.
+If one feature changes how another is generated or checked, test a
+representative case that exercises that interaction. Reuse that evidence for
+combinations that follow the same path under the same constraints.
 For each row record three independent results:
 
 - **Applicability:** `applies`, `not applicable — <failed predicate>`, or
@@ -1392,12 +1492,15 @@ does not change Kio call inference, type equality, or the dynamic loader's
 canonical descriptor protocol.
 
 For displayed value parameters, use
-[`CallablePresentationLayout::native_parameter_names`](../../kio-rs/src/backends/boundary_facade.rs)
+[`CallablePresentationLayout::escaped_parameter_names`](../../kio-rs/src/backends/boundary_facade.rs)
 over the prepared native partition. Supply the target's casing, escaping and
 lexical constraints, then use each allocated name in its declaration and
-corresponding implementation operands. Context-helper labels describe source
-occurrences. They can still include an erased Unit parameter, so a flat list of
-those labels can attach the wrong name to the next native argument.
+corresponding implementation operands. Derive helper names from the same visible
+parameter partition for current and retained declarations. Exclude a
+canonical Unit group with no public slots. Keep Unit inside a larger group
+and arguments specialized at Unit. Compare a sealed declaration with a
+variant that moves a written Unit between groups without changing the
+ordered list of names.
 
 Prove native grouping with independently authored host calls and actual values,
 not just equal normalized signatures or emitter/runner agreement. Include

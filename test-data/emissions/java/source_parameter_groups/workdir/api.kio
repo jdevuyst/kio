@@ -16,6 +16,8 @@ host fn import_callback(step: Pair -> B, pair: Pair) -> B;
 
 host fn note(text: B);
 
+host fn relay[T](value: T) -> T;
+
 pub fn first(left: A, right: B) -> B { import_split(left, right) }
 
 pub fn second(pair: Pair) -> B { import_grouped(pair) }
@@ -36,5 +38,7 @@ pub fn echo_callback(step: Pair -> B) -> Pair -> B { step }
 pub fn direct_unit(value: .) { value }
 
 pub fn generic[T](value: T) -> T { value }
+
+pub fn via_host[T](value: T) -> T { relay[T](value) }
 
 pub fn generic_callback[T](step: T -> T, value: T) -> T { step(value) }

@@ -15,7 +15,7 @@ Status policy: [`README.md` § Host API stability](README.md#host-api-stability)
 
 The `"ts"` build target ([`specs/package.md` § Build target files](../package.md#build-target-files))
 is the **typed-skin companion of the JS backend**. It emits the JavaScript
-backend's package module *byte-identical* plus a generated TypeScript
+backend's [package module](#output-layout) plus a generated TypeScript
 declaration file (`.d.ts`) that types the FFI boundary, so a TypeScript host
 calls into the package with full type-checking while the runtime artifact is
 the same one a JS host runs. This page describes the surface a TypeScript host
@@ -60,7 +60,8 @@ build {
 `kio build ts` writes under the `out` directory:
 
 - `<stem>.js` is byte-identical to the [JavaScript backend's ES
-  module](js.md#output-layout) for the same Kio package and runtime baseline.
+  module](js.md#output-layout) for the same Kio package, runtime baseline
+  and [`runtime_checks` setting](../package.md#per-target-keys).
 - `<stem>.d.ts` declares its TypeScript interface, including `create`,
   `<Handle>HostTypes`, `<Handle>Host<B>`, `<Handle><B>`, `<Handle>Types<B>`,
   and the `<Handle>TypeLambda`, `<Handle>Apply`, and `<Handle>Bind` protocol.
@@ -80,7 +81,15 @@ intact. The declarations remain package-local under the
 The [shared documentation contract](README.md#doc-comments-on-the-emitted-surface) renders
 Markdown JSDoc on live host members, exported package members, host-type binding
 and type-catalog entries, and public newtype namespaces and nominal carriers.
-The runtime JavaScript retains [its own documentation presentation](js.md#boundary-documentation).
+The `create` documentation describes the required host argument and any
+type map the caller must supply. It refers to the generated host and binding
+types by name. Callable parameter names follow the
+[JavaScript wrapper rules](js.md#boundary-documentation). A package
+function returning a product of width three or more names its `asTupleN`
+helper in the property JSDoc. The host member for a function returning
+such a product names the corresponding `fromTupleN` helper. The runtime
+JavaScript retains
+[its own documentation presentation](js.md#boundary-documentation).
 
 JSDoc framing writes `*/` as `*\/` and every `@` as `\@`, including in code.
 These visible escapes prevent native tags or comment termination. Documentation
@@ -106,8 +115,8 @@ import {
 ```
 
 TypeScript resolves the sibling `<stem>.d.ts` for the imported `<stem>.js`
-automatically. The single runtime export is `create`; every other name
-above is type-only.
+automatically. The names marked `type` exist only in the declarations.
+Import [tuple views](#tuple-views) as values alongside `create`.
 
 ### 2. Build the host record
 
@@ -230,7 +239,7 @@ When host fns are present, the valid factory branch is
 `create(host: <Handle>Host<B>)`; an annotated host lets TypeScript infer
 `B`. When no host fn exists, the valid branch has no argument. If live roleless
 slots exist in that hostless package, the host selects them explicitly with
-`create<AppTypes>>()`. A bare call is accepted only when there are no
+`create<AppTypes>()`. A bare call is accepted only when there are no
 live selectable slots. Every factory, Host, Handle, and public type-catalog
 path rejects an inherited base slot, a partial selection, `any`, `unknown`,
 `never`, a wrong constructor arity, or a constructor with no concrete result.
@@ -291,8 +300,8 @@ intersection, or widened carrier would change at least one exact signature.
 
 A host written against an affected old artifact must delete or rewrite the
 omitted optional function properties and replace any import or annotation that
-names the superseded generated type. The emitted JavaScript was current-only
-already, so this source edit adds no runtime obligation or package path.
+names the superseded generated type. The JavaScript factory reads only
+current host functions, so this source edit adds no runtime obligation.
 
 The shared degradation site is
 `PreparedBoundaryCallableSitesCollector::preflight_retained_nominal_conflicts`
@@ -301,12 +310,13 @@ comment cites the shared rule's explicit backend fan-out to this subsection.
 
 For compatible retained epochs, the root `B` parameter remains on Host,
 Handle, Types, namespaces, and the factory even after the last live slot is
-removed, so old explicit maps remain source-compatible. Retained declarations
-are type-only: they add no factory argument, binding validation, JavaScript
-presence check, dispatch entry, package member, or body adapter. The emitted `.js` remains byte-identical to
-the JavaScript target. The contravariant asymmetry the cross-backend idiom
-notes still holds: adding a `host fn` adds a required `<Handle>Host` member
-(and the runtime presence check), so it is a breaking env change.
+removed, so old explicit maps remain source-compatible. Retained host
+declarations add no factory argument, binding validation, JavaScript
+presence check, dispatch entry, package member, or body adapter.
+As in [JavaScript](js.md#deprecated-host-items), retained signatures
+can keep [tuple helpers](#tuple-views) available as module exports.
+Adding a `host fn` adds a required `<Handle>Host` member and a runtime
+presence check, so it is a breaking env change.
 
 Under [`README.md` § Facade topology and execution
 provenance](README.md#facade-topology-and-execution-provenance), the `.d.ts`
@@ -381,6 +391,26 @@ binding relation is declaration-keyed, not injective.
 
 ### Structural and nominal types
 
+**Declaration files.** An application can export a value with an inferred
+type and emit its own declarations. Every runtime export in the generated
+declarations must exist in the JavaScript module. The type-only paths below
+do not add JavaScript values.
+
+For a nominal carrier or a recursive structural reference, the path starts
+at `<Handle>Types`. Each module component contributes a title-cased namespace
+and the final component is the word-cased Kio type name. For example,
+`Wrapped[T]` in module `api` of package `exposure` has the instance type
+`ExposureTypes.Api.Wrapped<B, T>`. A child module and a type can have the
+same name. The type `ExposureTypes.Api.Other<B>` and the nested type
+`ExposureTypes.Api.Other.Token<B>` remain distinct.
+
+The type catalog `<Handle>Types<B>` is indexed by module and type. For a
+generic newtype, the catalog entry names the type constructor. Its
+standalone name starts at `<Handle>TypeLambda` and follows the same
+module path. An exported type alias with a constructor witness exposes
+that witness as `.Constructor` on the alias. These paths do not grant
+access to a private constructor or projector.
+
 Values of structural type (built from `&`, `|`) and newtypes eligible for
 structural wrappers under the visibility, existential, and recursion rules below
 cross as the JS plain-object shapes
@@ -406,9 +436,9 @@ including unknown right tails:
   payload-visible recursive cycle not cut by an atomic carrier — a generated
   nominal class type with a declaration-private brand and no public instance
   members.
-  The declaration is not exported as a host-namable type; it appears in public
-  signatures so TypeScript can infer and shuttle package-produced values, but
-  a host cannot construct a structurally matching value or inspect a payload.
+  The class and its constructor are private. Public signatures use a type-only
+  alias for the instance. A host can name and return a package-produced
+  value without gaining access to its payload or a way to forge it.
   Distinct Kio declarations have distinct TypeScript types even when their
   leaf names and payload shapes coincide. This types the JS backend's exact,
   declaration-specific hidden handle. The nominal type is shared by instances
@@ -465,6 +495,17 @@ one branch. Values follow the shared
 [unchanged-data rule](README.md#10-shared-data-stays-unchanged) and
 [JS conversion semantics](js.md#conversion-semantics); static annotations do
 not promise fresh snapshots or make opaque host containers inspectable.
+
+#### Tuple views
+
+The declaration file gives the [JavaScript tuple views](js.md#tuple-views)
+exact generic signatures. For a three-component product,
+`asTuple3(value)` infers `[A, B, C]` from
+`{ _0: A; _1: { _0: B; _1: C } }`. The inverse `fromTuple3(fields)`
+accepts `readonly [A, B, C]` and returns that binary shape. A further
+product in `C` stays one component. Each exposed width has its own pair
+of exports. The runtime module and declaration file use matching
+`@deprecated` tags for widths needed only by retained signatures.
 
 #### Named product aliases
 
@@ -654,8 +695,8 @@ import greeter {type String; fn print}
 pub fn main() { print("hello from kio\n"[String]) }
 ```
 
-`kio build ts` writes `out/ts/greeter.js` (byte-identical to `target=js`) and
-`out/ts/greeter.d.ts`. The `.d.ts` declares (shape illustrative):
+`kio build ts` writes `out/ts/greeter.js` and `out/ts/greeter.d.ts`.
+The following excerpt shows the public types in simplified form.
 
 ```ts
 export interface GreeterHostTypes {}
@@ -664,7 +705,7 @@ export type GreeterHost<
   B extends GreeterHostTypes = GreeterHostTypes,
 > = {
   readonly greeter: {
-    readonly print: (p0: string) => null;
+    readonly print: (s: string) => null;
   };
 };
 
@@ -701,20 +742,10 @@ pkg.greeter.main.main();
 
 ### Structural values in action
 
-A package exposing a fn over structural products lets the host build and unpack
-values directly as typed objects:
-
-```kio
-// pair_swap/main.kio
-mod pair_swap/main;
-
-import __intrinsics__;
-import pair_swap {type I32; type String}
-
-pub fn pair_swap(p: (I32 & String)) -> (String & I32) {
-  __pair__[String][I32](__snd__[I32][String](p), __fst__[I32][String](p))
-}
-```
+Use the [JavaScript pair_swap package](js.md#structural-values-in-action)
+with the [TypeScript build block](#output-layout) in place of its JS build
+block. Run `kio build ts`. The host can then construct and inspect the same
+binary products as typed objects.
 
 ```ts
 import { create } from './out/ts/pair_swap.js';

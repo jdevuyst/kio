@@ -66,7 +66,9 @@ use protocol::{
 use runner::{EXIT_RUNTIME_FAILURE, EXIT_USAGE, TestRunner};
 
 const USAGE: &str = "\
-Usage: kio-test-runner-java [--protocol <name>] <output-dir>
+Usage: kio-test-runner-java --package-name <name> [options] <output-dir>
+       kio-test-runner-java --protocol coexist --package-name <first>
+           --package-name <second> [options] <first-dir> <second-dir>
 
 Compile and run the Java package emitted by `kio build java`.
 

@@ -46,10 +46,13 @@ The emitted code targets ECMAScript 2020: ES modules plus `BigInt` literals for 
 
 ### Generated documentation
 
-Kio docs appear as JSDoc on exported function and newtype properties. The
-factory also lists documented host requirements and package functions by their
-property paths. Erased host types have no separate declaration. At-signs and
-comment terminators use visible backslash escapes instead of becoming JSDoc
+Start at the named export `create`. Its JSDoc shows whether to supply a
+host and lists every required function with its path and parameters.
+After `const pkg = create(host)`, use completion on `pkg.` to explore
+the package. Your editor can show the Kio documentation on function
+and newtype properties. For a result with three or more components,
+the function's help names the tuple helper to import. Erased host types
+have no separate declaration. At-signs and comment terminators use visible backslash escapes instead of becoming JSDoc
 instructions. See [boundary documentation](../../specs/backends/js.md#boundary-documentation).
 
 ### Diagnosing host calls
@@ -78,6 +81,13 @@ that name in your own package resolver.
 
 The package asks the host to look up a contact ID. A successful lookup returns a
 row-typed record with a name and email address. The other result is `Not_found`.
+
+In a separate directory, save the module below as `contacts.kio`.
+For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
+change `pkg greeter;` to `pkg contacts;` and replace the bridge with
+`bridge { contacts }`.
+Run `kio build js`. Save the JavaScript program below as `host.mjs`
+beside `contacts.pkg.kio` and run `node host.mjs`.
 
 <!-- contacts-source -->
 ```kio {variant=module}
@@ -252,6 +262,14 @@ Newtype wrapper keys use word casing: `Native_token` gives `NativeToken`.
 Products and sums always use binary `_0`/`_1` keys, retaining each child as a
 complete value. Thus `A & (B & C)` is `{_0: a, _1: {_0: b, _1: c}}`; a newtype
 child retains its own wrapper rather than becoming a product field name.
+
+To destructure a three-part result, import `asTuple3` and `fromTuple3`
+alongside `create`. For a result `step` of type `Number & Bool & Number`,
+write `const [index, replay, weight] = asTuple3(step)`. Pass
+`fromTuple3([index, false, weight])` to a function expecting that
+product. The module exports the matching pair for each width of three or
+more in the interface. A nested final value stays intact.
+See [tuple views](../../specs/backends/js.md#tuple-views).
 
 Keep a tuple's fields and nested Kio values unchanged after passing it to Kio
 or receiving it from Kio, including through callbacks. A retained closure can

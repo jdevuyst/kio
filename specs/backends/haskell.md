@@ -273,6 +273,12 @@ slot. Authored markup is rendered as Haddock, with unresolved references
 and native control syntax retained as inert text. Existing representation
 notes follow the authored documentation in the same block.
 
+The Haddock entry for `create` identifies the owner classes that need
+instances and the modules with exported functions. When a live callable
+has a declaration-local view module, its documentation gives the qualified
+import using the allocated module name. For a product result with a local
+pattern, it also identifies that pattern and its field count.
+
 ## Host record contract
 
 The host supplies a context value `h` and ordinary Haskell class instances

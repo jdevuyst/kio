@@ -110,10 +110,13 @@ greeter = { path = "./out/rust" }
 
 ### 2. Implement the host trait
 
-Each bridged module's `Host` trait declares its live host types and
-functions. Implement the owner traits on one host context; the generated
-`greeter::host::Host` aggregate is implemented automatically. For example, a host
-function `print` in module `greeter` belongs to `host::greeter::Host`:
+Open `create` in Rustdoc to see which module traits the package needs.
+Implement them all on one type. Rust then supplies `greeter::host::Host`
+automatically. A module that only declares a host type still needs your
+associated type choice. If the package needs no host types or functions,
+call `create(())`.
+
+For example, `print` in module `greeter` belongs to `host::greeter::Host`.
 
 ```kio {variant=module}
 // greeter.kio
@@ -233,7 +236,14 @@ their fixed role and index suffixes; semantic nominal identity is unchanged.
 ## Looking up a contact
 
 This package accepts a contact ID and returns either a contact or
-`Not_found`. Build it as a separate Cargo dependency with `kio build rust`.
+`Not_found`.
+
+In a separate directory, save the module below as `contacts.kio`.
+For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
+change `pkg greeter;` to `pkg contacts;` and replace the bridge with
+`bridge { contacts }`.
+Run `kio build rust`. In the host’s `Cargo.toml`, add
+`contacts = { path = "./out/rust" }` under `[dependencies]`.
 
 <!-- contacts-source -->
 ```kio {variant=module}
@@ -302,23 +312,54 @@ Ada <ada@example.test>
 Contact not found
 ```
 
-## Generic values and functions
+## Products, generic values and functions
 
 For the examples in this section, add `greeter/api.kio` to the package:
 
 ```kio {file}
 mod greeter/api;
 
+import greeter { type String }
+
+pub fn greeting(name: String) -> String & String & String { ("Hello, ", name, "!") }
+
 pub fn id[A](value: A) -> A { value }
 
 pub fn keep[*F][A](value: F[A] -> F[A]) -> (F[A] -> F[A]) { value }
 ```
 
+Rebuild with `kio build rust` after adding the file.
+
+### Unpack a product
+
+Use a tuple pattern to name the parts of a greeting. Borrow from
+`&parts` to read just the name. Move the fields out of `parts` when
+you want to keep them. Neither conversion clones a string.
+
+```rust
+let parts = pkg.greeter.api.greeting("Ada".to_owned());
+let (_, name, _) = (&parts).into();
+assert_eq!(name, "Ada");
+
+let (prefix, name, suffix) = parts.into();
+assert_eq!(format!("{prefix}{name}{suffix}"), "Hello, Ada!");
+```
+
+To pass a product back to a function, use `(prefix, name, suffix).into()`
+where Rust expects the product. To build it separately, use
+`greeter::shapes::Product::from((prefix, name, suffix))`.
+
+Every product supports a pair pattern. For a longer product,
+`let (first, rest) = parts.into();` leaves the entire tail in `rest`.
+You can also unpack the full width of any product in the package's
+public interface. A group on the left stays together, so for
+`(A & B) & C` use `let (left, c) = value.into();` and then
+`let (a, b) = left.into();`.
+
+### Choose the generic representation
+
 `id` returns its argument. `keep` returns a callback unchanged, keeping its
-container type `F` and element type `A`. Together they provide a small public
-API for ordinary generic values and higher-kinded callbacks. Rebuild with
-`kio build rust` after adding the file; the generated crate then includes the
-callable and constructor-marker types used below.
+container type `F` and element type `A`.
 
 Keep shared tuple fields and nested Kio data unchanged while a retained
 value or closure can still use them, even after a call returns. Construct a
@@ -547,14 +588,12 @@ boundary type contains an opaque or one-member newtype, it contains that type
 as one value rather than exposing its hidden payload. The nested path is used
 uniformly for zero-, one-, and two-member surfaces and depends only on that
 declaration. Adding another newtype cannot rename an existing host type.
-Anonymous structural values use the canonical binary product/sum types at
-`shapes` root. Their signature type is always the canonical right-nested
-binary facade: `A & B & C` is
-`Product<A::Facade, Product<B::Facade, C::Facade>>`. Stable per-boundary `ffi`
-aliases may name that same type; Rust emits no competing semantic-keyed wrapper.
-This matters for generic code: substituting `T := B & C` in `A & T` produces
-the identical Rust facade, not an outer two-slot wrapper around a competing
-flat three-slot type.
+
+The tuple conversion in [Unpack a product](#unpack-a-product) leaves the
+signature type unchanged. `A & B & C` uses
+`Product<A::Facade, Product<B::Facade, C::Facade>>`, the same Rust type
+as `A & T` when `T` is `B & C`. You can pass the result straight through a
+generic function or keep it in a container and unpack it later.
 
 ## Removed host declarations
 

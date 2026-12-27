@@ -6,6 +6,7 @@ struct InvalidProvider: AppCapabilities.Api.Host {
     typealias Swift = Int
     typealias KioUnit = Int
     typealias Retired = Int
+    typealias Unknown = App.KioUnit
     func open() -> String { "bad" }
 }
 struct InvalidHost: AppHost {

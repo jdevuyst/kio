@@ -1,17 +1,37 @@
-sig stage_history v(3);
+sig stage_history v(5);
 
 v(1) {
   nonbreaking {
     add {
       mod api {
-        host fn apply(callback: [T] T -> T);
-        pub fn call();
+        pub fn relay(previous: [T] T -> T) -> [T] T -> T;
       };
     };
   };
 }
 
 v(2) {
+  breaking {
+    remove {
+      api.relay;
+    };
+  };
+}
+
+v(3) {
+  nonbreaking {
+    add {
+      mod api {
+        host fn apply(callback: [T] T -> T);
+        pub fn call();
+        pub fn relay(first: [T] T -> T) -> [T] T -> T;
+        host fn submit(first: .)(second: [A] A -> A)();
+      };
+    };
+  };
+}
+
+v(4) {
   nonbreaking {
     add {
       mod later {

@@ -35,10 +35,9 @@
 //!     crate's `ffi` boundary aliases (`crate::ffi::env::<source module>::<member>::<leaf>`
 //!     / `crate::ffi::exp::<source module>::<member>::<leaf>`), never by scraping the
 //!     emitted source for signatures or shapes.
-//!  2. `execute_artifact` — synthesize a `StubHost` whose
-//!     `impl <Handle>Host for StubHost` maps each method to a canonical
-//!     body. Each body is selected by the corresponding
-//!     [`protocol::HostFnBodyKind`] in the contract and rendered to Rust.
+//!  2. `execute_artifact` — synthesize a `StubHost` implementing each
+//!     declaring module's `host::<module path>::Host` trait. The protocol's
+//!     [`protocol::HostFnBodyKind`] selects the body for each method.
 //!  3. `rustc <case>/src/lib.rs --crate-type=rlib
 //!     --crate-name=<name> --edition=2024 <profile flags>
 //!     --out-dir <tmp>` — builds the package as an
@@ -292,7 +291,9 @@ fn coexist_rustc_command(compiler_observer: &CompilerObserver) -> Command {
 }
 
 const USAGE: &str = "\
-Usage: kio-test-runner-rust [--protocol <name>] [--profile <name>] <output-dir>
+Usage: kio-test-runner-rust --package-name <name> [options] <output-dir>
+       kio-test-runner-rust --protocol coexist --package-name <first>
+           --package-name <second> [options] <first-dir> <second-dir>
 
 Compile and run the Cargo crate emitted by `kio build rust` and
 report the exit code.

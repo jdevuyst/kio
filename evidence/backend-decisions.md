@@ -47,26 +47,16 @@ compiler checks the resulting bounds. These witnesses do not establish
 thread safety for arbitrary host code.
 
 [BuildTarget](../kio-rs/src/build_target.rs) selects fields by backend.
-Kio′ has no host interface for either option. For each new host, check
-whether its type system enforces the call boundary and whether its
-ownership rules allow callbacks and captured values to cross threads.
+Kio′ has no host interface for either option. The two questions are
+independent. A type system can enforce the types at a call boundary
+without making a callback safe to share across threads.
 
 ## Host-language constraints and reconsideration
 
-This is the canonical inventory of host-language constraints that motivate
-backend API compromises or implementation workarounds. Each entry identifies
-the affected generation baselines, the constraint and chosen design, primary
-upstream evidence, and concrete conditions for reconsidering the design. Link
-longer investigations and native witnesses from the entry. When no documented
-upstream development supplies a realistic reconsideration condition, record
-that absence rather than speculate.
-
-Backend audits and compatibility refreshes review these entries. A proposal
-to add a generation baseline includes the affected entries' review outcomes:
-which constraints remain, which native alternatives are available, and what
-requires a separate API decision. Current public contracts remain in the
-backend specifications; an upstream capability is evidence for reassessment,
-not authority to change an existing baseline.
+Some generated interfaces require an extra step because of a constraint
+in the host language. The comparisons below explain which constraints
+apply to the supported language versions, which alternatives were tried
+and what would make a simpler interface possible.
 
 ### Rust: the never type in public facades
 
@@ -129,6 +119,25 @@ identity of the original host storage. A different representation must admit
 those same calls and preserve each field’s construction and projection
 permissions. Tuple destructuring in a direct call alone covers only one use.
 
+For positional results, the [Swift product interface](../specs/backends/swift.md#structural-and-nominal-types)
+offers `asTuple3()` and `init(tuple:)` on the same product. A flat Swift
+tuple returned directly would change the type of a box created by a generic
+caller. For instance, `A & T` with `T = B & C` must fit the same box as
+`A & B & C`. Swift distinguishes `(A, (B, C))` from `(A, B, C)` even
+inside that box.
+
+The width matters at the point of use. With a single overloaded
+`asTuple()`, Swift 6.4 accepted a three-variable binding but inferred the
+binary pair for `let fields = value.asTuple()`. Without the pair overload,
+adding a four-field overload changed the inferred third component from the
+remaining pair to its first field.
+The [consumer](../test-data/emissions/swift/application_carrier_visibility/host/driver.swift)
+checks both widths on the same product type and exercises generic tails,
+left nesting and callbacks. The [sealed row client](../test-data/emissions/swift/named_product_row_history/host/driver.swift)
+checks names shared with the binary fields and a later tuple method.
+An implicit width would have to preserve the inferred type of an
+unannotated binding when the package gains another result width.
+
 ### Swift: generic signature solving for wide rows
 
 Swift 6.3.2 rejected generated row operations whose generic signatures
@@ -141,10 +150,10 @@ Kio constrains a wide initializer to the exact product and composes typed
 tail projections for distant accessors. The
 [wide named row client](../test-data/emissions/swift/wide_named_product_row)
 compiles with normal Swift settings, constructs the row with named arguments,
-and reads its distant fields. Reconsider a simpler realization when it
-compiles the same wide clients with supported compiler defaults and preserves
-the exact product and field access permissions. Compare native compile cost
-using the same clients before replacing the bounded projections.
+and reads its distant fields. A simpler representation would have to
+compile the same clients with the default compiler settings and preserve
+the exact product and field access permissions. The same clients provide
+a basis for comparing compilation costs.
 
 ### Java row views and generic containers
 
@@ -163,6 +172,13 @@ recovers values placed in host-owned storage through concrete and generic calls.
 A native alternative must support the caller’s field names, preserve
 visibility and keep those generic signatures composable.
 
+The [positional client](../test-data/emissions/java/host_constructor_substitution/host/Substitution.java)
+passes the original product to `Product.asTuple3`. Its parameter type
+proves that the second component of the binary product is another product.
+An instance method on every `Product<L, R>` would lack that evidence when
+`R` is unconstrained. The explicit width keeps a product-valued final
+component together, including under generic substitution.
+
 ### Java: method descriptor parameter limits
 
 [JVMS 21 § 4.3.3](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.3.3)
@@ -173,7 +189,10 @@ static row factories require a grouped argument.
 
 Kio uses a structural argument for over-limit instance signatures. An
 over-limit static row factory groups its final inputs into the canonical
-product tail. Named access remains available for each field. The
+product tail. Positional factories share the overload with 255 arguments
+when more fields would erase to the same signature. The tuple view's
+record constructor reserves a receiver slot and groups the suffix after
+253 fields once that limit is exceeded. Every field remains readable. The
 [wide Java row client](../test-data/emissions/java/wide_named_product_row)
 constructs the row with the grouped tail and reads later fields. A change to
 these layouts must fit ordinary supported JVM descriptors and preserve the
@@ -199,8 +218,9 @@ remains part of the JVM format.
   validation; a successful generic identity call cannot establish it.
 - **Review outcome:** The [generic callback case](../test-data/emissions/go/generic_callback_box)
   and its [named-product counterpart](../test-data/emissions/go/generic_named_callback_box)
-  exercise native export calls and host callback delivery. Reconsider the
-  callback interface if Go admits generic methods in interface method sets.
+  exercise native export calls and host callback delivery. A native
+  interface for the polymorphic callback would require Go to admit
+  generic methods in interface method sets.
 
 ## Facade topology and execution provenance
 
@@ -215,11 +235,11 @@ The semantic predicate is any live host function, exported function, or
 public-newtype-member boundary site, plus a removed host function whose frozen
 boundary declarations a backend preserves for source stability. The exact
 current or frozen signature owns the semantic stages and dependency closure;
-only a live site owns package execution authority. A retained callable can
-therefore remain syntactically addressable either as an optional deprecated
-structural property with no generated body (TypeScript), or as a deprecated
-trapping default (Java, Rust, and Swift). A new host must neither implement nor
-select it, and it never becomes live package dispatch. Reconstructing either
+only a live site owns package execution authority. TypeScript can keep
+a removed function as an optional deprecated property with no generated body.
+Java, Rust and Swift can keep a deprecated method whose default traps when
+called. In Haskell, demanding the default raises an error. In each case a
+current host can omit the method, and the package never calls it. Reconstructing either
 fact from generated spelling was rejected because it conflates presentation
 with semantic identity. This is
 open-world: adding an unrelated declaration cannot alter an existing site's
@@ -251,9 +271,9 @@ combinations.
 | Go | live callable sites | applies | conforms — the live origin owns bounded converter capabilities | complete workflow — both shared all-backend facade workflows; [`facade_generic_shell_reuse`](../test-data/emissions/go/facade_generic_shell_reuse/) compiles and runs the same host against baseline and unrelated-declaration builds |
 | Go | retained removed host function and dependencies | applies | conforms with the published source-edit caveats — every representable retained-only alias, shell, carrier, and constructor has a standard deprecation directive and exposes no live capability; removed host roots leave package generics, and incompatible epochs omit affected roots/types | complete workflow — [`deprecated_host_fn_source_compatibility`](../test-data/emissions/go/deprecated_host_fn_source_compatibility/) compiles unchanged and live-only hosts, runs both through the live export, and checks retained aliases; [`deprecated_host_fn_shape`](../test-data/emissions/go/deprecated_host_fn_shape/) checks markers and absence of the removed method; focused units check live dominance and current-host selection |
 | Swift | live callable sites | applies | conforms — the current protocol supplies package dispatch | complete workflow — both shared all-backend facade workflows |
-| Swift | retained removed host function and dependencies | applies | conforms with the published incompatible-epoch source-edit caveat — every representable protocol requirement has a deprecated trapping default, removed host types have deprecated concrete defaults, every emitted transitive declaration is deprecated, incompatible epochs omit affected roots/types, and adapters/dispatch remain live-only | complete workflow — focused emitter units and [`deprecated_host_fn_type_compatibility`](../test-data/emissions/swift/deprecated_host_fn_type_compatibility/) check old/current host compilation, markers, defaults, live dominance, and runtime inertness |
-| Haskell | live callable sites | applies | conforms — the native host record and body use live functions only | complete workflow — both shared all-backend facade workflows |
-| Haskell | removed host function and retained host type | applies | conforms with the published source-edit caveats — no removed record field is emitted; a representable retained associated type is natively deprecated, privately defaulted, optional, and type-only; incompatible type epochs omit affected equations/types | complete workflow — the native record renderer consumes only live sites; [`deprecated_host_type_compatibility`](../test-data/emissions/haskell/deprecated_host_type_compatibility/) observes the old equation's warning and compiles a current instance that omits it under `-Werror=deprecations` |
+| Swift | retained removed host function and dependencies | applies | conforms with the published incompatible-epoch source-edit caveat — every representable protocol requirement has a deprecated trapping default, removed host types have deprecated concrete defaults, every emitted transitive declaration is deprecated, incompatible epochs omit affected roots/types, and adapters/dispatch remain live-only | complete workflow — focused emitter units and [`deprecated_host_fn_type_compatibility`](../test-data/emissions/swift/deprecated_host_fn_type_compatibility/) check old/current host compilation, markers, defaults, live dominance, and runtime inertness. [`retained_product_alias_history`](../test-data/emissions/swift/retained_product_alias_history/) checks native warnings for retired tuple and named operations alongside a warning-free current caller |
+| Haskell | live callable sites | applies | conforms — the package calls live methods of the owner classes | complete workflow — both shared all-backend facade workflows |
+| Haskell | removed host function and retained host type | applies | conforms — representable removed methods and associated families are deprecated and have defaults. Incompatible epochs omit the affected declarations. | [Grouped arguments](../test-data/emissions/haskell/head_domain_views/) checks the old input pattern and a current instance that omits the method. [Associated types](../test-data/emissions/haskell/deprecated_host_type_compatibility/) checks the old equation's warning and compiles a current instance without the equation under `-Werror=deprecations`. |
 
 Normative policy lives in the shared facade-topology and deprecated-item
 headings; each backend page references them and records only its host

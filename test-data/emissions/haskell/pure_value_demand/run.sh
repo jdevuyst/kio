@@ -7,6 +7,12 @@ scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 
+(
+  cd out/haskell
+  ghc -v0 -fforce-recomp -Wall -Werror -fno-code -outputdir "$scratch/objects" \
+    PureDemand.hs PureDemand/Modules/Api.hs PureDemand/Interface/Views/Exports/Modules/Api/*.hs
+)
+
 # Check the binding-relative demand edges, not just an unrelated seq in the
 # same equation. Names are discovered from the emitted subject, not pinned.
 awk '

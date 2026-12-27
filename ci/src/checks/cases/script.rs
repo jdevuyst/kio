@@ -257,6 +257,9 @@ impl Script {
         )
         .map_err(|e| e.to_string())?;
         cmd.env("PATH", path).env("KIO_TARGET", self.host.target);
+        if matches!(self.checks, Checks::Client(_)) && self.host.target == "haskell" {
+            crate::toolchain::offline_cabal(&private.root, &mut [&mut cmd])?;
+        }
         if let Some(package) = &self.package {
             cmd.env("KIO_CI_CASE_PACKAGE", package);
         }

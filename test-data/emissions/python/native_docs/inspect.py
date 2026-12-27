@@ -11,7 +11,7 @@ if sys.argv[1] in ("--strip-source", "--edit-source"):
     sys.exit(0)
 
 root = pathlib.Path(sys.argv[1])
-ast.parse((root / "native_docs" / "__init__.py").read_text(encoding="utf-8"))
+runtime = ast.parse((root / "native_docs" / "__init__.py").read_text(encoding="utf-8"))
 paths = sorted((root / "native_docs").glob("*.pyi"))
 trees = {path.name: ast.parse(path.read_text(encoding="utf-8")) for path in paths}
 assert trees, "no stub shards were emitted"
@@ -42,6 +42,18 @@ if len(sys.argv) > 3 and sys.argv[3] == "--absent":
 
 classes = {node.name: node for tree in trees.values() for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
 methods = [node for tree in trees.values() for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
+def factory_doc(nodes):
+    factory = next(node for node in nodes if isinstance(node, ast.FunctionDef) and node.name == "create")
+    return ast.get_docstring(factory, clean=False) or ""
+
+
+factory = factory_doc(methods)
+assert factory == factory_doc(runtime.body)
+send_now = next(node for node in methods if node.name == "send_now")
+assert "from_tuple3" in (ast.get_docstring(send_now, clean=False) or "")
+for requirement in ["NativeDocsHost", "testapi.io.send_now", "testapi.io.print", "string_to_kio", "string_from_kio"]:
+    assert requirement in factory, requirement
+
 docs = [ast.get_docstring(node, clean=False) for node in [*classes.values(), *methods] if ast.get_docstring(node, clean=False)]
 for marker in markers:
     assert any(has(doc, marker) for doc in docs), f"missing {marker}"

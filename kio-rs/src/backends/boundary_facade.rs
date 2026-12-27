@@ -894,6 +894,50 @@ pub struct BoundaryFacadePlan {
 }
 
 impl BoundaryFacadePlan {
+    /// Visit products that a host can use as values. At the head of a
+    /// declaration only a grouped parameter exposes a product. In a nested
+    /// function value the whole domain is one value. Pass no stages when
+    /// visiting an alias or a transparent payload.
+    pub(crate) fn for_each_product_view(
+        &self,
+        stages: &[CallableExecutionStage],
+        mut include: impl FnMut(&FacadeShellId, &[FacadeUseId]),
+    ) {
+        let mut head = BTreeSet::new();
+        let mut cursor = self.root();
+        for stage in stages {
+            cursor = match (stage, self.use_at(cursor)) {
+                (
+                    CallableExecutionStage::Value(layout),
+                    FacadeUse::Function { slots, result, .. },
+                ) => {
+                    head.insert(cursor);
+                    for param in layout.source_params() {
+                        if let Some(shell) = param.product_shell() {
+                            include(shell, &slots[param.facade_slots()]);
+                        }
+                    }
+                    *result
+                }
+                (CallableExecutionStage::Type { .. }, FacadeUse::Forall { result, .. }) => *result,
+                _ => unreachable!("prepared head stages follow the callable facade"),
+            };
+        }
+        for (id, node) in self.uses_with_ids() {
+            match node {
+                FacadeUse::Product { shell, args, .. } => include(shell, args),
+                FacadeUse::Function {
+                    shell: Some(shell),
+                    slots,
+                    ..
+                } if !head.contains(&id) => {
+                    include(shell, slots);
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Prepare a body-local type without granting facade visibility or callable
     /// execution authority. The lexical scope is supplied by the Routed owner.
     pub(crate) fn from_routed_type(
@@ -1674,6 +1718,13 @@ impl BoundaryCallablePlan {
         self.head_value_shell.as_ref()
     }
 
+    pub(crate) fn returned_product_width(&self) -> Option<usize> {
+        match self.facade().use_at(self.entry().returned) {
+            FacadeUse::Product { args, .. } => Some(args.len()),
+            _ => None,
+        }
+    }
+
     pub fn entry(&self) -> BoundaryCallableEntry<'_> {
         let mut current = self.facade.root;
         let mut stages = Vec::with_capacity(self.head_stage_kinds.len());
@@ -1828,7 +1879,7 @@ pub(crate) enum BoundaryFacadeSupportOrigin {
 }
 
 impl BoundaryFacadeSupportOrigin {
-    fn join(self, incoming: Self) -> Self {
+    pub(crate) fn join(self, incoming: Self) -> Self {
         match (self, incoming) {
             (Self::Live, _) | (_, Self::Live) => Self::Live,
             (
@@ -2532,6 +2583,45 @@ pub(crate) struct BoundaryAliasUses {
 }
 
 impl BoundaryAliasUses {
+    /// Nominal projectors and callables without a source presentation
+    /// can have no parameter roots. Their canonical types stand on their own.
+    pub(crate) fn public_parameter_roots(
+        &self,
+        plan: &BoundaryCallablePlan,
+    ) -> Vec<super::value_plan::ValueUseId> {
+        if self.parameters.is_empty() {
+            return Vec::new();
+        }
+        let widths = plan
+            .entry()
+            .head_stages
+            .into_iter()
+            .filter_map(|stage| match stage {
+                BoundaryCallableHeadStage::Value { slots } => Some(slots.len()),
+                BoundaryCallableHeadStage::Type { .. } => None,
+            });
+        // Match groups before flattening. An erased Unit cannot lend its
+        // location to the next group. A product can fill several slots.
+        let mut groups = self.parameters.iter();
+        let mut roots = Vec::new();
+        for width in widths {
+            let group = groups
+                .next()
+                .expect("each represented value stage has a group");
+            if width == 0 {
+                assert!(group.len() <= 1, "a nullary group can retain only Unit");
+            } else {
+                assert!(
+                    !group.is_empty() && group.len() <= width,
+                    "a nonempty stage has a source partition"
+                );
+                roots.extend_from_slice(group);
+            }
+        }
+        assert!(groups.next().is_none());
+        roots
+    }
+
     pub(crate) fn parameter_label(&self, root: super::value_plan::ValueUseId) -> Option<&str> {
         self.parameter_labels.get(&root).map(String::as_str)
     }
@@ -3448,13 +3538,20 @@ impl CallableValueStageLayout {
         &self.source_params
     }
 
-    /// Native parameter count when preserving the prepared source groups,
-    /// before any host-specific arity-limit adapter.
+    /// A zero-slot stage can still pass Unit to the private body. A Unit
+    /// field in a larger group and an argument specialized at Unit have
+    /// slots of their own and remain public.
+    pub(crate) fn public_params(&self) -> &[CallableSourceParamLayout] {
+        if self.facade_slot_count() == 0 {
+            &[]
+        } else {
+            self.source_params()
+        }
+    }
+
+    /// Before any host-specific arity-limit adapter.
     pub(crate) fn public_parameter_count(&self) -> usize {
-        self.source_params
-            .iter()
-            .filter(|param| param.adapter() != CallableSourceParamAdapter::UnitValue)
-            .count()
+        self.public_params().len()
     }
 
     /// Exact product identity for the complete public value stage.
@@ -3613,48 +3710,60 @@ impl CallablePresentationLayout {
         self.type_parameter_labels.get(&id).map(String::as_str)
     }
 
-    pub(crate) fn helper_parameter_labels(&self) -> Vec<Option<&str>> {
-        match self.represented() {
-            Some(RepresentedBoundarySite::Callable(callable))
-            | Some(RepresentedBoundarySite::Retained { callable, .. }) => callable
-                .signature
-                .value_param_names()
-                .map(|name| helper_parameter_label(Some(name)))
-                .collect(),
-            _ => Vec::new(),
-        }
+    fn value_stages(&self) -> impl Iterator<Item = &CallableValueStageLayout> {
+        self.head_stages.iter().filter_map(|stage| match stage {
+            CallableExecutionStage::Value(layout) => Some(layout),
+            CallableExecutionStage::Type { .. } => None,
+        })
     }
 
-    /// Allocate documentary binders over the existing native parameter partition.
-    /// Written names take precedence over generated names for anonymous slots.
-    pub(crate) fn native_parameter_names(
-        &self,
-        omit_unit: bool,
-        fallback_prefix: &str,
-        present: impl Fn(&str) -> Option<String>,
-    ) -> Vec<String> {
-        let mut labels = self.native_parameter_labels.iter().map(Option::as_deref);
-        let mut used = BTreeSet::new();
-        let selected = self
-            .head_stages
-            .iter()
-            .filter_map(|stage| match stage {
-                CallableExecutionStage::Value(layout) => Some(layout.source_params()),
-                CallableExecutionStage::Type { .. } => None,
+    pub(crate) fn parameter_labels(&self) -> impl Iterator<Item = Option<&str>> {
+        let mut offset = 0;
+        self.value_stages().flat_map(move |stage| {
+            let start = offset;
+            offset += stage.source_param_count();
+            (start..start + stage.public_parameter_count()).map(|i| {
+                self.native_parameter_labels
+                    .get(i)
+                    .and_then(Option::as_deref)
             })
-            .flatten()
-            .filter_map(|source| {
-                let label = labels.next().flatten();
-                if omit_unit && source.adapter() == CallableSourceParamAdapter::UnitValue {
-                    return None;
+        })
+    }
+
+    /// Reserve usable spellings first so escaping a keyword cannot displace
+    /// a literal sibling such as `protected_`. A suffix cannot repair every
+    /// invalid identifier, so check it before filling the anonymous slots.
+    pub(crate) fn escaped_parameter_names(
+        &self,
+        fallback_prefix: &str,
+        project: impl Fn(&str) -> String,
+        usable: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let mut used = BTreeSet::new();
+        let mut pending = Vec::new();
+        let mut selected = self
+            .parameter_labels()
+            .enumerate()
+            .map(|(index, label)| {
+                let name = project(label?);
+                if usable(&name) && used.insert(name.clone()) {
+                    Some(name)
+                } else {
+                    pending.push((index, name));
+                    None
                 }
-                Some(
-                    label
-                        .and_then(&present)
-                        .filter(|name| used.insert(name.clone())),
-                )
             })
             .collect::<Vec<_>>();
+        for (index, mut name) in pending {
+            name.push('_');
+            while used.contains(&name) {
+                name.push('_');
+            }
+            if usable(&name) {
+                used.insert(name.clone());
+                selected[index] = Some(name);
+            }
+        }
         selected
             .into_iter()
             .enumerate()
@@ -4202,6 +4311,15 @@ impl BoundaryFacadeCatalog {
     }
 }
 
+/// A public parameter with a bottom-typed slot exposed by its facade layout.
+/// The offset and width describe that parameter, not the entire call.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct BottomParameter {
+    pub(crate) parameter: usize,
+    pub(crate) offset: usize,
+    pub(crate) width: usize,
+}
+
 /// One borrowed semantic plan and its origin-specific private data.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PreparedBoundaryCallableSite<'a> {
@@ -4247,6 +4365,45 @@ impl<'a> PreparedBoundaryCallableSite<'a> {
             PreparedBoundaryCallableOriginRef::Live(execution) => &execution.presentation,
             PreparedBoundaryCallableOriginRef::Retained(metadata) => metadata.presentation(),
         }
+    }
+
+    /// Find the first exposed bottom slot per public parameter. A wider
+    /// parameter needs a projection in hosts exposing product fields. Never
+    /// descend into callbacks, alternatives, nominal payloads or the result.
+    pub(crate) fn bottom_parameters(self) -> impl Iterator<Item = BottomParameter> + 'a {
+        let facade = self.plan().facade();
+        self.plan()
+            .entry()
+            .head_stages
+            .into_iter()
+            .zip(self.presentation().head_stages())
+            .filter_map(|(stage, presentation)| match (stage, presentation) {
+                (
+                    BoundaryCallableHeadStage::Value { slots },
+                    CallableExecutionStage::Value(layout),
+                ) => Some((slots, layout)),
+                (BoundaryCallableHeadStage::Type { .. }, CallableExecutionStage::Type { .. }) => {
+                    None
+                }
+                _ => unreachable!("prepared callable stages agree with their presentation"),
+            })
+            .flat_map(|(slots, layout)| {
+                layout
+                    .public_params()
+                    .iter()
+                    .map(move |source| &slots[source.facade_slots()])
+            })
+            .enumerate()
+            .filter_map(move |(parameter, slots)| {
+                let offset = slots
+                    .iter()
+                    .position(|id| matches!(facade.use_at(*id), FacadeUse::Bottom { .. }))?;
+                Some(BottomParameter {
+                    parameter,
+                    offset,
+                    width: slots.len(),
+                })
+            })
     }
 
     pub(crate) fn retained(self) -> Option<&'a RetainedBoundaryCallableMetadata> {
@@ -4508,6 +4665,55 @@ impl PreparedBoundaryCallableSites {
         name: &QualifiedTypeName,
     ) -> Option<&BoundaryPublicNewtypeInventoryEntry> {
         self.catalog.public_newtypes.get(name)
+    }
+
+    /// Each target supplies the aliases it publishes under its retention policy.
+    /// Keep a helper current if any live value needs the same width.
+    pub(crate) fn product_view_widths(
+        &self,
+        aliases: &BTreeMap<QualifiedTypeName, PreparedBoundaryAlias>,
+    ) -> BTreeMap<usize, BoundaryFacadeSupportOrigin> {
+        let mut widths = BTreeMap::<usize, BoundaryFacadeSupportOrigin>::new();
+        let mut visit = |plan: &BoundaryFacadePlan,
+                         stages: &[CallableExecutionStage],
+                         nominals: &BoundaryNominalDependencies,
+                         removed| {
+            let origin = match removed {
+                Some(removed_at_version) => {
+                    BoundaryFacadeSupportOrigin::Retained { removed_at_version }
+                }
+                None => BoundaryFacadeSupportOrigin::Live,
+            };
+            let mut include = |shell: &FacadeShellId, _: &[FacadeUseId]| {
+                widths
+                    .entry(shell.ordered_keys().len())
+                    .and_modify(|previous| *previous = previous.join(origin))
+                    .or_insert(origin);
+            };
+            plan.for_each_product_view(stages, &mut include);
+            for (_, declaration) in nominals.declarations() {
+                if let BoundaryNominalDeclaration::Newtype {
+                    transparent_payload: Some(payload),
+                    ..
+                } = declaration
+                {
+                    payload.facade().for_each_product_view(&[], &mut include);
+                }
+            }
+        };
+        for site in self.sites() {
+            visit(
+                site.plan().facade(),
+                site.presentation().head_stages(),
+                site.nominals(),
+                site.retained()
+                    .map(|metadata| metadata.removed_at_version()),
+            );
+        }
+        for alias in aliases.values() {
+            visit(&alias.plan, &[], &alias.nominals, alias.removed_at_version);
+        }
+        widths
     }
 
     /// Prepare named aliases for targets that expose a host type catalogue.
@@ -5757,7 +5963,7 @@ fn for_each_epoch_product_alias(
     candidates: &BTreeSet<QualifiedName>,
     mut visit: impl FnMut(&QualifiedName, &Type<crate::pass::contract::Contract>),
 ) {
-    let Some(package) = epoch.package else { return };
+    let package = epoch.package;
     for name in candidates {
         if !epoch.get(name).is_some_and(|entry| {
             entry.side == ContractSide::Export
@@ -6716,10 +6922,8 @@ pub(crate) fn checked_epoch_retained_catalog(
     let mut bindings = BTreeMap::new();
     let mut suppressed = BTreeSet::new();
     let mut live_host_sites = BTreeSet::new();
-    let semantic_nominals = package.map_or_else(BTreeSet::new, |package| {
-        checked_epoch_semantic_nominals(epoch, package)
-    });
-    if let Some(package) = package {
+    let semantic_nominals = checked_epoch_semantic_nominals(epoch, package);
+    {
         for (module, entry) in package.modules() {
             for item in &entry.module.items {
                 let mut failure = None;
@@ -9182,12 +9386,15 @@ pub(crate) fn checked_epoch_callable_presentation(
         crate::pass::resolve::declaration_by_id(&module.module, id)
             .expect("checked callable declaration")
     };
+    let native_parameter_labels;
     let (checked, root_uses) = match site.owner() {
         BoundaryFacadeSiteOwner::HostFunction { name } => {
             let host = lookup(name).host_fn().expect("checked host function");
+            let signature = checked_host_signature(host);
+            native_parameter_labels = native_signature_labels(&signature);
             plan_checked_epoch_signature_impl(
                 package,
-                &checked_host_signature(host),
+                &signature,
                 &host.ret,
                 semantic_nominals,
                 true,
@@ -9196,6 +9403,7 @@ pub(crate) fn checked_epoch_callable_presentation(
         }
         BoundaryFacadeSiteOwner::ExportedFunction { name } => {
             let export = lookup(name).fn_def().expect("checked export function");
+            native_parameter_labels = native_signature_labels(&export.sig);
             plan_checked_epoch_signature_impl(
                 package,
                 &export.sig,
@@ -9208,6 +9416,7 @@ pub(crate) fn checked_epoch_callable_presentation(
         BoundaryFacadeSiteOwner::NewtypeConstructor { newtype, .. }
         | BoundaryFacadeSiteOwner::NewtypeProjector { newtype, .. } => {
             let declaration = lookup(newtype).newtype().expect("checked public nominal");
+            native_parameter_labels = Vec::new();
             plan_checked_epoch_member_impl(
                 package,
                 &owner,
@@ -9234,7 +9443,7 @@ pub(crate) fn checked_epoch_callable_presentation(
         plan: checked.plan,
         presentation: CallablePresentationLayout {
             head_stages: checked.head_stages,
-            native_parameter_labels: Vec::new(),
+            native_parameter_labels,
             type_parameter_labels: BTreeMap::new(),
             root_uses: root_uses.expect("checked presentation requested"),
             transparent_payloads,
@@ -9288,7 +9497,7 @@ fn signature_head_stage_kinds(signature: &Signature<Routed>) -> Vec<BoundaryCall
     head_stage_kinds
 }
 
-fn native_signature_labels(signature: &Signature<Routed>) -> Vec<Option<String>> {
+fn native_signature_labels<P: crate::ast::Phase>(signature: &Signature<P>) -> Vec<Option<String>> {
     signature
         .value_param_names()
         .map(|name| helper_parameter_label(Some(name)).map(str::to_owned))
@@ -12266,6 +12475,47 @@ v(2) {
     }
 
     #[test]
+    fn product_views_follow_values_and_live_uses_win_over_retained_sites() {
+        let replayed = replayed_interface(
+            r#"sig fixture v(2);
+v(1) {
+  nonbreaking {
+    add {
+      mod api {
+        host fn old(a: ., b: ., c: ., d: ., e: .) -> (. & . & .);
+        host fn callback(call: (. & . & . & .) -> .);
+        host fn pair(value: . & .);
+      }
+    }
+  }
+}
+v(2) { nonbreaking { remove { api.old; api.callback; api.pair; } } }
+"#,
+        );
+        let package = package_with_items(
+            "api",
+            vec![public_alias(
+                "Triple",
+                Vec::new(),
+                product(unit(), product(unit(), unit())),
+            )],
+        );
+        let prepared = PreparedBoundaryCallableSites::collect(&package, Some(&replayed)).unwrap();
+        let aliases = prepared.public_aliases(&package, Some(&replayed)).unwrap();
+        let retired = BoundaryFacadeSupportOrigin::Retained {
+            removed_at_version: 2,
+        };
+        assert_eq!(
+            prepared.product_view_widths(&aliases),
+            BTreeMap::from([
+                (2, retired),
+                (3, BoundaryFacadeSupportOrigin::Live),
+                (4, retired)
+            ])
+        );
+    }
+
+    #[test]
     fn collect_package_adds_retained_host_fn_and_retained_only_shells_without_execution() {
         let replayed = replayed_interface(
             r#"sig fixture v(2);
@@ -15008,6 +15258,37 @@ v(2) {
             !prepared
                 .public_newtypes()
                 .any(|entry| entry.name() == &semantic_name("unbridged", "Both"))
+        );
+    }
+
+    #[test]
+    fn bottom_parameter_indices_follow_public_groups_only() {
+        let function = exported_function(
+            "consume",
+            Signature::from_groups(vec![
+                SignatureGroup::Value(vec![value_param("empty", unit())]),
+                SignatureGroup::Value(vec![value_param("input", Type::Bottom { meta: meta() })]),
+                SignatureGroup::Value(vec![
+                    value_param("kept", unit()),
+                    value_param("last", Type::Bottom { meta: meta() }),
+                ]),
+            ]),
+            unit(),
+        );
+        let package = package_with_modules(vec![("api", vec![function])]);
+        let prepared =
+            PreparedBoundaryCallableSites::collect_live(&package).expect("complete live sites");
+        let site = prepared
+            .site(&export_site("api", "consume"))
+            .expect("consume");
+        let positions: Vec<_> = site
+            .bottom_parameters()
+            .map(|p| (p.parameter, p.offset, p.width))
+            .collect();
+        assert_eq!(positions, [(0, 0, 1), (2, 0, 1)]);
+        assert_eq!(
+            site.presentation().parameter_labels().collect::<Vec<_>>(),
+            [Some("input"), Some("kept"), Some("last")]
         );
     }
 

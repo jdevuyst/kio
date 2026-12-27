@@ -15,14 +15,14 @@ guard case ._1(let tail) = chain.value, case ._0 = tail.value else {
 let opaque = pkg.api.opaque(42, "opaque")
 let transported: Api.Opaque<Int, String> = opaque
 
-let input = Api.Both<KioUnit, String>(Product(_0: KioUnit(), _1: "partial"))
+let input = Api.Both<KioUnit, String>(Product(head: KioUnit(), tail: "partial"))
 let flat: KioApply2<Api.BothConstructor_, KioUnit, String> = input
 let grouped: KioApply1<KioApply1<Api.BothConstructor_, KioUnit>, String> = flat
 let mapping = pkg.api.partial().value
 let output = mapping.specialize(asKioType: String.self)(grouped)
-precondition(output.value._1 == "partial")
+precondition(output.value.tail == "partial")
 
-let packet = pkg.api.relayPacket(Api.Packet<String>(Product(_0: "tag", _1: 42)))
+let packet = pkg.api.relayPacket(Api.Packet<String>(Product(head: "tag", tail: 42)))
 _ = packet.value
 
 struct Two: CarrierControlsHost {}
@@ -49,9 +49,10 @@ struct SumStorage {
 }
 
 func checkProduct(_ value: Api.ProductValueResult) {
-    precondition(value._0.value(as: Int.self) == 11)
-    precondition(value._1._0.value(as: Int.self) == 22)
-    precondition(value._1._1.value(as: Int.self) == 33)
+    let (first, second, third) = value.asTuple3()
+    precondition(first.value(as: Int.self) == 11)
+    precondition(second.value(as: Int.self) == 22)
+    precondition(third.value(as: Int.self) == 33)
 }
 
 func checkSum(_ value: Api.SumValueResult, _ index: Int) {
@@ -64,6 +65,20 @@ func checkSum(_ value: Api.SumValueResult, _ index: Int) {
 
 var events: [String] = []
 let payload = pkg.api.productValue(Atom(11), Atom(22), Atom(33))
+let fields = payload.asTuple3()
+checkProduct(.init(tuple: fields))
+let (first, pair) = payload.asTuple2()
+checkProduct(pkg.api.prepend(first, pair))
+let (left, last) = pkg.api.nested(.init(tuple: (fields.0, fields.1)), fields.2).asTuple2()
+checkProduct(Product(tuple: (left.head, left.tail, last)))
+let quad = pkg.api.quad(first, pair.head, pair.tail, Atom(44))
+let four = quad.asTuple4()
+let third: Atom = four.2
+precondition(third.value(as: Int.self) == 33)
+precondition(four.3.value(as: Int.self) == 44)
+let withPair = pkg.api.prepend(first, payload)
+let (_, _, rest) = withPair.asTuple3()
+precondition(rest.head.value(as: Int.self) == 22 && rest.tail.value(as: Int.self) == 33)
 let packProduct: (Api.ProductValueResult) -> Api.Box<Api.ProductValueResult> = { value in
     checkProduct(value)
     events.append("pack-product")
@@ -87,13 +102,13 @@ checkProduct(projected)
 
 let writeOnly = Api.WriteOnly(Atom(77))
 let readOnly = pkg.api.makeReadOnly(Atom(88))
-let mixed = pkg.api.mixedVisibility(Product(_0: writeOnly, _1: ._0(readOnly)))
-switch mixed._1 {
+let mixed = pkg.api.mixedVisibility(Product(tuple: (writeOnly, ._0(readOnly))))
+switch mixed.tail {
 case ._0(let visible): precondition(visible.value.value(as: Int.self) == 88)
 case ._1: preconditionFailure("wrong mixed-visibility branch")
 }
-let alternate = pkg.api.mixedVisibility(Product(_0: writeOnly, _1: ._1(Atom(99))))
-switch alternate._1 {
+let alternate = pkg.api.mixedVisibility(Product(head: writeOnly, tail: ._1(Atom(99))))
+switch alternate.tail {
 case ._0: preconditionFailure("wrong mixed-visibility branch")
 case ._1(let value): precondition(value.value(as: Int.self) == 99)
 }

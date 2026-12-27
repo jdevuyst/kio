@@ -64,26 +64,20 @@ The no-partial-implementations rule (AGENTS.md § Universal rules — No partial
 
 ## 5. Dead-code suppressions in hand-written code
 
-[`ai/topics/implementation.md`](../../topics/implementation.md) § No `allow(dead_code)` in hand-written code forbids `#![allow(dead_code)]` and `#[allow(dead_code)]` on hand-written items under `kio-rs/` and `test-data/`. The attribute is the canonical scaffolding tell: it documents that a symbol has no user yet but suppresses the compiler signal that would say so.
+The [dead-code rule](../../topics/implementation.md#no-allowdead_code-in-hand-written-code)
+also covers hand-written host fixtures. Search for the lint name so grouped,
+conditional and multiline attributes are visible.
 
-The grep:
-
-```
-grep -rn 'allow(dead_code)' kio-rs/src/
-```
-
-For each hit, classify:
-
-- **String literal or `push_str` arg in `kio-rs/src/backends/rust/emit.rs` or `kio-rs/src/backends/rust/runtime.rs`** — the carve-out: the Rust backend stamps `allow(dead_code)` into emitted package code so hosts that don't exercise every runtime helper stay warning-free. Not a finding.
-- **Anywhere else** — a hand-written attribute. Read the surrounding code and propose one of: delete the symbol, replace the attribute with `#[cfg(test)]`, or replace with `#[cfg(feature = "…")]`. Flag.
-
-To filter to hand-written hits in one command:
-
-```
-grep -rn 'allow(dead_code)' kio-rs/src/ | grep -v 'push_str.*"' | grep -v '"[^"]*allow(dead_code)'
+```sh
+git grep --untracked -n -w dead_code -- kio-rs test-data
 ```
 
-A non-empty result is a finding.
+Read each enclosing attribute or string. Exclude comments and `forbid`
+directives. The exception for emitted Rust applies only to text that the
+backend writes into a generated package, including its runtime template.
+Flag each allowance on a hand-written item. For an unused test helper,
+check which behavior the test should exercise and whether the assertion
+could fail if that behavior changed.
 
 ## 6. Silent guard / catch-all fallthrough over a constructible shape
 
@@ -171,7 +165,7 @@ Group findings into:
 3. **User-shaped errors on unreachable paths** — file/line, the misclassification per AGENTS.md § Universal rules — Bugs vs. input errors. These should panic with the upstream contract named, not return `Error::Type` / structured user errors.
 4. **Partial passes** — pass name, the arm that drops a case the spec admits.
 5. **Stale TODOs / FIXMEs** — file/line, suggested action (resolve or remove).
-6. **Hand-written `allow(dead_code)`** — file/line, the symbol(s) the attribute is masking, the recommended resolution (delete / `#[cfg(test)]` / `#[cfg(feature = "…")]`).
+6. **Hand-written `allow(dead_code)`** — file and line, the unused symbols and how to exercise the intended behavior, remove unused code or gate it for its actual test or feature.
 7. **Silent guard / catch-all fallthrough** — file/line of the guard, the constructible spec/IR-admitted shape it excludes and routes to an identity arm, and the missing backing (runtime-covering golden or mutual-cited carve-out). Report-only candidates each carry the manual discharge that decided them a finding; emission-only evidence leaves the runtime gap open.
 8. **Shared evaluator residual left stuck on a reducible term** — file/line of the residualization site, the entry point(s) that can reach it (`equiv`, `:normalize`, user macro, template, `__comptime__` hook), the redex shape that lands there, the `prime.md` § 3 rule that should have fired, and the per-site discharge verdict (`genuine-irreducible`, `explicit-comptime-hole`, `explicit-opaque-primitive`, or `missing-reduction`). A `missing-reduction` verdict is a finding; the fix is to implement the rule, not to document the residual as a limitation.
 

@@ -41,7 +41,7 @@ fn native_input_admission_counts_package_and_driver_and_skips_cache_hits() {
             profile: OptProfile::Unoptimized,
             files: vec![
                 (
-                    PathBuf::from("pkg.swift"),
+                    PathBuf::from("API.swift"),
                     vec![b' '; package_bytes as usize],
                 ),
                 (PathBuf::from("main.swift"), vec![b' ']),
@@ -108,7 +108,7 @@ fn input(files: &[(&str, &[u8])]) -> BinInput {
 
 #[test]
 fn bin_key_is_deterministic() {
-    let i = input(&[("pkg.swift", b"public struct KioUnit {}")]);
+    let i = input(&[("API.swift", b"public struct KioUnit {}")]);
     let a = bin_key(&i);
     let b = bin_key(&i);
     assert_eq!(a, b);
@@ -117,7 +117,7 @@ fn bin_key_is_deterministic() {
 
 #[test]
 fn bin_key_changes_on_swiftc_identity() {
-    let mut i = input(&[("pkg.swift", b"public struct KioUnit {}")]);
+    let mut i = input(&[("API.swift", b"public struct KioUnit {}")]);
     let a = bin_key(&i);
     i.swiftc_identity =
         "Swift version 6.4.0 (swift-6.4.0-RELEASE)\nTarget: x86_64-unknown-linux-gnu".into();
@@ -130,7 +130,7 @@ fn bin_key_tracks_the_sdk_behind_the_default_symlink() {
     let dir = tempfile::tempdir().unwrap();
     let alias = dir.path().join("MacOSX.sdk");
     let key = |sdk: Option<&std::path::Path>| {
-        let mut i = input(&[("pkg.swift", b"import Foundation")]);
+        let mut i = input(&[("API.swift", b"import Foundation")]);
         i.swiftc_identity = super::toolchain_identity(&i.swiftc_identity, sdk);
         bin_key(&i)
     };
@@ -152,7 +152,7 @@ fn bin_key_tracks_the_sdk_behind_the_default_symlink() {
 fn bin_key_changes_on_platform() {
     // The target platform is part of the `--version` identity, so a
     // cross-platform cache can't alias.
-    let mut i = input(&[("pkg.swift", b"public struct KioUnit {}")]);
+    let mut i = input(&[("API.swift", b"public struct KioUnit {}")]);
     let a = bin_key(&i);
     i.swiftc_identity =
         "Swift version 6.3.2 (swift-6.3.2-RELEASE)\nTarget: aarch64-apple-macosx14.0".into();
@@ -161,8 +161,8 @@ fn bin_key_changes_on_platform() {
 
 #[test]
 fn bin_key_changes_on_source_byte() {
-    let a = bin_key(&input(&[("pkg.swift", b"public struct KioUnit {} // a")]));
-    let b = bin_key(&input(&[("pkg.swift", b"public struct KioUnit {} // b")]));
+    let a = bin_key(&input(&[("API.swift", b"public struct KioUnit {} // a")]));
+    let b = bin_key(&input(&[("API.swift", b"public struct KioUnit {} // b")]));
     assert_ne!(a, b);
 }
 
@@ -186,7 +186,7 @@ fn bin_key_changes_on_file_rename() {
 fn bin_key_changes_without_file_prefix_map() {
     // `-file-prefix-map` is folded into the key: were a build path ever
     // embedded, a remapped binary must not alias a non-remapped one.
-    let i = input(&[("pkg.swift", b"public struct KioUnit {}")]);
+    let i = input(&[("API.swift", b"public struct KioUnit {}")]);
     let a = bin_key(&i);
     let mut i2 = i.clone();
     i2.build_flags = vec![
@@ -200,7 +200,7 @@ fn bin_key_changes_without_file_prefix_map() {
 fn bin_key_changes_on_module_name() {
     // `-module-name` affects symbol mangling, so it is folded into the
     // key: a binary built under one module name must not alias another.
-    let i = input(&[("pkg.swift", b"public struct KioUnit {}")]);
+    let i = input(&[("API.swift", b"public struct KioUnit {}")]);
     let a = bin_key(&i);
     let mut i2 = i.clone();
     i2.build_flags = vec![
@@ -218,7 +218,7 @@ fn bin_key_changes_on_profile() {
     // `unoptimized` both map to `-Onone` (mild opt costs real compile
     // time under swiftc, so the default stays cheap), so they share a
     // key and `optimized` rekeys off them.
-    let i = input(&[("pkg.swift", b"public struct KioUnit {}")]);
+    let i = input(&[("API.swift", b"public struct KioUnit {}")]);
     let default_key = bin_key(&i);
     let mut opt = i.clone();
     opt.build_flags = super::build_flags(OptProfile::Optimized, "Greeter");
@@ -237,9 +237,9 @@ fn bin_key_walk_order_is_irrelevant() {
     // The runner sorts the collected file set before keying
     // (execute_artifact's `files.sort_by`); the in-memory field order does
     // not matter as long as the keyed list is sorted. The fixture is in
-    // sorted order (`kio_runtime.swift` < `pkg.swift`), so reversing then
+    // sorted order (`API.swift` < `KioRuntime.swift`), so reversing then
     // re-sorting a copy reproduces it and keys identically.
-    let i1 = input(&[("kio_runtime.swift", b"b"), ("pkg.swift", b"a")]);
+    let i1 = input(&[("API.swift", b"a"), ("KioRuntime.swift", b"b")]);
     let mut i2 = i1.clone();
     i2.build_files.reverse();
     i2.build_files.sort_by(|a, b| a.0.cmp(&b.0));
@@ -285,7 +285,7 @@ fn subroot_rel_changes_with_toolchain() {
 
 #[test]
 fn bin_meta_json_carries_key_and_target() {
-    let i = input(&[("pkg.swift", b"public struct KioUnit {}")]);
+    let i = input(&[("API.swift", b"public struct KioUnit {}")]);
     let meta = key::bin_meta_json(&i);
     assert!(meta.contains("\"kind\": \"bin\""));
     assert!(meta.contains("\"target\": \"swift\""));

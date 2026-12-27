@@ -17,8 +17,9 @@ from the host, and call its exports with full type checking. See the
 > [incompatible-retained-epochs section](../../specs/backends/ts.md#incompatible-retained-declaration-epochs-are-not-source-stable-on-typescript).
 
 For `pkg greeter`, `kio build ts` writes `greeter.js` and `greeter.d.ts`.
-The JavaScript is byte-identical to the output of the JS backend. The
-declaration file gives editors and TypeScript the types for the same API.
+For the same runtime baseline and `runtime_checks` setting, the JavaScript
+is byte-identical to the output of the JS backend. The declaration file
+gives editors and TypeScript the types for the same API.
 The npm package’s export map selects both files, so your host can import
 from the configured package name. See [Hosting Kio in JavaScript](js.md).
 
@@ -53,13 +54,12 @@ bridge {
 `kio build` or `kio build ts` writes the package surface under the target output directory:
 
 ```text
-out/ts/greeter.js     # the runtime ES module — byte-identical to target=js
-out/ts/greeter.d.ts   # the typed FFI skin
+out/ts/greeter.js     # runtime ES module
+out/ts/greeter.d.ts   # TypeScript declarations
 out/ts/package.json   # local npm package and type entry
 ```
 
-The `greeter.js` is the JavaScript backend's output verbatim — the body is
-shared with `target=js` and is drift-proof. The `greeter.d.ts` provides the typed boundary: it exports `GreeterHostTypes`,
+`greeter.d.ts` exports `GreeterHostTypes`,
 `GreeterHost<B>`, `Greeter<B>`, `GreeterTypes<B>`, the structural
 `GreeterTypeLambda` / `GreeterApply` / `GreeterBind` protocol, and the
 `create` factory. Its type names and the two entry filenames derive from
@@ -67,6 +67,12 @@ Kio `pkg`. The runtime targets ECMAScript 2020, and the declarations
 support TypeScript 5.0+ under `--strict`.
 
 ### Generated documentation
+
+Hover over `create` to see whether you need a host object, a type map,
+or both. Follow the named host type to see which functions to supply.
+Use completion on the returned package to find the functions you can call.
+For a result with three or more components, the function's help names
+the tuple helper to import.
 
 The declaration file carries Kio docs as JSDoc on host requirements, package
 members, and named boundary types. Your editor can display them with the
@@ -100,6 +106,14 @@ type checker and the application to verify the import.
 
 The package asks the host to look up a contact ID. A successful lookup returns a
 row-typed record with a name and email address. The other result is `Not_found`.
+
+In a separate directory, save the module below as `contacts.kio`.
+For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
+change `pkg greeter;` to `pkg contacts;` and replace the bridge with
+`bridge { contacts }`.
+Run `kio build ts`. Save the TypeScript program below as `host.ts`
+beside `contacts.pkg.kio` and use the [worked example](#worked-example)
+to set up Node.js, compile it and run it.
 
 <!-- contacts-source -->
 ```kio {variant=module}
@@ -157,8 +171,8 @@ A TypeScript host brings the package online in three steps — the same steps a 
 import { create, type Greeter, type GreeterApply, type GreeterHost, type GreeterHostTypes, type GreeterTypeLambda } from './out/ts/greeter.js';
 ```
 
-The single runtime export is `create`; every other imported name is a
-type. TypeScript resolves the sibling `greeter.d.ts` for `greeter.js`
+Here `create` is a value and the remaining imports are types.
+TypeScript resolves the sibling `greeter.d.ts` for `greeter.js`
 automatically. Importing the module does nothing observable; the package only
 comes online when you call the factory.
 
@@ -270,9 +284,10 @@ that old signature is also deprecated. When retained declaration epochs are
 compatible, old binding maps may continue to select those types; new maps need
 not include them. If current source uses the same
 declaration again, it is live, required where applicable, and not deprecated.
-Compatibility declarations add no factory requirement, package entry,
-JavaScript validation, or dispatch path; the generated `.js` remains the
-current JavaScript backend output byte for byte.
+The factory checks only current host functions. The package never calls
+a removed function. A retained signature can keep a pair of tuple helpers
+available in the module. If only retained declarations use that width,
+both helpers are marked `@deprecated`.
 
 If the frozen host signature names a public alias, the type catalogue can
 retain it as a deprecated entry. Annotations can still use that entry when
@@ -309,10 +324,28 @@ public uses the visible `{TypeName: payload}` shape unless its payload has an
 uncut payload-visible recursive cycle. Member-hidden and existential newtypes,
 and those uncut cycles, use a declaration-private invariant nominal carrier
 parameterized by the host selection and visible generic arguments. TypeScript
-can infer and shuttle that carrier, while host code can only use the public
-constructor/projector operations. An existential projector exposes its hidden
+can infer the type of the value. Host code can use only the operations
+the Kio author made public. An existential projector exposes its hidden
 type only inside the exact generic CPS continuation. A newtype with no public
 members has an empty namespace type.
+
+If you export the result of a Kio call from a TypeScript library, you can
+let TypeScript infer its type and write the declaration file for you.
+
+You can also give an opaque value an explicit type. Suppose the package
+`exposure` defines `Wrapped[T]` in module `api` and exports only its
+constructor. With `Bindings` as the package’s host type map, the result of
+`pkg.api.Wrapped.mk("hello")` has type
+`ExposureTypes.Api.Wrapped<Bindings, string>`. Import `ExposureTypes` with
+`import type` from the same module as `create`. The name lets you pass the
+value on without exposing the string inside it.
+
+For generic code, `ExposureTypes<Bindings>["api"]["Wrapped"]` names the
+type constructor before you choose the payload type. You can also write
+it as `ExposureTypeLambda.Api.Wrapped<Bindings>`. Applying it to `string`
+with `ExposureApply` gives the instance type above. A generic Kio alias
+exported as `Alias` exposes its constructor as `Alias.Constructor<Bindings>`
+when it uses the host selection.
 
 Instances created from the same imported factory with the same host selection
 and visible type arguments can exchange nominal values. No new nominal type
@@ -328,6 +361,18 @@ the recursion walk. An enclosing visible wrapper such as
 `{ Root: Hidden<Root> }` shape. Its declaration uses a private structural
 interface only to give the recursive reference a finite name; that interface
 is not a nominal brand.
+
+### Destructuring a product
+
+For a three-part result, import `asTuple3` and `fromTuple3` as values
+alongside `create`. Suppose `step` has type `Number & Bool & Number`,
+where `Number` has `role(i32)` and `Bool` has `role(bool)`. Then
+`const [index, replay, weight] = asTuple3(step)` infers `number`,
+`boolean` and `number`. Use
+`fromTuple3([index, false, weight])` to send a changed product back.
+The module exports a pair for each width of three or more in the
+interface. A product in the last generic slot stays one element.
+See [tuple views](../../specs/backends/ts.md#tuple-views).
 
 ## Types at the boundary
 
@@ -466,7 +511,7 @@ Build:
 kio build ts
 ```
 
-`kio build ts` writes `out/ts/greeter.js` (byte-identical to `target=js`) and `out/ts/greeter.d.ts`. The `.d.ts` declares (shape illustrative):
+The declarations in `out/ts/greeter.d.ts` have this simplified form.
 
 ```ts
 export interface GreeterHostTypes {}
@@ -475,7 +520,7 @@ export type GreeterHost<
   B extends GreeterHostTypes = GreeterHostTypes,
 > = {
   readonly greeter: {
-    readonly print: (p0: string) => null;
+    readonly print: (s: string) => null;
   };
 };
 

@@ -34,6 +34,10 @@ let nestedResult = pkg.api.byRowAlias(boxedNested)
 precondition(nestedResult.value(as: Storage<Api.ContactWith<Api.Contact>>.self) === nestedStorage)
 
 let three = Api.WithThree(name: "Ada", email: "ada@example.test", secret: "concealed")
+let fields: (Api.Name, Api.Email, Api.Secret) = three.asTuple3()
+let rebuilt = Api.WithThree(tuple: fields)
+precondition(rebuilt.name == "Ada" && rebuilt.email == "ada@example.test")
+let _: Api.Secret = rebuilt.secret
 let threeStorage = Storage(three)
 let boxedThree = Api.Box<Api.WithThree>(threeStorage)
 let throughThreeTypes = pkg.api.wholeBox(pkg.api.productBox(pkg.api.concreteBox3(boxedThree)))

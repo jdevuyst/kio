@@ -120,11 +120,9 @@ fn vector(api: &Serialized, n: usize) -> Result<Rows> {
                 && array(&call["type_args"])?.is_empty(),
             "serialized callback argument",
         )?;
-        let [p] = one(payload, r"^p(\d+)$")?;
-        let [h] = one(
-            call["name"].as_str().ok_or("missing callback name")?,
-            r"^h(\d+)$",
-        )?;
+        let p = decimal(payload.strip_prefix('p').ok_or("arm parameter name")?)?;
+        let handler = call["name"].as_str().ok_or("missing callback name")?;
+        let h = decimal(handler.strip_prefix('h').ok_or("callback name")?)?;
         rows.push(format!("{p},{h}"));
     }
     Ok(rows)
@@ -146,11 +144,16 @@ fn table(text: &str, start: &str, header: &str, arm: &str, end: &str) -> Result<
         .strip_prefix(start)
         .ok_or_else(|| format!("invalid dispatch prefix, expected {start}"))?;
     let header = unique(rest, &format!(r"\A(\d+){header}"))?;
-    let mut rows = vec![header[1].to_string()];
+    let mut rows = vec![decimal(&header[1])?.to_string()];
     let mut rest = &rest[header[0].len()..];
     let pattern = Regex::new(&format!("^{arm}"))?;
     while let Some(m) = pattern.captures(rest)? {
-        rows.push(format!("{},{},{}", &m["index"], &m["param"], &m["handler"]));
+        rows.push(format!(
+            "{},{},{}",
+            decimal(&m["index"])?,
+            decimal(&m["param"])?,
+            decimal(&m["handler"])?
+        ));
         rest = &rest[m[0].len()..];
     }
     require(rest == end, format!("unexpected dispatch tail {rest:.250}"))?;
@@ -228,27 +231,25 @@ fn rust(text: &str, n: usize, shared: bool) -> Result<Rows> {
     )
 }
 
-fn swift(text: &str, ffi: &str, n: usize) -> Result<Rows> {
+fn swift(api: &str, text: &str, values: &str, n: usize) -> Result<Rows> {
     let callbacks = args(n, false, ", ", |i| format!("_ h{i}: @escaping (A) -> A"));
     let converted = args(n, false, ", ", |i| format!("((h{i} as (A) -> A) as Any)"));
     let domain = |leaf| sum(n, leaf, |a, b| format!("Probe::Sum<{a}, {b}>"));
     let alias = format!("public typealias ChooseInput<T0> = {}", domain("T0"));
     require(
-        ffi.lines().any(|l| l.trim() == alias),
+        values.lines().any(|l| l.trim() == alias),
         "swift dispatch domain",
     )?;
-    let public = format!(
-        "public func choose<A>(_ input: Probe::Package<H>.Api.ChooseInput<A>, {callbacks}) -> A"
-    );
-    let call = method(text, "\t", &public)?;
+    let params = format!("_ input: Probe::Package<H>.Api.ChooseInput<A>, {callbacks}");
+    let call = swift_call(api, text, "choose", "A", &params, "A")?;
     let first = format!("((input as {}) as Any)", domain("A"));
     let apply = format!(
-        ", as: (any __KioFunctionWitness).self).invoke(__kioAdvance(self.__kio_pkg.__kio_mod_api_choose(), __KioNativeWitness<A>()), __kioProduct([{first}, {converted}], ["
+        ", as: (any __KioFunctionWitness).self).invoke(__kioAdvance(self.__kio_mod_api_choose(), __KioNativeWitness<A>()), __kioProduct([{first}, {converted}], ["
     );
     let [recipe, slots] = one(
         call,
         &format!(
-            r"^return __kioChecked\(__kioChecked\((.*){}(.*)\]\)\), as: \(A\)\.self\)$",
+            r"\Areturn __kioChecked\(__kioChecked\((.*){}(.*)\]\)\), as: \(A\)\.self\)\z",
             escape(&apply)
         ),
     )?;
@@ -284,13 +285,16 @@ fn swift(text: &str, ffi: &str, n: usize) -> Result<Rows> {
             "swift dispatch witness",
         )?;
     }
-    let params = args(n, true, "", |i| {
+    let mut params = format!(
+        "let __kio_domain1_slots = kioProductSlots(__kio_domain1, {}); ",
+        n + 1
+    );
+    params.push_str(&args(n, true, "", |i| {
         format!(
-            "let k_{0}: Any = kioProductSlot(__kio_domain1, {i}, {1}); _ = k_{0}; ",
-            param(i),
-            n + 1
+            "let k_{0}: Any = __kio_domain1_slots[{i}]; _ = k_{0}; ",
+            param(i)
         )
-    });
+    }));
     let body = method(text, "\t", "func __kio_mod_api_choose() -> Any")?;
     table(
         body,
@@ -429,7 +433,7 @@ fn haskell(text: &str, api: &str, n: usize) -> Result<Rows> {
     )?;
     let entry = args(n, true, " ", |i| format!("arg{i}"));
     let values = args(n, true, " ", |i| format!("__ea{i}"));
-    let [target] = one(text, r"^(mod_\w+__api__choose) _pkg @t_a k_input ")?;
+    let [target] = one(text, r"^(mod_\w+__api__choose) _pkg @_t_a k_input ")?;
     let [call] = one(text, &format!("^export__api__choose _pkg {entry} = (.*)$"))?;
     let mut input = String::from("kioEval (case (arg0) of { ");
     for i in 0..n {
@@ -457,7 +461,8 @@ fn haskell(text: &str, api: &str, n: usize) -> Result<Rows> {
         "haskell dispatch arguments",
     )?;
     let params = args(n, false, " ", |i| format!("k_h{i}"));
-    let start = format!(r"__api__choose _pkg @t_a k_input {params} = (kioEval k_input $ \__m0 -> ");
+    let start =
+        format!(r"__api__choose _pkg @_t_a k_input {params} = (kioEval k_input $ \__m0 -> ");
     let mut value = split(text, &start)?
         .1
         .lines()
@@ -474,7 +479,7 @@ fn haskell(text: &str, api: &str, n: usize) -> Result<Rows> {
             m[0].starts_with(&format!("(case ({input}) of {{ Left k_p{} -> ", &m[1])),
             "Haskell dispatch scrutinee",
         )?;
-        rows.push(format!("{},{}", &m[1], &m[3]));
+        rows.push(format!("{},{}", decimal(&m[1])?, decimal(&m[3])?));
         value = &value[m[0].len()..];
     }
     let last = unique(
@@ -488,7 +493,7 @@ fn haskell(text: &str, api: &str, n: usize) -> Result<Rows> {
         )) && value[last[0].len()..] == format!("){})", ") })".repeat(rows.len())),
         "Haskell last arm",
     )?;
-    rows.push(format!("{},{}", &last[1], &last[3]));
+    rows.push(format!("{},{}", decimal(&last[1])?, decimal(&last[3])?));
     Ok(rows)
 }
 
@@ -566,7 +571,9 @@ fn observe(w: &Workspace<'_>, files: &Files, n: usize) -> Result<Vec<(&'static s
                 e.source,
                 "    ",
                 &format!("public <A> A choose({domain} input, {params})"),
-            )? == format!("return ((A) __fn_choose.call(input, {names}));"),
+            )? == format!(
+                "return KioRuntime.<A>boundaryValue(__fn_choose.call(input, {names}));"
+            ),
         "java dispatch arguments",
     )?;
     rows.push(("java", vector(&e.java, n)?));
@@ -574,7 +581,10 @@ fn observe(w: &Workspace<'_>, files: &Files, n: usize) -> Result<Vec<(&'static s
     for (name, text, shared) in e.rust {
         rows.push((name, rust(text, n, shared)?))
     }
-    rows.push(("swift", swift(e.swift, files.get("swift/ffi.swift"), n)?));
+    rows.push((
+        "swift",
+        swift(e.swift_api, e.swift, files.get("swift/Values.swift"), n)?,
+    ));
     rows.push(("haskell", haskell(e.core, e.api, n)?));
     Ok(rows)
 }
@@ -593,7 +603,23 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
             for (host, parts) in rows {
                 writeln!(table, "{n} {host} {}", parts.join(" "))?
             }
+            if n == 11 && !rotate {
+                // The Go parser reads 011 as octal. Lean reads decimal rows.
+                files.challenge(
+                    "go/pkg.go",
+                    "kioSumPayload(pkg.host, __kio_v13, 11)",
+                    "kioSumPayload(pkg.host, __kio_v13, 011)",
+                    |changed| go(changed.get("go/pkg.go"), n),
+                )?;
+            }
             if n == 3 && !rotate {
+                let mut api = entries(w, &files, &["choose".into()], true)?.java;
+                for name in ["h1\nother", "h01"] {
+                    let function = api.functions.get_mut("choose").expect("checked export");
+                    function["body"]["EnrichedMatch"]["arms"][0]["body"]["LowClosureCall"]["name"] =
+                        json!(name);
+                    require(vector(&api, n).is_err(), "accepted an unbound callback")?;
+                }
                 check_shadow(files.get("go/pkg.go"), n)?;
                 for &(path, before, after) in EXPORT_CONTROLS {
                     files.challenge(path, before, after, |changed| observe(w, changed, n))?;
@@ -606,16 +632,8 @@ pub(super) fn check(w: &Workspace<'_>, bins: &Compilers<'_>) -> Result {
 
 // Leave dispatch intact and challenge the path that carries a call to it.
 const EXPORT_CONTROLS: &[(&str, &str, &str)] = &[
-    (
-        "js/probe.js",
-        "_0: __kioExportArg1,",
-        "_0: __kioExportArg2,",
-    ),
-    (
-        "ts/probe.js",
-        "_0: __kioExportArg1,",
-        "_0: __kioExportArg2,",
-    ),
+    ("js/probe.js", "_0: h1,", "_0: h2,"),
+    ("ts/probe.js", "_0: h1,", "_0: h2,"),
     (
         "js/probe.js",
         "const choose = __kioPoly(() => ",
@@ -647,7 +665,7 @@ const EXPORT_CONTROLS: &[(&str, &str, &str)] = &[
         "let __pkg = self.clone(); panic!(\"bypassed\"); { let __pkg",
     ),
     (
-        "swift/pkg.swift",
+        "swift/Implementation.swift",
         "return __kioChecked(Self.__kioRecipe_api_0(),",
         "return 0\n\t\treturn __kioChecked(Self.__kioRecipe_api_0(),",
     ),
@@ -682,17 +700,22 @@ const EXPORT_CONTROLS: &[(&str, &str, &str)] = &[
         "panic!(\"bypassed\"); let __kio_pkg = crate::__kio_from_shared(",
     ),
     (
-        "swift/pkg.swift",
+        "swift/Implementation.swift",
         "return __kioChecked(__kioChecked({",
         "fatalError()\n\t\treturn __kioChecked(__kioChecked({",
     ),
     (
-        "swift/pkg.swift",
+        "swift/Implementation.swift",
+        "return __kioChecked(__kioChecked({",
+        "fatalError()\nreturn __kioChecked(__kioChecked({",
+    ),
+    (
+        "swift/Implementation.swift",
         "__kioSumType(__kioType0, __kioType3); return __kioType4 }(),",
         "__kioSumType(__kioType0, __kioType3); return __kioType3 }(),",
     ),
     (
-        "swift/pkg.swift",
+        "swift/Implementation.swift",
         "__kioFunctionType(__kioType0, __kioType1); return __kioType2 }() }",
         "__kioProductType(__kioType0, __kioType1); return __kioType2 }() }",
     ),
@@ -741,6 +764,11 @@ const EXPORT_CONTROLS: &[(&str, &str, &str)] = &[
     ("java/probe/Probe.java", " A choose(", " A other("),
     (
         "java/probe/Probe.java",
+        "KioRuntime.<A>boundaryValue(",
+        "KioRuntime.<Object>boundaryValue(",
+    ),
+    (
+        "java/probe/Probe.java",
         "call(input, h1, h2",
         "call(input, h2, h2",
     ),
@@ -760,12 +788,12 @@ const EXPORT_CONTROLS: &[(&str, &str, &str)] = &[
     ("rust/src/lib.rs", "pub fn choose<", "pub fn other<"),
     ("rust-shared/src/lib.rs", "pub fn choose<", "pub fn other<"),
     (
-        "swift/pkg.swift",
+        "swift/API.swift",
         "public func choose<",
         "public func other<",
     ),
     (
-        "swift/ffi.swift",
+        "swift/Values.swift",
         "ChooseInput<T0> = Probe::Sum",
         "ChooseInput<T0> = Probe::Product",
     ),
@@ -774,7 +802,8 @@ const EXPORT_CONTROLS: &[(&str, &str, &str)] = &[
         "choose = Core.export__api__choose",
         "choose = Core.export__api__other",
     ),
-    ("swift/pkg.swift", "((h1 as ", "((h2 as "),
+    ("swift/API.swift", "(input, h1, h2,", "(input, h2, h1,"),
+    ("swift/Implementation.swift", "((h1 as ", "((h2 as "),
     (
         "haskell/Probe/Internal/Core.hs",
         "in __hs `seq` ((Left __hs))",

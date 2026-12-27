@@ -491,7 +491,7 @@ impl FfiAliasHistory {
         crate::backends::name_candidates::visit_with_declarations(
             package,
             file,
-            |module, leaf, site, _| {
+            |module, leaf, site, _, _| {
                 let name = QualifiedName::new(module, leaf);
                 if let Some(site) = site {
                     sites.entry(name).or_default().insert(site);
@@ -539,7 +539,7 @@ impl FfiAliasHistory {
         {
             return;
         }
-        let Some(package) = epoch.package else { return };
+        let package = epoch.package;
         let mut claims = BTreeMap::new();
         let mut renewed = BTreeSet::new();
         let mut payloads = super::emit::GoPayloadViews::default();

@@ -25,3 +25,11 @@ pub fn make_flat3(number: I32, text: Str, flag: Bool) -> I32 & Str & Bool {
 }
 
 pub fn make_either3() -> I32 | Str | Bool { either3() }
+
+pub fn keep_tail[T](value: I32 & T) -> I32 & T { value }
+
+pub fn keep_group(value: (I32 & Str) & Bool) -> (I32 & Str) & Bool { value }
+
+pub fn keep_four(value: I32 & Str & Bool & I32) -> I32 & Str & Bool & I32 { value }
+
+pub fn inspect(value: I32 & Str & Bool, read: (I32 & Str & Bool) -> I32) -> I32 { read(value) }

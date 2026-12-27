@@ -1,8 +1,18 @@
 mod api;
 
+host type Token;
+
 host fn touch();
 
 host fn decorate[A](callback: A -> A) -> A -> A;
+
+host fn blocked(value: Token)(never: !) -> Token;
+
+host fn normal(value: Token)(next: Token) -> Token;
+
+pub fn bind_blocked(value: Token) -> ! -> Token { blocked(value) }
+
+pub fn bind_normal(value: Token) -> Token -> Token { normal(value) }
 
 pub fn resume(f: . -> .) { decorate[.](f)(()) }
 

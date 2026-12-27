@@ -19,8 +19,20 @@ javadoc -quiet -Xdoclint:all,-missing -d "$scratch/docs" out/java/native_docs/*.
     OPAQUE-DOC GENERIC-DOC EXISTENTIAL-DOC CR-DOC NEWTYPE-DOC \
   --forbid PRIVATE-DOC MODULE-DOC UNBRIDGED-DOC HOST-TYPE-DOC
 pages="$scratch/docs/native_docs"
+"${KIO_CASE_TOOL:?}" docs section javadoc-class "$pages/NativeDocs.html" \
+  class-description NativeDocsHost 'module fields'
+"${KIO_CASE_TOOL:?}" docs section javadoc-method "$pages/NativeDocs.html" \
+  'create(native_docs.NativeDocsHost)' 'provider once'
+"${KIO_CASE_TOOL:?}" docs section javadoc-class "$pages/NativeDocsHost.html" \
+  class-description 'Implement this interface' 'create'
+"${KIO_CASE_TOOL:?}" docs section javadoc-method "$pages/NativeDocsHost.html" \
+  'testapiIo()' 'testapi/io' 'once'
+"${KIO_CASE_TOOL:?}" docs section javadoc-class "$pages/NativeDocsHost.TestapiIo.html" \
+  class-description 'testapi/io' 'testapiIo'
 "${KIO_CASE_TOOL:?}" docs section javadoc-method "$pages/NativeDocs.Testapi.Main.html" \
   'same()' FIRST-SAME-DOC -- SECOND-SAME-DOC
+"${KIO_CASE_TOOL:?}" docs section javadoc-method "$pages/NativeDocs.Testapi.Main.html" \
+  'multiple(TestapiString,TestapiString,TestapiString)' TRIPLE-DOC 'Shapes.Product.asTuple3(result)' 'protected__'
 "${KIO_CASE_TOOL:?}" docs section javadoc-method "$pages/NativeDocs.Testapi.Other.html" \
   'same()' SECOND-SAME-DOC -- FIRST-SAME-DOC
 "${KIO_CASE_TOOL:?}" docs text "$pages/Shapes.Testapi.Opaque.html" OPAQUE-DOC -- GENERIC-DOC

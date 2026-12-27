@@ -111,7 +111,8 @@ fn main() {
     let peer: Person<Store> = pkg.contacts.use_peers(contact.clone(), contact);
     let anonymous_tail = Product { _0: (), _1: peer };
     let returned = pkg.contacts.keep_tail(anonymous_tail);
-    let ContactFields { name, email }: ContactFields<String, String> = returned._1.into();
+    let ((), contact) = returned.into();
+    let ContactFields { name, email }: ContactFields<String, String> = contact.into();
     assert_eq!(name, "Ada");
     assert_eq!(email, "ada@example.test");
 
@@ -142,7 +143,11 @@ fn main() {
     let RestrictedFields {
         write_only: _,
         read_only,
-    } = pkg.contacts.keep_restricted(stored).into();
+    } = {
+        let (write, read) = pkg.contacts.keep_restricted(stored).into();
+        let row: Restricted<Store> = (write, read).into();
+        row.into()
+    };
     assert_eq!(ReadOnly::get(read_only), "read");
 
     let tracked: Contact<TrackedStore> = ContactFields {
@@ -154,6 +159,13 @@ fn main() {
         tracked.into();
     assert_eq!(CLONES.load(Ordering::SeqCst), 0);
     assert_eq!(Name::get(name).0, "name");
+    assert_eq!(CLONES.load(Ordering::SeqCst), 1);
+    let value = TrackedText("borrowed".to_owned());
+    let product = Product::from(((), value));
+    let (_, borrowed) = (&product).into();
+    assert_eq!(borrowed.0, "borrowed");
+    let (_, moved) = product.into();
+    assert_eq!(moved.0, "borrowed");
     assert_eq!(CLONES.load(Ordering::SeqCst), 1);
     println!("named row views preserve the canonical product");
 }

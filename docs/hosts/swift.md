@@ -46,24 +46,30 @@ bridge {
 }
 ```
 
-`kio build` or `kio build swift` writes a self-contained Swift module — a
-single flat directory built as one Swift module (the host `import`s it):
+Run `kio build swift` and open `API.swift` to find the factory and the
+functions your app can call. `HostRequirements.swift` shows what your app must
+provide. Implement those protocols in your own target. Kio rewrites the
+generated files when you rebuild.
 
 ```text
 out/swift/
-├── Package.swift      // local SwiftPM library and source list
-├── pkg.swift          // surface: the Package handle + Greeter.create(host:) + export namespaces
-├── host.swift         // the GreeterHost protocol the host conforms to
-├── shapes.swift       // nominal and polymorphic callable carriers
-├── ffi.swift          // public type aliases and native value operations
-└── kio_runtime.swift  // fixed support and public Product/Sum/Unit types
+├── Package.swift           // SwiftPM library product and source list
+├── API.swift               // Greeter.create(host:) and exported functions
+├── HostRequirements.swift  // GreeterHost and its providers
+├── Values.swift            // arguments, results and their Swift operations
+├── Implementation.swift    // internal code for the exported functions
+└── KioRuntime.swift        // internal support shared by those functions
 ```
+
+Compile all five sources together as one module. You can ignore
+`Implementation.swift` and `KioRuntime.swift` when writing the app.
+With a source list in your own build, update it to match these filenames
+when regenerating a package from an earlier release.
 
 The module's **name is the package's namespace**. For `greeter` the
 module is `Greeter`, the handle type is `Greeter.Package`, the host protocol
-is `GreeterHost`, and the factory is `Greeter.create(host:)`. A Swift source carries no module declaration — the
-name is imposed at build time — so `pkg.swift`'s first line publishes it as
-a marker:
+is `GreeterHost`, and the factory is `Greeter.create(host:)`. The first
+line of `API.swift` gives you the module name to use at build time.
 
 ```swift
 // kio-swift-module: Greeter
@@ -132,7 +138,7 @@ A Swift host brings the package online in four steps.
 import Greeter
 ```
 
-The module name is the one on `pkg.swift`'s marker line (`Greeter` here);
+The module name is the one on `API.swift`'s marker line (`Greeter` here);
 you build the package under it and import it by that name.
 
 ### 2. Conform to the GreeterHost protocol
@@ -175,12 +181,11 @@ the exact native host types for the module. Here `role(str)` requires `String`
 to accept string literals. A custom `ExpressibleByStringLiteral` type is also
 valid.
 
-A root getter supplies each live callable provider. The factory reads the
-getters once in source module-path order and stores their results; calls and
-escaped callbacks keep the provider captured by their package instance. A
-module that only declares host types needs a provider type selection but no
-getter or runtime acquisition. Names use the shared source-derived public-name
-rules, including collision handling.
+The factory reads each required provider property once in source module-path
+order. Calls and escaped callbacks use the resulting providers. When a
+module requires only associated types, select the provider with a
+`typealias` on your host. You do not need to construct that provider.
+If the root protocol has no requirements, an empty conformance suffices.
 
 After a host method is removed, the generated protocol keeps its frozen
 signature as an `@available(..., deprecated, ...)` requirement when its
@@ -213,11 +218,14 @@ caveat banner above.
 let pkg = Greeter.create(host: MyHost())
 ```
 
-`Greeter.create(host:)` takes a `GreeterHost` and returns a
-`Greeter.Package<MyHost>` handle. The handle and its export namespaces retain
-the concrete host type, so exact associated types remain available throughout
-the boundary. Swift infers the host type from the argument. Package construction
-has no boundary failure mode: an incompatible host is a compile error.
+`Greeter.create(host:)` returns a `Greeter.Package<MyHost>`. Swift infers
+`MyHost` from the argument and checks its conformance at compile time.
+
+You can keep `pkg.greeter.main` or a callback returned by the package and
+use it after `pkg` goes out of scope. The package and its modules share one
+instance that keeps your host and providers alive. Swift releases the
+instance when the last reference goes away. If your host stores a module or
+a closure that captures the instance, break that cycle in your app.
 
 ### 4. Invoke exports
 
@@ -251,16 +259,27 @@ not a recursive runtime validation guarantee. See
 When a host fn or an exported fn takes or returns a structural value, that
 value crosses as a **typed Swift value**, not an opaque handle.
 
-- A **product** `(A & B)` is `Product<A, B>`. Construct it with
-  `Product(_0: first, _1: second)` and read its `_0` and `_1` fields.
-  Wider products nest to the right: `(A & B & C)` is
-  `Product<A, Product<B, C>>`. The same representation is used when a
-  generic argument becomes a product.
+- A **product** groups several values. For a result of type `A & B & C`,
+  write `let (a, b, c) = result.asTuple3()`. Read just the second value
+  with `result.asTuple3().1`. To send three values back as one Kio argument,
+  use `Product(tuple: (a, b, c))`. The module provides a tuple view for
+  each product width in its public interface. If you store `init(tuple:)`
+  as a function, give it a function type with the desired tuple width.
+  Swift can otherwise pick the two-field initializer.
+
+  Keep the product itself when passing it on or storing it. Swift uses
+  `Product<A, Product<B, C>>` for the triple. You can also split a product
+  into its first field and everything after it with
+  `let (first, rest) = result.asTuple2()`. These are the `head` and `tail`
+  fields. Use `Product(head: first, tail: rest)` to put them back together.
+  This keeps a generic tail intact even when it contains several values.
+
   A public row alias such as `Contact = Name & Email` names that Swift type
   in its module's exported namespace. With public constructors and
   projectors, construct a contact with `Contact(name: ..., email: ...)`
   and read `.name` and `.email`. A restricted field accepts or returns its
   original nominal value in the direction where the member is private.
+  Tuple views always give you the nominal values themselves.
 
 - A **sum** `(A | B)` is the native `enum` `Sum<A, B>`. Wider sums nest to
   the right: `(A | B | C)` is `Sum<A, Sum<B, C>>`. Each case carries its
@@ -405,8 +424,18 @@ constructor before lifting its final argument. Your own native constructor
 uses `KioNative<YourMarker>.constructor`. Keep its storage representation
 consistent across your host functions, just as for a fully applied host type.
 
-`()` (unit) surfaces as `KioUnit`, an empty `struct`. Use `KioUnit()` when a
-first-class callback expects a Unit value.
+An exported method returning unit gives you a `KioUnit`, an empty
+`struct`. Use `KioUnit()` when passing unit to a callback. When you
+implement a host method that returns unit, omit the return type. Swift
+uses `Void` for that method.
+
+Kio's `!` maps to `Never`. A command-line host can implement a function
+returning `Never` by calling `exit`. Swift still requires you to implement
+methods that take a `Never` argument, even though no caller can supply
+it. For a unit result, you can write
+`func discard(_ value: Never) { Void() }`. For a method returning a
+value of type `A`, use a body such as
+`switch value { default: fatalError("impossible Never argument") }`.
 
 ## Newtypes and function values
 
@@ -563,14 +592,14 @@ pkg.greeter.main.main()
 ```
 
 Compile the generated source as a static library and module, then link the
-host against it. The module name must match the marker in `pkg.swift`:
+host against it. The module name must match the marker in `API.swift`:
 
 ```sh
 mkdir -p out/swift-host
 swiftc -emit-library -static -emit-module -module-name Greeter \
   -emit-module-path out/swift-host/Greeter.swiftmodule \
-  out/swift/pkg.swift out/swift/host.swift out/swift/shapes.swift \
-  out/swift/ffi.swift out/swift/kio_runtime.swift -o out/swift-host/libGreeter.a
+  out/swift/API.swift out/swift/HostRequirements.swift out/swift/Values.swift \
+  out/swift/Implementation.swift out/swift/KioRuntime.swift -o out/swift-host/libGreeter.a
 swiftc -I out/swift-host -L out/swift-host -lGreeter \
   main.swift -o out/swift-host/host
 ./out/swift-host/host

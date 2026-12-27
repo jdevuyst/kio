@@ -27,6 +27,20 @@ under [Strict evaluation on lazy targets](../../topics/emit.md#strict-evaluation
 Do not infer pure-evaluation conformance from ordered effects or a family label;
 keep lawful optimization and unintended retention distinct.
 
+Before § 1, independently [review the delivered interface](../../topics/emit.md#review-the-delivered-interface).
+For each backend, start with a task and a dependency before reading
+the example client or emitter. What in the installed package leads to the first call? Check the
+visible layout and the host's normal public documentation. Find the receiver,
+signature and author's documentation without enabling private symbols.
+Try a likely first mistake, such as supplying an argument of the wrong
+type. Can someone recover in their own code?
+
+Inspect Kio's own explanations in the host's help for the imported package.
+Can readers tell which operations they supply and which they call, even
+when both have the same name? Try a package with no authored comments and
+one with partial documentation. Vary the host requirements and verify the
+advice still holds.
+
 ## 1. Family declaration
 
 For each `specs/backends/*.md` other than `README.md`, check:
@@ -87,7 +101,11 @@ Follow aliases through type expansion to tell a private implementation
 name from one a caller must read, write or find in completion.
 If the host can instantiate a shared generic type directly, do so with
 independent payload types. Exercise it through two unrelated functions
-and through an alias with no function. Check both orders of a collision
+and through an alias with no function. Where support depends on which
+shapes occur, compare an alias for the shape with an alias that uses it
+inside a type argument. Isolate each occurrence so an unrelated use
+cannot provide the missing operation or mask a deprecation error.
+Check both orders of a collision
 with a source name. Verify that distinct shapes with the same preferred
 spelling remain distinct and an earlier sealed name stays with its owner.
 For each rule inspect an actual declaration and the shortest call,
@@ -251,10 +269,26 @@ authored host workflow. Identify any step a host programmer would routinely
 wrap to make a common task pleasant. Show the call they would prefer and
 what that spelling can express. Report avoidable friction when the generated
 interface can offer it directly while preserving the contract.
-Use the host’s default public documentation view to find a representative
-method on the returned package. Verify that its receiver, signature, and
-authored documentation are discoverable there. Report a check that succeeds
-only after the tool is told to include private implementation details.
+Where the host supports it, publish an inferred result from a client
+library and check the resulting interface from a second client. Compare
+importable values with the runtime module. Try to use a private operation
+through the published type and verify the rejection.
+Change an ordinary detail that the example makes easy. Remove the field
+names, add a nearby declaration or use two arguments of the same type.
+Check the values the caller actually gets. After an addition, try the
+unchanged client. Distinguish provisional names from those protected by
+sealed history. Compare the entire task with the native alternative,
+including setup, imports and later reuse. Flag avoidable friction even when
+a specification requires it. Changing that contract still needs approval.
+
+Inspect what a successful host build reports. Where a check claims to catch
+warnings, verify that a representative warning in the relevant phase would
+reach it. Check what any suppression hides, including across unrelated
+declarations. Distinguish warnings on ordinary use from intentional
+diagnostics for deprecated or invalid calls. Report avoidable generated
+warnings and overbroad suppressions as findings. Identify any unobserved
+build phase that prevents a verdict.
+
 Include an ordinary, independently written callback implementation and a typed
 local variable where the backend offers a checked interface. Verify both with
 the native checker. See the [host-facing workflow](../../topics/emit.md#runtime-model--the-body-and-the-ffi-skin).
@@ -359,6 +393,12 @@ or null payload as a control when the payload type admits it.
 Separate ordinary API violations from deliberate unsafe, reflective or
 private-internal access. Record source findings and executed negative controls
 separately for every applicable backend, including dynamic hosts.
+
+For per-instance state, check ordinary disposal, including with an empty
+host. Follow each distinct retention path through an escaped receiver or
+callback. Can it still use its original instance? Can that same state be
+reclaimed after the last client lets go? Evidence about call routing alone
+cannot establish release.
 
 For reorganized host providers, compare capture versus live lookup, accessor
 counts/order and initialization timing with the contract and prior behavior.
@@ -538,6 +578,10 @@ added or changed in the audited range. For each candidate:
    may settle observable behavior. An emitter, test, audit finding, or
    similarity among peers is evidence only. Report an ambiguity instead of
    turning it into a contract or a cross-backend repair.
+   Apply the [decision rule](../../topics/emit.md#new-assumptions-about-a-host)
+   to changes in demand, captures, dispatch and static or runtime checking.
+   Flag a new assumption without prior consultation even when signatures
+   match. Verify that the same premises hold for each peer.
 2. **Restate the backend-neutral law and semantic predicate.** Classify it as
    universal, capability-cohort, genuinely family-common after independent
    agreement, or backend-specific host syntax/integration. The cohort may
@@ -579,6 +623,13 @@ Review the instructions from the perspective of someone adding a backend.
 Use [Human-centered host interfaces](../../../DESIGN.md#human-centered-host-interfaces)
 as the standard for judging the shared and backend-specific instructions.
 
+Compare the [evidence on host API ergonomics](../../../evidence/host-api-ergonomics.md)
+with the actual workflows examined in § 3. Follow the relevant links and
+check that the clients still use the claimed interface and exercise the
+stated distinction. Look for an approach in current code that an author
+would miss by starting from the comparisons. Flag stale examples, missing
+alternatives and claims broader than their evidence.
+
 - **Soundness.** Start with the advice an author would actually find. Apply
   it to a representative host call and to a target where a relevant language
   constraint differs. Check the predicted API against the public contract
@@ -612,6 +663,11 @@ and the emitted artifact. Look for an independent attempt to disprove an
 assumption about the usual host workflow or to exercise a simpler native
 alternative, and verify how the resulting finding was resolved. Reuse that
 host example to check the revised instruction.
+
+For material findings, challenge the [causal analysis](../../topics/emit.md#decision-record-and-propagation-gate).
+Would the proposed prevention have exposed the problem? Try the same
+task under different host constraints. Identify any remaining gap in
+the implementation, checks or instructions.
 
 Give the guidance its own verdict. Cite the host examples, the instructions
 used, and any missing or misleading step. Repair the owning guidance or its

@@ -5,7 +5,7 @@ use std::io;
 // Neither requires escaping. Colons inside the opaque selector suffix
 // must not change the path or nominal recovered from a claim.
 struct Field {
-    key: (),
+    key: SemanticKey,
     nominal: Option<Head>,
 }
 struct Head(&'static str);
@@ -30,7 +30,7 @@ enum FacadeKind {
 }
 struct FacadeShellId;
 impl FacadeShellId {
-    fn new(_: FacadeKind, _: Vec<()>) -> Self {
+    fn new(_: FacadeKind, _: Vec<SemanticKey>) -> Self {
         Self
     }
     fn encode_public(self) -> String {
@@ -69,7 +69,20 @@ fn main() {
             );
             if i < 32 {
                 for nominal in [None, Some(Head("A")), Some(Head("B"))] {
-                    claims.push(Field { key: (), nominal }.claim(path).unwrap());
+                    let key = SemanticKey::Positional { index: i as u64 };
+                    let positional = Field { key, nominal };
+                    let has_head = positional.nominal.is_some();
+                    assert_eq!(positional.claim(path).is_some(), has_head);
+
+                    let key = SemanticKey::Bare { name: "key".into() };
+                    claims.push(
+                        Field {
+                            key,
+                            nominal: positional.nominal,
+                        }
+                        .claim(path)
+                        .unwrap(),
+                    );
                 }
             }
         }
