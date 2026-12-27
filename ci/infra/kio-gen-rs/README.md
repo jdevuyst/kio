@@ -11,10 +11,17 @@ For how kio-gen plugs into the wider tests harness, see [`test-data/README.md`](
 kio-ci exec cargo run --locked --bin kio-gen -- --output ./batch --count 500
 ```
 
-The CLI is `kio-gen --output <dir> [--seed N] [--count N] [--no-shrink] [--prime-only]`. With `--prime-only` the generator restricts emission to Kio' (skips every surface form); without it, the default is full Kio.
+Use `--seed N` to replay a batch and `--count N` to set its size.
+By default, each program has a 20% chance of remaining valid. The generator
+chooses uniformly among the mutation categories for the other programs.
+Use `--no-shrink` to keep the full body of a mutated program.
+
+`--prime-only` restricts the base programs to Kio′. A mutation can still
+break the grammar or introduce a surface macro. Use
+`--prime-only --valid-fraction 1` to generate only valid Kio′ programs.
 
 The generator looks up `macro-library` in the [POC index](../../../test-data/meta/poc.tsv)
-in the checkout it was built from. It reads seven modules from that
+in the checkout it was built from. It reads the support modules from that
 package's `workdir/` and takes one snapshot before the
 workers start. Keep that checkout available and use the same fixture
 revision when replaying a seed. A missing input stops generation before
@@ -47,7 +54,9 @@ Each case has exactly one of the three `run.*` files shown below.
 
 `<NN_category>` matches a row in [`specs/exit-codes.md`](../../../specs/exit-codes.md) — `00_success`, `11_parse_error`, `12_import_error`, `13_name_resolution_error`, `14_type_error`, `15_macro_error`. Generated cases ship `expected.stderr.ignore` because the generator has no portable stderr oracle (kio-rs's wording is implementation-specific). A generated case ships `IS_KIO_PRIME` exactly when its program is Kio'-shaped end to end: a non-surface-mode program, and for mutants only a mutation that preserves the Kio' grammar. Surface-mode cases (macros, operators, other sugar) do not carry it. The `host` mirror declarations are ordinary Kio' items and do not disqualify a case.
 
-The batch directory also gets a `README.md` describing the seed, the generator version, the flag set, and an exit-code distribution summary.
+The generator prints the seed, count, Prime mode and output directory.
+To replay a batch, keep the generator revision and command options with
+that output.
 
 ## Encoding the oracle
 
@@ -137,15 +146,16 @@ module source. Use dedicated CLI goldens for other operations.
 - **12 (import error)** — mutator imports an unexported item from a helper module.
 - **13 (name resolution error)** — mutator wraps the body in a `let` referencing an unbound name.
 - **14 (type error)** — mutator wraps the body in a `let` whose RHS has the wrong type.
-- **15 (macro error)** — mutator appends a top-level `defn` whose body is `into("…")` checked against an `I32` return.
+- **15 (macro error)** — mutator appends a top-level `fn` whose body is `into("…")` checked against an `I32` return.
 
 **Non-coverable:**
 
-- **1 (internal error)** — unreachable from well-formed input; if the generator triggers it, that's an implementation bug, not coverage signal. (This was one of the value propositions in practice — see "Bugs found" below.)
+- **1 (internal error)** — an internal error on generated input indicates an implementation bug.
 - **2 (CLI usage error)** — about how `kio` is invoked, not Kio source.
 - **10 (non-specific compile error)** — the mutators isolate a more specific compile category.
 - **20 / 40 (bridge / build error)** — the mutator catalog changes module source inside an otherwise valid fixed package and build contract.
 - **16 (totality error)** — the catalog preserves positive recursive types and structural recursion. Non-exhaustive and unreachable `match` clauses belong to macro category 15.
+- **41 (output differs)** — requires comparing generated files with existing output under `--check`.
 - **30 / 50 / 60 / 70 / 80–82 / 90** — dependency resolution, equivalence,
   formatting, document checking, signature history, and denying warnings
   have separate command or fixture contracts.
@@ -174,7 +184,10 @@ cells; fixed support declarations supply their explicitly described helpers:
   field order, replacement subsets and values, selected bindings and aliases
   vary independently. The oracle checks receiver evaluation, replacement
   order, updated and untouched payloads, and named binding results through
-  the existing control protocol.
+  the existing control protocol. A three-field selection with an aliased
+  middle binding uses a named pair with inferred slots. It reads the middle
+  value directly and the last value through the pair. Other three-field
+  selections use a flat pattern.
 - `match` with `.(p: T) { ... }` clauses.
 - The 17 surface macro forms — emitted as identity coercions
   (the generator picks the surface form; the Kio' fallback

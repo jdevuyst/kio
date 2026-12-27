@@ -220,6 +220,7 @@ fn invalid_unshrunken_shrunken_and_prime_programs_have_no_runtime_probe() {
                         .iter()
                         .any(|(path, content)| path.contains("kio_gen_control")
                             || path.contains("kio_gen_types")
+                            || path.contains("kio_gen_rows")
                             || path.contains("kio_gen_recursion")
                             || content.contains("control_probe.run()"))
                 );
@@ -574,6 +575,18 @@ fn invoked_row_probes_cover_updates_bindings_and_preserved_fields() {
         );
         assert!(source.contains("let .(row: Row) = source().>with {"));
         assert!(source.contains(" = binding_source(row).>select {"));
+        if let [_, (_, middle_alias), _] = rows.bindings.as_slice() {
+            let named = source.contains(", pair: (bound1, _)) = binding_source(row).>select {");
+            assert_eq!(named, *middle_alias, "seed {seed}: {source}");
+            if named {
+                assert!(source.contains(") = pair;"));
+                assert!(source.contains("io.print(bound1);"));
+                let mut swapped = rows.clone();
+                swapped.bindings.swap(1, 2);
+                assert_ne!(control::row_stdout(rows), control::row_stdout(&swapped));
+            }
+            seen.entry(format!("named-pair:{named}")).or_insert(seed);
+        }
         seen.entry(format!("updates:{}", rows.updates.len()))
             .or_insert(seed);
         seen.entry(format!("bindings:{}", rows.bindings.len()))
@@ -603,6 +616,10 @@ fn invoked_row_probes_cover_updates_bindings_and_preserved_fields() {
         assert!(seen.contains_key(&format!("bindings:{count}")), "{seen:?}");
     }
     for alias in [false, true] {
+        assert!(
+            seen.contains_key(&format!("named-pair:{alias}")),
+            "{seen:?}"
+        );
         for updated in [false, true] {
             assert!(
                 seen.contains_key(&format!("binding:{alias}:{updated}")),

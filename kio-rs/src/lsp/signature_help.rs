@@ -1046,7 +1046,9 @@ mod tests {
         let file = root.join("main.kio");
         let source = "mod main; import records as r;
 fn pick((left: ., right: .), more: .) { left }
-pub fn run() { pick(((), ()), ()); r.pick(((), ()), ()) }";
+host fn loop[S][R](step: S -> (S | R), state: S) -> R;
+rec(loop) fn forward(_: ., x: .) -> . { x }
+pub fn run() { pick(((), ()), ()); r.pick(((), ()), ()); forward((), ()) }";
         let provider = "mod records;
 /// Pick one.
 pub fn pick(entry: (a: ., b: .), more: .) { b }";
@@ -1086,6 +1088,7 @@ pub fn pick(entry: (a: ., b: .), more: .) { b }";
             for (marker, expected) in [
                 (" pick((", "(left: ., right: .)"),
                 ("r.pick((", "entry: (a: ., b: .)"),
+                (" forward((", "_: ."),
             ] {
                 let at = source.rfind(marker).unwrap_or_else(|| panic!("{marker}"));
                 let pos = LineIndex::new(source).to_position((at + marker.len()) as u32);

@@ -6,8 +6,8 @@
 //! Default emission is "full Kio": Kio' core plus the surface forms
 //! the generator has grown (`if`/`else`, tuple literals,
 //! `match`, the algebraic / spine macros, user-defined
-//! `macro`, and operators). `--prime-only` is an opt-in filter that restricts
-//! output to the Kio' core.
+//! `macro`, and operators). `--prime-only` restricts the base program to
+//! Kio' before any mutation.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -25,8 +25,8 @@ const HELP: &str = "\
 Usage: kio-gen --output <dir> [options]
 
 Generate a batch of Kio test cases compatible with kio-ci test run.
-Default emission is full Kio (Kio' core plus the surface forms the
-generator has grown). Pass --prime-only to restrict output to Kio'.
+By default, the generator samples both full Kio and Kio' programs.
+To generate only valid Kio' programs, use --prime-only --valid-fraction 1.
 
 Required:
   --output <dir>    write the batch under this directory
@@ -37,13 +37,12 @@ Options:
   -j, --jobs <N>         rayon thread count (default: rayon's auto detect)
   --no-shrink            keep the full body around mutated programs
                          (default: shrink to a minimal repro)
-  --prime-only           restrict emission to Kio' (skip surface forms)
+  --prime-only           start with Kio' before applying mutations
+                         (macro errors introduce surface syntax)
   --valid-fraction <F>   share of the corpus that stays unmutated, in
                          [0.0, 1.0] (default: 0.2). 0.0 means every
-                         program is mutated; 1.0 means none is. The
-                         default targets ~uniform exposure per
-                         coverable exit code (0 / 11 / 12 / 13 / 14):
-                         20% success + 20% × 4 mutated.
+                         program is mutated; 1.0 means none is.
+                         Mutation categories have equal probability.
   -h, --help             show this help and exit
 
 Determinism: same --seed and --count produce the same batch regardless of -j.
@@ -174,11 +173,6 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
 
-    // The valid/mutated split per program is deterministic in the
-    // seed alone, so --seed N reproduces the same batch. Default
-    // valid_fraction is 0.2 — that targets roughly equal exposure
-    // per coverable exit code (5 codes: 0, 11, 12, 13, 14). Use
-    // --valid-fraction 0.0 / 1.0 to force all-mutated / all-valid.
     let result: Result<(), String> = (0..args.count)
         .into_par_iter()
         .map(|i| {

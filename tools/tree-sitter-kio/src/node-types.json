@@ -1764,6 +1764,10 @@
         {
           "type": "local_pattern_tuple",
           "named": true
+        },
+        {
+          "type": "slot",
+          "named": true
         }
       ]
     }
@@ -3373,51 +3377,11 @@
           "named": true
         },
         {
-          "type": "forall_type",
-          "named": true
-        },
-        {
-          "type": "identifier",
-          "named": true
-        },
-        {
           "type": "local_binding_pattern",
           "named": true
         },
         {
-          "type": "local_pattern_tuple",
-          "named": true
-        },
-        {
-          "type": "operator_builtin",
-          "named": true
-        },
-        {
           "type": "separator_comma",
-          "named": true
-        },
-        {
-          "type": "separator_dot",
-          "named": true
-        },
-        {
-          "type": "slot",
-          "named": true
-        },
-        {
-          "type": "type_arrow",
-          "named": true
-        },
-        {
-          "type": "type_group",
-          "named": true
-        },
-        {
-          "type": "type_path",
-          "named": true
-        },
-        {
-          "type": "type_product",
           "named": true
         }
       ]

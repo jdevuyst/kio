@@ -62,7 +62,6 @@ pub(crate) fn source_existential_let(expr: &crate::ast::Expr) -> Option<SourceEx
             .iter()
             .all(|param| matches!(param, SignatureParam::Type(_)))
         || binder.ty.is_some()
-        || binder.name == "_"
     {
         return None;
     }
@@ -642,6 +641,53 @@ mod reference_field_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_binding_list_introduces_each_value_name_only_once() {
+        use crate::span::Span;
+        for item in [
+            "fn f(same: ., same: .) { () }",
+            "fn f(same: (same: ., _: .)) { () }",
+            "fn f((same: ., _: .), (same: ., _: .)) { () }",
+            "fn f() { .(same, (x, same)) { () } }",
+            "fn f() { let .(same: (left, (_, same))) = pair; () }",
+            "fn f() { let .(<U> (same: U, same: U)) = pair; () }",
+            "fn f() { do (bind) { let .(same, same) <- pair; () } }",
+            "equiv f(same: ., same: .) { (); (); }",
+            "host fn f(same: ., same: .);",
+        ] {
+            let source = format!("mod x; {item}");
+            let error = super::parse(&source).expect_err(item);
+            assert_eq!(
+                error.exit_code(),
+                crate::exit_code::ExitCode::Parse,
+                "{item}"
+            );
+            let diagnostic = error.diagnostic();
+            assert!(
+                diagnostic.message.contains("duplicate") && diagnostic.message.contains("same"),
+                "{item}: {error:?}"
+            );
+            let first = source.find("same").unwrap() as u32;
+            let second = source.rfind("same").unwrap() as u32;
+            assert_eq!(diagnostic.span, Span::new(second, second + 4), "{item}");
+            assert_eq!(
+                diagnostic.secondary()[0].span,
+                Span::new(first, first + 4),
+                "{item}"
+            );
+        }
+        for item in [
+            "fn f(_: ., _: .) { () }",
+            "fn f(a: .)(a: .) { a }",
+            "host fn f(a: .)(a: .);",
+            "fn f(x: .) { let x = x; let .(x, _) = (x, ()); x }",
+            "fn f(x: .) { .(x) { x } }",
+            "fn f() { .((_, _), (_x, _y)) { () } }",
+        ] {
+            super::parse(&format!("mod x; {item}")).expect(item);
+        }
+    }
+
     #[test]
     fn boolean_literals_require_adjacent_marker() {
         for literal in [". t", ".\nf", ".// keep\nt"] {
@@ -4543,58 +4589,37 @@ pub fn main() -> . { () }
         assert_eq!(fn_def_names, vec!["helper", "user_one", "user_two", "main"]);
     }
 
-    #[test]
-    fn malformed_brace_body_yields_localized_parse_error() {
-        // A fn body whose `{` has no matching `}` is captured by
-        // the tree-skeleton builder as a `recovered = true` group.
-        // The parser surfaces a parse error scoped to the group's
-        // source range — not "expected `}` at EOF" cascading
-        // through the rest of the file.
-        let source = "mod x;\nfn broken() -> . { (\nfn ok() -> . { () }";
+    fn assert_unterminated_body(source: &str) {
         let err = parse(source).expect_err("parse should fail");
         let (span, msg) = err.diag();
         assert!(
             msg.contains("unterminated"),
             "expected `unterminated` in: {msg:?}"
         );
-        // The error span is bounded by the malformed group — it
-        // ends before the source ends (the source includes the
-        // `fn ok` text past the broken body).
-        assert!(
-            span.start as usize >= source.find('{').unwrap(),
-            "span starts at or after the brace: span = {span:?}"
-        );
-        assert!(
-            err.exit_code() == crate::exit_code::ExitCode::Parse,
-            "exit code is Parse"
-        );
+        // The unclosed group includes the tokens of `fn ok`. Its virtual
+        // closer follows the last token, before any trailing trivia.
+        assert_eq!(span.start as usize, source.find("{ (").unwrap());
+        assert_eq!(span.end as usize, source.trim_end().len());
+        assert_eq!(err.exit_code(), crate::exit_code::ExitCode::Parse);
+    }
+
+    #[test]
+    fn malformed_brace_body_yields_localized_parse_error() {
+        assert_unterminated_body("mod x;\nfn broken() -> . { (\nfn ok() -> . { () }");
     }
 
     #[test]
     fn malformed_brace_body_in_package_style_module() {
-        // A longer module path must not shift the span away from
-        // the malformed opening brace.
         let source = "mod parser_recovery_localized/main;
 
 fn broken() -> . { (
 
 fn ok() -> . { () }";
-        let err = parse(source).expect_err("parse should fail");
-        let (span, _msg) = err.diag();
-        let brace = source.find('{').expect("source has a `{`");
-        assert!(
-            span.start as usize >= brace,
-            "span starts at or after the malformed brace: span = {span:?}, brace at {brace}"
-        );
+        assert_unterminated_body(source);
     }
 
     #[test]
     fn malformed_brace_body_with_leading_comments() {
-        // Same case but with line comments above the fn — the
-        // golden uses this layout. Comments are lexical trivia, so
-        // they should not affect parser recovery. Matches the
-        // shape of `test-data/goldens/11_parse_error/parser_recovery_localized/src/main.kio`,
-        // including the trailing newline.
         let source = "mod parser_recovery_localized/main;
 
 // `broken`'s body opens with `{` but never closes before the next
@@ -4607,13 +4632,7 @@ fn broken() -> . { (
 
 fn ok() -> . { () }
 ";
-        let err = parse(source).expect_err("parse should fail");
-        let (span, msg) = err.diag();
-        let brace = source.find(". { (").expect("source has the broken brace");
-        assert!(
-            span.start as usize >= brace,
-            "span starts at or after the malformed brace: span = {span:?}, msg = {msg:?}"
-        );
+        assert_unterminated_body(source);
     }
 
     #[test]
@@ -8272,7 +8291,7 @@ op_var [* *] {{ foldr cons nil; }};"
     #[test]
     fn operator_usage_non_assoc_parses() {
         // The parser emits an `OpChain` placeholder at every operator
-        // usage; the operator-fold pass (`kio-rs/src/op_fold.rs`)
+        // usage; the operator-fold pass (`crate::pass::op_fold`)
         // resolves the placeholder to a concrete `Expr::Call`. These
         // parser-level tests check the placeholder shape; the fold
         // pass's own tests cover the resolved-call shape.
@@ -11656,6 +11675,25 @@ v(1) { nonbreaking { add { mod app { fn f() -> .; } } } }
 ";
         let msg = sig_err(src);
         assert!(msg.contains("must be `pub`"), "got: {msg}");
+    }
+
+    #[test]
+    fn sig_export_fn_preserves_discards_without_relaxing_host_names() {
+        let file = sig("sig app v(1);
+v(1) { nonbreaking { add { mod app { pub fn f[A](_: A, _: A)(_kg0: A) -> A; } } } }
+");
+        let emitted = crate::sig::emit_signature_file(&file);
+        assert!(emitted.contains("pub fn f[A](_: A, _: A)(_kg0: A) -> A;"));
+        assert_eq!(crate::sig::emit_signature_file(&sig(&emitted)), emitted);
+
+        let host = "host fn f(_: .);";
+        assert!(p_err(&format!("mod app; {host}")).contains("named host function parameter"));
+        for declaration in [host, "pub fn f(__: .);", "pub fn f((x: ., y: .));"] {
+            let source = format!(
+                "sig app v(1); v(1) {{ nonbreaking {{ add {{ mod app {{ {declaration} }} }} }} }}"
+            );
+            assert!(parse_signature_file(&source, None).is_err(), "{source}");
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@ The [exit-status reference](../docs/codes/exit-codes.md) lists the assigned numb
 
 The following rules specify which category applies when a condition could plausibly fit more than one.
 
-- Syntax errors include unexpected tokens, unterminated strings, malformed literal syntax, invalid identifier spellings and malformed recursive groups. The [grammar](grammar.md) defines the admitted forms, including the singleton recursive-data marker.
+- Syntax errors include unexpected tokens, unterminated strings, malformed literal syntax, invalid identifier spellings, repeated value names in a single parameter list or binding pattern and malformed recursive groups. The [grammar](grammar.md) defines the admitted forms, including the singleton recursive-data marker.
 - Import errors include missing modules, unavailable exports, import cycles and discovery of multiple package files during a package walk. An unbound name, a duplicate declaration, conflicting bindings, and a reference to an ordinary declaration before its scope begins are name-resolution errors.
 - Type errors include incompatible types, wrong application arity, invalid host type parameter lists, missing or inadmissible literal carriers, range and category mismatches, and branching intrinsics without a concrete Boolean-role specialization.
 - A macro reporting `__type_error__` in its generated term produces a type error. An imported macro reporting `__macro_error__` produces a macro error. Non-exhaustive or unreachable clauses diagnosed by the library’s `match` belong to this latter category. See [Macro failures](#macro-failures).

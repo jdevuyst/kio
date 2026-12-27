@@ -7,6 +7,23 @@ function sep1(rule, sep) {
   return seq(repeat(sep), rule, repeat(seq(repeat1(sep), rule)), repeat(sep));
 }
 
+// A named pattern needs two slots or a written annotation. A single
+// unannotated slot after a colon is a grouped type, including `(_)`.
+function namedTuple($, binding, single) {
+  return seq($.bracket_lparen, repeat($.separator_comma), choice(
+    alias(single, binding),
+    seq(binding, repeat1(seq(repeat1($.separator_comma), binding))),
+  ), repeat($.separator_comma), $.bracket_rparen);
+}
+
+function letBinder($) {
+  return choice(alias($._value_identifier_like, $.identifier), alias("_", $.slot));
+}
+
+function nestedLocalPattern($, tuple) {
+  return seq(optional(seq(alias($._pattern_name, $.identifier), alias(":", $.operator_builtin))), tuple);
+}
+
 function hostModifier($) {
   return choice($.keyword_host, seq($._visibility_modifier, $.keyword_host), seq($.keyword_host, $._visibility_modifier));
 }
@@ -93,7 +110,7 @@ module.exports = grammar({
     $.doc_heading, $.doc_emphasis, $.doc_strong, $.doc_marker, $.doc_link, $.doc_attribute, $.doc_kio_code, $.doc_kio_self_code,
     $.doc_reference, $.doc_directive, $.doc_literal_fallback, $._doc_line_end, $.comment_line],
 
-  inline: ($) => [$._identifier_like, $._value_identifier_like, $._expression_name, $._callable_path_segment, $._type_atom, $._type_chain_operator, $._local_binding_name, $._host_type_body, $._host_fn_body, $._block_splice_receiver],
+  inline: ($) => [$._identifier_like, $._value_identifier_like, $._pattern_name, $._contextual_name, $._expression_name, $._callable_path_segment, $._type_atom, $._type_chain_operator, $._local_binding_name, $._host_type_body, $._host_fn_body, $._block_splice_receiver],
   conflicts: ($) => [
     [$.block_value_arguments, $.expression_arguments],
     [$.block_call, $._ufcs_callable],
@@ -124,8 +141,14 @@ module.exports = grammar({
     [$._raw_unit, $._expression_atom],
     [$._expression_atom, $.call_expr],
     [$.macro_captures_clause],
+    [$._named_local_pattern_tuple, $._typed_local_pattern_tuple],
+    [$._named_local_pattern_tuple, $.local_pattern_tuple],
+    [$._named_pattern_tuple, $.pattern_tuple],
+    [$.local_binding_pattern, $._single_local_binding],
+    [$.binding_pattern, $._single_binding],
     [$.binding_pattern, $._type],
-    [$.local_binding_pattern, $._type],
+    [$.local_binding_pattern, $.slot],
+    [$.local_pattern_tuple, $._typed_local_pattern_tuple],
     [$.expression_path, $.call_callee],
     [$._token, $.recursive_function_definition, $.recursive_function_group, $.call_callee],
     [$._token, $.recursive_call_expression, $.incomplete_recursive_call_expression, $.call_callee],
@@ -146,6 +169,7 @@ module.exports = grammar({
     [$._token, $.op_decl, $.incomplete_op_decl, $.call_callee],
   ],
   word: ($) => $.identifier,
+  reserved: { global: ($) => [], pattern: ($) => [$.uppercase_identifier] },
 
   rules: {
     source_file: ($) => choice(
@@ -420,12 +444,15 @@ module.exports = grammar({
     keyword_remove: ($) => kw("remove"),
 
     _identifier_like: ($) => choice($.uppercase_identifier, $._value_identifier_like),
-    _value_identifier_like: ($) =>
+    _value_identifier_like: ($) => choice($.identifier, $._contextual_name),
+    // Keep type names out of all slots, even after a comma where there
+    // is no longer a competing type path to consume the word.
+    _pattern_name: ($) => choice(reserved("pattern", $.identifier), $._contextual_name),
+    _contextual_name: ($) =>
       choice(
         $.keyword_varop,
         $.keyword_let, $.keyword_rec, $.keyword_recur,
         "poly", "cont", "escape",
-        $.identifier,
         $.keyword_declaration,
         $.keyword_dependency,
         $.keyword_source,
@@ -651,7 +678,7 @@ module.exports = grammar({
       optional(choice(alias("=", $.operator_builtin), alias("<-", $.operator_run))),
     )),
     _local_let_pattern: ($) => choice(
-      alias($._value_identifier_like, $.identifier), alias("_", $.slot),
+      letBinder($),
       seq($.separator_dot, $.local_pattern_tuple),
       $.numbered_binding,
     ),
@@ -662,37 +689,52 @@ module.exports = grammar({
     ),
     grouped_existential_pattern: ($) => seq($.bracket_lparen,
       repeat1($.existential_binder),
-      choice(alias($._value_identifier_like, $.identifier), alias($._typed_local_pattern_tuple, $.local_pattern_tuple)),
+      choice(letBinder($), alias($._typed_local_pattern_tuple, $.local_pattern_tuple)),
       $.bracket_rparen),
-    local_binding_pattern: ($) => prec.dynamic(20, choice(
-      $._local_binding_name, $._typed_local_binding_pattern, $.local_pattern_tuple,
-    )),
-    _local_binding_name: ($) => choice(alias($._value_identifier_like, $.identifier), alias("_", $.slot)),
-    _typed_local_binding_pattern: ($) => choice(
-      seq($._local_binding_name, alias(":", $.operator_builtin), $._type),
-      seq(alias($._value_identifier_like, $.identifier), alias(":", $.operator_builtin),
-        alias($._typed_local_pattern_tuple, $.local_pattern_tuple)),
+    local_binding_pattern: ($) => choice(
+      $._local_binding_name, $._local_binding_type,
+      $.local_pattern_tuple,
+      seq(alias($._pattern_name, $.identifier), alias(":", $.operator_builtin),
+        alias($._named_local_pattern_tuple, $.local_pattern_tuple)),
+    ),
+    _named_local_pattern_tuple: ($) => namedTuple($, $.local_binding_pattern, $._single_local_binding),
+    _single_local_binding: ($) => choice(
+      $._local_binding_type,
+      nestedLocalPattern($, alias($._named_local_pattern_tuple, $.local_pattern_tuple)),
+    ),
+    _local_binding_name: ($) => choice(alias($._pattern_name, $.identifier), alias("_", $.slot)),
+    _local_binding_type: ($) => seq(
+      $._local_binding_name, alias(":", $.operator_builtin), $._type,
     ),
     local_pattern_tuple: ($) => seq($.bracket_lparen, sep1($.local_binding_pattern, $.separator_comma), $.bracket_rparen),
-    // Native as/opening lookahead skips initial '(' tokens, then requires a
-    // colon before that group's close. A later outer annotation cannot qualify
-    // an initial untyped nested tuple.
-    _typed_local_pattern_tuple: ($) => prec(1, seq($.bracket_lparen, choice(
-      alias($._typed_local_pattern_tuple, $.local_pattern_tuple),
-      $._typed_local_binding_pattern,
-      seq(choice(repeat1($.separator_comma), seq($._local_binding_name, repeat1($.separator_comma))),
-        repeat(seq($.local_binding_pattern, repeat1($.separator_comma))), $._typed_local_binding_pattern),
-    ), repeat(seq(repeat1($.separator_comma), $.local_binding_pattern)),
-    repeat($.separator_comma), $.bracket_rparen)),
+    // An existential opening needs an annotated leaf at any depth.
+    _typed_local_pattern_tuple: ($) => seq(
+      $.bracket_lparen, repeat($.separator_comma),
+      repeat(seq($.local_binding_pattern, repeat1($.separator_comma))),
+      alias($._typed_local_binding, $.local_binding_pattern),
+      repeat(seq(repeat1($.separator_comma), $.local_binding_pattern)),
+      repeat($.separator_comma), $.bracket_rparen,
+    ),
+    _typed_local_binding: ($) => prec(1, choice(
+      $._local_binding_type,
+      nestedLocalPattern($, alias($._typed_local_pattern_tuple, $.local_pattern_tuple)),
+    )),
     keyword_let: ($) => kw("let"),
     existential_binder: ($) => seq(
       alias("<", $.operator_run), alias($._identifier_like, $.variable_parameter),
       alias(">", $.operator_run),
     ),
     binding_pattern: ($) => choice(
-      seq(choice(alias($._value_identifier_like, $.variable_parameter), $.slot),
-        optional(seq(alias(":", $.operator_builtin), choice($._type, $.pattern_tuple)))),
-      $.pattern_tuple,
+      alias($._pattern_name, $.variable_parameter), $.slot,
+      $._parameter_annotation, $.pattern_tuple,
+    ),
+    _parameter_annotation: ($) => seq(
+      choice(alias($._pattern_name, $.variable_parameter), $.slot), alias(":", $.operator_builtin),
+      choice($._type, alias($._named_pattern_tuple, $.pattern_tuple)),
+    ),
+    _named_pattern_tuple: ($) => namedTuple($, $.binding_pattern, $._single_binding),
+    _single_binding: ($) => choice(
+      $._parameter_annotation, alias($._named_pattern_tuple, $.pattern_tuple),
     ),
     pattern_tuple: ($) => seq($.bracket_lparen, optional(sep1($.binding_pattern, $.separator_comma)), $.bracket_rparen),
     _expression: ($) => choice($.operator_expression, $._expression_atom),

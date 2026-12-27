@@ -710,10 +710,11 @@ mod m; fn run() { let .(x: A) = a; let .(left, (right, _: A)) = pair; let .(whol
             (operator_builtin)
             (local_pattern_tuple
               (bracket_lparen)
-              (identifier)
-              (operator_builtin)
-              (type_path
-                (entity_name_type))
+              (local_binding_pattern
+                (identifier)
+                (operator_builtin)
+                (type_path
+                  (entity_name_type)))
               (separator_comma)
               (local_binding_pattern
                 (identifier)
@@ -769,6 +770,48 @@ mod m; fn run() { let .(<A> packed) = value; packed }
       (separator_semicolon)
       (expression_path
         (identifier))
+      (bracket_rbrace))))
+
+================================================================================
+structural let_explicit_existential_discard
+================================================================================
+mod m; fn run() { let .(<A> _) = value; () }
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    path: (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (function_definition
+    (fn_decl_head
+      (keyword_fn)
+      (entity_name_function)
+      (fn_signature
+        (value_param_group
+          (bracket_lparen)
+          (bracket_rparen))))
+    (expression_block
+      (bracket_lbrace)
+      (let_statement
+        (keyword_let)
+        (separator_dot)
+        (grouped_existential_pattern
+          (bracket_lparen)
+          (existential_binder
+            (operator_run)
+            (variable_parameter)
+            (operator_run))
+          (slot)
+          (bracket_rparen))
+        (operator_builtin)
+        (expression_path
+          (identifier)))
+      (separator_semicolon)
+      (unit_expression
+        (bracket_lparen)
+        (bracket_rparen))
       (bracket_rbrace))))
 
 ================================================================================
@@ -835,10 +878,11 @@ mod m; fn run() { do (bind) { let _ <- action; let .(x: A) <- action; let .(whol
                 (operator_builtin)
                 (local_pattern_tuple
                   (bracket_lparen)
-                  (identifier)
-                  (operator_builtin)
-                  (type_path
-                    (entity_name_type))
+                  (local_binding_pattern
+                    (identifier)
+                    (operator_builtin)
+                    (type_path
+                      (entity_name_type)))
                   (separator_comma)
                   (local_binding_pattern
                     (identifier)
@@ -2958,10 +3002,11 @@ mod source; fn run() { let .(<A> (left: A, right: A)) = value; value }
             (operator_run))
           (local_pattern_tuple
             (bracket_lparen)
-            (identifier)
-            (operator_builtin)
-            (type_path
-              (entity_name_type))
+            (local_binding_pattern
+              (identifier)
+              (operator_builtin)
+              (type_path
+                (entity_name_type)))
             (separator_comma)
             (local_binding_pattern
               (identifier)
@@ -3011,12 +3056,14 @@ mod source; fn run() { let .(<A> (left, right: A)) = value; value }
             (operator_run))
           (local_pattern_tuple
             (bracket_lparen)
-            (identifier)
+            (local_binding_pattern
+              (identifier))
             (separator_comma)
-            (identifier)
-            (operator_builtin)
-            (type_path
-              (entity_name_type))
+            (local_binding_pattern
+              (identifier)
+              (operator_builtin)
+              (type_path
+                (entity_name_type)))
             (bracket_rparen))
           (bracket_rparen))
         (operator_builtin)
@@ -3060,16 +3107,18 @@ mod source; fn run() { let .(<A> ((left: A, right), tail)) = value; value }
             (operator_run))
           (local_pattern_tuple
             (bracket_lparen)
-            (local_pattern_tuple
-              (bracket_lparen)
-              (identifier)
-              (operator_builtin)
-              (type_path
-                (entity_name_type))
-              (separator_comma)
-              (local_binding_pattern
-                (identifier))
-              (bracket_rparen))
+            (local_binding_pattern
+              (local_pattern_tuple
+                (bracket_lparen)
+                (local_binding_pattern
+                  (identifier)
+                  (operator_builtin)
+                  (type_path
+                    (entity_name_type)))
+                (separator_comma)
+                (local_binding_pattern
+                  (identifier))
+                (bracket_rparen)))
             (separator_comma)
             (local_binding_pattern
               (identifier))
@@ -3117,10 +3166,11 @@ mod source; fn run() { let .(<A> (,left: A,,right,)) = value; value }
           (local_pattern_tuple
             (bracket_lparen)
             (separator_comma)
-            (identifier)
-            (operator_builtin)
-            (type_path
-              (entity_name_type))
+            (local_binding_pattern
+              (identifier)
+              (operator_builtin)
+              (type_path
+                (entity_name_type)))
             (separator_comma)
             (separator_comma)
             (local_binding_pattern
@@ -3180,10 +3230,11 @@ mod source; fn run() { let .(<A> (,(left, right), tail: A)) = value; value }
                   (identifier))
                 (bracket_rparen)))
             (separator_comma)
-            (identifier)
-            (operator_builtin)
-            (type_path
-              (entity_name_type))
+            (local_binding_pattern
+              (identifier)
+              (operator_builtin)
+              (type_path
+                (entity_name_type)))
             (bracket_rparen))
           (bracket_rparen))
         (operator_builtin)
@@ -3227,22 +3278,23 @@ mod source; fn run() { let .(<A> ((left, right), tail: A)) = value; value }
             (operator_run))
           (local_pattern_tuple
             (bracket_lparen)
-            (local_pattern_tuple
-              (bracket_lparen)
-              (identifier)
-              (separator_comma)
-              (local_binding_pattern
-                (identifier))
-              (ERROR
-                (bracket_rparen))
-              (separator_comma)
+            (local_binding_pattern
+              (local_pattern_tuple
+                (bracket_lparen)
+                (local_binding_pattern
+                  (identifier))
+                (separator_comma)
+                (local_binding_pattern
+                  (identifier))
+                (bracket_rparen)))
+            (separator_comma)
+            (local_binding_pattern
               (identifier)
               (operator_builtin)
               (type_path
-                (entity_name_type))
-              (bracket_rparen))
+                (entity_name_type)))
             (bracket_rparen))
-          (MISSING bracket_rparen))
+          (bracket_rparen))
         (operator_builtin)
         (expression_path
           (identifier)))
@@ -3273,33 +3325,37 @@ mod source; fn run() { let .(<A> (,(left: A, right))) = value; value }
           (bracket_rparen))))
     (expression_block
       (bracket_lbrace)
-      (expression_path
-        (identifier))
-      (ERROR
+      (let_statement
+        (keyword_let)
         (separator_dot)
-        (bracket_lparen)
-        (existential_binder
-          (operator_run)
-          (variable_parameter)
-          (operator_run))
-        (bracket_lparen)
-        (separator_comma)
-        (local_binding_pattern
+        (grouped_existential_pattern
+          (bracket_lparen)
+          (existential_binder
+            (operator_run)
+            (variable_parameter)
+            (operator_run))
           (local_pattern_tuple
             (bracket_lparen)
-            (local_binding_pattern
-              (identifier)
-              (operator_builtin)
-              (type_path
-                (entity_name_type)))
             (separator_comma)
             (local_binding_pattern
-              (identifier))
-            (bracket_rparen)))
-        (bracket_rparen)
-        (bracket_rparen)
-        (identifier)
-        (separator_semicolon)
+              (local_pattern_tuple
+                (bracket_lparen)
+                (local_binding_pattern
+                  (identifier)
+                  (operator_builtin)
+                  (type_path
+                    (entity_name_type)))
+                (separator_comma)
+                (local_binding_pattern
+                  (identifier))
+                (bracket_rparen)))
+            (bracket_rparen))
+          (bracket_rparen))
+        (operator_builtin)
+        (expression_path
+          (identifier)))
+      (separator_semicolon)
+      (expression_path
         (identifier))
       (bracket_rbrace))))
 
@@ -3336,7 +3392,8 @@ mod source; fn run() { let .(<A> (left, right)) = value; value }
           (variable_parameter)
           (operator_run))
         (bracket_lparen)
-        (identifier)
+        (local_binding_pattern
+          (identifier))
         (separator_comma)
         (ERROR
           (local_binding_pattern
@@ -3383,9 +3440,10 @@ mod source; fn run() { let .(<A> ()) = value; value }
         (bracket_lparen)
         (ERROR
           (bracket_rparen)
-          (bracket_rparen)
-          (identifier)
-          (separator_semicolon))
+          (bracket_rparen))
+        (identifier))
+      (separator_semicolon)
+      (expression_path
         (identifier))
       (bracket_rbrace))))
 
@@ -3423,10 +3481,11 @@ mod source; fn run() { let .(<A> (left: A, right: A): A) = value; value }
             (operator_run))
           (local_pattern_tuple
             (bracket_lparen)
-            (identifier)
-            (operator_builtin)
-            (type_path
-              (entity_name_type))
+            (local_binding_pattern
+              (identifier)
+              (operator_builtin)
+              (type_path
+                (entity_name_type)))
             (separator_comma)
             (local_binding_pattern
               (identifier)
@@ -3477,10 +3536,11 @@ mod source; fn run() { let .(whole: (left: A, right: A)) = value; value }
             (operator_builtin)
             (local_pattern_tuple
               (bracket_lparen)
-              (identifier)
-              (operator_builtin)
-              (type_path
-                (entity_name_type))
+              (local_binding_pattern
+                (identifier)
+                (operator_builtin)
+                (type_path
+                  (entity_name_type)))
               (separator_comma)
               (local_binding_pattern
                 (identifier)
@@ -3529,16 +3589,18 @@ mod source; fn run() { let .(whole: ((left: A, right), tail)) = value; value }
             (operator_builtin)
             (local_pattern_tuple
               (bracket_lparen)
-              (local_pattern_tuple
-                (bracket_lparen)
-                (identifier)
-                (operator_builtin)
-                (type_path
-                  (entity_name_type))
-                (separator_comma)
-                (local_binding_pattern
-                  (identifier))
-                (bracket_rparen))
+              (local_binding_pattern
+                (local_pattern_tuple
+                  (bracket_lparen)
+                  (local_binding_pattern
+                    (identifier)
+                    (operator_builtin)
+                    (type_path
+                      (entity_name_type)))
+                  (separator_comma)
+                  (local_binding_pattern
+                    (identifier))
+                  (bracket_rparen)))
               (separator_comma)
               (local_binding_pattern
                 (identifier))
@@ -3580,14 +3642,442 @@ mod source; fn run() { let .(whole: (left, right)) = value; value }
         (local_pattern_tuple
           (bracket_lparen)
           (local_binding_pattern
+            (identifier)
+            (operator_builtin)
+            (local_pattern_tuple
+              (bracket_lparen)
+              (local_binding_pattern
+                (identifier))
+              (separator_comma)
+              (local_binding_pattern
+                (identifier))
+              (bracket_rparen)))
+          (bracket_rparen))
+        (operator_builtin)
+        (expression_path
+          (identifier)))
+      (separator_semicolon)
+      (expression_path
+        (identifier))
+      (bracket_rbrace))))
+
+================================================================================
+structural let_opening_named_before_hole
+================================================================================
+mod source; fn run() { let .(<A> (pair: (left, right), tail: _)) = value; pair }
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    path: (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (function_definition
+    (fn_decl_head
+      (keyword_fn)
+      (entity_name_function)
+      (fn_signature
+        (value_param_group
+          (bracket_lparen)
+          (bracket_rparen))))
+    (expression_block
+      (bracket_lbrace)
+      (let_statement
+        (keyword_let)
+        (separator_dot)
+        (grouped_existential_pattern
+          (bracket_lparen)
+          (existential_binder
+            (operator_run)
+            (variable_parameter)
+            (operator_run))
+          (local_pattern_tuple
+            (bracket_lparen)
+            (local_binding_pattern
+              (identifier)
+              (operator_builtin)
+              (local_pattern_tuple
+                (bracket_lparen)
+                (local_binding_pattern
+                  (identifier))
+                (separator_comma)
+                (local_binding_pattern
+                  (identifier))
+                (bracket_rparen)))
+            (separator_comma)
+            (local_binding_pattern
+              (identifier)
+              (operator_builtin)
+              (slot))
+            (bracket_rparen))
+          (bracket_rparen))
+        (operator_builtin)
+        (expression_path
+          (identifier)))
+      (separator_semicolon)
+      (expression_path
+        (identifier))
+      (bracket_rbrace))))
+
+================================================================================
+structural let_opening_named_without_annotation
+================================================================================
+mod source; fn run() { let .(<A> (pair: (left, right))) = value; pair }
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    path: (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (function_definition
+    (fn_decl_head
+      (keyword_fn)
+      (entity_name_function)
+      (fn_signature
+        (value_param_group
+          (bracket_lparen)
+          (bracket_rparen))))
+    (expression_block
+      (bracket_lbrace)
+      (expression_path
+        (identifier))
+      (ERROR
+        (separator_dot)
+        (bracket_lparen)
+        (existential_binder
+          (operator_run)
+          (variable_parameter)
+          (operator_run))
+        (bracket_lparen)
+        (local_binding_pattern
+          (identifier)
+          (operator_builtin)
+          (local_pattern_tuple
+            (bracket_lparen)
+            (local_binding_pattern
+              (identifier))
+            (separator_comma)
+            (local_binding_pattern
+              (identifier))
+            (bracket_rparen)))
+        (bracket_rparen)
+        (bracket_rparen)
+        (identifier)
+        (separator_semicolon)
+        (identifier))
+      (bracket_rbrace))))
+
+================================================================================
+structural let_as_nested_pair
+================================================================================
+mod source; fn run() { let .(whole: (inner: (left, right))) = value; inner }
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    path: (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (function_definition
+    (fn_decl_head
+      (keyword_fn)
+      (entity_name_function)
+      (fn_signature
+        (value_param_group
+          (bracket_lparen)
+          (bracket_rparen))))
+    (expression_block
+      (bracket_lbrace)
+      (let_statement
+        (keyword_let)
+        (separator_dot)
+        (local_pattern_tuple
+          (bracket_lparen)
+          (local_binding_pattern
+            (identifier)
+            (operator_builtin)
+            (local_pattern_tuple
+              (bracket_lparen)
+              (local_binding_pattern
+                (identifier)
+                (operator_builtin)
+                (local_pattern_tuple
+                  (bracket_lparen)
+                  (local_binding_pattern
+                    (identifier))
+                  (separator_comma)
+                  (local_binding_pattern
+                    (identifier))
+                  (bracket_rparen)))
+              (bracket_rparen)))
+          (bracket_rparen))
+        (operator_builtin)
+        (expression_path
+          (identifier)))
+      (separator_semicolon)
+      (expression_path
+        (identifier))
+      (bracket_rbrace))))
+
+================================================================================
+structural named_parameter_and_grouped_holes
+================================================================================
+mod source; fn run(root: (left, right), arg: (_)) { let .(whole: (_)) = value; whole }
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    path: (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (function_definition
+    (fn_decl_head
+      (keyword_fn)
+      (entity_name_function)
+      (fn_signature
+        (value_param_group
+          (bracket_lparen)
+          (value_param_binder
+            (binding_pattern
+              (variable_parameter)
+              (operator_builtin)
+              (pattern_tuple
+                (bracket_lparen)
+                (binding_pattern
+                  (variable_parameter))
+                (separator_comma)
+                (binding_pattern
+                  (variable_parameter))
+                (bracket_rparen))))
+          (separator_comma)
+          (value_param_binder
+            (binding_pattern
+              (variable_parameter)
+              (operator_builtin)
+              (type_group
+                (bracket_lparen)
+                (slot)
+                (bracket_rparen))))
+          (bracket_rparen))))
+    (expression_block
+      (bracket_lbrace)
+      (let_statement
+        (keyword_let)
+        (separator_dot)
+        (local_pattern_tuple
+          (bracket_lparen)
+          (local_binding_pattern
+            (identifier)
+            (operator_builtin)
+            (type_group
+              (bracket_lparen)
+              (slot)
+              (bracket_rparen)))
+          (bracket_rparen))
+        (operator_builtin)
+        (expression_path
+          (identifier)))
+      (separator_semicolon)
+      (expression_path
+        (identifier))
+      (bracket_rbrace))))
+
+================================================================================
+structural named_annotated_singletons
+================================================================================
+mod source; fn run(root: (only: A)) { let .(whole: (one: m.Type)) = value; one }
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    path: (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (function_definition
+    (fn_decl_head
+      (keyword_fn)
+      (entity_name_function)
+      (fn_signature
+        (value_param_group
+          (bracket_lparen)
+          (value_param_binder
+            (binding_pattern
+              (variable_parameter)
+              (operator_builtin)
+              (pattern_tuple
+                (bracket_lparen)
+                (binding_pattern
+                  (variable_parameter)
+                  (operator_builtin)
+                  (type_path
+                    (entity_name_type)))
+                (bracket_rparen))))
+          (bracket_rparen))))
+    (expression_block
+      (bracket_lbrace)
+      (let_statement
+        (keyword_let)
+        (separator_dot)
+        (local_pattern_tuple
+          (bracket_lparen)
+          (local_binding_pattern
+            (identifier)
+            (operator_builtin)
+            (local_pattern_tuple
+              (bracket_lparen)
+              (local_binding_pattern
+                (identifier)
+                (operator_builtin)
+                (type_path
+                  (identifier)
+                  (separator_dot)
+                  (entity_name_type)))
+              (bracket_rparen)))
+          (bracket_rparen))
+        (operator_builtin)
+        (expression_path
+          (identifier)))
+      (separator_semicolon)
+      (expression_path
+        (identifier))
+      (bracket_rbrace))))
+
+================================================================================
+structural let_as_untyped_singleton
+================================================================================
+mod source; fn run() { let .(whole: (one)) = value; whole }
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    path: (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (function_definition
+    (fn_decl_head
+      (keyword_fn)
+      (entity_name_function)
+      (fn_signature
+        (value_param_group
+          (bracket_lparen)
+          (bracket_rparen))))
+    (expression_block
+      (bracket_lbrace)
+      (let_statement
+        (keyword_let)
+        (separator_dot)
+        (local_pattern_tuple
+          (bracket_lparen)
+          (local_binding_pattern
             (identifier))
           (ERROR
             (bracket_lparen)
             (identifier)
-            (separator_comma)
-            (local_binding_pattern
-              (identifier))
             (bracket_rparen))
+          (bracket_rparen))
+        (operator_builtin)
+        (expression_path
+          (identifier)))
+      (separator_semicolon)
+      (expression_path
+        (identifier))
+      (bracket_rbrace))))
+
+================================================================================
+structural let_type_hole_comma_name
+================================================================================
+mod source; fn run() { let .(whole: (_, A)) = value; whole }
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    path: (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (function_definition
+    (fn_decl_head
+      (keyword_fn)
+      (entity_name_function)
+      (fn_signature
+        (value_param_group
+          (bracket_lparen)
+          (bracket_rparen))))
+    (expression_block
+      (bracket_lbrace)
+      (let_statement
+        (keyword_let)
+        (separator_dot)
+        (local_pattern_tuple
+          (bracket_lparen)
+          (local_binding_pattern
+            (identifier)
+            (operator_builtin)
+            (type_group
+              (bracket_lparen)
+              (ERROR
+                (local_binding_pattern
+                  (slot))
+                (separator_comma))
+              (type_path
+                (entity_name_type))
+              (bracket_rparen)))
+          (bracket_rparen))
+        (operator_builtin)
+        (expression_path
+          (identifier)))
+      (separator_semicolon)
+      (expression_path
+        (identifier))
+      (bracket_rbrace))))
+
+================================================================================
+structural let_type_holes_comma_domain
+================================================================================
+mod source; fn run() { let .(whole: (_, _) -> .) = value; whole }
+--------------------------------------------------------------------------------
+
+(source_file
+  (module_decl
+    (keyword_module)
+    path: (module_path
+      (entity_name_module))
+    (separator_semicolon))
+  (function_definition
+    (fn_decl_head
+      (keyword_fn)
+      (entity_name_function)
+      (fn_signature
+        (value_param_group
+          (bracket_lparen)
+          (bracket_rparen))))
+    (expression_block
+      (bracket_lbrace)
+      (let_statement
+        (keyword_let)
+        (separator_dot)
+        (local_pattern_tuple
+          (bracket_lparen)
+          (local_binding_pattern
+            (identifier)
+            (operator_builtin)
+            (local_pattern_tuple
+              (bracket_lparen)
+              (local_binding_pattern
+                (slot))
+              (separator_comma)
+              (local_binding_pattern
+                (slot))
+              (bracket_rparen)))
+          (ERROR
+            (operator_arrow_type))
           (bracket_rparen))
         (operator_builtin)
         (expression_path
@@ -3768,10 +4258,11 @@ mod source; fn run() { let .(<A> (_: A, right: A)) = value; value }
             (operator_run))
           (local_pattern_tuple
             (bracket_lparen)
-            (slot)
-            (operator_builtin)
-            (type_path
-              (entity_name_type))
+            (local_binding_pattern
+              (slot)
+              (operator_builtin)
+              (type_path
+                (entity_name_type)))
             (separator_comma)
             (local_binding_pattern
               (identifier)
@@ -3822,10 +4313,11 @@ mod source; fn run() { let .(<A> (__: A, right: A)) = value; value }
           (local_pattern_tuple
             (bracket_lparen)
             (ERROR)
-            (slot)
-            (operator_builtin)
-            (type_path
-              (entity_name_type))
+            (local_binding_pattern
+              (slot)
+              (operator_builtin)
+              (type_path
+                (entity_name_type)))
             (separator_comma)
             (local_binding_pattern
               (identifier)
@@ -3875,11 +4367,12 @@ mod source; fn run() { let .(<A> (___: A, right: A)) = value; value }
             (operator_run))
           (local_pattern_tuple
             (bracket_lparen)
-            (slot)
-            (ERROR)
-            (operator_builtin)
-            (type_path
-              (entity_name_type))
+            (local_binding_pattern
+              (slot)
+              (ERROR)
+              (operator_builtin)
+              (type_path
+                (entity_name_type)))
             (separator_comma)
             (local_binding_pattern
               (identifier)

@@ -1,14 +1,8 @@
 //! Self-test layer (2): distribution / corpus assertions.
 //!
-//! These tests don't check individual programs (that's the layer
-//! (1) job in `selfcheck.rs`); they assert the corpus as a whole is
-//! non-degenerate and that the mutator catalog matches the
-//! exit-code coverage discipline declared in the working plan.
-//!
-//! The spec-coverage test is the load-bearing one: when a new code
-//! lands in `specs/exit-codes.md`, this test fails until either a
-//! matching mutator is added or the new code is explicitly marked
-//! non-coverable in the design notes.
+//! `selfcheck.rs` checks individual programs. These tests check the
+//! distribution of forms across the corpus and pin the error categories
+//! the generator deliberately produces.
 //!
 //! Thresholds are deliberately loose: layer (2) is a degeneracy
 //! check, not a tuning knob. False-positives are worse than missing
@@ -208,24 +202,14 @@ fn type_only_helpers_and_boolean_intrinsics_are_generated_in_both_modes() {
 }
 
 #[test]
-fn coverable_exit_codes_match_spec_and_mutator_catalog() {
-    // Stage-2 coverable codes (post slice 2.11): 0 (unmutated path),
-    // 11/12/13/14/15 (covered by the mutator catalog). Codes 1, 2,
-    // 10, 16, 20, 40 are deliberately outside the catalog (see
-    // "Exit-code coverage" in ci/infra/kio-gen-rs/README.md for the
-    // reasoning — 16 is the totality bucket and is a candidate for
-    // a future mutator).
+fn mutator_catalog_covers_each_selected_error_category_once() {
+    // See “Exit-code coverage” in the generator README for the selection.
     let mut codes: Vec<u32> = mutate::Mutation::all()
         .iter()
         .map(|m| m.exit_code())
         .collect();
     codes.sort();
-    assert_eq!(
-        codes,
-        vec![11, 12, 13, 14, 15],
-        "stage-2 mutator catalog must exactly match coverable invalid codes \
-         per specs/exit-codes.md"
-    );
+    assert_eq!(codes, [11, 12, 13, 14, 15]);
 }
 
 #[test]

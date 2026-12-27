@@ -470,6 +470,13 @@ const EXPR_CONTEXTS: &[ExprContext] = &[
         subject: Subject::Function,
     },
     ExprContext {
+        id: "existential-discard-let-rhs",
+        grammar: "ExistentialLet",
+        declarations: "",
+        item: "fn subject() -> . { let .(<Contexttype> _) = __EXPR_HOLE__; () }",
+        subject: Subject::Function,
+    },
+    ExprContext {
         id: "existential-pattern-let-rhs",
         grammar: "ExistentialLet",
         declarations: "",
@@ -1858,10 +1865,10 @@ NewtypeEntry ::= IDENT TypeParamList? ExistsBinder* ':' Type NewtypeBody
 NominalPayload ::= Type
 FnDef ::= FnDeclModifiers 'fn' IDENT Signature ('->' Type)? Block
 TypeBinderGroup ::= '[' TypeBinder ']'
-SignatureParam ::= IDENT ':' Type
-SignatureParam += ParamPatternTuple | IDENT ':' ParamPatternTuple
-FnSignatureParam ::= IDENT (':' Type)?
-FnSignatureParam += ParamPatternTuple | IDENT ':' ParamPatternTuple
+SignatureParam ::= (IDENT | '_') ':' Type
+SignatureParam += ParamPatternTuple | (IDENT | '_') ':' ParamPatternTuple
+FnSignatureParam ::= (IDENT | '_') (':' Type)?
+FnSignatureParam += ParamPatternTuple | (IDENT | '_') ':' ParamPatternTuple
 Type ::= TypeArrow
 TypeArrow ::= TypeBinderGroup+ TypeArrow | TypeArrowParam '->' TypeArrowResult | TypeChain
 TypeArrowParam ::= TypeAtom
@@ -1931,7 +1938,7 @@ OperatorTail ::= FixedOperatorUse
 PatternLet ::= 'let' ('.' ParamPatternTuple | DotPlaceholderIntro) '=' Expr ';'
 ParamPatternElem ::= IDENT (':' Type)? | '_' (':' Type)? | ParamPatternTuple | IDENT ':' ParamPatternTuple
 ExistentialLet ::= 'let' '.' '(' ExistsBinder+ ExistentialLetBinder ')' '=' Expr ';'
-ExistentialLetBinder ::= IDENT | ParamPatternTuple
+ExistentialLetBinder ::= LetBinder | ParamPatternTuple
 TrailingBlockDecl ::= 'block' BlockExposure IDENT?
 BlockExposure ::= 'product' | 'thunk' | 'sequence'
 BlockPrefix ::= BlockValueArgs+

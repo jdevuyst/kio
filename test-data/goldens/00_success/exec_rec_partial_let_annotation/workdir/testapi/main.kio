@@ -24,9 +24,17 @@ rec(loop) fn nested_partial(n: I32) -> Box[I32] {
   };
 }
 
+// A recursive wrapper passes every input to the loop, including discarded
+// values and a whole value hidden by the following parameter list.
+rec(loop) fn forwarded(_: ., _: I32, _pair: .)(_pair: (n: I32, value: I32)) -> I32 {
+  if (leq_i32(n, 0)) { value } else { recur forwarded((), 0, ())(0, value) };
+}
+
 pub fn main() {
   print(i32_to_string(Box.get(direct_partial(1))));
   print(",");
   print(i32_to_string(Box.get(nested_partial(1))));
+  print(",");
+  print(i32_to_string(forwarded((), 42, ())(1, 30)));
   print("\n");
 }

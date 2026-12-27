@@ -1,4 +1,4 @@
-//! Mutators that turn a valid Kio' program into an invalid one with
+//! Mutators that turn a valid Kio program into an invalid one with
 //! a labeled error category.
 //!
 //! Each mutator commits in advance to which exit code from
@@ -6,10 +6,6 @@
 //! claim by diffing the actual exit code against `expected.exit`,
 //! so a "should be parse error" case that silently parses is caught
 //! as a generator bug, not an implementation failure.
-//!
-//! Stage-1 coverable mutations: 11 (parse), 12 (import), 13 (name
-//! resolution), 14 (type). Code 15 (macro) is gated on Kio surface
-//! work and arrives in stage 2.
 
 use rand::Rng;
 use rand::seq::SliceRandom;
@@ -24,11 +20,9 @@ pub enum Mutation {
     /// 12 — import an unexported item from a helper module so
     /// import resolution fails.
     Import,
-    /// 13 — wrap the body in `let __bug = unbound_xyz; ...` so
-    /// name resolution fails.
+    /// 13 — refer to the unbound name `kio_gen_unbound` in a let binding.
     NameRes,
-    /// 14 — wrap the body in `let __bug = "wrong"; ...` so the
-    /// typechecker rejects the binding.
+    /// 14 — give `__left__[I32][Bool]` a string in its I32 slot.
     Type,
     /// 15 — append a top-level `fn kio_gen_macro_bug() -> I32 {
     /// into("…") }` so the macro fires at the fn-return check
@@ -186,8 +180,7 @@ fn admit_root_module(files: &mut [(String, String)], name: &str) {
 }
 
 fn corrupt_parse(files: &mut [(String, String)]) {
-    // `@` is not a valid Kio token outside string literals; appending
-    // it after the fn body forces the lexer/parser to reject.
+    // `@` can be an operator, but it cannot start a top-level item.
     let source = prog_kio_mut(files);
     source.push_str("\n@\n");
 }
@@ -199,11 +192,8 @@ fn corrupt_macro(files: &mut Vec<(String, String)>, sources: &crate::MacroSource
     // coercion the macro can fall through, so kio-rs reports an
     // `into`-no-coercion error and exits 15.
     //
-    // We pick an `I32` literal whose role type is certain to be in
-    // scope — every kio-gen package's host declares all
-    // 14 base role types, including I32. The String literal
-    // `"kio_gen_macro_bug"` doubles as a load-bearing
-    // source-search needle.
+    // The host declares both roles. Annotate the string explicitly so the
+    // macro must try to convert it to the declared I32 result.
     //
     // `into` must be imported from its same-package implementation.
     // The base program is emitted in surface mode only about half the

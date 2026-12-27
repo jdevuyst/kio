@@ -800,12 +800,7 @@ where
         env,
         &provider,
     )?;
-    check_no_infer(
-        &newtype.payload,
-        "`_` is not allowed here: top-level binding annotations must be \
-         explicit. `_` placeholders are legal only in `fn` signatures and \
-         call type-argument lists",
-    )?;
+    check_no_infer(&newtype.payload, super::types::EXPLICIT_TYPE_REQUIRED)?;
     check_no_phantom_existentials(newtype)?;
     check_newtype_payload(
         &newtype.payload,

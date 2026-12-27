@@ -59,6 +59,13 @@ pub(crate) fn display_signature(
     enter_signature(&mut display, &mut sig, def.meta.span);
     display.visit_type(&mut ret);
     exit_signature(&mut display, &mut sig, def.meta.span);
+    for slot in &mut sig.params {
+        if let crate::ast::SignatureParam::Value(param) = slot
+            && let Some(written) = super::alpha_normalize::projected_input_spelling(&param.name)
+        {
+            param.name = written.to_owned();
+        }
+    }
     (sig, ret)
 }
 

@@ -608,9 +608,21 @@ The same destructuring shape can appear in a function parameter:
 
 ```kio {@tutorial_module}
 fn show_pair_param((first: String, second: String)) { print(first); print(second) }
+
+fn show_twice(value: String & String) {
+  let .(pair: (first, second)) = value;
+  print(first);
+  print(second);
+  show_pair_param(pair);
+}
 ```
 
-Parameter patterns and destructuring lets bind the product once and project the named components directly. The pattern shape extends to nesting (`((a: A, b: B), c: C)`), wildcards (`(_: A, b: B)` — keeps the slot's type but doesn't name it), and an "as-pattern" form (`name: (a: A, b: B)`) that binds the whole product alongside its components.
+In `show_twice`, the pattern gives the whole pair a name alongside
+`first` and `second`. The value on the right supplies both component types.
+You can also name a nested pair, as in `(pair: (first, second), third)`.
+Use `_` to skip a component. Each name in one pattern must be distinct.
+In a function declaration, write the component types explicitly, as in
+`pair: (first: String, second: String)`.
 
 For a short local use, a numbered binding names those slots with a shared stem:
 

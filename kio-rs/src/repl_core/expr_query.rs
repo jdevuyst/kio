@@ -213,7 +213,7 @@ pub(super) fn may_be_bare_name(tokens: &[crate::pass::lexer::Token]) -> bool {
 }
 
 /// The primary parser cause, located in the exact submitted expression.
-/// Source-bound enrichments from the surrounding module are not prompt evidence.
+/// Related spans must also belong to that expression, never its wrapper.
 #[derive(Debug)]
 pub(super) struct PromptSyntaxError {
     source: String,
@@ -240,7 +240,7 @@ impl PromptSyntaxError {
         } else {
             message
         };
-        Self::relative(source, start, span, message)
+        Self::relative(source, start, error, message)
     }
 
     pub(super) fn expression(source: &str, error: crate::error::Error) -> Self {
@@ -261,18 +261,37 @@ impl PromptSyntaxError {
             .saturating_sub(start)
             .min(self.source.len());
         (offset > self.error.diag().0.start as usize)
-            .then(|| Self::relative(&self.source, start, span, message))
+            .then(|| Self::relative(&self.source, start, error, message))
     }
 
-    fn relative(source: &str, start: usize, span: crate::span::Span, message: &str) -> Self {
-        let relative =
-            |offset: u32| (offset as usize).saturating_sub(start).min(source.len()) as u32;
+    fn relative(source: &str, start: usize, error: &crate::error::Error, message: &str) -> Self {
+        use crate::span::Span;
+
+        let relative = |span: Span| {
+            let from = (span.start as usize).checked_sub(start)?;
+            let to = (span.end as usize).checked_sub(start)?;
+            (!source.get(from..to)?.is_empty()).then(|| Span::new(from as u32, to as u32))
+        };
+        let span = error.diag().0;
+        let error = if let Some(primary) = relative(span) {
+            let mut projected = crate::error::Error::parse(primary, message);
+            for label in error.diagnostic().secondary() {
+                if label.file.is_none()
+                    && let Some(span) = relative(label.span)
+                {
+                    projected = projected.with_secondary(span, label.text.as_str());
+                }
+            }
+            projected
+        } else {
+            // A missing operand may be reported at the generated terminator.
+            let clamp =
+                |offset: u32| (offset as usize).saturating_sub(start).min(source.len()) as u32;
+            crate::error::Error::parse(Span::new(clamp(span.start), clamp(span.end)), message)
+        };
         Self {
             source: source.to_owned(),
-            error: crate::error::Error::parse(
-                crate::span::Span::new(relative(span.start), relative(span.end)),
-                message,
-            ),
+            error,
         }
     }
 
@@ -1252,6 +1271,43 @@ mod tests {
             !rendered.contains("hidden") && !rendered.contains("wrapper-only"),
             "{rendered}"
         );
+    }
+
+    #[test]
+    fn prompt_syntax_keeps_only_secondary_labels_inside_the_entered_source() {
+        use crate::error::{Error, SecondaryLabel};
+        use crate::span::Span;
+
+        let source = "let .(x, x) = ((), ()); // π";
+        let start = 12;
+        let end = start + source.len() as u32;
+        let first = Span::new(start + 6, start + 7);
+        let second = Span::new(start + 9, start + 10);
+        let error = Error::parse(second, "duplicate binding")
+            .with_secondary(first, "first binding")
+            .with_secondary_in_file("other.kio", first, "different source")
+            .with_secondary(Span::new(start - 1, start + 1), "crosses prefix")
+            .with_secondary(Span::new(end - 2, end + 1), "crosses suffix")
+            .with_secondary(Span::new(end - 1, end), "inside character");
+        let expression =
+            PromptSyntaxError::direct(source, Error::parse(Span::new(0, 3), "expected expression"));
+        for prompt in [
+            PromptSyntaxError::new(source, start as usize, &error),
+            expression.later_diagnostic(start as usize, &error).unwrap(),
+        ] {
+            assert_eq!(prompt.error.diag().0, Span::new(9, 10));
+            assert_eq!(
+                prompt.error.diagnostic().secondary(),
+                &[SecondaryLabel::same_file(Span::new(6, 7), "first binding")]
+            );
+            let rendered = prompt.render(crate::diagnostic::ColorMode::Never);
+            assert!(rendered.contains("- first binding"), "{rendered}");
+        }
+
+        let outside = Error::parse(Span::new(end, end + 1), "expected terminator")
+            .with_secondary(first, "wrapper context");
+        let prompt = PromptSyntaxError::new(source, start as usize, &outside);
+        assert!(prompt.error.diagnostic().secondary().is_empty());
     }
 
     fn checked_structural_fault_package() -> crate::pass::typecheck_full::CheckedLoweredPackage {

@@ -1025,6 +1025,36 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_single_unused_binding_keeps_the_body_and_respects_comments() {
+        for (binder, removable) in [
+            ("unused", true),
+            (".(unused)", true),
+            (".(unused // keep this\n)", false),
+        ] {
+            let source = format!("mod main; pub fn run() {{ let {binder} = (); () }}");
+            let analysis = analyze_sources(&[("main", &source)]);
+            let [warning] = analysis.warnings.as_slice() else {
+                panic!("expected one warning for {source}");
+            };
+            assert_eq!(warning.kind, SourceWarningKind::LocalBinding);
+            assert_eq!(
+                apply(&source, warning.fixes[0].edits.clone()),
+                source.replace("unused", "_unused")
+            );
+            assert_eq!(
+                warning.fixes.len(),
+                if removable { 2 } else { 1 },
+                "{source}"
+            );
+            if removable {
+                let fixed = apply(&source, warning.fixes[1].edits.clone());
+                assert_eq!(fixed, "mod main; pub fn run() { () }");
+                assert!(analyze_sources(&[("main", &fixed)]).warnings.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn source_warning_graph_keeps_live_body_and_signature_dependencies() {
         let analysis = analyze_sources(&[
             (

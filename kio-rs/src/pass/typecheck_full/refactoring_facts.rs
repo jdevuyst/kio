@@ -176,15 +176,18 @@ impl PositionIndex {
         }
     }
 
-    /// Desugaring retains the outer parameter's span but replaces its
-    /// pattern with a product type. Keep only the spelling lost there.
+    /// Desugaring replaces patterns with product types and can give
+    /// discards private names for forwarding. Retain their written labels.
     pub(crate) fn record_signature_patterns(&mut self, owner: &Path, module: &crate::ast::Module) {
         use crate::ast::Item;
         let Some(facts) = &mut self.refactoring else {
             return;
         };
         let mut record = |function: &str, sig: &crate::ast::Signature| {
-            for param in sig.value_params().filter(|p| p.pattern.is_some()) {
+            for param in sig
+                .value_params()
+                .filter(|p| p.pattern.is_some() || p.binding_name().is_none())
+            {
                 facts.patterns.entry(owner.to_owned()).or_default().insert(
                     param.meta.span,
                     ParameterPattern {

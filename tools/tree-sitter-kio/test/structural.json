@@ -11574,6 +11574,30 @@
     ]
   },
   {
+    "name": "let_explicit_existential_discard",
+    "source": "mod m; fn run() { let .(<A> _) = value; () }",
+    "targets": [
+      {
+        "text": "A",
+        "start": 25,
+        "end": 26,
+        "kind": "variable.parameter",
+        "owners": [
+          "grouped_existential_pattern"
+        ]
+      },
+      {
+        "text": "_",
+        "start": 28,
+        "end": 29,
+        "kind": "slot",
+        "owners": [
+          "grouped_existential_pattern"
+        ]
+      }
+    ]
+  },
+  {
     "name": "let_monadic_rich_patterns_and_discard",
     "source": "mod m; fn run() { do (bind) { let _ <- action; let .(x: A) <- action; let .(whole: (left: A, right: A)) = pair; whole } }",
     "targets": [
@@ -13390,8 +13414,6 @@
   {
     "name": "let_opening_nested_untyped_before_typed",
     "source": "mod source; fn run() { let .(<A> ((left, right), tail: A)) = value; value }",
-    "partial": true,
-    "error": true,
     "targets": [
       {
         "text": "run",
@@ -13401,14 +13423,51 @@
         "owners": [
           "fn_decl_head"
         ]
+      },
+      {
+        "text": "let",
+        "start": 23,
+        "end": 26,
+        "kind": "keyword.declaration",
+        "owners": [
+          "let_statement"
+        ]
+      },
+      {
+        "text": "left",
+        "start": 35,
+        "end": 39,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
+        ]
+      },
+      {
+        "text": "right",
+        "start": 41,
+        "end": 46,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
+        ]
+      },
+      {
+        "text": "tail",
+        "start": 49,
+        "end": 53,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
+        ]
       }
     ]
   },
   {
     "name": "let_opening_comma_nested_typed",
     "source": "mod source; fn run() { let .(<A> (,(left: A, right))) = value; value }",
-    "partial": true,
-    "error": true,
     "targets": [
       {
         "text": "run",
@@ -13417,6 +13476,35 @@
         "kind": "entity.name.function",
         "owners": [
           "fn_decl_head"
+        ]
+      },
+      {
+        "text": "let",
+        "start": 23,
+        "end": 26,
+        "kind": "keyword.declaration",
+        "owners": [
+          "let_statement"
+        ]
+      },
+      {
+        "text": "left",
+        "start": 36,
+        "end": 40,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
+        ]
+      },
+      {
+        "text": "right",
+        "start": 45,
+        "end": 50,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
         ]
       }
     ]
@@ -13568,6 +13656,234 @@
   {
     "name": "let_as_untyped",
     "source": "mod source; fn run() { let .(whole: (left, right)) = value; value }",
+    "targets": [
+      {
+        "text": "run",
+        "start": 15,
+        "end": 18,
+        "kind": "entity.name.function",
+        "owners": [
+          "fn_decl_head"
+        ]
+      },
+      {
+        "text": "let",
+        "start": 23,
+        "end": 26,
+        "kind": "keyword.declaration",
+        "owners": [
+          "let_statement"
+        ]
+      },
+      {
+        "text": "whole",
+        "start": 29,
+        "end": 34,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
+        ]
+      },
+      {
+        "text": "left",
+        "start": 37,
+        "end": 41,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
+        ]
+      },
+      {
+        "text": "right",
+        "start": 43,
+        "end": 48,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "let_opening_named_before_hole",
+    "source": "mod source; fn run() { let .(<A> (pair: (left, right), tail: _)) = value; pair }",
+    "targets": [
+      {
+        "text": "pair",
+        "start": 34,
+        "end": 38,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
+        ]
+      },
+      {
+        "text": "right",
+        "start": 47,
+        "end": 52,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
+        ]
+      },
+      {
+        "text": "_",
+        "start": 61,
+        "end": 62,
+        "kind": "slot",
+        "owners": [
+          "local_binding_pattern"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "let_opening_named_without_annotation",
+    "source": "mod source; fn run() { let .(<A> (pair: (left, right))) = value; pair }",
+    "partial": true,
+    "error": true,
+    "targets": [
+      {
+        "text": "run",
+        "start": 15,
+        "end": 18,
+        "kind": "entity.name.function",
+        "owners": [
+          "fn_decl_head"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "let_as_nested_pair",
+    "source": "mod source; fn run() { let .(whole: (inner: (left, right))) = value; inner }",
+    "targets": [
+      {
+        "text": "inner",
+        "start": 37,
+        "end": 42,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
+        ]
+      },
+      {
+        "text": "left",
+        "start": 45,
+        "end": 49,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "named_parameter_and_grouped_holes",
+    "source": "mod source; fn run(root: (left, right), arg: (_)) { let .(whole: (_)) = value; whole }",
+    "targets": [
+      {
+        "text": "left",
+        "start": 26,
+        "end": 30,
+        "kind": "variable.parameter",
+        "owners": [
+          "binding_pattern",
+          "pattern_tuple"
+        ]
+      },
+      {
+        "text": "_",
+        "start": 46,
+        "end": 47,
+        "kind": "slot",
+        "owners": [
+          "type_group",
+          "binding_pattern"
+        ]
+      },
+      {
+        "text": "_",
+        "start": 66,
+        "end": 67,
+        "kind": "slot",
+        "owners": [
+          "type_group",
+          "local_binding_pattern"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "named_annotated_singletons",
+    "source": "mod source; fn run(root: (only: A)) { let .(whole: (one: m.Type)) = value; one }",
+    "targets": [
+      {
+        "text": "only",
+        "start": 26,
+        "end": 30,
+        "kind": "variable.parameter",
+        "owners": [
+          "binding_pattern",
+          "pattern_tuple"
+        ]
+      },
+      {
+        "text": "one",
+        "start": 52,
+        "end": 55,
+        "kind": "identifier",
+        "owners": [
+          "local_binding_pattern",
+          "local_pattern_tuple"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "let_as_untyped_singleton",
+    "source": "mod source; fn run() { let .(whole: (one)) = value; whole }",
+    "partial": true,
+    "error": true,
+    "targets": [
+      {
+        "text": "run",
+        "start": 15,
+        "end": 18,
+        "kind": "entity.name.function",
+        "owners": [
+          "fn_decl_head"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "let_type_hole_comma_name",
+    "source": "mod source; fn run() { let .(whole: (_, A)) = value; whole }",
+    "partial": true,
+    "error": true,
+    "targets": [
+      {
+        "text": "run",
+        "start": 15,
+        "end": 18,
+        "kind": "entity.name.function",
+        "owners": [
+          "fn_decl_head"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "let_type_holes_comma_domain",
+    "source": "mod source; fn run() { let .(whole: (_, _) -> .) = value; whole }",
     "partial": true,
     "error": true,
     "targets": [

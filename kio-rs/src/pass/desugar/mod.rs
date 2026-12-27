@@ -751,67 +751,9 @@ impl RecCpsContinuation {
 // the regular walk descends into the body).
 // =====================================================================
 
-fn source_type_from_pattern(pat: &ParamPattern) -> Type<Surface> {
-    // Keep the written slot annotations, including elided `_` leaves, on the
-    // one generated outer binding. The shared annotation plan validates that
-    // source occurrence before pattern projection lowering; generated
-    // projection lets do not reinterpret or duplicate its authority.
-    pat.outer_type()
-}
-
-/// Flatten a [`ParamPattern`]'s elements into a list of
-/// `SignatureParam`s. Nested patterns become params that still carry
-/// their patterns; the recursive `desugar` walk eliminates them when it
-/// visits the generated projection-binding chain.
-fn pattern_elems_to_clause_params(elems: Vec<ParamPatternElem>) -> Vec<SignatureParam<Surface>> {
-    elems
-        .into_iter()
-        .map(|e| {
-            let p = match e {
-                ParamPatternElem::Bind {
-                    name,
-                    name_span,
-                    ty,
-                } => Param {
-                    name,
-                    ty: Some(ty),
-                    pattern: None,
-                    meta: Meta::new(name_span),
-                },
-                ParamPatternElem::Tuple(pat) => {
-                    // Nested bare tuple at clause-param position. The
-                    // outer name is synthesized from the pattern's
-                    // `match_id` (which the parser issued; unique
-                    // across the parse). The recursive desugar walk
-                    // projects the nested slots when it visits the
-                    // generated binding chain.
-                    let synth_name = format!("__pat_nested_n{}__", pat.match_id.0);
-                    let span = pat.span;
-                    Param {
-                        name: synth_name,
-                        ty: None,
-                        pattern: Some(pat),
-                        meta: Meta::new(span),
-                    }
-                }
-                ParamPatternElem::BindTuple {
-                    name,
-                    name_span,
-                    inner,
-                } => Param {
-                    name,
-                    ty: None,
-                    pattern: Some(inner),
-                    meta: Meta::new(name_span),
-                },
-            };
-            SignatureParam::Value(p)
-        })
-        .collect()
-}
-
 #[derive(Clone)]
 struct PatternBinding {
+    span: Span,
     name: String,
     name_span: Span,
     value: Expr<Surface>,
@@ -840,69 +782,58 @@ fn surface_call_intrinsic(
     )
 }
 
-fn append_pattern_bindings_from_params(
-    params: &[SignatureParam<Surface>],
-    scrutinee: Expr<Surface>,
-    span: Span,
-    out: &mut Vec<PatternBinding>,
-) {
-    let slot_count = params
-        .iter()
-        .filter(|param| matches!(param, SignatureParam::Value(_)))
-        .count();
-    let mut current = scrutinee;
-    let mut slot_index = 0usize;
-    for param in params {
-        let SignatureParam::Value(param) = param else {
-            continue;
-        };
-        let remaining = slot_count.saturating_sub(slot_index);
-        let slot_expr = if remaining <= 1 {
-            current.clone()
+/// Root each projection in its input slot. A later parameter list can
+/// hide the name of a nested pair while its components remain in scope.
+fn project_pattern(pattern: ParamPattern, source: String, bindings: &mut Vec<PatternBinding>) {
+    let span = pattern.span;
+    let mut rest = surface_path_expr(source, span);
+    let mut slots = pattern.elems.into_iter().peekable();
+    while let Some(slot) = slots.next() {
+        let value = if slots.peek().is_some() {
+            let value = surface_call_intrinsic("__fst__", vec![], vec![rest.clone()], span);
+            rest = surface_call_intrinsic("__snd__", vec![], vec![rest], span);
+            value
         } else {
-            surface_call_intrinsic("__fst__", vec![], vec![current.clone()], span)
+            rest.clone()
         };
-        match &param.pattern {
-            Some(inner) => {
-                if param.name != "_" {
-                    out.push(PatternBinding {
-                        name: param.name.clone(),
-                        name_span: param.meta.span,
-                        value: slot_expr.clone(),
-                    });
-                    append_pattern_bindings_from_pattern(
-                        inner,
-                        surface_path_expr(param.name.clone(), param.meta.span),
-                        out,
-                    );
-                } else {
-                    append_pattern_bindings_from_pattern(inner, slot_expr, out);
-                }
-            }
-            None => {
-                if param.name != "_" {
-                    out.push(PatternBinding {
-                        name: param.name.clone(),
-                        name_span: param.meta.span,
-                        value: slot_expr,
+        let (inner, whole) = match slot {
+            ParamPatternElem::Bind {
+                name, name_span, ..
+            } => {
+                if name != "_" {
+                    bindings.push(PatternBinding {
+                        span,
+                        name,
+                        name_span,
+                        value,
                     });
                 }
+                continue;
             }
+            ParamPatternElem::Tuple(inner) => (inner, None),
+            ParamPatternElem::BindTuple {
+                name,
+                name_span,
+                inner,
+            } => (inner, Some((name, name_span))),
+        };
+        let source = format!("__pat_nested_n{}__", inner.match_id.0);
+        bindings.push(PatternBinding {
+            span,
+            name: source.clone(),
+            name_span: inner.span,
+            value,
+        });
+        if let Some((name, name_span)) = whole {
+            bindings.push(PatternBinding {
+                span,
+                name,
+                name_span,
+                value: surface_path_expr(source.clone(), inner.span),
+            });
         }
-        if remaining > 1 {
-            current = surface_call_intrinsic("__snd__", vec![], vec![current], span);
-        }
-        slot_index += 1;
+        project_pattern(inner, source, bindings);
     }
-}
-
-fn append_pattern_bindings_from_pattern(
-    pat: &ParamPattern,
-    scrutinee: Expr<Surface>,
-    out: &mut Vec<PatternBinding>,
-) {
-    let params = pattern_elems_to_clause_params(pat.elems.clone());
-    append_pattern_bindings_from_params(&params, scrutinee, pat.span, out);
 }
 
 fn append_pattern_bound_names(pat: &ParamPattern, out: &mut Vec<String>) {
@@ -924,14 +855,7 @@ fn append_pattern_bound_names(pat: &ParamPattern, out: &mut Vec<String>) {
     }
 }
 
-fn build_pattern_destructure_wrap(
-    scrutinee: Expr<Surface>,
-    clause_params: Vec<SignatureParam<Surface>>,
-    body: Expr<Surface>,
-    wrap_span: Span,
-) -> Expr<Surface> {
-    let mut bindings = Vec::new();
-    append_pattern_bindings_from_params(&clause_params, scrutinee, wrap_span, &mut bindings);
+fn wrap_projections(bindings: Vec<PatternBinding>, body: Expr<Surface>) -> Expr<Surface> {
     bindings
         .into_iter()
         .rev()
@@ -945,118 +869,114 @@ fn build_pattern_destructure_wrap(
             body: Box::new(body),
             // The let returns the body result. Its binder denotes just
             // one component and keeps its own source position.
-            meta: Meta::new(wrap_span),
+            meta: Meta::new(binding.span),
         })
 }
 
-/// Pre-process a Surface signature's params: for every pattern-
-/// bearing value-param, synthesize the outer product type from the
-/// pattern's structure, replace the param with a flat `name:
-/// <synth-product-type>` slot, and wrap `body` in projection lets
-/// over `name`. Nested elements still carry patterns until the
-/// recursive desugar walk visits their generated bindings.
+impl DesugarState {
+    /// Ordinary and recursive paths keep the single written annotation on
+    /// the input. The generated projections never check the RHS again.
+    fn expand_pattern_let(
+        &mut self,
+        name: String,
+        name_span: Span,
+        pattern: ParamPattern,
+        value: Box<Expr<Surface>>,
+        body: Expr<Surface>,
+        meta: Meta<Surface>,
+    ) -> Expr<Surface> {
+        let (name, name_span, ty, body) = if let Some((leaf, span)) = pattern.simple_let() {
+            (leaf.to_owned(), span, None, body)
+        } else {
+            self.needs_intrinsics = true;
+            let ty = pattern.outer_type();
+            let mut bindings = Vec::new();
+            project_pattern(pattern, name.clone(), &mut bindings);
+            (name, name_span, Some(ty), wrap_projections(bindings, body))
+        };
+        Expr::Let {
+            occurrence: Default::default(),
+            name,
+            name_span,
+            ty,
+            pattern: None,
+            value,
+            body: Box::new(body),
+            meta,
+        }
+    }
+}
+
+/// A function, a lambda and every arm of an equivalence claim use the
+/// same parameter types and projections. A wildcard can discard the whole
+/// value, but its children still need a real binder from which to project.
+fn parameter_projections(
+    params: &mut [SignatureParam<Surface>],
+    mut rec_state: Option<&mut DesugarState>,
+) -> Vec<PatternBinding> {
+    use std::collections::HashMap;
+
+    if rec_state.is_none() && !signature_has_pattern_params(params) {
+        return Vec::new();
+    }
+
+    // Each successive parameter list is a new scope. A projected leaf
+    // lives inside the signature after lowering, so omit its visible alias
+    // when a later parameter already hides it. Private projection sources
+    // remain available to the other leaves.
+    let mut last_parameter = HashMap::new();
+    for (index, slot) in params.iter().enumerate() {
+        if let SignatureParam::Value(param) = slot
+            && let Some(name) = param.binding_name()
+        {
+            last_parameter.insert(name.to_owned(), index);
+        }
+    }
+
+    let mut bindings = Vec::new();
+    for (index, slot) in params.iter_mut().enumerate() {
+        let SignatureParam::Value(param) = slot else {
+            continue;
+        };
+        // The initial recursion state reads every input. Otherwise only
+        // projections need to refer to a parameter hidden by a later list.
+        if param.pattern.is_none() && rec_state.is_none() {
+            continue;
+        }
+        if param.binding_name().is_none() || last_parameter[&param.name] > index {
+            let id = match &param.pattern {
+                Some(pattern) => pattern.match_id,
+                None => rec_state
+                    .as_deref_mut()
+                    .expect("recursive input")
+                    .fresh_node_id(),
+            };
+            param.name = match param.binding_name() {
+                Some(written) => crate::pass::alpha_normalize::shadowed_pattern_input(id, written),
+                None => format!("__pat_param_n{}__", id.0),
+            };
+        }
+        let Some(pattern) = param.pattern.take() else {
+            continue;
+        };
+        param.ty = Some(pattern.outer_type());
+        let mut components = Vec::new();
+        project_pattern(pattern, param.name.clone(), &mut components);
+        bindings.extend(components.into_iter().filter(|binding| {
+            last_parameter
+                .get(&binding.name)
+                .is_none_or(|later| *later <= index)
+        }));
+    }
+    bindings
+}
+
 fn expand_pattern_params(
-    params: Vec<SignatureParam<Surface>>,
+    mut params: Vec<SignatureParam<Surface>>,
     body: Expr<Surface>,
-    _outer_ret_ty: Option<Type<Surface>>,
 ) -> (Vec<SignatureParam<Surface>>, Expr<Surface>) {
-    let mut new_params = Vec::with_capacity(params.len());
-    let mut new_body = body;
-    for sp in params {
-        match sp {
-            SignatureParam::Type(tp) => new_params.push(SignatureParam::Type(tp)),
-            SignatureParam::Value(p) => {
-                let Some(pat) = p.pattern else {
-                    new_params.push(SignatureParam::Value(p));
-                    continue;
-                };
-                let outer_ty = pat.outer_type();
-                let span = pat.span;
-                let clause_params = pattern_elems_to_clause_params(pat.elems);
-                new_body = build_pattern_destructure_wrap(
-                    surface_path_expr(p.name.clone(), span),
-                    clause_params,
-                    new_body,
-                    span,
-                );
-                new_params.push(SignatureParam::Value(Param {
-                    name: p.name,
-                    ty: Some(outer_ty),
-                    pattern: None,
-                    meta: p.meta,
-                }));
-            }
-        }
-    }
-    (new_params, new_body)
-}
-
-/// `equiv`-variant of [`expand_pattern_params`]: one param list,
-/// many arm-bodies. Each pattern-bearing param wraps every arm
-/// separately, with the parser-issued `match_id` used for the first
-/// arm and fresh desugar-issued ids for the rest. The same param
-/// list (post-rewrite) is returned alongside the per-arm wrapped
-/// bodies.
-fn expand_pattern_params_for_arms(
-    params: Vec<SignatureParam<Surface>>,
-    arms: Vec<Expr<Surface>>,
-    _state: &mut DesugarState,
-) -> (Vec<SignatureParam<Surface>>, Vec<Expr<Surface>>) {
-    // First pass: separate the pattern-bearing params from the rest,
-    // building the new (flat) param list and recording the wraps to
-    // apply to each arm.
-    struct Wrap {
-        scrutinee_name: String,
-        span: Span,
-        clause_params: Vec<SignatureParam<Surface>>,
-    }
-    let mut new_params = Vec::with_capacity(params.len());
-    let mut wraps: Vec<Wrap> = Vec::new();
-    for sp in params {
-        match sp {
-            SignatureParam::Type(tp) => new_params.push(SignatureParam::Type(tp)),
-            SignatureParam::Value(p) => {
-                let Some(pat) = p.pattern else {
-                    new_params.push(SignatureParam::Value(p));
-                    continue;
-                };
-                let outer_ty = pat.outer_type();
-                let span = pat.span;
-                let scrutinee_name = p.name.clone();
-                let clause_params = pattern_elems_to_clause_params(pat.elems);
-                wraps.push(Wrap {
-                    scrutinee_name,
-                    span,
-                    clause_params,
-                });
-                new_params.push(SignatureParam::Value(Param {
-                    name: p.name,
-                    ty: Some(outer_ty),
-                    pattern: None,
-                    meta: p.meta,
-                }));
-            }
-        }
-    }
-    // Second pass: wrap each arm with all the recorded wraps,
-    // outermost first (mirrors the single-body case where left-most
-    // pattern-param ends up outer).
-    let new_arms = arms
-        .into_iter()
-        .map(|arm| {
-            let mut wrapped = arm;
-            for w in &wraps {
-                wrapped = build_pattern_destructure_wrap(
-                    surface_path_expr(w.scrutinee_name.clone(), w.span),
-                    w.clause_params.clone(),
-                    wrapped,
-                    w.span,
-                );
-            }
-            wrapped
-        })
-        .collect();
-    (new_params, new_arms)
+    let bindings = parameter_projections(&mut params, None);
+    (params, wrap_projections(bindings, body))
 }
 
 fn signature_type_params<P: crate::ast::Phase>(sig: &Signature<P>) -> Vec<TypeParam> {
@@ -1261,11 +1181,11 @@ fn collect_surface_pattern_names(
     }
 }
 
-fn collect_surface_signature_names(
-    sig: &Signature<Surface>,
+fn collect_surface_parameter_names(
+    params: &[SignatureParam<Surface>],
     names: &mut std::collections::HashSet<String>,
 ) {
-    for param in &sig.params {
+    for param in params {
         match param {
             SignatureParam::Type(param) => {
                 names.insert(param.name.clone());
@@ -1364,7 +1284,7 @@ fn collect_surface_expr_names(expr: &Expr<Surface>, names: &mut std::collections
         Expr::FnExpr {
             sig, ret_ty, body, ..
         } => {
-            collect_surface_signature_names(sig, names);
+            collect_surface_parameter_names(&sig.params, names);
             if let Some(ret_ty) = ret_ty {
                 collect_all_type_names(ret_ty, names);
             }
@@ -1467,7 +1387,7 @@ fn collect_surface_item_names(item: &Item<Surface>, names: &mut std::collections
     match item {
         Item::FnDef(def) => {
             names.insert(def.name.clone());
-            collect_surface_signature_names(&def.sig, names);
+            collect_surface_parameter_names(&def.sig.params, names);
             collect_all_type_names(&def.ret, names);
             collect_surface_expr_names(&def.body, names);
         }
@@ -1566,7 +1486,7 @@ fn collect_surface_item_names(item: &Item<Surface>, names: &mut std::collections
         }
         Item::Equiv(equiv, _) => {
             names.insert(equiv.name.clone());
-            collect_surface_signature_names(&equiv.sig, names);
+            collect_surface_parameter_names(&equiv.sig.params, names);
             for term in &equiv.terms {
                 collect_surface_expr_names(&term.body, names);
             }
@@ -1628,7 +1548,7 @@ fn collect_rec_group_names(
     collect_surface_path_head(group.loop_path.iter().map(PathSegment::as_str), names);
     for member in &group.members {
         names.insert(member.name.clone());
-        collect_surface_signature_names(&member.sig, names);
+        collect_surface_parameter_names(&member.sig.params, names);
         collect_all_type_names(&member.ret, names);
         collect_surface_expr_names(&member.body, names);
     }
@@ -1939,11 +1859,8 @@ impl DesugarVisitor {
                     meta: Meta::new(member.meta.span),
                 },
             );
-            let groups = member.sig.groups.clone();
-            let (params, body) =
-                expand_pattern_params(member.sig.params.clone(), body, Some(member.ret.clone()));
-            member.sig = Signature::from_parts(params, groups);
-            member.body = body;
+            let bindings = parameter_projections(&mut member.sig.params, Some(&mut self.state));
+            member.body = wrap_projections(bindings, body);
         }
         crate::pass::rec_headers::validate(&group)?;
         let mut reserved_type_names = self.state.module_names.clone();
@@ -2846,33 +2763,14 @@ impl DesugarVisitor {
                 meta,
             } => {
                 if let Some(pat) = pattern {
-                    self.state.needs_intrinsics = true;
                     debug_assert!(
                         ty.is_none(),
                         "a source pattern cannot carry a separate outer annotation"
                     );
-                    let outer_ty = source_type_from_pattern(&pat);
-                    let clause_params = pattern_elems_to_clause_params(pat.elems);
-                    let body = build_pattern_destructure_wrap(
-                        surface_path_expr(name.clone(), pat.span),
-                        clause_params,
-                        *body,
-                        pat.span,
-                    );
-                    return self.transform_rec_tail_expr(
-                        Expr::Let {
-                            occurrence: Default::default(),
-                            name,
-                            name_span,
-                            ty: Some(outer_ty),
-                            pattern: None,
-                            value,
-                            body: Box::new(body),
-                            meta,
-                        },
-                        current_member,
-                        ctx,
-                    );
+                    let expanded = self
+                        .state
+                        .expand_pattern_let(name, name_span, pat, value, *body, meta);
+                    return self.transform_rec_tail_expr(expanded, current_member, ctx);
                 }
                 self.validate_no_bad_rec(&value, ctx)?;
                 let value = self.walk_expr(*value)?;
@@ -3313,25 +3211,11 @@ impl DesugarVisitor {
                 ..
             } => {
                 if let Some(pattern) = pattern {
-                    self.state.needs_intrinsics = true;
-                    let outer_ty = source_type_from_pattern(&pattern);
-                    let body = build_pattern_destructure_wrap(
-                        surface_path_expr(name.clone(), pattern.span),
-                        pattern_elems_to_clause_params(pattern.elems),
-                        *body,
-                        pattern.span,
-                    );
+                    let expanded = self
+                        .state
+                        .expand_pattern_let(name, name_span, pattern, value, *body, meta);
                     return self.transform_deferred_tail_tree(
-                        Expr::Let {
-                            occurrence: Default::default(),
-                            name,
-                            name_span,
-                            ty: Some(outer_ty),
-                            pattern: None,
-                            value,
-                            body: Box::new(body),
-                            meta,
-                        },
+                        expanded,
                         current_member,
                         continuation,
                         position,
@@ -3449,7 +3333,7 @@ impl DesugarVisitor {
             self.state.needs_intrinsics = true;
         }
         let groups = sig.groups;
-        let (mut sig_params, body) = expand_pattern_params(sig.params, body, ret_ty.clone());
+        let (mut sig_params, body) = expand_pattern_params(sig.params, body);
         let rename_mark = self.state.rec_type_renames.len();
         self.bind_rec_lambda_types(&mut sig_params);
         let type_mark = self.state.save_type_bound();
@@ -4131,30 +4015,15 @@ impl DesugarVisitor {
                 meta,
             } => {
                 if let Some(pat) = pattern {
-                    self.state.needs_intrinsics = true;
                     debug_assert!(
                         ty.is_none(),
                         "a source pattern cannot carry a separate outer annotation"
                     );
-                    let outer_ty = source_type_from_pattern(&pat);
-                    let clause_params = pattern_elems_to_clause_params(pat.elems);
-                    let body = build_pattern_destructure_wrap(
-                        surface_path_expr(name.clone(), pat.span),
-                        clause_params,
-                        *body,
-                        pat.span,
-                    );
+                    let expanded = self
+                        .state
+                        .expand_pattern_let(name, name_span, pat, value, *body, meta);
                     return self.transform_rec_cps_expr(
-                        Expr::Let {
-                            occurrence: Default::default(),
-                            name,
-                            name_span,
-                            ty: Some(outer_ty),
-                            pattern: None,
-                            value,
-                            body: Box::new(body),
-                            meta,
-                        },
+                        expanded,
                         current_member,
                         cont,
                         position,
@@ -4938,7 +4807,12 @@ impl DesugarVisitor {
                 let mark = self.state.save_bound();
                 for p in &sig.params {
                     if let SignatureParam::Value(vp) = p {
-                        self.state.bound.push(vp.name.clone());
+                        if let Some(name) = vp.binding_name() {
+                            self.state.bound.push(name.to_owned());
+                        }
+                        if let Some(pattern) = &vp.pattern {
+                            append_pattern_bound_names(pattern, &mut self.state.bound);
+                        }
                     }
                 }
                 let result = self.validate_no_bad_rec_names(body, ctx);
@@ -5389,7 +5263,7 @@ impl SurfaceToDesugared for DesugarVisitor {
             self.state.needs_intrinsics = true;
         }
         let groups = sig.groups;
-        let (mut sig_params, body_expr) = expand_pattern_params(sig.params, *body, ret_ty.clone());
+        let (mut sig_params, body_expr) = expand_pattern_params(sig.params, *body);
         let rename_mark = self.state.rec_type_renames.len();
         self.bind_rec_lambda_types(&mut sig_params);
         let type_mark = self.state.save_type_bound();
@@ -5437,26 +5311,10 @@ impl SurfaceToDesugared for DesugarVisitor {
             crate::pass::placeholder::prepare_binding(pattern, &mut body)?;
         }
         if let Some(pat) = pattern {
-            self.state.needs_intrinsics = true;
-            let pat_span = pat.span;
-            let outer_ty = source_type_from_pattern(&pat);
-            let clause_params = pattern_elems_to_clause_params(pat.elems);
-            let body = build_pattern_destructure_wrap(
-                surface_path_expr(name.clone(), pat_span),
-                clause_params,
-                *body,
-                pat_span,
-            );
-            return self.walk_expr(Expr::Let {
-                occurrence: Default::default(),
-                name,
-                name_span,
-                ty: Some(outer_ty),
-                pattern: None,
-                value,
-                body: Box::new(body),
-                meta: Meta::new(span),
-            });
+            let expanded =
+                self.state
+                    .expand_pattern_let(name, name_span, pat, value, *body, Meta::new(span));
+            return self.walk_expr(expanded);
         }
         // The RHS is in the enclosing scope (the new binding isn't
         // visible to itself); only `body` sees `name` as bound.
@@ -5529,7 +5387,7 @@ impl SurfaceToDesugared for DesugarVisitor {
             self.state.needs_intrinsics = true;
         }
         let groups = sig.groups;
-        let (sig_params, body) = expand_pattern_params(sig.params, body, Some(ret.clone()));
+        let (sig_params, body) = expand_pattern_params(sig.params, body);
         let type_mark = self.state.save_type_bound();
         let (sig, ret) =
             self.walk_function_header(Signature::from_parts(sig_params, groups), ret)?;
@@ -5568,19 +5426,10 @@ impl SurfaceToDesugared for DesugarVisitor {
         if signature_has_pattern_params(&sig.params) {
             self.state.needs_intrinsics = true;
         }
-        let (arm_meta_spans, arm_bodies): (Vec<Span>, Vec<Expr<Surface>>) = terms
-            .into_iter()
-            .map(|t| {
-                let crate::ast::EquivTerm {
-                    body,
-                    meta: Meta { span: tspan, .. },
-                } = t;
-                (tspan, body)
-            })
-            .unzip();
         let groups = sig.groups;
-        let (sig_params, arm_bodies) =
-            expand_pattern_params_for_arms(sig.params, arm_bodies, &mut self.state);
+        let mut sig_params = sig.params;
+        let bindings = parameter_projections(&mut sig_params, None);
+
         let type_mark = self.state.save_type_bound();
         self.bind_signature_type_params(&sig_params);
         let params: Vec<SignatureParam<Desugared>> = sig_params
@@ -5593,13 +5442,13 @@ impl SurfaceToDesugared for DesugarVisitor {
                 self.state.bound.push(vp.name.clone());
             }
         }
-        let terms: Vec<crate::ast::EquivTerm<Desugared>> = arm_bodies
+        let terms: Vec<crate::ast::EquivTerm<Desugared>> = terms
             .into_iter()
-            .zip(arm_meta_spans)
-            .map(|(body, tspan)| {
+            .map(|term| {
+                let body = wrap_projections(bindings.clone(), term.body);
                 Ok::<_, Error>(crate::ast::EquivTerm {
                     body: self.walk_expr(body)?,
-                    meta: Meta::new(tspan),
+                    meta: Meta::new(term.meta.span),
                 })
             })
             .collect::<Result<_, _>>()?;
@@ -7040,6 +6889,36 @@ mod tests {
         crate::pass::block_projection::project_module(&mut m, &scope, &calls)
             .expect("classify blockless source calls");
         desugar_module(m)
+    }
+
+    #[test]
+    fn unary_pattern_let_needs_neither_an_annotation_nor_a_projection() {
+        for (binder, result) in [("x", "x"), ("_", "()")] {
+            let source = format!("mod m; fn f() {{ let .({binder}) = (); {result} }}");
+            let module = desugar_blockless(&source).unwrap();
+            assert!(module.imports.is_empty(), "{source}");
+            let Item::FnDef(f) = &module.items[0] else {
+                panic!("expected a function");
+            };
+            let Expr::Let {
+                name,
+                name_span,
+                ty,
+                body,
+                ..
+            } = &f.body
+            else {
+                panic!("expected a let");
+            };
+            assert_eq!(name, binder);
+            assert_eq!(name_span.start as usize, source.find(".(").unwrap() + 2);
+            assert_eq!(
+                &source[name_span.start as usize..name_span.end as usize],
+                binder
+            );
+            assert!(ty.is_none());
+            assert!(!matches!(body.as_ref(), Expr::Let { .. }));
+        }
     }
 
     fn parsed(src: &str) -> Module<Surface> {
@@ -8880,6 +8759,26 @@ next
     fn rec_cont_call_in_match_clause_lowers() {
         d(
             "mod x; import fixture {macro match} rec(loop) fn go(v: I32 | String) -> I32 { match(v, (.(n: I32) { n }, .(_s: String) { add(1, recur(cont) go(__left__[I32][ String]( 0))) })) }",
+        );
+    }
+
+    #[test]
+    fn recursive_name_validation_respects_projected_lambda_parameters() {
+        for expr in [
+            ".(whole: (step: ., _: .)) -> . { step }",
+            ".((step: ., _: .)) -> . { step }",
+            ".((inner: (step: ., _: .), _: .)) -> . { step }",
+            ".((step: . -> ., _: .)) -> . { step(()) }",
+        ] {
+            let source = format!(
+                "mod main; rec(loop) fn step(k: .) -> . {{ let take = {expr}; recur step(k) }}"
+            );
+            desugar_blockless(&source).unwrap_or_else(|error| panic!("{expr}: {error:?}"));
+        }
+        let error = desugar_blockless("mod main; rec(loop) fn step(k: .) -> . { let take = .((other: ., _: .)) -> . { step }; recur step(k) }").unwrap_err();
+        assert!(
+            error.diag().1.contains("recursive function `step`"),
+            "{error:?}"
         );
     }
 

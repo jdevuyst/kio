@@ -448,8 +448,10 @@ Declarations inside a module section are post-elaboration **Kio'**:
   ```
 
   This is distinct from a regular-module `fn`, which requires a body. A stray
-  body on a changelog `fn` is a changelog-context error. The optional `pure`
-  modifier records whether the exported ordinary function is available to
+  body on a changelog `fn` is a changelog-context error. An export can
+  record a discarded parameter as `_: T`, including multiple discards
+  in one group. A `host fn` requires a name for each parameter. The optional
+  `pure` modifier records whether the exported ordinary function is available to
   compile-time evaluation. No other signature-file declaration admits
   `pure`: host functions are runtime requirements, and type declarations have
   no purity.

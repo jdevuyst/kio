@@ -1157,6 +1157,39 @@ enum SignaturePolicy {
     ValueRequired,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BodylessFn {
+    Host,
+    Export,
+}
+
+/// One value parameter group or standalone pattern, including every nested slot.
+#[derive(Default)]
+struct BindingNames {
+    first: std::collections::HashMap<String, Span>,
+    parameter_owner: bool,
+}
+
+impl BindingNames {
+    fn parameters() -> Self {
+        Self {
+            parameter_owner: true,
+            ..Self::default()
+        }
+    }
+
+    fn record(&mut self, name: &str, span: Span) -> Result<(), Error> {
+        if let Some(first) = self.first.insert(name.to_owned(), span) {
+            return Err(
+                Error::parse(span, format!("duplicate binding `{name}` in the same list"))
+                    .with_secondary(first, format!("`{name}` is first bound here"))
+                    .with_help("give each binding a distinct name"),
+            );
+        }
+        Ok(())
+    }
+}
+
 const PURE_HOST_FN_DIAGNOSTIC: &str = "a host fn cannot carry `pure` because `pure` means that a function does not call host functions";
 const PURE_REC_DIAGNOSTIC: &str = "`pure` cannot combine with `rec`; every recursive member's execution requires the group's declared `loop` function";
 
@@ -1972,6 +2005,21 @@ impl<'a> Parser<'a> {
     fn expect_binder(&mut self) -> Result<(String, Span), Error> {
         self.suppress_current_cursor(CursorSuppressionKind::Binder);
         self.expect_ident()
+    }
+
+    fn expect_parameter_binder(
+        &mut self,
+        names: &mut BindingNames,
+    ) -> Result<(String, Span), Error> {
+        let (name, span) = self.expect_binder()?;
+        if name != "_" {
+            validate_binder(&name, NameRole::Value, span)?;
+            names.record(&name, span)?;
+            if names.parameter_owner {
+                self.record_source_name(span, SourceNameRole::Parameter);
+            }
+        }
+        Ok((name, span))
     }
 
     fn expect_named_binder(&mut self, role: NameRole) -> Result<(String, Span), Error> {
@@ -5097,8 +5145,7 @@ impl<'a> Parser<'a> {
         let name_trivia = self.peek_leading_trivia();
         let (name, name_span) = self.expect_named_binder(NameRole::Value)?;
         self.record_source_name(name_span, SourceNameRole::Function);
-        let (groups, mut source_trivia) =
-            self.host_fn_param_groups(SignaturePolicy::TypeOrValue)?;
+        let (groups, mut source_trivia) = self.bodyless_fn_param_groups(BodylessFn::Export)?;
         prepend_signature_trivia(&mut source_trivia, name_trivia);
         let ret = self.host_fn_return_type(owner, &groups)?;
         // A `{` here is a function body — illegal in a signature file,
@@ -5371,8 +5418,7 @@ impl<'a> Parser<'a> {
         let name_trivia = self.peek_leading_trivia();
         let (name, name_span) = self.expect_named_binder(NameRole::Value)?;
         self.record_source_name(name_span, SourceNameRole::Function);
-        let (groups, mut source_trivia) =
-            self.host_fn_param_groups(SignaturePolicy::ValueRequired)?;
+        let (groups, mut source_trivia) = self.bodyless_fn_param_groups(BodylessFn::Host)?;
         prepend_signature_trivia(&mut source_trivia, name_trivia);
         let ret = self.host_fn_return_type(owner, &groups)?;
         if matches!(self.peek(), Some(TokenKind::LBrace)) {
@@ -5418,9 +5464,9 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn host_fn_param_groups(
+    fn bodyless_fn_param_groups(
         &mut self,
-        policy: SignaturePolicy,
+        kind: BodylessFn,
     ) -> Result<(Vec<HostFnParamGroup>, Option<Box<SignatureTrivia>>), Error> {
         let owner = self.peek_span();
         let mut groups = Vec::new();
@@ -5437,7 +5483,9 @@ impl<'a> Parser<'a> {
                 HostFnParamGroup::Type(self.type_param_group_with_trivia(Some(&mut trivia))?)
             } else {
                 let (params, closing) =
-                    self.with_host_type_parameters(owner, &groups, Self::host_fn_value_group)?;
+                    self.with_host_type_parameters(owner, &groups, |parser| {
+                        parser.bodyless_fn_value_group(kind)
+                    })?;
                 trivia.push(0, SignatureTriviaPosition::InsideClose, closing);
                 HostFnParamGroup::Value(params)
             };
@@ -5454,9 +5502,12 @@ impl<'a> Parser<'a> {
             groups.push(group);
         }
         if groups.is_empty() {
-            return Err(self.err_here("expected a host function parameter group"));
+            return Err(self.err_here(match kind {
+                BodylessFn::Host => "expected a host function parameter group",
+                BodylessFn::Export => "expected an export function parameter group",
+            }));
         }
-        if policy == SignaturePolicy::ValueRequired
+        if kind == BodylessFn::Host
             && !groups
                 .iter()
                 .any(|group| matches!(group, HostFnParamGroup::Value(_)))
@@ -5485,13 +5536,17 @@ impl<'a> Parser<'a> {
         )
     }
 
-    fn host_fn_value_group(&mut self) -> Result<(Vec<HostFnValueParam>, Vec<Trivia>), Error> {
+    fn bodyless_fn_value_group(
+        &mut self,
+        kind: BodylessFn,
+    ) -> Result<(Vec<HostFnValueParam>, Vec<Trivia>), Error> {
         self.expect_kind(TokenKind::LParen, "`(`")?;
         let mut pending = self.peek_leading_trivia();
         self.skip_commas_with_trivia(&mut pending);
         let mut params = Vec::new();
+        let mut names = BindingNames::parameters();
         while !matches!(self.peek(), Some(TokenKind::RParen)) {
-            let mut param = self.host_fn_value_param()?;
+            let mut param = self.bodyless_fn_value_param(kind, &mut names)?;
             inject_meta_trivia(&mut param.meta, std::mem::take(&mut pending));
             params.push(param);
             pending = self.peek_leading_trivia();
@@ -5507,15 +5562,16 @@ impl<'a> Parser<'a> {
         Ok((params, pending))
     }
 
-    fn host_fn_value_param(&mut self) -> Result<HostFnValueParam, Error> {
-        self.suppress_current_cursor(CursorSuppressionKind::Binder);
-        match self.peek() {
-            // `name: T` — lookahead for `:` after an ident decides this.
-            Some(TokenKind::Ident(_)) if self.peek_kind_at(1, &TokenKind::sym(":")) => {
-                let start = self.peek_span().start;
-                let (name, name_span) = self.expect_ident()?;
-                validate_binder(&name, NameRole::Value, name_span)?;
-                self.record_source_name(name_span, SourceNameRole::Parameter);
+    fn bodyless_fn_value_param(
+        &mut self,
+        kind: BodylessFn,
+        names: &mut BindingNames,
+    ) -> Result<HostFnValueParam, Error> {
+        match (kind, self.peek()) {
+            (_, Some(TokenKind::Ident(_))) | (BodylessFn::Export, Some(TokenKind::Slot1))
+                if self.peek_kind_at(1, &TokenKind::sym(":")) =>
+            {
+                let (name, name_span) = self.expect_parameter_binder(names)?;
                 let mut punctuation = self.peek_leading_trivia();
                 self.expect_sym(":", "`:`")?;
                 append_relocated_trivia(&mut punctuation, self.peek_leading_trivia());
@@ -5525,7 +5581,7 @@ impl<'a> Parser<'a> {
                     std::mem::take(&mut ty.meta_mut().leading_trivia),
                 );
                 let ty_end = ty.span().end;
-                let mut meta = Meta::new(Span::new(start, ty_end));
+                let mut meta = Meta::new(Span::new(name_span.start, ty_end));
                 meta.leading_trivia = punctuation;
                 Ok(HostFnValueParam {
                     name: Some(name),
@@ -5533,7 +5589,13 @@ impl<'a> Parser<'a> {
                     meta,
                 })
             }
-            _ => Err(self.err_here("expected named host function parameter `name: Type`")),
+            _ => {
+                self.suppress_current_cursor(CursorSuppressionKind::Binder);
+                Err(self.err_here(match kind {
+                    BodylessFn::Host => "expected named host function parameter `name: Type`",
+                    BodylessFn::Export => "expected export parameter `name: Type` or `_: Type`",
+                }))
+            }
         }
     }
 
@@ -8784,12 +8846,13 @@ impl<'a> Parser<'a> {
         let mut pending_trivia = self.peek_leading_trivia();
         self.skip_commas_with_trivia(&mut pending_trivia);
         let mut params = Vec::new();
+        let mut names = BindingNames::parameters();
         while !matches!(self.peek(), Some(TokenKind::RParen)) {
             let leading = std::mem::take(&mut pending_trivia);
             let mut param = if annotated {
-                self.value_param()?
+                self.value_param(&mut names)?
             } else {
-                self.fn_value_param()?
+                self.fn_value_param(&mut names)?
             };
             let mut leading = leading;
             append_relocated_trivia(&mut leading, std::mem::take(&mut param.meta.leading_trivia));
@@ -8809,14 +8872,14 @@ impl<'a> Parser<'a> {
         Ok((params, closing_trivia))
     }
 
-    fn value_param(&mut self) -> Result<Param, Error> {
+    fn value_param(&mut self, names: &mut BindingNames) -> Result<Param, Error> {
         // Bare top-level destructuring pattern: `(<pat-elems>)`.
         // At top-level param position `(` is unambiguously a pattern
         // — the existing param productions admit `[T]` (type param)
         // and `IDENT (: T)?` (value param) but no leading-`(` shape,
         // so a `(` here is always our new destructuring form.
         if matches!(self.peek(), Some(TokenKind::LParen)) {
-            let pattern = self.param_pattern_tuple(true)?;
+            let pattern = self.param_pattern_tuple(names)?;
             let pat_span = pattern.span;
             self.reject_outer_pattern_annotation()?;
             let name = self.synth_pattern_param_name();
@@ -8827,20 +8890,13 @@ impl<'a> Parser<'a> {
                 meta: Meta::new(pat_span),
             });
         }
-        let (name, name_span) = self.expect_binder()?;
-        // `_` is the wildcard-discard parameter, admitted here; every
-        // other name is validated (letterless names are rejected).
-        if name != "_" {
-            validate_binder(&name, NameRole::Value, name_span)?;
-            self.record_source_name(name_span, SourceNameRole::Parameter);
-        }
+        let (name, name_span) = self.expect_parameter_binder(names)?;
         let mut punctuation = self.peek_leading_trivia();
         self.expect_sym(":", "`:`")?;
         append_relocated_trivia(&mut punctuation, self.peek_leading_trivia());
         // As-pattern at top: `name : (<pat-elems>)`.
-        if matches!(self.peek(), Some(TokenKind::LParen)) && self.peek_paren_starts_param_pattern()
-        {
-            let pattern = self.param_pattern_tuple(true)?;
+        if self.at_named_pattern() {
+            let pattern = self.param_pattern_tuple(names)?;
             let pat_end = pattern.span.end;
             return Ok(Param {
                 name,
@@ -8865,12 +8921,12 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn fn_value_param(&mut self) -> Result<Param, Error> {
+    fn fn_value_param(&mut self, names: &mut BindingNames) -> Result<Param, Error> {
         // Bare top-level destructuring pattern: `(<pat-elems>)`. At
         // top-level param position `(` is unambiguously a pattern
         // (see `value_param` for the rationale).
         if matches!(self.peek(), Some(TokenKind::LParen)) {
-            let pattern = self.param_pattern_tuple(true)?;
+            let pattern = self.param_pattern_tuple(names)?;
             let pat_span = pattern.span;
             self.reject_outer_pattern_annotation()?;
             let name = self.synth_pattern_param_name();
@@ -8881,13 +8937,7 @@ impl<'a> Parser<'a> {
                 meta: Meta::new(pat_span),
             });
         }
-        let (name, name_span) = self.expect_binder()?;
-        // `_` is the wildcard-discard parameter, admitted here; every
-        // other name is validated (letterless names are rejected).
-        if name != "_" {
-            validate_binder(&name, NameRole::Value, name_span)?;
-            self.record_source_name(name_span, SourceNameRole::Parameter);
-        }
+        let (name, name_span) = self.expect_parameter_binder(names)?;
         // Optional `: T` annotation, or as-pattern `: (...)`.
         // `_` parses through `type_expr` as `Type::Infer` and is
         // treated identically to no annotation (the typer recovers
@@ -8896,10 +8946,8 @@ impl<'a> Parser<'a> {
             let mut punctuation = self.peek_leading_trivia();
             self.advance();
             append_relocated_trivia(&mut punctuation, self.peek_leading_trivia());
-            if matches!(self.peek(), Some(TokenKind::LParen))
-                && self.peek_paren_starts_param_pattern()
-            {
-                let pattern = self.param_pattern_tuple(true)?;
+            if self.at_named_pattern() {
+                let pattern = self.param_pattern_tuple(names)?;
                 let pat_end = pattern.span.end;
                 return Ok(Param {
                     name,
@@ -8931,49 +8979,50 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// True iff the current `(` opens a [`ParamPattern`] at an
-    /// after-colon disambiguation site (`name : <here>`, where the
-    /// RHS is either a `Type` or a `ParamPatternTuple`). Returns
-    /// true only when the inner shape unambiguously distinguishes
-    /// pattern from type — specifically when at least one slot
-    /// among the elements at the outer level carries an `IDENT :` /
-    /// `_ :` annotation (a type-position paren-group never has
-    /// `IDENT :` at top level, since type expressions don't take
-    /// the `name : Type` shape). Bare-name slots like `(a, b)` look
-    /// indistinguishable from a function-type param list at this
-    /// position, so they default to type parsing — the user can
-    /// pin a slot with `(a: _, b: _)` to force the pattern reading.
-    ///
-    /// Caller is responsible for verifying the cursor is at `(`
-    /// (we read from offset 1).
-    fn peek_paren_starts_param_pattern(&self) -> bool {
-        // Skip a leading nested-paren chain; the disambiguation
-        // happens at the first non-paren token.
-        let mut offset = 1;
-        while matches!(self.peek_at(offset), Some(TokenKind::LParen)) {
-            offset += 1;
+    /// After a binder's colon, a parenthesized type and a named pattern
+    /// share the same opener. A type has neither a slot annotation nor a
+    /// comma between slots. Inspect only this group, including nested pairs.
+    fn at_named_pattern(&self) -> bool {
+        if !matches!(self.peek(), Some(TokenKind::LParen)) {
+            return false;
         }
-        // Walk a balanced slice of the outer paren until we either
-        // close it or hit a `:` (pattern indicator). We don't try to
-        // recover from imbalanced parens — the outer parser will
-        // surface that as a parse error once it reaches the same
-        // position.
-        let mut depth: i32 = 0;
-        loop {
-            match self.peek_at(offset) {
-                Some(TokenKind::LParen) => depth += 1,
-                Some(TokenKind::RParen) => {
-                    if depth == 0 {
-                        return false;
-                    }
-                    depth -= 1;
-                }
-                Some(t) if depth == 0 && t == TokenKind::sym(":") => return true,
-                Some(_) => {}
-                None => return false,
+        let mut cursor = self.cursor.clone();
+        let depth = cursor.depth();
+        cursor.advance();
+        let mut saw_slot = false;
+        let mut after_comma = false;
+        let mut pair = false;
+        let mut type_name = false;
+        while cursor.depth() > depth {
+            let Some(token) = cursor.advance() else {
+                return false;
+            };
+            if cursor.depth() == depth {
+                break;
             }
-            offset += 1;
+            match token.kind {
+                TokenKind::LParen | TokenKind::RParen => {}
+                TokenKind::Comma => after_comma = saw_slot,
+                TokenKind::Ident(_) | TokenKind::Slot1 => {
+                    // An annotation still makes a misspelled binder a
+                    // binder. Let the role validator point to that name.
+                    if let TokenKind::Ident(name) = &token.kind {
+                        type_name |= crate::naming::starts_like_type_name(name);
+                    }
+                    pair |= after_comma;
+                    saw_slot = true;
+                }
+                kind => return kind.is_sym(":"),
+            }
         }
+        // Keep the product-type diagnostic for a comma in a domain or
+        // operand, including a pair written entirely with type holes.
+        pair && !type_name
+            && !cursor.peek_kind().is_some_and(|next| {
+                is_amp_chain_sep(next)
+                    || is_pipe_chain_sep(next)
+                    || matches!(next, TokenKind::SymbolRun(run) if run.starts_with("->"))
+            })
     }
 
     /// Reject the banned `(<pat-elems>): T` form — an outer type
@@ -9003,10 +9052,9 @@ impl<'a> Parser<'a> {
     }
 
     /// Parse `'(' ParamPatternElem (',' ParamPatternElem)* ','? ')'`.
-    /// Caller must have verified `peek() == LParen` and that the
-    /// content of the parens is a pattern (via
-    /// [`Self::peek_paren_starts_param_pattern`]).
-    fn param_pattern_tuple(&mut self, parameter_owner: bool) -> Result<ParamPattern, Error> {
+    /// After a binder's colon, [`Self::at_named_pattern`] distinguishes
+    /// this form from a type. Bare patterns need no lookahead.
+    fn param_pattern_tuple(&mut self, names: &mut BindingNames) -> Result<ParamPattern, Error> {
         let start = self.expect_kind(TokenKind::LParen, "`(`")?.start;
         let mut pending_trivia = self.peek_leading_trivia();
         self.skip_commas_with_trivia(&mut pending_trivia);
@@ -9014,7 +9062,7 @@ impl<'a> Parser<'a> {
         let mut elem_leading = Vec::new();
         while !matches!(self.peek(), Some(TokenKind::RParen)) {
             let mut leading = std::mem::take(&mut pending_trivia);
-            elems.push(self.param_pattern_elem(parameter_owner, &mut leading)?);
+            elems.push(self.param_pattern_elem(names, &mut leading)?);
             elem_leading.push(leading);
             pending_trivia = self.peek_leading_trivia();
             let saw_comma = self.skip_commas_with_trivia(&mut pending_trivia);
@@ -9055,20 +9103,18 @@ impl<'a> Parser<'a> {
     }
 
     /// Parse one `ParamPatternElem`: `name: T`, `name`, `_: T`, `_`,
-    /// `(...)`, or `name: (...)`. Bare `name` and bare `_` carry an
-    /// implicit `Type::Infer` (`_`) annotation — admissible at slot
-    /// positions where the surrounding context pins the type (a
-    /// lambda literal, a `match` clause). For top-level fn definitions
-    /// the typer rejects `_` slots that no context resolves.
+    /// `(...)`, or `name: (...)`. An omitted annotation introduces the
+    /// same type hole as a written `_`. The enclosing construct determines
+    /// whether the type can be inferred.
     fn param_pattern_elem(
         &mut self,
-        parameter_owner: bool,
+        names: &mut BindingNames,
         leading: &mut Vec<Trivia>,
     ) -> Result<ParamPatternElem, Error> {
         // Nested bare tuple: `(...)`. We commit here because the
         // outer caller has already verified we're inside a pattern.
         if matches!(self.peek(), Some(TokenKind::LParen)) {
-            let pattern = self.param_pattern_tuple(parameter_owner)?;
+            let pattern = self.param_pattern_tuple(names)?;
             // A nested bare tuple can also carry an outer name if it
             // were really an `IDENT : (...)` shape — but we already
             // know there's no leading `IDENT` here, so reject any
@@ -9077,22 +9123,10 @@ impl<'a> Parser<'a> {
             self.reject_outer_pattern_annotation()?;
             return Ok(ParamPatternElem::Tuple(pattern));
         }
-        // `name: T` or `_: T` or `name: (...)`, or the bare-name
-        // shapes `name` / `_`. `Slot1` (`_`) is admitted as the
-        // wildcard form; otherwise we validate as an ordinary
-        // value-name.
-        let (name, name_span) = self.expect_binder()?;
-        if name != "_" {
-            validate_binder(&name, NameRole::Value, name_span)?;
-            if parameter_owner {
-                self.record_source_name(name_span, SourceNameRole::Parameter);
-            }
-        }
+        let (name, name_span) = self.expect_parameter_binder(names)?;
         // Bare slot: `name` or `_` with no `:`. The slot's type
-        // becomes `Type::Infer` — the typer pulls it from the
-        // surrounding context (a lambda literal's expected type, a
-        // `match` clause's dispatch pattern). For top-level fn defs
-        // the typer rejects an unresolvable `_`.
+        // becomes `Type::Infer` — the enclosing binding supplies any
+        // expected type. A dispatch pattern must type its own leaves.
         if !self.at_sym(":") {
             return Ok(ParamPatternElem::Bind {
                 name,
@@ -9108,9 +9142,8 @@ impl<'a> Parser<'a> {
         append_relocated_trivia(leading, self.peek_leading_trivia());
         // Nested as-pattern: `name : (<pat-elems>)`. Disambiguate from
         // a parenthesized type by peeking inside.
-        if matches!(self.peek(), Some(TokenKind::LParen)) && self.peek_paren_starts_param_pattern()
-        {
-            let inner = self.param_pattern_tuple(parameter_owner)?;
+        if self.at_named_pattern() {
+            let inner = self.param_pattern_tuple(names)?;
             if name == "_" {
                 return Err(self.err(
                     name_span,
@@ -9137,20 +9170,14 @@ impl<'a> Parser<'a> {
         leading: &mut Vec<Trivia>,
     ) -> Option<(String, Span, Option<Type>)> {
         let [
-            ParamPatternElem::Bind {
-                name,
-                name_span,
-                ty,
+            elem @ ParamPatternElem::Bind {
+                name, name_span, ..
             },
         ] = pat.elems.as_slice()
         else {
             return None;
         };
-        let mut ty = if matches!(ty, Type::Infer { .. }) && ty.span() == *name_span {
-            None
-        } else {
-            Some(ty.clone())
-        };
+        let mut ty = elem.written_annotation().cloned();
         if let Some(trivia) = &pat.source_trivia {
             let elem_leading = trivia.elem_leading[0].clone();
             match &mut ty {
@@ -11085,7 +11112,7 @@ impl<'a> Parser<'a> {
         leading: &mut Vec<Trivia>,
     ) -> Result<(String, Span, Option<Type>, Option<ParamPattern>), Error> {
         Ok(if matches!(self.peek(), Some(TokenKind::LParen)) {
-            let pat = self.param_pattern_tuple(false)?;
+            let pat = self.param_pattern_tuple(&mut BindingNames::default())?;
             self.reject_outer_pattern_annotation()?;
             if let Some((name, name_span, ty)) = Self::unary_bind_from_pattern(&pat, leading) {
                 (name, name_span, ty, None)
@@ -12780,15 +12807,15 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// Preserve product/as-patterns for projection lowering; a single ordinary
-    /// binder shares the core let representation, including its annotation.
+    /// Prime checks the written syntax before desugaring. A unary annotation
+    /// already identifies a rich binding. Without it, retain the pattern.
     fn let_destructuring_statement(
         &mut self,
         block_start: u32,
         start: u32,
         mut leading_trivia: Vec<crate::pass::lexer::Trivia>,
     ) -> Result<Expr, Error> {
-        let pattern = self.param_pattern_tuple(false)?;
+        let pattern = self.param_pattern_tuple(&mut BindingNames::default())?;
         self.reject_outer_pattern_annotation()?;
         let mut value_leading_trivia = self.peek_leading_trivia();
         self.expect_sym("=", "`=`")?;
@@ -12805,14 +12832,16 @@ impl<'a> Parser<'a> {
         });
         let rest = self.block_body_continuation(block_start)?;
         let end = rest.span().end;
-        if let Some((name, name_span, ty)) =
+        // Move comments off the delimiters even for an unannotated leaf.
+        // Canonical formatting drops those delimiters before printing the let.
+        if let Some((name, name_span, Some(ty))) =
             Self::unary_bind_from_pattern(&pattern, &mut leading_trivia)
         {
             return Ok(Expr::Let {
                 occurrence: Default::default(),
                 name,
                 name_span,
-                ty,
+                ty: Some(ty),
                 pattern: None,
                 value: Box::new(value),
                 body: Box::new(rest),
@@ -12868,30 +12897,33 @@ impl<'a> Parser<'a> {
         // `let .(<U> (a: A, b: B)) = E;` — the continuation's value
         // parameter is just a pattern-bearing slot, which the
         // existing `fn`-param desugar handles for free.
-        let (binder_name, binder_span, binder_pattern) =
-            if matches!(self.peek(), Some(TokenKind::LParen))
-                && self.peek_paren_starts_param_pattern()
-            {
-                let pat = self.param_pattern_tuple(false)?;
-                self.reject_outer_pattern_annotation()?;
-                let span = pat.span;
-                let name = self.synth_pattern_param_name();
-                (name, span, Some(pat))
-            } else {
-                let (name, name_span) = self.expect_binder()?;
-                // `_` is the wildcard-discard binder, admitted here; every
-                // other name is validated (letterless names are rejected).
-                if name != "_" {
-                    validate_binder(&name, NameRole::Value, name_span)?;
-                }
-                if self.at_sym(":") {
-                    return Err(self.err_here(
-                        "type annotations on existential-opening `let` binders are not admissible; \
+        let (binder_name, binder_span, binder_pattern) = if matches!(
+            self.peek(),
+            Some(TokenKind::LParen)
+        ) {
+            let pat = self.param_pattern_tuple(&mut BindingNames::default())?;
+            if !pat.has_written_annotation() {
+                return Err(self.err(pat.span, "an existential opening pattern needs at least one annotated slot; write a type or `: _`"));
+            }
+            self.reject_outer_pattern_annotation()?;
+            let span = pat.span;
+            let name = self.synth_pattern_param_name();
+            (name, span, Some(pat))
+        } else {
+            let (name, name_span) = self.expect_binder()?;
+            // `_` is the wildcard-discard binder, admitted here; every
+            // other name is validated (letterless names are rejected).
+            if name != "_" {
+                validate_binder(&name, NameRole::Value, name_span)?;
+            }
+            if self.at_sym(":") {
+                return Err(self.err_here(
+                    "type annotations on existential-opening `let` binders are not admissible; \
                      open the existential first, then annotate a separate local binding if needed",
-                    ));
-                }
-                (name, name_span, None)
-            };
+                ));
+            }
+            (name, name_span, None)
+        };
         Self::collect_comments_into(self.peek_leading_trivia(), closing_trivia);
         self.expect_kind(TokenKind::RParen, "`)` after the existential pattern")?;
         Ok((binders, binder_name, binder_span, binder_pattern))

@@ -20,7 +20,7 @@ Compilation failed without a more specific compile-error category. The message d
 
 ## 11. Parse error
 
-The input does not follow Kio’s syntax. Check the highlighted token and its surroundings. See [parse-error](entries/parse-error.md).
+The input does not follow Kio’s syntax. For example, a value name cannot appear twice in the same parameter list or binding pattern. Check the highlighted token and its surroundings. See [parse-error](entries/parse-error.md).
 
 ## 12. Import error
 
@@ -28,7 +28,7 @@ The compiler could not build the module import graph. The message identifies the
 
 ## 13. Name resolution error
 
-A name is unbound, declared twice, or bound in a way that conflicts with another declaration. See [name-resolution-error](entries/name-resolution-error.md).
+A name is unbound, or separate declarations or imports introduce conflicting bindings. See [name-resolution-error](entries/name-resolution-error.md).
 
 ## 14. Type error
 

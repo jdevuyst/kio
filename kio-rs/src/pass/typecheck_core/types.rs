@@ -199,6 +199,9 @@ where
     }
 }
 
+pub(super) const EXPLICIT_TYPE_REQUIRED: &str = "`_` is not allowed here: top-level binding annotations must be explicit. \
+     Write out the full type, including the type of each pattern component";
+
 /// Walk a type and reject any well-formedness violation that does not depend
 /// on a typer environment. Errors use the type-error category so callers keep
 /// the normal static-diagnostic boundary.
@@ -227,28 +230,10 @@ where
             "check_well_formed_type accepts closed types; an open goal must be checked through its owning goal store"
         ),
         crate::ast::Type::Forall { body, .. } => check_well_formed_type(body),
-        // `_` placeholders are surface-level inference markers, legal
-        // only in fn signatures (`.(x: _, y) -> _ { … }`) and call
-        // type-argument lists (`f(_, "")`). Top-level binding
-        // positions (fn / host fn / exported fn /
-        // host type / exported type / type alias /
-        // newtype / labels / equiv) carry
-        // public contracts and must be fully explicit. The fn-
-        // signature and call-site paths handle `Type::Infer`
-        // directly (bidirectional fn-parameter checking, the
-        // application solver for call arguments)
-        // and never route through `check_well_formed_type`; reaching this arm
-        // means the placeholder appeared in a position where the
-        // rule rejects it.
         crate::ast::Type::Infer {
             meta: Meta { span, .. },
             ..
-        } => Err(Error::type_(
-            *span,
-            "`_` is not allowed here: top-level binding annotations must be explicit. \
-                      `_` placeholders are legal only in `fn` signatures and call type-argument \
-                      lists",
-        )),
+        } => Err(Error::type_(*span, EXPLICIT_TYPE_REQUIRED)),
     }
 }
 

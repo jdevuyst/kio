@@ -160,6 +160,10 @@ visibility markers are optional. Universal binders parameterize the nominal
 type; existential binders scope over the payload without adding nominal
 parameters.
 
+Within one value-parameter group, require distinct names for its
+bindings. A discard `_` introduces no binding. Check each group
+independently, so later groups may shadow earlier ones.
+
 Elaborating the ordered signature groups is a right fold: each type binder
 contributes one nested `Λ`, and each value-parameter group contributes one
 product-domain `λ`. Hence `[A][B](x: P)` denotes `ΛA. ΛB. λ(x: P). e`,

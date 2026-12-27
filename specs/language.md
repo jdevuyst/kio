@@ -300,7 +300,7 @@ existing one.
 
 The `_` placeholder occupies a whole type-argument slot — it cannot appear nested inside a larger type expression at a call site (e.g., `f[List[_]](x)` is rejected). The user must either write the type-argument out fully (`f[List[I32]](x)`) or drop the slot entirely and let inference fill it from value-arg unification (`f[_](x)`, or just `f(x)`).
 
-**`fn` signatures and the `_` placeholder.** `fn` value parameters and the return type may carry annotations or `_` placeholders. `: _` on a value param may be dropped to write `(a)` for "value param `a` with type inferred from context"; `-> _` may be dropped to write `.(…)` for "return type inferred from context." Each parameter's annotation is independent — there is no all-or-nothing rule. Concrete annotations (`: T`, `-> R`) are verified against the bidirectional flow's expected type from the call site; a contradicting annotation is a type error. Beyond verification, a concrete `-> R` return annotation also *seeds* the body's expected type: when a `fn` sits in a synthesis-only position — no call-site expected type to flow in — its body is still checked against `-> R`, so a macro or other expected-type-consuming form in the body's tail position finds its target from the annotation the author already wrote, with no redundant restatement. This is bidirectional *checking*, not return-type inference — `-> _` and a dropped return annotation stay synthesized bottom-up. A `fn` with `_`-marked or dropped types must be applied or bound at a position that determines them; standalone `fn`-expressions with unconstrained metavariables are a compile-time error.
+**Lambda signatures and the `_` placeholder.** In an anonymous function, the value parameters and the return type can each have an explicit type or a `_` placeholder. In `.(a) { … }`, the parameter type and the result type are both omitted. The same typing rules apply as in `.(a: _) -> _ { … }`. Each parameter's annotation is independent — there is no all-or-nothing rule. Concrete annotations (`: T`, `-> R`) are verified against the bidirectional flow's expected type from the call site; a contradicting annotation is a type error. Beyond verification, a concrete `-> R` return annotation also *seeds* the body's expected type: when a lambda sits in a synthesis-only position — no call-site expected type to flow in — its body is still checked against `-> R`, so a macro or other expected-type-consuming form in the body's tail position finds its target from the annotation the author already wrote, with no redundant restatement. This is bidirectional *checking*, not return-type inference — `-> _` and a dropped return annotation stay synthesized bottom-up. A lambda with `_`-marked or omitted types needs a context that determines them. Unconstrained metavariables are a compile-time error.
 
 The `_` placeholder may appear nested inside a value-parameter or return
 annotation on an anonymous lambda literal when the literal sits in a checked
@@ -1727,7 +1727,9 @@ e[_](.[U_1]…[U_n](x) { rest })
 
 — the RHS `e` is applied to a continuation that opens the existential. `e` must evaluate to the curried CPS function returned by an existential-bearing nominal's projector (see the **Projection through a nominal type** paragraph below). The leading `_` lets the typer infer the result type `R` from the continuation's body. The witnesses `<U_1>, …, <U_n>` are opaque inside the rest of the block (the System F binder discipline enforces the escape check); the value binder `x` carries the projector's payload type with each `<U_i>` substituted in. The sugar is surface-only — Kio' programs spell out the CPS call directly.
 
-The payload can instead be destructured by a typed parameter pattern, for example `let .(<U> (left: U, right: U)) = e;`. The witnesses scope over the pattern's annotations and the remaining block; projecting the components does not weaken their escape check. Pattern recognition uses the existing parameter as-pattern disambiguation: `(left: _, right: _)` is a pattern, while the untyped opening `(left, right)` is not admitted. Nested patterns and wildcard components follow the ordinary parameter-pattern rules. This is equivalent to opening into a named payload and then destructuring that payload with an ordinary rich-pattern let.
+Use `_` in place of `x` to discard the payload, as in `let .(<U> _) = e;`.
+
+The payload can instead be destructured by a typed parameter pattern, for example `let .(<U> (left: U, right: U)) = e;`. The witnesses scope over the pattern's annotations and the remaining block; projecting the components does not weaken their escape check. An opening pattern requires a written type or `: _` on at least one leaf, at any depth. For example, `(left: _, right)` qualifies. Neither `(left, right)` nor `(whole: (left, right))` does. The [parameter-pattern rules](#parameter-patterns) determine its type. This is equivalent to opening into a named payload and then destructuring that payload with an ordinary rich-pattern let.
 
 **Projection through a nominal type.** Existential-bearing nominal types carry a **CPS projector**: the projector scheme is
 
@@ -1793,7 +1795,8 @@ Statements are either:
 
 A block that ends in a statement (no trailing expression) is a compile-time error. A trailing semicolon is accepted only after a real final expression.
 
-Destructuring `let` is a surface-only form. The Surface → Desugared boundary eliminates it by the same pattern-elimination machinery the parameter-pattern rewrite uses (see [Parameter patterns](#parameter-patterns) § Desugaring). Both forms reduce to a `let <outer> = <expr>;` followed by generated per-slot `let` bindings that project with `__fst__` / `__snd__`, where `<outer>` is the user-given `<name>` for the as-pattern form and a synthetic fresh name for the bare form. Wildcards emit no local binding. From the post-desugar AST onward, the destructuring-let leaves no trace beyond ordinary lets and projection calls.
+Destructuring `let` evaluates the right-hand side once and uses the
+[same projections as a parameter pattern](#parameter-patterns).
 
 ### Numbered bindings
 
@@ -2160,9 +2163,9 @@ fn dup_pair(p: (a: A, b: B)) -> ((A & B) & (A & B)) { (p, p) }
 Each `<pat-elem>` is one of:
 
 - `name: T` — binds `name` to a component of type `T`.
-- `name` — bare-name form; equivalent to `name: _`. The slot's type is `Type::Infer`, resolved by the surrounding context the same way an un-annotated `.(x) { … }` slot is.
+- `name` — binds a component without writing its type.
 - `_: T` — a wildcard slot of type `T`; the component is required to exist but is not bound.
-- `_` — bare-wildcard form; equivalent to `_: _`. Same context-driven inference rule as `name`.
+- `_` — discards a component without writing its type.
 - `(<pat-elem>, …)` — a nested bare tuple. The nested product gets a synthetic name at this level (no user-given outer name).
 - `name: (<pat-elem>, …)` — a nested as-pattern. Binds `name` to the nested product *and* descends into it.
 
@@ -2172,20 +2175,47 @@ Nesting is admissible to any depth. The unary form `(a: A)` is admitted (a singl
 
 **Applicable positions.** Parameter patterns are admissible everywhere a value parameter is admissible: top-level `fn` definitions, anonymous lambdas (including `match` clauses — see [§ Pattern matching](#pattern-matching)), and `equiv` arms. The grammar is uniform across those positions (see [`grammar.md` § Surface parameter additions](grammar.md#surface-parameter-additions)). A `host fn` value parameter is the one signature site that does *not* admit a destructuring pattern — it is always a named `name: Type` slot.
 
-**Slot types follow the same elision rules as the surrounding fn.** A leaf slot's `: T` is optional when the slot's type can be resolved from context, exactly like an un-annotated `.(x) { … }` slot:
+**Binding scope.** Within one parenthesized parameter list or one
+binding pattern, every value name must be distinct. Count the names of
+whole products and their components together, including nested patterns.
+A discard (`_`) introduces no name and may be repeated. This also permits
+discarding the whole at the outer parameter position, as in
+`_: (a: A, b: B)`. Inside a pattern, use a bare nested pair for that purpose.
 
-- In an ordinary anonymous lambda, the slot's type may be pinned by the
-  surrounding expected function type. A `match` clause instead writes its
-  dispatch-pattern parameter types independently: neither the scrutinee nor
-  the match result supplies a missing parameter leaf.
-- In top-level `fn` definitions and `equiv` signatures (the public-contract positions), no context provides a type, so an elided `_` slot is a type error at the same site that catches an unconstrained anonymous lambda.
+A later parameter group, a nested lambda or a later `let` introduces
+a new scope and can shadow a name from an earlier one. For example, in
+`fn pick((x: A, y: B))(x: C) -> C { x }` the body returns the second
+group's argument. The first group's `y` still refers to the second
+component of the first argument.
 
-The pattern's structure pins the *shape* of the parameter's type; slot types (whether explicit or `_`) pin the *leaves*. Mixing explicit and elided slots is admissible — `.((a, b: I32, c)) { … }` is a valid lambda when the surrounding context types the param as `(_ & I32 & _)` and pins the missing leaves.
+**One typing rule for bare and named patterns.** Derive the type of a
+pattern from its leaves. A missing annotation has the same type hole as
+`: _`. Each tuple combines its component types from right to left with
+`&`. A single slot keeps its type. Apply the rule recursively, preserving
+the grouping of nested tuples. Giving any tuple a name binds that name
+to the type already derived for the tuple. It adds no constraint.
+
+The enclosing construct determines which types are available.
+
+- An ordinary lambda can use the expected parameter type. For example,
+  both `.((a, b)) { a }` and `.(whole: (a, b)) { a }` can be checked
+  against `(A & B) -> A`.
+- Top-level functions, `equiv` signatures and dispatch patterns in
+  [`match` clauses](#pattern-matching) require explicit leaf types.
+  Neither the scrutinee nor the result of a match supplies those types.
+- A [local binding](#blocks-and-local-bindings) uses the
+  [ordinary rules for checking or inferring the right-hand side](formal/elaboration.md#6-let-bindings).
+  For example, `let .(whole: (a, b)) = pair;` infers the same component
+  types as `let .(a, b) = pair;`. A [sequence binding](#monadic-do-blocks)
+  with `<-` uses the same pattern on the continuation parameter.
+- An [existential opening](#existential-type-binders) additionally
+  requires at least one written leaf annotation. Its continuation can
+  infer the remaining types from the payload.
 
 **Desugaring.** At the Surface → Desugared boundary, every parameter pattern is eliminated by a syntactic rewrite that:
 
-1. Replaces the pattern-bearing parameter with `<outer-name>: <derived-type>`, where `<outer-name>` is the user-given name for the as-pattern form and a synthetic fresh name for the bare form, and `<derived-type>` is the product type built from the pattern's slot types (in source order, separated by `&`).
-2. Wraps the function body in generated `let` bindings that project the product with `__fst__` / `__snd__`. Wildcard slots emit no local binding; nested patterns recurse over the projected nested product.
+1. Replaces the pattern with a single parameter of the derived type. A bare pattern or a discarded whole value uses a fresh internal name.
+2. Projects each component from its original input with `__fst__` and `__snd__`. Each nested tuple becomes the input for its own projections. Binding a component cannot change the source of any other projection. Wildcards introduce no visible name.
 
 So `fn foo((a: A, b: B)) -> A { use(a, b) }` desugars to
 

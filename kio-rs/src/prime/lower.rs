@@ -294,6 +294,19 @@ mod tests {
     }
 
     #[test]
+    fn only_simple_bindings_are_prime_even_when_a_pattern_names_one_value() {
+        for name in ["x", "_"] {
+            let ordinary = format!("mod m; fn f() {{ let {name} = (); () }}");
+            lower_module(parse_module(&ordinary)).expect("simple binding");
+            for pattern in [format!(".({name})"), format!(".(,{name},,)")] {
+                let source = format!("mod m; fn f() {{ let {pattern} = (); () }}");
+                let error = lower_module(parse_module(&source)).expect_err("surface binding");
+                assert!(err_msg(error).contains("let destructuring"), "{source}");
+            }
+        }
+    }
+
+    #[test]
     fn lower_module_rejects_macro_import_before_provider_resolution() {
         let module = parse_module("mod consumer; import provider {macro choose as pick}");
         let error = lower_module(module).expect_err("macro tags are surface-only");

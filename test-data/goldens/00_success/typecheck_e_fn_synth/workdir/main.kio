@@ -1,23 +1,25 @@
 mod main;
 
-// Monomorphic synthesis: no `[ᾱ]` binders, every value-param
-// annotated, return type concrete. E-FnSynth lifts the header
-// to `() → ()`.
-fn mono(x: .) -> . { x }
+// The local binding has no expected type. Its initializer must
+// synthesize the function type before the call can be checked.
+fn mono(x: .) -> . {
+  let identity = .(value: .) -> . { value };
+  identity(x)
+}
 
-// Polymorphic synthesis: one explicit `[T]` binder; the
-// synthesized scheme is `∀T. (T) → T`. The synthesized polytype
-// is precisely what the user wrote — E-FnSynth never generalizes
-// what isn't already in the source.
-fn id_synth[T](x: T) -> T { x }
+fn id_synth[T](x: T) -> T {
+  let identity = .[A](value: A) { value };
+  identity[T](x)
+}
 
-// Multi-binder synthesis: `∀A B. (A, B) → A`. Each value-param
-// carries a concrete annotation; the rule fires uniformly across
-// the binder run.
-fn first_synth[A][B](x: A, _y: B) -> A { x }
+fn first_synth[A][B](x: A, y: B) -> A {
+  let first = .[T][U](left: T, _right: U) -> T { left };
+  first[A][B](x, y)
+}
 
-// Return-slot defaulting: a top-level `fn`'s `-> R` may be elided
-// and defaults to `()`. E-FnSynth admits this even though every
-// value-param is still annotated. Discriminating shape: only the
-// return slot is filled, not any value-param slot.
-fn ret_elided(x: .) { x }
+// The named function defaults to Unit. Its local lambda returns
+// a function even though its result annotation is omitted.
+fn ret_elided(x: .) {
+  let constant = .(value: .) { .(_ignored: .) { value } };
+  constant(x)(x)
+}

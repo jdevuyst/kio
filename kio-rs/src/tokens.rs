@@ -2054,20 +2054,20 @@ fn walk_expr(e: &ast::Expr<ast::Surface>, raw: &[LexToken], overrides: &mut AstO
             meta,
             ..
         } => {
+            // An unannotated single leaf owns the entire let, so the same
+            // removal edit and inlay hint apply before and after formatting.
+            let single = pattern.as_ref().and_then(ast::ParamPattern::simple_let);
+            let pattern = pattern.as_ref().filter(|_| single.is_none());
             #[cfg(feature = "cli")]
             if let Let {
                 name, name_span, ..
             } = e
             {
-                overrides.source_local(
-                    name,
-                    *name_span,
-                    *name_span,
-                    Some((meta.span, body.span())),
-                );
+                let (name, span) = single.unwrap_or((name, *name_span));
+                overrides.source_local(name, span, span, Some((meta.span, body.span())));
                 #[cfg(feature = "lsp")]
                 if ty.is_none() && pattern.is_none() {
-                    overrides.inferred_let(name, *name_span);
+                    overrides.inferred_let(name, span);
                 }
             }
             mark_leading_keyword(
@@ -2529,6 +2529,7 @@ mod tests {
             fn run[A](input: A) {
                 let .(whole: (first: A, second: A)) = pair;
                 let .(<Hidden> payload) = rhs;
+                let .(<Discard> _) = unused;
                 let .(<Other> (left: Other, right: Other)) = rhs_again;
                 let .(<Last> last) = fetch(input);
                 (payload, left, right, last)
@@ -2542,6 +2543,10 @@ mod tests {
             ("<Hidden>", 1, TokenKind::VariableParameter),
             ("payload) =", 0, TokenKind::Identifier),
             ("rhs;", 0, TokenKind::Identifier),
+            ("let .(<Discard>", 0, TokenKind::KeywordDeclaration),
+            ("<Discard>", 1, TokenKind::VariableParameter),
+            ("_) = unused", 0, TokenKind::Slot),
+            ("unused;", 0, TokenKind::Identifier),
             ("let .(<Other>", 0, TokenKind::KeywordDeclaration),
             ("left: Other", 0, TokenKind::Identifier),
             ("right: Other", 0, TokenKind::Identifier),

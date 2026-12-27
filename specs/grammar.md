@@ -136,7 +136,7 @@ TypeRecMember     ::= DocBlock? (TypeAliasBody | Newtype)
 HostModifier      ::= 'host' | 'pub' 'host' | 'host' 'pub'
 HostType          ::= HostTypeBody ';'
 HostTypeBody      ::= HostModifier 'type' IDENT TypeParamList? RoleAnnotation?
-HostFn            ::= HostFnBody ';'
+HostFn            ::= HostFnBody ';'                       (* named value parameters only *)
 HostFnBody        ::= HostModifier 'fn' IDENT ValueSignature ('->' Type)?
 RoleAnnotation    ::= 'role' '(' IDENT ')'    (* IDENT ∈ i8…i128 / u8…u128 / f32 / f64 / bool / str *)
 
@@ -149,9 +149,9 @@ FnSignatureGroup  ::= TypeBinderGroup | FnValueParamGroup
 ValueParamGroup   ::= '(' SignatureParamList? ')'
 FnValueParamGroup ::= '(' FnSignatureParamList? ')'
 SignatureParamList ::= SignatureParam (',' SignatureParam)*
-SignatureParam    ::= IDENT ':' Type                      (* value parameter *)
+SignatureParam    ::= (IDENT | '_') ':' Type              (* value parameter *)
 FnSignatureParamList ::= FnSignatureParam (',' FnSignatureParam)*
-FnSignatureParam  ::= IDENT (':' Type)?                   (* value parameter; annotation optional *)
+FnSignatureParam  ::= (IDENT | '_') (':' Type)?           (* annotation optional *)
 TypeBinderGroup   ::= '[' TypeBinder ']'
 TypeBinder        ::= '*'* IDENT                          (* kind-annotated binder; n leading stars = n arrows *)
 
@@ -411,13 +411,18 @@ The `type` declaration is a Kio' type alias. The `lit` declaration is surface-on
 
 ### Surface parameter additions
 
-The Kio' productions `SignatureParam` and `FnSignatureParam` admit only value parameters inside value groups: `IDENT ':' Type` for declaration signatures and `IDENT (':' Type)?` for lambda signatures. Kio surface additionally admits **product-destructuring patterns** in value-parameter position, anywhere `SignatureParam` or `FnSignatureParam` appears (fn definitions, lambda expressions, `equiv` signatures, etc.). `host fn` value parameters are the one signature site that does *not* admit a destructuring pattern — a `host fn` parameter is always a named `IDENT ':' Type` slot.
+In Kio', a value parameter binds a name or discards its input with `_`.
+Declarations require a type annotation. Lambda parameters may omit it.
+An exported function in a signature file can use `_` for a discarded input.
+Surface Kio also admits product patterns in function definitions, lambdas
+and `equiv` signatures. In both languages, each `host fn` parameter must
+be a named `IDENT ':' Type` slot.
 
 ```ebnf
 SignatureParam    += ParamPatternTuple                     (* bare destructuring at top *)
-                   | IDENT ':' ParamPatternTuple           (* as-pattern at top *)
+                   | (IDENT | '_') ':' ParamPatternTuple   (* name or discard the whole *)
 FnSignatureParam  += ParamPatternTuple                     (* bare destructuring at top *)
-                   | IDENT ':' ParamPatternTuple           (* as-pattern at top *)
+                   | (IDENT | '_') ':' ParamPatternTuple   (* name or discard the whole *)
 
 ParamPatternTuple ::= '(' ParamPatternElem (',' ParamPatternElem)* ','? ')'
 ParamPatternElem  ::= IDENT (':' Type)?                    (* named slot; `: T` optional, defaults to `: _` *)
@@ -426,15 +431,34 @@ ParamPatternElem  ::= IDENT (':' Type)?                    (* named slot; `: T` 
                     | IDENT ':' ParamPatternTuple          (* nested as-pattern *)
 ```
 
-A bare `IDENT` or `'_'` (no `: T`) is equivalent to `IDENT : _` / `'_' : _` — the slot's type is `Type::Infer`. For an ordinary lambda literal, the typer may resolve it from the surrounding expected function type. A `match` clause instead determines its dispatch-pattern parameter type independently, so the scrutinee and common match result do not resolve an omitted parameter type. In that position, and in other positions with no expected parameter type (top-level `fn` definitions or `equiv` signatures), an unresolved `_` slot is a type error at the same site that catches an unconstrained `.(x) { … }`.
+Within a single parenthesized parameter list or a single binding pattern,
+each value name may occur only once. Count names for whole patterns and
+all their nested slots together. Discards (`_`) introduce no name.
+[Parameter patterns](language.md#parameter-patterns) defines the scope
+of these bindings.
 
-A `ParamPatternTuple` always carries at least one `ParamPatternElem`; the unary case `(a: A)` is admissible (single-slot product) and shares its leading-`(` and per-element shape with the n-ary form.
+A bare `IDENT` or `_` omits the slot annotation. The
+[parameter-pattern rules](language.md#parameter-patterns) determine where
+the slot type can be inferred. A pattern has at least one slot.
 
-Within a value group, `SignatureParam` / `FnSignatureParam` and `ParamPatternElem` each disambiguate from their leading token: `(` is a tuple pattern (bare top, or nested elem); `_` is a wildcard slot; an `IDENT` is followed by either `:` `Type` (regular annotation), `:` `ParamPatternTuple` (as-pattern), or (in the `FnSignatureParam` case) nothing (un-annotated). At the surrounding signature level, `[` starts a type-binder group and `(` starts a value group. A type-binder group contains exactly one binder. Multiple binders use adjacent groups; empty groups and comma-separated binder lists are rejected. The disambiguation between `IDENT ':' Type` and `IDENT ':' ParamPatternTuple` is one-token lookahead past the `:`: a following `(` whose contents begin with `IDENT ':'` or `'_' ':'` or `(` is a `ParamPatternTuple`; anything else parses as `Type`.
+A leading `(` in a parameter or pattern slot opens a bare pattern. After
+a binder's `:`, distinguish a pattern from a parenthesized type within
+the matching parentheses. A slot annotation at any depth identifies a
+pattern, as in `whole: ((a, b), c: C)`. So does a comma separating two
+pattern slots, as in `whole: (a, b)` or `whole: (_, _)`. Leading or
+trailing separators alone do not supply a second slot.
+
+After a colon, a unary pattern needs a distinguishing annotation or a pair
+inside it. For example, `whole: (a: A)` binds both names. Grouped types
+such as `(A)`, `((A & B))` and `(_)` remain type annotations. Product
+types use `&`, so `(A, B)` is still an error. At the outer parameter
+position, `_: (a, b)` discards the whole. Inside a pattern, write a
+bare nested pattern to bind its components only.
 
 The form `ParamPatternTuple ':' Type` — pinning an outer annotation onto a destructuring pattern — is **not** admissible. The pattern's slot types already constitute the product type; an outer annotation would be redundant. Parsers reject the form with a pointer to the corresponding `IDENT ':' ParamPatternTuple` (if the user meant the as-pattern) or to the bare `ParamPatternTuple` (if the user meant the destructuring alone).
 
-This is a surface-only extension. The desugar pass eliminates every destructuring pattern at the Surface → Desugared boundary by synthesizing the outer product type from the pattern's structure, replacing each pattern-bearing param with a plain `IDENT ':' Type` slot (the user-given `IDENT` for the as-pattern, a synthetic fresh name for the bare form), and wrapping the function body in generated `let` bindings that project the outer slot with `__fst__` / `__snd__`. Wildcard slots emit no binding. Nested patterns recurse over the projected nested product. See [`language.md` § Parameter patterns](language.md#parameter-patterns).
+[Parameter patterns](language.md#parameter-patterns) defines the shared
+typing and projection rules. This syntax is confined to surface Kio.
 
 ### Surface import-clause additions
 
@@ -625,10 +649,17 @@ Stmt += PatternLet | ExistentialLet
 
 PatternLet        ::= 'let' ('.' ParamPatternTuple | DotPlaceholderIntro) '=' Expr ';'
 ExistentialLet    ::= 'let' '.' '(' ExistsBinder+ ExistentialLetBinder ')' '=' Expr ';'
-ExistentialLetBinder ::= IDENT | ParamPatternTuple                           (* existing parameter as-pattern disambiguation applies *)
+ExistentialLetBinder ::= LetBinder | ParamPatternTuple                           (* at least one annotated leaf in a pattern *)
 ```
 
-`ExistentialLet` denotes the two-step CPS call against the underlying newtype's CPS projector — see [`language.md` § Existential type binders](language.md#existential-type-binders). Inside a neutral block, parsing retains the binding and its following items without selecting a block exposure. Its value binder is a name or a parenthesized parameter pattern under the existing parameter as-pattern disambiguation. Examples include `(left: Hidden, right: Hidden)` and `(left: _, right: _)`; an untyped opening pattern `(left, right)` is not admitted. Nested patterns and wildcard components retain the parameter-pattern rules. The existential witnesses scope over the pattern's annotations and the rest of the block, with the same escape check as a named opening.
+`ExistentialLet` supplies a continuation to the newtype's CPS projector.
+In a neutral block, the binding and following items remain together
+until the block exposure is known.
+A pattern here requires at least one written leaf annotation, including
+`: _`. Naming an inner product does not supply a leaf annotation. See
+[existential type binders](language.md#existential-type-binders) for
+witness scope and [parameter patterns](language.md#parameter-patterns)
+for the component types.
 
 `PatternLet` extends ordinary `let NAME = ...;` with the explicit `let .(PATTERN) = ...;` form. Typed unary `let .(x: T) = e;`, tuple `let .(x, y) = e;`, and as-pattern `let .(whole: (x: A, y: B)) = e;` bindings retain the same checking and projection semantics as parameter patterns. A unary name-only pattern formats as ordinary `let x = e;`. Tuple/as-patterns lower to a scrutinee binding and ordinary projection lets. Existential patterns are pure `=` bindings, including in a neutral block; they are not `<-` binders.
 

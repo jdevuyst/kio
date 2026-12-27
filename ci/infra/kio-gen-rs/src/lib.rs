@@ -13,7 +13,7 @@
 //! macros, user-defined `macro` declarations/calls, and operators.
 //! `Program::uses_surface` records surface forms in the generated function body;
 //! `Program::surface_mode` controls their package-level supporting declarations.
-//! `--prime-only` restricts emission to the Kio' core.
+//! `--prime-only` restricts the base program to Kio' before mutation.
 
 extern crate self as kio_gen;
 

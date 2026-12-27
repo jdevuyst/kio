@@ -299,6 +299,25 @@ fn local_value_captures<P: Phase>(module: &Module<P>) -> HashMap<String, Vec<Str
     captures
 }
 
+/// A later parameter hides the written name of this input. Until alpha
+/// normalization its projections need a private key. The separator cannot
+/// occur in an identifier. Preserve the spelling for the same allocation
+/// and source presentation as an ordinary shadowed parameter.
+#[cfg(feature = "surface")]
+pub(super) fn shadowed_pattern_input(id: crate::ast::NodeId, written: &str) -> String {
+    format!("__pat_param_n{}__:{written}", id.0)
+}
+
+pub(super) fn projected_input_spelling(key: &str) -> Option<&str> {
+    let (id, written) = key.strip_prefix("__pat_param_n")?.split_once("__:")?;
+    id.parse::<u64>().ok()?;
+    Some(written)
+}
+
+fn binding_keys(key: &str) -> impl Iterator<Item = &str> {
+    std::iter::once(key).chain(projected_input_spelling(key))
+}
+
 #[derive(Default)]
 struct CollectedNames {
     occupied: HashSet<String>,
@@ -317,7 +336,9 @@ impl<P: TypecheckVisitPhase> TypecheckVisitMut<P> for NameCollector<'_> {
     }
 
     fn enter_value_binder(&mut self, name: &mut String, _span: Span, _scope: Span) {
-        self.names.occupied.insert(name.clone());
+        self.names
+            .occupied
+            .extend(binding_keys(name).map(str::to_owned));
     }
 
     fn visit_type(&mut self, ty: &mut Type<P>) {
@@ -489,20 +510,23 @@ impl<P: TypecheckVisitPhase> TypecheckVisitMut<P> for BinderNormalizer<'_> {
             self.value_stack.push(source);
             return;
         }
-        let normalized = if self.protected_value_names.contains(&source)
-            || self.value_bindings.contains_key(&source)
+        let written = projected_input_spelling(&source).unwrap_or(&source);
+        let normalized = if self.protected_value_names.contains(written)
+            || self.value_bindings.contains_key(written)
         {
-            self.fresh_shadow(&source)
+            self.fresh_shadow(written)
         } else {
-            source.clone()
+            written.to_owned()
         };
         self.presentation
-            .record_name(self.module_path, span, &normalized, &source);
-        *name = normalized.clone();
-        self.value_bindings
-            .entry(source.clone())
-            .or_default()
-            .push(normalized);
+            .record_name(self.module_path, span, &normalized, written);
+        *name = normalized;
+        for key in binding_keys(&source) {
+            self.value_bindings
+                .entry(key.to_owned())
+                .or_default()
+                .push(name.clone());
+        }
         self.value_stack.push(source);
     }
 
@@ -514,13 +538,15 @@ impl<P: TypecheckVisitPhase> TypecheckVisitMut<P> for BinderNormalizer<'_> {
         if source == "_" {
             return;
         }
-        let normalized = self
-            .value_bindings
-            .get_mut(&source)
-            .expect("alpha-normalizer retains every entered value binder");
-        normalized.pop();
-        if normalized.is_empty() {
-            self.value_bindings.remove(&source);
+        for key in binding_keys(&source) {
+            let bindings = self
+                .value_bindings
+                .get_mut(key)
+                .expect("alpha-normalizer retains every entered value binder");
+            bindings.pop();
+            if bindings.is_empty() {
+                self.value_bindings.remove(key);
+            }
         }
     }
 
@@ -556,9 +582,9 @@ impl<P: TypecheckVisitPhase> TypecheckVisitMut<P> for BinderNormalizer<'_> {
                 })
                 .cloned()
         {
-            let source = segment.name.clone();
+            let written = projected_input_spelling(&segment.name).unwrap_or(&segment.name);
             self.presentation
-                .record_name(self.module_path, segment.span, &normalized, &source);
+                .record_name(self.module_path, segment.span, &normalized, written);
             segment.name = normalized;
         }
         crate::pass::visit_mut::walk_expr(self, expr);
@@ -923,6 +949,45 @@ fn second[A_n2](value: A_n2) -> A_n2 { value }
             .presentation()
             .present_name("main", second_param.span, &mut second_display);
         assert_eq!(second_display, "A_n2");
+    }
+
+    #[cfg(feature = "surface")]
+    #[test]
+    fn projected_inputs_keep_the_ordinary_binder_order() {
+        let source = r#"mod main;
+pure fn pair(_left: ., _right: .) { () }
+op _ + _ { impl pair; };
+pub pure fn protect[A][B](pair: (first: A, _: B))(pair: (_: B, last: B)) -> A & B {
+  () + ();
+  (first, last)
+}
+pub pure fn chain[A][B](pair: A)(pair: (first: A, _: B))(pair: B) -> A & B {
+  (first, pair)
+}
+"#;
+        let module = parse(source).expect("parse");
+        let (modules, _) =
+            FullPipeline::lower_package(vec![(PathBuf::from("main.kio"), module)], None)
+                .expect("lower operators and patterns");
+        let package = Package::build(Path::new(""), modules, None).expect("package");
+        let normalized = normalize_package(&package);
+        let entry = normalized.package().module("main").expect("main module");
+        for (name, expected) in [
+            ("protect", &["pair_n2", "pair_n3"][..]),
+            ("chain", &["pair", "pair_n2", "pair_n3"][..]),
+        ] {
+            let def = entry
+                .module
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::FnDef(def) if def.name == name => Some(def),
+                    _ => None,
+                })
+                .unwrap();
+            let actual: Vec<_> = def.sig.value_params().map(|p| p.name.as_str()).collect();
+            assert_eq!(actual, expected, "{name}");
+        }
     }
 
     #[cfg(feature = "surface")]

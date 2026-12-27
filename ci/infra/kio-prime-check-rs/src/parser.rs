@@ -19,7 +19,7 @@
 //! artifacts, but reservation supplies hygiene rather than privilege.
 
 use crate::lexer::{LexError, Span, Token, TokenKind, lex};
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 #[derive(Debug)]
 pub struct ParseError {
@@ -68,6 +68,13 @@ pub fn parse_module(src: &str) -> Result<(), ParseError> {
     p.module()?;
     p.expect_eof()?;
     Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Signature {
+    Function,
+    Host,
+    Lambda,
 }
 
 struct Parser {
@@ -864,7 +871,7 @@ impl Parser {
     fn fn_def_after_keyword(&mut self) -> Result<(), ParseError> {
         let (name, span) = self.expect_ident_with_span("name after `fn`")?;
         Self::validate_value_name(&name, span)?;
-        self.signature_groups(true, false)?;
+        self.signature_groups(Signature::Function)?;
         if self.eat_arrow() {
             self.type_()?;
         }
@@ -956,7 +963,7 @@ impl Parser {
     fn host_fn_after_keyword(&mut self) -> Result<(), ParseError> {
         let (name, span) = self.expect_ident_with_span("name after `host fn`")?;
         Self::validate_value_name(&name, span)?;
-        self.signature_groups(true, true)?;
+        self.signature_groups(Signature::Host)?;
         if self.at_arrow() {
             self.expect_arrow("`->` in `host fn`")?;
             self.type_()?;
@@ -1044,11 +1051,7 @@ impl Parser {
         Ok(())
     }
 
-    fn signature_groups(
-        &mut self,
-        annotated: bool,
-        require_value_group: bool,
-    ) -> Result<(), ParseError> {
+    fn signature_groups(&mut self, kind: Signature) -> Result<(), ParseError> {
         let mut saw_group = false;
         let mut saw_value_group = false;
         loop {
@@ -1058,7 +1061,7 @@ impl Parser {
             } else if matches!(self.peek_kind(), Some(TokenKind::LParen)) {
                 saw_group = true;
                 saw_value_group = true;
-                self.value_signature_group(annotated)?;
+                self.value_signature_group(kind)?;
             } else {
                 break;
             }
@@ -1066,20 +1069,36 @@ impl Parser {
         if !saw_group {
             return self.err("expected a function parameter group");
         }
-        if require_value_group && !saw_value_group {
+        if kind == Signature::Host && !saw_value_group {
             return self.err("callable signatures require an explicit value group `()`");
         }
         Ok(())
     }
 
-    fn value_signature_group(&mut self, annotated: bool) -> Result<(), ParseError> {
+    fn value_signature_group(&mut self, kind: Signature) -> Result<(), ParseError> {
         self.expect_kind(&TokenKind::LParen, "`(` opening value parameter group")?;
+        let mut names = BTreeSet::new();
         self.skip_commas();
         while !matches!(self.peek_kind(), Some(TokenKind::RParen)) {
-            if annotated {
-                self.signature_value_param()?;
+            if self.peek_starts_type_bracket() {
+                return self.err("type binders must be written before a value group");
+            }
+            let (name, span) = self.expect_ident_with_span("parameter name")?;
+            if kind == Signature::Host {
+                Self::validate_value_name(&name, span)?;
             } else {
-                self.fn_signature_value_param()?;
+                Self::validate_value_binder_name(&name, span)?;
+            }
+            let offset = span.start;
+            if name != "_" && !names.insert(name) {
+                return Err(ParseError {
+                    offset,
+                    message: "duplicate binding in the same parameter group".into(),
+                });
+            }
+            if kind != Signature::Lambda || self.at_sym(":") {
+                self.expect_sym(":", "`:` between parameter name and type")?;
+                self.type_()?;
             }
             let saw_comma = self.skip_commas();
             if !saw_comma && !matches!(self.peek_kind(), Some(TokenKind::RParen)) {
@@ -1087,29 +1106,6 @@ impl Parser {
             }
         }
         self.expect_kind(&TokenKind::RParen, "`)` closing value parameter group")?;
-        Ok(())
-    }
-
-    fn signature_value_param(&mut self) -> Result<(), ParseError> {
-        if self.peek_starts_type_bracket() {
-            return self.err("type binders in signatures must be written before a value group");
-        }
-        let (name, span) = self.expect_ident_with_span("parameter name")?;
-        Self::validate_value_binder_name(&name, span)?;
-        self.expect_sym(":", "`:` between parameter name and type")?;
-        self.type_()
-    }
-
-    fn fn_signature_value_param(&mut self) -> Result<(), ParseError> {
-        if self.peek_starts_type_bracket() {
-            return self.err("type binders in lambdas must be written before a value group");
-        }
-        let (name, span) = self.expect_ident_with_span("parameter name")?;
-        Self::validate_value_binder_name(&name, span)?;
-        if self.at_sym(":") {
-            self.expect_sym(":", "`:` between parameter name and type")?;
-            self.type_()?;
-        }
         Ok(())
     }
 
@@ -1710,7 +1706,7 @@ impl Parser {
 
     /// After consuming `.`: `SignatureGroups ('->' Type)? Block`
     fn fn_after_dot(&mut self) -> Result<(), ParseError> {
-        self.signature_groups(false, false)?;
+        self.signature_groups(Signature::Lambda)?;
         if self.eat_arrow() {
             self.type_()?;
         }
@@ -1757,6 +1753,35 @@ mod tests {
         ] {
             assert!(parse_module(source).is_err(), "{source}");
         }
+    }
+
+    #[test]
+    fn value_bindings_are_distinct_within_each_parameter_group() {
+        for src in [
+            "mod m; fn f(x: ., x: .) { () }",
+            "mod m; host fn f(x: ., x: .);",
+            "mod m; fn f() -> (. & .) -> . { .(x, x) { () } }",
+            "mod m; fn f() -> (. & (. & .)) -> . { .(x: ., y: ., x: .) { () } }",
+        ] {
+            let error = parse_module(src).expect_err(src);
+            assert_eq!(error.offset, src.rfind('x').unwrap(), "{src}");
+            assert!(error.message.contains("duplicate"), "{error}");
+        }
+        ok("mod m; fn f(x: .)(x: .) { x }");
+        ok("mod m; host fn f(x: .)(x: .);");
+        ok("mod m; fn f() -> . -> . -> . { .(x)(x) { x } }");
+    }
+
+    #[test]
+    fn discards_are_repeatable_but_host_parameters_need_names() {
+        ok("mod m; fn f(_: ., _: .) { () }");
+        ok("mod m; fn f() -> (. & .) -> . { .(_, _) { () } }");
+        ok("mod m; host fn f(_x: .);");
+        let src = "mod m; host fn f(_: .);";
+        assert_eq!(
+            parse_module(src).unwrap_err().offset,
+            src.find('_').unwrap()
+        );
     }
 
     #[test]

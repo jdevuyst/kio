@@ -1,18 +1,10 @@
 Subject: E-FnSynth (specs/formal/elaboration.md § 4.2).
-A lambda literal in a synthesis-only position, where every
-value-parameter slot carries a concrete annotation. The rule
-lifts the user-written binders and annotations into the
-synthesized polytype.
 
-    ∀ᾱ. (A₁, …, Aₙ) → R′
+Each function binds a lambda without an expected type. The subsequent
+call checks its synthesized parameter and result types. The generic
+examples supply one and two explicit type arguments.
 
-Every top-level `fn` declaration's body is itself in a
-synthesizing context (no parent has an expected polytype to
-push down). The header's value-param annotations and the
-explicit `[ᾱ]` binders together pin the synthesized scheme;
-the body's `R′` is then read off the body's synthesis (here,
-a trivial bare-variable reference).
-
-The discriminating shape vs. E-FnCheck: there is no surrounding
-polytype here — the polytype the rule synthesizes is exactly
-the one the user wrote in the header.
+The named functions mono and ret_elided contrast a written Unit result
+with the default. The final lambda bound to constant omits its result
+type too, but the body supplies a function type. Applying the result
+would fail if the lambda used the named function's default.

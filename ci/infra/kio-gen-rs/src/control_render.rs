@@ -349,14 +349,16 @@ fn row_probe(probe: &RowProbe) -> String {
             }
         })
         .collect::<Vec<_>>();
-    let pattern = if names.len() == 1 {
-        names[0].clone()
-    } else {
-        format!(".({})", names.join(", "))
-    };
-    out.push_str(&format!(
-        "let {pattern} = binding_source(row).>select {{ {selectors} }};\n"
-    ));
+    let selection = format!("binding_source(row).>select {{ {selectors} }}");
+    match names.as_slice() {
+        [name] => out.push_str(&format!("let {name} = {selection};\n")),
+        // An aliased middle binding takes one component directly. The last
+        // component must still be accessible through the whole inferred pair.
+        [first, middle, last] if probe.bindings[1].1 => out.push_str(&format!(
+            "let .({first}, pair: ({middle}, _)) = {selection};\nlet .(_, {last}) = pair;\n"
+        )),
+        _ => out.push_str(&format!("let .({}) = {selection};\n", names.join(", "))),
+    }
     for name in names {
         out.push_str(&format!("io.print({name});\n"));
     }

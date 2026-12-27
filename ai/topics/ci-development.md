@@ -942,6 +942,9 @@ files. Check `IS_KIO_PRIME` against the original regular modules with
 the independent parser in `ci/infra/kio-prime-check-rs`. Include tracked
 dependencies, exclude package files and the top-level output tree, and
 check all sources in drafts with no tracked files.
+Exercise both acceptance and rejection after a syntax change. Compare
+local binding restrictions with both compilers, including the scope of a
+parameter group and the positions where discards are allowed.
 
 For the selected castle programs, check the reported `kio-prime`
 path or set `KIO_PRIME_BIN` to the matching executable. In a private stage, the full compiler builds the direct target

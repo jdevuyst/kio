@@ -598,7 +598,14 @@ concrete, the binder supplies a checked RHS position: `e` is checked against
 the elaborated Kio' output erases it and retains the ordinary
 `let x = e′; rest′` shape.
 
-Binding patterns generalize the unary rule. Let `PatType(pat) = T` when every leaf of `pat` carries a concrete type and the pattern's product shape derives a concrete product type. Let `Binders(pat)` be the vector of local names and their leaf/product types. Then:
+Binding patterns generalize the unary rule. Use the
+[parameter-pattern rule](../language.md#parameter-patterns) to derive
+the product type and the types of the bound names. Let `PatType(pat) = T`
+when the derived type is concrete. Let `Binders(pat)` list each visible
+name paired with its type. Naming the whole or a nested tuple adds a
+binding to `Binders(pat)` and leaves `PatType(pat)` unchanged.
+The projections in `desugar_project` use the original positions in
+the checked product.
 
 ```text
 PatType(pat) = T
@@ -608,7 +615,8 @@ PatType(pat) = T
 Γ ⊢ let pat = e ; rest ⇑ U ↪ desugar_project(pat, e′, rest′)
 ```
 
-If `PatType(pat)` is undefined because at least one leaf is `_` or omitted,
+If `PatType(pat)` is undefined because a leaf annotation is missing or
+contains a type hole,
 the written annotation occurrences are first classified by the same exact
 post-materialization `forall` predicate as E-FnCheck. An inadmissible source
 occurrence is rejected before an annotation equation or publication is

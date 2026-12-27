@@ -535,6 +535,11 @@ source {
 rehost <local>/<mod> to <consumer>/<mod>;
 ```
 
+`retype` statements follow `rehost` statements. Sort them by source module,
+then destination module, then type name, using the rendered paths. A whole
+module precedes a named type with the same paths. Leading comments travel
+with the statement.
+
 ## Dependency lock files (`*.lock.kio`)
 
 A `<local>.lock.kio` lock file (see [`grammar.md` § Dependency lock file](grammar.md#dependency-lock-file-lockkio)) pins a remote `git` dependency's resolved commit and its contract-surface digest. It is **written by `kio dep fetch` / `kio dep update`** and committed to version control, and `kio fmt` canonicalizes it like a `.dep.kio`: the `lock <local>;` header, one blank line, then the `resolved { … }` block with its `git` / `ref` / `path` / `commit` / `sig` lines at +2 indent in that order, and a trailing newline:

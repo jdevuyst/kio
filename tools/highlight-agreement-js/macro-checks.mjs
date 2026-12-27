@@ -75,6 +75,8 @@ fn after() { choose(()) }
     [".x. { x1(()); .y. { x1(()) }; x1(()) }; x1(())", [".y. { x1", "}; x1(()) }; x1"], [".x. { x1"]],
     ["let .x. = x1(()); x1(())", ["= x1"], ["; x1"]],
     ["let .(field, choose) = choose(()); field(()); choose(())", ["= choose"], ["; choose"]],
+    ["let .(x1: (field, choose)) = choose(()); x1(()); choose(())", ["= choose"], ["; x1", "; choose"]],
+    ["let .(<A> (field: A, choose)) = choose(()); choose(())", ["= choose"], ["; choose"]],
   ]) {
     const localSource = `mod source; import library {macro x1; macro choose} fn run() { ${body} }`;
     const localTree = parser.parse(localSource);

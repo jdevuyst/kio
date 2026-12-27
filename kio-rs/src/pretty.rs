@@ -1718,19 +1718,10 @@ fn doc_param_pattern(pat: &crate::ast::ParamPattern, layout: ParamLayout) -> Doc
 fn doc_param_pattern_elem(e: &crate::ast::ParamPatternElem, layout: ParamLayout) -> Doc {
     use crate::ast::ParamPatternElem;
     match e {
-        ParamPatternElem::Bind {
-            name,
-            name_span,
-            ty,
-        } => {
-            // A written `_` can distinguish a pattern from a type;
-            // only the binder-span inference node denotes an omitted type.
-            if matches!(ty, crate::ast::Type::Infer { .. }) && ty.span() == *name_span {
-                text(name.clone())
-            } else {
-                concat(text(format!("{}: ", name)), layout.ty(ty))
-            }
-        }
+        ParamPatternElem::Bind { name, .. } => match e.written_annotation() {
+            Some(ty) => concat(text(format!("{}: ", name)), layout.ty(ty)),
+            None => text(name.clone()),
+        },
         ParamPatternElem::Tuple(inner) => doc_param_pattern(inner, layout),
         ParamPatternElem::BindTuple { name, inner, .. } => concat(
             text(format!("{}: ", name)),
@@ -3247,6 +3238,8 @@ fn doc_let(
 ) -> Doc {
     let binder = if let Some(numbered) = pattern.and_then(|pat| pat.numbered.as_ref()) {
         text(format!("let .{}. =", numbered.stem.name))
+    } else if let Some((leaf, _)) = pattern.and_then(crate::ast::ParamPattern::simple_let) {
+        text(format!("let {leaf} ="))
     } else if let Some(pat) = pattern {
         let tuple = doc_param_pattern_tuple(pat);
         if name.starts_with("__pat_let_") {
@@ -5140,6 +5133,14 @@ import p { // opening selection
     }
 
     #[test]
+    fn existential_let_preserves_a_discarded_payload() {
+        let printed = roundtrip("mod main; fn open() { let .(<A> _) = rhs; () }");
+        assert!(printed.contains("let .(<A> _) = rhs;"), "{printed}");
+        let explicit = roundtrip("mod main; fn open() { rhs[_](.[A](_) { () }) }");
+        assert!(!explicit.contains("let .("), "{explicit}");
+    }
+
+    #[test]
     fn existential_let_nested_openings_and_ordinary_call_inverse() {
         let printed = roundtrip(
             "mod main; fn open() -> . {
@@ -5176,11 +5177,59 @@ import p { // opening selection
     }
 
     #[test]
+    fn named_pattern_uses_the_entire_group_to_distinguish_types() {
+        for pattern in [
+            "(a, b)",
+            "(_, _)",
+            "((a, b), c: .)",
+            "(c, (a, b: .))",
+            "((a: ., b), c)",
+            "(inner: (a, b), c)",
+        ] {
+            for source in [
+                format!("mod main; fn f(whole: {pattern}) {{ () }}"),
+                format!("mod main; fn f() {{ .(whole: {pattern}) {{ () }} }}"),
+                format!("mod main; fn f() {{ let .(whole: {pattern}) = rhs; () }}"),
+            ] {
+                let printed = roundtrip(&source);
+                assert!(printed.contains(&format!("whole: {pattern}")), "{printed}");
+            }
+        }
+        for ty in [
+            "(_)",
+            "((_))",
+            "((A))",
+            "((A & B) & C)",
+            "(pkg.A)",
+            "(F[A])",
+        ] {
+            let printed = roundtrip(&format!("mod main; fn f(whole: {ty}) {{ () }}"));
+            let module = parse(&printed).unwrap();
+            let Item::FnDef(f) = &module.items[0] else {
+                panic!("{printed}")
+            };
+            assert!(
+                matches!(&f.sig.params[0], SignatureParam::Value(p) if p.pattern.is_none() && p.ty.is_some())
+            );
+        }
+        for pattern in ["(Bad: ., b: .)", "(x, Bad: .)", "(Bad, x: .)"] {
+            let source = format!("mod main; fn f(whole: {pattern}) {{ () }}");
+            let error = parse(&source).unwrap_err();
+            assert!(error.diag().1.contains("value name `Bad`"), "{error:?}");
+        }
+        for ty in ["(A, B)", "((A, B), C)", "(_, A)", "(_, _) -> ."] {
+            let error = parse(&format!("mod main; fn f(whole: {ty}) {{ () }}")).unwrap_err();
+            assert!(error.diag().1.contains("A & B"), "{ty}: {error:?}");
+        }
+    }
+
+    #[test]
     fn existential_let_typed_patterns_preserve_spelling_and_owned_comments() {
         for pattern in [
             "(left: Hidden, right: Hidden)",
             "(left: _, right: _)",
             "((left: Hidden, _: Hidden), right: Hidden)",
+            "((left, _), right: Hidden)",
             "(whole: (left: Hidden, right: Hidden), _: Hidden)",
         ] {
             let source = format!(
@@ -5223,10 +5272,17 @@ import p { // opening selection
             assert!(!printed.contains("let .(<"), "{printed}");
             assert!(printed.contains("rhs[_]("), "{printed}");
         }
-        assert!(
-            parse("mod main; fn open() -> . { let .(<Hidden> (left, right)) = rhs; left }")
-                .is_err()
-        );
+        for untyped in ["(left, right)", "(whole: (left, right))"] {
+            let source =
+                format!("mod main; fn open() -> . {{ let .(<Hidden> {untyped}) = rhs; left }}");
+            assert!(
+                parse(&source)
+                    .unwrap_err()
+                    .diag()
+                    .1
+                    .contains("annotated slot")
+            );
+        }
     }
 
     fn parsed_structure(source: &str) -> serde_json::Value {
@@ -5407,6 +5463,7 @@ fn f() {{
         for pattern in [
             "(first, second)",
             "(single)",
+            "(,_,,)",
             "(single: .)",
             "(<Hidden> packet // closing\n)",
             "(<Hidden> (first: Hidden, second: . // inner closing\n) // closing\n)",
@@ -5425,7 +5482,12 @@ packet; () {suffix} }}"
                     comments(&formatted),
                     "{source}\n{formatted}"
                 );
-                assert_eq!(parsed_structure(&source), parsed_structure(&formatted));
+                let expected = match (prefix, pattern) {
+                    ("", "(single)") => "mod m; fn f() { let single = packet; () }",
+                    ("", "(,_,,)") => "mod m; fn f() { let _ = packet; () }",
+                    _ => &source,
+                };
+                assert_eq!(parsed_structure(expected), parsed_structure(&formatted));
             }
         }
 
@@ -5481,7 +5543,7 @@ packet; () {suffix} }}"
 
         for pattern in [
             "(// first\nx // colon\n: // annotation\n. // comma\n, \
-             // next\nwhole // named colon\n: // inner opener\n(\
+             // next\ninner // named colon\n: // inner opener\n(\
              // inner first\na: _, b: . // inner close\n), \
              (// bare first\nc: ., _: . // bare close\n) // outer close\n)",
             "(// singleton first\nx // singleton colon\n: \
@@ -5517,8 +5579,16 @@ packet; () {suffix} }}"
                     comments(&formatted),
                     "{source}\n{formatted}"
                 );
+                // Formatting deliberately removes the rich binder around one
+                // unannotated name. Compare with its specified simple form.
+                let expected =
+                    if pattern.contains("inferred first") && source.contains("// after pattern") {
+                        "mod m; fn example() { let x = value; () }"
+                    } else {
+                        &source
+                    };
                 assert_eq!(
-                    parsed_structure(&source),
+                    parsed_structure(expected),
                     parsed_structure(&formatted),
                     "{source}\n{formatted}"
                 );

@@ -1,6 +1,3 @@
-`_` placeholders are legal only in `fn` signatures and call
-type-argument lists. Top-level binding positions (fn / host
-fn / fn / type / newtype / etc.) carry public
-contracts and must be fully explicit, so `_` in a `fn`'s
-value-parameter annotation is a permanent type error (exit
-code 14).
+Top-level functions must declare concrete parameter types. A type
+placeholder in a parameter annotation is a type error (exit code 14),
+even when the function body would determine the parameter type.

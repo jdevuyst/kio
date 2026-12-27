@@ -41,6 +41,7 @@ Findings:
 Walk `ci/infra/kio-prime-check-rs/src/lexer.rs` and `ci/infra/kio-prime-check-rs/src/parser.rs`. For each spec production:
 
 - Locate the verifier path that accepts it.
+- Check local restrictions as well as productions. Compare a repeated name in one parameter group with shadowing in a later group. Include ordinary functions, host functions and lambdas. A discard binds no name, and a host parameter needs a name.
 - Cross-check rejection: shapes the verifier accepts that kio-rs's `prime::lower` rejects (or vice versa) are split.
 - Cross-check the subset: every verifier-accepted form must also be accepted with the same meaning by the full Kio pipeline.
 

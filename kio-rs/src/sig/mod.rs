@@ -1576,6 +1576,15 @@ pub fn serve[A](h: Handle, x: A) -> Handle { h }
     }
 
     #[test]
+    fn record_emit_replay_preserves_discarded_export_parameters() {
+        assert_round_trips(
+            "api",
+            "mod api; pub pure fn keep[A](_: A, _: A)[B](_ignored: B, value: B) -> B { value }",
+            "pkg app; bridge { api; }",
+        );
+    }
+
+    #[test]
     fn record_emit_replay_preserves_marked_type_names() {
         let package = typed_package(
             "api",

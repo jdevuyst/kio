@@ -1675,7 +1675,7 @@ impl Phase for UncheckedPrime {
 /// through `Enriched` and `Routed`. The marker proves shape, not that standalone
 /// validation ran.
 ///
-/// The seven `Expr::Enriched*` variants are also uninhabited at
+/// The `Expr::Enriched*` variants are also uninhabited at
 /// `Prime`: they are introduced by the post-`Prime`
 /// structural-recovery pass at the [`Enriched`] phase, not by the
 /// typer. `backends::kio_prime` therefore still sees a pure Kio'-shaped
@@ -1721,7 +1721,7 @@ impl Phase for Prime {
 
 /// Post-`Prime` structural IR produced by the structural-recovery pass
 /// (`crate::pass::structural_recovery`). Surface-only and elaboration-bearing
-/// variants stay uninhabited, while the seven `Expr::Enriched*` variants are
+/// variants stay uninhabited, while the `Expr::Enriched*` variants are
 /// admitted (`ExprEnriched = ()`). The recovery
 /// pass walks a `Module<Prime>` and collapses right-leaning
 /// intrinsic chains (`__pair__` / `__fst__` / `__snd__` /
@@ -3733,12 +3733,8 @@ pub struct NumberedBinding {
 
 /// One slot in a [`ParamPattern`]'s element list.
 ///
-/// Wildcards (`_: T`) are represented as [`ParamPatternElem::Bind`]
-/// with `name == "_"` — the lexer admits the pure-underscore slot
-/// the same way it does in any other binder position, and the
-/// desugar pass keeps the `_` name when it flattens the pattern
-/// into the inner clause's `fn` params (where `_` is also a
-/// wildcard).
+/// A wildcard is a binding with the name `_`. It contributes its slot's
+/// type to the product and introduces no name into the body.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ParamPatternElem {
     /// `name: T` or `_: T` — names (or skips) a slot with its type.
@@ -3760,6 +3756,30 @@ pub enum ParamPatternElem {
 }
 
 impl ParamPattern {
+    /// Only an unannotated single leaf has the same meaning and canonical
+    /// spelling as a simple let. A numbered binding keeps its own syntax.
+    pub(crate) fn simple_let(&self) -> Option<(&str, Span)> {
+        match self.elems.as_slice() {
+            [
+                elem @ ParamPatternElem::Bind {
+                    name, name_span, ..
+                },
+            ] if self.numbered.is_none() && elem.written_annotation().is_none() => {
+                Some((name, *name_span))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn has_written_annotation(&self) -> bool {
+        self.elems.iter().any(|elem| match elem {
+            ParamPatternElem::Bind { .. } => elem.written_annotation().is_some(),
+            ParamPatternElem::Tuple(inner) | ParamPatternElem::BindTuple { inner, .. } => {
+                inner.has_written_annotation()
+            }
+        })
+    }
+
     /// Build the right-folded product type induced by this pattern's slots.
     pub fn outer_type(&self) -> Type<Surface> {
         let leaves = self
@@ -3772,6 +3792,15 @@ impl ParamPattern {
 }
 
 impl ParamPatternElem {
+    /// An omitted annotation uses the binder span for its inference hole.
+    /// A written hole has its own span and must survive formatting.
+    pub(crate) fn written_annotation(&self) -> Option<&Type<Surface>> {
+        let Self::Bind { ty, name_span, .. } = self else {
+            return None;
+        };
+        (!matches!(ty, Type::Infer { .. }) || ty.span() != *name_span).then_some(ty)
+    }
+
     fn outer_type(&self) -> Type<Surface> {
         match self {
             Self::Bind { ty, .. } => ty.clone(),
@@ -4989,10 +5018,10 @@ pub enum Expr<P: Phase = Surface> {
     /// annotation. A fully concrete annotation makes the RHS a checked
     /// position; an absent or partial annotation leaves the RHS in
     /// synth-only mode and checks any concrete annotation leaves after
-    /// synthesis. `pattern` is the surface-only tuple/as-pattern let
-    /// extension; desugar rewrites it to direct `__fst__` / `__snd__`
-    /// projections before typechecking, so every later phase carries
-    /// the no-pattern witness.
+    /// synthesis. A surface pattern survives parsing even when it is a
+    /// single unannotated leaf, so standalone Kio' can reject its spelling.
+    /// Desugaring emits a simple let for that leaf and uses projections for
+    /// product patterns. Later phases carry the no-pattern witness.
     ///
     /// The body is the continuation of the enclosing block — everything
     /// that follows the `;` up to the closing `}`.

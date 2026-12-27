@@ -1736,6 +1736,21 @@ owner, including when the original reference was unbound.
    A closure keeps the environment at its definition. Reusing the
    spelling after popping cannot alter the saved reference.
 
+A later parameter list may hide an input whose projections or initial
+recursion state still need that slot. [Lowering](../../../kio-rs/src/pass/desugar/mod.rs)
+gives the input and these generated reads a private key. Its separator
+cannot occur in a source identifier. The pattern's node ID distinguishes
+inputs in the signature. Recursive inputs without a pattern use fresh IDs
+from the separate [synthesized range](../../../kio-rs/src/ast.rs).
+
+Count the slot once in the lexical stack, under its written name.
+`NameCollector` reserves both keys. `BinderNormalizer` chooses the output
+spelling by the written name and pushes that spelling under both keys
+until the same exit. Thus `push` and `bare` still apply to ordinary names.
+For a private read, the later binder can hide the written name but has
+a different key. The private lookup still returns the output spelling
+of the intended slot. No extra binder changes the lexical depth.
+
 At emission a reference to a bound slot has already been distinguished
 from a reference to another module. Check that distinction at each
 translation of a surviving let.
