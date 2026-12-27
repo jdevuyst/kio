@@ -50,25 +50,44 @@ bridge {
 }
 ```
 
-`kio build java` writes four source files under the Java package directory.
-It defaults to the Kio package name, with a trailing underscore for Java
+Run `kio build java` and open `out/java/pom.xml` as a Maven project.
+The Java package name defaults to the Kio package name, with a trailing underscore for Java
 reserved words (`pkg class` → `package class_;`). To place the classes under
 `com.acme.greeter`, set `naming { package "com.acme.greeter" }` on the target.
 
 ```text
-out/java/greeter/
-├── Greeter.java       — the factory and functions your app can call
-├── GreeterHost.java   — interfaces your app implements
-├── Shapes.java        — types for arguments and results
-└── KioRuntime.java    — the package's internal runtime
+out/java/
+├── pom.xml
+└── src/main/java/greeter/
+    ├── Greeter.java       — the factory and functions your app can call
+    ├── GreeterHost.java   — interfaces your app implements
+    ├── Shapes.java        — types for arguments and results
+    └── KioRuntime.java    — the package's internal runtime
 ```
 
 Start with `Greeter.java`. Its Javadoc links to the host interface and
 the factory. Implement the required interfaces in your own project.
 For packages that need no host, call the no-argument `create()` instead.
 
-It also writes `out/java/pom.xml`. Run `mvn -f out/java/pom.xml package`
-to build `out/java/target/greeter-0.0.0.jar` for the host's classpath.
+Run `mvn -f out/java/pom.xml package` to build
+`out/java/target/greeter-0.0.0.jar` for the host's classpath.
+If you use a multi-module Maven build, include `out/java` as a module
+and declare the dependency in your application's POM.
+
+```xml
+<dependency>
+  <groupId>greeter</groupId>
+  <artifactId>greeter</artifactId>
+  <version>0.0.0</version>
+</dependency>
+```
+
+Keep the generated project outside the application's source roots so
+the application compiles against the library only once. If your build
+references the generated sources directly, point its source root at
+`out/java/src/main/java`. The JAR always goes under `out/java/target/`,
+even when the Java package is named `target`.
+
 For `pkg greeter`, the default Maven coordinates are `greeter:greeter:0.0.0`.
 For `pkg con`, import `con_.ConPackage` and use Maven coordinates
 `con_:con_:0.0.0` so the source and repository paths work on Windows.
@@ -77,8 +96,6 @@ and `acme-greeter-0.0.0.jar`. The source import stays `greeter.Greeter`.
 For `pkg java`, import `java_.Java`. The JVM reserves packages rooted at
 `java`. If you explicitly choose one, Kio emits it and warns that an
 ordinary Java application cannot load its classes.
-If the first Java package segment is `target` ignoring ASCII case, Maven
-builds in `.kio-maven/` so cleaning preserves the generated source.
 
 The emitted source targets Java 21+ and uses only the standard library.
 Choose distinct Maven coordinates and Java package names where your host
@@ -90,19 +107,27 @@ See the [package and handle rules](../../specs/backends/java.md#output-layout).
 
 ### Building the sources yourself
 
-Add `output source` to the `java` target to omit `pom.xml`. Add the
-generated directory to your build's Java source roots and compile all its
-`.java` files together. The package declaration still determines the import.
-Your build chooses the archive name and where to publish it.
+With `output source` on the `java` target, Kio omits `pom.xml` and writes
+the four files directly under `out/java/greeter/`. Add `out/java` to your
+build's Java source roots and compile the files together. The Java import
+stays `greeter.Greeter`. Your build chooses the archive name and where to
+publish it.
+
+Maven's default scan skips directories such as `CVS` and `_darcs`. If your
+package name contains one of these components, use Kio's generated Maven
+project or pass the four source files directly to `javac`.
 
 ## Loading the package
 
-A Java host brings the package online in three steps.
-
 ### 1. Compile the generated source
 
+If you already built the JAR with Maven, put it on your classpath and
+skip to step 2. To compile the same sources with `javac`, use the path
+below for the default package layout. For `output source`, use
+`out/java/greeter/*.java` instead.
+
 ```sh
-javac -parameters out/java/greeter/*.java
+javac -parameters -d classes out/java/src/main/java/greeter/*.java
 ```
 
 The Maven build and the direct `-parameters` option preserve callable parameter
@@ -179,7 +204,7 @@ For `contacts.pkg.kio`, copy the [build target example](#the-build-target),
 change `pkg greeter;` to `pkg contacts;` and replace the bridge with
 `bridge { contacts }`.
 Run `kio build java`. Save the Java program below as `Host.java` and
-compile it with `javac -parameters -d . out/java/contacts/*.java Host.java`.
+compile it with `javac -parameters -d . out/java/src/main/java/contacts/*.java Host.java`.
 Run it with `java Host`.
 
 <!-- contacts-source -->
@@ -298,15 +323,15 @@ bridge {
 <!--kio {harness=greeter_java_main file placeholder="__SNIPPET__"}
 mod greeter/main;
 
-import greeter {type String; fn print}
+import greeter {fn print}
 
 __SNIPPET__
 -->
 
-```kio {@greeter_java_main placeholder={"mod greeter/main;":"","import greeter {type String; fn print}":""}}
+```kio {@greeter_java_main placeholder={"mod greeter/main;":"","import greeter {fn print}":""}}
 mod greeter/main;
 
-import greeter {type String; fn print}
+import greeter {fn print}
 
 pub fn main() { print("hello from kio\n") }
 ```
@@ -341,7 +366,8 @@ public final class Main {
 ```
 
 ```sh
-javac -parameters -d classes out/java/greeter/*.java Main.java
+kio build java
+javac -parameters -d classes out/java/src/main/java/greeter/*.java Main.java
 java -cp classes Main
 ```
 

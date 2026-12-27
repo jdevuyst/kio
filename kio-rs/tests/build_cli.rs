@@ -2504,6 +2504,36 @@ fn source_output_preserves_all_non_packaging_files_and_switches_in_place() {
             for file in manifests {
                 assert!(expected.remove(Path::new(file)).is_some(), "{label} {file}");
             }
+            for (packaged, loose, files) in [
+                (
+                    "swift/Sources/App",
+                    "swift",
+                    &[
+                        "API.swift",
+                        "HostRequirements.swift",
+                        "Values.swift",
+                        "Implementation.swift",
+                        "KioRuntime.swift",
+                    ][..],
+                ),
+                (
+                    "java/src/main/java/app",
+                    "java/app",
+                    &["App.java", "AppHost.java", "Shapes.java", "KioRuntime.java"][..],
+                ),
+            ] {
+                for file in files {
+                    let path = Path::new(packaged).join(file);
+                    let bytes = expected
+                        .remove(&path)
+                        .unwrap_or_else(|| panic!("{label} missing {path:?}"));
+                    assert!(
+                        expected
+                            .insert(Path::new(loose).join(file), bytes)
+                            .is_none()
+                    );
+                }
+            }
             for (field, visibility) in [
                 ("exposed-modules: ", "public"),
                 ("other-modules: ", "private"),

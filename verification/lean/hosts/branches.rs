@@ -583,7 +583,12 @@ fn observe(w: &Workspace<'_>, files: &Files, n: usize) -> Result<Vec<(&'static s
     }
     rows.push((
         "swift",
-        swift(e.swift_api, e.swift, files.get("swift/Values.swift"), n)?,
+        swift(
+            e.swift_api,
+            e.swift,
+            files.get("swift/Sources/Probe/Values.swift"),
+            n,
+        )?,
     ));
     rows.push(("haskell", haskell(e.core, e.api, n)?));
     Ok(rows)
@@ -665,7 +670,7 @@ const EXPORT_CONTROLS: &[(&str, &str, &str)] = &[
         "let __pkg = self.clone(); panic!(\"bypassed\"); { let __pkg",
     ),
     (
-        "swift/Implementation.swift",
+        "swift/Sources/Probe/Implementation.swift",
         "return __kioChecked(Self.__kioRecipe_api_0(),",
         "return 0\n\t\treturn __kioChecked(Self.__kioRecipe_api_0(),",
     ),
@@ -680,7 +685,7 @@ const EXPORT_CONTROLS: &[(&str, &str, &str)] = &[
         "\"stages\":[",
     ),
     (
-        "java/probe/Probe.java",
+        "java/src/main/java/probe/Probe.java",
         "\\\"stages\\\":[{\\\"kind\\\":\\\"type\\\"},",
         "\\\"stages\\\":[",
     ),
@@ -700,22 +705,22 @@ const EXPORT_CONTROLS: &[(&str, &str, &str)] = &[
         "panic!(\"bypassed\"); let __kio_pkg = crate::__kio_from_shared(",
     ),
     (
-        "swift/Implementation.swift",
+        "swift/Sources/Probe/Implementation.swift",
         "return __kioChecked(__kioChecked({",
         "fatalError()\n\t\treturn __kioChecked(__kioChecked({",
     ),
     (
-        "swift/Implementation.swift",
+        "swift/Sources/Probe/Implementation.swift",
         "return __kioChecked(__kioChecked({",
         "fatalError()\nreturn __kioChecked(__kioChecked({",
     ),
     (
-        "swift/Implementation.swift",
+        "swift/Sources/Probe/Implementation.swift",
         "__kioSumType(__kioType0, __kioType3); return __kioType4 }(),",
         "__kioSumType(__kioType0, __kioType3); return __kioType3 }(),",
     ),
     (
-        "swift/Implementation.swift",
+        "swift/Sources/Probe/Implementation.swift",
         "__kioFunctionType(__kioType0, __kioType1); return __kioType2 }() }",
         "__kioProductType(__kioType0, __kioType1); return __kioType2 }() }",
     ),
@@ -757,18 +762,22 @@ const EXPORT_CONTROLS: &[(&str, &str, &str)] = &[
         "\"kind\":\"value\",\"slots\":[3,3,9,12]",
     ),
     (
-        "java/probe/Probe.java",
+        "java/src/main/java/probe/Probe.java",
         "\\\"domain\\\":17",
         "\\\"domain\\\":7",
     ),
-    ("java/probe/Probe.java", " A choose(", " A other("),
     (
-        "java/probe/Probe.java",
+        "java/src/main/java/probe/Probe.java",
+        " A choose(",
+        " A other(",
+    ),
+    (
+        "java/src/main/java/probe/Probe.java",
         "KioRuntime.<A>boundaryValue(",
         "KioRuntime.<Object>boundaryValue(",
     ),
     (
-        "java/probe/Probe.java",
+        "java/src/main/java/probe/Probe.java",
         "call(input, h1, h2",
         "call(input, h2, h2",
     ),
@@ -788,12 +797,12 @@ const EXPORT_CONTROLS: &[(&str, &str, &str)] = &[
     ("rust/src/lib.rs", "pub fn choose<", "pub fn other<"),
     ("rust-shared/src/lib.rs", "pub fn choose<", "pub fn other<"),
     (
-        "swift/API.swift",
+        "swift/Sources/Probe/API.swift",
         "public func choose<",
         "public func other<",
     ),
     (
-        "swift/Values.swift",
+        "swift/Sources/Probe/Values.swift",
         "ChooseInput<T0> = Probe::Sum",
         "ChooseInput<T0> = Probe::Product",
     ),
@@ -802,8 +811,16 @@ const EXPORT_CONTROLS: &[(&str, &str, &str)] = &[
         "choose = Core.export__api__choose",
         "choose = Core.export__api__other",
     ),
-    ("swift/API.swift", "(input, h1, h2,", "(input, h2, h1,"),
-    ("swift/Implementation.swift", "((h1 as ", "((h2 as "),
+    (
+        "swift/Sources/Probe/API.swift",
+        "(input, h1, h2,",
+        "(input, h2, h1,",
+    ),
+    (
+        "swift/Sources/Probe/Implementation.swift",
+        "((h1 as ",
+        "((h2 as ",
+    ),
     (
         "haskell/Probe/Internal/Core.hs",
         "in __hs `seq` ((Left __hs))",

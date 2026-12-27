@@ -1726,6 +1726,19 @@ their role when emitting them. Use the same visibility data to generate
 both the packaged interface and the source layout. Validate explicit names
 in both modes and apply path and installation checks to the files in use.
 
+Start with the host's conventional project layout. The package root can
+also serve as a source root when ordinary discovery selects the intended
+files. If a common source glob picks up a manifest or build script, prefer
+a separate source root. Check whether a configurable name can place
+sources under a directory the host skips or uses for tests, resources
+or build output. Account for enclosing projects that also scan the generated tree.
+Explain departures from native defaults.
+
+Before moving a path, check
+[host compatibility](../../specs/backends/README.md#host-api-stability) in
+each output mode. Trace the old path through manifests, client builds,
+runners, caches, examples and snippet checks.
+
 Exercise both compilers, formatter round trips, completion, invalid values,
 signature replay, `build --check` and a package → source → package rebuild
 with and without caches. Compare all retained files. Use a host-owned build

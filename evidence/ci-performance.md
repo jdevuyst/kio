@@ -90,7 +90,7 @@ applies only to this Java workload.
 On ARM64 macOS with Temurin 21.0.13.1, generate 250 programs with
 `kio-gen` seed 192. Build the Java targets of `prog_000097` and
 `prog_000227`. For each program, compile the sorted Java sources in
-`out/java/prog/` to a fresh directory with `javac -d DIR`. Compare
+`out/java/src/main/java/prog/` to a fresh directory with `javac -d DIR`. Compare
 the default invocation (A) with `javac -J-XX:+UseSerialGC -d DIR` (B).
 Run ABBA twice, recording elapsed time and maximum resident set size
 with `/usr/bin/time -l`. Compare the relative paths and SHA-256 hashes of

@@ -200,8 +200,8 @@ impl Files {
             "python/src/probe/__init__.pyi",
             "python/src/probe/_kio_stub_0000.pyi",
             "java/pom.xml",
-            "java/probe/Probe.java",
-            "java/probe/KioRuntime.java",
+            "java/src/main/java/probe/Probe.java",
+            "java/src/main/java/probe/KioRuntime.java",
             "haskell/probe.cabal",
             "haskell/Probe.hs",
             "haskell/Probe/Interface.hs",
@@ -211,11 +211,11 @@ impl Files {
             "go/go.mod",
             "go/pkg.go",
             "swift/Package.swift",
-            "swift/API.swift",
-            "swift/HostRequirements.swift",
-            "swift/Values.swift",
-            "swift/Implementation.swift",
-            "swift/KioRuntime.swift",
+            "swift/Sources/Probe/API.swift",
+            "swift/Sources/Probe/HostRequirements.swift",
+            "swift/Sources/Probe/Values.swift",
+            "swift/Sources/Probe/Implementation.swift",
+            "swift/Sources/Probe/KioRuntime.swift",
             "rust/Cargo.toml",
             "rust/src/lib.rs",
             "rust-shared/Cargo.toml",
@@ -436,15 +436,16 @@ pub(super) fn entries<'a>(
     methods(decl, r"^    (\w+):", names, "ts")?;
     let (py, stub) = wire::python_entry(w, files, names)?;
     let pom = files.get("java/pom.xml");
-    one::<0>(
-        pom,
-        r"<sourceDirectory>\$\{project.basedir\}</sourceDirectory>",
-    )?;
     require(
-        one(pom, r"<include>([^<]+)</include>")? == ["probe/**/*.java"],
+        !pom.contains("<sourceDirectory>") && !pom.contains("<compileSourceRoot>"),
         "java sources",
     )?;
-    let source = files.get("java/probe/Probe.java");
+    require(
+        one(pom, r"<include>([^<]+)</include>")? == ["**/*.class"]
+            && one(pom, r"<addDefaultExcludes>([^<]+)</addDefaultExcludes>")? == ["false"],
+        "java classes",
+    )?;
+    let source = files.get("java/src/main/java/probe/Probe.java");
     for pattern in [
         r"^package probe;$",
         r"^public final class Probe \{$",
@@ -463,7 +464,11 @@ pub(super) fn entries<'a>(
         ]],
     )?;
     methods(source, r"^    public .*?\b(\w+)\(", names, "java")?;
-    let java = java_ir(w, source, files.get("java/probe/KioRuntime.java"))?;
+    let java = java_ir(
+        w,
+        source,
+        files.get("java/src/main/java/probe/KioRuntime.java"),
+    )?;
     same_names(
         java.functions.keys().map(String::as_str),
         names,
@@ -502,11 +507,9 @@ pub(super) fn entries<'a>(
         manifest,
         r#"\.library\(name: "Probe", targets: \["Probe"\]\)"#,
     )?;
-    let [list] = one(
-        manifest,
-        r#"\.target\(name: "Probe", path: "\.", sources: (\[.*\])\)"#,
-    )?;
+    let [list] = one(manifest, r#"\.target\(name: "Probe", sources: (\[.*\])\)"#)?;
     let sources: Vec<String> = serde_json::from_str(list)?;
+    require(sources.len() == 5, "swift source")?;
     for file in [
         "API.swift",
         "HostRequirements.swift",
@@ -519,8 +522,8 @@ pub(super) fn entries<'a>(
             "swift source",
         )?;
     }
-    let swift_api = files.get("swift/API.swift");
-    let swift = files.get("swift/Implementation.swift");
+    let swift_api = files.get("swift/Sources/Probe/API.swift");
+    let swift = files.get("swift/Sources/Probe/Implementation.swift");
     one::<0>(swift_api, r"^\s*public let api: Api$")?;
     methods(swift_api, r"^\t\tpublic func (\w+)", names, "swift")?;
     construction(

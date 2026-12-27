@@ -46,25 +46,33 @@ bridge {
 }
 ```
 
-Run `kio build swift` and open `API.swift` to find the factory and the
-functions your app can call. `HostRequirements.swift` shows what your app must
-provide. Implement those protocols in your own target. Kio rewrites the
-generated files when you rebuild.
+Run `kio build swift`. In Xcode, add `out/swift/` as a local package
+dependency and link the `Greeter` product to your app target. Select the
+directory that contains `Package.swift`. If you also want to see the Kio
+files in Xcode, add `greeter.pkg.kio` and `src/` as a separate group.
+Leave `out/` outside folders that Xcode automatically adds to your app
+target. If you already added the generated Swift files to the target's
+Compile Sources list, remove those entries when you link the package.
 
 ```text
 out/swift/
-├── Package.swift           // SwiftPM library product and source list
-├── API.swift               // Greeter.create(host:) and exported functions
-├── HostRequirements.swift  // GreeterHost and its providers
-├── Values.swift            // arguments, results and their Swift operations
-├── Implementation.swift    // internal code for the exported functions
-└── KioRuntime.swift        // internal support shared by those functions
+├── Package.swift               // SwiftPM manifest
+└── Sources/Greeter/
+    ├── API.swift               // Greeter.create(host:) and exported functions
+    ├── HostRequirements.swift  // GreeterHost and its providers
+    ├── Values.swift            // arguments and results
+    ├── Implementation.swift    // internal code for the exported functions
+    └── KioRuntime.swift        // internal support shared by those functions
 ```
 
-Compile all five sources together as one module. You can ignore
-`Implementation.swift` and `KioRuntime.swift` when writing the app.
-With a source list in your own build, update it to match these filenames
-when regenerating a package from an earlier release.
+Open `API.swift` to see what your app can call. `HostRequirements.swift`
+shows what your app must provide. Implement those protocols in your app
+target. Kio rewrites the generated files when you rebuild.
+
+If your build names the source files individually, update their paths to
+`out/swift/Sources/Greeter/`. The directory follows the module name. If
+the name exceeds 255 bytes or is a reserved Windows device name, look
+directly in `out/swift/Sources/` instead.
 
 The module's **name is the package's namespace**. For `greeter` the
 module is `Greeter`, the handle type is `Greeter.Package`, the host protocol
@@ -109,8 +117,9 @@ directory names or use distinct symlink names.
 
 ### Building the sources yourself
 
-Add `output source` to the `swift` target to omit `Package.swift`.
-Compile the generated Swift files together as their own module. For example,
+If your build defines its own Swift target, add `output source` to the
+Kio target. Kio then writes the five files directly into `out/swift/`
+and omits `Package.swift`. Compile them together as one module. For example,
 with `naming { module "BillingAPI" }`, give that target the name `BillingAPI`
 in your build and use `import BillingAPI` in the application.
 
@@ -230,7 +239,7 @@ a closure that captures the instance, break that cycle in your app.
 ### 4. Invoke exports
 
 ```swift
-pkg.greeter.main.main()
+_ = pkg.greeter.main.main()
 ```
 
 The `Greeter` handle's **export-namespace tree** uses word-cased module
@@ -588,18 +597,20 @@ struct MyHost: GreeterHost {
 }
 
 let pkg = Greeter.create(host: MyHost())
-pkg.greeter.main.main()
+_ = pkg.greeter.main.main()
 ```
 
-Compile the generated source as a static library and module, then link the
-host against it. The module name must match the marker in `API.swift`:
+To use `swiftc` with the default package layout, compile the files in
+`Sources/Greeter/` together. SwiftPM reads `Package.swift` to configure
+the build. Passing it to `swiftc` alongside the library sources causes a
+`no such module 'PackageDescription'` error. Use the module name from
+the first line of `API.swift` when building the library.
 
 ```sh
 mkdir -p out/swift-host
 swiftc -emit-library -static -emit-module -module-name Greeter \
   -emit-module-path out/swift-host/Greeter.swiftmodule \
-  out/swift/API.swift out/swift/HostRequirements.swift out/swift/Values.swift \
-  out/swift/Implementation.swift out/swift/KioRuntime.swift -o out/swift-host/libGreeter.a
+  out/swift/Sources/Greeter/*.swift -o out/swift-host/libGreeter.a
 swiftc -I out/swift-host -L out/swift-host -lGreeter \
   main.swift -o out/swift-host/host
 ./out/swift-host/host

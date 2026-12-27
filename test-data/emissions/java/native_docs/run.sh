@@ -9,7 +9,7 @@ cd "$scratch/workdir"
   '" big.Int.\rCR-DOC remains commentary."'
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 
-javadoc -quiet -Xdoclint:all,-missing -d "$scratch/docs" out/java/native_docs/*.java >"$scratch/javadoc.log" 2>&1 || {
+javadoc -quiet -Xdoclint:all,-missing -d "$scratch/docs" out/java/src/main/java/native_docs/*.java >"$scratch/javadoc.log" 2>&1 || {
   cat "$scratch/javadoc.log" >&2
   exit 1
 }

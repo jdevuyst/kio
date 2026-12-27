@@ -6,5 +6,5 @@ cp host/Host.java "$scratch/Host.java"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 mkdir classes
-javac -J-Djava.io.tmpdir="$scratch" -d classes out/java/contacts/*.java Host.java
+javac -J-Djava.io.tmpdir="$scratch" -d classes out/java/src/main/java/contacts/*.java Host.java
 java -Djava.io.tmpdir="$scratch" -cp classes Host

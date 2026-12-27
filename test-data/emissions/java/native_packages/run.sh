@@ -11,7 +11,7 @@ separator=:
 case "$scratch" in
   [A-Za-z]:*) separator=';' ;;
 esac
-classpath="out/java/target/alpha-0.0.0.jar${separator}other/out/java/.kio-maven/beta-api-0.0.0.jar"
+classpath="out/java/target/alpha-0.0.0.jar${separator}other/out/java/target/beta-api-0.0.0.jar"
 javac --release 21 -cp "$classpath" -d "$scratch/host" "$scratch/host/Main.java"
 java -cp "${classpath}${separator}$scratch/host" Main >"$scratch/direct.log"
 java -cp "${classpath}${separator}$scratch/host/client/target/classes" Main >"$scratch/client.log"

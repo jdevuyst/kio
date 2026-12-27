@@ -8,5 +8,5 @@ scratch=$PWD
 )
 
 mkdir classes
-javac -d classes workdir/out/java/probe/*.java host/Driver.java
+javac -d classes workdir/out/java/src/main/java/probe/*.java host/Driver.java
 java -cp classes Driver

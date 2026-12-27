@@ -110,7 +110,7 @@ impl Client<'_> {
     fn javac(&self, dir: &Path, package: &str, name: &str, text: &str) -> Result<()> {
         let source = format!("{name}.java");
         write(dir, &source, text)?;
-        let folder = dir.join("out/java").join(package);
+        let folder = dir.join("out/java/src/main/java").join(package);
         let mut files = fs::read_dir(&folder)
             .map_err(|e| format!("{}: {e}", folder.display()))?
             .map(|e| e.map(|f| f.path()))
@@ -182,29 +182,25 @@ impl Client<'_> {
     }
 
     pub(super) fn swift(&self, page: &Page, dir: &Path) -> Result<()> {
-        let source = read(&dir.join("out/swift/API.swift"))?;
-        let module = source
-            .lines()
-            .next()
-            .and_then(|l| l.strip_prefix("// kio-swift-module:"))
-            .map(str::trim)
-            .filter(|m| !m.is_empty() && m.chars().all(|c| c.is_alphanumeric() || c == '_'))
-            .ok_or("missing Swift module header")?;
+        let source = read(&dir.join("out/swift/Sources/Greeter/API.swift"))?;
+        if source.lines().next() != Some("// kio-swift-module: Greeter") {
+            return Err("expected the Greeter module header in API.swift".into());
+        }
         self.compile(
             dir,
             &[
                 "-emit-module",
                 "-module-name",
-                module,
+                "Greeter",
                 "-emit-module-path",
-                &format!("{module}.swiftmodule"),
+                "Greeter.swiftmodule",
                 "-module-cache-path",
                 "mc",
-                "out/swift/API.swift",
-                "out/swift/HostRequirements.swift",
-                "out/swift/Values.swift",
-                "out/swift/Implementation.swift",
-                "out/swift/KioRuntime.swift",
+                "out/swift/Sources/Greeter/API.swift",
+                "out/swift/Sources/Greeter/HostRequirements.swift",
+                "out/swift/Sources/Greeter/Values.swift",
+                "out/swift/Sources/Greeter/Implementation.swift",
+                "out/swift/Sources/Greeter/KioRuntime.swift",
             ],
         )?;
         let test = |text: &str| {

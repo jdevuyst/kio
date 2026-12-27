@@ -2,11 +2,10 @@
 //! directory, builds the emitted Swift package as a module plus a
 //! synthesized host driver that imports it, and reports the exit code.
 //!
-//! The package layout the emitter produces (see `specs/backends/swift.md`
-//! § Output layout) is a flat directory of `API.swift`, `HostRequirements.swift`,
-//! `Values.swift`, `Implementation.swift`, `KioRuntime.swift`. The runner
+//! The five module sources live under `Sources` in a SwiftPM package
+//! or directly in the output directory for `output source`. The runner
 //! synthesizes a `main.swift` driver and compiles in **two `swiftc`
-//! steps**, the way a real host builds against a kio package: the emitted
+//! steps**, the way a real host builds against a Kio package: the emitted
 //! files into the package module `<Ns>` (a `.swiftmodule` + a static
 //! `lib<Ns>.a`), then the driver — `import <Ns>` and static-linked
 //! against it — into one statically-linked binary. That shape is
@@ -164,26 +163,19 @@ fn run_coexist(
             "-o".into(),
             format!("lib{module}.a"),
         ];
-        let entries = fs::read_dir(dir).map_err(|e| format!("reading {}: {e}", dir.display()))?;
-        let mut found = 0usize;
-        for entry in entries {
-            let path = entry.map_err(|e| e.to_string())?.path();
-            if path.extension().is_some_and(|x| x == "swift")
-                && path.file_name().is_none_or(|name| name != "Package.swift")
-            {
-                let input = fs::metadata(&path)
-                    .map(|metadata| {
-                        compiler_admission::NativeCompileInput::from_lengths([metadata.len()])
-                    })
-                    .unwrap_or_else(|_| compiler_admission::NativeCompileInput::unknown());
-                module_input = module_input.including(input);
-                linked_input = linked_input.including(input);
-                args.push(path.display().to_string());
-                found += 1;
-            }
-        }
-        if found == 0 {
-            return Err(format!("no .swift files in {}", dir.display()));
+        let sources = swift_source_dir(dir, module)?;
+        let sources = std::path::absolute(&sources)
+            .map_err(|e| format!("resolving {}: {e}", sources.display()))?;
+        for file in MODULE_SOURCES {
+            let path = sources.join(file);
+            let input = fs::metadata(&path)
+                .map(|metadata| {
+                    compiler_admission::NativeCompileInput::from_lengths([metadata.len()])
+                })
+                .unwrap_or_else(|_| compiler_admission::NativeCompileInput::unknown());
+            module_input = module_input.including(input);
+            linked_input = linked_input.including(input);
+            args.push(path.display().to_string());
         }
         swiftc(&args, module_input)?;
     }
@@ -238,9 +230,7 @@ Compile and run the Swift module emitted by `kio build swift` and report
 the exit code.
 
 Arguments:
-  <output-dir>      Directory containing the emitted Swift package
-                    (`API.swift`, `HostRequirements.swift`, `Values.swift`,
-                    `Implementation.swift`, `KioRuntime.swift`) per
+  <output-dir>      Root of the SwiftPM package or source output per
                     `specs/backends/swift.md`.
 
 Environment:
@@ -518,7 +508,7 @@ impl TestRunner for SwiftRunner {
         // into the package module; `main.swift` imports it (§ two-step
         // build in [`swift_cache`]).
         let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-        collect_swift_files(output_dir, &mut files)?;
+        collect_swift_files(output_dir, module, &mut files)?;
         files.push((PathBuf::from("main.swift"), driver.into_bytes()));
         files.sort_by(|a, b| a.0.cmp(&b.0));
 
@@ -576,26 +566,41 @@ impl TestRunner for SwiftRunner {
     }
 }
 
-/// Collect the emitted Swift package's `*.swift` files into `files`, each
-/// at its bare filename (the tree is flat). The runner reads them only
-/// as opaque bytes to compile — never to discover the host API.
-fn collect_swift_files(src: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) -> Result<(), String> {
-    let entries = fs::read_dir(src).map_err(|e| format!("reading {}: {e}", src.display()))?;
-    let mut count = 0usize;
-    for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path();
-        if path.extension().is_some_and(|x| x == "swift")
-            && path.file_name().is_none_or(|name| name != "Package.swift")
-        {
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            let bytes = fs::read(&path).map_err(|e| format!("reading {}: {e}", path.display()))?;
-            files.push((PathBuf::from(name), bytes));
-            count += 1;
-        }
+const MODULE_SOURCES: [&str; 5] = [
+    "API.swift",
+    "HostRequirements.swift",
+    "Implementation.swift",
+    "KioRuntime.swift",
+    "Values.swift",
+];
+
+fn swift_source_dir(root: &Path, module: &str) -> Result<PathBuf, String> {
+    let manifest = root.join("Package.swift");
+    if !manifest
+        .try_exists()
+        .map_err(|e| format!("checking {}: {e}", manifest.display()))?
+    {
+        return Ok(root.to_owned());
     }
-    if count == 0 {
-        return Err(format!("no .swift files in {}", src.display()));
+    let sources = root.join("Sources");
+    if artifact_identity::windows_device_stem(module) || module.len() > 255 {
+        return Ok(sources);
+    }
+    Ok(sources.join(module))
+}
+
+/// Stage both layouts at the same bare filenames read by `swiftc`, so
+/// identical compiler inputs share a binary cache entry.
+fn collect_swift_files(
+    root: &Path,
+    module: &str,
+    files: &mut Vec<(PathBuf, Vec<u8>)>,
+) -> Result<(), String> {
+    let sources = swift_source_dir(root, module)?;
+    for file in MODULE_SOURCES {
+        let path = sources.join(file);
+        let bytes = fs::read(&path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+        files.push((PathBuf::from(file), bytes));
     }
     Ok(())
 }
@@ -2732,16 +2737,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn swiftpm_manifest_is_not_compiled_as_a_module_source() {
+    fn swiftpm_build_stages_only_the_selected_modules_sources() {
         let fixture = tempfile::tempdir().unwrap();
-        fs::write(fixture.path().join("API.swift"), "module source").unwrap();
-        fs::write(fixture.path().join("Package.swift"), "manifest").unwrap();
+        let root = fixture.path();
+        let source = root.join("Sources/Billing");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(root.join("Package.swift"), "manifest").unwrap();
+        fs::write(root.join("API.swift"), "stale source").unwrap();
+        fs::create_dir(root.join("Sources/Other")).unwrap();
+        fs::write(root.join("Sources/Other/API.swift"), "other module").unwrap();
+        fs::write(source.join("Extra.swift"), "unlisted source").unwrap();
+        let expected = [
+            "API.swift",
+            "HostRequirements.swift",
+            "Implementation.swift",
+            "KioRuntime.swift",
+            "Values.swift",
+        ]
+        .map(|file| {
+            fs::write(source.join(file), file).unwrap();
+            (PathBuf::from(file), file.as_bytes().to_vec())
+        });
         let mut files = Vec::new();
-        collect_swift_files(fixture.path(), &mut files).unwrap();
-        assert_eq!(
-            files,
-            vec![(PathBuf::from("API.swift"), b"module source".to_vec())]
-        );
+        collect_swift_files(root, "Billing", &mut files).unwrap();
+        files.sort();
+        assert_eq!(files, expected);
+        let mut flat = Vec::new();
+        collect_swift_files(&source, "Billing", &mut flat).unwrap();
+        flat.sort();
+        assert_eq!(flat, files);
+        let error = collect_swift_files(root, "Other", &mut Vec::new()).unwrap_err();
+        assert!(error.contains("HostRequirements.swift"), "{error}");
+    }
+
+    #[test]
+    fn swiftpm_source_dir_preserves_unrepresentable_module_names() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        fs::write(root.join("Package.swift"), "manifest").unwrap();
+        let sources = root.join("Sources");
+        for module in ["Con", "LPT1", &"A".repeat(256)] {
+            assert_eq!(swift_source_dir(root, module).unwrap(), sources);
+        }
+        for module in ["Con_", "LPT10", &"A".repeat(255)] {
+            assert_eq!(
+                swift_source_dir(root, module).unwrap(),
+                sources.join(module)
+            );
+        }
     }
 
     #[cfg(unix)]
@@ -2752,10 +2795,19 @@ mod tests {
             let fixture = tempfile::TempDir::new().unwrap();
             let a = fixture.path().join("a");
             let b = fixture.path().join("b");
-            for dir in [&a, &b] {
+            let first_sources = a.join("Sources/First");
+            for dir in [&first_sources, &b] {
                 fs::create_dir_all(dir).unwrap();
-                fs::write(dir.join("API.swift"), vec![b' '; bytes as usize]).unwrap();
+                for file in MODULE_SOURCES {
+                    let size = if file == "API.swift" {
+                        bytes as usize
+                    } else {
+                        0
+                    };
+                    fs::write(dir.join(file), vec![b' '; size]).unwrap();
+                }
             }
+            fs::write(a.join("Package.swift"), "manifest").unwrap();
             let observer = compiler_observer::admission_probe(fixture.path());
             let admission =
                 compiler_admission::CompilerAdmission::shared(fixture.path().join("schedule"), 4)

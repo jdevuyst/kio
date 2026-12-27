@@ -233,6 +233,16 @@ collision caused by name flattening or redundant branding, and any local
 build, checker override, or source-layout shortcut credited as installed
 or distributed evidence.
 
+Try ordinary file discovery from the documented roots in both
+[output modes](../../topics/emit.md#target-output-modes), even if the
+guide or runner lists files explicitly. Does a source glob pick up a manifest?
+Can an enclosing build or IDE add a dependency's sources to the
+application target? Try a name that puts sources in a directory the host
+skips or treats as tests, resources or build output, if possible.
+Inspect each target's inputs and the contents of the delivered package
+even when the client works. Check that the guide explains any exclusions
+the application developer must configure.
+
 For a reported native name restriction, follow the generated artifact through
 the lookup or loading step that exposes it. Check an ordinary conflicting
 example and a nearby valid name. Verify the proposed scope and diagnostic

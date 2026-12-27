@@ -10,7 +10,7 @@ cd "$scratch/workdir"
 check_host() {
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
   javac -J-Djava.io.tmpdir="$scratch/java-tmp" -Xlint:unchecked \
-    -d "$scratch/classes" out/java/names/*.java
+    -d "$scratch/classes" out/java/src/main/java/names/*.java
   javac -J-Djava.io.tmpdir="$scratch/java-tmp" -Xlint:all -Werror \
     -cp "$scratch/classes" -d "$scratch/classes" "$scratch/host/Driver.java"
   java -Djava.io.tmpdir="$scratch/java-tmp" -cp "$scratch/classes" Driver

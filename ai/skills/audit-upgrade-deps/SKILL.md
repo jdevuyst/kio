@@ -42,8 +42,8 @@ standalone proof suite and the launcher agree on the versions.
 
 Inspect generated native package descriptors for external build-tool
 requirements that tracked-manifest discovery cannot see. Verify the
-upgrade route and generated-package checks for Java's Maven compiler plugin
-and Python's setuptools requirement in
+upgrade route and generated-package checks for Java's Maven compiler and JAR
+plugins and Python's setuptools requirement in
 `kio-rs/src/cmd/build/native_package.rs`. Distinguish an emitted lower bound
 from an exact fixture pin. Report any uncovered emitted dependency.
 

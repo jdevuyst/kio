@@ -44,8 +44,9 @@ switches). The generated source uses only the Java standard library.
 
 ## Output layout
 
-Source mode omits `pom.xml`. The Java package hierarchy and source
-files stay in place. The host supplies the build and any archive coordinates.
+With `output source`, the Java source root is `<out>`. Kio writes the four
+Java files under `<out>/<package dirs>/` and omits `pom.xml`. The host
+supplies the build and any archive coordinates.
 
 The following layout describes the default [package mode](../package.md#per-target-keys).
 
@@ -61,7 +62,9 @@ build {
 }
 ```
 
-`kio build java` writes the Java package under `<out>/<package dirs>/`.
+`kio build java` writes the four source files under
+`<out>/src/main/java/<package dirs>/`. Each component of the Java
+package name contributes one directory below the Maven source root.
 The Java package name defaults to Kio `pkg`.
 Set `naming { package "com.acme.greeter" }` to choose a dotted chain of
 Java identifiers. No segment of an explicit package name may be a Java
@@ -111,10 +114,11 @@ After Java word casing, legal source parameter names take priority over
 escaped names. A keyword, a name that would hide a required qualifier or a
 duplicate takes a trailing underscore, repeated as needed. A parameter
 without a usable source spelling takes a collision-free positional name.
-The Maven source set includes the namespace directory only.
-If its first namespace segment is `target` ignoring ASCII case, Maven uses `.kio-maven/` as its
-build directory to keep `mvn clean` from deleting generated source; otherwise
-it uses the default `target/` directory.
+Maven builds the generated package as library code. The source files
+stay out of resource and test outputs. The JAR under `<out>/target/`
+contains the compiled package classes and archive metadata, with no
+Java source files. The same layout applies to package names such as
+`target`, `src.main.resources` and `com.CVS`.
 
 Each generated Java source declares its Java package. Choose distinct
 Maven coordinates to resolve dependencies and distinct Java packages when
@@ -127,7 +131,7 @@ A host that wants to call into the package performs three steps in order.
 ### 1. Compile the generated source
 
 ```sh
-javac -parameters out/java/greeter/*.java
+javac -parameters -d classes out/java/src/main/java/greeter/*.java
 ```
 
 Alternatively, `mvn -f out/java/pom.xml package` builds
@@ -755,7 +759,7 @@ public final class Main {
 ```
 
 ```sh
-javac -parameters -d classes out/java/greeter/*.java Main.java
+javac -parameters -d classes out/java/src/main/java/greeter/*.java Main.java
 java -cp classes Main
 ```
 

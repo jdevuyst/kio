@@ -9,17 +9,18 @@ cd "$scratch/workdir"
   '"\rCR-DOC remains commented.\u0000 NUL-DOC is visible.\ufeff BOM-DOC stays inert."'
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 
-"${KIO_CASE_TOOL:?}" docs markers swift out/swift \
+sources=out/swift/Sources/NativeDocs
+"${KIO_CASE_TOOL:?}" docs markers swift "$sources" \
   --once EXPORT-DOC FIRST-SAME-DOC SECOND-SAME-DOC HOST-FN-DOC HOST-TYPE-DOC HOST-GENERIC-DOC \
     NEWTYPE-DOC OPAQUE-DOC GENERIC-DOC EXISTENTIAL-DOC NATIVE-DOC CR-DOC NUL-DOC BOM-DOC \
   --forbid MODULE-DOC PRIVATE-DOC UNBRIDGED-DOC REPLACEMENT-DOC
-"${KIO_CASE_TOOL:?}" docs swift-source out/swift
+"${KIO_CASE_TOOL:?}" docs swift-source "$sources"
 mkdir -p "$scratch/symbols" "$scratch/module-cache"
 swiftc -emit-module -module-name NativeDocs \
   -module-cache-path "$scratch/module-cache" \
   -emit-module-path "$scratch/NativeDocs.swiftmodule" \
   -emit-symbol-graph -emit-symbol-graph-dir "$scratch/symbols" \
-  out/swift/API.swift out/swift/HostRequirements.swift out/swift/Values.swift out/swift/Implementation.swift out/swift/KioRuntime.swift
+  "$sources"/*.swift
 # shellcheck disable=SC2016 # The backticks around testapi are literal Swift documentation.
 "${KIO_CASE_TOOL:?}" docs swift-graph "$scratch/symbols/NativeDocs.symbols.json" '{
   "symbols": [
@@ -56,5 +57,5 @@ cp -R . "$scratch/plain"
   cd "$scratch/plain"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 )
-"${KIO_CASE_TOOL:?}" docs compare swift out/swift "$scratch/plain/out/swift"
+"${KIO_CASE_TOOL:?}" docs compare swift "$sources" "$scratch/plain/$sources"
 printf 'native swift docs verified\n'

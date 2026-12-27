@@ -21,6 +21,10 @@ languages the task needs. The Linux `kio-ci test run --profile=linux-ci` job nee
 languages even though each case executes one implementation. Do not choose an
 installed subset to evade requested coverage.
 
+On Apple silicon, check the [native prerequisites](../../../INSTALL.md#install-the-core-development-environment)
+for the Intel builds of ShellCheck and `wasm-pack`. Verify both tools in
+the selected environment before relying on the shell or website checks.
+
 For a new checkout, build `kio-ci` with `sh ci/bootstrap.sh` or the
 [PowerShell entry point](../../../INSTALL.md#build-the-ci-launcher-on-windows).
 Press Enter to leave tools unchanged after building the launcher. For

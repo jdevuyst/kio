@@ -10,7 +10,7 @@ cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 TMPDIR="$scratch/java-tmp" \
   javac -J-Djava.io.tmpdir="$scratch/java-tmp" -Xlint:all -Werror \
-    -d "$scratch/classes" out/java/grouped/*.java "$scratch/host/SourceGroups.java"
+    -d "$scratch/classes" out/java/src/main/java/grouped/*.java "$scratch/host/SourceGroups.java"
 TMPDIR="$scratch/java-tmp" \
   javac -J-Djava.io.tmpdir="$scratch/java-tmp" -Xlint:unchecked -XDrawDiagnostics \
     -cp "$scratch/classes" -d "$scratch/classes" "$scratch/host/UnsafeCast.java" \

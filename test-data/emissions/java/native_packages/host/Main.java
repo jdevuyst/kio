@@ -1,3 +1,6 @@
+import com.CVS.Alpha;
+import com.CVS.AlphaHost;
+
 public final class Main {
   private static void checkNames(Class<?> owner, String method) throws ReflectiveOperationException {
     var parameters = owner.getMethod(method, Object.class, Object.class).getParameters();
@@ -9,16 +12,16 @@ public final class Main {
 
   public static void main(String[] args) throws ReflectiveOperationException {
     StringBuilder events = new StringBuilder();
-    var alphaApi = alpha.Alpha.create(new alpha.AlphaHost() {
-      public alpha.AlphaHost.Api api() {
-        return new alpha.AlphaHost.Api() {
+    var alphaApi = Alpha.create(new AlphaHost() {
+      public AlphaHost.Api api() {
+        return new AlphaHost.Api() {
           public void first() { events.append("alpha:first;"); }
           public void second() { events.append("alpha:second;"); }
           public <T> T echo(T packet, T record) { return packet; }
         };
       }
     }).api;
-    checkNames(alpha.AlphaHost.Api.class, "echo");
+    checkNames(AlphaHost.Api.class, "echo");
     checkNames(alphaApi.getClass(), "echoed");
     var parameters = alphaApi.getClass().getMethod(
         "choose", Object.class, Object.class, Object.class, Object.class, Object.class).getParameters();

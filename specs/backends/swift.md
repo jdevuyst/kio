@@ -47,9 +47,9 @@ ownership annotations.
 
 ## Output layout
 
-Source mode omits `Package.swift`. The host compiles all the generated
-Swift files as a separate module with the selected module name. The host
-chooses how to distribute that module.
+Source mode writes the five Swift sources directly in the output directory
+and omits `Package.swift`. The host compiles them together as a separate
+module with the selected name and chooses how to distribute it.
 
 The following layout describes the default [package mode](../package.md#per-target-keys).
 
@@ -65,12 +65,15 @@ build {
 }
 ```
 
-`kio build swift` writes a self-contained Swift module as a flat
-directory under `out` (compiled as one module — the host `import`s it):
+`kio build swift` writes the SwiftPM manifest at `out/swift/Package.swift`.
+It declares one library product and one target. The target uses the module
+name, independently of the product name. Its explicit source list selects
+the five files in `out/swift/Sources/<Module>/`.
 
-- `Package.swift` declares the local SwiftPM library product and its target.
-  The target name is the Swift module name and its source list contains the
-  five Swift files below.
+For a module name that is a reserved Windows device name or exceeds 255
+bytes, Kio puts the files directly in `out/swift/Sources/` and sets the
+target path to `Sources` on every platform. The module name stays intact.
+
 - `API.swift` publishes the module-name marker on its first line. It gives
   the import, host protocol and factory for this package, followed by
   `<Ns>.create(host:)`, the handle class and the export namespaces with their
@@ -705,9 +708,9 @@ import app {fn print}
 pub fn main() { print("hello\n"[Str]) }
 ```
 
-`kio build swift` writes `Package.swift`, `API.swift`, `HostRequirements.swift`,
-`Values.swift`, `Implementation.swift` and `KioRuntime.swift` under `out/swift/`. The package name `greet`
-derives the module name `Greet`, published on `API.swift`'s first line as
+`kio build swift` writes `out/swift/Package.swift` and the five sources in
+`out/swift/Sources/Greet/`. The first line of `API.swift` gives the module
+name derived from `greet` as
 `// kio-swift-module: Greet`; the host builds the package under
 `-module-name Greet` and:
 

@@ -11,7 +11,7 @@ rm -rf "$scratch/workdir/out"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 )
 
-out="$scratch/workdir/out/swift"
+out="$scratch/workdir/out/swift/Sources/History"
 host_build="$scratch/host-build"
 mkdir -p "$host_build/.module-cache"
 swiftc \
@@ -24,7 +24,7 @@ swiftc \
   -emit-library \
   -static \
   -o "$host_build/libHistory.a" \
-  "$out"/API.swift "$out"/HostRequirements.swift "$out"/Values.swift "$out"/Implementation.swift "$out"/KioRuntime.swift
+  "$out"/*.swift
 swiftc -warnings-as-errors -module-cache-path "$host_build/.module-cache" \
   -I "$host_build" -L "$host_build" -lHistory "$scratch/host/current.swift" \
   -o "$host_build/current"

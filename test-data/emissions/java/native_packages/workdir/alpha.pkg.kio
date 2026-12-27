@@ -5,7 +5,7 @@ build {
     out "out/java/";
     baseline v21;
     naming {
-      package "alpha";
+      package "com.CVS";
     };
   };
 }

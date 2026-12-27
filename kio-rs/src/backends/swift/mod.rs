@@ -1,15 +1,11 @@
 //! Swift backend — profile and lowering entry points.
 //!
-//! Consumes a `Package<Routed>` (post-recovery — see
-//! [`crate::pass::structural_recovery`]) and emits a self-contained Swift
-//! package directory per the contract in
-//! [`specs/backends/swift.md`](../../../../specs/backends/swift.md): a
-//! multi-file Swift module (`API.swift`, `HostRequirements.swift`, `Values.swift`,
-//! `Implementation.swift` and `KioRuntime.swift`) whose module name is the package's
-//! namespace (default derivation and the `namespace` key:
-//! [`crate::backends::namespace`]) — imposed at compile time via
-//! `-module-name` and published in the `API.swift` marker line, since
-//! Swift sources carry no module declaration — and which exposes `<Ns>.create(host:)` and `<Ns>.Package<H>`.
+//! The lowering produces one module's [source files](SwiftPackage::into_files).
+//! The build writer arranges them for SwiftPM or for direct compilation
+//! according to the [Swift contract](../../../../specs/backends/swift.md#output-layout).
+//! The module name defaults to the [package namespace](crate::backends::namespace).
+//! A target can set it with `naming { module "Billing" }`. Swift sources carry
+//! no module declaration, so `API.swift` records the name for `-module-name`.
 //!
 //! Swift's execution interfaces are **erased**: canonical native values flow
 //! inside `Any`. Private witnesses retain the types selected at each lexical

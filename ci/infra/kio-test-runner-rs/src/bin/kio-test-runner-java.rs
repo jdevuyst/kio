@@ -2,13 +2,12 @@
 //! directory, compiles the emitted typed facade together with a
 //! synthesized typed driver and reports the exit code.
 //!
-//! The package layout the emitter produces (see `specs/backends/java.md`
-//! § Output layout) is a namespace directory holding `<Handle>.java`,
-//! `<Handle>Host.java`, `Shapes.java`, and `KioRuntime.java`. The corpus
-//! harness supplies the artifact namespace independently of emitted
-//! source; the runner derives the handle from that namespace, drops a
-//! `Driver.java` beside the copied tree in a temp build dir, and runs
-//! `javac` + `java`.
+//! The Java package directory is relative to `src/main/java` for Maven
+//! or the output root for `output source`. The corpus harness supplies
+//! the Java namespace and Kio package name independently of emitted
+//! source. The runner derives the handle from the Kio package name,
+//! places `Driver.java` beside the copied package tree in a temporary
+//! build directory and runs `javac` and `java`.
 //!
 //! The protocol is the sole semantic authority: it supplies the exact host
 //! types and functions, their native fixtures and bodies, and the export
@@ -73,10 +72,9 @@ Usage: kio-test-runner-java --package-name <name> [options] <output-dir>
 Compile and run the Java package emitted by `kio build java`.
 
 Arguments:
-  <output-dir>   Directory containing the emitted namespace tree
-                 (`<ns>/<Handle>.java`, `<ns>/<Handle>Host.java`,
-                 `<ns>/Shapes.java`, `<ns>/KioRuntime.java`) per
-                 `specs/backends/java.md`.
+  <output-dir>   Directory containing the generated Maven project
+                 (sources under `src/main/java`) or the Java source
+                 tree itself for `output source`. See `specs/backends/java.md`.
 
 Environment:
   KIO_TEST_RUNNER_BUILD_CACHE_DIR
@@ -536,7 +534,11 @@ fn handle_name(package: &str) -> String {
 fn emitted_package(dir: &Path, identity: &ArtifactIdentity) -> Result<EmittedPackage, String> {
     let handle = handle_name(&identity.package_name);
     let ns_rel: PathBuf = identity.namespace.split('.').collect();
-    let ns_dir = dir.join(ns_rel);
+    let ns_dir = if dir.join("pom.xml").is_file() {
+        dir.join("src/main/java").join(ns_rel)
+    } else {
+        dir.join(ns_rel)
+    };
     let handle_file = ns_dir.join(format!("{handle}.java"));
     let host_iface = ns_dir.join(format!("{handle}Host.java"));
     if !handle_file.is_file() || !host_iface.is_file() {
@@ -2894,6 +2896,26 @@ fn temp_dir(label: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_selects_the_java_source_root_even_for_a_package_named_src_main_java() {
+        let root = temp_dir("source-root").unwrap();
+        let identity = ArtifactIdentity {
+            package_name: "library".into(),
+            namespace: "src.main.java".into(),
+        };
+        let direct = root.join("src/main/java");
+        let maven = direct.join("src/main/java");
+        for dir in [&direct, &maven] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("Library.java"), "").unwrap();
+            fs::write(dir.join("LibraryHost.java"), "").unwrap();
+        }
+        assert_eq!(emitted_package(&root, &identity).unwrap().ns_dir, direct);
+        fs::write(root.join("pom.xml"), "<project/>").unwrap();
+        assert_eq!(emitted_package(&root, &identity).unwrap().ns_dir, maven);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn java_driver_streams_use_utf8_independently_of_locale() {

@@ -2209,9 +2209,14 @@ fn java_backend(
     let prepare_ms = build_timing::elapsed_ms(prepare_start);
 
     let write_start = Instant::now();
+    let source_root = if native_name.is_some() {
+        target_dir.join("src/main/java")
+    } else {
+        target_dir.clone()
+    };
     let ns_dir = namespace_str
         .split('.')
-        .fold(target_dir.clone(), |dir, seg| dir.join(seg));
+        .fold(source_root, |dir, seg| dir.join(seg));
     io.create_dir(&ns_dir)?;
     let write = |name: &str, content: &str| -> Result<(), BackendError> {
         let path = ns_dir.join(name);
@@ -2367,23 +2372,22 @@ fn swift_backend(
     let emit_ms = build_timing::elapsed_ms(emit_start);
 
     let write_start = Instant::now();
-    let write = |rel: &str, content: &str| -> Result<(), BackendError> {
-        let path = target_dir.join(rel);
-        io.write(&target_dir, &path, content)
-    };
     let sources = swift_pkg.into_files();
-    for (path, content) in &sources {
-        write(path, content)?;
-    }
-    let baseline = BuildTarget::Swift
-        .resolve_baseline(target)
-        .map_err(BackendError::Build)?
-        .expect("Swift has a generation baseline");
-    if let Some(native_name) = native_name {
-        write(
-            "Package.swift",
-            &native_package::swift_manifest(&native_name, &ns, baseline, &sources),
-        )?;
+    let source_dir = if let Some(native_name) = native_name {
+        let baseline = BuildTarget::Swift
+            .resolve_baseline(target)
+            .map_err(BackendError::Build)?
+            .expect("Swift has a generation baseline");
+        let (dir, manifest) = native_package::swift_manifest(&native_name, &ns, baseline, &sources);
+        let dir = target_dir.join(dir);
+        io.create_dir(&dir)?;
+        io.write(&target_dir, &target_dir.join("Package.swift"), manifest)?;
+        dir
+    } else {
+        target_dir.clone()
+    };
+    for (name, content) in sources {
+        io.write(&target_dir, &source_dir.join(name), content)?;
     }
     let write_ms = build_timing::elapsed_ms(write_start);
 
@@ -4162,7 +4166,7 @@ pub fn unit() -> . { () }
 
     #[cfg(feature = "surface")]
     fn swift_artifacts(dir: &Path) -> (String, String, String, String) {
-        let out = dir.join("out/swift");
+        let out = dir.join("out/swift/Sources/App");
         (
             fs::read_to_string(out.join("HostRequirements.swift")).expect("read Swift host"),
             fs::read_to_string(out.join("API.swift")).expect("read Swift package"),

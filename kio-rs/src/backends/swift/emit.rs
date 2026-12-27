@@ -68,7 +68,7 @@ impl std::fmt::Display for EmitError {
 }
 
 /// Source sections for a single Swift module. Use [`Self::into_files`] to
-/// obtain complete sources and paths. Only `API.swift` carries the module
+/// obtain complete sources and their filenames. Only `API.swift` carries the module
 /// name marker used by direct source consumers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwiftPackage {

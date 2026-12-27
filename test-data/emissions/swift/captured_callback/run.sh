@@ -7,9 +7,9 @@ scratch=$PWD
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 )
 
-out=workdir/out/swift
+out=workdir/out/swift/Sources/Probe
 swiftc -Onone -parse-as-library -module-name Probe -module-cache-path .module-cache \
   -emit-module -emit-module-path Probe.swiftmodule -emit-library -static -o libProbe.a \
-  "$out"/API.swift "$out"/HostRequirements.swift "$out"/Values.swift "$out"/Implementation.swift "$out"/KioRuntime.swift
+  "$out"/*.swift
 swiftc -Onone -module-cache-path .module-cache -I . -L . -lProbe host/driver.swift -o driver
 ./driver

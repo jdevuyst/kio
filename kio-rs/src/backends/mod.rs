@@ -254,14 +254,11 @@ pub enum RuntimeSupport {
     /// The framework writes no fixed-path support file. The backend may emit
     /// helpers in a facade, inline them, or manage namespace-varying files.
     None,
-    /// The lowering ships a fixed host-language source file the
-    /// emitter writes alongside the package's main source files.
-    /// The relative path is the path under the emitted output
-    /// directory (Rust: `src/__kio_runtime.rs`). The file is not user-modifiable —
-    /// the emitter rewrites it on every build.
+    /// The lowering supplies a fixed source file alongside the generated code.
+    /// Kio rewrites it on every build.
     EmbeddedFile {
-        /// Relative path under the emitted output directory, e.g.
-        /// `src/__kio_runtime.rs`.
+        /// Path relative to the source tree returned by the lowering.
+        /// Native packaging can put that tree under a target directory.
         path: &'static str,
     },
 }
@@ -623,7 +620,7 @@ mod tests {
             RuntimeSupport::EmbeddedFile {
                 path: swift::RUNTIME_SUPPORT_FILE_PATH,
             },
-            "Swift ships a fixed runtime-support file at `KioRuntime.swift`",
+            "Swift ships `KioRuntime.swift` alongside the module sources",
         );
     }
 

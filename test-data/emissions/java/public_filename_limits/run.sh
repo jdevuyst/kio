@@ -6,14 +6,14 @@ mkdir -p "$scratch/classes"
 (
   cd "$scratch/workdir"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-  javac -J-Djava.io.tmpdir="$scratch" -d "$scratch/classes" out/java/limits/*.java
+  javac -J-Djava.io.tmpdir="$scratch" -d "$scratch/classes" out/java/src/main/java/limits/*.java
 )
 javac -J-Djava.io.tmpdir="$scratch" -cp "$scratch/classes" -d "$scratch/classes" "$scratch/host/Driver.java"
 java -Djava.io.tmpdir="$scratch" -cp "$scratch/classes" Driver
 (
   cd "$scratch/max-package"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-  javac -J-Djava.io.tmpdir="$scratch" -d "$scratch/classes" out/java/billing/*.java "$scratch/host/LongHandle.java"
+  javac -J-Djava.io.tmpdir="$scratch" -d "$scratch/classes" out/java/src/main/java/billing/*.java "$scratch/host/LongHandle.java"
   java -Djava.io.tmpdir="$scratch" -cp "$scratch/classes" LongHandle
 )
 if (

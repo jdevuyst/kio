@@ -42,6 +42,10 @@ or export the tree for browsing and searching with local tools. Run
   package file, pass every input filename to `check` or `test`.
   After changing a dependency's `rehost` or `retype` rules, run
   `kio dep remap` to apply them to the saved originals offline.
+- When embedding a package, follow the [host guide](docs/README.md#host-integrations)
+  for your language. Use the generated package as a dependency or compile
+  the sources yourself. For the latter, check which files belong to the
+  library before passing an entire directory to the compiler.
 - If the project commits generated files, consider `kio build --check` and
   `kio doc build --check` with the project's targets and site formats.
   Status `41` means the generated files differ. Review extra files before

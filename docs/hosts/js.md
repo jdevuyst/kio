@@ -343,15 +343,15 @@ bridge {
 <!--kio {harness=greeter_js_main file placeholder="__SNIPPET__"}
 mod greeter/main;
 
-import greeter {type String; fn print}
+import greeter {fn print}
 
 __SNIPPET__
 -->
 
-```kio {@greeter_js_main placeholder={"mod greeter/main;":"","import greeter {type String; fn print}":""}}
+```kio {@greeter_js_main placeholder={"mod greeter/main;":"","import greeter {fn print}":""}}
 mod greeter/main;
 
-import greeter {type String; fn print}
+import greeter {fn print}
 
 pub fn main() { print("hello from kio\n") }
 ```

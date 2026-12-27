@@ -85,9 +85,11 @@ owner, retaining side-by-side selection and configuration/default nonmutation.
 Review external build-tool requirements in generated native package
 descriptors. The canonical owner is `kio-rs/src/cmd/build/native_package.rs`.
 
-- Java's Maven compiler plugin has an exact emitted version. When a reason
-  calls for changing it, verify an emitted Java package with the selected
-  Maven and JDK, including its configured release.
+- Java pins both `maven-compiler-plugin` and `maven-jar-plugin`. Check the
+  client POM in `test-data/emissions/java/native_packages/host/client/`
+  separately. Run `emissions/java/native_packages` and
+  `emissions/java/maven_source_roots` with the selected Maven and JDK.
+  Verify the configured Java release and the contents of the resulting JARs.
 - Python emits a setuptools lower bound in `pyproject.toml` and uses its
   build hooks. Check upstream advisories and supported Python versions before
   changing the requirement. Check exact setuptools selections in Python

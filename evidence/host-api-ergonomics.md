@@ -22,7 +22,15 @@ The [Swift application](../test-data/emissions/swift/native_local_packages/host/
 imports `Alpha` and `Beta`. It calls `Alpha.create` and `Beta.create` and
 uses the same Swift type to supply both packages. The
 [SwiftPM manifest](../test-data/emissions/swift/native_local_packages/host/Package.swift)
-shows how those imports relate to the dependencies.
+selects the products `Alpha` and `BetaKit`. The second package uses a
+different name for its product while the app still imports `Beta`.
+
+The [Swift build](../test-data/emissions/swift/native_local_packages/run.sh)
+also passes `Sources/Alpha/*.swift` directly to `swiftc`. This selects the
+library sources and leaves `Package.swift` for SwiftPM. The
+[Java build](../test-data/emissions/java/maven_source_roots/run.sh) checks
+what Maven puts in the JAR when a Java package name such as
+`src.main.resources` resembles a build directory.
 
 The [JavaScript application](../test-data/emissions/js/native_local_packages/host/main.js)
 instead gives two imported `create` functions local names. Both applications

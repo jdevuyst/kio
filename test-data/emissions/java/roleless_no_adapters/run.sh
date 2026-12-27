@@ -6,7 +6,7 @@ cp host/*.java "$scratch/"
 cd "$scratch"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 mkdir classes
-javac -J-Djava.io.tmpdir="$scratch" -d classes out/java/app/*.java Driver.java
+javac -J-Djava.io.tmpdir="$scratch" -d classes out/java/src/main/java/app/*.java Driver.java
 for obsolete in ObsoletePlainFrom ObsoletePlainTo ObsoleteBoxFrom ObsoleteBoxTo; do
   if javac -J-Djava.io.tmpdir="$scratch" -cp classes -d classes "$obsolete.java" > "$scratch/obsolete.log" 2>&1; then
     printf '%s override still compiles\n' "$obsolete" >&2

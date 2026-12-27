@@ -9,6 +9,6 @@ cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 TMPDIR="$scratch/java-tmp" \
   javac -J-Djava.io.tmpdir="$scratch/java-tmp" \
-    -d "$scratch/classes" out/java/boolean_carrier/*.java "$scratch/host/Driver.java"
+    -d "$scratch/classes" out/java/src/main/java/boolean_carrier/*.java "$scratch/host/Driver.java"
 TMPDIR="$scratch/java-tmp" \
   java -Djava.io.tmpdir="$scratch/java-tmp" -cp "$scratch/classes" Driver

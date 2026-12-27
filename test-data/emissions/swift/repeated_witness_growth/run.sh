@@ -14,8 +14,8 @@ measure() {
     print "pub fn repeat[Item](value: Item) -> Item { " value " }"
   }' >>src/api.kio
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-  api=$(wc -c < "out/$KIO_TARGET/API.swift")
-  implementation=$(wc -c < "out/$KIO_TARGET/Implementation.swift")
+  api=$(wc -c < "out/$KIO_TARGET/Sources/WitnessGrowth/API.swift")
+  implementation=$(wc -c < "out/$KIO_TARGET/Sources/WitnessGrowth/Implementation.swift")
   size=$((api + implementation))
 }
 

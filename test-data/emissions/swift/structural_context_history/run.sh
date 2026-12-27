@@ -8,7 +8,7 @@ rm -rf "$scratch/workdir/out"
   cd "$scratch/workdir"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 )
-out="$scratch/workdir/out/swift"
+out="$scratch/workdir/out/swift/Sources/Collision"
 swiftc -module-name Collision -module-cache-path "$scratch/cache" \
   -emit-module -emit-module-path "$scratch/Collision.swiftmodule" \
   -emit-library -static -o "$scratch/libCollision.a" \

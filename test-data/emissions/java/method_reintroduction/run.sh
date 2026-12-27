@@ -8,9 +8,9 @@ cp app.sig.kio final.sig
 cp before.sig.kio app.sig.kio
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 mkdir classes
-javac -J-Djava.io.tmpdir="$scratch" -d classes out/java/app/*.java Before.java
+javac -J-Djava.io.tmpdir="$scratch" -d classes out/java/src/main/java/app/*.java Before.java
 java -Djava.io.tmpdir="$scratch" -cp classes Before
 cp final.sig app.sig.kio
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-javac -J-Djava.io.tmpdir="$scratch" -d classes out/java/app/*.java Driver.java
+javac -J-Djava.io.tmpdir="$scratch" -d classes out/java/src/main/java/app/*.java Driver.java
 java -Djava.io.tmpdir="$scratch" -cp classes Driver

@@ -12,7 +12,7 @@ rm -rf "$scratch/workdir/out"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 )
 
-out="$scratch/workdir/out/swift"
+out="$scratch/workdir/out/swift/Sources/Archive"
 host_build="$scratch/host-build"
 mkdir -p "$host_build/.module-cache"
 swiftc \
@@ -25,7 +25,7 @@ swiftc \
   -emit-library \
   -static \
   -o "$host_build/libArchive.a" \
-  "$out"/API.swift "$out"/HostRequirements.swift "$out"/Values.swift "$out"/Implementation.swift "$out"/KioRuntime.swift
+  "$out"/*.swift
 swiftc -typecheck -warnings-as-errors -module-cache-path "$host_build/.module-cache" \
   -I "$host_build" "$scratch/host/driver.swift"
 swiftc \

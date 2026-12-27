@@ -344,17 +344,25 @@ bridge {
 <!--kio {harness=greeter_python_main file placeholder="__SNIPPET__"}
 mod greeter/main;
 
-import greeter {type String; fn print}
+import greeter {fn print}
 
 __SNIPPET__
 -->
 
-```kio {@greeter_python_main placeholder={"mod greeter/main;":"","import greeter {type String; fn print}":""}}
+```kio {@greeter_python_main placeholder={"mod greeter/main;":"","import greeter {fn print}":""}}
 mod greeter/main;
 
-import greeter {type String; fn print}
+import greeter {fn print}
 
 pub fn main() { print("hello from kio\n") }
+```
+
+Build the package and install it in the virtual environment you’ll use to
+run the host.
+
+```sh
+kio build python
+python -m pip install ./out/python
 ```
 
 Python host:

@@ -5,6 +5,11 @@ scratch=$PWD
 (
   cd "$scratch/workdir"
   "${KIO_BIN:?}" build "${KIO_TARGET:?}"
+  # Only the target directory is compiler input. The manifest belongs to SwiftPM.
+  test -f out/swift/Package.swift
+  test -f out/swift/Sources/Alpha/API.swift
+  swiftc -typecheck -warnings-as-errors -module-name Alpha \
+    -module-cache-path "$scratch/module-cache" out/swift/Sources/Alpha/*.swift
 )
 (
   cd "$scratch/host/beta"

@@ -1,0 +1,12 @@
+pkg _darcs;
+
+build {
+  target java {
+    out "out/java/";
+    baseline v21;
+  };
+}
+
+bridge {
+  api;
+}

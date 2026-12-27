@@ -124,7 +124,7 @@ pub(in super::super) fn check_java_stages(w: &Workspace<'_>, bin: &Path) -> Resu
             .args(["build", "--no-cache"])
             .current_dir(&dir),
     )?;
-    let root = dir.join("out/probe");
+    let root = dir.join("out/src/main/java/probe");
     let java = java_ir(
         w,
         &read(root.join("Probe.java"))?,

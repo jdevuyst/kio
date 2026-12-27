@@ -13,7 +13,7 @@ cd "$scratch"
 TMPDIR="$scratch/java-tmp" \
   javac -J-Djava.io.tmpdir="$scratch/java-tmp" \
     -d "$scratch/classes" \
-    out/java/app/*.java \
+    out/java/src/main/java/app/*.java \
     "$scratch/host/RetainedHost.java"
 TMPDIR="$scratch/java-tmp" \
   java -Djava.io.tmpdir="$scratch/java-tmp" \

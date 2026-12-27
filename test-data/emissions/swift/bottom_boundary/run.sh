@@ -5,19 +5,19 @@ set -eu
 scratch=$PWD
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-out="$PWD/out/swift"
+out="$PWD/out/swift/Sources/Terminal"
 cd "$scratch/host/void_result"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
-void="$PWD/out/swift"
+void="$PWD/out/swift/Sources/VoidResult"
 cd "$scratch"
 mkdir host-build
 cd host-build
 swiftc -parse-as-library -warnings-as-errors -module-name VoidResult \
   -module-cache-path .module-cache -emit-module -emit-library -static -o libVoidResult.a \
-  "$void"/API.swift "$void"/HostRequirements.swift "$void"/Implementation.swift "$void"/KioRuntime.swift "$void"/Values.swift
+  "$void"/*.swift
 swiftc -parse-as-library -warnings-as-errors -module-name Terminal \
   -module-cache-path .module-cache -emit-module -emit-library -static -o libTerminal.a \
-  "$out"/API.swift "$out"/HostRequirements.swift "$out"/Implementation.swift "$out"/KioRuntime.swift "$out"/Values.swift
+  "$out"/*.swift
 swiftc -warnings-as-errors -module-cache-path .module-cache -I . -L . -lTerminal \
   "$scratch/host/main.swift" -o client
 if swiftc -typecheck -D SHIFTED -module-cache-path .module-cache -I . \

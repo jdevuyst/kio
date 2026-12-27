@@ -11,7 +11,7 @@ rm -rf "$scratch/workdir/out"
 cd "$scratch/workdir"
 "${KIO_BIN:?}" build "${KIO_TARGET:?}"
 
-out=out/swift
+out=out/swift/Sources/App
 
 grep -F '@available(*, deprecated, message: "Kio host type `api.Retired` is retained only for removed host declarations from contract v2")' \
   "$out/HostRequirements.swift" >/dev/null

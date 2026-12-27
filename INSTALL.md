@@ -204,6 +204,9 @@ The Linux dev container and its editor hooks use
 Node.js, TypeScript, Rust and the tools to build Kio, edit code and run
 focused checks. For example, try `ci/target/debug/kio-ci test run repo-lint`.
 
+On Apple silicon, both `--minimal` and `--core` need Rosetta to run
+the pinned Intel builds of ShellCheck and `wasm-pack`.
+
 On Intel Macs, allow extra time for the first `--minimal` or `--core`
 installation. The pinned release of the YAML linter `ryl` has no Intel Mac
 binary, so mise builds that release with the project's Rust toolchain.
@@ -403,10 +406,10 @@ the selected compiler and Cabal CLI. No `~/.ghcup/bin` profile edit is needed.
 
 ## Warm caches
 
-The dev container fetches Cargo and npm dependencies and builds the Rust
-test binaries. To repeat these steps in the container, run
+The dev container fetches Cargo and npm dependencies and builds `kio-ci`
+and the `kio` binary used by the editor. Cargo builds Rust test binaries
+when you first run their tests. To repeat setup inside the container, run
 `sh .devcontainer/on-create.sh` and `sh .devcontainer/update-content.sh`.
-For a local build you can skip this step.
 
 ## Build and check
 
